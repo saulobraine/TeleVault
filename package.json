@@ -1,0 +1,68 @@
+{
+  "name": "televault",
+  "version": "1.0.0",
+  "description": "Unidade de disco ilimitada e criptografada via Telegram no Windows",
+  "main": "main.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder --win --x64",
+    "check": "node -e \"const fs=require('fs'),cp=require('child_process');const files=['main.js','preload.js','renderer/app.js',...['src','tests'].flatMap(d=>fs.readdirSync(d).filter(f=>f.endsWith('.js')).map(f=>d+'/'+f))];for(const f of files)cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});\"",
+    "test": "node --test tests/**/*.test.js",
+    "test:rclone": "node -e \"const p=require('child_process').spawnSync(process.execPath,['--test','tests/**/*.test.js'],{stdio:'inherit',env:{...process.env,TELEDRIVE_TEST_RCLONE:'vendor/rclone.exe'}});process.exit(p.status??1);\""
+  },
+  "build": {
+    "appId": "com.televault.app",
+    "productName": "TeleVault",
+    "asar": true,
+    "npmRebuild": false,
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "renderer/**/*",
+      "assets/**/*",
+      "package.json",
+      "node_modules/**/*",
+      "!**/*.map",
+      "!tests/**",
+      "!.maestri/**",
+      "!dist/**",
+      "!Xerife-TeleDisco-*"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor",
+        "to": "vendor"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "TeleVault-${version}-instalador.${ext}"
+    },
+    "portable": {
+      "artifactName": "TeleVault-${version}-portatil.${ext}"
+    },
+    "afterPack": "./build/afterPack.js"
+  },
+  "dependencies": {
+    "big-integer": "^1.6.52",
+    "qrcode": "^1.5.4",
+    "telegram": "^2.26.22"
+  },
+  "devDependencies": {
+    "@electron/fuses": "^2.1.3",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  }
+}

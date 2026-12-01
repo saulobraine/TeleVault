@@ -1,0 +1,471 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { randomBytes } = require('node:crypto');
+const { mkdtemp, readFile, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { promisify } = require('node:util');
+const execFile = promisify(require('node:child_process').execFile);
+const { Engine } = require('../src/engine');
+const { IndexStore } = require('../src/index-store');
+const { DriveServer } = require('../src/webdav');
+const { TelegramStorage } = require('../src/telegram');
+const { mesclarIndices } = require('../src/sync');
+const {
+  ENC_BLOCK_SIZE, PLAIN_BLOCK_SIZE, encryptedSizeForPlain, encryptBlock,
+  wrapFileKey, unwrapFileKey, createKeyCheck, encryptIndexPayload, decryptIndexPayload,
+} = require('../src/crypto');
+
+const masterKey = Buffer.alloc(32, 11);
+const token = 'webdav-test-token';
+const block = PLAIN_BLOCK_SIZE;
+
+class MemoryTelegram {
+  messages = new Map();
+  nextId = 1;
+  latestIndex = null;
+  reads = [];
+
+  async uploadFile(localPath, name, caption, onProgress) {
+    const msgId = this.nextId++;
+    this.messages.set(msgId, { name, caption, bytes: await readFile(localPath) });
+    onProgress?.(1);
+    return { msgId };
+  }
+
+  readRange(...args) {
+    return TelegramStorage.prototype.readRange.apply(this, args);
+  }
+
+  async _trecho(part, offset, _state, encrypted) {
+    assert.equal(encrypted, true);
+    assert.equal(offset % ENC_BLOCK_SIZE, 0);
+    const message = this.messages.get(part.msgId);
+    assert.ok(message, `mensagem ausente: ${part.msgId}`);
+    assert.equal(message.bytes.length, part.encSize);
+    this.reads.push({ msgId: part.msgId, offset });
+    return message.bytes.subarray(offset, offset + ENC_BLOCK_SIZE);
+  }
+
+  async deleteMessages(ids) {
+    for (const id of ids) this.messages.delete(id);
+    if (ids.includes(this.latestIndex)) this.latestIndex = null;
+  }
+
+  async backupIndex(json, _tmpDir, key) {
+    const msgId = this.nextId++;
+    this.messages.set(msgId, { bytes: encryptIndexPayload(key, json) });
+    this.latestIndex = msgId;
+    return msgId;
+  }
+
+  async findLatestIndex(known, key) {
+    const msgId = this.latestIndex;
+    if (msgId === null) return null;
+    if (msgId === known) return { msgId, igual: true };
+    if (!key) return { msgId, locked: true, rawBuf: this.messages.get(msgId).bytes };
+    return { msgId, data: decryptIndexPayload(key, this.messages.get(msgId).bytes) };
+  }
+}
+
+async function startDrive(t, { getVaultEpoch } = {}) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'teledrive-test-'));
+  const index = new IndexStore(path.join(dir, 'index.json'));
+  const storage = new MemoryTelegram();
+  let key = masterKey;
+  const logs = [];
+  const drive = new DriveServer({
+    index, storage, tmpDir: path.join(dir, 'parts'), token,
+    getMasterKey: () => key,
+    getVaultEpoch,
+    log: (...args) => logs.push(args.join(' ')),
+  });
+  t.after(async () => {
+    await drive.close();
+    try {
+      index.saveNow();
+    } finally {
+      await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+    }
+  });
+  const port = await drive.listen(0);
+  assert.equal(drive.server.address().address, '127.0.0.1');
+  const url = `http://127.0.0.1:${port}`;
+  async function request(method, route, { headers, body } = {}) {
+    try {
+      const response = await fetch(url + route, {
+        method, body, headers: { Authorization: `Bearer ${token}`, Connection: 'close', ...headers },
+        signal: AbortSignal.timeout(10000),
+      });
+      return { status: response.status, headers: response.headers, body: Buffer.from(await response.arrayBuffer()) };
+    } catch (error) {
+      throw new Error(`${method} ${route} falhou. Logs do servidor: ${logs.join('\n')}`, { cause: error });
+    }
+  }
+
+  return { index, storage, request, url, lock: () => { key = null; } };
+}
+
+async function assertRange(request, route, data, range, start, end) {
+  const response = await request('GET', route, { headers: { Range: `bytes=${range}` } });
+  assert.equal(response.status, 206, range);
+  assert.equal(response.headers.get('content-range'), `bytes ${start}-${end}/${data.length}`);
+  assert.equal(response.headers.get('content-length'), String(end - start + 1));
+  assert.deepEqual(response.body, data.subarray(start, end + 1), range);
+}
+
+test('WebDAV lista, cifra o PUT e serve GET completo e ranges alinhados', async (t) => {
+  const { index, storage, request } = await startDrive(t);
+  const name = 'Relatório confidencial.txt';
+  const route = '/' + encodeURIComponent(name);
+  const data = randomBytes(2 * block + 700000);
+
+  const put = await request('PUT', route, { body: data });
+  assert.equal(put.status, 201, put.body.toString());
+  const node = index.get('/' + name);
+  assert.ok(node.fileId);
+  assert.ok(node.wrappedKey);
+  assert.equal(node.size, data.length);
+  assert.equal(node.parts.length, 1);
+  assert.equal(storage.messages.size, 1);
+
+  const [part] = node.parts;
+  const upload = storage.messages.get(part.msgId);
+  assert.match(upload.name, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.p0\.bin$/i);
+  assert.equal(upload.caption, '');
+  assert.equal(part.encSize, encryptedSizeForPlain(data.length));
+  assert.equal(upload.bytes.length, part.encSize);
+  assert.equal(upload.bytes.includes(data.subarray(0, 64)), false);
+
+  const listing = await request('PROPFIND', '/', { headers: { Depth: '1' } });
+  assert.equal(listing.status, 207);
+  assert.match(listing.headers.get('content-type'), /xml/);
+  const xml = listing.body.toString();
+  assert.ok(xml.includes(`<D:href>${route}</D:href>`), xml);
+  assert.ok(xml.includes(`<D:getcontentlength>${data.length}</D:getcontentlength>`), xml);
+
+  const full = await request('GET', route);
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get('content-length'), String(data.length));
+  assert.deepEqual(full.body, data);
+  assert.deepEqual(storage.reads.map(({ offset }) => offset), [0, ENC_BLOCK_SIZE, 2 * ENC_BLOCK_SIZE]);
+
+  const last = data.length - 1;
+  for (const [range, start, end, offsets] of [
+    ['0-63', 0, 63, [0]],
+    [`${block + 7}-${block + 70}`, block + 7, block + 70, [ENC_BLOCK_SIZE]],
+    ['-64', last - 63, last, [2 * ENC_BLOCK_SIZE]],
+    [`${last - 10}-`, last - 10, last, [2 * ENC_BLOCK_SIZE]],
+    [`${block - 11}-${block + 15}`, block - 11, block + 15, [0, ENC_BLOCK_SIZE]],
+    [`${2 * block - 5}-${2 * block + 8}`, 2 * block - 5, 2 * block + 8, [ENC_BLOCK_SIZE, 2 * ENC_BLOCK_SIZE]],
+  ]) {
+    storage.reads.length = 0;
+    await assertRange(request, route, data, range, start, end);
+    assert.deepEqual(storage.reads.map(({ offset }) => offset), offsets, range);
+  }
+});
+
+test('WebDAV lê um range que cruza duas partes cifradas', async (t) => {
+  const { index, storage, request } = await startDrive(t);
+  const route = '/multipart.bin';
+  const fileId = 'multipart-fixture';
+  const fileKey = randomBytes(32);
+  const chunks = [randomBytes(block), randomBytes(91)];
+  // As partes são pré-carregadas para exercitar o GET sem um PUT de quase 2 GB.
+  const parts = chunks.map((chunk, partIndex) => {
+    const bytes = encryptBlock(fileKey, chunk, { fileId, partIndex, blockIndex: 0 });
+    const msgId = storage.nextId++;
+    storage.messages.set(msgId, { bytes });
+    return { msgId, size: chunk.length, encSize: bytes.length };
+  });
+  const data = Buffer.concat(chunks);
+  index.putFile(route, { size: data.length, parts, fileId, wrappedKey: wrapFileKey(masterKey, fileKey, fileId) });
+  await assertRange(request, route, data, `${block - 4}-${block + 6}`, block - 4, block + 6);
+  assert.deepEqual(storage.reads, parts.map(({ msgId }) => ({ msgId, offset: 0 })));
+});
+
+test('WebDAV preserva um arquivo de 0 B sem enviar blocos', async (t) => {
+  const { index, storage, request } = await startDrive(t);
+  const route = '/empty.bin';
+  assert.equal((await request('PUT', route, { body: Buffer.alloc(0) })).status, 201);
+  assert.deepEqual(index.get(route).parts, []);
+  assert.equal(storage.messages.size, 0);
+  const full = await request('GET', route);
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get('content-length'), '0');
+  assert.equal(full.body.length, 0);
+});
+
+test('WebDAV responde 423 ao PUT e ao GET cifrado com o cofre bloqueado', async (t) => {
+  const { index, storage, request, lock } = await startDrive(t);
+  const body = Buffer.from('arquivo existente');
+  assert.equal((await request('PUT', '/existing.txt', { body })).status, 201);
+  const uploadedCount = storage.messages.size;
+  lock();
+  assert.equal((await request('PUT', '/locked.txt', { body })).status, 423);
+  assert.equal((await request('GET', '/existing.txt')).status, 423);
+  assert.equal(index.get('/locked.txt'), null);
+  assert.equal(storage.messages.size, uploadedCount);
+  assert.deepEqual(storage.reads, []);
+});
+
+test('merge em três vias preserva os envelopes e seleciona o meta.vault mais recente', async () => {
+  const fileKey = Buffer.alloc(32, 12);
+  function file(filePath, fileId) {
+    return {
+      path: filePath, type: 'file', mtime: 1, size: 7, parts: [{ msgId: 24, size: 7, encSize: 35 }],
+      fileId, wrappedKey: wrapFileKey(masterKey, fileKey, fileId),
+    };
+  }
+  const original = file('/shared', 'old-id');
+  const replaced = file('/shared', 'new-id');
+  const deleted = file('/deleted', 'deleted-id');
+  const remoteAdded = file('/remote', 'remote-id');
+  const oldVault = { salt: Buffer.alloc(32, 1).toString('base64'), keyCheck: createKeyCheck(masterKey), updatedAt: 10 };
+  const newVault = { ...oldVault, keyCheck: createKeyCheck(masterKey), updatedAt: 20 };
+  const base = { rev: 1, nodes: [original, deleted], meta: { vault: oldVault } };
+  const local = { rev: 2, nodes: [replaced, deleted], meta: { vault: oldVault } };
+  const remote = { rev: 3, nodes: [original, remoteAdded], meta: { vault: newVault } };
+
+  const storage = new MemoryTelegram();
+  const id = await storage.backupIndex(remote, null, masterKey);
+  assert.deepEqual(await storage.findLatestIndex(null, null), {
+    msgId: id, locked: true, rawBuf: storage.messages.get(id).bytes,
+  });
+  const { data } = await storage.findLatestIndex(null, masterKey);
+  const { json, igualAoRemoto } = mesclarIndices(base, local, data);
+  assert.equal(igualAoRemoto, false);
+  assert.equal(json.rev, 4);
+
+  const restored = new IndexStore('unused.json');
+  restored.fromJSON(json);
+  assert.equal(restored.get('/deleted'), null);
+  assert.deepEqual(restored.get('/shared'), replaced);
+  assert.deepEqual(restored.get('/remote'), remoteAdded);
+  for (const item of restored.toJSON().nodes.filter((node) => node.type === 'file')) {
+    assert.deepEqual(unwrapFileKey(masterKey, item.wrappedKey, item.fileId), fileKey);
+  }
+  assert.deepEqual(restored.toJSON().meta.vault, newVault);
+});
+
+test('smoke opcional: rclone lista e lê o WebDAV cifrado', {
+  skip: !process.env.TELEDRIVE_TEST_RCLONE,
+}, async (t) => {
+  const { request, url } = await startDrive(t);
+  const data = randomBytes(block + 23);
+  assert.equal((await request('PUT', '/smoke.bin', { body: data })).status, 201);
+  const options = ['--config', path.join(tmpdir(), 'teledrive-test-nonexistent.conf'), '--webdav-url', url, '--webdav-bearer-token', token];
+  const rclone = process.env.TELEDRIVE_TEST_RCLONE;
+  const listing = await execFile(rclone, ['lsf', ':webdav:', ...options], { timeout: 10000 });
+  assert.equal(listing.stdout.trim(), 'smoke.bin');
+  const { stdout } = await execFile(rclone, ['cat', ':webdav:smoke.bin', '--offset', String(block - 5), '--count', '20', ...options], {
+    timeout: 10000, encoding: 'buffer',
+  });
+  assert.deepEqual(stdout, data.subarray(block - 5, block + 15));
+});
+
+async function startEngine(t) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'teledrive-engine-test-'));
+  const engine = new Engine({ dataDir: dir, rclonePath: path.join(dir, 'rclone.exe') });
+  t.after(async () => {
+    try {
+      await engine.shutdown();
+    } finally {
+      await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+    }
+  });
+  return engine;
+}
+
+test('Engine exporta TVKEY1 protegido e importa em cofres novo e bloqueado', async (t) => {
+  const source = await startEngine(t);
+  await source.vaultConfigurar({ password: 'senha mestra de teste' });
+  const exportPassword = 'senha de transporte';
+  const { json, encrypted } = await source.vaultExportarPayload(exportPassword);
+  assert.equal(encrypted, true);
+  assert.equal(JSON.parse(json).encrypted, true);
+  assert.equal(JSON.parse(json).format, 'TVKEY1');
+
+  const target = await startEngine(t);
+  assert.equal(target.vaultStatus(), 'sem-cofre');
+  const imported = await target.vaultImportarPayload({ rawText: json, exportPassword, remember: false });
+  assert.equal(imported.status, 'desbloqueado');
+  assert.equal(imported.remembered, false);
+  assert.deepEqual(target.index.toJSON().meta.vault, source.index.toJSON().meta.vault);
+
+  const fromSource = await source.vaultExportarPayload();
+  assert.equal(fromSource.encrypted, false);
+  assert.equal((await target.vaultBloquear()).status, 'bloqueado');
+  await assert.rejects(target.vaultExportarPayload(), /Desbloqueie o cofre/);
+  const unlocked = await target.vaultImportarPayload({ rawText: fromSource.json, remember: false });
+  assert.equal(unlocked.status, 'desbloqueado');
+  const fromTarget = await target.vaultExportarPayload();
+  assert.equal(JSON.parse(fromTarget.json).masterKey, JSON.parse(fromSource.json).masterKey);
+});
+
+test('Engine importa TVKEY1 e restaura um índice remoto TVLT1 bloqueado', async (t) => {
+  const source = await startEngine(t);
+  await source.vaultConfigurar({ password: 'senha do cofre remoto' });
+  const { json } = await source.vaultExportarPayload();
+  const key = Buffer.from(JSON.parse(json).masterKey, 'base64');
+  const fileId = 'remote-file';
+  const fileKey = Buffer.alloc(32, 27);
+  const route = '/remoto.bin';
+  source.index.putFile(route, {
+    size: 7,
+    parts: [{ msgId: 180, size: 7, encSize: 35 }],
+    fileId,
+    wrappedKey: wrapFileKey(key, fileKey, fileId),
+  });
+
+  const storage = new MemoryTelegram();
+  const msgId = await storage.backupIndex(source.index.toJSON(), null, key);
+  assert.equal(storage.messages.get(msgId).bytes.subarray(0, 5).toString('ascii'), 'TVLT1');
+
+  const target = await startEngine(t);
+  target.tg = storage;
+  await target._loadIndex(false);
+  assert.equal(target.vaultStatus(), 'bloqueado');
+  assert.equal(target.state().vault.remoteLocked, true);
+  assert.equal(target.index.get(route), null);
+
+  const unlocked = await target.vaultImportarPayload({ rawText: json, remember: false });
+  assert.equal(unlocked.status, 'desbloqueado');
+  assert.equal(unlocked.remoteLocked, false);
+  assert.equal(target.config.lastBackupMsgId, msgId);
+  assert.deepEqual(target.index.toJSON().meta.vault, source.index.toJSON().meta.vault);
+
+  const restored = new IndexStore(target.index.file);
+  assert.equal(restored.load(), true);
+  const node = restored.get(route);
+  assert.deepEqual(node, source.index.get(route));
+  assert.deepEqual(unwrapFileKey(key, node.wrappedKey, node.fileId), fileKey);
+});
+
+test('Engine.backupNow sem chave não publica JSON de um índice sem cofre', async (t) => {
+  const engine = await startEngine(t);
+  engine.index.putFile('/privado.txt', { size: 5, parts: [{ msgId: 46, size: 5 }] });
+  assert.equal(engine.vaultStatus(), 'sem-cofre');
+  assert.equal(engine._masterKey, null);
+
+  const storage = new MemoryTelegram();
+  storage.peer = {};
+  engine.tg = storage;
+  const publish = t.mock.method(storage, 'backupIndex', async (json) => {
+    storage.messages.set(1, { bytes: Buffer.from(JSON.stringify(json)) });
+    return 1;
+  });
+
+  assert.equal(await engine.backupNow(), undefined);
+  assert.equal(publish.mock.callCount(), 0);
+  assert.equal(storage.messages.size, 0);
+  assert.equal(engine.config.lastBackupMsgId, undefined);
+});
+
+test('WebDAV interrompe um GET em andamento quando a época do cofre muda', async (t) => {
+  let epoch = 1;
+  const { storage, request, url } = await startDrive(t, { getVaultEpoch: () => epoch });
+  const route = '/epoch.bin';
+  const data = randomBytes(block + 83);
+  assert.equal((await request('PUT', route, { body: data })).status, 201);
+
+  const gate = Promise.withResolvers();
+  const readChunk = storage._trecho.bind(storage);
+  storage._trecho = async (part, offset, state, encrypted) => {
+    if (offset === ENC_BLOCK_SIZE) await gate.promise;
+    return readChunk(part, offset, state, encrypted);
+  };
+
+  let reader;
+  try {
+    const response = await fetch(url + route, {
+      headers: { Authorization: 'Bearer ' + token, Connection: 'close' },
+      signal: AbortSignal.timeout(10000),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-length'), String(data.length));
+    reader = response.body.getReader();
+    const chunks = [];
+    let size = 0;
+    while (size < block) {
+      const { value, done } = await reader.read();
+      assert.equal(done, false);
+      chunks.push(value);
+      size += value.length;
+    }
+    assert.deepEqual(Buffer.concat(chunks), data.subarray(0, block));
+
+    epoch++;
+    gate.resolve();
+    await assert.rejects(reader.read(), TypeError);
+  } finally {
+    gate.resolve();
+    if (reader) await reader.cancel().catch(() => {});
+  }
+});
+
+test('backupNow serializado aguarda execução em andamento e aborta sem sobrescrever se findLatestIndex falhar com erro de decifragem', async (t) => {
+  const engine = await startEngine(t);
+  await engine.vaultConfigurar({ password: 'senha mestra backup' });
+  engine.index.putFile('/arquivo.txt', { size: 4, parts: [{ msgId: 10, size: 4 }] });
+
+  const storage = new MemoryTelegram();
+  storage.peer = {};
+  engine.tg = storage;
+
+  const gate = Promise.withResolvers();
+  let findCalls = 0;
+  t.mock.method(storage, 'findLatestIndex', async () => {
+    findCalls++;
+    if (findCalls === 1) {
+      await gate.promise;
+      return null;
+    }
+    throw Object.assign(new Error('Unsupported state or unable to authenticate data'), {
+      code: 'ERR_OSSL_EVP_BAD_DECRYPT',
+    });
+  });
+  const publish = t.mock.method(storage, 'backupIndex', MemoryTelegram.prototype.backupIndex);
+
+  const first = engine.backupNow();
+  const second = engine.backupNow();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(findCalls, 1);
+  assert.equal(publish.mock.callCount(), 0);
+
+  gate.resolve();
+  await Promise.all([first, second]);
+
+  assert.equal(findCalls, 2);
+  assert.equal(publish.mock.callCount(), 1);
+  assert.equal(engine.config.lastBackupMsgId, 1);
+  assert.equal(storage.messages.size, 1);
+});
+
+test('vaultImportarPayload faz rollback de config/index se saveConfig falhar, mantendo o estado anterior sem ativar a chave', async (t) => {
+  const source = await startEngine(t);
+  await source.vaultConfigurar({ password: 'senha origem' });
+  const { json } = await source.vaultExportarPayload();
+
+  const target = await startEngine(t);
+  target.config.letter = 'Z';
+  target.index.putFile('/local.txt', { size: 3, parts: [{ msgId: 5, size: 3 }] });
+  const prevConfig = structuredClone(target.config);
+  const prevIndex = target.index.toJSON();
+
+  target.saveConfig = () => {
+    throw new Error('falha simulada ao salvar config');
+  };
+
+  await assert.rejects(
+    target.vaultImportarPayload({ rawText: json, remember: false }),
+    /falha simulada ao salvar config/,
+  );
+
+  assert.equal(target._masterKey, null);
+  assert.equal(target.vaultStatus(), 'sem-cofre');
+  assert.deepEqual(target.config, prevConfig);
+  assert.deepEqual({ ...target.index.toJSON(), savedAt: 0 }, { ...prevIndex, savedAt: 0 });
+});
