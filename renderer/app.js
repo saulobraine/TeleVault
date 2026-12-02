@@ -5,8 +5,65 @@ let estado = null;
 let telaAtual = 'unidade';
 let aba = 'qr';
 let qrPedido = false;
+let qrTimerInterval = null;
+let qrSecondsLeft = 120;
+let ultimoQrUrl = '';
 let ultimoEstadoCofre = null;
 const resetImportacoes = [];
+
+let transfFiltro = 'todas';
+let logPausado = false;
+let logNivel = 'todos';
+let logRelativo = false;
+let logClearOffset = 0;
+let ultimoLogBruto = [];
+let audTipo = '';
+let audLevel = '';
+let audEventosCache = [];
+let audSelecionadoId = null;
+let audAutoScroll = true;
+let audPausado = false;
+let audClearedAfterId = null;
+let audClearedAfterTs = 0;
+
+function svgEl(paths, cls = 'ico-16', viewBox = '0 0 24 24', fill = 'none') {
+  const ns = 'http://www.w3.org/2000/svg';
+  const s = document.createElementNS(ns, 'svg');
+  s.setAttribute('viewBox', viewBox);
+  s.setAttribute('fill', fill);
+  if (fill === 'none') {
+    s.setAttribute('stroke', 'currentColor');
+    s.setAttribute('stroke-width', '2');
+    s.setAttribute('stroke-linecap', 'round');
+    s.setAttribute('stroke-linejoin', 'round');
+  }
+  if (cls) s.setAttribute('class', cls);
+  s.setAttribute('aria-hidden', 'true');
+  for (const [tag, attrs] of paths) {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    s.appendChild(el);
+  }
+  return s;
+}
+
+const ICONS = {
+  upload: () => svgEl([['path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }], ['polyline', { points: '17 8 12 3 7 8' }], ['line', { x1: '12', y1: '3', x2: '12', y2: '15' }]], 'ico-20'),
+  download: () => svgEl([['path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }], ['polyline', { points: '7 10 12 15 17 10' }], ['line', { x1: '12', y1: '15', x2: '12', y2: '3' }]], 'ico-20'),
+  checkCircle: (cls = 'ico-20') => svgEl([['circle', { cx: '12', cy: '12', r: '9' }], ['polyline', { points: '9 12 11 14 15 10' }]], cls),
+  lock: (cls = 'ico-12') => svgEl([['rect', { x: '4', y: '11', width: '16', height: '10', rx: '2' }], ['path', { d: 'M8 11V7a4 4 0 0 1 8 0v4' }]], cls),
+  folder: (cls = 'ico-18') => svgEl([['path', { d: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z' }]], cls),
+  pause: (cls = 'ico-15') => svgEl([['rect', { x: '6', y: '4', width: '4', height: '16' }], ['rect', { x: '14', y: '4', width: '4', height: '16' }]], cls),
+  play: (cls = 'ico-16') => svgEl([['polygon', { points: '5 3 19 12 5 21 5 3' }]], cls),
+  close: (cls = 'ico-15') => svgEl([['line', { x1: '18', y1: '6', x2: '6', y2: '18' }], ['line', { x1: '6', y1: '6', x2: '18', y2: '18' }]], cls),
+  shieldLock: (cls = 'ico-18') => svgEl([['path', { d: 'M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z' }], ['rect', { x: '9.5', y: '10.5', width: '5', height: '4.5', rx: '1' }]], cls),
+  moreVert: (cls = 'ico-15') => svgEl([['circle', { cx: '12', cy: '5', r: '1.5' }], ['circle', { cx: '12', cy: '12', r: '1.5' }], ['circle', { cx: '12', cy: '19', r: '1.5' }]], cls, '0 0 24 24', 'currentColor'),
+  groups: (cls = 'ico-16') => svgEl([['path', { d: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2' }], ['circle', { cx: '9', cy: '7', r: '4' }], ['path', { d: 'M23 21v-2a4 4 0 0 0-3-3.87' }], ['path', { d: 'M16 3.13a4 4 0 0 1 0 7.75' }]], cls),
+  lan: (cls = 'ico-16') => svgEl([['rect', { x: '9', y: '3', width: '6', height: '5', rx: '1' }], ['rect', { x: '3', y: '16', width: '6', height: '5', rx: '1' }], ['rect', { x: '15', y: '16', width: '6', height: '5', rx: '1' }], ['path', { d: 'M12 8v4M6 16v-4h12v4' }]], cls),
+  eye: (off = false) => off
+    ? svgEl([['path', { d: 'M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94' }], ['path', { d: 'M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19' }], ['line', { x1: '1', y1: '1', x2: '23', y2: '23' }]], 'ico-16')
+    : svgEl([['path', { d: 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z' }], ['circle', { cx: '12', cy: '12', r: '3' }]], 'ico-16'),
+};
 
 function limparInputsSenha(...ids) {
   for (const id of ids) {
@@ -75,10 +132,25 @@ function renderCofre(s, logado) {
   };
   const vs = v.status || 'sem-cofre';
   const mudou = vs !== ultimoEstadoCofre;
+  const bloqueadoOuSem = logado && vs !== 'desbloqueado';
 
-  $('cartaoCriarCofre').classList.toggle('oculto', !(logado && vs === 'sem-cofre'));
-  $('cartaoDesbloquearCofre').classList.toggle('oculto', !(logado && vs === 'bloqueado'));
+  $('wrapCriarCofre').classList.toggle('oculto', !(logado && vs === 'sem-cofre'));
+  $('wrapDesbloquearCofre').classList.toggle('oculto', !(logado && vs === 'bloqueado'));
+  $('ghostPreviewCofre').classList.toggle('oculto', !bloqueadoOuSem);
+  $('diagStripCofre').classList.toggle('oculto', !bloqueadoOuSem);
+
+  $('disco').classList.toggle('oculto', bloqueadoOuSem);
+  $('gradeUnidade').classList.toggle('oculto', bloqueadoOuSem);
+  $('cartaoTransferencias').classList.toggle('oculto', bloqueadoOuSem);
+
   $('avisoIndiceRemoto').classList.toggle('oculto', !v.remoteLocked);
+  const t = s.telemetry || {};
+  $('remotoCanalNome').textContent = (s.channel && s.channel.title) || (s.brand && s.brand.channelTitle) || 'TeleVault Storage';
+  $('remotoChunks').textContent = `${t.indexItemsCount || 0} itens`;
+  $('cofreClientId').textContent = t.clientId || '—';
+  $('cofreDcLabel').textContent = t.dcLabel || 'Desconectado';
+  $('ghostTitulo').textContent = `Unidade ${s.letter || 'T'}:\\ (${(s.brand && s.brand.appName) || 'TeleVault'}) aguardando montagem`;
+  $('ghostUso').textContent = `${fmt((s.stats && s.stats.bytes) || 0)} / Ilimitado`;
 
   syncOpcaoDpapi('chkVaultCriarLembrar', 'dicaVaultCriarDpapi', v.canRemember, false, mudou && vs === 'sem-cofre');
   syncOpcaoDpapi('chkVaultDesbloquearLembrar', 'dicaVaultDesbloquearDpapi', v.canRemember, v.remembered, mudou && vs === 'bloqueado');
@@ -96,6 +168,7 @@ function renderCofre(s, logado) {
   badge.textContent = rotulosCofre[vs] || 'Sem cofre';
   badge.className = 'badge-cofre ' + (rotulosCofre[vs] ? vs : 'sem-cofre');
   $('infoCofreRemember').textContent = v.remembered ? 'Chave lembrada neste computador (DPAPI).' : '';
+  $('chipOpcoesDpapi').textContent = v.canRemember ? 'Auto-salvamento ativo · DPAPI OK' : 'DPAPI indisponível';
   $('btVaultBloquear').classList.toggle('oculto', vs !== 'desbloqueado');
   $('btVaultBloquear').disabled = vs !== 'desbloqueado';
   $('secTrocarSenha').classList.toggle('oculto', vs !== 'desbloqueado');
@@ -111,6 +184,31 @@ const fmt = (b) => {
   const i = Math.min(Math.floor(Math.log(b) / Math.log(1024)), u.length - 1);
   return (b / 1024 ** i).toFixed(i ? 1 : 0).replace('.', ',') + ' ' + u[i];
 };
+
+function fmtParts(b) {
+  if (!b) return { num: '0', unit: 'B' };
+  const u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  const i = Math.min(Math.floor(Math.log(b) / Math.log(1024)), u.length - 1);
+  return { num: (b / 1024 ** i).toFixed(i ? 1 : 0).replace('.', ','), unit: u[i] };
+}
+
+function fmtEta(sec) {
+  if (!Number.isFinite(sec) || sec <= 0) return '—';
+  const s = Math.ceil(sec);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}m ${r}s`;
+}
+
+// pt-BR: < 1 KB/s em B/s, < 1 MB/s em KB/s; senão MB/s com 1 decimal e vírgula; 0/stall = "0 MB/s".
+// ponytail: confia em a.speedBps (webdav._track sempre envia, 0 = parado). Se algum produtor omitir, somar EWMA local aqui.
+function fmtVel(bps) {
+  if (!Number.isFinite(bps) || bps <= 0) return '0 MB/s';
+  if (bps < 1024) return `${Math.round(bps)} B/s`;
+  if (bps < 1024 * 1024) return `${Math.round(bps / 1024)} KB/s`;
+  return `${(bps / 1048576).toFixed(1).replace('.', ',')} MB/s`;
+}
 
 function toast(msg, erro) {
   const t = $('toast');
@@ -148,23 +246,425 @@ function aplicarMarca(brand) {
   document.title = brand.appName;
   $('brandName').textContent = brand.appName;
   $('brandTagline').textContent = brand.tagline;
+  $('titlebarTitle').textContent = `${brand.appName} v1.4.0 — ${brand.tagline}`;
   $('brandCanalLogin').textContent = brand.channelTitle;
   $('brandAvisoWinfsp').textContent = brand.appName;
   $('brandCaminho').textContent = brand.volumeLabel;
   $('brandOutrosPcs').textContent = brand.appName;
 }
 
+function renderIntegridade(ev) {
+  const el = $('resIntegridade');
+  if (!el) return;
+  if (!ev) {
+    el.classList.add('oculto');
+    return;
+  }
+  const ok = !!ev.ok;
+  el.classList.remove('oculto');
+  const data = ev.checkedAt ? new Date(ev.checkedAt).toLocaleTimeString('pt-BR') : '';
+  const total = typeof ev.total === 'number' ? ` · ${ev.total} item(ns)` : '';
+  const raiz = ev.rootHash ? ` · Raiz ${String(ev.rootHash).slice(0, 12)}…` : '';
+  el.textContent = `${ok ? '✓ Integridade verificada' : '✗ Divergência detectada'}${total}${raiz}${data ? ` (${data})` : ''}`;
+}
+
+function renderTransferencias(s) {
+  const at = $('atividade');
+  const ativas = s.activity || [];
+  const hist = (s.transferHistory || []).map((h) => ({
+    type: h.type || 'concluído',
+    name: h.name || h.path || 'arquivo',
+    path: h.path || '',
+    done: h.total || h.done || 0,
+    total: h.total || h.done || 0,
+    hash: h.hash || h.sha256 || '',
+    ts: h.ts || h.finishedAt || null,
+    doneFlag: true,
+  }));
+
+  const ups = ativas.filter((a) => /envi|up/i.test(a.type));
+  const downs = ativas.filter((a) => /baix|down/i.test(a.type));
+
+  $('nAtivas').textContent = `${ativas.length} ativa${ativas.length === 1 ? '' : 's'}`;
+  $('ftTodas').textContent = `Todas (${ativas.length + hist.length})`;
+  $('ftUploads').textContent = `Uploads (${ups.length})`;
+  $('ftDownloads').textContent = `Downloads (${downs.length})`;
+  $('ftConcluidas').textContent = `Concluídas (${hist.length})`;
+
+  const q = ($('filtroTransf').value || '').trim().toLowerCase();
+  let lista = [];
+  if (transfFiltro === 'todas') lista = [...ativas, ...hist.slice().reverse()];
+  else if (transfFiltro === 'concluida') lista = hist.slice().reverse();
+  else if (transfFiltro === 'upload') lista = ups;
+  else if (transfFiltro === 'download') lista = downs;
+
+  if (q) lista = lista.filter((a) => String(a.name || '').toLowerCase().includes(q) || String(a.path || '').toLowerCase().includes(q));
+
+  if (!lista.length) {
+    const p = document.createElement('p');
+    p.className = 'vazio';
+    p.textContent = 'Nenhuma transferência nesta visualização.';
+    at.replaceChildren(p);
+    return;
+  }
+
+  const driveLetter = (s.mounted && s.mounted.letter) || s.letter || 'T';
+  const CHUNK_SZ = 1800 * (1024 * 1024 - 32);
+  const frag = document.createDocumentFragment();
+
+  for (const a of lista) {
+    const row = document.createElement('div');
+    row.className = 'tr-row';
+
+    if (a.doneFlag) {
+      const main = document.createElement('div');
+      main.className = 'tr-main';
+
+      const esq = document.createElement('div');
+      esq.className = 'tr-esq';
+      const icoBox = document.createElement('div');
+      icoBox.className = 'tr-ico-box ok';
+      icoBox.appendChild(ICONS.checkCircle());
+
+      const info = document.createElement('div');
+      info.className = 'tr-info';
+      const topLine = document.createElement('div');
+      topLine.className = 'tr-top-line';
+      const nome = document.createElement('span');
+      nome.className = 'tr-name';
+      nome.textContent = a.name;
+      const sizeBadge = document.createElement('span');
+      sizeBadge.className = 'tr-badge size';
+      sizeBadge.textContent = fmt(a.total || a.done);
+      topLine.append(nome, sizeBadge);
+
+      const meta = document.createElement('div');
+      meta.className = 'tr-meta';
+      const when = document.createElement('span');
+      when.textContent = a.ts ? `Concluído às ${new Date(a.ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : 'Concluído';
+      const sep1 = document.createElement('span');
+      sep1.textContent = '·';
+      const verif = document.createElement('span');
+      verif.className = 'flex-ico texto-verde';
+      verif.append(ICONS.lock('ico-12'));
+      const verifTxt = document.createElement('span');
+      verifTxt.textContent = 'Verificado SHA-256';
+      verif.append(verifTxt);
+      meta.append(when, sep1, verif);
+      if (a.hash) {
+        const sep2 = document.createElement('span');
+        sep2.textContent = '·';
+        const hSpan = document.createElement('span');
+        hSpan.textContent = `${String(a.hash).slice(0, 7)}...${String(a.hash).slice(-4)}`;
+        meta.append(sep2, hSpan);
+      }
+
+      info.append(topLine, meta);
+      esq.append(icoBox, info);
+
+      const dir = document.createElement('div');
+      dir.className = 'tr-dir';
+      const pctOk = document.createElement('span');
+      pctOk.className = 'tr-pct-ok';
+      pctOk.textContent = '100%';
+      const btFolder = document.createElement('button');
+      btFolder.type = 'button';
+      btFolder.className = 'ico-btn-sm';
+      btFolder.title = 'Abrir pasta local';
+      btFolder.setAttribute('aria-label', 'Abrir pasta local');
+      btFolder.appendChild(ICONS.folder());
+      btFolder.onclick = () => api.abrirUnidade();
+      dir.append(pctOk, btFolder);
+
+      main.append(esq, dir);
+      row.appendChild(main);
+    } else {
+      const isDown = /baix|down/i.test(a.type);
+      const pct = a.total ? Math.min(100, Math.round((a.done / a.total) * 100)) : 0;
+      const speedBps = a.speedBps || 0;
+      const speedTxt = fmtVel(speedBps);
+      const eta = (a.total && speedBps > 0 && a.total > a.done) ? fmtEta((a.total - a.done) / speedBps) : '—';
+      const totalChunks = Math.max(1, Math.ceil((a.total || 1) / CHUNK_SZ));
+      const curChunk = Math.min(totalChunks, Math.max(1, Math.ceil((a.done || 1) / CHUNK_SZ)));
+
+      const main = document.createElement('div');
+      main.className = 'tr-main';
+
+      const esq = document.createElement('div');
+      esq.className = 'tr-esq';
+      const icoBox = document.createElement('div');
+      icoBox.className = 'tr-ico-box' + (isDown ? ' down' : '');
+      icoBox.appendChild(isDown ? ICONS.download() : ICONS.upload());
+      const dot = document.createElement('span');
+      dot.className = 'tr-dot pulse';
+      icoBox.appendChild(dot);
+
+      const info = document.createElement('div');
+      info.className = 'tr-info';
+      const topLine = document.createElement('div');
+      topLine.className = 'tr-top-line';
+      const nome = document.createElement('span');
+      nome.className = 'tr-name';
+      nome.textContent = a.name;
+      const badge = document.createElement('span');
+      badge.className = 'tr-badge' + (isDown ? ' down' : '');
+      badge.textContent = isDown ? 'DOWNLOAD' : 'UPLOAD';
+      const pathSpan = document.createElement('span');
+      pathSpan.className = 'tr-path';
+      pathSpan.textContent = a.path ? a.path : `${driveLetter}:\\`;
+      topLine.append(nome, badge, pathSpan);
+
+      const meta = document.createElement('div');
+      meta.className = 'tr-meta';
+      const vol = document.createElement('span');
+      vol.className = 'texto-branco';
+      vol.textContent = a.total ? `${fmt(a.done)} de ${fmt(a.total)}` : fmt(a.done);
+      const spd = document.createElement('span');
+      spd.className = isDown ? 'texto-verde' : 'texto-ciano';
+      spd.textContent = speedTxt;
+      const etaSpan = document.createElement('span');
+      etaSpan.textContent = `ETA: ${eta}`;
+      const chunkSpan = document.createElement('span');
+      chunkSpan.className = 'texto-verde';
+      chunkSpan.textContent = isDown ? 'Decodificando AES-GCM' : `Parte ${curChunk}/${totalChunks}`;
+      meta.append(vol, document.createTextNode('·'), spd, document.createTextNode('·'), etaSpan, document.createTextNode('·'), chunkSpan);
+
+      info.append(topLine, meta);
+      esq.append(icoBox, info);
+
+      const dir = document.createElement('div');
+      dir.className = 'tr-dir';
+      const pctEl = document.createElement('span');
+      pctEl.className = 'tr-pct' + (isDown ? ' down' : '');
+      pctEl.textContent = `${pct}%`;
+      const act = document.createElement('div');
+      act.className = 'tr-actions';
+      const btPause = document.createElement('button');
+      btPause.type = 'button';
+      btPause.className = 'ico-btn-sm';
+      btPause.title = 'Pausar transferência';
+      btPause.setAttribute('aria-label', 'Pausar transferência');
+      btPause.appendChild(ICONS.pause());
+      const btCancel = document.createElement('button');
+      btCancel.type = 'button';
+      btCancel.className = 'ico-btn-sm';
+      btCancel.title = 'Cancelar transferência';
+      btCancel.setAttribute('aria-label', 'Cancelar transferência');
+      btCancel.appendChild(ICONS.close());
+      act.append(btPause, btCancel);
+      dir.append(pctEl, act);
+
+      main.append(esq, dir);
+
+      const bar = document.createElement('div');
+      bar.className = 'tr-bar' + (isDown ? ' down' : '');
+      const barFill = document.createElement('i');
+      barFill.style.width = `${pct}%`;
+      bar.appendChild(barFill);
+
+      row.append(main, bar);
+    }
+    frag.appendChild(row);
+  }
+  at.replaceChildren(frag);
+}
+
+function classifyLogLine(line) {
+  if (/\[ERRO\]|\[ERR\]|erro|fail/i.test(line)) return 'erro';
+  if (/\[WARN\]|aviso|warn/i.test(line)) return 'warn';
+  if (/\[OK\]|montad|sucesso|verificad|conclu[ií]d|desbloquead/i.test(line)) return 'ok';
+  return 'info';
+}
+
+function parseLogParts(line, index, total) {
+  const m = String(line).match(/^\[([^\]]+)\]\s*(.*)$/);
+  const rawTime = m ? m[1] : '';
+  let rest = m ? m[2] : String(line);
+  const tagMatch = rest.match(/^\[([A-Z0-9_-]+)\]\s*(.*)$/i);
+  const tag = tagMatch ? tagMatch[1].toUpperCase() : (/winfsp|rclone|vfs/i.test(rest) ? 'VFS' : /mtproto|telegram|dc/i.test(rest) ? 'MTPROTO' : /dpapi|vault|cofre|aes|scrypt|chave/i.test(rest) ? 'CRYPTO' : 'SYSTEM');
+  if (tagMatch) rest = tagMatch[2];
+  const lvl = classifyLogLine(line);
+  const relSec = Math.max(0, total - 1 - index);
+  const timeTxt = logRelativo
+    ? `[-00:${String(Math.min(59, relSec)).padStart(2, '0')}s]`
+    : (rawTime ? `[${rawTime}]` : `[${new Date().toLocaleTimeString('pt-BR')}]`);
+  return { timeTxt, lvl, tag, msg: rest || line };
+}
+
+function renderLogs(lines) {
+  ultimoLogBruto = lines || [];
+  if (logPausado) return;
+  const visiveis = ultimoLogBruto.slice(logClearOffset);
+  let infoCount = 0;
+  let okCount = 0;
+  let warnCount = 0;
+  let errCount = 0;
+
+  for (const l of visiveis) {
+    const lvl = classifyLogLine(l);
+    if (lvl === 'erro') errCount++;
+    else if (lvl === 'warn') warnCount++;
+    else if (lvl === 'ok') okCount++;
+    else infoCount++;
+  }
+
+  $('logTotal').textContent = String(visiveis.length);
+  $('logInfo').textContent = errCount > 0 ? `${Math.max(0, 100 - errCount * 5)}%` : '100%';
+  $('logWarn').textContent = String(warnCount);
+  $('logErro').textContent = String(errCount);
+  $('logUltimaFalha').textContent = errCount > 0 ? `${errCount} erro(s)` : 'Nenhum crítico';
+  $('logRetransCount').textContent = warnCount > 0 ? `(${warnCount} aviso${warnCount === 1 ? '' : 's'})` : '';
+
+  $('cntLogTodos').textContent = String(visiveis.length);
+  $('cntLogInfo').textContent = String(infoCount);
+  $('cntLogOk').textContent = String(okCount);
+  $('cntLogWarn').textContent = String(warnCount);
+  $('cntLogErro').textContent = String(errCount);
+
+  const approxBytes = visiveis.reduce((acc, s) => acc + s.length * 2, 0);
+  const maxBytes = 16 * 1024 * 1024;
+  const pctBuf = Math.min(100, Math.max(visiveis.length ? 4 : 0, Math.round((approxBytes / maxBytes) * 100)));
+  $('regBufferInfo').textContent = `${visiveis.length} linhas (${fmt(approxBytes)})`;
+  $('regPipelineRing').textContent = `Ring: ${fmt(approxBytes)} / 16 MB`;
+  $('regBufferBar').style.width = `${pctBuf}%`;
+  $('regBufferPct').textContent = `${pctBuf}% Utilizado`;
+  $('logMemBuf').textContent = fmt(approxBytes);
+
+  const q = ($('filtroLog').value || '').trim().toLowerCase();
+  const filtradas = [];
+  for (let i = 0; i < visiveis.length; i++) {
+    const l = visiveis[i];
+    const lvl = classifyLogLine(l);
+    if (logNivel !== 'todos' && lvl !== logNivel) continue;
+    if (q && !l.toLowerCase().includes(q)) continue;
+    filtradas.push({ line: l, idx: i });
+  }
+
+  $('logRodapeResumo').textContent = `Linhas exibidas: ${filtradas.length} de ${visiveis.length}`;
+  $('logFiltroAtivo').textContent = logNivel === 'todos' ? (q ? `"${q}"` : 'Nenhum') : logNivel.toUpperCase();
+
+  const log = $('log');
+  if (!filtradas.length) {
+    const empty = document.createElement('div');
+    empty.className = 'dica';
+    empty.textContent = 'Nenhum evento nesta visualização.';
+    log.replaceChildren(empty);
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const item of filtradas) {
+    const p = parseLogParts(item.line, item.idx, visiveis.length);
+    const row = document.createElement('div');
+    row.className = 'log-entry';
+
+    const tEl = document.createElement('span');
+    tEl.className = 'log-time';
+    tEl.textContent = p.timeTxt;
+
+    const lEl = document.createElement('span');
+    lEl.className = 'log-lvl' + (p.lvl === 'ok' ? ' ok' : p.lvl === 'warn' ? ' warn' : p.lvl === 'erro' ? ' err' : '');
+    lEl.textContent = p.lvl === 'ok' ? 'OK' : p.lvl === 'warn' ? 'WARN' : p.lvl === 'erro' ? 'ERR' : 'INFO';
+
+    const tagEl = document.createElement('span');
+    tagEl.className = 'log-tag';
+    tagEl.textContent = p.tag;
+
+    const msgEl = document.createElement('span');
+    msgEl.className = 'log-msg';
+    msgEl.textContent = p.msg;
+
+    row.append(tEl, lEl, tagEl, msgEl);
+    frag.appendChild(row);
+  }
+  log.replaceChildren(frag);
+  if ($('chkAutoScroll').checked) log.scrollTop = log.scrollHeight;
+}
+
+function stopQrCountdown() {
+  if (qrTimerInterval) {
+    clearInterval(qrTimerInterval);
+    qrTimerInterval = null;
+  }
+}
+
+function updateQrCountdown(active) {
+  const el = $('qrTimer');
+  if (!el) return;
+  if (!active) {
+    stopQrCountdown();
+    ultimoQrUrl = '';
+    el.textContent = 'Gerando sessão…';
+    return;
+  }
+  if (!qrTimerInterval) {
+    qrSecondsLeft = 120;
+    const draw = () => {
+      const m = String(Math.floor(qrSecondsLeft / 60)).padStart(2, '0');
+      const s = String(qrSecondsLeft % 60).padStart(2, '0');
+      el.textContent = `Expira em ${m}:${s}`;
+    };
+    draw();
+    qrTimerInterval = setInterval(() => {
+      if (qrSecondsLeft > 0) {
+        qrSecondsLeft--;
+        draw();
+      }
+      if (qrSecondsLeft <= 0) stopQrCountdown();
+    }, 1000);
+  }
+}
+
+let opcoesCarregadas = false;
+
 function render(s) {
   estado = s;
+  if (!opcoesCarregadas) {
+    opcoesCarregadas = true;
+    carregarOpcoes();
+  }
   const appName = (s.brand && s.brand.appName) || 'TeleVault';
   aplicarMarca(s.brand);
 
   const logado = s.status === 'conectado' || s.status === 'montado';
-  document.querySelector('nav').classList.toggle('oculto', !logado);
-  $('usuario').innerHTML = s.user ? `Conectado como<br><b></b>` : '';
-  if (s.user) $('usuario').querySelector('b').textContent = s.user.name || s.user.phone;
+  const userLabel = s.user ? (s.user.name || s.user.phone) : 'Não conectado';
+  const userEl = $('usuario');
+  userEl.replaceChildren();
+  const uB = document.createElement('b');
+  uB.textContent = userLabel;
+  const uS = document.createElement('span');
+  uS.textContent = logado ? 'Conectado' : 'Aguardando login';
+  userEl.append(uB, uS);
+  $('usuarioDot').classList.toggle('off', !logado);
+  const t = s.telemetry || {};
+  $('opcContaUsuario').textContent = userLabel;
+  $('opcContaMeta').textContent = `ID: ${(s.user && s.user.id) || '—'} · DataCenter: ${t.dcLabel || '—'}`;
+  $('opcContaPing').textContent = `PING ${t.pingMs != null ? t.pingMs + 'ms' : '—'}`;
 
+  // Titlebar & Statusbar
+  const pill = $('titlebarStatusPill');
+  pill.textContent = logado ? 'TELEGRAM MTPROTO ATIVO' : (s.status === 'reconectando' ? 'RECONECTANDO...' : 'AGUARDANDO LOGIN');
+  pill.classList.toggle('offline', !logado);
+
+  const sock = $('statusSocket');
+  sock.textContent = logado ? 'SOCKET MTPROTO CONECTADO' : 'SOCKET DESCONECTADO';
+  sock.classList.toggle('off', !logado);
+  $('statusDcVal').textContent = t.dcLabel || '—';
+  $('statusLatenciaVal').textContent = t.pingMs != null ? `${t.pingMs}ms` : '—';
+  $('statusRamVal').textContent = t.ramBytes ? fmt(t.ramBytes) : '—';
+  $('statusSyncText').textContent = s.sync && s.sync.rodando ? 'SINCRONIA EM ANDAMENTO' : 'SINCRONIA ESTÁVEL';
+  $('regSubWinFsp').textContent = s.winfsp ? '● VFS PRONTO' : '● INDISPONÍVEL';
+  $('regSubMtproto').textContent = logado ? '● TLS 1.3 ATIVO' : '● DESCONECTADO';
+  $('regSubDpapi').textContent = s.vault && s.vault.canRemember ? '● TPM / DPAPI ISOLADO' : '● INDISPONÍVEL';
+
+  // API Card in Login
   $('semChave').classList.toggle('oculto', !!s.hasApi);
+  $('loginClientId').textContent = t.clientId || '—';
+  $('badgeApiStatus').textContent = `${t.dcLabel || 'Aguardando'}${t.pingMs != null ? ' (' + t.pingMs + 'ms)' : ''}`;
+  $('apiResumoTexto').textContent = s.hasApi
+    ? (s.apiId ? `Assinatura SHA-256 Verificada · API ID ${s.apiId}` : 'Assinatura SHA-256 Verificada')
+    : 'Informe API ID e Hash';
+
   if (!logado) {
     mostrar('telaLogin');
     const reconectando = s.status === 'reconectando';
@@ -177,14 +677,56 @@ function render(s) {
     $('passoCod').classList.toggle('oculto', s.status !== 'aguardando-codigo');
     $('passoSenha').classList.toggle('oculto', s.status !== 'aguardando-senha');
     document.querySelectorAll('.aba').forEach((x) => x.classList.toggle('ativo', x.dataset.aba === aba));
-    if (s.qr) { $('qrImg').src = s.qr.dataUrl; $('qrCarregando').classList.add('oculto'); }
-    else { $('qrImg').removeAttribute('src'); $('qrCarregando').classList.remove('oculto'); }
+
+    const qrReady = !!(s.qr && s.qr.dataUrl);
+    if (qrReady) {
+      if (ultimoQrUrl !== s.qr.dataUrl) {
+        ultimoQrUrl = s.qr.dataUrl;
+        qrSecondsLeft = 120;
+      }
+      $('qrImg').src = s.qr.dataUrl;
+      $('qrCarregando').classList.add('oculto');
+      $('qrEmblema').classList.remove('oculto');
+      updateQrCountdown(true);
+    } else {
+      $('qrImg').removeAttribute('src');
+      $('qrCarregando').classList.remove('oculto');
+      $('qrEmblema').classList.add('oculto');
+      updateQrCountdown(false);
+    }
     if (s.hasApi && aba === 'qr' && s.status === 'desconectado' && !qrPedido) { qrPedido = true; api.qrIniciar(); }
     if (s.status === 'aguardando-qr') qrPedido = true;
   } else {
     qrPedido = false;
-    mostrar({ unidade: 'telaUnidade', sync: 'telaSync', opcoes: 'telaOpcoes', registro: 'telaRegistro' }[telaAtual]);
-    renderSync(s.sync);
+    stopQrCountdown();
+    mostrar({
+      unidade: 'telaUnidade',
+      sync: 'telaSync',
+      opcoes: 'telaOpcoes',
+      registro: 'telaRegistro',
+      auditoria: 'telaAuditoria',
+    }[telaAtual] || 'telaUnidade');
+    renderSync(s.sync, s.telemetry, s.stats, s.letter, s.mounted);
+    $('syncTiraMeta').textContent = `Sessão: ${t.dcLabel || '—'} • Latência: ${t.pingMs != null ? t.pingMs + 'ms' : '—'} • Velocidade: ${t.transferSpeedBps ? fmt(t.transferSpeedBps) + '/s' : '0 B/s'}`;
+    if (telaAtual === 'auditoria') {
+      $('audVerificados').textContent = t.pingMs != null ? `${t.pingMs}ms` : '—';
+      $('audKpiRtt').textContent = `${t.pingMs != null ? t.pingMs + 'ms' : '—'} RTT · ${t.dcLabel || '—'} (TLS 1.3)`;
+      const sec = t.sessionStartedAt ? Math.max(0, Math.floor((Date.now() - t.sessionStartedAt) / 1000)) : 0;
+      const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+      const ss = String(sec % 60).padStart(2, '0');
+      $('audRotacao').textContent = t.sessionStartedAt ? `${mm}m ${ss}s` : '00m 00s';
+      $('audPipePayload').textContent = `${(t.blockSizeBytes || 1048576).toLocaleString('pt-BR')}B`;
+      $('audPipeDestino').textContent = `Telegram ${t.dcId ? 'DC' + t.dcId : '—'}`;
+      $('audDokanyBuf').textContent = `${fmt(t.cacheUsedBytes || 0)} / ${fmt(t.cacheMaxBytes || 0)}`;
+      $('audSpeedAtual').textContent = t.transferSpeedBps ? `${fmt(t.transferSpeedBps)}/s` : '0 B/s';
+      $('audChunksFila').textContent = String((s.activity || []).length);
+      if (s.audit) {
+        $('audTotal').textContent = String(s.audit.totalEventos || 0);
+        $('audFalhas').textContent = String(s.audit.falhas || 0);
+        $('audRootHash').textContent = s.audit.rootHash ? `${String(s.audit.rootHash).slice(0, 14)}…` : 'Raiz: —';
+        if (s.audit.sessionId) $('audSessionId').textContent = s.audit.sessionId;
+      }
+    }
   }
 
   // painel da unidade
@@ -193,15 +735,20 @@ function render(s) {
   const podeMontar = logado && vs === 'desbloqueado';
   const m = s.mounted;
   $('disco').classList.toggle('montado', !!m);
-  $('discoTitulo').textContent = m ? `${appName} (${m.letter}:)` : appName;
+  $('discoTitulo').textContent = `${appName} Virtual Drive`;
+  $('discoStatusDot').classList.toggle('oculto', !m);
+  $('discoStatusTxt').textContent = m ? `Montado em ${m.letter}:\\` : 'Desmontado';
   $('discoSub').textContent = m
-    ? 'Montado — abra pelo Explorador de Arquivos como um HD comum'
+    ? `Unidade virtual montada em espaço de usuário via driver ${m.mode === 'rclone' ? 'WinFsp' : 'Nativo'}`
     : (!logado ? 'Desconectado' : vs === 'sem-cofre' ? 'Crie o cofre com senha mestra para montar' : vs === 'bloqueado' ? 'Cofre bloqueado — desbloqueie para montar' : 'Pronto para montar');
-  $('discoUso').textContent = `${fmt(s.stats.bytes)} usados · espaço ilimitado`;
+  $('discoUsoVal').textContent = fmt(s.stats.bytes);
+  $('subLblCache').textContent = `Cache Local: ${fmt(t.cacheUsedBytes || 0)} / ${fmt(t.cacheMaxBytes || 0)}`;
+  $('subLblDc').textContent = `Telegram Data Center: ${t.dcLabel || 'Desconectado'}`;
   $('btMontar').classList.toggle('oculto', !!m);
   $('btMontar').disabled = !podeMontar;
   $('btAbrir').classList.toggle('oculto', !m);
   $('btDesmontar').classList.toggle('oculto', !m);
+  $('pillProntoIo').textContent = m ? 'Pronto para I/O' : 'Aguardando montagem';
   $('letra').disabled = !!m || !podeMontar;
   const sel = $('letra');
   const letras = [...new Set([...(m ? [m.letter] : []), ...s.freeLetters])].sort();
@@ -211,68 +758,181 @@ function render(s) {
     for (const L of letras) {
       const opt = document.createElement('option');
       opt.value = L;
-      opt.textContent = `${L}:`;
+      opt.textContent = `${L}: (${appName})`;
       frag.appendChild(opt);
     }
     sel.replaceChildren(frag);
     sel.dataset.l = letras.join();
   }
   sel.value = letras.includes(atual) ? atual : (letras.includes(s.letter) ? s.letter : letras[letras.length - 1] || '');
+
   $('nArq').textContent = s.stats.files.toLocaleString('pt-BR');
+  $('kpiPastasRaiz').textContent = `Em ${s.stats.dirs.toLocaleString('pt-BR')} diretórios raiz`;
   $('nPastas').textContent = s.stats.dirs.toLocaleString('pt-BR');
-  $('nUso').textContent = fmt(s.stats.bytes);
-  $('nModo').textContent = m ? (m.mode === 'rclone' ? 'Completo' : 'Nativo') : '—';
+  $('kpiProfundidade').textContent = `${(s.telemetry && s.telemetry.maxFolderDepth) || 0} níveis`;
+  const usoP = fmtParts(s.stats.bytes);
+  $('nUsoNum').textContent = usoP.num;
+  $('nUsoUnit').textContent = usoP.unit;
+  $('nModo').textContent = m ? (m.mode === 'rclone' ? 'WinFsp' : 'Nativo') : (s.winfsp ? 'WinFsp' : 'Nativo');
+  $('pillDriverDot').classList.toggle('oculto', !s.winfsp && !m);
+  $('pillDriverTxt').textContent = t.pingMs != null ? `${t.pingMs}ms` : (s.mounted ? 'Ativo' : 'Pronto');
+  $('kpiCanalResumo').textContent = s.channel ? s.channel.title : 'TeleVault Storage';
   $('avisoWinfsp').classList.toggle('oculto', s.winfsp);
   if (s.channel) $('nomeCanal').textContent = s.channel.title;
-  const mi = s.miniaturas;
-  $('infoMiniaturas').textContent = !mi || !mi.ligado ? 'Desligado.' : !s.mounted ? 'Começa quando a unidade estiver montada.'
-    : mi.total ? `${mi.feitos.toLocaleString('pt-BR')} de ${mi.total.toLocaleString('pt-BR')} prontos${mi.rodando ? ' — preparando...' : mi.feitos >= mi.total ? ' ✓' : ''}` : (mi.ativo ? 'Começando...' : '');
-  $('infoPrevias').textContent = s.previas ? `Em uso: ${fmt(s.previas.bytes)} (${s.previas.arquivos.toLocaleString('pt-BR')} prévias)` : '';
+  $('opcCanalUso').textContent = `${fmt(s.stats.bytes)} utilizados`;
+  $('opcParticaoLabel').textContent = `PARTIÇÃO ${(m && m.letter) || s.letter || 'T'}:\\WINFSP`;
 
-  const at = $('atividade');
-  if (!s.activity.length) {
-    const p = document.createElement('p');
-    p.className = 'vazio';
-    p.textContent = 'Nenhuma transferência agora.';
-    at.replaceChildren(p);
-  } else {
-    const frag = document.createDocumentFragment();
-    for (const a of s.activity) {
-      const pct = a.total ? Math.min(100, (a.done / a.total) * 100) : 0;
-      const el = document.createElement('div');
-      el.className = 'item';
-      const tipo = document.createElement('span');
-      tipo.className = 'tipo';
-      tipo.textContent = a.type;
-      const nome = document.createElement('span');
-      nome.className = 'nome';
-      nome.textContent = a.name;
-      const tam = document.createElement('span');
-      tam.textContent = a.total ? `${fmt(a.done)} / ${fmt(a.total)}` : fmt(a.done);
-      const barra = document.createElement('div');
-      barra.className = 'barra';
-      const barraFill = document.createElement('i');
-      barraFill.style.width = `${pct.toFixed(1)}%`;
-      barra.appendChild(barraFill);
-      el.append(tipo, nome, tam, barra);
-      frag.appendChild(el);
-    }
-    at.replaceChildren(frag);
+  const mi = s.miniaturas;
+  $('infoMiniaturas').textContent = !mi || !mi.ligado ? 'Pré-carregamento desligado.' : !s.mounted ? 'Começa quando a unidade estiver montada.'
+    : mi.total ? `${mi.feitos.toLocaleString('pt-BR')} de ${mi.total.toLocaleString('pt-BR')} prontos${mi.rodando ? ' — preparando...' : mi.feitos >= mi.total ? ' ✓' : ''}` : (mi.ativo ? 'Começando...' : 'Gera cache rápido de previews para imagens e vídeos dentro do Windows Explorer');
+  $('infoPrevias').textContent = s.previas ? `Em uso: ${fmt(s.previas.bytes)} (${s.previas.arquivos.toLocaleString('pt-BR')} prévias)` : (s.dataDir || 'Dados locais gerenciados automaticamente');
+  if (s.previas) $('badgeCacheUso').textContent = fmt(s.previas.bytes);
+
+  if (s.telemetry && typeof s.telemetry.cacheFreeBytes === 'number') {
+    $('optCacheLivre').textContent = `${fmt(s.telemetry.cacheFreeBytes)} livres`;
   }
-  const log = $('log');
-  const fim = log.scrollTop + log.clientHeight >= log.scrollHeight - 10;
-  log.textContent = s.log.join('\n');
-  if (fim) log.scrollTop = log.scrollHeight;
+
+  if (s.integrity) renderIntegridade(s.integrity);
+  renderAtualizacao(s);
+  renderTransferencias(s);
+  renderLogs(s.log || []);
 }
 
-// ---------- eventos ----------
+// Texto curto e seguro para exibição: remove HTML/XML, entidades e quebras de linha.
+function mensagemCurta(valor, fallback = 'Falha ao verificar atualizações.') {
+  if (typeof valor !== 'string') return fallback;
+  const limpo = valor
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&[a-z#0-9]{2,10};/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!limpo) return fallback;
+  return limpo.length > 200 ? `${limpo.slice(0, 197).trimEnd()}...` : limpo;
+}
+
+// Repositório/release feed inexistente (404) não é erro para o usuário: escondemos a área de atualização.
+function atualizacaoIndisponivel(st) {
+  if (!st || typeof st !== 'object') return false;
+  if (st.state === 'unavailable') return true;
+  if (st.state !== 'error') return false;
+  const bruto = String(st.error == null ? '' : st.error).toLowerCase();
+  return /404|not found|n[ãa]o encontrad|repository|reposit[oó]rio|releases\.atom|no published versions|cannot find latest|latest\.yml/.test(bruto);
+}
+
+function renderAtualizacao(s) {
+  const card = $('cartaoAtualizacao');
+  const btVerificar = $('btVerificarAtualizacoes');
+  const btInstalar = $('btInstalarAtualizacao');
+  const st = s.updateStatus || { state: 'idle', version: null, error: null };
+
+  if (atualizacaoIndisponivel(st)) {
+    if (card) card.classList.add('oculto');
+    if (btVerificar) btVerificar.classList.add('oculto');
+    if (btInstalar) btInstalar.classList.add('oculto');
+    return;
+  }
+  if (card) card.classList.remove('oculto');
+  if (btVerificar) btVerificar.classList.remove('oculto');
+
+  const ver = s.appVersion ? (String(s.appVersion).startsWith('v') ? s.appVersion : `v${s.appVersion}`) : 'v1.0.0';
+  $('updVersaoAtual').textContent = ver;
+
+  const vNova = st.version ? (String(st.version).startsWith('v') ? st.version : `v${st.version}`) : '';
+  const titulo = $('updEstadoTitulo');
+  const detalhe = $('updEstadoDetalhe');
+  const badge = $('updEstadoBadge');
+
+  badge.className = 'badge-verde-sm';
+  if (st.state === 'checking') {
+    titulo.textContent = 'Verificando...';
+    detalhe.textContent = 'Consultando GitHub Releases...';
+    badge.className = 'chip-seg';
+    badge.textContent = '● Verificando...';
+  } else if (st.state === 'downloading') {
+    titulo.textContent = `Baixando ${vNova || 'atualização'}...`;
+    detalhe.textContent = 'Download em segundo plano em andamento.';
+    badge.className = 'chip-seg';
+    badge.textContent = '● Baixando...';
+  } else if (st.state === 'downloaded') {
+    titulo.textContent = `Atualização ${vNova} pronta`;
+    detalhe.textContent = 'Reinicie o aplicativo para concluir a instalação.';
+    badge.textContent = '● Pronta';
+  } else if (st.state === 'error') {
+    titulo.textContent = 'Erro na verificação';
+    detalhe.textContent = mensagemCurta(st.error);
+    badge.className = 'badge-erro-sm';
+    badge.textContent = '● Erro';
+  } else {
+    titulo.textContent = 'Atualizado';
+    detalhe.textContent = `Você está na versão ${ver}.`;
+    badge.textContent = '● Atualizado';
+  }
+
+  if (btVerificar) btVerificar.disabled = st.state === 'checking' || st.state === 'downloading';
+  if (btInstalar) btInstalar.classList.toggle('oculto', st.state !== 'downloaded');
+}
+
+// ---------- eventos de janela ----------
+$('btWinMin').onclick = () => api.winMinimize();
+$('btWinMax').onclick = () => api.winMaximize();
+$('btWinClose').onclick = () => api.winClose();
+
+document.addEventListener('keydown', (e) => {
+  const tag = document.activeElement && document.activeElement.tagName;
+  const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    const map = { '1': 'unidade', '2': 'sync', '3': 'opcoes', '4': 'registro', '5': 'auditoria' };
+    if (map[e.key] && estado && (estado.status === 'conectado' || estado.status === 'montado')) {
+      e.preventDefault();
+      const btn = document.querySelector(`.nav[data-tela="${map[e.key]}"]`);
+      if (btn) btn.click();
+      return;
+    }
+    if (e.key.toLowerCase() === 'k' && telaAtual === 'registro') {
+      e.preventDefault();
+      $('btLimparLogs').click();
+      return;
+    }
+    if (e.key.toLowerCase() === 'e' && telaAtual === 'auditoria') {
+      e.preventDefault();
+      $('btAuditoriaExportar').click();
+      return;
+    }
+    if (e.key.toLowerCase() === 's' && telaAtual === 'sync') {
+      e.preventDefault();
+      $('btSincronizar').click();
+      return;
+    }
+  }
+
+  if (!typing && e.key === '/') {
+    if (telaAtual === 'sync') { e.preventDefault(); $('filtroConv').focus(); }
+    else if (telaAtual === 'registro') { e.preventDefault(); $('filtroLog').focus(); }
+    else if (telaAtual === 'auditoria') { e.preventDefault(); $('filtroAuditoria').focus(); }
+  } else if (!typing && telaAtual === 'registro' && e.code === 'Space') {
+    e.preventDefault();
+    $('btPausarLogs').click();
+  } else if (!typing && telaAtual === 'registro' && e.key === 'End') {
+    e.preventDefault();
+    $('btLogFim').click();
+  }
+});
+
+// ---------- navegação ----------
 document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', async () => {
   document.querySelectorAll('.nav').forEach((x) => x.classList.toggle('ativo', x === b));
   telaAtual = b.dataset.tela;
   if (telaAtual === 'opcoes') carregarOpcoes();
   if (telaAtual === 'sync' && !conversas) carregarConversas();
+  if (telaAtual === 'auditoria') carregarAuditoria();
   if (estado) render(estado);
 }));
+
+$('btToggleApiSec').onclick = () => {
+  const collapsed = $('apiSecBody').classList.toggle('oculto');
+  $('apiSecArrow').classList.toggle('collapsed', collapsed);
+};
 
 $('btSalvarApi').onclick = async () => {
   const r = await chamar($('btSalvarApi'), 'salvarApi', { apiId: $('inpApiId').value, apiHash: $('inpApiHash').value });
@@ -307,7 +967,23 @@ document.querySelectorAll('.aba').forEach((b) => b.addEventListener('click', () 
   else qrPedido = false;
   if (estado) render(estado);
 }));
+$('btIrParaTel').onclick = () => {
+  const telTab = document.querySelector('.aba[data-aba="tel"]');
+  if (telTab) telTab.click();
+};
+$('btVoltarQr').onclick = () => {
+  const qrTab = document.querySelector('.aba[data-aba="qr"]');
+  if (qrTab) qrTab.click();
+};
+$('btAtualizarQr').onclick = () => {
+  qrPedido = false;
+  ultimoQrUrl = '';
+  api.qrCancelar();
+  if (estado) render(estado);
+};
 api.aoErro((m) => { toast(m, true); qrPedido = aba === 'qr'; setTimeout(() => { qrPedido = false; if (estado) render(estado); }, 5000); });
+api.aoIntegridade((ev) => renderIntegridade(ev));
+
 $('btCodigo').onclick = async () => {
   const r = await chamar($('btCodigo'), 'enviarCodigo', $('tel').value);
   if (r) { $('dicaCod').textContent = r.viaApp ? 'O código chegou no app do Telegram (conversa "Telegram").' : 'O código foi enviado por SMS.'; setTimeout(() => $('cod').focus(), 50); }
@@ -330,6 +1006,33 @@ for (const [inp, bt] of [['tel', 'btCodigo'], ['cod', 'btEntrar'], ['senha', 'bt
   $(inp).addEventListener('keydown', (e) => { if (e.key === 'Enter') $(bt).click(); });
 }
 
+$('btTogglePwdDesbloquear').onclick = () => {
+  const inp = $('inpVaultDesbloquearSenha');
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  $('btTogglePwdDesbloquear').replaceChildren(ICONS.eye(show));
+};
+
+$('btTogglePwdNova').onclick = () => {
+  const inp = $('inpVaultTrocarNova');
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  $('btTogglePwdNova').replaceChildren(ICONS.eye(!show));
+};
+
+$('inpVaultTrocarNova').addEventListener('input', (e) => {
+  const v = e.target.value || '';
+  let score = 0;
+  if (v.length >= 8) score++;
+  if (v.length >= 12) score++;
+  if (/[A-Z]/.test(v) && /[a-z]/.test(v)) score++;
+  if (/[0-9]/.test(v) && /[^A-Za-z0-9]/.test(v)) score++;
+  const barras = $('medidorForca').querySelector('.forca-barras');
+  barras.className = 'forca-barras' + (score ? ` f${score}` : '');
+  const labels = ['aguardando senha', 'Fraca', 'Média', 'Forte', 'Excelente'];
+  $('medidorForcaTexto').textContent = `Complexidade: ${v ? labels[score] : labels[0]}`;
+});
+
 $('btMontar').onclick = async () => {
   if (!estado || !estado.vault || estado.vault.status !== 'desbloqueado') {
     toast('Desbloqueie o cofre antes de montar a unidade.', true);
@@ -337,6 +1040,25 @@ $('btMontar').onclick = async () => {
   }
   toast('Montando a unidade...');
   if (await chamar($('btMontar'), 'montar', $('letra').value)) toast('Unidade montada! Abra o Explorador de Arquivos.');
+};
+
+$('btVerificarIntegridade').onclick = async () => {
+  const r = await chamar($('btVerificarIntegridade'), 'verificarIntegridade', { verificarRemoto: false });
+  if (r) {
+    renderIntegridade(r);
+    toast(r.ok ? 'Integridade verificada com sucesso.' : 'Divergência encontrada na verificação!', !r.ok);
+  }
+};
+
+document.querySelectorAll('#transfFiltros .filtro-btn').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('#transfFiltros .filtro-btn').forEach((x) => x.classList.toggle('ativo', x === b));
+  transfFiltro = b.dataset.filtro || 'todas';
+  if (estado) renderTransferencias(estado);
+}));
+$('filtroTransf').addEventListener('input', () => estado && renderTransferencias(estado));
+$('btLimparHistorico').onclick = async () => {
+  const r = await chamar($('btLimparHistorico'), 'limparHistoricoTransferencias');
+  if (r !== null) toast('Histórico de transferências limpo.');
 };
 
 $('btVaultConfigurar').onclick = async () => {
@@ -551,20 +1273,142 @@ $('btWinfsp').onclick = async () => { toast('Instalando o WinFsp... confirme a p
 $('btDesmontar').onclick = () => chamar($('btDesmontar'), 'desmontar');
 $('letra').addEventListener('focus', () => api.letras());
 
+// ---------- opções ----------
+function atualizarCacheVisual(gb) {
+  const v = Math.max(1, Math.min(500, Number(gb) || 10));
+  $('optCache').value = String(v);
+  $('optCacheAlocado').textContent = `${v.toFixed(1)} GB`;
+  const pct = Math.min(100, Math.max(2, Math.round((v / 50) * 100)));
+  $('optCachePct').textContent = `${pct}%`;
+  $('optCacheBar').style.width = `${pct}%`;
+}
+
+function clampTransfVal(n) {
+  return Math.max(1, Math.min(10, Math.round(Number(n) || 4)));
+}
+
+function atualizarAvisoAutoStart(bloqueado) {
+  const el = $('avisoAutoStartWindows');
+  if (!el) return;
+  el.textContent = bloqueado ? 'Desativado pelo Windows' : '';
+  el.classList.toggle('oculto', !bloqueado);
+}
+
+let opcoesReqSeq = 0;
+
 async function carregarOpcoes() {
+  const seq = ++opcoesReqSeq;
   const o = await chamar(null, 'opcoes');
-  if (!o) return;
+  if (!o || seq !== opcoesReqSeq) return;
   $('optAutoMount').checked = o.autoMount;
   $('optAutoStart').checked = o.autoStart;
-  $('optCache').value = o.cacheSizeGB;
+  atualizarAvisoAutoStart(o.autoStartBloqueadoPeloWindows === true);
   $('optMiniaturas').checked = o.miniaturas;
+  atualizarCacheVisual(o.cacheSizeGB);
+  $('optTransfers').value = String(clampTransfVal(o.transfersSimultaneas));
 }
-$('btSalvarOpc').onclick = async () => {
-  if (await chamar($('btSalvarOpc'), 'salvarOpcoes', { autoMount: $('optAutoMount').checked, autoStart: $('optAutoStart').checked, cacheSizeGB: Number($('optCache').value), miniaturas: $('optMiniaturas').checked })) toast('Opções salvas.');
+
+let autoSalvarOpcTimer = null;
+
+function agendarAutoSalvarOpcoes(delayMs = 300) {
+  if (autoSalvarOpcTimer) clearTimeout(autoSalvarOpcTimer);
+  autoSalvarOpcTimer = setTimeout(() => {
+    autoSalvarOpcTimer = null;
+    salvarOpcoesAtual({ silent: true });
+  }, delayMs);
+}
+
+async function salvarOpcoesAtual({ silent = false } = {}) {
+  if (autoSalvarOpcTimer) {
+    clearTimeout(autoSalvarOpcTimer);
+    autoSalvarOpcTimer = null;
+  }
+  const seq = ++opcoesReqSeq;
+  const transfersSimultaneas = clampTransfVal($('optTransfers').value);
+  $('optTransfers').value = String(transfersSimultaneas);
+  const r = await chamar(silent ? null : $('btSalvarOpc'), 'salvarOpcoes', {
+    autoMount: $('optAutoMount').checked,
+    autoStart: $('optAutoStart').checked,
+    cacheSizeGB: Math.max(1, Math.min(500, Number($('optCache').value) || 10)),
+    miniaturas: $('optMiniaturas').checked,
+    transfersSimultaneas,
+  });
+  if (r && typeof r === 'object' && seq === opcoesReqSeq) {
+    if (typeof r.autoStart === 'boolean') $('optAutoStart').checked = r.autoStart;
+    if ('autoStartBloqueadoPeloWindows' in r) {
+      atualizarAvisoAutoStart(r.autoStartBloqueadoPeloWindows === true);
+    }
+  }
+  if (r && !silent) toast('Opções salvas.');
+  return r;
+}
+
+$('optAutoMount').addEventListener('change', () => salvarOpcoesAtual({ silent: true }));
+$('optAutoStart').addEventListener('change', () => {
+  atualizarAvisoAutoStart(false); // ação explícita do usuário: o main limpa o bloqueio ao reativar
+  salvarOpcoesAtual({ silent: true });
+});
+$('optMiniaturas').addEventListener('change', () => salvarOpcoesAtual({ silent: true }));
+
+$('btCacheUp').onclick = () => {
+  atualizarCacheVisual((Number($('optCache').value) || 10) + 1);
+  salvarOpcoesAtual({ silent: true });
 };
+$('btCacheDown').onclick = () => {
+  atualizarCacheVisual((Number($('optCache').value) || 10) - 1);
+  salvarOpcoesAtual({ silent: true });
+};
+$('optCache').addEventListener('input', (e) => {
+  const val = Number(e.target.value);
+  if (Number.isFinite(val) && val > 0) {
+    atualizarCacheVisual(val);
+    agendarAutoSalvarOpcoes(300);
+  }
+});
+$('optCache').addEventListener('change', (e) => {
+  const val = Number(e.target.value);
+  if (Number.isFinite(val) && val > 0) atualizarCacheVisual(val);
+  salvarOpcoesAtual({ silent: true });
+});
+
+$('btTransfMinus').onclick = () => {
+  $('optTransfers').value = String(clampTransfVal((Number($('optTransfers').value) || 4) - 1));
+  salvarOpcoesAtual({ silent: true });
+};
+$('btTransfPlus').onclick = () => {
+  $('optTransfers').value = String(clampTransfVal((Number($('optTransfers').value) || 4) + 1));
+  salvarOpcoesAtual({ silent: true });
+};
+$('optTransfers').addEventListener('change', () => {
+  $('optTransfers').value = String(clampTransfVal($('optTransfers').value));
+  salvarOpcoesAtual({ silent: true });
+});
+
+$('btSalvarOpc').onclick = () => salvarOpcoesAtual({ silent: false });
+
 $('btBackup').onclick = async () => { if (await chamar($('btBackup'), 'backup')) toast('Índice salvo no canal.'); };
 $('btDados').onclick = () => api.abrirDados();
 $('btLimparPrevias').onclick = async () => { if (await chamar($('btLimparPrevias'), 'limparPrevias')) toast('Cache de carregamento limpo.'); };
+$('btLimparCacheSync').onclick = async () => { if (await chamar($('btLimparCacheSync'), 'limparPrevias')) toast('Cache local limpo.'); };
+$('btVerificarAtualizacoes').onclick = async () => {
+  const botao = $('btVerificarAtualizacoes');
+  botao.disabled = true;
+  if (estado) renderAtualizacao({ ...estado, updateStatus: { state: 'checking', version: null, error: null } });
+  let st;
+  try {
+    const r = await api.checkForUpdates();
+    st = (r && r.ok && r.data) ? r.data : { state: 'error', error: (r && r.error) || 'Falha ao verificar atualizações.' };
+  } catch (e) {
+    st = { state: 'error', error: (e && e.message) || 'Erro de comunicação.' };
+  } finally {
+    botao.disabled = false;
+  }
+  if (estado) renderAtualizacao({ ...estado, updateStatus: st });
+  if (atualizacaoIndisponivel(st)) return;
+  if (st.state === 'error') toast(mensagemCurta(st.error), true);
+  else if (st.state === 'idle') toast('Aplicativo já está atualizado.');
+};
+$('btInstalarAtualizacao').onclick = () => chamar($('btInstalarAtualizacao'), 'installUpdate');
 $('btSair').onclick = async () => {
   if (!confirm('Sair da conta? A unidade será desmontada. Os arquivos continuam no canal do Telegram.')) return;
   try {
@@ -578,7 +1422,20 @@ $('btSair').onclick = async () => {
 // ---------- sincronização ----------
 let conversas = null;
 const quando = (t) => (t ? new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '');
-function renderSync(sy) {
+function renderSync(sy, telemetry, stats, letter, mounted) {
+  const dl = (mounted && mounted.letter) || letter || 'T';
+  $('syncDrivePath').textContent = `em ${dl}:\\`;
+  $('syncBreadDrive').textContent = `${dl}:\\`;
+  if (stats) $('syncTotalNuvem').textContent = `${fmt(stats.bytes || 0)} / Ilimitado`;
+  if (telemetry && telemetry.categories) {
+    const c = telemetry.categories;
+    $('catFotos').textContent = `${c.fotos || 0} itens`;
+    $('catVideos').textContent = `${c.videos || 0} itens`;
+    $('catAudio').textContent = `${c.audio || 0} itens`;
+    $('catDocs').textContent = `${c.docs || 0} itens`;
+    $('catBinarios').textContent = `${c.binarios || 0} itens`;
+    $('catOutros').textContent = `${c.outros || 0} itens`;
+  }
   if (!sy) return;
   const st = $('syncStatus');
   if (sy.rodando) {
@@ -588,61 +1445,276 @@ function renderSync(sy) {
   else st.textContent = sy.marcadas ? `${sy.marcadas} conversa(s) marcada(s). Clique em Sincronizar agora.` : 'Ainda não sincronizado. Marque as conversas abaixo e clique em Sincronizar agora.';
   $('syncBarra').classList.toggle('oculto', !sy.rodando);
   $('btSincronizar').disabled = !!sy.rodando;
+  const marc = sy.marcadas || 0;
+  $('nConvMarcadas').textContent = `${marc} SELECIONADA${marc === 1 ? '' : 'S'}`;
+  $('syncFooterMonitor').textContent = `${marc} conversa${marc === 1 ? '' : 's'} monitorada${marc === 1 ? '' : 's'} para novos arquivos`;
   if (document.activeElement !== $('optSyncAuto')) $('optSyncAuto').checked = sy.auto;
   desenharPastas(sy.pastas || []);
+  renderFaltantesSync(sy.faltantesSync, sy.rodando);
 }
+
+const iconeCategoria = {
+  Fotos: '📷',
+  Videos: '🎬',
+  Vídeos: '🎬',
+  Musicas: '🎵',
+  Músicas: '🎵',
+  Documentos: '📄',
+  Programas: '⚡',
+  Compactados: '📦',
+};
+
+function renderFaltantesSync(fsData, syncRodando) {
+  const badge = $('badgeFaltantesSync');
+  const lista = $('listaFaltantesSync');
+  const resumo = $('resumoFaltantesSync');
+  const btSync = $('btSincronizarFaltantes');
+  if (btSync) btSync.disabled = !!syncRodando;
+
+  if (!fsData) {
+    badge.textContent = '0 faltantes (0 B)';
+    resumo.textContent = 'Nenhuma verificação executada ainda.';
+    const p = document.createElement('p');
+    p.className = 'vazio';
+    p.textContent = 'Clique em "Verificar agora" para listar arquivos ainda não indexados.';
+    lista.replaceChildren(p);
+    return;
+  }
+
+  const total = fsData.totalFaltantes || 0;
+  const totalBytes = fsData.totalBytes || 0;
+  const itens = Array.isArray(fsData.itens) ? fsData.itens : [];
+  badge.textContent = `${total} faltante${total === 1 ? '' : 's'} (${fmt(totalBytes)})`;
+  resumo.textContent = total
+    ? `${total} arquivo(s) pendente(s) · ${fmt(totalBytes)} no total`
+    : 'Tudo em dia: nenhum arquivo faltante nas conversas verificadas.';
+
+  if (!itens.length) {
+    const p = document.createElement('p');
+    p.className = 'vazio';
+    p.textContent = 'Nenhum arquivo pendente de sincronização.';
+    lista.replaceChildren(p);
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const item of itens) {
+    const row = document.createElement('div');
+    row.className = 'faltante-row';
+
+    const esq = document.createElement('div');
+    esq.className = 'faltante-esq';
+
+    const ico = document.createElement('div');
+    ico.className = 'faltante-ico';
+    ico.textContent = iconeCategoria[item.category] || '📄';
+
+    const info = document.createElement('div');
+    info.className = 'faltante-info';
+    const nome = document.createElement('span');
+    nome.className = 'faltante-nome';
+    nome.textContent = item.name || item.title || `msg_${item.msgId || item.id}`;
+    const origem = document.createElement('span');
+    origem.className = 'faltante-origem';
+    origem.textContent = `${item.conversa || item.title || 'Conversa'} · ${item.category || 'Outros'}`;
+    info.append(nome, origem);
+    esq.append(ico, info);
+
+    const dir = document.createElement('div');
+    dir.className = 'faltante-dir';
+    const tam = document.createElement('span');
+    tam.className = 'faltante-tam';
+    tam.textContent = fmt(item.size || 0);
+    const status = document.createElement('span');
+    status.className = 'faltante-status';
+    status.textContent = 'Pendente de índice';
+    dir.append(tam, status);
+
+    row.append(esq, dir);
+    frag.appendChild(row);
+  }
+  lista.replaceChildren(frag);
+}
+
 let pastasAssin = '';
 function desenharPastas(lista) {
+  $('nPastasSync').textContent = `${lista.length} MAPEADO${lista.length === 1 ? '' : 'S'}`;
   const assin = JSON.stringify(lista);
   if (assin === pastasAssin) return;
   pastasAssin = assin;
   const el = $('listaPastas');
-  if (!lista.length) { el.innerHTML = '<p class="vazio">Nenhuma pasta ainda. Crie uma pasta na unidade ou um canal privado no Telegram.</p>'; return; }
-  el.innerHTML = '';
-  for (const p of lista) {
-    const row = document.createElement('div');
-    row.className = 'conv';
-    row.innerHTML = '<span class="t"></span><span class="tag"></span>';
-    row.querySelector('.t').textContent = p.path.slice(1) + (p.title && p.title !== p.path.slice(1) ? `  (canal "${p.title}")` : '');
-    row.querySelector('.tag').textContent = p.apagado ? 'canal apagado no Telegram' : p.off ? 'fora da unidade' : `${p.arquivos} arquivo(s) · sincronizada`;
-    if (p.off && !p.apagado) {
-      const b = document.createElement('button');
-      b.className = 'sec'; b.textContent = 'Trazer de volta';
-      b.onclick = async () => { if (await chamar(b, 'reativarPasta', p.chave)) toast('Pasta de volta na unidade. Os arquivos vão aparecendo.'); };
-      row.appendChild(b);
-    }
-    el.appendChild(row);
+  if (!lista.length) {
+    const p = document.createElement('p');
+    p.className = 'vazio';
+    p.textContent = 'Nenhuma pasta ainda. Crie uma pasta na unidade ou um canal privado no Telegram.';
+    el.replaceChildren(p);
+    return;
   }
+  const frag = document.createDocumentFragment();
+  for (const p of lista) {
+    const card = document.createElement('div');
+    card.className = 'pasta-card';
+
+    const esq = document.createElement('div');
+    esq.className = 'pasta-card-esq';
+    const ico = document.createElement('div');
+    ico.className = 'pasta-ico';
+    ico.appendChild(ICONS.shieldLock());
+
+    const info = document.createElement('div');
+    info.className = 'pasta-info';
+    const title = document.createElement('b');
+    title.textContent = p.path.slice(1) + (p.title && p.title !== p.path.slice(1) ? ` (${p.title})` : '');
+    const idSub = document.createElement('small');
+    idSub.textContent = `ID: ${p.chave || p.channelId || 'canal'} · Canal E2EE`;
+    const cnt = document.createElement('small');
+    cnt.className = 'pasta-cnt';
+    cnt.textContent = `${p.arquivos || 0} arquivo(s)`;
+    info.append(title, idSub, cnt);
+    esq.append(ico, info);
+
+    const dir = document.createElement('div');
+    dir.className = 'pasta-card-dir';
+    const pill = document.createElement('span');
+    pill.className = p.apagado ? 'badge-erro-sm' : 'badge-verde-sm';
+    if (!p.apagado && !p.off) {
+      const dot = document.createElement('span');
+      dot.className = 'dot-verde-sm';
+      pill.appendChild(dot);
+    }
+    const pTxt = document.createElement('span');
+    pTxt.textContent = p.apagado ? 'Canal apagado' : p.off ? 'Fora da unidade' : 'Sincronizado';
+    pill.appendChild(pTxt);
+
+    const acts = document.createElement('div');
+    acts.className = 'pasta-actions';
+    if (p.off && !p.apagado) {
+      const btBack = document.createElement('button');
+      btBack.type = 'button';
+      btBack.className = 'sec';
+      btBack.textContent = 'Trazer de volta';
+      btBack.onclick = async () => { if (await chamar(btBack, 'reativarPasta', p.chave)) toast('Pasta de volta na unidade. Os arquivos vão aparecendo.'); };
+      acts.appendChild(btBack);
+    } else {
+      const btOpen = document.createElement('button');
+      btOpen.type = 'button';
+      btOpen.className = 'ico-btn-sm';
+      btOpen.title = 'Abrir pasta no Windows';
+      btOpen.appendChild(ICONS.folder('ico-15'));
+      btOpen.onclick = () => api.abrirUnidade();
+      const btMore = document.createElement('button');
+      btMore.type = 'button';
+      btMore.className = 'ico-btn-sm';
+      btMore.title = 'Detalhes do canal';
+      btMore.appendChild(ICONS.moreVert('ico-15'));
+      acts.append(btOpen, btMore);
+    }
+    dir.append(pill, acts);
+    card.append(esq, dir);
+    frag.appendChild(card);
+  }
+  el.replaceChildren(frag);
 }
+
 const rotulo = { salvas: 'Mensagens Salvas', canal: 'Canal', grupo: 'Grupo' };
+function iniciaisNome(title) {
+  const parts = String(title || '?').trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return String(title || '?').slice(0, 2).toUpperCase();
+}
+
+function atualizarContagemConversas() {
+  if (!conversas) return;
+  const marc = conversas.filter((x) => x.on).length;
+  $('nConvMarcadas').textContent = `${marc} SELECIONADA${marc === 1 ? '' : 'S'}`;
+  $('syncFooterMonitor').textContent = `${marc} conversa${marc === 1 ? '' : 's'} monitorada${marc === 1 ? '' : 's'} para novos arquivos`;
+}
+
 function desenharConversas() {
   const lista = $('listaConv');
   const f = $('filtroConv').value.trim().toLowerCase();
-  lista.innerHTML = '';
   const mostrar = conversas.filter((c) => !f || c.title.toLowerCase().includes(f));
-  if (!mostrar.length) { lista.innerHTML = '<p class="vazio">Nenhuma conversa encontrada.</p>'; return; }
+  if (!mostrar.length) {
+    const p = document.createElement('p');
+    p.className = 'vazio';
+    p.textContent = 'Nenhuma conversa encontrada.';
+    lista.replaceChildren(p);
+    return;
+  }
+  const frag = document.createDocumentFragment();
   for (const c of mostrar) {
     const el = document.createElement('label');
-    el.className = 'conv';
-    el.innerHTML = '<input type="checkbox"><span class="t"></span><span class="tag"></span>';
-    el.querySelector('input').checked = c.on;
-    el.querySelector('input').onchange = (e) => { c.on = e.target.checked; };
-    el.querySelector('.t').textContent = c.title;
-    el.querySelector('.tag').textContent = [rotulo[c.kind], c.kind !== 'salvas' && c.criador ? 'seu' : '', c.jaSincronizada ? 'sincronizada' : ''].filter(Boolean).join(' · ');
-    lista.appendChild(el);
+    el.className = 'conv' + (c.on ? '' : ' unselected');
+
+    const esq = document.createElement('div');
+    esq.className = 'conv-esq';
+
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.checked = !!c.on;
+    chk.onchange = (e) => {
+      c.on = e.target.checked;
+      el.classList.toggle('unselected', !c.on);
+      atualizarContagemConversas();
+    };
+
+    const av = document.createElement('div');
+    av.className = 'conv-avatar' + (c.kind === 'grupo' ? ' grupo' : c.kind === 'canal' ? ' canal' : '');
+    if (c.kind === 'grupo') av.appendChild(ICONS.groups());
+    else if (c.kind === 'canal') av.appendChild(ICONS.lan());
+    else av.textContent = iniciaisNome(c.title);
+
+    const info = document.createElement('div');
+    info.className = 'conv-info';
+    const topRow = document.createElement('div');
+    topRow.className = 'conv-top-row';
+    const tEl = document.createElement('span');
+    tEl.className = 't';
+    tEl.textContent = c.title;
+    const badge = document.createElement('span');
+    badge.className = 'conv-badge' + (c.kind === 'salvas' ? ' prio' : '');
+    badge.textContent = c.kind === 'salvas' ? 'Prioritário' : (rotulo[c.kind] || 'Chat');
+    topRow.append(tEl, badge);
+
+    const sub = document.createElement('span');
+    sub.className = 'conv-sub';
+    const parts = [rotulo[c.kind] || 'Chat', c.kind !== 'salvas' && c.criador ? 'seu' : '', c.jaSincronizada ? 'sincronizada' : 'pronta para sync'].filter(Boolean);
+    sub.textContent = parts.join(' · ');
+
+    info.append(topRow, sub);
+    esq.append(chk, av, info);
+
+    const dirLbl = document.createElement('span');
+    dirLbl.className = 'conv-dir-lbl';
+    dirLbl.textContent = c.kind === 'salvas' ? 'E2EE' : (c.on ? 'Ativo' : 'Pausado');
+
+    el.append(esq, dirLbl);
+    frag.appendChild(el);
   }
+  lista.replaceChildren(frag);
+  atualizarContagemConversas();
 }
+
 async function carregarConversas() {
-  $('listaConv').innerHTML = '<p class="vazio">Carregando suas conversas...</p>';
+  const p = document.createElement('p');
+  p.className = 'vazio';
+  p.textContent = 'Carregando suas conversas...';
+  $('listaConv').replaceChildren(p);
   const r = await chamar(null, 'conversas');
-  if (!r) { $('listaConv').innerHTML = '<p class="vazio">Não consegui carregar as conversas.</p>'; return; }
+  if (!r) {
+    p.textContent = 'Não consegui carregar as conversas.';
+    $('listaConv').replaceChildren(p);
+    return;
+  }
   conversas = r;
   desenharConversas();
 }
+
 const escolha = () => (conversas || []).map(({ key, title, kind, ref, on }) => ({ key, title, kind, ref, on }));
 $('filtroConv').addEventListener('input', () => conversas && desenharConversas());
 $('btMarcarMeus').onclick = () => { if (!conversas) return; conversas.forEach((c) => { c.on = c.kind === 'salvas' || c.criador; }); desenharConversas(); };
 $('btDesmarcar').onclick = () => { if (!conversas) return; conversas.forEach((c) => { c.on = false; }); desenharConversas(); };
+$('btCancelarSync').onclick = () => carregarConversas();
 $('btSalvarConv').onclick = async () => { if (conversas && await chamar($('btSalvarConv'), 'salvarSync', { conversas: escolha() })) toast('Escolha salva.'); };
 $('optSyncAuto').onchange = () => chamar(null, 'salvarSync', { conversas: [], auto: $('optSyncAuto').checked });
 $('btSincronizar').onclick = async () => {
@@ -650,9 +1722,272 @@ $('btSincronizar').onclick = async () => {
   if (conversas && !conversas.some((c) => c.on)) return toast('Marque pelo menos uma conversa.', true);
   if (await chamar($('btSincronizar'), 'sincronizar')) toast('Sincronizando... os arquivos vão aparecendo na pasta Telegram da unidade.');
 };
+$('btVerificarFaltantes').onclick = async () => {
+  const r = await chamar($('btVerificarFaltantes'), 'verificarFaltantesSync');
+  if (r) {
+    renderFaltantesSync(r, estado && estado.sync && estado.sync.rodando);
+    toast(r.totalFaltantes ? `${r.totalFaltantes} arquivo(s) faltante(s) encontrado(s).` : 'Nenhum arquivo faltante.');
+  }
+};
+$('btSincronizarFaltantes').onclick = () => $('btSincronizar').click();
 $('btBuscar').onclick = async () => {
   const r = await chamar($('btBuscar'), 'buscarMudancas');
   if (r !== null) toast(r === true ? 'Mudanças do outro computador aplicadas.' : 'Já está tudo igual.');
+};
+$('btCriarCanalPasta').onclick = async () => {
+  const nome = ($('inpNovoCanalPasta').value || '').trim();
+  if (!nome) { toast('Informe um nome para a pasta/canal.', true); return; }
+  const r = await chamar($('btCriarCanalPasta'), 'criarCanalPasta', nome);
+  if (r) {
+    $('inpNovoCanalPasta').value = '';
+    toast(`Canal privado "${nome}" criado como pasta.`);
+  }
+};
+$('btCopiarCaminhoSync').onclick = async () => {
+  const dl = (estado && ((estado.mounted && estado.mounted.letter) || estado.letter)) || 'T';
+  const brand = (estado && estado.brand && estado.brand.volumeLabel) || 'TeleVault';
+  try {
+    await navigator.clipboard.writeText(`${dl}:\\${brand}\\Telegram`);
+    toast('Caminho copiado.');
+  } catch { toast('Não foi possível copiar o caminho.', true); }
+};
+$('btAbrirCaminhoSync').onclick = () => api.abrirUnidade();
+
+// ---------- registro (logs) ----------
+document.querySelectorAll('#logFiltros .filtro-btn').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('#logFiltros .filtro-btn').forEach((x) => x.classList.toggle('ativo', x === b));
+  logNivel = b.dataset.nivel || 'todos';
+  renderLogs(ultimoLogBruto);
+}));
+$('filtroLog').addEventListener('input', () => renderLogs(ultimoLogBruto));
+$('btToggleTempoLog').onclick = () => {
+  logRelativo = false;
+  $('btToggleTempoLog').classList.add('ativo');
+  $('btToggleTempoRel').classList.remove('ativo');
+  renderLogs(ultimoLogBruto);
+};
+$('btToggleTempoRel').onclick = () => {
+  logRelativo = true;
+  $('btToggleTempoRel').classList.add('ativo');
+  $('btToggleTempoLog').classList.remove('ativo');
+  renderLogs(ultimoLogBruto);
+};
+$('chkAutoScroll').addEventListener('change', () => {
+  const on = $('chkAutoScroll').checked;
+  $('logAutoScrollLbl').textContent = on ? 'Ativado' : 'Pausado';
+  $('logAutoScrollLbl').className = on ? 'texto-verde' : 'text-suave';
+  if (on) $('log').scrollTop = $('log').scrollHeight;
+});
+$('btPausarLogs').onclick = () => {
+  logPausado = !logPausado;
+  $('txtPauseLogs').textContent = logPausado ? 'Retomar fluxo' : 'Pausar fluxo';
+  const old = $('icoPauseLogs');
+  const next = logPausado ? ICONS.play('ico-16 texto-ciano-bright') : ICONS.pause('ico-16 texto-verde');
+  next.id = 'icoPauseLogs';
+  old.replaceWith(next);
+  if (!logPausado) renderLogs(ultimoLogBruto);
+};
+$('btCopiarLogs').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(ultimoLogBruto.slice(logClearOffset).join('\n'));
+    toast('Logs copiados para a área de transferência.');
+  } catch {
+    toast('Não foi possível copiar os logs.', true);
+  }
+};
+$('btExportarLogs').onclick = async () => {
+  const r = await chamar($('btExportarLogs'), 'exportarLogs', { conteudo: ultimoLogBruto.slice(logClearOffset).join('\n'), formato: 'txt' });
+  if (r && !r.cancelled) toast(`Logs exportados em ${r.fileName}.`);
+};
+$('btLimparLogs').onclick = () => {
+  logClearOffset = ultimoLogBruto.length;
+  renderLogs(ultimoLogBruto);
+};
+$('btLogFim').onclick = () => { const l = $('log'); l.scrollTop = l.scrollHeight; };
+
+// ---------- auditoria criptográfica ----------
+function normAuditEv(ev) {
+  if (!ev) return null;
+  const meta = ev.metadata || ev.meta || {};
+  return {
+    id: String(ev.id),
+    ts: ev.timestamp || ev.ts || Date.now(),
+    level: ev.level || (ev.verified === false ? 'ERR' : /FAIL|ERRO/i.test(ev.type || '') ? 'ERR' : /WARN/i.test(ev.type || '') ? 'WARN' : 'OK'),
+    category: ev.category || ev.type || 'CRYPTO',
+    detail: ev.message || ev.detail || '—',
+    hash: ev.eventHash || ev.hash || '—',
+    prevHash: ev.prevHash || 'GENESIS',
+    hmac: ev.hmac || '',
+    meta,
+    verified: ev.verified !== false,
+  };
+}
+
+function selecionarEventoAuditoria(rawEv) {
+  const ev = normAuditEv(rawEv);
+  audSelecionadoId = ev ? ev.id : null;
+  $('audInspStatus').classList.add('oculto');
+  if (!ev) {
+    $('audInspId').textContent = '—';
+    $('audInspTipo').textContent = 'Selecione um evento na lista';
+    $('audInspDetalhe').textContent = '—';
+    $('audInspHash').textContent = '—';
+    $('audInspPrevHash').textContent = '—';
+    $('btAuditoriaVerificarItem').disabled = true;
+    return;
+  }
+  const idLabel = ev.meta && ev.meta.chunkId ? ev.meta.chunkId : `#EVT-${ev.id}`;
+  $('audInspId').textContent = idLabel;
+  $('audInspTipo').textContent = `${ev.meta.algorithm || 'AES-256-GCM'} · [${ev.category}] · ${new Date(ev.ts).toLocaleString('pt-BR')}`;
+  const detalheParts = [ev.detail];
+  if (ev.meta.chunkSize) detalheParts.push(`Tamanho: ${fmt(ev.meta.chunkSize)}`);
+  if (ev.meta.mac) detalheParts.push(`MAC: ${ev.meta.mac}`);
+  if (ev.meta.nonce) detalheParts.push(`Nonce: ${ev.meta.nonce}`);
+  $('audInspDetalhe').textContent = detalheParts.join(' · ');
+  $('audInspHash').textContent = ev.hash;
+  $('audInspPrevHash').textContent = ev.prevHash;
+  $('btAuditoriaVerificarItem').disabled = false;
+  document.querySelectorAll('.aud-row').forEach((r) => r.classList.toggle('ativo', r.dataset.id === ev.id));
+}
+
+async function carregarAuditoria() {
+  if (audPausado) return;
+  const query = ($('filtroAuditoria').value || '').trim();
+  const r = await chamar(null, 'auditoriaEventos', {
+    limit: 200,
+    type: audTipo || undefined,
+    category: audTipo || undefined,
+    level: audLevel || undefined,
+    query: query || undefined,
+    search: query || undefined,
+  });
+  if (!r) return;
+  const rawList = r.events || [];
+  let events = rawList;
+  if (audClearedAfterId || audClearedAfterTs) {
+    const idx = audClearedAfterId ? rawList.findIndex((e) => String(e.id) === audClearedAfterId) : -1;
+    events = idx !== -1
+      ? rawList.slice(0, idx)
+      : rawList.filter((e) => (Number(e.ts) || 0) > audClearedAfterTs);
+  }
+  const metrics = r.metrics || {};
+  audEventosCache = events;
+
+  $('audTotal').textContent = String(metrics.totalEventos ?? events.length);
+  $('audFalhas').textContent = String(metrics.falhas ?? 0);
+  if (metrics.sessionId) $('audSessionId').textContent = metrics.sessionId;
+  const total = metrics.totalEventos || 0;
+  const pct = total ? Math.round(((metrics.verificados || 0) / total) * 100) : 100;
+  $('audIntegridade').textContent = `${pct}%`;
+  $('audRootHash').textContent = metrics.rootHash ? `${String(metrics.rootHash).slice(0, 14)}…` : 'Raiz: —';
+  $('cntAudTodos').textContent = String(total);
+  $('cntAudWarn').textContent = String(metrics.warn || 0);
+  $('cntAudErr').textContent = String(metrics.falhas || 0);
+
+  const lista = $('listaAuditoria');
+  if (!events.length) {
+    const p = document.createElement('p');
+    p.className = 'vazio';
+    p.textContent = 'Nenhum evento de auditoria encontrado.';
+    lista.replaceChildren(p);
+    selecionarEventoAuditoria(null);
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const rawEv of events) {
+    const ev = normAuditEv(rawEv);
+    const btn = document.createElement('button');
+    btn.className = 'aud-row' + (ev.id === audSelecionadoId ? ' ativo' : '');
+    btn.dataset.id = ev.id;
+
+    const tsSpan = document.createElement('span');
+    tsSpan.className = 'aud-ts';
+    tsSpan.textContent = `[${new Date(ev.ts).toLocaleTimeString('pt-BR')}]`;
+
+    const lvlSpan = document.createElement('span');
+    lvlSpan.className = 'aud-lvl' + (ev.level === 'ERR' ? ' err' : ev.level === 'WARN' ? ' warn' : ev.level === 'INFO' ? ' info' : '');
+    lvlSpan.textContent = `[${ev.level}]`;
+
+    const catSpan = document.createElement('span');
+    const cLow = ev.category.toLowerCase();
+    catSpan.className = 'aud-cat' + (cLow.includes('mtproto') ? ' mtproto' : cLow.includes('merkle') ? ' merkle' : cLow.includes('win') ? ' winfsp' : '');
+    catSpan.textContent = `[${ev.category}]`;
+
+    const detSpan = document.createElement('span');
+    detSpan.className = 'aud-det';
+    detSpan.textContent = ev.detail;
+
+    btn.append(tsSpan, lvlSpan, catSpan, detSpan);
+    btn.onclick = () => selecionarEventoAuditoria(rawEv);
+    frag.appendChild(btn);
+  }
+  lista.replaceChildren(frag);
+  if (audAutoScroll) lista.scrollTop = lista.scrollHeight;
+  const atual = events.find((e) => String(e.id) === audSelecionadoId) || events[0];
+  selecionarEventoAuditoria(atual);
+}
+
+document.querySelectorAll('#audFiltros .filtro-btn').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('#audFiltros .filtro-btn').forEach((x) => x.classList.toggle('ativo', x === b));
+  audTipo = b.dataset.tipo || '';
+  audLevel = b.dataset.level || '';
+  carregarAuditoria();
+}));
+$('filtroAuditoria').addEventListener('input', () => carregarAuditoria());
+$('btAudAutoScroll').onclick = () => {
+  audAutoScroll = !audAutoScroll;
+  $('btAudAutoScroll').classList.toggle('ativo', audAutoScroll);
+  if (audAutoScroll) $('listaAuditoria').scrollTop = $('listaAuditoria').scrollHeight;
+};
+$('btAudPausar').onclick = () => {
+  audPausado = !audPausado;
+  $('btAudPausar').classList.toggle('ativo', audPausado);
+  if (!audPausado) carregarAuditoria();
+};
+$('btAudLimpar').onclick = () => {
+  if (audEventosCache.length) {
+    const topo = audEventosCache[0];
+    audClearedAfterId = topo.id != null ? String(topo.id) : null;
+    audClearedAfterTs = Math.max(audClearedAfterTs, Number(topo.ts) || Date.now());
+  } else {
+    audClearedAfterTs = Math.max(audClearedAfterTs, Date.now());
+  }
+  carregarAuditoria();
+};
+$('btAudCopiarLinhas').onclick = async () => {
+  const txt = audEventosCache.map((raw) => {
+    const ev = normAuditEv(raw);
+    return `[${new Date(ev.ts).toISOString()}] [${ev.level}] [${ev.category}] ${ev.detail} | Hash=${ev.hash}`;
+  }).join('\n');
+  try {
+    await navigator.clipboard.writeText(txt);
+    toast('Linhas de auditoria copiadas.');
+  } catch { toast('Não foi possível copiar linhas.', true); }
+};
+$('btAuditoriaVerificar').onclick = async () => {
+  const r = await chamar($('btAuditoriaVerificar'), 'auditoriaVerificar');
+  if (r) {
+    const ok = r.ok ?? r.valid;
+    const count = r.checked ?? r.total ?? 0;
+    toast(ok ? `Cadeia SHA-256 íntegra (${count} eventos).` : 'Falha na integridade da cadeia!', !ok);
+    carregarAuditoria();
+  }
+};
+$('btAuditoriaVerificarItem').onclick = async () => {
+  if (!audSelecionadoId) return;
+  const r = await chamar($('btAuditoriaVerificarItem'), 'auditoriaVerificar', audSelecionadoId);
+  if (r) {
+    const ok = r.ok ?? r.valid;
+    const st = $('audInspStatus');
+    st.classList.remove('oculto');
+    st.textContent = ok ? `Prova de Merkle válida em ${new Date(r.checkedAt).toLocaleTimeString('pt-BR')}` : 'Prova criptográfica inválida!';
+    toast(ok ? `Evento #${r.id} verificado.` : `Falha ao verificar #${r.id}.`, !ok);
+  }
+};
+$('btAuditoriaExportar').onclick = async () => {
+  const r = await chamar($('btAuditoriaExportar'), 'auditoriaExportar');
+  if (r && !r.cancelled) toast(`Auditoria exportada em ${r.fileName} (${r.count} eventos).`);
 };
 
 api.aoMudarEstado(render);

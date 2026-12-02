@@ -7,6 +7,7 @@ const bigInt = require('big-integer');
 const { TelegramClient, Api } = require('telegram');
 const { StringSession } = require('telegram/sessions');
 const { CustomFile } = require('telegram/client/uploads');
+const { readBigIntFromBuffer, generateRandomBytes } = require('telegram/Helpers');
 const { computeCheck } = require('telegram/Password');
 const { Previas } = require('./previas');
 const brand = require('./brand');
@@ -19,6 +20,15 @@ const INDEX_FILE_NAME = brand.indexFileName;
 const ENC_INDEX_FILE_NAME = brand.encryptedIndexFileName || 'televault-index.bin';
 const CHUNK = cryptoMod.ENC_BLOCK_SIZE; // 1 MiB por requisição (máximo do upload.GetFile)
 const PARALLEL = 4;
+const UPLOAD_CONNECTIONS = 1; // 1 conexão: medido mais rápido/estável com partes de 512 KiB (2ª conexão = overhead + risco de AUTH_KEY_DUPLICATED). Subir para 2 só com ganho medido.
+const UPLOAD_WORKERS = 8; // partes em voo (mesmo pipeline do workers:8 antigo)
+// Tamanho de parte do upload.saveFilePart/SaveBigFilePart (máximo aceito pelo Telegram).
+// O padrão do gramjs é 128 KiB para <100 MB, gerando 4x mais round-trips; com RTT ~130 ms
+// até o DC isso trava o throughput numa conexão. 512 KiB reduz as requisições 4x.
+const UPLOAD_PART_SIZE = 512 * 1024;
+const UPLOAD_MAX_PARTS = 4000; // limite do Telegram para fileTotalParts
+const LARGE_FILE = 10 * 1024 * 1024; // limiar do Telegram: acima disso usa InputFileBig/SaveBigFilePart
+const KB = 1024;
 
 /** Onde ficam os recursos (ícones) de um .exe/.dll: lê o cabeçalho PE do 1º trecho. */
 function regiaoIconesPE(buf) {
@@ -61,15 +71,31 @@ class TelegramStorage {
     this._naFila = new Set();
     this._trabalhando = 0;
     this._regioes = new Map(); // chave -> Set(offsets) de ícones de .exe
+    this.lastPingMs = null;
+    this._uploadPool = null; // provedores de sender (mesmo DC) para upload paralelo
+  }
+
+  getDcId() {
+    return this.client?.session?.dcId || null;
+  }
+
+  async _measureRtt(fn) {
+    const t0 = Date.now();
+    const res = await fn();
+    const dt = Date.now() - t0;
+    if (Number.isFinite(dt) && dt >= 0) {
+      this.lastPingMs = Math.max(1, Math.round(dt));
+    }
+    return res;
   }
 
   sessionString() { return this.client.session.save(); }
 
-  async connect() { await this.client.connect(); }
+  async connect() { await this._measureRtt(() => this.client.connect()); }
 
   /** true = logado; false = sessão encerrada pelo Telegram; lança erro se for problema de rede. */
   async sessaoValida() {
-    try { await this.client.invoke(new Api.updates.GetState()); return true; }
+    try { await this._measureRtt(() => this.client.invoke(new Api.updates.GetState())); return true; }
     catch (e) {
       if (/AUTH_KEY_UNREGISTERED|AUTH_KEY_INVALID|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED|AUTH_KEY_DUPLICATED/.test(e.errorMessage || '')) return false;
       throw e;
@@ -81,7 +107,7 @@ class TelegramStorage {
   }
 
   async me() {
-    const u = await this.client.getMe();
+    const u = await this._measureRtt(() => this.client.getMe());
     return { id: String(u.id), name: [u.firstName, u.lastName].filter(Boolean).join(' '), username: u.username || '', phone: u.phone || '' };
   }
 
@@ -191,16 +217,162 @@ class TelegramStorage {
   }
 
   // ---------- Envio ----------
+  /**
+   * Provedores de sender para o upload. Hoje só o sender principal (UPLOAD_CONNECTIONS=1):
+   * medido mais rápido e estável que abrir uma 2ª conexão MTProto com a mesma auth key.
+   * ponytail: p/ 2 conexões, adicione `() => this.client.getSender(dcId)` — NUNCA novos
+   * TelegramClient com a mesma StringSession (risco de AUTH_KEY_DUPLICATED).
+   */
+  _uploadSenders() {
+    if (!this._uploadPool) {
+      const prov = [() => this.client.getSender()];
+      const dcId = this.getDcId();
+      if (UPLOAD_CONNECTIONS > 1 && dcId) prov.push(() => this.client.getSender(dcId));
+      this._uploadPool = prov.slice(0, UPLOAD_CONNECTIONS);
+    }
+    return this._uploadPool;
+  }
+
+  /** Sobe as partes distribuindo entre os senders (fila contínua). Devolve InputFile(Big); lança em falha. */
+  async _uploadParts(localPath, size, name, onProgress, stats) {
+    const t0 = Date.now();
+    const prov = this._uploadSenders();
+    const isLarge = size > LARGE_FILE;
+    // Telegram aceita até 512 KiB por parte; acima disso, cresce para não passar de 4000 partes.
+    let partSize = UPLOAD_PART_SIZE;
+    if (Math.ceil(size / partSize) > UPLOAD_MAX_PARTS) partSize = Math.ceil(size / UPLOAD_MAX_PARTS / KB) * KB;
+    const partCount = Math.max(1, Math.ceil(size / partSize));
+    const fileId = readBigIntFromBuffer(generateRandomBytes(8), true, true);
+    const fh = await fs.promises.open(localPath, 'r');
+    let enviados = 0;
+    let next = 0;
+    let falha = null;
+    let floods = 0;
+    let floodMs = 0;
+    let reenvios = 0;
+
+    const lerParte = async (j) => {
+      const begin = j * partSize;
+      const len = Math.min(partSize, size - begin);
+      const buf = Buffer.allocUnsafe(len);
+      let off = 0;
+      while (off < len) {
+        const { bytesRead } = await fh.read(buf, off, len - off, begin + off);
+        if (!bytesRead) break;
+        off += bytesRead;
+      }
+      if (off !== len) throw new Error(`Leitura curta de ${localPath} no offset ${begin}: ${off}/${len}`);
+      return buf;
+    };
+
+    const enviarParte = async (getSender, j, bytes) => {
+      let tentativas = 0;
+      for (;;) {
+        let sender;
+        try {
+          sender = await getSender();
+          await sender.send(isLarge
+            ? new Api.upload.SaveBigFilePart({ fileId, filePart: j, fileTotalParts: partCount, bytes })
+            : new Api.upload.SaveFilePart({ fileId, filePart: j, bytes }));
+          return;
+        } catch (e) {
+          const m = e.errorMessage || '';
+          if (e.seconds || e.code === 420) {
+            // FLOOD_WAIT: honra o tempo pedido e reenvia a MESMA parte. Nunca re-sobe o arquivo.
+            const ms = Math.max(1, e.seconds || 5) * 1000;
+            floods++;
+            floodMs += ms;
+            await new Promise((r) => setTimeout(r, ms));
+            continue;
+          }
+          if ((!sender || !sender.isConnected() || /TIMEOUT|ECONNRESET|closed|disconnect/i.test(m)) && ++tentativas < 8) {
+            reenvios++;
+            await new Promise((r) => setTimeout(r, 500));
+            continue;
+          }
+          throw e;
+        }
+      }
+    };
+
+    const trabalhar = async (getSender) => {
+      while (!falha) {
+        const j = next++;
+        if (j >= partCount) return;
+        try {
+          const bytes = await lerParte(j);
+          await enviarParte(getSender, j, bytes);
+          enviados += bytes.length;
+          if (onProgress) onProgress(Math.min(1, enviados / size));
+        } catch (e) {
+          falha = e;
+        }
+      }
+    };
+
+    try {
+      const workers = Math.min(partCount, UPLOAD_WORKERS);
+      await Promise.allSettled(Array.from({ length: workers }, (_, i) => trabalhar(prov[i % prov.length])));
+    } finally {
+      await fh.close().catch(() => {});
+    }
+    if (falha) throw falha;
+    if (stats) Object.assign(stats, { partSize, partCount, floods, floodMs, reenvios, partesMs: Date.now() - t0 });
+    return isLarge
+      ? new Api.InputFileBig({ id: fileId, parts: partCount, name })
+      : new Api.InputFile({ id: fileId, parts: partCount, name, md5Checksum: '' });
+  }
+
+  /**
+   * Envia a mídia já com as partes no DC. Retenta o MESMO handle em erro transitório/FLOOD
+   * (nunca re-sobe o arquivo); propaga erro fatal. Isso evita mensagem duplicada e partes órfãs.
+   */
+  async _enviarMidia(peer, handle, cap) {
+    for (let tent = 0; ; tent++) {
+      try {
+        return await this.client.sendFile(peer, { file: handle, caption: cap, forceDocument: true });
+      } catch (e) {
+        const m = e.errorMessage || '';
+        const flood = e.seconds || e.code === 420;
+        const transiente = flood || /TIMEOUT|ECONNRESET|closed|disconnect|FLOOD/i.test(m);
+        if (!transiente || tent >= 5) throw e;
+        const espera = flood ? Math.max(1, e.seconds || 5) * 1000 : 1000 * (tent + 1);
+        this.log(`Envio da mídia falhou (tentativa ${tent + 1}), repetindo em ${Math.round(espera / 1000)}s:`, m || e.message);
+        await new Promise((r) => setTimeout(r, espera));
+      }
+    }
+  }
+
   async uploadFile(localPath, displayName, caption, onProgress, ref) {
     const size = fs.statSync(localPath).size;
-    const file = new CustomFile(displayName || path.basename(localPath), size, localPath);
-    const msg = await this.client.sendFile(ref ? this._peerDe(ref) : this.peer, {
-      file,
-      caption: (caption || '').slice(0, 1000),
-      forceDocument: true,
-      workers: 8,
-      progressCallback: onProgress ? (p) => onProgress(Number(p)) : undefined,
-    });
+    const name = displayName || path.basename(localPath);
+    const cap = (caption || '').slice(0, 1000);
+    const peer = ref ? this._peerDe(ref) : this.peer;
+
+    // P2: upload paralelo próprio. O re-upload completo só acontece se o upload das PARTES
+    // falhar; se as partes subiram e só o SendMedia falhou, re-tenta o MESMO handle.
+    let handle = null;
+    const stats = {};
+    const t0 = Date.now();
+    try {
+      handle = await this._uploadParts(localPath, size, name, onProgress, stats);
+    } catch (e) {
+      this.log('Upload paralelo falhou, usando conexão única:', e.message || e);
+    }
+    const tMidia = Date.now();
+    const msg = handle
+      ? await this._enviarMidia(peer, handle, cap)
+      : await this.client.sendFile(peer, {
+          file: new CustomFile(name, size, localPath),
+          caption: cap,
+          forceDocument: true,
+          workers: 8,
+          progressCallback: onProgress ? (p) => onProgress(Number(p)) : undefined,
+        });
+    const midiaMs = Date.now() - tMidia;
+    const totalMs = Date.now() - t0;
+    const mb = size / 1048576;
+    this.log(`Upload ${name}: ${mb.toFixed(1)} MB em ${(totalMs / 1000).toFixed(1)}s (${(mb / (totalMs / 1000)).toFixed(2)} MB/s) — partes ${stats.partCount || '?'}x${(stats.partSize || 0) / KB}KiB em ${((stats.partesMs || 0) / 1000).toFixed(1)}s, mídia ${(midiaMs / 1000).toFixed(1)}s, flood ${stats.floods || 0}x${((stats.floodMs || 0) / 1000).toFixed(1)}s, reenvios ${stats.reenvios || 0}`);
     this._msgCache.set((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + msg.id, { msg, at: Date.now() });
     return { msgId: msg.id, size };
   }
@@ -598,10 +770,10 @@ class TelegramStorage {
 
   /** Procura o backup de índice mais recente no canal (cifrado ou legado). */
   async findLatestIndex(conhecido, masterKey) {
-    const [encMsgs, jsonMsgs] = await Promise.all([
+    const [encMsgs, jsonMsgs] = await this._measureRtt(() => Promise.all([
       this.client.getMessages(this.peer, { limit: 20, search: ENC_INDEX_FILE_NAME }),
       this.client.getMessages(this.peer, { limit: 20, search: INDEX_FILE_NAME }),
-    ]);
+    ]));
     let best = null;
     for (const m of [...(encMsgs || []), ...(jsonMsgs || [])]) {
       const name = m.media?.document?.attributes?.find((a) => a.fileName)?.fileName;

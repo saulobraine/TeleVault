@@ -1,11 +1,12 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const brand = require('./src/brand');
 const { Engine } = require('./src/engine');
 const { winfspInstalled } = require('./src/mount');
+const { initAutoUpdater, checkForUpdates, installUpdate } = require('./src/updater');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
@@ -19,7 +20,7 @@ const iconPath = path.join(__dirname, 'assets', 'icon.ico');
 const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'winfsp.msi') : path.join(__dirname, 'vendor', 'winfsp.msi');
 
 // ---------- Config com segredos cifrados (safeStorage / DPAPI do Windows) ----------
-const SECRET_KEYS = ['apiHash', 'session', 'masterKey'];
+const SECRET_KEYS = ['apiHash', 'session', 'masterKey', 'webdavToken'];
 const arqRegistro = path.join(dataDir, 'registro.log');
 function registrar(line) {
   try {
@@ -28,6 +29,44 @@ function registrar(line) {
   } catch {}
   try { fs.appendFileSync(arqRegistro, line + '\r\n'); } catch {}
 }
+
+function registrarErroGlobal(origem, err) {
+  const detalhe = err && err.stack ? err.stack : String(err);
+  const msg = `[${new Date().toISOString()}] [${origem}] ${detalhe}`;
+  console.error(msg);
+  registrar(msg);
+  if (engine) {
+    try { engine.log(`Erro interno (${origem}): ${err && err.message ? err.message : String(err)}`); } catch {}
+  }
+}
+
+process.on('uncaughtException', (err, origin) => {
+  registrarErroGlobal(`uncaughtException:${origin || 'unknown'}`, err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  registrarErroGlobal('unhandledRejection', reason);
+});
+
+let renderCrashTimestamps = [];
+app.on('render-process-gone', (_event, webContents, details) => {
+  const reason = details && details.reason ? details.reason : 'unknown';
+  const exitCode = details && details.exitCode !== undefined ? details.exitCode : '?';
+  registrarErroGlobal('render-process-gone', `reason=${reason} exitCode=${exitCode}`);
+  if (quitting || reason === 'clean-exit') return;
+  if (win && !win.isDestroyed() && webContents === win.webContents) {
+    const agora = Date.now();
+    renderCrashTimestamps = renderCrashTimestamps.filter((t) => agora - t < 30000);
+    renderCrashTimestamps.push(agora);
+    if (renderCrashTimestamps.length <= 3) {
+      try { win.loadFile(path.join(__dirname, 'renderer', 'index.html')); } catch (e) {
+        registrarErroGlobal('render-process-reload', e);
+      }
+    } else {
+      registrarErroGlobal('render-process-gone', 'Limite de recarregamentos do renderer atingido.');
+    }
+  }
+});
 
 function loadConfig() {
   let raw = {};
@@ -70,6 +109,115 @@ let engine = null;
 let quitting = false;
 let config = {};
 
+// ---------- Inicialização automática com o Windows ----------
+// get/set precisam usar exatamente o mesmo path/args: no Windows a leitura
+// compara a linha de comando gravada em HKCU\...\Run. Sem os args o toggle
+// "volta" a desligado. Em desenvolvimento não tocamos no registro: o dev e o
+// app instalado compartilham o mesmo userData/AUMID.
+const STARTUP_APPROVED_RUN = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run';
+
+// O Windows guarda o "Desativado" em ...\StartupApproved\Run, com o mesmo nome de
+// valor do Run (o AppUserModelId). Sem limpar, ligar de novo após o usuário ter
+// desligado por lá recria o Run mas a entrada segue suprimida. Só Windows/instalado.
+function limparStartupApproved(nomesExtras = []) {
+  if (process.platform !== 'win32' || !app.isPackaged) return;
+  const nomes = [...new Set([brand.appId, ...nomesExtras].filter(Boolean))];
+  for (const nome of nomes) {
+    try {
+      execFileSync('reg', ['delete', STARTUP_APPROVED_RUN, '/v', nome, '/f'], { stdio: 'ignore', windowsHide: true });
+      registrar(`autoStart: entrada StartupApproved reativada (${nome}).`);
+    } catch (e) {
+      if (e.status !== 1) registrar(`autoStart: não consegui reativar o StartupApproved (${nome}): ${e.message}`);
+    }
+  }
+}
+
+function opcoesLoginItem() {
+  return {
+    path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath,
+    args: ['--oculto'],
+  };
+}
+
+function estadoLoginItem() {
+  const opts = opcoesLoginItem();
+  if (!app.isPackaged) {
+    return { ativo: config.autoStart === true, bloqueado: false, existe: false, settings: null, opts };
+  }
+  try {
+    const st = app.getLoginItemSettings(opts);
+    const exe = opts.path.toLowerCase();
+    const itens = (st.launchItems || []).filter((i) => String(i.path || '').toLowerCase() === exe);
+    // O openAtLogin ignora o "Desativado" do Windows; executableWillLaunchAtLogin
+    // reflete o StartupApproved (true só se a run key não estiver desativada).
+    const bloqueado = itens.length > 0 && !st.executableWillLaunchAtLogin;
+    return {
+      ativo: !!st.openAtLogin || itens.length > 0,
+      bloqueado,
+      existe: itens.length > 0 || !!st.openAtLogin,
+      settings: st,
+      opts,
+    };
+  } catch (e) {
+    registrar('autoStart: falha ao consultar item de inicialização: ' + e.message);
+    return { ativo: config.autoStart === true, bloqueado: false, existe: false, settings: null, opts };
+  }
+}
+
+function aplicarAutoStart(ativo) {
+  const ligado = !!ativo;
+  const opts = opcoesLoginItem();
+  if (!app.isPackaged) {
+    registrar(`autoStart: alteração salva apenas na config em desenvolvimento (${ligado ? 'ligar' : 'desligar'}); sem tocar no registro.`);
+    config.autoStart = ligado;
+    try { saveConfig(config); } catch (e) { registrar('autoStart: falha ao salvar config: ' + e.message); }
+    return true;
+  }
+  const antes = estadoLoginItem();
+  const exe = opts.path.toLowerCase();
+  const nomesExistentes = ((antes.settings && antes.settings.launchItems) || [])
+    .filter((i) => String(i.path || '').toLowerCase() === exe)
+    .map((i) => i.name);
+  try {
+    app.setLoginItemSettings({ openAtLogin: ligado, ...opts });
+  } catch (e) {
+    registrar('autoStart: falha ao gravar item de inicialização: ' + e.message);
+  }
+  if (ligado) limparStartupApproved(nomesExistentes);
+  // Persistência explícita: não depende da ordem com engine.salvarOpcoes.
+  config.autoStart = ligado;
+  try { saveConfig(config); } catch (e) { registrar('autoStart: falha ao salvar config: ' + e.message); }
+  const depois = estadoLoginItem();
+  if (depois.settings && depois.ativo !== ligado) {
+    registrar(`autoStart: aviso — estado no Windows (${depois.ativo}) diverge do solicitado (${ligado}).`);
+  }
+  return true;
+}
+
+// Chamado no boot, depois do tray: repara caminho antigo, adota entrada
+// existente de versões anteriores e nunca reativa o que o Windows desativou.
+function reconciliarAutoStart() {
+  if (!app.isPackaged) return;
+  const est = estadoLoginItem();
+  if (!est.settings) return;
+  try {
+    if (config.autoStart === undefined) {
+      if (est.existe) {
+        config.autoStart = true;
+        saveConfig(config);
+        registrar('autoStart: migrado para ativado (entrada existente no Windows).');
+      }
+      return;
+    }
+    if (config.autoStart === true && !est.bloqueado && !est.settings.openAtLogin) {
+      aplicarAutoStart(true);
+      registrar('autoStart: reaplicado no boot com o caminho atual.');
+    }
+  } catch (e) {
+    registrar('autoStart: falha ao reconciliar no boot: ' + e.message);
+  }
+}
+
 function send(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
 
 function createWindow() {
@@ -78,6 +226,8 @@ function createWindow() {
     backgroundColor: '#070b12',
     title: brand.appName,
     icon: iconPath,
+    frame: false,
+    titleBarStyle: 'hidden',
     autoHideMenuBar: true,
     show: !process.argv.includes('--oculto'),
     webPreferences: {
@@ -90,6 +240,8 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.on('maximize', () => { if (engine) engine._emit(); });
+  win.on('unmaximize', () => { if (engine) engine._emit(); });
   if (process.env.TELEVAULT_SHOT && !app.isPackaged) {
     win.webContents.on('did-finish-load', () => setTimeout(async () => {
       fs.writeFileSync(process.env.TELEVAULT_SHOT, (await win.webContents.capturePage()).toPNG());
@@ -114,7 +266,7 @@ function updateTray(state) {
   tray.setToolTip(m ? `${brand.appName} — unidade ${m.letter}: montada` : brand.appName);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: `Abrir ${brand.appName}`, click: () => { win.show(); win.focus(); } },
-    m ? { label: `Abrir unidade ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Montar unidade', enabled: state && state.status === 'conectado', click: () => doMount() },
+    m ? { label: `Abrir unidade ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Montar unidade', enabled: state && (state.status === 'conectado' || (state.status === 'reconectando' && state.vault && state.vault.unlocked)), click: () => doMount() },
     m ? { label: 'Desmontar', click: () => engine.unmount() } : { type: 'separator' },
     { type: 'separator' },
     { label: 'Sair', click: () => quitApp() },
@@ -168,7 +320,10 @@ app.whenReady().then(async () => {
   config = loadConfig();
   engine = new Engine({
     dataDir, rclonePath, config,
+    appVersion: app.getVersion(),
     canRememberKey: safeStorage.isEncryptionAvailable(),
+    getWindowMaximized: () => !!(win && !win.isDestroyed() && win.isMaximized()),
+    onIntegrityEvent: (ev) => send('integridade', ev),
     saveConfig: (c) => { config = c; saveConfig(c); },
     log: (line) => { console.log(line); registrar(line); },
     onState: (s) => { send('estado', s); updateTray(s); },
@@ -179,9 +334,16 @@ app.whenReady().then(async () => {
     }
   };
   createWindow();
+  initAutoUpdater({
+    app,
+    Notification,
+    log: (...a) => engine.log(...a),
+    onStatus: (st) => engine.setUpdateStatus(st),
+  });
   tray = new Tray(nativeImage.createFromPath(iconPath));
   tray.on('click', () => { win.show(); win.focus(); });
   updateTray(engine.state());
+  reconciliarAutoStart();
   engine.refreshLetters();
 
   try {
@@ -321,22 +483,103 @@ ipcMain.handle('backup', wrap(() => engine.backupNow()));
 ipcMain.handle('conversas', wrap(() => engine.listarConversas()));
 ipcMain.handle('salvarSync', wrap((o) => engine.salvarSync(o)));
 ipcMain.handle('sincronizar', wrap(() => { engine.sincronizar().catch((e) => send('erro', traduz(e))); return true; }));
+ipcMain.handle('verificarFaltantesSync', wrap((o) => engine.verificarFaltantesSync(o)));
 ipcMain.handle('buscarMudancas', wrap(() => engine.buscarMudancas()));
 ipcMain.handle('reativarPasta', wrap((k) => engine.reativarPasta(k)));
 ipcMain.handle('sair', wrap(async () => { pendingImport = null; await engine.logout(); }));
 ipcMain.handle('abrirDados', wrap(() => shell.openPath(dataDir)));
-ipcMain.handle('opcoes', wrap(() => ({
-  autoMount: config.autoMount !== false,
-  autoStart: app.getLoginItemSettings().openAtLogin,
-  cacheSizeGB: config.cacheSizeGB || 10,
-  miniaturas: config.miniaturas !== false,
-  portable: !!portableDir,
-})));
-ipcMain.handle('salvarOpcoes', wrap((o) => {
-  if ('autoMount' in o) config.autoMount = !!o.autoMount;
-  if ('cacheSizeGB' in o) engine.setCacheSize(o.cacheSizeGB);
-  if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
-  if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--oculto'] });
-  saveConfig(config);
+function obterOpcoesCompletas() {
+  const login = estadoLoginItem();
+  return {
+    ...engine.opcoes(),
+    autoStart: login.ativo,
+    autoStartBloqueadoPeloWindows: login.bloqueado,
+    portable: !!portableDir,
+  };
+}
+ipcMain.handle('opcoes', wrap(() => obterOpcoesCompletas()));
+ipcMain.handle('salvarOpcoes', wrap((o = {}) => {
+  let resto = o;
+  if (typeof o.autoStart === 'boolean') {
+    const { autoStart, ...semAutoStart } = o;
+    resto = semAutoStart;
+    const atual = estadoLoginItem();
+    // Só mexe no Windows quando o toggle realmente mudou. A exceção é o clique
+    // explícito para LIGAR uma entrada que o Windows desativou: aí é preciso
+    // reaplicar (e limpar o StartupApproved), senão o Run existe mas segue suprimido.
+    const mudou = autoStart !== atual.ativo;
+    const reativarBloqueado = autoStart === true && atual.bloqueado;
+    if (mudou || reativarBloqueado) {
+      aplicarAutoStart(autoStart);
+    } else if (config.autoStart !== autoStart) {
+      config.autoStart = autoStart;
+    }
+  }
+  engine.salvarOpcoes(resto);
+  return obterOpcoesCompletas();
+}));
+ipcMain.handle('winMinimize', wrap(() => { if (win && !win.isDestroyed()) win.minimize(); return true; }));
+ipcMain.handle('winMaximize', wrap(() => {
+  if (!win || win.isDestroyed()) return false;
+  if (win.isMaximized()) win.unmaximize();
+  else win.maximize();
+  return win.isMaximized();
+}));
+ipcMain.handle('winClose', wrap(() => { if (win && !win.isDestroyed()) win.close(); return true; }));
+ipcMain.handle('verificarIntegridade', wrap((o) => engine.verificarIntegridade(o)));
+ipcMain.handle('criarCanalPasta', wrap((nome) => engine.criarCanalPasta(nome)));
+ipcMain.handle('limparHistoricoTransferencias', wrap(() => engine.limparHistoricoTransferencias()));
+ipcMain.handle('exportarLogs', wrap(async ({ conteudo, formato } = {}) => {
+  const ext = formato === 'json' ? 'json' : 'txt';
+  const res = await dialog.showSaveDialog(win, {
+    title: 'Exportar logs',
+    defaultPath: `televault-logs.${ext}`,
+    filters: ext === 'json'
+      ? [{ name: 'JSON', extensions: ['json'] }]
+      : [{ name: 'Texto', extensions: ['txt', 'log'] }],
+  });
+  if (res.canceled || !res.filePath) return { cancelled: true };
+  let text;
+  if (typeof conteudo === 'string') {
+    text = conteudo;
+  } else if (ext === 'json') {
+    text = JSON.stringify({
+      exportedAt: new Date().toISOString(),
+      app: brand.appName,
+      version: brand.appVersion,
+      logs: engine.logLines,
+    }, null, 2);
+  } else {
+    text = engine.logLines.join('\n');
+  }
+  fs.writeFileSync(res.filePath, text, 'utf8');
+  return { cancelled: false, fileName: path.basename(res.filePath), filePath: res.filePath };
+}));
+ipcMain.handle('auditoriaEventos', wrap((o) => engine.auditoriaEventos(o)));
+ipcMain.handle('auditoriaVerificar', wrap((id) => engine.auditoriaVerificar(id)));
+ipcMain.handle('auditoriaExportar', wrap(async () => {
+  const res = await dialog.showSaveDialog(win, {
+    title: 'Exportar auditoria criptográfica',
+    defaultPath: 'televault-auditoria.json',
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (res.canceled || !res.filePath) return { cancelled: true };
+  const data = engine.auditoriaEventos({ limit: 500 });
+  const payload = JSON.stringify({
+    exportedAt: new Date().toISOString(),
+    app: brand.appName,
+    version: brand.appVersion,
+    metrics: data.metrics,
+    events: data.events,
+  }, null, 2);
+  fs.writeFileSync(res.filePath, payload, 'utf8');
+  return { cancelled: false, fileName: path.basename(res.filePath), count: data.events.length };
+}));
+ipcMain.handle('checkForUpdates', wrap(async () => {
+  await checkForUpdates();
+  return engine.state().updateStatus;
+}));
+ipcMain.handle('installUpdate', wrap(() => {
+  installUpdate();
   return true;
 }));

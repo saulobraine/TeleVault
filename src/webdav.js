@@ -23,8 +23,15 @@ const MIME = { '.txt': 'text/plain', '.html': 'text/html', '.json': 'application
 
 const tagParte = (x) => (x.chat ? `${x.chat.type[0]}${x.chat.id || ''}.${x.msgId}` : x.msgId);
 
+function clampMaxUploads(val) {
+  if (val === undefined || val === null || val === '') return 4;
+  const n = Math.trunc(Number(val));
+  if (!Number.isFinite(n)) return 4;
+  return Math.max(1, Math.min(10, n));
+}
+
 class DriveServer {
-  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos, getMasterKey, getVaultEpoch }) {
+  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos, getMasterKey, getVaultEpoch, maxUploads }) {
     this.index = index;
     this.ganchos = ganchos || {};
     this.storage = storage;
@@ -34,24 +41,114 @@ class DriveServer {
     this.onActivity = onActivity || (() => {});
     this.getMasterKey = typeof getMasterKey === 'function' ? getMasterKey : () => null;
     this.getVaultEpoch = typeof getVaultEpoch === 'function' ? getVaultEpoch : () => 0;
+    this.maxUploads = clampMaxUploads(maxUploads);
+    this._activeUploads = 0;
+    this._uploadQueue = [];
     this.server = null;
     this.port = 0;
     this.active = new Map();
+    this._tmpEmUso = new Set(); // .part abertos por um PUT em andamento (nunca limpar)
     fs.mkdirSync(tmpDir, { recursive: true });
   }
 
-  listen(port = 0) {
+  setMaxUploads(n) {
+    this.maxUploads = clampMaxUploads(n);
+    this._drainUploadQueue();
+    return this.maxUploads;
+  }
+
+  _acquireUploadSlot() {
+    if (this._activeUploads < this.maxUploads) {
+      this._activeUploads++;
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => this._uploadQueue.push(resolve));
+  }
+
+  _releaseUploadSlot() {
+    this._activeUploads = Math.max(0, this._activeUploads - 1);
+    this._drainUploadQueue();
+  }
+
+  _drainUploadQueue() {
+    while (this._activeUploads < this.maxUploads && this._uploadQueue.length > 0) {
+      this._activeUploads++;
+      const next = this._uploadQueue.shift();
+      next();
+    }
+  }
+
+  // Apaga os *.part órfãos de uploads interrompidos. Seguro no boot: nenhum PUT ativo.
+  limparTemporarios() {
+    let arquivos = 0;
+    let bytes = 0;
+    let entradas;
+    try { entradas = fs.readdirSync(this.tmpDir); } catch { return { arquivos, bytes }; }
+    for (const nome of entradas) {
+      if (!nome.endsWith('.part')) continue;
+      const full = path.join(this.tmpDir, nome);
+      if (this._tmpEmUso.has(full)) continue;
+      try {
+        const st = fs.statSync(full);
+        if (!st.isFile()) continue;
+        fs.rmSync(full, { force: true });
+        arquivos++;
+        bytes += st.size;
+      } catch {}
+    }
+    if (arquivos) this.log(`Limpeza de temporários: ${arquivos} *.part órfão(s) removido(s), ${bytes} byte(s) liberado(s).`);
+    return { arquivos, bytes };
+  }
+
+  _listenOnce(port) {
     return new Promise((resolve, reject) => {
-      this.server = http.createServer((req, res) => this._handle(req, res).catch((e) => this._fail(res, e)));
-      this.server.requestTimeout = 0;
-      this.server.headersTimeout = 60000;
-      this.server.keepAliveTimeout = 30000;
-      this.server.on('error', reject);
-      this.server.listen(port, '127.0.0.1', () => { this.port = this.server.address().port; resolve(this.port); });
+      const srv = http.createServer((req, res) => this._handle(req, res).catch((e) => this._fail(res, e)));
+      srv.requestTimeout = 0;
+      srv.headersTimeout = 60000;
+      srv.keepAliveTimeout = 30000;
+      const onError = (err) => {
+        srv.removeAllListeners();
+        reject(err);
+      };
+      srv.once('error', onError);
+      srv.listen(port, '127.0.0.1', () => {
+        srv.removeListener('error', onError);
+        this.server = srv;
+        this.port = srv.address().port;
+        resolve(this.port);
+      });
     });
   }
 
-  close() { return new Promise((r) => (this.server ? this.server.close(() => r()) : r())); }
+  async start(preferredPort = 0) {
+    const port = Number.isInteger(preferredPort) && preferredPort > 0 ? preferredPort : 0;
+    if (port > 0) {
+      try {
+        return await this._listenOnce(port);
+      } catch (err) {
+        if (err && (err.code === 'EADDRINUSE' || err.code === 'EACCES')) {
+          this.log(`Porta WebDAV ${port} indisponível (${err.code}); usando porta aleatória.`);
+          return this._listenOnce(0);
+        }
+        throw err;
+      }
+    }
+    return this._listenOnce(0);
+  }
+
+  listen(port = 0) {
+    return this.start(port);
+  }
+
+  close() {
+    return new Promise((resolve) => {
+      if (!this.server) return resolve();
+      const srv = this.server;
+      this.server = null;
+      this.port = 0;
+      srv.close(() => resolve());
+    });
+  }
 
   _fail(res, e) {
     const map = { ENOENT: 404, EEXIST: 412, EISDIR: 405, ENOTDIR: 409, EPERM: 403, EINVAL: 400, ELOCKED: 423 };
@@ -63,7 +160,24 @@ class DriveServer {
 
   _track(type, name, total) {
     const id = crypto.randomBytes(4).toString('hex');
-    const t = { id, type, name, done: 0, total, started: Date.now() };
+    const t = { id, type, name, done: 0, total, started: Date.now(), speedBps: 0 };
+    t._amostraEm = t.started;
+    t._amostraDone = 0;
+    t._mudouEm = t.started;
+    // Progresso monotônico + velocidade instantânea: EWMA 0,7/0,3, amostras de >= 250 ms;
+    // 0 se o progresso ficar parado por mais de 3 s.
+    t.set = (done) => {
+      const v = Number.isFinite(done) && done > t.done ? done : t.done;
+      const now = Date.now();
+      const parado = now - t._mudouEm > 3000;
+      if (v > t.done) t._mudouEm = now;
+      t.done = v;
+      const dt = now - t._amostraEm;
+      if (dt < 250) return;
+      t.speedBps = parado ? 0 : t.speedBps * 0.7 + (((v - t._amostraDone) * 1000) / dt) * 0.3;
+      t._amostraEm = now;
+      t._amostraDone = v;
+    };
     this.active.set(id, t);
     this.onActivity();
     return t;
@@ -221,6 +335,10 @@ class DriveServer {
         'Last-Modified': new Date(node.mtime).toUTCString(),
         ETag: `"${(node.parts || []).map(tagParte).join('-')}-${size}"`,
       };
+      if (req.method !== 'HEAD' && size > 0 && (!this.storage || typeof this.storage.readRange !== 'function')) {
+        res.writeHead(503, { 'Retry-After': '1', 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end('Telegram ainda conectando');
+      }
       if (status === 206) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
       res.writeHead(status, headers);
       if (req.method === 'HEAD' || size === 0) return res.end();
@@ -245,7 +363,7 @@ class DriveServer {
                 res.destroy(Object.assign(new Error('Cofre bloqueado durante leitura'), { code: 'ELOCKED' }));
                 break;
               }
-              t.done += buf.length;
+              t.set(t.done + buf.length);
               if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); }
               if (!res.write(buf)) await new Promise((r) => { res.once('drain', r); res.once('close', r); });
             }
@@ -277,6 +395,12 @@ class DriveServer {
       return res.end('Cofre bloqueado');
     }
 
+    if (!this.storage || typeof this.storage.uploadFile !== 'function') {
+      req.resume();
+      res.writeHead(503, { 'Retry-After': '1', 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('Telegram ainda conectando');
+    }
+
     const startEpoch = this.getVaultEpoch();
     const fileId = crypto.randomUUID();
     const fileKey = cryptoMod.generateFileKey();
@@ -290,6 +414,12 @@ class DriveServer {
     let nextPartIndex = 0;
     const ends = [];
 
+    // Cancelamento do cliente durante QUALQUER fase (inclusive o ENVIO): o loop de partes
+    // checa antes de cada parte, apaga as já enviadas no DC e não grava no índice.
+    let aborted = false;
+    res.on('close', () => { if (!res.writableEnded) aborted = true; });
+    const cancelado = () => aborted || req.aborted || res.destroyed;
+
     const closeStream = (stream) => new Promise((resolve, reject) => {
       stream.once('error', reject);
       stream.end(resolve);
@@ -300,6 +430,7 @@ class DriveServer {
       const filePath = path.join(this.tmpDir, `${tmpId}.${partIndex}.part`);
       const stream = fs.createWriteStream(filePath);
       const enc = new cryptoMod.ChunkEncryptor({ fileKey, fileId, partIndex });
+      this._tmpEmUso.add(filePath);
       cur = { filePath, stream, enc, partIndex, plainSize: 0 };
       partsMeta.push(cur);
     };
@@ -354,7 +485,7 @@ class DriveServer {
                 cur.plainSize += take;
                 totalPlain += take;
                 off += take;
-                tRecv.done = totalPlain;
+                tRecv.set(totalPlain);
 
                 if (cur.plainSize >= PART_PLAIN_MAX) {
                   const donePart = cur;
@@ -399,30 +530,41 @@ class DriveServer {
       }
 
       const name = baseOf(p);
-      const tUp = this._track('enviando', name, totalEnc);
+      await this._acquireUploadSlot();
+      let slotReleased = false;
+      const releaseSlot = () => { if (!slotReleased) { slotReleased = true; this._releaseUploadSlot(); } };
       try {
-        ref = this.ganchos.canalPara ? await this.ganchos.canalPara(p) : null;
-        let sent = 0;
-        for (const pt of partsMeta) {
-          if (pt.plainSize === 0 || pt.encSize === 0) continue;
-          const partName = `${fileId}.p${pt.partIndex}.bin`;
-          const r = await this.storage.uploadFile(
-            pt.filePath,
-            partName,
-            '',
-            (frac) => { tUp.done = sent + Math.round(frac * pt.encSize); },
-            ref
-          );
-          sent += pt.encSize;
-          uploadedParts.push(
-            ref
-              ? { msgId: r.msgId, size: pt.plainSize, encSize: pt.encSize, chat: ref, dono: true }
-              : { msgId: r.msgId, size: pt.plainSize, encSize: pt.encSize }
-          );
+        if (cancelado()) throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
+        const tUp = this._track('enviando', name, totalEnc);
+        try {
+          ref = this.ganchos.canalPara ? await this.ganchos.canalPara(p) : null;
+          let sent = 0;
+          for (const pt of partsMeta) {
+            if (cancelado()) throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
+            if (pt.plainSize === 0 || pt.encSize === 0) continue;
+            const partName = `${fileId}.p${pt.partIndex}.bin`;
+            const r = await this.storage.uploadFile(
+              pt.filePath,
+              partName,
+              '',
+              (frac) => { tUp.set(sent + Math.round(frac * pt.encSize)); },
+              ref
+            );
+            sent += pt.encSize;
+            uploadedParts.push(
+              ref
+                ? { msgId: r.msgId, size: pt.plainSize, encSize: pt.encSize, chat: ref, dono: true }
+                : { msgId: r.msgId, size: pt.plainSize, encSize: pt.encSize }
+            );
+          }
+        } finally {
+          this._untrack(tUp);
         }
       } finally {
-        this._untrack(tUp);
+        releaseSlot();
       }
+
+      if (cancelado()) throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
 
       if (this.getVaultEpoch() !== startEpoch || !this.getMasterKey()) {
         throw Object.assign(new Error('O cofre foi bloqueado ou alterado durante o envio.'), { code: 'ELOCKED' });
@@ -433,13 +575,15 @@ class DriveServer {
       res.writeHead(existing ? 204 : 201);
       res.end();
     } catch (e) {
-      if (uploadedParts.length) {
-        this.storage.deleteMessages(uploadedParts.map((x) => x.msgId), ref).catch(() => {});
+      if (uploadedParts.length && this.storage && typeof this.storage.deleteMessages === 'function') {
+        try { await this.storage.deleteMessages(uploadedParts.map((x) => x.msgId), ref); }
+        catch (err) { this.log('Não consegui apagar partes enviadas', err.message); }
       }
       throw e;
     } finally {
       fileKey.fill(0);
       for (const pt of partsMeta) {
+        this._tmpEmUso.delete(pt.filePath);
         fs.rm(pt.filePath, { force: true }, () => {});
       }
     }
@@ -462,6 +606,10 @@ class DriveServer {
   }
 
   async _delete(req, res, p) {
+    if (!this.storage) {
+      res.writeHead(503, { 'Retry-After': '1', 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('Telegram ainda conectando');
+    }
     const manter = this.ganchos.antesDeApagar ? this.ganchos.antesDeApagar(p) : false;
     const removed = this.index.remove(p);
     if (!manter) await this._deleteOrphans(removed);
@@ -481,6 +629,10 @@ class DriveServer {
   }
 
   async _moveCopy(req, res, p) {
+    if (!this.storage) {
+      res.writeHead(503, { 'Retry-After': '1', 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('Telegram ainda conectando');
+    }
     const destHeader = req.headers.destination;
     if (!destHeader) { res.writeHead(400); return res.end('Sem Destination'); }
     let dest;

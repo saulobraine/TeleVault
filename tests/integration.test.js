@@ -3,16 +3,20 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
-const { mkdtemp, readFile, rm } = require('node:fs/promises');
+const { mkdtemp, mkdir, readFile, rm, writeFile } = require('node:fs/promises');
+const http = require('node:http');
+const net = require('node:net');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const execFile = promisify(require('node:child_process').execFile);
 const { Engine } = require('../src/engine');
 const { IndexStore } = require('../src/index-store');
+const { migrateOrphanVfsCaches } = require('../src/mount');
 const { DriveServer } = require('../src/webdav');
 const { TelegramStorage } = require('../src/telegram');
-const { mesclarIndices } = require('../src/sync');
+const { clampTransfers } = require('../src/mount');
+const { mesclarIndices, listarFaltantes } = require('../src/sync');
 const {
   ENC_BLOCK_SIZE, PLAIN_BLOCK_SIZE, encryptedSizeForPlain, encryptBlock,
   wrapFileKey, unwrapFileKey, createKeyCheck, encryptIndexPayload, decryptIndexPayload,
@@ -209,6 +213,37 @@ test('WebDAV responde 423 ao PUT e ao GET cifrado com o cofre bloqueado', async 
   assert.equal(index.get('/locked.txt'), null);
   assert.equal(storage.messages.size, uploadedCount);
   assert.deepEqual(storage.reads, []);
+});
+
+test('WebDAV aborta o PUT durante o envio sem deixar partes no DC nem índice sujo', async (t) => {
+  const { index, storage, url } = await startDrive(t);
+  const route = '/abortado.bin';
+  const body = randomBytes(2 * block); // recebido por inteiro, sobe em 1 parte
+
+  const started = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const deleted = Promise.withResolvers();
+  const uploadFile = storage.uploadFile.bind(storage);
+  const deleteMessages = storage.deleteMessages.bind(storage);
+  storage.uploadFile = async (...args) => { started.resolve(); await gate.promise; return uploadFile(...args); };
+  storage.deleteMessages = async (ids, ref) => { const r = await deleteMessages(ids, ref); deleted.resolve(); return r; };
+
+  const u = new URL(url);
+  const req = http.request({
+    host: u.hostname, port: u.port, path: route, method: 'PUT',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Length': body.length },
+  });
+  req.on('error', () => {}); // o destroy abaixo gera erro no lado do cliente
+  req.end(body);
+
+  await started.promise; // o servidor já recebeu tudo e está na fase de ENVIO
+  req.destroy(); // cliente desiste (rclone) — o servidor precisa parar e limpar
+  await new Promise((r) => setTimeout(r, 100)); // deixa o servidor observar o close
+  gate.resolve();
+
+  await deleted.promise; // o handler apagou as partes já enviadas no DC
+  assert.equal(storage.messages.size, 0, 'não deve sobrar parte no DC');
+  assert.equal(index.get(route), null, 'índice não pode ficar sujo');
 });
 
 test('merge em três vias preserva os envelopes e seleciona o meta.vault mais recente', async () => {
@@ -468,4 +503,228 @@ test('vaultImportarPayload faz rollback de config/index se saveConfig falhar, ma
   assert.equal(target.vaultStatus(), 'sem-cofre');
   assert.deepEqual(target.config, prevConfig);
   assert.deepEqual({ ...target.index.toJSON(), savedAt: 0 }, { ...prevIndex, savedAt: 0 });
+});
+
+test('DriveServer.start usa porta preferencial e faz fallback em EADDRINUSE', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'teledrive-port-test-'));
+  const index = new IndexStore(path.join(dir, 'index.json'));
+  const storage = new MemoryTelegram();
+  const blocker = net.createServer();
+  await new Promise((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+  const occupiedPort = blocker.address().port;
+
+  const probe = net.createServer();
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const freePort = probe.address().port;
+  await new Promise((resolve) => probe.close(resolve));
+
+  const logs = [];
+  const srv1 = new DriveServer({
+    index, storage, tmpDir: path.join(dir, 'p1'), token,
+    getMasterKey: () => masterKey, log: (...a) => logs.push(a.join(' ')),
+  });
+  const srv2 = new DriveServer({
+    index, storage, tmpDir: path.join(dir, 'p2'), token,
+    getMasterKey: () => masterKey, log: (...a) => logs.push(a.join(' ')),
+  });
+  t.after(async () => {
+    await srv1.close();
+    await srv2.close();
+    await new Promise((resolve) => blocker.close(resolve));
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+  });
+
+  const boundPreferred = await srv1.start(freePort);
+  assert.equal(boundPreferred, freePort);
+
+  const boundFallback = await srv2.start(occupiedPort);
+  assert.ok(Number.isInteger(boundFallback) && boundFallback > 0);
+  assert.notEqual(boundFallback, occupiedPort);
+  assert.ok(logs.some((l) => l.includes('EADDRINUSE')));
+});
+
+test('Engine gera webdavToken uma única vez e reutiliza o token persistido', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'teledrive-token-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }));
+
+  let saved = null;
+  let saveCalls = 0;
+  const e1 = new Engine({
+    dataDir: dir,
+    rclonePath: path.join(dir, 'rclone.exe'),
+    config: {},
+    saveConfig: (cfg) => { saveCalls++; saved = structuredClone(cfg); },
+  });
+  t.after(() => e1.shutdown());
+
+  assert.match(e1.token, /^[0-9a-f]{48}$/);
+  assert.equal(e1.config.webdavToken, e1.token);
+  assert.equal(saveCalls, 1);
+  assert.equal(saved.webdavToken, e1.token);
+
+  let saveCalls2 = 0;
+  const e2 = new Engine({
+    dataDir: dir,
+    rclonePath: path.join(dir, 'rclone.exe'),
+    config: saved,
+    saveConfig: () => { saveCalls2++; },
+  });
+  t.after(() => e2.shutdown());
+
+  assert.equal(e2.token, e1.token);
+  assert.equal(saveCalls2, 0);
+});
+
+test('migrateOrphanVfsCaches move caches órfãos com Dirty:true sem sobrescrever existentes', async (t) => {
+  const cacheDir = await mkdtemp(path.join(tmpdir(), 'teledrive-vfsmig-test-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true, maxRetries: 3 }));
+
+  const active = '：webdav{active111}';
+  const dirtyOrphan = '：webdav{old222}';
+  const cleanOrphan = '：webdav{clean333}';
+
+  await mkdir(path.join(cacheDir, 'vfs', active), { recursive: true });
+  await mkdir(path.join(cacheDir, 'vfsMeta', active), { recursive: true });
+  await writeFile(path.join(cacheDir, 'vfs', active, 'existing.txt'), 'keep-active');
+  await writeFile(path.join(cacheDir, 'vfsMeta', active, 'existing.txt'), JSON.stringify({ Dirty: false }));
+
+  await mkdir(path.join(cacheDir, 'vfs', dirtyOrphan, 'sub'), { recursive: true });
+  await mkdir(path.join(cacheDir, 'vfsMeta', dirtyOrphan, 'sub'), { recursive: true });
+  await writeFile(path.join(cacheDir, 'vfs', dirtyOrphan, 'sub', 'pending.txt'), 'payload-dirty');
+  await writeFile(path.join(cacheDir, 'vfsMeta', dirtyOrphan, 'sub', 'pending.txt'), JSON.stringify({ Dirty: true }));
+  await writeFile(path.join(cacheDir, 'vfs', dirtyOrphan, 'existing.txt'), 'should-not-overwrite');
+  await writeFile(path.join(cacheDir, 'vfsMeta', dirtyOrphan, 'existing.txt'), JSON.stringify({ Dirty: true }));
+
+  await mkdir(path.join(cacheDir, 'vfs', cleanOrphan), { recursive: true });
+  await mkdir(path.join(cacheDir, 'vfsMeta', cleanOrphan), { recursive: true });
+  await writeFile(path.join(cacheDir, 'vfs', cleanOrphan, 'clean.txt'), 'stay-clean');
+  await writeFile(path.join(cacheDir, 'vfsMeta', cleanOrphan, 'clean.txt'), JSON.stringify({ Dirty: false }));
+
+  const res = migrateOrphanVfsCaches(cacheDir, active);
+  assert.deepEqual(res, { migratedDirs: [dirtyOrphan], movedFiles: 2 });
+
+  assert.equal(await readFile(path.join(cacheDir, 'vfs', active, 'sub', 'pending.txt'), 'utf8'), 'payload-dirty');
+  assert.deepEqual(JSON.parse(await readFile(path.join(cacheDir, 'vfsMeta', active, 'sub', 'pending.txt'), 'utf8')), { Dirty: true });
+  assert.equal(await readFile(path.join(cacheDir, 'vfs', active, 'existing.txt'), 'utf8'), 'keep-active');
+  assert.equal(await readFile(path.join(cacheDir, 'vfs', cleanOrphan, 'clean.txt'), 'utf8'), 'stay-clean');
+});
+
+test('transfersSimultaneas é clampada entre 1 e 10 (padrão 4) em Engine e repassada para Mounter.mount', async (t) => {
+  assert.equal(clampTransfers(undefined), 4);
+  assert.equal(clampTransfers(null), 4);
+  assert.equal(clampTransfers('abc'), 4);
+  assert.equal(clampTransfers(0), 1);
+  assert.equal(clampTransfers(-5), 1);
+  assert.equal(clampTransfers(99), 10);
+  assert.equal(clampTransfers(7), 7);
+
+  const engine = await startEngine(t);
+  await engine.vaultConfigurar({ password: 'senha teste' });
+  assert.equal(engine.opcoes().transfersSimultaneas, 4);
+  assert.equal(engine.state().transfersSimultaneas, 4);
+
+  engine.salvarOpcoes({ transfersSimultaneas: 99 });
+  assert.equal(engine.config.transfersSimultaneas, 10);
+  assert.equal(engine.opcoes().transfersSimultaneas, 10);
+
+  engine.salvarOpcoes({ transfersSimultaneas: 0 });
+  assert.equal(engine.config.transfersSimultaneas, 1);
+  assert.equal(engine.opcoes().transfersSimultaneas, 1);
+
+  engine.salvarOpcoes({ transfersSimultaneas: 6 });
+  assert.equal(engine.config.transfersSimultaneas, 6);
+  assert.equal(engine.state().transfersSimultaneas, 6);
+
+  engine.server = { port: 12345, active: new Map(), close: async () => {} };
+  let receivedMountOpts = null;
+  engine.mounter.mount = async (opts) => {
+    receivedMountOpts = opts;
+    return { mode: 'rclone', letter: 'T' };
+  };
+  await engine.mount('T');
+  assert.equal(receivedMountOpts.transfers, 6);
+});
+
+test('listarFaltantes e Engine.verificarFaltantesSync identificam mídias novas e ignoram já indexadas', async (t) => {
+  const engine = await startEngine(t);
+  const refSelf = { type: 'self' };
+  const refCanal = { type: 'channel', id: '777', hash: 'abc' };
+
+  engine.index.mkdirp('/Telegram/Mensagens Salvas/Fotos');
+  engine.index.putFile('/Telegram/Mensagens Salvas/Fotos/ja_existe.jpg', {
+    size: 100,
+    parts: [{ msgId: 10, size: 100, chat: refSelf }],
+  });
+
+  const fakeTg = {
+    async *varrerMidia(ref) {
+      if (ref.type === 'self') {
+        yield { msg: { id: 10, date: 1700000000 }, info: { name: 'ja_existe.jpg', size: 100, mime: 'image/jpeg' } };
+        yield { msg: { id: 11, date: 1700000010 }, info: null }; // sticker/voz/gif ignorado
+        yield { msg: { id: 12, date: 1700000020 }, info: { name: 'novo_doc.pdf', size: 2500, mime: 'application/pdf' } };
+      } else if (ref.type === 'channel') {
+        yield { msg: { id: 20, date: 1700000030 }, info: { name: 'video.mp4', size: 8000, mime: 'video/mp4' } };
+      }
+    },
+  };
+
+  const res = await listarFaltantes(fakeTg, engine.index, [
+    { key: 'self', title: 'Mensagens Salvas', ref: refSelf, lastId: 0 },
+    { key: 'c777', title: 'Canal Trabalho', ref: refCanal, lastId: 0 },
+  ]);
+  assert.equal(res.totalFaltantes, 2);
+  assert.equal(res.totalBytes, 10500);
+  assert.deepEqual(res.itens.map((x) => ({ id: x.id, msgId: x.msgId, name: x.name, category: x.category, size: x.size })), [
+    { id: 'self:12', msgId: 12, name: 'novo_doc.pdf', category: 'Documentos', size: 2500 },
+    { id: 'c777:20', msgId: 20, name: 'video.mp4', category: 'Vídeos', size: 8000 },
+  ]);
+
+  engine.tg = fakeTg;
+  engine.salvarSync({
+    conversas: [{ key: 'self', title: 'Mensagens Salvas', kind: 'salvas', ref: refSelf, on: true }],
+  });
+  const engineRes = await engine.verificarFaltantesSync();
+  assert.equal(engineRes.totalFaltantes, 1);
+  assert.equal(engineRes.totalBytes, 2500);
+  assert.equal(engine.state().sync.faltantesSync.totalFaltantes, 1);
+});
+
+test('verificarIntegridade não gera falsos positivos para arquivos sincronizados em claro e valida cifrados', async (t) => {
+  const engine = await startEngine(t);
+  await engine.vaultConfigurar({ password: 'senha integridade' });
+
+  // Arquivo sincronizado do Telegram (em claro, sem encSize/fileId/wrappedKey)
+  engine.index.mkdirp('/Telegram/Mensagens Salvas/Fotos');
+  engine.index.putFile('/Telegram/Mensagens Salvas/Fotos/sincronizada.jpg', {
+    size: 500,
+    parts: [{ msgId: 100, size: 500, chat: { type: 'self' } }],
+  });
+
+  // Arquivo cifrado válido pelo cofre
+  const fileId = 'enc-file-1';
+  const fileKey = randomBytes(32);
+  engine.index.putFile('/privado.bin', {
+    size: 64,
+    parts: [{ msgId: 101, size: 64, encSize: encryptedSizeForPlain(64) }],
+    fileId,
+    wrappedKey: wrapFileKey(engine._masterKey, fileKey, fileId),
+  });
+
+  const okRes = await engine.verificarIntegridade();
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.checkedFiles, 2);
+  assert.equal(okRes.encryptedFiles, 1);
+  assert.equal(okRes.plainFiles, 1);
+  assert.equal(okRes.errors.length, 0);
+
+  // Arquivo marcado com encSize mas sem wrappedKey/fileId deve falhar
+  engine.index.putFile('/corrompido.bin', {
+    size: 32,
+    parts: [{ msgId: 102, size: 32, encSize: encryptedSizeForPlain(32) }],
+  });
+  const failRes = await engine.verificarIntegridade();
+  assert.equal(failRes.ok, false);
+  assert.equal(failRes.plainFiles, 1);
+  assert.equal(failRes.errors.length, 1);
+  assert.equal(failRes.errors[0].path, '/corrompido.bin');
 });

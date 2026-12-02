@@ -89,6 +89,61 @@ async function importarConversas(tg, index, conversas, { log, progresso, cancela
   return total;
 }
 
+/**
+ * Varre metadados recentes das conversas selecionadas (sem baixar arquivos) e lista
+ * os itens que ainda não estão indexados no IndexStore.
+ */
+async function listarFaltantes(tg, index, conversas, { maxPorConversa = 200 } = {}) {
+  const conhecidas = new Set();
+  for (const n of index.nodes.values()) {
+    if (n.type === 'file') {
+      for (const pt of n.parts || []) {
+        const k = chaveDaParte(pt);
+        if (k) conhecidas.add(k);
+      }
+    }
+  }
+
+  const limit = Math.max(1, Number(maxPorConversa) || 200);
+  const itens = [];
+  let totalBytes = 0;
+
+  for (const c of conversas || []) {
+    if (!c || !c.ref) continue;
+    const ck = chaveDoRef(c.ref);
+    let count = 0;
+    for await (const { msg, info } of tg.varrerMidia(c.ref, c.lastId || 0)) {
+      if (!info) continue;
+      const partKey = `${ck}:${msg.id}`;
+      if (conhecidas.has(partKey)) continue;
+      conhecidas.add(partKey);
+      const size = Number(info.size) || 0;
+      const category = categoria(info.name, info.mime);
+      const name = nomeSeguro(info.name, 'arquivo_' + msg.id);
+      totalBytes += size;
+      itens.push({
+        id: partKey,
+        msgId: msg.id,
+        peerKey: ck,
+        conversa: c.key || ck,
+        title: c.title || 'Conversa',
+        name,
+        category,
+        size,
+        date: (msg.date || 0) * 1000 || null,
+      });
+      if (++count >= limit) break;
+    }
+  }
+
+  return {
+    totalFaltantes: itens.length,
+    totalBytes,
+    itens,
+    checkedAt: Date.now(),
+  };
+}
+
 // ---------- mesclagem entre computadores ----------
 const assinatura = (n) => (!n ? null : n.type === 'dir' ? 'd' : JSON.stringify([n.size, n.parts, n.mtime, n.fileId || null, n.wrappedKey || null]));
 
@@ -147,4 +202,4 @@ function mesclarIndices(base, local, remoto) {
   };
 }
 
-module.exports = { importarConversas, mesclarIndices, categoria, nomeSeguro, chaveDoRef, chaveDaParte, PASTA_RAIZ };
+module.exports = { importarConversas, listarFaltantes, mesclarIndices, categoria, nomeSeguro, chaveDoRef, chaveDaParte, PASTA_RAIZ };

@@ -2,18 +2,21 @@
 // Liga tudo: Telegram + índice + cofre criptográfico + servidor local + montagem da unidade.
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
 const brand = require('./brand');
 const cryptoMod = require('./crypto');
-const { IndexStore } = require('./index-store');
+const { IndexStore, keyOf, norm } = require('./index-store');
 const { TelegramStorage } = require('./telegram');
 const { DriveServer } = require('./webdav');
-const { Mounter, winfspInstalled, freeLetters } = require('./mount');
+const { Mounter, winfspInstalled, freeLetters, driveExists, clampTransfers } = require('./mount');
 const { obterCredenciaisApi, validarCredenciaisApi } = require('./chave-api');
 const QRCode = require('qrcode');
-const { importarConversas, mesclarIndices } = require('./sync');
+const { importarConversas, listarFaltantes, mesclarIndices } = require('./sync');
 const { Pastas } = require('./pastas');
 const { Miniaturas } = require('./miniaturas');
+let auditMod = null;
+try { auditMod = require('./audit'); } catch {}
 
 function normalizaTelefone(p) {
   let s = String(p || '').trim();
@@ -40,6 +43,60 @@ function isDecryptError(err) {
   }
   const msg = String(err.message || '');
   return /unable to authenticate data|unsupported state|bad decrypt|auth(?:entication)?\s*tag|decifr|decrypt|chave incompat|payload de índice truncado|cabeçalho de índice inválido/i.test(msg);
+}
+
+const DC_LABELS = {
+  1: 'DC1 Miami',
+  2: 'DC2 Amsterdam',
+  3: 'DC3 Miami',
+  4: 'DC4 Amsterdam',
+  5: 'DC5 Singapura',
+};
+
+function formatDcLabel(dcId) {
+  if (!Number.isInteger(dcId) || dcId <= 0) return '—';
+  return DC_LABELS[dcId] || `DC${dcId}`;
+}
+
+async function safeDirSize(dir, maxEntries = 2000) {
+  let total = 0;
+  let seen = 0;
+  const stack = [dir];
+  while (stack.length && seen < maxEntries) {
+    const cur = stack.pop();
+    let entries;
+    try { entries = await fs.promises.readdir(cur, { withFileTypes: true }); }
+    catch { continue; }
+    for (const ent of entries) {
+      if (++seen > maxEntries) break;
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory()) {
+        stack.push(full);
+      } else if (ent.isFile()) {
+        try {
+          const st = await fs.promises.stat(full);
+          total += st.size;
+        } catch {}
+      }
+    }
+  }
+  return total;
+}
+
+const CATEGORY_EXTS = {
+  fotos: new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic', '.heif', '.tiff', '.tif', '.svg', '.raw', '.ico']),
+  videos: new Set(['.mp4', '.mkv', '.mov', '.avi', '.wmv', '.webm', '.m4v', '.3gp', '.flv', '.ts']),
+  audio: new Set(['.mp3', '.m4a', '.flac', '.wav', '.ogg', '.opus', '.aac', '.wma', '.alac']),
+  docs: new Set(['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.txt', '.md', '.csv', '.rtf', '.odt', '.ods', '.odp', '.epub', '.json', '.xml', '.yaml', '.yml']),
+  binarios: new Set(['.exe', '.dll', '.msi', '.zip', '.rar', '.7z', '.tar', '.gz', '.bz2', '.xz', '.iso', '.apk', '.bin', '.img', '.sys', '.so', '.dylib']),
+};
+
+function classifyFileCategory(filePath) {
+  const ext = path.extname(String(filePath || '')).toLowerCase();
+  for (const [cat, set] of Object.entries(CATEGORY_EXTS)) {
+    if (set.has(ext)) return cat;
+  }
+  return 'outros';
 }
 
 function sanitizeVaultMeta(vm) {
@@ -76,11 +133,19 @@ class Engine {
    * @param {object} o.config   config atual {apiId, apiHash, session, masterKey, vault, channel, letter, cacheSizeGB, lastBackupMsgId, pastasCanais}
    * @param {boolean} [o.canRememberKey]  se DPAPI/safeStorage está disponível para lembrar masterKey
    */
-  constructor({ dataDir, rclonePath, config, saveConfig, log, onState, canRememberKey }) {
+  constructor({ dataDir, rclonePath, config, saveConfig, log, onState, canRememberKey, getWindowMaximized, onIntegrityEvent, appVersion }) {
     this.dataDir = dataDir;
     this.config = config || {};
     this.saveConfig = saveConfig || (() => {});
+    if (!this.config.webdavToken || typeof this.config.webdavToken !== 'string') {
+      this.config.webdavToken = crypto.randomBytes(24).toString('hex');
+      this.saveConfig(this.config);
+    }
+    this.token = this.config.webdavToken;
     this.canRememberKey = !!canRememberKey;
+    this.appVersion = appVersion || brand.appVersion;
+    this.getWindowMaximized = typeof getWindowMaximized === 'function' ? getWindowMaximized : () => false;
+    this.onIntegrityEvent = typeof onIntegrityEvent === 'function' ? onIntegrityEvent : null;
     this.logLines = [];
     this.log = (...a) => {
       const line = `[${new Date().toLocaleTimeString('pt-BR')}] ` + a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ');
@@ -93,6 +158,7 @@ class Engine {
     this.index = new IndexStore(path.join(dataDir, brand.localIndexFileName));
     this.server = null;
     this.mounter = new Mounter({ rclonePath, cacheDir: path.join(dataDir, 'cache'), log: this.log });
+    this._mountPromise = null;
     this.mounter.onUnexpectedExit = () => { this.miniaturas.parar(); this.log('A unidade foi desmontada inesperadamente.'); this._emit(); };
     this.miniaturas = new Miniaturas({ dir: dataDir, index: this.index, letra: () => (this.mounter.mode === 'rclone' ? this.mounter.letter : null), log: this.log, onChange: () => this._emit() });
     this.user = null;
@@ -103,10 +169,184 @@ class Engine {
     this._vaultEpoch = 1;
     this._pendingRememberedKey = null;
     this._remoteLockedIndex = null;
+    this._transferHistory = [];
+    this._lastIntegrityResult = null;
+    this._syncFaltantes = null;
+    this._updateStatus = { state: 'idle', version: null, error: null };
+    this._auditEvents = [];
+    this._auditSeq = 0;
+    this._auditRootHash = '0'.repeat(64);
+    this._auditStore = this._initAuditStore();
+    this._sessionStartedAt = Date.now();
+    this._clientId = `TV-WIN-${crypto.createHash('sha256').update(`${os.hostname()}:${brand.appName}`).digest('hex').slice(0, 4).toUpperCase()}`;
+    this._cacheDirBytes = 0;
+    this._cacheDirScanAt = 0;
+    this._cacheDirScanning = false;
     this.index.load();
     this._initRememberedVault();
     this.index.onChange = () => { this._scheduleBackup(); this._emit(); };
     this.pastas = new Pastas(this);
+  }
+
+  _initAuditStore() {
+    if (!auditMod) return null;
+    if (typeof auditMod.AuditLog === 'function') {
+      return new auditMod.AuditLog();
+    }
+    return null;
+  }
+
+  _recordAudit(type, detail, meta = {}) {
+    if (this._auditStore) {
+      const level = /FAIL|ERRO/i.test(type) ? 'ERR'
+        : /WARN/i.test(type) ? 'WARN'
+          : /OK|UNLOCK|CONFIG|REKEY|IMPORT|CREATE/i.test(type) ? 'OK' : 'INFO';
+      const category = /INTEGRITY/i.test(type) ? 'MERKLE'
+        : /VAULT_CONFIG|VAULT_UNLOCK|VAULT_REKEY|KEY_IMPORT/i.test(type) ? 'KEY_DERIVATION'
+          : /FOLDER_CHANNEL/i.test(type) ? 'MTPROTO' : 'CRYPTO';
+      return this._auditStore.append({
+        level,
+        category,
+        message: detail || type,
+        metadata: {
+          algorithm: meta.algorithm || 'AES-256-GCM',
+          cipher: meta.cipher || null,
+          chunkId: meta.chunkId || null,
+          chunkSize: meta.chunkSize ?? null,
+          sha256: meta.sha256 || null,
+          nonce: meta.nonce || null,
+          mac: meta.mac || null,
+          channel: meta.channel || (meta.channelId ? String(meta.channelId) : null),
+        },
+      });
+    }
+    const seq = ++this._auditSeq;
+    const id = `EVT-${String(seq).padStart(5, '0')}`;
+    const ts = Date.now();
+    const prevHash = this._auditRootHash;
+    const payload = JSON.stringify({ id, ts, type, detail, meta, prevHash });
+    const hash = crypto.createHash('sha256').update(payload).digest('hex');
+    this._auditRootHash = hash;
+    const evt = { id, ts, type, detail, meta, prevHash, hash, verified: true };
+    this._auditEvents.push(evt);
+    if (this._auditEvents.length > 500) this._auditEvents.shift();
+    return evt;
+  }
+
+  _auditMetrics() {
+    if (this._auditStore) {
+      const s = this._auditStore.stats();
+      return {
+        disponivel: true,
+        fonte: 'audit.js',
+        ...s,
+        totalEventos: s.total,
+        verificados: s.ok + s.info,
+        falhas: s.err,
+        ultimoEvento: s.lastEventId ? { id: s.lastEventId } : null,
+      };
+    }
+    let verificados = 0;
+    let falhas = 0;
+    for (const ev of this._auditEvents) {
+      if (ev.verified === false || /FAIL|ERRO/i.test(ev.type)) falhas++;
+      else verificados++;
+    }
+    const last = this._auditEvents.length ? this._auditEvents[this._auditEvents.length - 1] : null;
+    return {
+      disponivel: true,
+      fonte: 'builtin',
+      totalEventos: this._auditEvents.length,
+      verificados,
+      falhas,
+      rootHash: this._auditRootHash,
+      ultimoEvento: last ? { id: last.id, ts: last.ts, type: last.type } : null,
+    };
+  }
+
+  auditoriaEventos({ limit = 200, type, query, level, category, search } = {}) {
+    const max = Math.max(1, Math.min(500, Number(limit) || 200));
+    if (this._auditStore) {
+      let events = this._auditStore.list({
+        level,
+        category,
+        search: search !== undefined ? search : query,
+      });
+      if (type && !category) {
+        const t = String(type).toLowerCase();
+        events = events.filter((e) =>
+          String(e.category).toLowerCase().includes(t) ||
+          String(e.message).toLowerCase().includes(t));
+      }
+      return {
+        events: events.slice(-max).reverse(),
+        metrics: this._auditMetrics(),
+      };
+    }
+    let list = this._auditEvents;
+    const catFilter = category || type;
+    const searchFilter = search !== undefined ? search : query;
+    if (level) {
+      const lv = String(level).toUpperCase();
+      list = list.filter((e) => String(e.level || ( /FAIL|ERRO/i.test(e.type) ? 'ERR' : 'OK')).toUpperCase() === lv);
+    }
+    if (catFilter) {
+      const t = String(catFilter).toLowerCase();
+      list = list.filter((e) => String(e.category || e.type).toLowerCase().includes(t));
+    }
+    if (searchFilter) {
+      const q = String(searchFilter).toLowerCase();
+      list = list.filter((e) =>
+        String(e.id).toLowerCase().includes(q) ||
+        String(e.type).toLowerCase().includes(q) ||
+        String(e.detail).toLowerCase().includes(q) ||
+        String(e.hash).toLowerCase().includes(q));
+    }
+    return {
+      events: list.slice(-max).reverse(),
+      metrics: this._auditMetrics(),
+    };
+  }
+
+  auditoriaVerificar(id) {
+    if (this._auditStore) {
+      if (id !== undefined && id !== null && id !== '') {
+        const numId = typeof id === 'number' ? id : Number(id);
+        const r = this._auditStore.verifyEvent(Number.isFinite(numId) ? numId : id);
+        this._emit();
+        return { ok: r.valid, ...r, checkedAt: Date.now() };
+      }
+      const r = this._auditStore.verifyAll();
+      this._emit();
+      return { ok: r.valid, ...r, checkedAt: Date.now() };
+    }
+    const checkEvent = (ev) => {
+      const payload = JSON.stringify({
+        id: ev.id, ts: ev.ts, type: ev.type, detail: ev.detail, meta: ev.meta, prevHash: ev.prevHash,
+      });
+      const expected = crypto.createHash('sha256').update(payload).digest('hex');
+      return expected === ev.hash;
+    };
+    if (id) {
+      const idx = this._auditEvents.findIndex((e) => e.id === id);
+      if (idx === -1) throw new Error(`Evento de auditoria não encontrado: ${id}`);
+      const ev = this._auditEvents[idx];
+      const chainOk = idx === 0 || ev.prevHash === this._auditEvents[idx - 1].hash;
+      const valid = checkEvent(ev) && chainOk;
+      ev.verified = valid;
+      this._emit();
+      return { ok: valid, valid, id: ev.id, hash: ev.hash, prevHash: ev.prevHash, checkedAt: Date.now() };
+    }
+    let allValid = true;
+    for (let i = 0; i < this._auditEvents.length; i++) {
+      const ev = this._auditEvents[i];
+      const chainOk = i === 0 || ev.prevHash === this._auditEvents[i - 1].hash;
+      const ok = checkEvent(ev) && chainOk;
+      ev.verified = ok;
+      if (!ok) allValid = false;
+    }
+    this._emit();
+    return { ok: allValid, valid: allValid, total: this._auditEvents.length, rootHash: this._auditRootHash, checkedAt: Date.now() };
   }
 
   _initRememberedVault() {
@@ -179,9 +419,11 @@ class Engine {
     this.index.changed();
     this.index.saveNow();
     if (this.tg && this.tg.peer) this.backupNow().catch((e) => this.log('Backup inicial do cofre falhou:', e.message));
+    this._recordAudit('VAULT_CONFIG', 'Cofre configurado e desbloqueado');
     this.log('Cofre configurado e desbloqueado.');
     this._emit();
     if (this.status === 'conectado' && this.onLoggedIn) this.onLoggedIn();
+    else await this._triggerAutoMount();
     return this.state().vault;
   }
 
@@ -226,7 +468,7 @@ class Engine {
       this.saveConfig(this.config);
       this.log(`Cofre desbloqueado e índice restaurado (${this.index.stats().files} arquivos).`);
       this._emit();
-      if (this.status === 'conectado' && this.onLoggedIn) this.onLoggedIn();
+      await this._triggerAutoMount();
       return this.state().vault;
     }
 
@@ -249,9 +491,11 @@ class Engine {
     this._masterKey = candidate;
     this._applyRememberOption(candidate, remember);
     this.saveConfig(this.config);
+    this._recordAudit('VAULT_UNLOCK', 'Cofre desbloqueado');
     this.log('Cofre desbloqueado.');
     this._emit();
     if (this.status === 'conectado' && this.onLoggedIn) this.onLoggedIn();
+    else await this._triggerAutoMount();
     return this.state().vault;
   }
 
@@ -266,10 +510,12 @@ class Engine {
       this._pendingRememberedKey = null;
     }
     delete this.config.masterKey;
+    if (this._mountPromise) await this._mountPromise.catch(() => {});
     if (this.mounter.letter) {
       await this.unmount().catch(() => {});
     }
     this.saveConfig(this.config);
+    this._recordAudit('VAULT_LOCK', 'Cofre bloqueado');
     this.log('Cofre bloqueado.');
     this._emit();
     return this.state().vault;
@@ -373,6 +619,7 @@ class Engine {
 
         this.index.changed();
         if (this.tg && this.tg.peer) await this.backupNow();
+        this._recordAudit('VAULT_REKEY', `Senha mestra alterada (${rewrapped.length} chave(s))`, { rewrapped: rewrapped.length });
         this.log(`Senha mestra alterada (${rewrapped.length} chave(s) de arquivo re-embrulhada(s)).`);
         this._emit();
         return this.state().vault;
@@ -476,7 +723,7 @@ class Engine {
 
         this.log(`Chave importada, cofre desbloqueado e índice restaurado (${this.index.stats().files} arquivos).`);
         this._emit();
-        if (this.status === 'conectado' && this.onLoggedIn) this.onLoggedIn();
+        await this._triggerAutoMount();
         return this.state().vault;
       }
 
@@ -540,9 +787,10 @@ class Engine {
 
       if (this.index.onChange) this.index.onChange();
       if (this.tg && this.tg.peer) this.backupNow().catch((e) => this.log('Backup após importação falhou:', e.message));
+      this._recordAudit('KEY_IMPORT', 'Cofre configurado e desbloqueado via chave importada');
       this.log('Cofre configurado e desbloqueado via chave importada.');
       this._emit();
-      if (this.status === 'conectado' && this.onLoggedIn) this.onLoggedIn();
+      await this._triggerAutoMount();
       return this.state().vault;
     } catch (e) {
       if (!committed) {
@@ -565,6 +813,96 @@ class Engine {
 
   _emit() { clearTimeout(this._emitT); this._emitT = setTimeout(() => this.onState(this.state()), 100); }
 
+  _refreshCacheDirSize(cacheDir) {
+    const now = Date.now();
+    if (this._cacheDirScanning || now - this._cacheDirScanAt < 15000) return;
+    this._cacheDirScanning = true;
+    this._cacheDirScanAt = now;
+    safeDirSize(cacheDir).then((bytes) => {
+      this._cacheDirBytes = bytes;
+    }).catch(() => {}).finally(() => {
+      this._cacheDirScanning = false;
+    });
+  }
+
+  _collectTelemetry() {
+    const mem = process.memoryUsage();
+    const cacheDir = (this.mounter && this.mounter.cacheDir) || path.join(this.dataDir, 'cache');
+    let cacheFreeBytes = null;
+    let cacheTotalBytes = null;
+    try {
+      const target = fs.existsSync(cacheDir) ? cacheDir : this.dataDir;
+      const st = fs.statfsSync(target);
+      cacheFreeBytes = Number(st.bavail) * Number(st.bsize);
+      cacheTotalBytes = Number(st.blocks) * Number(st.bsize);
+    } catch {}
+    this._refreshCacheDirSize(cacheDir);
+
+    const categories = { fotos: 0, videos: 0, audio: 0, docs: 0, binarios: 0, outros: 0 };
+    let maxFolderDepth = 0;
+    let indexItemsCount = 0;
+    for (const node of this.index.nodes.values()) {
+      if (node.type === 'file') {
+        indexItemsCount++;
+        const cat = classifyFileCategory(node.path);
+        categories[cat]++;
+      } else if (node.type === 'dir') {
+        if (node.path !== '/') indexItemsCount++;
+        const depth = node.path === '/' ? 0 : node.path.split('/').filter(Boolean).length;
+        if (depth > maxFolderDepth) maxFolderDepth = depth;
+      }
+    }
+
+    const connected = this.status === 'conectado' || this.status === 'montado';
+    const rawDcId = connected && this.tg && typeof this.tg.getDcId === 'function' ? this.tg.getDcId() : null;
+    const dcId = Number.isInteger(rawDcId) && rawDcId > 0 ? rawDcId : null;
+    const dcLabel = formatDcLabel(dcId);
+    const pingMs = connected && this.tg && typeof this.tg.lastPingMs === 'number' ? this.tg.lastPingMs : null;
+
+    let transferSpeedBps = 0;
+    const webdavServer = this.webdav || this.server;
+    const activeItems = webdavServer && webdavServer.active ? webdavServer.active.values() : (webdavServer && Array.isArray(webdavServer.activity) ? webdavServer.activity : []);
+    // Só 'enviando' e 'baixando' (velocidade instantânea da própria transferência):
+    // 'recebendo' contaria de novo os mesmos bytes que serão enviados ao Telegram.
+    for (const a of activeItems) {
+      if (a && (a.type === 'enviando' || a.type === 'baixando')) transferSpeedBps += a.speedBps || 0;
+    }
+    transferSpeedBps = Math.round(transferSpeedBps);
+
+    const previasBytes = this.tg && this.tg.previas ? (this.tg.previas.info().bytes || 0) : 0;
+    const cacheUsedBytes = previasBytes + this._cacheDirBytes;
+    const cacheMaxBytes = (this.config.cacheSizeGB || 10) * 1024 * 1024 * 1024;
+
+    return {
+      ramBytes: mem.rss,
+      heapUsedBytes: mem.heapUsed,
+      cacheFreeBytes,
+      cacheTotalBytes,
+      cacheUsedBytes,
+      cacheMaxBytes,
+      blockSizeBytes: cryptoMod.ENC_BLOCK_SIZE,
+      categories,
+      maxFolderDepth,
+      indexItemsCount,
+      dcId,
+      dcLabel,
+      pingMs,
+      clientId: this._clientId,
+      transferSpeedBps,
+      sessionStartedAt: this._sessionStartedAt,
+    };
+  }
+
+  setUpdateStatus(status = {}) {
+    this._updateStatus = {
+      state: status.state || 'idle',
+      version: status.version ?? null,
+      error: status.error ?? null,
+    };
+    this._emit();
+    return this._updateStatus;
+  }
+
   state() {
     const s = this.index.stats();
     const api = this._api();
@@ -584,6 +922,9 @@ class Engine {
         canRemember: this.canRememberKey,
         remoteLocked: !!this._remoteLockedIndex,
       },
+      winMaximized: !!this.getWindowMaximized(),
+      appVersion: this.appVersion,
+      updateStatus: this._updateStatus,
       status: this.status,
       semRede: !!this._semRede,
       user: this.user,
@@ -596,11 +937,16 @@ class Engine {
       mounted: this.mounter.letter ? { letter: this.mounter.letter, mode: this.mounter.mode } : null,
       letter: this.config.letter || 'T',
       cacheSizeGB: this.config.cacheSizeGB || 10,
+      transfersSimultaneas: clampTransfers(this.config.transfersSimultaneas),
       freeLetters: this._letters || [],
       winfsp: winfspInstalled(),
       rclone: this.mounter.hasRclone(),
       stats: s,
+      telemetry: this._collectTelemetry(),
+      audit: this._auditMetrics(),
+      integrity: this._lastIntegrityResult,
       activity: this._atividadeVisivel(),
+      transferHistory: this._transferHistory.slice(-50),
       log: this.logLines.slice(-80),
       dataDir: this.dataDir,
       sync: this._syncInfo(),
@@ -612,7 +958,11 @@ class Engine {
   _atividadeVisivel() {
     if (!this.server) return [];
     const mini = this.miniaturas.atual ? this.miniaturas.atual.split('/').pop() : null;
-    return [...this.server.active.values()].filter((a) => a.type !== 'baixando' || (a.name !== mini && a.done >= 8 * 1024 * 1024));
+    return [...this.server.active.values()]
+      .filter((a) => a.type !== 'baixando' || (a.name !== mini && a.done >= 8 * 1024 * 1024))
+      // Projeção clonável: o objeto de `active` é um Track interno com um método `set`;
+      // enviá-lo cru por IPC faz o structured clone falhar ("An object could not be cloned").
+      .map((a) => ({ id: a.id, type: a.type, name: a.name, done: a.done, total: a.total, started: a.started, speedBps: a.speedBps }));
   }
 
   _newClient(session) {
@@ -682,9 +1032,11 @@ class Engine {
   async resume() {
     if (!this._api() || !this.config.session) { this.log(`Sem login salvo (API: ${this._api() ? 'ok' : 'falta'}, sessão: ${this.config.session ? 'ok' : 'vazia'}). Mostrando login.`); this.status = 'desconectado'; this._emit(); return false; }
     this.log('Entrando com o login salvo...');
-    this.status = 'reconectando';
+    if (this.status !== 'montado') this.status = 'reconectando';
     this._emit();
-    for (let t = 0; this.status === 'reconectando'; t++) {
+    await this._triggerAutoMount().catch(() => {});
+    const deveContinuar = () => this.status === 'reconectando' || (this.status === 'montado' && !this.user);
+    for (let t = 0; deveContinuar(); t++) {
       try {
         this._newClient();
         await comTempo(this.tg.connect(), 25000);
@@ -695,17 +1047,17 @@ class Engine {
           this.status = 'desconectado'; this._emit();
           return false;
         }
-        if (this.status !== 'reconectando') return false;
+        if (!deveContinuar()) return false;
         await this._afterLogin();
         return true;
       } catch (e) {
-        if (this.status !== 'reconectando') return false;
+        if (!deveContinuar()) return false;
         const seg = Math.min(5 * (t + 1), 30);
         this._semRede = true;
         this.log(`Sem conexão com o Telegram (${e.errorMessage || e.message}). Tentando de novo em ${seg}s...`);
         this._emit();
         await new Promise((res) => { this._acordar = res; setTimeout(res, seg * 1000); });
-      } finally { this._semRede = this.status === 'reconectando' && this._semRede; }
+      } finally { this._semRede = deveContinuar() && this._semRede; }
     }
     return false;
   }
@@ -753,12 +1105,13 @@ class Engine {
     else this.log('Usando canal:', ch.title || this.config.channel?.title);
     this.config.channel = { id: ch.id, hash: ch.hash, title: ch.title || this.config.channel?.title || brand.channelTitle };
     this.saveConfig(this.config);
+    if (this.server) this.server.storage = this.tg;
     await this._loadIndex(ch.created);
-    this.status = 'conectado';
+    if (this.status !== 'montado') this.status = 'conectado';
     await this._startServer();
     this._iniciarTimers();
     this._emit();
-    if (this.onLoggedIn && this.vaultStatus() === 'desbloqueado') this.onLoggedIn();
+    await this._triggerAutoMount();
   }
 
   async _loadIndex(fresh) {
@@ -856,7 +1209,25 @@ class Engine {
       marcadas: chats.filter((c) => c.on).length, auto: this.config.syncAuto !== false, ultimaBusca: this._ultimaBusca || null,
       pastas: this.pastas.lista(),
       pastasCanais: this.config.pastasCanais === true,
+      faltantesSync: this._syncFaltantes || null,
     };
+  }
+
+  async verificarFaltantesSync({ maxPorConversa = 200 } = {}) {
+    if (!this.tg) throw new Error('Conecte ao Telegram primeiro.');
+    const chats = Object.values(this.index.meta.sync?.chats || {}).filter((c) => c.on);
+    const lista = [...chats];
+    if (this.config.pastasCanais === true) {
+      for (const e of Object.values(this.index.meta.pastas || {})) {
+        if (e && !e.off && e.ref) {
+          lista.push({ key: 'pasta:' + e.path, title: e.title || e.path, ref: e.ref, lastId: e.lastId || 0 });
+        }
+      }
+    }
+    const res = await listarFaltantes(this.tg, this.index, lista, { maxPorConversa });
+    this._syncFaltantes = res;
+    this._emit();
+    return res;
   }
 
   async listarConversas() {
@@ -905,6 +1276,7 @@ class Engine {
           cancelado: () => this._parando,
         });
         this.index.meta.sync.ultimo = Date.now();
+        this._syncFaltantes = null;
         this.index.changed();
         this.log(`Sincronização concluída: ${n} arquivo(s) novo(s) na unidade (pasta Telegram).`);
         return n;
@@ -963,45 +1335,100 @@ class Engine {
     clearInterval(this._tBusca); clearInterval(this._tSync); clearTimeout(this._tSync1); clearInterval(this._tPastas); clearTimeout(this._tPastas1);
   }
 
+  async _triggerAutoMount() {
+    if (!this.onLoggedIn || this.vaultStatus() !== 'desbloqueado' || this.mounter.letter) return;
+    if (this.status === 'conectado' || (this.status === 'reconectando' && this.config.session && this._api())) {
+      await this._startServer();
+      this.onLoggedIn();
+    }
+  }
+
   async _startServer() {
     if (this.server) return;
-    this.token = crypto.randomBytes(24).toString('hex');
+    if (!this.token) {
+      this.token = this.config.webdavToken || crypto.randomBytes(24).toString('hex');
+      if (this.config.webdavToken !== this.token) {
+        this.config.webdavToken = this.token;
+        this.saveConfig(this.config);
+      }
+    }
     const pa = this.pastas;
     const pastasOn = () => this.config.pastasCanais === true;
     this.server = new DriveServer({
       index: this.index,
-      storage: this.tg,
+      storage: (this.tg && this.tg.peer) ? this.tg : null,
       tmpDir: path.join(this.dataDir, 'temp'),
       token: this.token,
       log: this.log,
       onActivity: () => this._emit(),
       getMasterKey: () => this._masterKey,
       getVaultEpoch: () => this._vaultEpoch,
+      maxUploads: clampTransfers(this.config.transfersSimultaneas),
       ganchos: {
         canalPara: (p) => (pastasOn() ? pa.canalPara(p) : null),
         aoCriarPasta: (p) => { if (pastasOn()) pa.aoCriarPasta(p); },
         aoMover: (a, b, c) => { if (pastasOn()) pa.aoMover(a, b, c); },
         antesDeApagar: (p) => (pastasOn() ? pa.antesDeApagar(p) : false),
-        aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); },
+        aoListar: (arqs) => { if (this.tg && this.tg.peer) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); },
       },
     });
-    await this.server.listen(0);
+    this.server.limparTemporarios(); // remove *.part órfãos de uploads interrompidos antes de aceitar requisições
+    await this.server.start(this.config.webdavPort || 48721);
     this.log('Servidor local pronto na porta', this.server.port);
   }
 
   async mount(letter) {
-    if (!this.server) throw new Error('Conecte ao Telegram primeiro.');
+    if (this._mountPromise) return this._mountPromise;
+    this._mountPromise = this._mountImpl(letter).finally(() => { this._mountPromise = null; });
+    return this._mountPromise;
+  }
+
+  async _mountImpl(letter) {
+    if (!this.server) {
+      if (this.config.session && this._api() && this.vaultStatus() === 'desbloqueado') {
+        await this._startServer();
+      } else {
+        throw new Error('Conecte ao Telegram primeiro.');
+      }
+    }
     if (this.vaultStatus() !== 'desbloqueado') {
       throw new Error(this.vaultStatus() === 'sem-cofre' ? 'Crie a senha mestra do cofre antes de montar a unidade.' : 'Desbloqueie o cofre antes de montar a unidade.');
     }
     if (this.mounter.letter) return this.state();
-    if (letter) { this.config.letter = letter; this.saveConfig(this.config); }
-    else {
-      const livres = await freeLetters();
-      const pref = this.config.letter || 'T';
-      if (!livres.includes(pref) && livres.length) { this.config.letter = livres.includes('T') ? 'T' : livres[livres.length - 1]; this.saveConfig(this.config); }
+    if (letter) {
+      this.config.letter = letter;
+      this.saveConfig(this.config);
+    } else {
+      const pref = String(this.config.letter || 'T').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'T';
+      if (await driveExists(pref)) {
+        const livres = await freeLetters();
+        if (livres.length) {
+          this.config.letter = livres.includes('T') ? 'T' : livres[livres.length - 1];
+          this.saveConfig(this.config);
+        }
+      } else if (this.config.letter !== pref) {
+        this.config.letter = pref;
+        this.saveConfig(this.config);
+      }
     }
-    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: brand.volumeLabel, cacheSizeGB: this.config.cacheSizeGB });
+    const statusBeforeMount = this.status;
+    const r = await this.mounter.mount({
+      letter: this.config.letter || 'T',
+      port: this.server.port,
+      token: this.token,
+      label: brand.volumeLabel,
+      cacheSizeGB: this.config.cacheSizeGB,
+      transfers: clampTransfers(this.config.transfersSimultaneas),
+    });
+    if (
+      this.vaultStatus() !== 'desbloqueado'
+      || this._parando
+      || !this.server
+      || (statusBeforeMount !== 'desconectado' && this.status === 'desconectado')
+    ) {
+      await this.mounter.unmount().catch(() => {});
+      throw new Error('Montagem cancelada: cofre bloqueado ou sessão desconectada durante a montagem.');
+    }
     this.status = 'montado';
     if (r.mode === 'rclone' && this.config.miniaturas !== false) this.miniaturas.iniciar();
     this.log(`Unidade ${r.letter}: montada (${r.mode === 'rclone' ? 'modo completo' : 'modo nativo'}).`);
@@ -1011,8 +1438,9 @@ class Engine {
 
   async unmount() {
     this.miniaturas.parar();
+    if (this._mountPromise) await this._mountPromise.catch(() => {});
     await this.mounter.unmount();
-    if (this.status === 'montado') this.status = 'conectado';
+    if (this.status === 'montado') this.status = this.user ? 'conectado' : (this.config.session && this._api() ? 'reconectando' : 'desconectado');
     this.log('Unidade desmontada.');
     this._emit();
   }
@@ -1021,6 +1449,146 @@ class Engine {
     if (this.tg && this.tg.previas) await this.tg.previas.limpar();
     this.log('Cache de carregamento limpo.');
     this._emit();
+  }
+
+  limparHistoricoTransferencias() {
+    const count = this._transferHistory.length;
+    this._transferHistory = [];
+    this._recordAudit('TRANSFER_HISTORY_CLEARED', `Histórico de transferências limpo (${count} registro(s))`, { count });
+    this.log('Histórico de transferências limpo.');
+    this._emit();
+    return { ok: true, cleared: count };
+  }
+
+  async criarCanalPasta(nome) {
+    if (!this.tg || !this.tg.peer) {
+      throw new Error('Conecte ao Telegram antes de criar um canal de pasta.');
+    }
+    const clean = String(nome || '').trim().replace(/^[/\\]+|[/\\]+$/g, '');
+    if (!clean || clean === '.' || clean === '..' || /[/\\]/.test(clean)) {
+      throw new Error('Informe um nome válido para a pasta/canal.');
+    }
+    if (clean.toLowerCase() === 'telegram') {
+      throw new Error('O nome "Telegram" é reservado pelo sistema.');
+    }
+    const top = norm('/' + clean);
+    const k = keyOf(top);
+    const existente = this.pastas.entrada(top);
+    if (existente && !existente.off) {
+      throw new Error(`A pasta ${top} já possui um canal privado mapeado.`);
+    }
+
+    if (!this.index.get(top)) {
+      this.index.mkdirp(top);
+    }
+    const ref = await this.tg.criarCanal(clean);
+    const entry = { path: top, title: clean, ref, lastId: 0, at: Date.now() };
+    this.pastas.mapa()[k] = entry;
+    this.index.changed();
+    this._recordAudit('FOLDER_CHANNEL_CREATE', `Canal privado "${clean}" criado para ${top}`, { path: top, channelId: ref.id });
+    this.log(`Canal privado "${clean}" criado e mapeado em ${top}.`);
+    this._emit();
+    return { path: top, title: clean, ref, sync: this._syncInfo() };
+  }
+
+  async verificarIntegridade({ verificarRemoto = false } = {}) {
+    const errors = [];
+    let checkedFiles = 0;
+    let encryptedFiles = 0;
+    let plainFiles = 0;
+    let checkedParts = 0;
+    const remoteCheckGroups = new Map();
+
+    for (const node of this.index.nodes.values()) {
+      if (node.type !== 'file') continue;
+      checkedFiles++;
+      const parts = Array.isArray(node.parts) ? node.parts : [];
+      const isEncrypted = Boolean(
+        node.wrappedKey ||
+        node.fileId ||
+        parts.some((pt) => pt && pt.encSize !== undefined),
+      );
+      if (isEncrypted) {
+        encryptedFiles++;
+        if (node.size > 0) {
+          if (!node.fileId || !node.wrappedKey) {
+            errors.push({ path: node.path, reason: 'Metadados criptográficos (fileId/wrappedKey) ausentes.' });
+          } else if (this._masterKey) {
+            try {
+              const fk = cryptoMod.unwrapFileKey(this._masterKey, node.wrappedKey, node.fileId);
+              fk.fill(0);
+            } catch (e) {
+              errors.push({ path: node.path, reason: `Falha ao decifrar chave do arquivo: ${e.message}` });
+            }
+          }
+        }
+      } else {
+        plainFiles++;
+      }
+      for (const pt of parts) {
+        checkedParts++;
+        if (!pt || !Number.isInteger(pt.msgId)) {
+          errors.push({ path: node.path, reason: 'Parte com msgId inválido.' });
+          continue;
+        }
+        if (pt.encSize !== undefined && pt.size !== undefined) {
+          try {
+            const expected = cryptoMod.encryptedSizeForPlain(pt.size);
+            if (pt.encSize !== expected) {
+              errors.push({ path: node.path, msgId: pt.msgId, reason: `Tamanho cifrado inconsistente (esperado ${expected}, atual ${pt.encSize}).` });
+            }
+          } catch (e) {
+            errors.push({ path: node.path, msgId: pt.msgId, reason: e.message });
+          }
+        }
+        if (verificarRemoto) {
+          const gk = JSON.stringify(pt.chat || null);
+          if (!remoteCheckGroups.has(gk)) remoteCheckGroups.set(gk, { ref: pt.chat || null, items: [] });
+          remoteCheckGroups.get(gk).items.push({ path: node.path, msgId: pt.msgId });
+        }
+      }
+    }
+
+    let remoteChecked = false;
+    if (verificarRemoto && this.tg && this.tg.peer && typeof this.tg.mensagensExistem === 'function') {
+      remoteChecked = true;
+      for (const { ref, items } of remoteCheckGroups.values()) {
+        for (let i = 0; i < items.length; i += 100) {
+          const batch = items.slice(i, i + 100);
+          const exists = await this.tg.mensagensExistem(ref, batch.map((x) => x.msgId));
+          batch.forEach((item, idx) => {
+            if (!exists[idx]) {
+              errors.push({ path: item.path, msgId: item.msgId, reason: `Mensagem ${item.msgId} ausente no Telegram.` });
+            }
+          });
+        }
+      }
+    }
+
+    const result = {
+      ok: errors.length === 0,
+      checkedFiles,
+      encryptedFiles,
+      plainFiles,
+      checkedParts,
+      remoteChecked,
+      errors,
+      checkedAt: Date.now(),
+    };
+    this._lastIntegrityResult = result;
+    this._recordAudit(
+      result.ok ? 'INTEGRITY_OK' : 'INTEGRITY_FAIL',
+      result.ok
+        ? `Integridade verificada (${checkedFiles} arquivo(s), ${checkedParts} parte(s))`
+        : `Falha na verificação de integridade (${errors.length} erro(s))`,
+      { checkedFiles, checkedParts, errorCount: errors.length, remoteChecked },
+    );
+    this.log(result.ok
+      ? `Verificação de integridade concluída: ${checkedFiles} arquivo(s), ${checkedParts} parte(s) OK.`
+      : `Verificação de integridade encontrou ${errors.length} inconsistência(s).`);
+    if (this.onIntegrityEvent) this.onIntegrityEvent(result);
+    this._emit();
+    return result;
   }
 
   setMiniaturas(ligado) {
@@ -1035,6 +1603,42 @@ class Engine {
     this.config.cacheSizeGB = Math.max(1, Math.min(500, Number(gb) || 10));
     this.saveConfig(this.config);
     this._emit();
+  }
+
+  setTransfersSimultaneas(n) {
+    this.config.transfersSimultaneas = clampTransfers(n);
+    if (this.server && typeof this.server.setMaxUploads === 'function') {
+      this.server.setMaxUploads(this.config.transfersSimultaneas);
+    }
+    this.saveConfig(this.config);
+    this._emit();
+    return this.config.transfersSimultaneas;
+  }
+
+  opcoes() {
+    return {
+      autoMount: this.config.autoMount !== false,
+      autoStart: this.config.autoStart === true,
+      cacheSizeGB: this.config.cacheSizeGB || 10,
+      miniaturas: this.config.miniaturas !== false,
+      transfersSimultaneas: clampTransfers(this.config.transfersSimultaneas),
+    };
+  }
+
+  salvarOpcoes(o = {}) {
+    if ('autoMount' in o) this.config.autoMount = !!o.autoMount;
+    if ('autoStart' in o) this.config.autoStart = !!o.autoStart;
+    if ('cacheSizeGB' in o) this.config.cacheSizeGB = Math.max(1, Math.min(500, Number(o.cacheSizeGB) || 10));
+    if ('miniaturas' in o) this.setMiniaturas(o.miniaturas);
+    if ('transfersSimultaneas' in o) {
+      this.config.transfersSimultaneas = clampTransfers(o.transfersSimultaneas);
+      if (this.server && typeof this.server.setMaxUploads === 'function') {
+        this.server.setMaxUploads(this.config.transfersSimultaneas);
+      }
+    }
+    this.saveConfig(this.config);
+    this._emit();
+    return this.opcoes();
   }
 
   _scheduleBackup() {
@@ -1106,6 +1710,7 @@ class Engine {
   async shutdown() {
     this._pararTimers();
     this.miniaturas.parar();
+    if (this._mountPromise) await this._mountPromise.catch(() => {});
     await this.mounter.unmount().catch(() => {});
     if (this.index.rev && this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; await this.backupNow().catch(() => {}); }
     try { this.index.saveNow(); } catch {}

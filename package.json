@@ -48,20 +48,28 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "TeleVault-${version}-instalador.${ext}"
+      "artifactName": "TeleVault-${version}.${ext}"
     },
     "portable": {
-      "artifactName": "TeleVault-${version}-portatil.${ext}"
+      "artifactName": "TeleVault-${version}-portable.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "saulobraine",
+      "repo": "televault"
     },
     "afterPack": "./build/afterPack.js"
   },
   "dependencies": {
     "big-integer": "^1.6.52",
+    "electron-updater": "^6.8.11",
     "qrcode": "^1.5.4",
     "telegram": "^2.26.22"
   },
   "devDependencies": {
     "@electron/fuses": "^2.1.3",
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0"
   }
