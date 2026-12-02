@@ -20,6 +20,12 @@
     <span class="titlebar-title" id="titlebarTitle">TeleVault — Cofre Criptografado</span>
     <span class="titlebar-sep" aria-hidden="true"></span>
     <span class="titlebar-pill" id="titlebarStatusPill">TELEGRAM MTPROTO ATIVO</span>
+    <button type="button" class="titlebar-update-btn hidden" id="btnTitlebarUpdate" title="Reiniciar para instalar a atualização">
+      <svg class="ico-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+      </svg>
+      <span id="titlebarUpdateLabel">Reiniciar para atualizar</span>
+    </button>
   </div>
   <div class="titlebar-controls">
     <button class="win-btn" id="btnWinMin" title="Minimizar" aria-label="Minimizar">
@@ -1210,10 +1216,10 @@
       </div>
 
       <div class="options-footer-meta">
-        <span>TELEVAULT RUNTIME DESKTOP / BUILD 2025.04.14-RELEASE / <span class="text-green">ESTADO: EM OPERAÇÃO NOMINAL</span></span>
+        <span><span id="optionsRuntimeMeta">TELEVAULT RUNTIME DESKTOP</span> / <span id="optionsEngineState" class="text-green">ESTADO: AGUARDANDO LOGIN</span></span>
         <span class="flex-ico">
           <svg class="ico-12 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-          <span>CONSOLE RPC: IPC_LOCAL_PIPE://TELEVAULT</span>
+          <span id="optionsConsolePipe">CONSOLE RPC: IPC_LOCAL_PIPE://TELEVAULT</span>
         </span>
       </div>
     </section>
@@ -1606,6 +1612,18 @@
   </div>
 </footer>
 
-<script type="module" src="app.js"></script>
+<script src="modules/dom.js"></script>
+<script src="modules/state-store.js"></script>
+<script src="modules/brand-view.js"></script>
+<script src="modules/auth-view.js"></script>
+<script src="modules/vault-view.js"></script>
+<script src="modules/drive-view.js"></script>
+<script src="modules/transfers-view.js"></script>
+<script src="modules/sync-view.js"></script>
+<script src="modules/options-view.js"></script>
+<script src="modules/updates-view.js"></script>
+<script src="modules/logs-view.js"></script>
+<script src="modules/audit-view.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

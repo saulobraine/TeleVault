@@ -1,302 +1,478 @@
 'use strict';
-// Pastas = canais privados (desativado por padrão para preservar privacidade dos nomes de pastas).
-// Ativo somente com config.pastasCanais === true.
+// Folder-to-private-channel sync (opt-in via config.pastasCanais === true).
 const path = require('path');
-const { keyOf, parentOf, baseOf, norm } = require('./index-store');
-const { nomeSeguro, chaveDaParte, PASTA_RAIZ } = require('./sync');
+const { keyOf, parentOf, baseOf, normalizePath } = require('./index-store');
+const { sanitizeFileName, partKey, ROOT_SYNC_FOLDER } = require('./sync');
 
-const ESPERA_LEGENDA = 10 * 60 * 1000;
-const tag = (pt) => chaveDaParte(pt) || 'tdc:' + pt.msgId;
+const CAPTION_WAIT_MS = 10 * 60 * 1000;
+const partTagKey = (pt) => partKey(pt) || `tdc:${pt.msgId}`;
 
-class Pastas {
-  /** @param {import('./engine').Engine} engine */
+class FolderChannelSync {
   constructor(engine) {
-    this.e = engine;
-    this.pendentes = new Set();
-    this._criando = new Map();
+    this.engine = engine;
+    this.pending = new Set();
+    this._creating = new Map();
     this._timer = null;
   }
 
-  get enabled() { return !!(this.e && this.e.config && this.e.config.pastasCanais === true); }
-  get index() { return this.e.index; }
-  get tg() { return this.e.tg; }
-  log(...a) { this.e.log(...a); }
+  get pendentes() { return this.pending; }
+  get enabled() { return !!(this.engine && this.engine.config && this.engine.config.pastasCanais === true); }
+  get index() { return this.engine.index; }
+  get tg() { return this.engine.tg; }
+  log(...args) { this.engine.log(...args); }
 
-  mapa() { const m = this.index.meta; if (!m.pastas || typeof m.pastas !== 'object') m.pastas = {}; return m.pastas; }
+  folderMap() {
+    const meta = this.index.meta;
+    if (!meta.pastas || typeof meta.pastas !== 'object') meta.pastas = {};
+    return meta.pastas;
+  }
 
-  topo(p) {
-    const n = norm(p);
+  topLevelFolder(p) {
+    const n = normalizePath(p);
     const seg = n.split('/')[1];
     if (!seg) return null;
-    const t = '/' + seg;
-    if (keyOf(t) === keyOf(PASTA_RAIZ)) return null;
-    return t;
+    const top = '/' + seg;
+    if (keyOf(top) === keyOf(ROOT_SYNC_FOLDER)) return null;
+    return top;
   }
 
-  entrada(top) { return top ? this.mapa()[keyOf(top)] || null : null; }
-  porCanal(id) { return Object.values(this.mapa()).find((x) => x.ref && String(x.ref.id) === String(id)) || null; }
+  entryFor(top) {
+    return top ? this.folderMap()[keyOf(top)] || null : null;
+  }
 
-  /** Canal onde guardar um arquivo novo em p (null = canal principal). Desativado por padrão. */
-  async canalPara(p) {
+  findByChannel(id) {
+    return Object.values(this.folderMap()).find((e) => e.ref && String(e.ref.id) === String(id)) || null;
+  }
+
+  async channelForPath(p) {
     if (!this.enabled) return null;
-    const top = this.topo(p);
-    if (!top || norm(p) === top) return null;
+    const top = this.topLevelFolder(p);
+    if (!top || normalizePath(p) === top) return null;
     const node = this.index.get(top);
     if (!node || node.type !== 'dir') return null;
-    const e = this.entrada(top);
-    if (e && !e.off) return e.ref;
-    return (await this._criar(top)).ref;
+    const entry = this.entryFor(top);
+    if (entry && !entry.off) return entry.ref;
+    return (await this._createChannelEntry(top)).ref;
   }
 
-  _criar(top) {
+  _createChannelEntry(top) {
     const k = keyOf(top);
-    if (this._criando.has(k)) return this._criando.get(k);
-    const pr = (async () => {
-      const antiga = this.mapa()[k];
-      if (antiga && antiga.off) {
-        antiga.off = false; antiga.at = Date.now(); antiga.lastId = 0;
-        this.index.changed();
-        this.log(`Pasta "${baseOf(top)}" ligada de novo ao canal "${antiga.title}".`);
-        return antiga;
-      }
-      const titulo = baseOf(top);
-      const ref = await this.tg.criarCanal(titulo);
-      const e = { path: top, title: titulo, ref, lastId: 0, at: Date.now() };
-      this.mapa()[k] = e;
+    if (this._creating.has(k)) return this._creating.get(k);
+    const promise = this._doCreateChannelEntry(k, top).finally(() => this._creating.delete(k));
+    this._creating.set(k, promise);
+    return promise;
+  }
+
+  async _doCreateChannelEntry(k, top) {
+    const existing = this.folderMap()[k];
+    if (existing && existing.off) {
+      existing.off = false;
+      existing.at = Date.now();
+      existing.lastId = 0;
       this.index.changed();
-      this.log(`Canal privado "${titulo}" criado para a pasta ${top}.`);
-      return e;
-    })().finally(() => this._criando.delete(k));
-    this._criando.set(k, pr);
-    return pr;
-  }
-
-  aoCriarPasta(p) {
-    if (!this.enabled) return;
-    const t = this.topo(p);
-    if (t) { this.pendentes.add(t); this._agendar(); }
-  }
-
-  aoMover(from, to, copia) {
-    if (!this.enabled) return;
-    const deTop = this.topo(from), paraTop = this.topo(to);
-    const e = this.entrada(deTop);
-    if (!copia && e && norm(from) === deTop) {
-      if (paraTop && norm(to) === paraTop) {
-        delete this.mapa()[keyOf(deTop)];
-        e.path = paraTop; e.title = baseOf(paraTop); e.at = Date.now();
-        this.mapa()[keyOf(paraTop)] = e;
-        this.index.changed();
-        if (!e.off) this.tg.renomearCanal(e.ref, e.title).then(() => this.log(`Canal renomeado para "${e.title}".`)).catch((x) => this.log('Não consegui renomear o canal:', x.errorMessage || x.message));
-        return;
-      }
-      e.off = true; e.at = Date.now(); this.index.changed();
+      this.log(`Pasta "${baseOf(top)}" ligada de novo ao canal "${existing.title}".`);
+      return existing;
     }
-    if (paraTop) { this.pendentes.add(paraTop); this._agendar(); }
+    const title = baseOf(top);
+    const ref = await this.tg.criarCanal(title);
+    const entry = { path: top, title, ref, lastId: 0, at: Date.now() };
+    this.folderMap()[k] = entry;
+    this.index.changed();
+    this.log(`Canal privado "${title}" criado para a pasta ${top}.`);
+    return entry;
   }
 
-  antesDeApagar(p) {
-    if (!this.enabled) return false;
-    const top = this.topo(p);
-    const e = this.entrada(top);
-    if (!e || norm(p) !== top || e.off) return false;
-    e.off = true; e.at = Date.now();
+  onFolderCreated(p) {
+    if (!this.enabled) return;
+    const top = this.topLevelFolder(p);
+    if (!top) return;
+    this.pending.add(top);
+    this._schedule();
+  }
+
+  onMoved(from, to, isCopy) {
+    if (!this.enabled) return;
+    const fromTop = this.topLevelFolder(from);
+    const toTop = this.topLevelFolder(to);
+    const entry = this.entryFor(fromTop);
+    if (!isCopy && entry && normalizePath(from) === fromTop) {
+      if (this._handleTopFolderMove(entry, fromTop, to, toTop)) return;
+    }
+    if (!toTop) return;
+    this.pending.add(toTop);
+    this._schedule();
+  }
+
+  _handleTopFolderMove(entry, fromTop, to, toTop) {
+    if (toTop && normalizePath(to) === toTop) {
+      delete this.folderMap()[keyOf(fromTop)];
+      entry.path = toTop;
+      entry.title = baseOf(toTop);
+      entry.at = Date.now();
+      this.folderMap()[keyOf(toTop)] = entry;
+      this.index.changed();
+      this._renameRemoteChannelIfActive(entry);
+      return true;
+    }
+    entry.off = true;
+    entry.at = Date.now();
     this.index.changed();
-    this.log(`Pasta "${baseOf(top)}" tirada da unidade. O canal "${e.title}" e os arquivos continuam no Telegram (dá para trazer de volta na aba Sincronizar).`);
+    return false;
+  }
+
+  _renameRemoteChannelIfActive(entry) {
+    if (entry.off) return;
+    this.tg.renomearCanal(entry.ref, entry.title)
+      .then(() => this.log(`Canal renomeado para "${entry.title}".`))
+      .catch((err) => this.log('Não consegui renomear o canal:', err.errorMessage || err.message));
+  }
+
+  beforeDelete(p) {
+    if (!this.enabled) return false;
+    const top = this.topLevelFolder(p);
+    const entry = this.entryFor(top);
+    if (!entry || normalizePath(p) !== top || entry.off) return false;
+    entry.off = true;
+    entry.at = Date.now();
+    this.index.changed();
+    this.log(`Pasta "${baseOf(top)}" tirada da unidade. O canal "${entry.title}" e os arquivos continuam no Telegram (dá para trazer de volta na aba Sincronizar).`);
     return true;
   }
 
-  _agendar() {
+  _schedule() {
     if (!this.enabled) return;
     clearTimeout(this._timer);
-    this._timer = setTimeout(() => this.processarPendentes().catch((x) => this.log('Pastas:', x.errorMessage || x.message)), 8000);
+    this._timer = setTimeout(() => this.processPending().catch((err) => this.log('Pastas:', err.errorMessage || err.message)), 8000);
   }
 
-  async processarPendentes() {
+  async processPending() {
     if (!this.enabled) return;
-    const lista = [...this.pendentes];
-    this.pendentes.clear();
-    for (const top of lista) {
-      const node = this.index.get(top);
-      if (!node || node.type !== 'dir') continue;
-      const e = this.entrada(top);
-      const ref = e && !e.off ? e.ref : (await this._criar(top)).ref;
-      await this.realocar(top, ref);
+    const list = [...this.pending];
+    this.pending.clear();
+    for (const top of list) {
+      await this._processSinglePendingFolder(top);
     }
   }
 
-  async realocar(top, ref) {
+  async _processSinglePendingFolder(top) {
+    const node = this.index.get(top);
+    if (!node || node.type !== 'dir') return;
+    const entry = this.entryFor(top);
+    const ref = entry && !entry.off ? entry.ref : (await this._createChannelEntry(top)).ref;
+    await this.relocateFolder(top, ref);
+  }
+
+  async relocateFolder(top, ref) {
     if (!this.enabled) return;
-    const grupos = new Map();
+    const groups = this._groupPartsOutsideChannel(keyOf(top), ref);
+    let moved = 0;
+    for (const [originKey, items] of groups) {
+      moved += await this._forwardGroupBatches(originKey, items, ref);
+    }
+    if (moved) this.log(`${moved} arquivo(s) guardado(s) no canal da pasta ${top}.`);
+  }
+
+  _groupPartsOutsideChannel(dirKey, ref) {
+    const groups = new Map();
     const walk = (k) => {
       for (const ck of this.index.children.get(k) || []) {
-        const n = this.index.nodes.get(ck);
-        if (!n) continue;
-        if (n.type === 'dir') { walk(ck); continue; }
-        (n.parts || []).forEach((pt, i) => {
-          if (pt.chat && pt.chat.type === 'channel' && String(pt.chat.id) === String(ref.id)) return;
-          const og = pt.chat ? JSON.stringify(pt.chat) : 'tdc';
-          if (!grupos.has(og)) grupos.set(og, []);
-          grupos.get(og).push({ n, i });
-        });
+        this._collectNodePartsForChannel(this.index.nodes.get(ck), ck, ref, groups, walk);
       }
     };
-    walk(keyOf(top));
-    let movidos = 0;
-    for (const [og, itens] of grupos) {
-      const de = og === 'tdc' ? null : JSON.parse(og);
-      for (let a = 0; a < itens.length; a += 100) {
-        const lote = itens.slice(a, a + 100);
-        let novos;
-        try { novos = await this.tg.encaminhar(de, lote.map((x) => x.n.parts[x.i].msgId), ref); }
-        catch (x) { this.log('Não consegui levar arquivos para o canal da pasta:', x.errorMessage || x.message); continue; }
-        const antigos = [];
-        lote.forEach((x, j) => {
-          if (!novos[j]) return;
-          const velho = x.n.parts[x.i];
-          antigos.push(velho);
-          x.n.parts[x.i] = { ...velho, msgId: novos[j], chat: ref, dono: true };
-          movidos++;
-        });
-        this.index.changed();
-        await this.e.apagarOrfas(antigos);
-      }
-    }
-    if (movidos) this.log(`${movidos} arquivo(s) guardado(s) no canal da pasta ${top}.`);
+    walk(dirKey);
+    return groups;
   }
 
-  async detectar() {
+  _collectNodePartsForChannel(node, key, ref, groups, walk) {
+    if (!node) return;
+    if (node.type === 'dir') { walk(key); return; }
+    (node.parts || []).forEach((pt, idx) => {
+      if (pt.chat && pt.chat.type === 'channel' && String(pt.chat.id) === String(ref.id)) return;
+      const originKey = pt.chat ? JSON.stringify(pt.chat) : 'tdc';
+      if (!groups.has(originKey)) groups.set(originKey, []);
+      groups.get(originKey).push({ n: node, i: idx });
+    });
+  }
+
+  async _forwardGroupBatches(originKey, items, ref) {
+    const fromRef = originKey === 'tdc' ? null : JSON.parse(originKey);
+    let moved = 0;
+    for (let i = 0; i < items.length; i += 100) {
+      moved += await this._forwardBatch(fromRef, items.slice(i, i + 100), ref);
+    }
+    return moved;
+  }
+
+  async _forwardBatch(fromRef, batch, ref) {
+    let forwarded;
+    try {
+      forwarded = await this.tg.encaminhar(fromRef, batch.map((x) => x.n.parts[x.i].msgId), ref);
+    } catch (err) {
+      this.log('Não consegui levar arquivos para o canal da pasta:', err.errorMessage || err.message);
+      return 0;
+    }
+    const oldParts = [];
+    let moved = 0;
+    batch.forEach((x, idx) => {
+      if (!forwarded[idx]) return;
+      const old = x.n.parts[x.i];
+      oldParts.push(old);
+      x.n.parts[x.i] = { ...old, msgId: forwarded[idx], chat: ref, dono: true };
+      moved++;
+    });
+    this.index.changed();
+    await this.engine.apagarOrfas(oldParts);
+    return moved;
+  }
+
+  async detectChannels() {
     if (!this.enabled) return;
-    const canais = await this.tg.meusCanais();
-    const chats = this.index.meta.sync?.chats || {};
-    const vistos = new Set();
-    for (const c of canais) {
-      vistos.add(String(c.id));
-      const e = this.porCanal(c.id);
-      if (e) {
-        if (e.off || c.title === e.title) continue;
-        const novo = '/' + nomeSeguro(c.title, 'Canal');
-        if (keyOf(novo) !== keyOf(e.path) && !this.index.get(novo) && this.index.get(e.path)) {
-          this.index.move(e.path, novo);
-          delete this.mapa()[keyOf(e.path)];
-          this.mapa()[keyOf(novo)] = e;
-          this.log(`Canal renomeado no Telegram: pasta ${e.path} agora é ${novo}.`);
-          e.path = novo;
-        }
-        e.title = c.title; e.at = Date.now();
-        this.index.changed();
-        continue;
-      }
-      if (chats['c' + c.id] && chats['c' + c.id].on) continue;
-      let p = '/' + nomeSeguro(c.title, 'Canal');
-      const existente = this.index.get(p);
-      if (existente && existente.type !== 'dir') continue;
-      const ocupada = this.entrada(p);
-      if (ocupada && !ocupada.off) { p = p + ' (canal)'; if (this.index.get(p) || this.entrada(p)) continue; }
-      this.index.mkdirp(p, true);
-      this.mapa()[keyOf(p)] = { path: this.index.get(p).path, title: c.title, ref: { type: 'channel', id: String(c.id), hash: String(c.hash) }, lastId: 0, at: Date.now() };
-      this.index.changed();
-      this.log(`Canal privado "${c.title}" encontrado: virou a pasta ${p} na unidade.`);
+    const channels = await this.tg.meusCanais();
+    const syncChats = this.index.meta.sync?.chats || {};
+    const seen = new Set();
+    for (const ch of channels) {
+      seen.add(String(ch.id));
+      this._reconcileRemoteChannel(ch, syncChats);
     }
-    for (const e of Object.values(this.mapa())) {
-      if (e.off || vistos.has(String(e.ref.id))) continue;
-      if (await this.tg.canalExiste(e.ref)) continue;
-      e.off = true; e.apagado = true; e.at = Date.now();
-      if (this.index.get(e.path)) this.index.remove(e.path);
+    await this._markDeletedRemoteChannels(seen);
+  }
+
+  _reconcileRemoteChannel(ch, syncChats) {
+    const entry = this.findByChannel(ch.id);
+    if (entry) { this._updateExistingChannelTitle(entry, ch); return; }
+    if (syncChats['c' + ch.id] && syncChats['c' + ch.id].on) return;
+    this._registerDiscoveredChannel(ch);
+  }
+
+  _updateExistingChannelTitle(entry, ch) {
+    if (entry.off || ch.title === entry.title) return;
+    const renamed = '/' + sanitizeFileName(ch.title, 'Canal');
+    if (keyOf(renamed) !== keyOf(entry.path) && !this.index.get(renamed) && this.index.get(entry.path)) {
+      this.index.move(entry.path, renamed);
+      delete this.folderMap()[keyOf(entry.path)];
+      this.folderMap()[keyOf(renamed)] = entry;
+      this.log(`Canal renomeado no Telegram: pasta ${entry.path} agora é ${renamed}.`);
+      entry.path = renamed;
+    }
+    entry.title = ch.title;
+    entry.at = Date.now();
+    this.index.changed();
+  }
+
+  _registerDiscoveredChannel(ch) {
+    let p = '/' + sanitizeFileName(ch.title, 'Canal');
+    const existing = this.index.get(p);
+    if (existing && existing.type !== 'dir') return;
+    const occupied = this.entryFor(p);
+    if (occupied && !occupied.off) {
+      p = p + ' (canal)';
+      if (this.index.get(p) || this.entryFor(p)) return;
+    }
+    this.index.mkdirp(p, true);
+    this.folderMap()[keyOf(p)] = {
+      path: this.index.get(p).path,
+      title: ch.title,
+      ref: { type: 'channel', id: String(ch.id), hash: String(ch.hash) },
+      lastId: 0,
+      at: Date.now(),
+    };
+    this.index.changed();
+    this.log(`Canal privado "${ch.title}" encontrado: virou a pasta ${p} na unidade.`);
+  }
+
+  async _markDeletedRemoteChannels(seen) {
+    for (const entry of Object.values(this.folderMap())) {
+      if (entry.off || seen.has(String(entry.ref.id))) continue;
+      if (await this.tg.canalExiste(entry.ref)) continue;
+      entry.off = true;
+      entry.apagado = true;
+      entry.at = Date.now();
+      if (this.index.get(entry.path)) this.index.remove(entry.path);
       this.index.changed();
-      this.log(`O canal "${e.title}" foi apagado no Telegram: a pasta ${e.path} saiu da unidade.`);
+      this.log(`O canal "${entry.title}" foi apagado no Telegram: a pasta ${entry.path} saiu da unidade.`);
     }
   }
 
-  async importar() {
+  async importChannels() {
     if (!this.enabled) return 0;
-    const conhecidas = new Set();
-    for (const n of this.index.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) conhecidas.add(tag(pt));
+    const known = this._collectKnownPartTags();
     let total = 0;
-    for (const e of Object.values(this.mapa())) {
-      if (e.off) continue;
-      if (!this.index.get(e.path)) this.index.mkdirp(e.path, true);
-      const ck = 'c' + e.ref.id;
-      let maior = e.lastId || 0, novos = 0, menorAdiado = Infinity;
-      for await (const { msg, info } of this.tg.varrerCanal(e.ref, e.lastId || 0)) {
-        maior = Math.max(maior, msg.id);
-        if (!info || conhecidas.has(ck + ':' + msg.id)) continue;
-        const legenda = String(msg.message || '');
-        let destino = `${e.path}/${nomeSeguro(info.name, 'arquivo_' + msg.id)}`;
-        if (legenda.startsWith('📁 ')) {
-          if (/\(parte \d+\/\d+\)$/.test(legenda)) continue;
-          if (Date.now() - msg.date * 1000 < ESPERA_LEGENDA) { menorAdiado = Math.min(menorAdiado, msg.id); continue; }
-          const orig = norm(legenda.slice(2).trim());
-          const rel = orig.split('/').slice(2).join('/');
-          if (rel) destino = `${e.path}/${rel.split('/').map((s) => nomeSeguro(s)).join('/')}`;
-        }
-        const dir = parentOf(destino);
-        const dn = this.index.get(dir);
-        if (dn && dn.type !== 'dir') continue;
-        this.index.mkdirp(dir, true);
-        let p = destino;
-        if (this.index.get(p)) { const ext = path.posix.extname(p); const b = p.slice(0, p.length - ext.length); for (let i = 2; this.index.get(p); i++) p = `${b} (${i})${ext}`; }
-        const parte = { msgId: msg.id, size: info.size, chat: e.ref, dono: true };
-        if (info.thumb) parte.thumb = info.thumb;
-        this.index.putFile(p, { size: info.size, parts: [parte], mtime: (msg.date || 0) * 1000 || Date.now() });
-        conhecidas.add(ck + ':' + msg.id);
-        novos++; total++;
-      }
-      if (menorAdiado !== Infinity) maior = Math.max(e.lastId || 0, Math.min(maior, menorAdiado - 1));
-      if (maior !== e.lastId) { e.lastId = maior; this.index.changed(); }
-      if (novos) this.log(`Canal "${e.title}": ${novos} arquivo(s) novo(s) na pasta ${e.path}.`);
+    for (const entry of Object.values(this.folderMap())) {
+      if (entry.off) continue;
+      total += await this._importSingleChannel(entry, known);
     }
     return total;
   }
 
-  async verificarApagados() {
-    if (!this.enabled) return;
-    for (const e of Object.values(this.mapa())) {
-      if (e.off) continue;
-      const itens = [];
-      const walk = (k) => {
-        for (const ck of this.index.children.get(k) || []) {
-          const n = this.index.nodes.get(ck);
-          if (!n) continue;
-          if (n.type === 'dir') walk(ck);
-          else for (const pt of n.parts || []) if (pt.chat && String(pt.chat.id) === String(e.ref.id)) itens.push({ n, id: pt.msgId });
-        }
-      };
-      walk(keyOf(e.path));
-      const sumiram = new Set();
-      for (let a = 0; a < itens.length; a += 100) {
-        const lote = itens.slice(a, a + 100);
-        const existe = await this.tg.mensagensExistem(e.ref, lote.map((x) => x.id));
-        lote.forEach((x, j) => { if (!existe[j]) sumiram.add(x.n.path); });
-      }
-      for (const p of sumiram) {
-        if (!this.index.get(p)) continue;
-        const restos = this.index.remove(p);
-        await this.e.apagarOrfas(restos.filter((pt) => !(pt.chat && String(pt.chat.id) === String(e.ref.id))));
-      }
-      if (sumiram.size) this.log(`Canal "${e.title}": ${sumiram.size} arquivo(s) apagado(s) no Telegram saíram da pasta.`);
+  _collectKnownPartTags() {
+    const known = new Set();
+    for (const node of this.index.nodes.values()) {
+      if (node.type !== 'file') continue;
+      for (const pt of node.parts || []) known.add(partTagKey(pt));
+    }
+    return known;
+  }
+
+  async _importSingleChannel(entry, known) {
+    if (!this.index.get(entry.path)) this.index.mkdirp(entry.path, true);
+    const ck = 'c' + entry.ref.id;
+    const state = { maxId: entry.lastId || 0, count: 0, minDeferred: Infinity };
+    for await (const item of this.tg.varrerCanal(entry.ref, entry.lastId || 0)) {
+      this._processScannedChannelMessage(entry, ck, item, known, state);
+    }
+    const nextLastId = state.minDeferred !== Infinity
+      ? Math.max(entry.lastId || 0, Math.min(state.maxId, state.minDeferred - 1))
+      : state.maxId;
+    if (nextLastId !== entry.lastId) {
+      entry.lastId = nextLastId;
+      this.index.changed();
+    }
+    if (state.count) this.log(`Canal "${entry.title}": ${state.count} arquivo(s) novo(s) na pasta ${entry.path}.`);
+    return state.count;
+  }
+
+  _processScannedChannelMessage(entry, ck, { msg, info }, known, state) {
+    state.maxId = Math.max(state.maxId, msg.id);
+    if (!info || known.has(`${ck}:${msg.id}`)) return;
+    const dest = this._resolveChannelMessageDest(entry, msg, info, state);
+    if (!dest) return;
+    const dir = parentOf(dest);
+    const dirNode = this.index.get(dir);
+    if (dirNode && dirNode.type !== 'dir') return;
+    this.index.mkdirp(dir, true);
+    const finalPath = this._uniqueDestPath(dest);
+    const part = { msgId: msg.id, size: info.size, chat: entry.ref, dono: true };
+    if (info.thumb) part.thumb = info.thumb;
+    this.index.putFile(finalPath, { size: info.size, parts: [part], mtime: (msg.date || 0) * 1000 || Date.now() });
+    known.add(`${ck}:${msg.id}`);
+    state.count++;
+  }
+
+  _resolveChannelMessageDest(entry, msg, info, state) {
+    const caption = String(msg.message || '');
+    const defaultDest = `${entry.path}/${sanitizeFileName(info.name, `arquivo_${msg.id}`)}`;
+    if (!caption.startsWith('📁 ')) return defaultDest;
+    if (/\(parte \d+\/\d+\)$/.test(caption)) return null;
+    if (Date.now() - msg.date * 1000 < CAPTION_WAIT_MS) {
+      state.minDeferred = Math.min(state.minDeferred, msg.id);
+      return null;
+    }
+    const rel = normalizePath(caption.slice(2).trim()).split('/').slice(2).join('/');
+    if (!rel) return defaultDest;
+    return `${entry.path}/${rel.split('/').map((s) => sanitizeFileName(s)).join('/')}`;
+  }
+
+  _uniqueDestPath(dest) {
+    if (!this.index.get(dest)) return dest;
+    const ext = path.posix.extname(dest);
+    const base = dest.slice(0, dest.length - ext.length);
+    for (let i = 2; ; i++) {
+      const candidate = `${base} (${i})${ext}`;
+      if (!this.index.get(candidate)) return candidate;
     }
   }
 
-  reativar(chave) {
-    const e = this.mapa()[chave];
-    if (!e) throw new Error('Pasta não encontrada.');
-    if (e.apagado) throw new Error('Esse canal foi apagado no Telegram.');
-    let p = e.path;
-    if (this.index.get(p) && this.entrada(p) !== e) throw new Error(`Já existe outra pasta ${p}. Renomeie ela primeiro.`);
-    e.off = false; e.lastId = 0; e.at = Date.now();
-    this.index.mkdirp(p, true);
-    this.index.changed();
-    return e;
+  async verifyDeleted() {
+    if (!this.enabled) return;
+    for (const entry of Object.values(this.folderMap())) {
+      if (!entry.off) await this._verifyDeletedInChannel(entry);
+    }
   }
 
-  lista() {
-    return Object.entries(this.mapa()).map(([k, e]) => {
-      let arquivos = 0;
-      if (!e.off) for (const n of this.index.nodes.values()) if (n.type === 'file' && keyOf(n.path).startsWith(k + '/')) arquivos++;
-      return { chave: k, path: e.path, title: e.title, off: !!e.off, apagado: !!e.apagado, arquivos };
-    }).sort((a, b) => a.path.localeCompare(b.path, 'pt-BR'));
+  async _verifyDeletedInChannel(entry) {
+    const items = this._collectChannelOwnedParts(keyOf(entry.path), entry.ref.id);
+    const vanished = await this._findMissingRemotePaths(entry.ref, items);
+    for (const p of vanished) {
+      if (!this.index.get(p)) continue;
+      const leftovers = this.index.remove(p);
+      await this.engine.apagarOrfas(leftovers.filter((pt) => !(pt.chat && String(pt.chat.id) === String(entry.ref.id))));
+    }
+    if (vanished.size) this.log(`Canal "${entry.title}": ${vanished.size} arquivo(s) apagado(s) no Telegram saíram da pasta.`);
   }
+
+  _collectChannelOwnedParts(dirKey, channelId) {
+    const items = [];
+    const walk = (k) => {
+      for (const ck of this.index.children.get(k) || []) {
+        const node = this.index.nodes.get(ck);
+        if (!node) continue;
+        if (node.type === 'dir') { walk(ck); continue; }
+        for (const pt of node.parts || []) {
+          if (pt.chat && String(pt.chat.id) === String(channelId)) items.push({ n: node, id: pt.msgId });
+        }
+      }
+    };
+    walk(dirKey);
+    return items;
+  }
+
+  async _findMissingRemotePaths(ref, items) {
+    const missing = new Set();
+    for (let i = 0; i < items.length; i += 100) {
+      const batch = items.slice(i, i + 100);
+      const exists = await this.tg.mensagensExistem(ref, batch.map((x) => x.id));
+      batch.forEach((x, idx) => { if (!exists[idx]) missing.add(x.n.path); });
+    }
+    return missing;
+  }
+
+  reactivate(key) {
+    const entry = this.folderMap()[key];
+    if (!entry) throw new Error('Pasta não encontrada.');
+    if (entry.apagado) throw new Error('Esse canal foi apagado no Telegram.');
+    if (this.index.get(entry.path) && this.entryFor(entry.path) !== entry) {
+      throw new Error(`Já existe outra pasta ${entry.path}. Renomeie ela primeiro.`);
+    }
+    entry.off = false;
+    entry.lastId = 0;
+    entry.at = Date.now();
+    this.index.mkdirp(entry.path, true);
+    this.index.changed();
+    return entry;
+  }
+
+  list() {
+    return Object.entries(this.folderMap())
+      .map(([k, e]) => ({
+        chave: k,
+        path: e.path,
+        title: e.title,
+        off: !!e.off,
+        apagado: !!e.apagado,
+        arquivos: e.off ? 0 : this._countFilesUnder(k),
+      }))
+      .sort((a, b) => a.path.localeCompare(b.path, 'pt-BR'));
+  }
+
+  _countFilesUnder(dirKey) {
+    let count = 0;
+    const prefix = dirKey + '/';
+    for (const node of this.index.nodes.values()) {
+      if (node.type === 'file' && keyOf(node.path).startsWith(prefix)) count++;
+    }
+    return count;
+  }
+
+  mapa() { return this.folderMap(); }
+  topo(p) { return this.topLevelFolder(p); }
+  entrada(top) { return this.entryFor(top); }
+  porCanal(id) { return this.findByChannel(id); }
+  canalPara(p) { return this.channelForPath(p); }
+  aoCriarPasta(p) { return this.onFolderCreated(p); }
+  aoMover(from, to, isCopy) { return this.onMoved(from, to, isCopy); }
+  antesDeApagar(p) { return this.beforeDelete(p); }
+  processarPendentes() { return this.processPending(); }
+  realocar(top, ref) { return this.relocateFolder(top, ref); }
+  detectar() { return this.detectChannels(); }
+  importar() { return this.importChannels(); }
+  verificarApagados() { return this.verifyDeleted(); }
+  reativar(key) { return this.reactivate(key); }
+  lista() { return this.list(); }
 }
 
-module.exports = { Pastas, tag };
+module.exports = {
+  FolderChannelSync,
+  Pastas: FolderChannelSync,
+  partTagKey,
+  tag: partTagKey,
+};

@@ -13,7 +13,7 @@
     "start": "electron .",
     "pack": "electron-builder --dir",
     "dist": "electron-builder --win --x64",
-    "check": "node -e \"const fs=require('fs'),cp=require('child_process');const files=['main.js','preload.js','renderer/app.js',...['src','tests'].flatMap(d=>fs.readdirSync(d).filter(f=>f.endsWith('.js')).map(f=>d+'/'+f))];for(const f of files)cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});\"",
+    "check": "node -e \"const fs=require('fs'),p=require('path'),cp=require('child_process');const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(p.join(d,e.name)):e.name.endsWith('.js')?[p.join(d,e.name)]:[]);const files=['main.js','preload.js',...['src','renderer','tests'].flatMap(walk)];for(const f of files)cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});\"",
     "test": "node --test tests/**/*.test.js",
     "test:rclone": "node -e \"const p=require('child_process').spawnSync(process.execPath,['--test','tests/**/*.test.js'],{stdio:'inherit',env:{...process.env,TELEDRIVE_TEST_RCLONE:'vendor/rclone.exe'}});process.exit(p.status??1);\""
   },

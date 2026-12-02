@@ -1,53 +1,92 @@
 'use strict';
+
 const { contextBridge, ipcRenderer } = require('electron');
 
-const call = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
+const INVOKE_CHANNELS = Object.freeze([
+  'estado',
+  'salvarApi',
+  'vaultConfigurar',
+  'vaultDesbloquear',
+  'vaultBloquear',
+  'vaultTrocarSenha',
+  'vaultExportarChave',
+  'vaultImportarChave',
+  'enviarCodigo',
+  'entrar',
+  'senha',
+  'qrIniciar',
+  'qrCancelar',
+  'pararReconexao',
+  'limparPrevias',
+  'montar',
+  'desmontar',
+  'instalarWinfsp',
+  'abrirUnidade',
+  'openDriveFile',
+  'openDriveFolder',
+  'letras',
+  'backup',
+  'conversas',
+  'salvarSync',
+  'sincronizar',
+  'verificarFaltantesSync',
+  'buscarMudancas',
+  'reativarPasta',
+  'sair',
+  'abrirDados',
+  'opcoes',
+  'salvarOpcoes',
+  'winMinimize',
+  'winMaximize',
+  'winClose',
+  'verificarIntegridade',
+  'criarCanalPasta',
+  'limparHistoricoTransferencias',
+  'exportarLogs',
+  'auditoriaEventos',
+  'auditoriaVerificar',
+  'auditoriaExportar',
+  'checkForUpdates',
+  'installUpdate',
+]);
 
-contextBridge.exposeInMainWorld('api', {
-  estado: call('estado'),
-  salvarApi: call('salvarApi'),
-  vaultConfigurar: call('vaultConfigurar'),
-  vaultDesbloquear: call('vaultDesbloquear'),
-  vaultBloquear: call('vaultBloquear'),
-  vaultTrocarSenha: call('vaultTrocarSenha'),
-  vaultExportarChave: call('vaultExportarChave'),
-  vaultImportarChave: call('vaultImportarChave'),
-  enviarCodigo: call('enviarCodigo'),
-  entrar: call('entrar'),
-  senha: call('senha'),
-  qrIniciar: call('qrIniciar'),
-  qrCancelar: call('qrCancelar'),
-  pararReconexao: call('pararReconexao'),
-  limparPrevias: call('limparPrevias'),
-  aoErro: (fn) => ipcRenderer.on('erro', (_e, m) => fn(m)),
-  montar: call('montar'),
-  desmontar: call('desmontar'),
-  instalarWinfsp: call('instalarWinfsp'),
-  abrirUnidade: call('abrirUnidade'),
-  letras: call('letras'),
-  backup: call('backup'),
-  conversas: call('conversas'),
-  salvarSync: call('salvarSync'),
-  sincronizar: call('sincronizar'),
-  verificarFaltantesSync: call('verificarFaltantesSync'),
-  buscarMudancas: call('buscarMudancas'),
-  reativarPasta: call('reativarPasta'),
-  sair: call('sair'),
-  abrirDados: call('abrirDados'),
-  opcoes: call('opcoes'),
-  salvarOpcoes: call('salvarOpcoes'),
-  winMinimize: call('winMinimize'),
-  winMaximize: call('winMaximize'),
-  winClose: call('winClose'),
-  verificarIntegridade: call('verificarIntegridade'),
-  criarCanalPasta: call('criarCanalPasta'),
-  limparHistoricoTransferencias: call('limparHistoricoTransferencias'),
-  exportarLogs: call('exportarLogs'),
-  auditoriaEventos: call('auditoriaEventos'),
-  auditoriaVerificar: call('auditoriaVerificar'),
-  auditoriaExportar: call('auditoriaExportar'),
-  checkForUpdates: call('checkForUpdates'),
-  installUpdate: call('installUpdate'),
-  aoIntegridade: (fn) => ipcRenderer.on('integridade', (_e, ev) => fn(ev)),
-  aoMudarEstado: (fn) => ipcRenderer.on('estado', (_e, s) => fn(s)),
+const EVENT_BINDINGS = Object.freeze({
+  aoErro: 'erro',
+  aoIntegridade: 'integridade',
+  aoMudarEstado: 'estado',
 });
+
+/**
+ * Exposes a safe, sandboxed IPC bridge to the renderer process.
+ */
+class PreloadBridge {
+  constructor(bridge, renderer) {
+    this._contextBridge = bridge;
+    this._ipcRenderer = renderer;
+  }
+
+  createInvoker(channel) {
+    return (...args) => this._ipcRenderer.invoke(channel, ...args);
+  }
+
+  createListener(channel) {
+    return (callback) => this._ipcRenderer.on(channel, (_event, payload) => callback(payload));
+  }
+
+  buildApi() {
+    const api = {};
+    for (const channel of INVOKE_CHANNELS) {
+      api[channel] = this.createInvoker(channel);
+    }
+    for (const [methodName, channel] of Object.entries(EVENT_BINDINGS)) {
+      api[methodName] = this.createListener(channel);
+    }
+    return api;
+  }
+
+  expose() {
+    this._contextBridge.exposeInMainWorld('api', this.buildApi());
+  }
+}
+
+new PreloadBridge(contextBridge, ipcRenderer).expose();

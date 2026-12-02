@@ -1,96 +1,126 @@
 'use strict';
-// Cache de carregamento ("prévias"): guarda em disco só o 1º trecho (1 MB) de cada arquivo e, em vídeos,
-// o último (onde fica o índice do MP4). É o que o Windows lê para miniaturas, ícones, duração e
-// propriedades — então abrir uma pasta fica rápido sem baixar os arquivos inteiros.
-// Fica em dados\previas, sobrevive a reinícios e se limita sozinho (apaga os mais antigos).
+// Preview cache: stores only the first chunk (1 MiB) of each file (and last chunk for videos)
+// so Windows Explorer renders thumbnails, icons, and metadata without downloading full files.
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 
-const LIMITE_PADRAO = 1024 * 1024 * 1024; // 1 GB
+const DEFAULT_LIMIT_BYTES = 1024 * 1024 * 1024;
+const TRIM_TARGET_RATIO = 0.85;
 
-class Previas {
-  constructor(dir, limite) {
+class PreviewCache {
+  constructor(dir, limitBytes) {
     this.dir = dir;
-    this.limite = limite || LIMITE_PADRAO;
-    this.total = 0;
-    this.itens = new Map(); // nome -> {tam, uso}
-    this.pronto = this._carregar();
+    this.limitBytes = limitBytes || DEFAULT_LIMIT_BYTES;
+    this.totalBytes = 0;
+    this.entries = new Map();
+    this.ready = this._loadAll();
+    this.pronto = this.ready;
   }
 
-  async _carregar() {
+  async _loadAll() {
     try {
       await fsp.mkdir(this.dir, { recursive: true });
-      for (const nome of await fsp.readdir(this.dir)) {
-        if (!nome.endsWith('.bin')) { fsp.rm(path.join(this.dir, nome), { force: true }).catch(() => {}); continue; }
-        try {
-          const st = await fsp.stat(path.join(this.dir, nome));
-          this.itens.set(nome, { tam: st.size, uso: st.mtimeMs });
-          this.total += st.size;
-        } catch {}
+      const names = await fsp.readdir(this.dir);
+      for (const name of names) {
+        await this._registerExistingFile(name);
       }
     } catch {}
   }
 
-  _nome(chave, offset) { return crypto.createHash('sha1').update(chave + '@' + offset).digest('hex') + '.bin'; }
-
-  async ler(chave, offset) {
-    await this.pronto;
-    const nome = this._nome(chave, offset);
-    const it = this.itens.get(nome);
-    if (!it) return null;
+  async _registerExistingFile(name) {
+    if (!name.endsWith('.bin')) {
+      fsp.rm(path.join(this.dir, name), { force: true }).catch(() => {});
+      return;
+    }
     try {
-      const buf = await fsp.readFile(path.join(this.dir, nome));
-      it.uso = Date.now();
+      const st = await fsp.stat(path.join(this.dir, name));
+      this.entries.set(name, { size: st.size, lastUsedAt: st.mtimeMs });
+      this.totalBytes += st.size;
+    } catch {}
+  }
+
+  buildFileName(key, offset) {
+    return `${crypto.createHash('sha1').update(`${key}@${offset}`).digest('hex')}.bin`;
+  }
+
+  async read(key, offset) {
+    await this.ready;
+    const name = this.buildFileName(key, offset);
+    const entry = this.entries.get(name);
+    if (!entry) return null;
+    try {
+      const buf = await fsp.readFile(path.join(this.dir, name));
+      entry.lastUsedAt = Date.now();
       return buf;
-    } catch { this.itens.delete(nome); this.total -= it.tam; return null; }
-  }
-
-  async gravar(chave, offset, buf) {
-    await this.pronto;
-    const nome = this._nome(chave, offset);
-    if (this.itens.has(nome)) return;
-    const tmp = path.join(this.dir, `${nome}.${crypto.randomBytes(6).toString('hex')}.tmp`);
-    try {
-      await fsp.writeFile(tmp, buf);
-      await fsp.rename(tmp, path.join(this.dir, nome));
-      if (!this.itens.has(nome)) {
-        this.itens.set(nome, { tam: buf.length, uso: Date.now() });
-        this.total += buf.length;
-      }
-      if (this.total > this.limite) await this._enxugar();
-    } catch { fsp.rm(tmp, { force: true }).catch(() => {}); }
-  }
-
-  async remover(chave, offset) {
-    await this.pronto;
-    const nome = this._nome(chave, offset);
-    const it = this.itens.get(nome);
-    if (!it) return false;
-    this.itens.delete(nome);
-    this.total = Math.max(0, this.total - it.tam);
-    await fsp.rm(path.join(this.dir, nome), { force: true }).catch(() => {});
-    return true;
-  }
-
-  async _enxugar() {
-    const ordem = [...this.itens.entries()].sort((a, b) => a[1].uso - b[1].uso);
-    for (const [nome, it] of ordem) {
-      if (this.total <= this.limite * 0.85) break;
-      this.itens.delete(nome);
-      this.total -= it.tam;
-      await fsp.rm(path.join(this.dir, nome), { force: true }).catch(() => {});
+    } catch {
+      this.entries.delete(name);
+      this.totalBytes = Math.max(0, this.totalBytes - entry.size);
+      return null;
     }
   }
 
-  async limpar() {
-    await this.pronto;
-    for (const nome of this.itens.keys()) await fsp.rm(path.join(this.dir, nome), { force: true }).catch(() => {});
-    this.itens.clear(); this.total = 0;
+  async write(key, offset, buf) {
+    await this.ready;
+    const name = this.buildFileName(key, offset);
+    if (this.entries.has(name)) return;
+    const tmp = path.join(this.dir, `${name}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+    try {
+      await fsp.writeFile(tmp, buf);
+      await fsp.rename(tmp, path.join(this.dir, name));
+      this._recordEntry(name, buf.length);
+      if (this.totalBytes > this.limitBytes) await this._trimExcess();
+    } catch {
+      fsp.rm(tmp, { force: true }).catch(() => {});
+    }
   }
 
-  info() { return { arquivos: this.itens.size, bytes: this.total, limite: this.limite }; }
+  _recordEntry(name, size) {
+    if (this.entries.has(name)) return;
+    this.entries.set(name, { size, lastUsedAt: Date.now() });
+    this.totalBytes += size;
+  }
+
+  async remove(key, offset) {
+    await this.ready;
+    const name = this.buildFileName(key, offset);
+    const entry = this.entries.get(name);
+    if (!entry) return false;
+    this.entries.delete(name);
+    this.totalBytes = Math.max(0, this.totalBytes - entry.size);
+    await fsp.rm(path.join(this.dir, name), { force: true }).catch(() => {});
+    return true;
+  }
+
+  async _trimExcess() {
+    const sorted = [...this.entries.entries()].sort((a, b) => a[1].lastUsedAt - b[1].lastUsedAt);
+    const targetBytes = this.limitBytes * TRIM_TARGET_RATIO;
+    for (const [name, entry] of sorted) {
+      if (this.totalBytes <= targetBytes) break;
+      this.entries.delete(name);
+      this.totalBytes = Math.max(0, this.totalBytes - entry.size);
+      await fsp.rm(path.join(this.dir, name), { force: true }).catch(() => {});
+    }
+  }
+
+  async clear() {
+    await this.ready;
+    for (const name of this.entries.keys()) {
+      await fsp.rm(path.join(this.dir, name), { force: true }).catch(() => {});
+    }
+    this.entries.clear();
+    this.totalBytes = 0;
+  }
+
+  info() {
+    return { arquivos: this.entries.size, bytes: this.totalBytes, limite: this.limitBytes };
+  }
+
+  ler(key, offset) { return this.read(key, offset); }
+  gravar(key, offset, buf) { return this.write(key, offset, buf); }
+  remover(key, offset) { return this.remove(key, offset); }
+  limpar() { return this.clear(); }
 }
 
-module.exports = { Previas };
+module.exports = { PreviewCache, Previas: PreviewCache };
