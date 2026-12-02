@@ -59,10 +59,19 @@ test('Transferências concluídas vão para state().transferHistory e emitem pro
     async deleteMessages() {},
   };
 
+  engine.index.mkdirp('/Pasta/Subpasta');
   emissions = 0;
-  const putRes = await httpReq(engine.server.port, engine.token, 'PUT', '/arquivo.bin', Buffer.from('conteudo-teste-123'));
+  let activePathDuringUpload = null;
+  const origEmit = engine.onState;
+  engine.onState = (s) => {
+    origEmit(s);
+    const up = (s.activity || []).find((a) => a.type === 'enviando');
+    if (up) activePathDuringUpload = up.path;
+  };
+  const putRes = await httpReq(engine.server.port, engine.token, 'PUT', '/Pasta/Subpasta/arquivo.bin', Buffer.from('conteudo-teste-123'));
   assert.equal(putRes.status, 201);
   assert.ok(emissions >= 2, `esperava >= 2 emissões (início + tick 1s/fim), obteve ${emissions}`);
+  assert.equal(activePathDuringUpload, '/Pasta/Subpasta/arquivo.bin');
 
   const st1 = engine.state();
   assert.equal(st1.activity.length, 0);
@@ -70,11 +79,11 @@ test('Transferências concluídas vão para state().transferHistory e emitem pro
   assert.equal(st1.transferHistory[0].type, 'concluído');
   assert.equal(st1.transferHistory[0].direction, 'upload');
   assert.equal(st1.transferHistory[0].name, 'arquivo.bin');
-  assert.equal(st1.transferHistory[0].path, '/arquivo.bin');
+  assert.equal(st1.transferHistory[0].path, '/Pasta/Subpasta/arquivo.bin');
   assert.ok(st1.transferHistory[0].total > 0);
   assert.ok(typeof st1.telemetry.transferSpeedBps === 'number');
 
-  const getRes = await httpReq(engine.server.port, engine.token, 'GET', '/arquivo.bin');
+  const getRes = await httpReq(engine.server.port, engine.token, 'GET', '/Pasta/Subpasta/arquivo.bin');
   assert.equal(getRes.status, 200);
   assert.equal(getRes.body.length, Buffer.byteLength('conteudo-teste-123'));
 
@@ -82,6 +91,7 @@ test('Transferências concluídas vão para state().transferHistory e emitem pro
   assert.equal(st2.transferHistory.length, 2);
   assert.equal(st2.transferHistory[1].direction, 'download');
   assert.equal(st2.transferHistory[1].name, 'arquivo.bin');
+  assert.equal(st2.transferHistory[1].path, '/Pasta/Subpasta/arquivo.bin');
 });
 
 test('telemetry expõe pendingSyncCount (vfsMeta dirty + fila) e queuedUploads de forma assíncrona', async (t) => {

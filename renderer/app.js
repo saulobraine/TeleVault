@@ -74,16 +74,16 @@ function limparInputsSenha(...ids) {
 
 function limparTodasSenhasCofre() {
   limparInputsSenha(
-    'inpVaultCriarSenha',
-    'inpVaultCriarConfirma',
-    'inpVaultDesbloquearSenha',
-    'inpVaultSenhaAtual',
-    'inpVaultTrocarNova',
-    'inpVaultTrocarConfirma',
-    'inpVaultExportSenha',
-    'inpImportarSenhaCriar',
-    'inpImportarSenhaDesbloquear',
-    'inpImportarSenhaOpcoes',
+    'inpVaultCreatePassword',
+    'inpVaultCreateConfirm',
+    'inpVaultUnlockPassword',
+    'inpVaultCurrentPassword',
+    'inpVaultChangeNew',
+    'inpVaultChangeConfirm',
+    'inpVaultExportPassword',
+    'inpImportPasswordCreate',
+    'inpImportPasswordUnlock',
+    'inpImportPasswordOptions',
   );
 }
 
@@ -152,10 +152,10 @@ function renderCofre(s, logado) {
   $('ghostTitle').textContent = `Unidade ${s.letter || 'T'}:\\ (${(s.brand && s.brand.appName) || 'TeleVault'}) aguardando montagem`;
   $('ghostUsage').textContent = `${fmt((s.stats && s.stats.bytes) || 0)} / Ilimitado`;
 
-  syncOpcaoDpapi('chkVaultCriarLembrar', 'dicaVaultCriarDpapi', v.canRemember, false, mudou && vs === 'sem-cofre');
-  syncOpcaoDpapi('chkVaultDesbloquearLembrar', 'dicaVaultDesbloquearDpapi', v.canRemember, v.remembered, mudou && vs === 'bloqueado');
-  syncOpcaoDpapi('chkVaultTrocarLembrar', 'dicaVaultTrocarDpapi', v.canRemember, v.remembered, mudou && vs === 'desbloqueado');
-  syncOpcaoDpapi('chkVaultImportarOpcoesLembrar', 'dicaVaultImportarOpcoesDpapi', v.canRemember, v.remembered, mudou);
+  syncOpcaoDpapi('chkVaultCreateRemember', 'vaultCreateDpapiHint', v.canRemember, false, mudou && vs === 'sem-cofre');
+  syncOpcaoDpapi('chkVaultUnlockRemember', 'vaultUnlockDpapiHint', v.canRemember, v.remembered, mudou && vs === 'bloqueado');
+  syncOpcaoDpapi('chkVaultChangeRemember', 'vaultChangeDpapiHint', v.canRemember, v.remembered, mudou && vs === 'desbloqueado');
+  syncOpcaoDpapi('chkVaultImportOptionsRemember', 'vaultImportOptionsDpapiHint', v.canRemember, v.remembered, mudou);
 
   if (mudou) {
     fecharFluxosImportacao();
@@ -166,7 +166,8 @@ function renderCofre(s, logado) {
 
   const badge = $('vaultStateBadge');
   badge.textContent = rotulosCofre[vs] || 'Sem cofre';
-  badge.className = 'vault-badge' + (rotulosCofre[vs] ? vs : 'sem-cofre');
+  const VAULT_CLASS = { 'sem-cofre': 'no-vault', bloqueado: 'locked', desbloqueado: 'unlocked' };
+  badge.className = 'vault-badge ' + (VAULT_CLASS[vs] || 'no-vault');
   $('infoVaultRemember').textContent = v.remembered ? 'Chave lembrada neste computador (DPAPI).' : '';
   $('chipOptionsDpapi').textContent = v.canRemember ? 'Auto-salvamento ativo · DPAPI OK' : 'DPAPI indisponível';
   $('btnVaultLock').classList.toggle('hidden', vs !== 'desbloqueado');
@@ -391,6 +392,29 @@ function agendarRenderTransferencias(s, { imediato = false } = {}) {
   }
 }
 
+function formatarCaminhoDrive(a, driveLetter) {
+  const letter = String(driveLetter || 'T').replace(/:.*$/, '').toUpperCase() || 'T';
+  const baseRoot = `${letter}:\\`;
+  let raw = String((a && a.path) || '').trim().replace(/\//g, '\\');
+  if (!raw) return baseRoot;
+
+  if (/^[A-Za-z]:\\?/.test(raw)) {
+    raw = raw.replace(/^([A-Za-z]):\\?/, (_, l) => `${l.toUpperCase()}:\\`);
+  } else {
+    raw = `${baseRoot}${raw.replace(/^\\+/, '')}`;
+  }
+
+  const name = String((a && a.name) || '').trim();
+  if (name) {
+    const suffix = `\\${name}`;
+    if (raw.toLowerCase().endsWith(suffix.toLowerCase())) {
+      raw = raw.slice(0, raw.length - name.length);
+    }
+  }
+  if (!raw.endsWith('\\')) raw += '\\';
+  return raw;
+}
+
 function renderTransferencias(s) {
   const at = $('activityList');
   const ativas = s.activity || [];
@@ -472,7 +496,12 @@ function renderTransferencias(s) {
       const sizeBadge = document.createElement('span');
       sizeBadge.className = 'tr-badge size';
       sizeBadge.textContent = fmt(a.total || a.done);
-      topLine.append(nome, sizeBadge);
+      const pathSpan = document.createElement('span');
+      pathSpan.className = 'tr-path';
+      const destPath = formatarCaminhoDrive(a, driveLetter);
+      pathSpan.textContent = destPath;
+      pathSpan.title = destPath;
+      topLine.append(nome, sizeBadge, pathSpan);
 
       const meta = document.createElement('div');
       meta.className = 'tr-meta';
@@ -547,7 +576,9 @@ function renderTransferencias(s) {
       badge.textContent = isDown ? 'DOWNLOAD' : 'UPLOAD';
       const pathSpan = document.createElement('span');
       pathSpan.className = 'tr-path';
-      pathSpan.textContent = a.path ? a.path : `${driveLetter}:\\`;
+      const destPath = formatarCaminhoDrive(a, driveLetter);
+      pathSpan.textContent = destPath;
+      pathSpan.title = destPath;
       topLine.append(nome, badge, pathSpan);
 
       const meta = document.createElement('div');
@@ -802,7 +833,7 @@ function render(s) {
     : 'Informe API ID e Hash';
 
   if (!logado) {
-    mostrar('telaLogin');
+    mostrar('screenLogin');
     const reconectando = s.status === 'reconectando';
     $('stepReconnecting').classList.toggle('hidden', !reconectando);
     $('reconnectingHint').textContent = s.semRede ? 'Sem internet ou o Telegram não respondeu. Tentando de novo sozinho... (o login continua salvo)' : 'Usando o login salvo. Não precisa escanear de novo.';
@@ -1142,7 +1173,7 @@ $('btnSubmitPassword').onclick = async () => {
     $('passwordInput').value = '';
   }
 };
-for (const [inp, bt] of [['tel', 'btCodigo'], ['cod', 'btEntrar'], ['senha', 'btSenha']]) {
+for (const [inp, bt] of [['phoneInput', 'btnSendCode'], ['codeInput', 'btnSignIn'], ['passwordInput', 'btnSubmitPassword']]) {
   $(inp).addEventListener('keydown', (e) => { if (e.key === 'Enter') $(bt).click(); });
 }
 
@@ -1214,7 +1245,7 @@ $('btnVaultSetup').onclick = async () => {
     return;
   }
   if (password !== confirmacao) {
-    limparInputsSenha('inpVaultCriarConfirma');
+    limparInputsSenha('inpVaultCreateConfirm');
     erroInline($('cardCreateVault'), 'As senhas mestras não coincidem.');
     return;
   }
@@ -1222,7 +1253,7 @@ $('btnVaultSetup').onclick = async () => {
     const r = await chamar($('btnVaultSetup'), 'vaultConfigurar', { password, remember });
     if (r) toast('Cofre criado e desbloqueado.');
   } finally {
-    limparInputsSenha('inpVaultCriarSenha', 'inpVaultCriarConfirma');
+    limparInputsSenha('inpVaultCreatePassword', 'inpVaultCreateConfirm');
   }
 };
 
@@ -1237,7 +1268,7 @@ $('btnVaultUnlock').onclick = async () => {
     const r = await chamar($('btnVaultUnlock'), 'vaultDesbloquear', { password, remember });
     if (r) toast('Cofre desbloqueado.');
   } finally {
-    limparInputsSenha('inpVaultDesbloquearSenha');
+    limparInputsSenha('inpVaultUnlockPassword');
   }
 };
 
@@ -1265,7 +1296,7 @@ $('btnVaultChangePassword').onclick = async () => {
     return;
   }
   if (newPassword !== confirmacao) {
-    limparInputsSenha('inpVaultTrocarNova', 'inpVaultTrocarConfirma');
+    limparInputsSenha('inpVaultChangeNew', 'inpVaultChangeConfirm');
     erroInline($('cardVaultOptions'), 'A confirmação da nova senha mestra não coincide.');
     return;
   }
@@ -1273,7 +1304,7 @@ $('btnVaultChangePassword').onclick = async () => {
     const r = await chamar($('btnVaultChangePassword'), 'vaultTrocarSenha', { currentPassword, newPassword, remember });
     if (r) toast('Senha mestra alterada com sucesso.');
   } finally {
-    limparInputsSenha('inpVaultSenhaAtual', 'inpVaultTrocarNova', 'inpVaultTrocarConfirma');
+    limparInputsSenha('inpVaultCurrentPassword', 'inpVaultChangeNew', 'inpVaultChangeConfirm');
   }
 };
 
@@ -1287,7 +1318,7 @@ $('btnVaultExportKey').onclick = async () => {
         : `Chave exportada em ${r.fileName}. Guarde em local seguro.`);
     }
   } finally {
-    limparInputsSenha('inpVaultExportSenha');
+    limparInputsSenha('inpVaultExportPassword');
   }
 };
 
@@ -1375,39 +1406,39 @@ function vincularImportacaoChave({ cartaoId, btAbrirId, boxId, inpId, btConfirma
 }
 
 vincularImportacaoChave({
-  cartaoId: 'cartaoCriarCofre',
-  btAbrirId: 'btVaultImportarCriar',
-  boxId: 'boxImportarCriar',
-  inpId: 'inpImportarSenhaCriar',
-  btConfirmarId: 'btConfirmarImportarCriar',
-  btCancelarId: 'btCancelarImportarCriar',
-  chkLembrarId: 'chkVaultCriarLembrar',
+  cartaoId: 'cardCreateVault',
+  btAbrirId: 'btnVaultImportCreate',
+  boxId: 'boxImportCreate',
+  inpId: 'inpImportPasswordCreate',
+  btConfirmarId: 'btnConfirmImportCreate',
+  btCancelarId: 'btnCancelImportCreate',
+  chkLembrarId: 'chkVaultCreateRemember',
 });
 
 vincularImportacaoChave({
-  cartaoId: 'cartaoDesbloquearCofre',
-  btAbrirId: 'btVaultImportarDesbloquear',
-  boxId: 'boxImportarDesbloquear',
-  inpId: 'inpImportarSenhaDesbloquear',
-  btConfirmarId: 'btConfirmarImportarDesbloquear',
-  btCancelarId: 'btCancelarImportarDesbloquear',
-  chkLembrarId: 'chkVaultDesbloquearLembrar',
+  cartaoId: 'cardUnlockVault',
+  btAbrirId: 'btnVaultImportUnlock',
+  boxId: 'boxImportUnlock',
+  inpId: 'inpImportPasswordUnlock',
+  btConfirmarId: 'btnConfirmImportUnlock',
+  btCancelarId: 'btnCancelImportUnlock',
+  chkLembrarId: 'chkVaultUnlockRemember',
 });
 
 vincularImportacaoChave({
-  cartaoId: 'cartaoCofreOpcoes',
-  btAbrirId: 'btVaultImportarOpcoes',
-  boxId: 'boxImportarOpcoes',
-  inpId: 'inpImportarSenhaOpcoes',
-  btConfirmarId: 'btConfirmarImportarOpcoes',
-  btCancelarId: 'btCancelarImportarOpcoes',
-  chkLembrarId: 'chkVaultImportarOpcoesLembrar',
+  cartaoId: 'cardVaultOptions',
+  btAbrirId: 'btnVaultImportOptions',
+  boxId: 'boxImportOptions',
+  inpId: 'inpImportPasswordOptions',
+  btConfirmarId: 'btnConfirmImportOptions',
+  btCancelarId: 'btnCancelImportOptions',
+  chkLembrarId: 'chkVaultImportOptionsRemember',
 });
 
 for (const [inp, bt] of [
-  ['inpVaultCriarConfirma', 'btVaultConfigurar'],
-  ['inpVaultDesbloquearSenha', 'btVaultDesbloquear'],
-  ['inpVaultTrocarConfirma', 'btVaultTrocarSenha'],
+  ['inpVaultCreateConfirm', 'btnVaultSetup'],
+  ['inpVaultUnlockPassword', 'btnVaultUnlock'],
+  ['inpVaultChangeConfirm', 'btnVaultChangePassword'],
 ]) {
   $(inp).addEventListener('keydown', (e) => { if (e.key === 'Enter') $(bt).click(); });
 }
