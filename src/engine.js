@@ -19,6 +19,7 @@ const { VaultManager } = require('./engine/vault-manager');
 const { TelemetryCollector, projectVisibleActivity } = require('./engine/telemetry-collector');
 const { IndexSyncCoordinator } = require('./engine/index-sync-coordinator');
 const { IntegrityChecker } = require('./engine/integrity-checker');
+const { OptionsManager } = require('./engine/options-manager');
 
 const DECRYPT_ERROR_RE = /unable to authenticate data|unsupported state|bad decrypt|auth(?:entication)?\s*tag|decifr|decrypt|chave incompat|payload de índice truncado|cabeçalho de índice inválido/i;
 
@@ -79,7 +80,8 @@ class Engine {
     this._updateStatus = { state: 'idle', version: null, error: null };
 
     this.index = new IndexStore(path.join(dataDir, brand.localIndexFileName));
-    this.mounter = new Mounter({ rclonePath, cacheDir: path.join(dataDir, 'cache'), log: this.log });
+    const initialCacheDir = this.config.pastaCache || this.config.cacheDir || path.join(dataDir, 'cache');
+    this.mounter = new Mounter({ rclonePath, cacheDir: initialCacheDir, log: this.log });
     this.mounter.onUnexpectedExit = () => { this.miniaturas.parar(); this.log('A unidade foi desmontada inesperadamente.'); this._emit(); };
     this.miniaturas = new Miniaturas({
       dir: dataDir,
@@ -96,6 +98,7 @@ class Engine {
     this.vaultManager = this._createVaultManager();
     this.pastas = new Pastas(this);
     this.syncCoordinator = this._createSyncCoordinator();
+    this.optionsManager = this._createOptionsManager();
 
     this.index.load();
     this.vaultManager.initRemembered();
@@ -176,6 +179,25 @@ class Engine {
       log: this.log,
       emit: () => this._emit(),
       audit: (type, detail, meta) => this._recordAudit(type, detail, meta),
+    });
+  }
+
+  _createOptionsManager() {
+    return new OptionsManager({
+      dataDir: this.dataDir,
+      getConfig: () => this.config,
+      saveConfig: (cfg) => this.saveConfig(cfg),
+      getServer: () => this.server,
+      getMounter: () => this.mounter,
+      getStatus: () => this.status,
+      getVaultStatus: () => this.vaultStatus(),
+      hasApi: () => Boolean(this._api()),
+      setMiniaturas: (enabled) => this.setMiniaturas(enabled),
+      mount: (letter) => this.mount(letter),
+      unmount: () => this.unmount(),
+      startServer: () => this._startServer(),
+      emit: () => this._emit(),
+      log: this.log,
     });
   }
 
@@ -666,6 +688,7 @@ class Engine {
       label: brand.volumeLabel,
       cacheSizeGB: this.config.cacheSizeGB,
       transfers: clampTransfers(this.config.transfersSimultaneas),
+      mode: this.config.modoMontagem || this.config.mountMode,
     });
     const invalidated = this.vaultStatus() !== 'desbloqueado' || this._parando || !this.server || (statusBefore !== 'desconectado' && this.status === 'desconectado');
     if (invalidated) {
@@ -743,29 +766,15 @@ class Engine {
   }
 
   opcoes() {
-    return {
-      autoMount: this.config.autoMount !== false,
-      autoStart: this.config.autoStart === true,
-      cacheSizeGB: this.config.cacheSizeGB || 10,
-      miniaturas: this.config.miniaturas !== false,
-      transfersSimultaneas: clampTransfers(this.config.transfersSimultaneas),
-    };
+    return this.optionsManager.read();
+  }
+
+  saveOptions(o = {}) {
+    return this.optionsManager.apply(o);
   }
 
   salvarOpcoes(o = {}) {
-    if ('autoMount' in o) this.config.autoMount = !!o.autoMount;
-    if ('autoStart' in o) this.config.autoStart = !!o.autoStart;
-    if ('cacheSizeGB' in o) this.config.cacheSizeGB = Math.max(1, Math.min(500, Number(o.cacheSizeGB) || 10));
-    if ('miniaturas' in o) this.setMiniaturas(o.miniaturas);
-    if ('transfersSimultaneas' in o) {
-      this.config.transfersSimultaneas = clampTransfers(o.transfersSimultaneas);
-      if (this.server && typeof this.server.setMaxUploads === 'function') {
-        this.server.setMaxUploads(this.config.transfersSimultaneas);
-      }
-    }
-    this.saveConfig(this.config);
-    this._emit();
-    return this.opcoes();
+    return this.optionsManager.apply(o);
   }
 
   _scheduleBackup() {
