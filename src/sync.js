@@ -1,16 +1,14 @@
 'use strict';
-// Sincronização:
-//  1) importa arquivos que já estão no Telegram (Mensagens Salvas, grupos, canais) para a unidade,
-//     organizados em \Telegram\<conversa>\<Fotos|Vídeos|...>. Nada é reenviado: a unidade só aponta
-//     para a mensagem original. Apagar na unidade NÃO apaga a mensagem original.
-//  2) mescla o índice entre computadores (merge de 3 vias: base, local, remoto).
+// Synchronization helpers:
+// 1) Imports existing Telegram media into /Telegram/<chat>/<category> without re-uploading.
+// 2) Performs 3-way index merge (base, local, remote) across devices.
 const path = require('path');
 const { keyOf } = require('./index-store');
 const brand = require('./brand');
 
-const PASTA_RAIZ = '/Telegram';
+const ROOT_SYNC_FOLDER = '/Telegram';
 
-const CATEGORIAS = [
+const CATEGORY_RULES = [
   ['Fotos', /^(jpe?g|png|gif|webp|bmp|heic|heif|tiff?|svg|ico|raw|cr2|nef|dng|psd)$/],
   ['Vídeos', /^(mp4|mkv|avi|mov|wmv|flv|webm|m4v|3gp|ts|mts|m2ts|mpe?g|vob)$/],
   ['Músicas', /^(mp3|wav|flac|aac|ogg|oga|opus|m4a|wma|aiff?|mid|midi)$/],
@@ -19,187 +17,267 @@ const CATEGORIAS = [
   ['Compactados', /^(zip|rar|7z|tar|gz|tgz|bz2|xz|zst|iso|img|cab)$/],
 ];
 
-function categoria(nome, mime) {
-  const ext = path.extname(nome || '').slice(1).toLowerCase();
-  for (const [cat, re] of CATEGORIAS) if (re.test(ext)) return cat;
-  const m = String(mime || '');
-  if (m.startsWith('image/')) return 'Fotos';
-  if (m.startsWith('video/')) return 'Vídeos';
-  if (m.startsWith('audio/')) return 'Músicas';
-  if (/pdf|msword|officedocument|text\//.test(m)) return 'Documentos';
-  if (/android\.package|msdownload|x-msi/.test(m)) return 'Programas';
-  if (/zip|rar|7z|compressed|tar/.test(m)) return 'Compactados';
+const MIME_CATEGORIES = [
+  ['Fotos', /^image\//],
+  ['Vídeos', /^video\//],
+  ['Músicas', /^audio\//],
+  ['Documentos', /pdf|msword|officedocument|text\//],
+  ['Programas', /android\.package|msdownload|x-msi/],
+  ['Compactados', /zip|rar|7z|compressed|tar/],
+];
+
+function classifyCategory(name, mime) {
+  const ext = path.extname(name || '').slice(1).toLowerCase();
+  for (const [categoryName, regex] of CATEGORY_RULES) {
+    if (regex.test(ext)) return categoryName;
+  }
+  const mimeStr = String(mime || '');
+  for (const [categoryName, regex] of MIME_CATEGORIES) {
+    if (regex.test(mimeStr)) return categoryName;
+  }
   return 'Outros';
 }
 
-/** Nome válido no Windows. */
-function nomeSeguro(s, padrao) {
-  let n = String(s || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
-  if (/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(n)) n = '_' + n;
-  if (!n) n = padrao || 'sem nome';
-  if (n.length > 150) { const ext = path.extname(n).slice(0, 12); n = n.slice(0, 150 - ext.length) + ext; }
-  return n;
+function sanitizeFileName(raw, fallback) {
+  let clean = String(raw || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
+  if (/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(clean)) clean = '_' + clean;
+  if (!clean) clean = fallback || 'sem nome';
+  if (clean.length <= 150) return clean;
+  const ext = path.extname(clean).slice(0, 12);
+  return clean.slice(0, 150 - ext.length) + ext;
 }
 
-const chaveDoRef = (ref) => (ref.type === 'self' ? 'self' : (ref.type === 'channel' ? 'c' : ref.type === 'chat' ? 'g' : 'u') + ref.id);
-const chaveDaParte = (pt) => (pt.chat ? chaveDoRef(pt.chat) + ':' + pt.msgId : null);
-
-/** Caminho livre: "foto.jpg", "foto (2).jpg", ... */
-function caminhoLivre(index, p) {
-  if (!index.get(p)) return p;
-  const ext = path.posix.extname(p);
-  const base = p.slice(0, p.length - ext.length);
-  for (let i = 2; ; i++) { const c = `${base} (${i})${ext}`; if (!index.get(c)) return c; }
+function chatRefKey(ref) {
+  if (ref.type === 'self') return 'self';
+  const prefixMap = { channel: 'c', chat: 'g' };
+  const prefix = prefixMap[ref.type] || 'u';
+  return `${prefix}${ref.id}`;
 }
 
-/**
- * Importa os arquivos novos das conversas marcadas.
- * @param tg TelegramStorage   @param index IndexStore   @param conversas lista de meta.sync.chats marcadas
- */
-async function importarConversas(tg, index, conversas, { log, progresso, cancelado } = {}) {
-  const conhecidas = new Set();
-  for (const n of index.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) { const k = chaveDaParte(pt); if (k) conhecidas.add(k); }
-  let total = 0;
-  for (const c of conversas) {
-    if (cancelado && cancelado()) break;
-    const pasta = `${PASTA_RAIZ}/${nomeSeguro(c.title, 'Conversa')}`;
-    const ck = chaveDoRef(c.ref);
-    let maior = c.lastId || 0, novos = 0, vistos = 0;
-    if (progresso) progresso({ conversa: c.title, novos: 0, vistos: 0 });
-    for await (const { msg, info } of tg.varrerMidia(c.ref, c.lastId || 0)) {
-      if (cancelado && cancelado()) break;
-      vistos++;
-      maior = Math.max(maior, msg.id);
-      if (!info || conhecidas.has(ck + ':' + msg.id)) continue;
-      const dir = `${pasta}/${categoria(info.name, info.mime)}`;
-      index.mkdirp(dir, true);
-      const p = caminhoLivre(index, `${dir}/${nomeSeguro(info.name, 'arquivo_' + msg.id)}`);
-      const parte = { msgId: msg.id, size: info.size, chat: c.ref };
-      if (info.thumb) parte.thumb = info.thumb;
-      index.putFile(p, { size: info.size, parts: [parte], mtime: (msg.date || 0) * 1000 || Date.now() });
-      conhecidas.add(ck + ':' + msg.id);
-      novos++; total++;
-      if (progresso && novos % 10 === 0) progresso({ conversa: c.title, novos, vistos });
+function partKey(part) {
+  return part.chat ? `${chatRefKey(part.chat)}:${part.msgId}` : null;
+}
+
+function findAvailablePath(index, targetPath) {
+  if (!index.get(targetPath)) return targetPath;
+  const ext = path.posix.extname(targetPath);
+  const base = targetPath.slice(0, targetPath.length - ext.length);
+  for (let i = 2; ; i++) {
+    const candidate = `${base} (${i})${ext}`;
+    if (!index.get(candidate)) return candidate;
+  }
+}
+
+function collectKnownPartKeys(index) {
+  const known = new Set();
+  for (const node of index.nodes.values()) {
+    if (node.type !== 'file') continue;
+    for (const part of node.parts || []) {
+      const k = partKey(part);
+      if (k) known.add(k);
     }
-    c.lastId = maior;
-    c.sinc = Date.now();
-    index.changed();
-    if (log) log(`Sincronização: ${c.title} -> ${novos} arquivo(s) novo(s).`);
+  }
+  return known;
+}
+
+async function importSingleChat(tg, index, chat, known, { log, progresso, cancelado }) {
+  const baseFolder = `${ROOT_SYNC_FOLDER}/${sanitizeFileName(chat.title, 'Conversa')}`;
+  const ck = chatRefKey(chat.ref);
+  let maxId = chat.lastId || 0;
+  let importedCount = 0;
+  let seenCount = 0;
+  if (progresso) progresso({ conversa: chat.title, novos: 0, vistos: 0 });
+  for await (const { msg, info } of tg.varrerMidia(chat.ref, chat.lastId || 0)) {
+    if (cancelado && cancelado()) break;
+    seenCount++;
+    maxId = Math.max(maxId, msg.id);
+    if (!info || known.has(`${ck}:${msg.id}`)) continue;
+    const dir = `${baseFolder}/${classifyCategory(info.name, info.mime)}`;
+    index.mkdirp(dir, true);
+    const dest = findAvailablePath(index, `${dir}/${sanitizeFileName(info.name, `arquivo_${msg.id}`)}`);
+    const part = { msgId: msg.id, size: info.size, chat: chat.ref };
+    if (info.thumb) part.thumb = info.thumb;
+    index.putFile(dest, { size: info.size, parts: [part], mtime: (msg.date || 0) * 1000 || Date.now() });
+    known.add(`${ck}:${msg.id}`);
+    importedCount++;
+    if (progresso && importedCount % 10 === 0) progresso({ conversa: chat.title, novos: importedCount, vistos: seenCount });
+  }
+  chat.lastId = maxId;
+  chat.sinc = Date.now();
+  index.changed();
+  if (log) log(`Sincronização: ${chat.title} -> ${importedCount} arquivo(s) novo(s).`);
+  return importedCount;
+}
+
+async function importChats(tg, index, chats, options = {}) {
+  const known = collectKnownPartKeys(index);
+  let total = 0;
+  for (const chat of chats) {
+    if (options.cancelado && options.cancelado()) break;
+    total += await importSingleChat(tg, index, chat, known, options);
   }
   return total;
 }
 
-/**
- * Varre metadados recentes das conversas selecionadas (sem baixar arquivos) e lista
- * os itens que ainda não estão indexados no IndexStore.
- */
-async function listarFaltantes(tg, index, conversas, { maxPorConversa = 200 } = {}) {
-  const conhecidas = new Set();
-  for (const n of index.nodes.values()) {
-    if (n.type === 'file') {
-      for (const pt of n.parts || []) {
-        const k = chaveDaParte(pt);
-        if (k) conhecidas.add(k);
-      }
-    }
+async function scanMissingInChat(tg, chat, known, limit, items) {
+  const ck = chatRefKey(chat.ref);
+  let count = 0;
+  let bytes = 0;
+  for await (const { msg, info } of tg.varrerMidia(chat.ref, chat.lastId || 0)) {
+    if (!info) continue;
+    const key = `${ck}:${msg.id}`;
+    if (known.has(key)) continue;
+    known.add(key);
+    const size = Number(info.size) || 0;
+    bytes += size;
+    items.push({
+      id: key,
+      msgId: msg.id,
+      peerKey: ck,
+      conversa: chat.key || ck,
+      title: chat.title || 'Conversa',
+      name: sanitizeFileName(info.name, `arquivo_${msg.id}`),
+      category: classifyCategory(info.name, info.mime),
+      size,
+      date: (msg.date || 0) * 1000 || null,
+    });
+    if (++count >= limit) break;
   }
-
-  const limit = Math.max(1, Number(maxPorConversa) || 200);
-  const itens = [];
-  let totalBytes = 0;
-
-  for (const c of conversas || []) {
-    if (!c || !c.ref) continue;
-    const ck = chaveDoRef(c.ref);
-    let count = 0;
-    for await (const { msg, info } of tg.varrerMidia(c.ref, c.lastId || 0)) {
-      if (!info) continue;
-      const partKey = `${ck}:${msg.id}`;
-      if (conhecidas.has(partKey)) continue;
-      conhecidas.add(partKey);
-      const size = Number(info.size) || 0;
-      const category = categoria(info.name, info.mime);
-      const name = nomeSeguro(info.name, 'arquivo_' + msg.id);
-      totalBytes += size;
-      itens.push({
-        id: partKey,
-        msgId: msg.id,
-        peerKey: ck,
-        conversa: c.key || ck,
-        title: c.title || 'Conversa',
-        name,
-        category,
-        size,
-        date: (msg.date || 0) * 1000 || null,
-      });
-      if (++count >= limit) break;
-    }
-  }
-
-  return {
-    totalFaltantes: itens.length,
-    totalBytes,
-    itens,
-    checkedAt: Date.now(),
-  };
+  return bytes;
 }
 
-// ---------- mesclagem entre computadores ----------
-const assinatura = (n) => (!n ? null : n.type === 'dir' ? 'd' : JSON.stringify([n.size, n.parts, n.mtime, n.fileId || null, n.wrappedKey || null]));
+async function listMissingMedia(tg, index, chats, { maxPorConversa = 200 } = {}) {
+  const known = collectKnownPartKeys(index);
+  const limit = Math.max(1, Number(maxPorConversa) || 200);
+  const items = [];
+  let totalBytes = 0;
+  for (const chat of chats || []) {
+    if (!chat || !chat.ref) continue;
+    totalBytes += await scanMissingInChat(tg, chat, known, limit, items);
+  }
+  return { totalFaltantes: items.length, totalBytes, itens: items, checkedAt: Date.now() };
+}
 
-function mesclarMeta(base, local, remoto) {
-  const out = { ...(remoto || {}), ...(local || {}) };
-  if (local?.vault || remoto?.vault) {
-    const lv = local?.vault, rv = remoto?.vault;
-    out.vault = !lv ? rv : !rv ? lv : ((lv.updatedAt || 0) >= (rv.updatedAt || 0) ? lv : rv);
+function nodeSignature(node) {
+  if (!node) return null;
+  if (node.type === 'dir') return 'd';
+  return JSON.stringify([node.size, node.parts, node.mtime, node.fileId || null, node.wrappedKey || null]);
+}
+
+function pickNewerVault(localVault, remoteVault) {
+  if (!localVault) return remoteVault;
+  if (!remoteVault) return localVault;
+  return (localVault.updatedAt || 0) >= (remoteVault.updatedAt || 0) ? localVault : remoteVault;
+}
+
+function mergeChatEntries(baseChats, localChats, remoteChats) {
+  const merged = {};
+  for (const k of new Set([...Object.keys(localChats), ...Object.keys(remoteChats)])) {
+    const l = localChats[k];
+    const r = remoteChats[k];
+    const chosen = !l ? r : !r ? l : (l.at || 0) >= (r.at || 0) ? l : r;
+    merged[k] = { ...chosen, lastId: Math.max(l?.lastId || 0, r?.lastId || 0, baseChats[k]?.lastId || 0) };
   }
-  const cb = base?.sync?.chats || {}, cl = local?.sync?.chats || {}, cr = remoto?.sync?.chats || {};
-  const chats = {};
-  for (const k of new Set([...Object.keys(cl), ...Object.keys(cr)])) {
-    const l = cl[k], r = cr[k];
-    let esc = !l ? r : !r ? l : (l.at || 0) >= (r.at || 0) ? l : r;
-    esc = { ...esc, lastId: Math.max(l?.lastId || 0, r?.lastId || 0, cb[k]?.lastId || 0) };
-    chats[k] = esc;
+  return merged;
+}
+
+function mergeFolderChannels(base, local, remote) {
+  const byChannelId = new Map();
+  for (const side of [base?.pastas, remote?.pastas, local?.pastas]) {
+    collectChannelSide(side, byChannelId);
   }
-  out.sync = { ...(remoto?.sync || {}), ...(local?.sync || {}), chats };
-  const porCanal = new Map();
-  for (const lado of [base?.pastas, remoto?.pastas, local?.pastas]) {
-    for (const e of Object.values(lado || {})) {
-      if (!e || !e.ref) continue;
-      const id = String(e.ref.id);
-      const atual = porCanal.get(id);
-      const lastId = Math.max(atual?.lastId || 0, e.lastId || 0);
-      porCanal.set(id, !atual || (e.at || 0) >= (atual.at || 0) ? { ...e, lastId } : { ...atual, lastId });
-    }
+  const activeIds = new Set(
+    [...Object.values(local?.pastas || {}), ...Object.values(remote?.pastas || {})]
+      .filter((e) => e && e.ref)
+      .map((e) => String(e.ref.id)),
+  );
+  const result = {};
+  for (const id of activeIds) {
+    const entry = byChannelId.get(id);
+    result[keyOf(entry.path)] = entry;
   }
-  const ids = new Set([...Object.values(local?.pastas || {}), ...Object.values(remoto?.pastas || {})].filter((e) => e && e.ref).map((e) => String(e.ref.id)));
-  out.pastas = {};
-  for (const id of ids) { const e = porCanal.get(id); out.pastas[keyOf(e.path)] = e; }
+  return result;
+}
+
+function collectChannelSide(side, byChannelId) {
+  for (const entry of Object.values(side || {})) {
+    if (!entry || !entry.ref) continue;
+    const id = String(entry.ref.id);
+    const current = byChannelId.get(id);
+    const lastId = Math.max(current?.lastId || 0, entry.lastId || 0);
+    const newer = !current || (entry.at || 0) >= (current.at || 0) ? entry : current;
+    byChannelId.set(id, { ...newer, lastId });
+  }
+}
+
+function mergeMeta(base, local, remote) {
+  const out = { ...(remote || {}), ...(local || {}) };
+  if (local?.vault || remote?.vault) out.vault = pickNewerVault(local?.vault, remote?.vault);
+  const chats = mergeChatEntries(base?.sync?.chats || {}, local?.sync?.chats || {}, remote?.sync?.chats || {});
+  out.sync = { ...(remote?.sync || {}), ...(local?.sync || {}), chats };
+  out.pastas = mergeFolderChannels(base, local, remote);
   return out;
 }
 
-/** Merge de 3 vias dos índices (JSON de IndexStore.toJSON). Retorna {json, igualAoRemoto}. */
-function mesclarIndices(base, local, remoto) {
-  const mapa = (j) => new Map((j?.nodes || []).filter((n) => n.path !== '/').map((n) => [keyOf(n.path), n]));
-  const B = mapa(base), L = mapa(local), R = mapa(remoto);
-  const out = new Map();
-  for (const k of new Set([...L.keys(), ...R.keys()])) {
-    const b = B.get(k), l = L.get(k), r = R.get(k);
-    const sb = assinatura(b), sl = assinatura(l), sr = assinatura(r);
-    let pega = null;
-    if (l && r) pega = sl === sr ? l : sl === sb ? r : sr === sb ? l : ((r.mtime || 0) > (l.mtime || 0) ? r : l);
-    else if (l) pega = b && sl === sb ? null : l;
-    else pega = b && sr === sb ? null : r;
-    if (pega) out.set(k, pega);
+function resolveThreeWayNode(b, l, r) {
+  const sb = nodeSignature(b);
+  const sl = nodeSignature(l);
+  const sr = nodeSignature(r);
+  if (l && r) {
+    if (sl === sr) return l;
+    if (sl === sb) return r;
+    if (sr === sb) return l;
+    return (r.mtime || 0) > (l.mtime || 0) ? r : l;
   }
-  const meta = mesclarMeta(base?.meta, local?.meta, remoto?.meta);
-  const nodes = [...out.values()];
-  let igual = nodes.length === R.size && nodes.every((n) => assinatura(R.get(keyOf(n.path))) === assinatura(n));
-  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.vault || null) === JSON.stringify(remoto?.meta?.vault || null);
+  if (l) return b && sl === sb ? null : l;
+  return b && sr === sb ? null : r;
+}
+
+function isMergeEqualToRemote(nodes, meta, remoteMap, remoteMeta) {
+  if (nodes.length !== remoteMap.size) return false;
+  if (!nodes.every((n) => nodeSignature(remoteMap.get(keyOf(n.path))) === nodeSignature(n))) return false;
+  return (
+    JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoteMeta?.sync?.chats || {})
+    && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoteMeta?.pastas || {})
+    && JSON.stringify(meta.vault || null) === JSON.stringify(remoteMeta?.vault || null)
+  );
+}
+
+function mergeIndices(base, local, remote) {
+  const toMap = (j) => new Map((j?.nodes || []).filter((n) => n.path !== '/').map((n) => [keyOf(n.path), n]));
+  const B = toMap(base);
+  const L = toMap(local);
+  const R = toMap(remote);
+  const merged = new Map();
+  for (const k of new Set([...L.keys(), ...R.keys()])) {
+    const picked = resolveThreeWayNode(B.get(k), L.get(k), R.get(k));
+    if (picked) merged.set(k, picked);
+  }
+  const meta = mergeMeta(base?.meta, local?.meta, remote?.meta);
+  const nodes = [...merged.values()];
+  const equalToRemote = isMergeEqualToRemote(nodes, meta, R, remote?.meta);
+  const rev = Math.max(local?.rev || 0, remote?.rev || 0) + (equalToRemote ? 0 : 1);
   return {
-    json: { app: brand.appSlug, version: 1, rev: Math.max(local?.rev || 0, remoto?.rev || 0) + (igual ? 0 : 1), nodes, meta },
-    igualAoRemoto: igual,
+    json: { app: brand.appSlug, version: 1, rev, nodes, meta },
+    igualAoRemoto: equalToRemote,
   };
 }
 
-module.exports = { importarConversas, listarFaltantes, mesclarIndices, categoria, nomeSeguro, chaveDoRef, chaveDaParte, PASTA_RAIZ };
+module.exports = {
+  importChats,
+  importarConversas: importChats,
+  listMissingMedia,
+  listarFaltantes: listMissingMedia,
+  mergeIndices,
+  mesclarIndices: mergeIndices,
+  classifyCategory,
+  categoria: classifyCategory,
+  sanitizeFileName,
+  nomeSeguro: sanitizeFileName,
+  chatRefKey,
+  chaveDoRef: chatRefKey,
+  partKey,
+  chaveDaParte: partKey,
+  ROOT_SYNC_FOLDER,
+  PASTA_RAIZ: ROOT_SYNC_FOLDER,
+};

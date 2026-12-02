@@ -160,6 +160,32 @@ code {
 .titlebar-pill.offline { color: var(--amber); background: rgba(255, 211, 77, 0.12); }
 .titlebar-pill.offline::before { background: var(--amber); box-shadow: none; }
 
+.titlebar-update-btn {
+  -webkit-app-region: no-drag;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 225, 255, 0.38);
+  background: rgba(34, 225, 255, 0.14);
+  color: var(--ciano-container);
+  font: 600 10px/12px "JetBrains Mono", Consolas, monospace;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--transicao), border-color var(--transicao), color var(--transicao);
+}
+.titlebar-update-btn:hover {
+  background: rgba(34, 225, 255, 0.24);
+  border-color: rgba(34, 225, 255, 0.65);
+  color: var(--texto);
+}
+.titlebar-update-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 .titlebar-controls { display: flex; height: 100%; -webkit-app-region: no-drag; }
 .win-btn {
   width: 46px;
@@ -713,6 +739,28 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .tr-bar { height: 5px; background: var(--highest); border-radius: 999px; overflow: hidden; }
 .tr-bar i { display: block; height: 100%; border-radius: 999px; background: var(--ciano-container); box-shadow: 0 0 10px rgba(34, 225, 255, 0.7); }
 .tr-bar.down i { background: var(--verde); box-shadow: 0 0 10px rgba(143, 255, 181, 0.6); }
+
+/* Fase de encriptação local (type === 'recebendo') */
+.tr-row.tr-encrypting {
+  background: rgba(168, 85, 247, 0.08);
+  border-left: 3px solid #a855f7;
+  padding-left: 13px;
+}
+.tr-row.tr-encrypting:hover { background: rgba(168, 85, 247, 0.14); }
+.tr-ico-box.encrypting {
+  color: #c084fc;
+  background: rgba(168, 85, 247, 0.14);
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.25);
+}
+.tr-ico-box.encrypting .tr-dot { background: #a855f7; box-shadow: 0 0 8px rgba(168, 85, 247, 0.9); }
+.tr-badge.encrypting {
+  color: #c084fc;
+  background: rgba(168, 85, 247, 0.16);
+  border: 1px solid rgba(168, 85, 247, 0.35);
+}
+.tr-pct.encrypting { color: #c084fc; }
+.tr-bar.encrypting i { background: #a855f7; box-shadow: 0 0 10px rgba(168, 85, 247, 0.7); }
+.text-encrypting { color: #c084fc; }
 
 /* TELA 2: Login */
 .screen-login { max-width: 920px; align-items: center; }

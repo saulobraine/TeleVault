@@ -1,0 +1,319 @@
+// JavaScript (Browser), renderer/modules/audit-view.js, TeleVault Renderer
+(function initAuditViewModule(global) {
+  'use strict';
+
+  const UI = (global.TeleVaultUI = global.TeleVaultUI || {});
+  const { Formatters } = UI;
+
+  const LEVEL_CLASS = {
+    ERR: ' err',
+    WARN: ' warn',
+    INFO: ' info',
+  };
+
+  class AuditView {
+    constructor({ dom, ipc, toast }) {
+      this._dom = dom;
+      this._ipc = ipc;
+      this._toast = toast;
+      this._typeFilter = '';
+      this._levelFilter = '';
+      this._eventsCache = [];
+      this._selectedId = null;
+      this._autoScroll = true;
+      this._paused = false;
+      this._clearedAfterId = null;
+      this._clearedAfterTs = 0;
+    }
+
+    bind() {
+      this._bindFilters();
+      this._bindControls();
+    }
+
+    renderTelemetry(state) {
+      const t = state.telemetry || {};
+      this._dom.setText('audVerified', t.pingMs != null ? `${t.pingMs}ms` : '—');
+      this._dom.setText('audKpiRtt', `${t.pingMs != null ? t.pingMs + 'ms' : '—'} RTT · ${t.dcLabel || '—'} (TLS 1.3)`);
+      this._dom.setText('audRotation', AuditView.formatDuration(t.sessionStartedAt));
+      this._dom.setText('audPipePayload', `${(t.blockSizeBytes || 1048576).toLocaleString('pt-BR')}B`);
+      this._dom.setText('audPipeTarget', `Telegram ${t.dcId ? 'DC' + t.dcId : '—'}`);
+      this._dom.setText('audDokanyBuf', `${Formatters.bytes(t.cacheUsedBytes || 0)} / ${Formatters.bytes(t.cacheMaxBytes || 0)}`);
+      this._dom.setText('audCurrentSpeed', t.transferSpeedBps ? `${Formatters.bytes(t.transferSpeedBps)}/s` : '0 B/s');
+      this._dom.setText('audQueueChunks', String((state.activity || []).length));
+      this._renderStateAuditSummary(state.audit);
+    }
+
+    _renderStateAuditSummary(audit) {
+      if (!audit) return;
+      this._dom.setText('audTotal', String(audit.totalEventos || 0));
+      this._dom.setText('audFailures', String(audit.falhas || 0));
+      this._dom.setText('audRootHash', audit.rootHash ? `${String(audit.rootHash).slice(0, 14)}…` : 'Raiz: —');
+      if (audit.sessionId) this._dom.setText('audSessionId', audit.sessionId);
+    }
+
+    async load() {
+      if (this._paused) return;
+      const res = await this._ipc.call(null, 'auditoriaEventos', this._buildQueryPayload());
+      if (!res) return;
+      const events = this._applyClearWindow(res.events || []);
+      this._eventsCache = events;
+      this._renderMetrics(events, res.metrics || {});
+      this._renderEventList(events);
+    }
+
+    _buildQueryPayload() {
+      const query = (this._dom.byId('auditFilter').value || '').trim();
+      return {
+        limit: 200,
+        type: this._typeFilter || undefined,
+        category: this._typeFilter || undefined,
+        level: this._levelFilter || undefined,
+        query: query || undefined,
+        search: query || undefined,
+      };
+    }
+
+    _applyClearWindow(rawList) {
+      if (!this._clearedAfterId && !this._clearedAfterTs) return rawList;
+      const idx = this._clearedAfterId
+        ? rawList.findIndex((e) => String(e.id) === this._clearedAfterId)
+        : -1;
+      if (idx !== -1) return rawList.slice(0, idx);
+      return rawList.filter((e) => (Number(e.ts) || 0) > this._clearedAfterTs);
+    }
+
+    _renderMetrics(events, metrics) {
+      const total = metrics.totalEventos || 0;
+      const pct = total ? Math.round(((metrics.verificados || 0) / total) * 100) : 100;
+      this._dom.setText('audTotal', String(metrics.totalEventos ?? events.length));
+      this._dom.setText('audFailures', String(metrics.falhas ?? 0));
+      if (metrics.sessionId) this._dom.setText('audSessionId', metrics.sessionId);
+      this._dom.setText('audIntegrity', `${pct}%`);
+      this._dom.setText('audRootHash', metrics.rootHash ? `${String(metrics.rootHash).slice(0, 14)}…` : 'Raiz: —');
+      this._dom.setText('cntAudAll', String(total));
+      this._dom.setText('cntAudWarn', String(metrics.warn || 0));
+      this._dom.setText('cntAudErr', String(metrics.falhas || 0));
+    }
+
+    _renderEventList(events) {
+      const listEl = this._dom.byId('auditList');
+      if (!events.length) {
+        listEl.replaceChildren(this._buildEmptyState());
+        this.selectEvent(null);
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      for (const rawEv of events) frag.appendChild(this._buildEventRow(rawEv));
+      listEl.replaceChildren(frag);
+      if (this._autoScroll) listEl.scrollTop = listEl.scrollHeight;
+      const active = events.find((e) => String(e.id) === this._selectedId) || events[0];
+      this.selectEvent(active);
+    }
+
+    _buildEmptyState() {
+      const p = document.createElement('p');
+      p.className = 'empty-state';
+      p.textContent = 'Nenhum evento de auditoria encontrado.';
+      return p;
+    }
+
+    _buildEventRow(rawEv) {
+      const ev = AuditView.normalizeEvent(rawEv);
+      const btn = document.createElement('button');
+      btn.className = 'aud-row' + (ev.id === this._selectedId ? ' active' : '');
+      btn.dataset.id = ev.id;
+      btn.append(
+        this._makeSpan('aud-ts', `[${new Date(ev.ts).toLocaleTimeString('pt-BR')}]`),
+        this._makeSpan(`aud-lvl${LEVEL_CLASS[ev.level] || ''}`, `[${ev.level}]`),
+        this._makeSpan(`aud-cat${AuditView.categoryClass(ev.category)}`, `[${ev.category}]`),
+        this._makeSpan('aud-det', ev.detail)
+      );
+      btn.onclick = () => this.selectEvent(rawEv);
+      return btn;
+    }
+
+    _makeSpan(className, text) {
+      const el = document.createElement('span');
+      el.className = className;
+      el.textContent = text;
+      return el;
+    }
+
+    selectEvent(rawEv) {
+      const ev = AuditView.normalizeEvent(rawEv);
+      this._selectedId = ev ? ev.id : null;
+      this._dom.toggleHidden('audInspStatus', true);
+      if (!ev) {
+        this._clearInspector();
+        return;
+      }
+      this._populateInspector(ev);
+    }
+
+    _clearInspector() {
+      this._dom.setText('audInspId', '—');
+      this._dom.setText('audInspType', 'Selecione um evento na lista');
+      this._dom.setText('audInspDetail', '—');
+      this._dom.setText('audInspHash', '—');
+      this._dom.setText('audInspPrevHash', '—');
+      this._dom.byId('btnAuditVerifyItem').disabled = true;
+    }
+
+    _populateInspector(ev) {
+      const idLabel = ev.meta && ev.meta.chunkId ? ev.meta.chunkId : `#EVT-${ev.id}`;
+      this._dom.setText('audInspId', idLabel);
+      this._dom.setText('audInspType', `${ev.meta.algorithm || 'AES-256-GCM'} · [${ev.category}] · ${new Date(ev.ts).toLocaleString('pt-BR')}`);
+      this._dom.setText('audInspDetail', this._formatEventDetail(ev));
+      this._dom.setText('audInspHash', ev.hash);
+      this._dom.setText('audInspPrevHash', ev.prevHash);
+      this._dom.byId('btnAuditVerifyItem').disabled = false;
+      for (const row of this._dom.queryAll('.aud-row')) {
+        row.classList.toggle('active', row.dataset.id === ev.id);
+      }
+    }
+
+    _formatEventDetail(ev) {
+      const parts = [ev.detail];
+      if (ev.meta.chunkSize) parts.push(`Tamanho: ${Formatters.bytes(ev.meta.chunkSize)}`);
+      if (ev.meta.mac) parts.push(`MAC: ${ev.meta.mac}`);
+      if (ev.meta.nonce) parts.push(`Nonce: ${ev.meta.nonce}`);
+      return parts.join(' · ');
+    }
+
+    _bindFilters() {
+      for (const btn of this._dom.queryAll('#audFilters .filter-btn')) {
+        btn.addEventListener('click', () => this._selectFilter(btn));
+      }
+      this._dom.byId('auditFilter').addEventListener('input', () => this.load());
+    }
+
+    _selectFilter(activeBtn) {
+      for (const btn of this._dom.queryAll('#audFilters .filter-btn')) {
+        btn.classList.toggle('active', btn === activeBtn);
+      }
+      this._typeFilter = activeBtn.dataset.tipo || '';
+      this._levelFilter = activeBtn.dataset.level || '';
+      this.load();
+    }
+
+    _bindControls() {
+      this._dom.byId('btnAudAutoScroll').onclick = () => this._toggleAutoScroll();
+      this._dom.byId('btnAudPause').onclick = () => this._togglePause();
+      this._dom.byId('btnAudClear').onclick = () => this._clearEvents();
+      this._dom.byId('btnAudCopyLines').onclick = () => this._copyLines();
+      this._dom.byId('btnAuditVerify').onclick = () => this._verifyChain();
+      this._dom.byId('btnAuditVerifyItem').onclick = () => this._verifySelectedItem();
+      this._dom.byId('btnAuditExport').onclick = () => this._exportAudit();
+    }
+
+    _toggleAutoScroll() {
+      this._autoScroll = !this._autoScroll;
+      this._dom.byId('btnAudAutoScroll').classList.toggle('active', this._autoScroll);
+      if (!this._autoScroll) return;
+      const list = this._dom.byId('auditList');
+      list.scrollTop = list.scrollHeight;
+    }
+
+    _togglePause() {
+      this._paused = !this._paused;
+      this._dom.byId('btnAudPause').classList.toggle('active', this._paused);
+      if (!this._paused) this.load();
+    }
+
+    _clearEvents() {
+      if (this._eventsCache.length) {
+        const top = this._eventsCache[0];
+        this._clearedAfterId = top.id != null ? String(top.id) : null;
+        this._clearedAfterTs = Math.max(this._clearedAfterTs, Number(top.ts) || Date.now());
+        this.load();
+        return;
+      }
+      this._clearedAfterTs = Math.max(this._clearedAfterTs, Date.now());
+      this.load();
+    }
+
+    async _copyLines() {
+      const text = this._eventsCache.map((raw) => {
+        const ev = AuditView.normalizeEvent(raw);
+        return `[${new Date(ev.ts).toISOString()}] [${ev.level}] [${ev.category}] ${ev.detail} | Hash=${ev.hash}`;
+      }).join('\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        this._toast.show('Linhas de auditoria copiadas.');
+      } catch {
+        this._toast.show('Não foi possível copiar linhas.', true);
+      }
+    }
+
+    async _verifyChain() {
+      const res = await this._ipc.call(this._dom.byId('btnAuditVerify'), 'auditoriaVerificar');
+      if (!res) return;
+      const ok = res.ok ?? res.valid;
+      const count = res.checked ?? res.total ?? 0;
+      this._toast.show(ok ? `Cadeia SHA-256 íntegra (${count} eventos).` : 'Falha na integridade da cadeia!', !ok);
+      this.load();
+    }
+
+    async _verifySelectedItem() {
+      if (!this._selectedId) return;
+      const res = await this._ipc.call(this._dom.byId('btnAuditVerifyItem'), 'auditoriaVerificar', this._selectedId);
+      if (!res) return;
+      const ok = res.ok ?? res.valid;
+      const statusEl = this._dom.byId('audInspStatus');
+      statusEl.classList.remove('hidden');
+      statusEl.textContent = ok
+        ? `Prova de Merkle válida em ${new Date(res.checkedAt).toLocaleTimeString('pt-BR')}`
+        : 'Prova criptográfica inválida!';
+      this._toast.show(ok ? `Evento #${res.id} verificado.` : `Falha ao verificar #${res.id}.`, !ok);
+    }
+
+    async _exportAudit() {
+      const res = await this._ipc.call(this._dom.byId('btnAuditExport'), 'auditoriaExportar');
+      if (res && !res.cancelled) {
+        this._toast.show(`Auditoria exportada em ${res.fileName} (${res.count} eventos).`);
+      }
+    }
+
+    static formatDuration(sessionStartedAt) {
+      if (!sessionStartedAt) return '00m 00s';
+      const sec = Math.max(0, Math.floor((Date.now() - sessionStartedAt) / 1000));
+      const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+      const ss = String(sec % 60).padStart(2, '0');
+      return `${mm}m ${ss}s`;
+    }
+
+    static categoryClass(category) {
+      const low = String(category || '').toLowerCase();
+      if (low.includes('mtproto')) return ' mtproto';
+      if (low.includes('merkle')) return ' merkle';
+      if (low.includes('win')) return ' winfsp';
+      return '';
+    }
+
+    static normalizeEvent(ev) {
+      if (!ev) return null;
+      return {
+        id: String(ev.id),
+        ts: ev.timestamp || ev.ts || Date.now(),
+        level: AuditView.inferLevel(ev),
+        category: ev.category || ev.type || 'CRYPTO',
+        detail: ev.message || ev.detail || '—',
+        hash: ev.eventHash || ev.hash || '—',
+        prevHash: ev.prevHash || 'GENESIS',
+        hmac: ev.hmac || '',
+        meta: ev.metadata || ev.meta || {},
+        verified: ev.verified !== false,
+      };
+    }
+
+    static inferLevel(ev) {
+      if (ev.level) return ev.level;
+      if (ev.verified === false || /FAIL|ERRO/i.test(ev.type || '')) return 'ERR';
+      if (/WARN/i.test(ev.type || '')) return 'WARN';
+      return 'OK';
+    }
+  }
+
+  UI.AuditView = AuditView;
+})(window);
