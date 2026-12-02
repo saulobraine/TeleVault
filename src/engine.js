@@ -9,7 +9,7 @@ const cryptoMod = require('./crypto');
 const { IndexStore, keyOf, norm } = require('./index-store');
 const { TelegramStorage } = require('./telegram');
 const { DriveServer } = require('./webdav');
-const { Mounter, winfspInstalled, freeLetters, driveExists, clampTransfers } = require('./mount');
+const { Mounter, winfspInstalled, freeLetters, driveExists, clampTransfers, countVfsMetaDirtyAsync } = require('./mount');
 const { obterCredenciaisApi, validarCredenciaisApi } = require('./chave-api');
 const QRCode = require('qrcode');
 const { importarConversas, listarFaltantes, mesclarIndices } = require('./sync');
@@ -182,6 +182,9 @@ class Engine {
     this._cacheDirBytes = 0;
     this._cacheDirScanAt = 0;
     this._cacheDirScanning = false;
+    this._pendingVfsCount = 0;
+    this._pendingVfsScanAt = 0;
+    this._pendingVfsScanning = false;
     this.index.load();
     this._initRememberedVault();
     this.index.onChange = () => { this._scheduleBackup(); this._emit(); };
@@ -825,6 +828,22 @@ class Engine {
     });
   }
 
+  _refreshPendingSyncCount(cacheDir) {
+    const now = Date.now();
+    if (this._pendingVfsScanning || this._parando || now - this._pendingVfsScanAt < 3000) return;
+    this._pendingVfsScanning = true;
+    this._pendingVfsScanAt = now;
+    const vfsMetaDir = path.join(cacheDir, 'vfsMeta');
+    countVfsMetaDirtyAsync(vfsMetaDir, { isCancelled: () => this._parando }).then((count) => {
+      const prev = this._pendingVfsCount;
+      this._pendingVfsCount = count;
+      this._pendingVfsScanAt = Date.now();
+      if (count !== prev && !this._parando) this._emit();
+    }).catch(() => {}).finally(() => {
+      this._pendingVfsScanning = false;
+    });
+  }
+
   _collectTelemetry() {
     const mem = process.memoryUsage();
     const cacheDir = (this.mounter && this.mounter.cacheDir) || path.join(this.dataDir, 'cache');
@@ -837,6 +856,7 @@ class Engine {
       cacheTotalBytes = Number(st.blocks) * Number(st.bsize);
     } catch {}
     this._refreshCacheDirSize(cacheDir);
+    this._refreshPendingSyncCount(cacheDir);
 
     const categories = { fotos: 0, videos: 0, audio: 0, docs: 0, binarios: 0, outros: 0 };
     let maxFolderDepth = 0;
@@ -860,14 +880,22 @@ class Engine {
     const pingMs = connected && this.tg && typeof this.tg.lastPingMs === 'number' ? this.tg.lastPingMs : null;
 
     let transferSpeedBps = 0;
+    let activeUploads = 0;
     const webdavServer = this.webdav || this.server;
     const activeItems = webdavServer && webdavServer.active ? webdavServer.active.values() : (webdavServer && Array.isArray(webdavServer.activity) ? webdavServer.activity : []);
+    const agora = Date.now();
     // Só 'enviando' e 'baixando' (velocidade instantânea da própria transferência):
     // 'recebendo' contaria de novo os mesmos bytes que serão enviados ao Telegram.
     for (const a of activeItems) {
-      if (a && (a.type === 'enviando' || a.type === 'baixando')) transferSpeedBps += a.speedBps || 0;
+      if (a && (a.type === 'enviando' || a.type === 'baixando')) {
+        const parado = a._mudouEm && (agora - a._mudouEm > 3000);
+        transferSpeedBps += parado ? 0 : (a.speedBps || 0);
+        if (a.type === 'enviando') activeUploads++;
+      }
     }
     transferSpeedBps = Math.round(transferSpeedBps);
+    const queuedUploads = webdavServer && Array.isArray(webdavServer._uploadQueue) ? webdavServer._uploadQueue.length : 0;
+    const pendingSyncCount = Math.max(this._pendingVfsCount || 0, activeUploads + queuedUploads);
 
     const previasBytes = this.tg && this.tg.previas ? (this.tg.previas.info().bytes || 0) : 0;
     const cacheUsedBytes = previasBytes + this._cacheDirBytes;
@@ -889,6 +917,8 @@ class Engine {
       pingMs,
       clientId: this._clientId,
       transferSpeedBps,
+      pendingSyncCount,
+      queuedUploads,
       sessionStartedAt: this._sessionStartedAt,
     };
   }
@@ -1333,6 +1363,29 @@ class Engine {
   _pararTimers() {
     this._parando = true;
     clearInterval(this._tBusca); clearInterval(this._tSync); clearTimeout(this._tSync1); clearInterval(this._tPastas); clearTimeout(this._tPastas1);
+    clearInterval(this._tAtividade); this._tAtividade = null;
+  }
+
+  _gerenciarTickerAtividade() {
+    const ativo = !!(this.server && this.server.active && this.server.active.size > 0);
+    if (ativo && !this._tAtividade && !this._parando) {
+      this._tAtividade = setInterval(() => {
+        if (!this.server || !this.server.active || this.server.active.size === 0 || this._parando) {
+          clearInterval(this._tAtividade);
+          this._tAtividade = null;
+          return;
+        }
+        const agora = Date.now();
+        for (const a of this.server.active.values()) {
+          if (a && a._mudouEm && agora - a._mudouEm > 3000) a.speedBps = 0;
+        }
+        this._emit();
+      }, 1000);
+      if (typeof this._tAtividade.unref === 'function') this._tAtividade.unref();
+    } else if (!ativo && this._tAtividade) {
+      clearInterval(this._tAtividade);
+      this._tAtividade = null;
+    }
   }
 
   async _triggerAutoMount() {
@@ -1360,7 +1413,15 @@ class Engine {
       tmpDir: path.join(this.dataDir, 'temp'),
       token: this.token,
       log: this.log,
-      onActivity: () => this._emit(),
+      onActivity: () => { this._gerenciarTickerAtividade(); this._emit(); },
+      onTransferComplete: (item) => {
+        if (!item) return;
+        const mini = this.miniaturas && this.miniaturas.atual ? this.miniaturas.atual.split('/').pop() : null;
+        if (item.direction === 'download' && item.name === mini && (item.total || 0) < 8 * 1024 * 1024) return;
+        this._transferHistory.push(item);
+        if (this._transferHistory.length > 200) this._transferHistory.splice(0, this._transferHistory.length - 200);
+        this._emit();
+      },
       getMasterKey: () => this._masterKey,
       getVaultEpoch: () => this._vaultEpoch,
       maxUploads: clampTransfers(this.config.transfersSimultaneas),

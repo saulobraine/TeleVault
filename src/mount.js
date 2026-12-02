@@ -78,6 +78,53 @@ function hasVfsMetaEntries(vfsMetaDir) {
   return false;
 }
 
+const DIRTY_META_RE = /"Dirty"\s*:\s*true/;
+
+async function countVfsMetaDirtyAsync(vfsMetaDir, { concurrency = 12, isCancelled } = {}) {
+  let topEntries;
+  try { topEntries = await fs.promises.readdir(vfsMetaDir, { withFileTypes: true }); } catch { return 0; }
+  const stack = [];
+  for (const ent of topEntries) {
+    if (ent.isDirectory() && WEBDAV_CACHE_DIR_RE.test(ent.name)) {
+      stack.push(path.join(vfsMetaDir, ent.name));
+    }
+  }
+  let dirty = 0;
+  const files = [];
+  while (stack.length > 0) {
+    if (isCancelled && isCancelled()) return dirty;
+    const dir = stack.pop();
+    let entries;
+    try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { continue; }
+    for (const ent of entries) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) stack.push(full);
+      else if (ent.isFile()) files.push(full);
+    }
+    while (files.length >= concurrency) {
+      if (isCancelled && isCancelled()) return dirty;
+      const batch = files.splice(0, concurrency);
+      const results = await Promise.all(batch.map(async (f) => {
+        try {
+          const txt = await fs.promises.readFile(f, 'utf8');
+          return DIRTY_META_RE.test(txt) ? 1 : 0;
+        } catch { return 0; }
+      }));
+      for (const r of results) dirty += r;
+    }
+  }
+  if (files.length > 0 && !(isCancelled && isCancelled())) {
+    const results = await Promise.all(files.map(async (f) => {
+      try {
+        const txt = await fs.promises.readFile(f, 'utf8');
+        return DIRTY_META_RE.test(txt) ? 1 : 0;
+      } catch { return 0; }
+    }));
+    for (const r of results) dirty += r;
+  }
+  return dirty;
+}
+
 function moveDirContentsNoOverwrite(srcDir, dstDir) {
   if (!fs.existsSync(srcDir)) return 0;
   let moved = 0;
@@ -338,4 +385,4 @@ class Mounter {
   }
 }
 
-module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, clampTransfers, migrateOrphanVfsCaches };
+module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, clampTransfers, migrateOrphanVfsCaches, countVfsMetaDirtyAsync };
