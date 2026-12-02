@@ -7,11 +7,19 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
-const HTML_PATH = path.join(ROOT, 'renderer', 'index.html');
-const APP_PATH = path.join(ROOT, 'renderer', 'app.js');
+const RENDERER_DIR = path.join(ROOT, 'renderer');
+const HTML_PATH = path.join(RENDERER_DIR, 'index.html');
+const APP_PATH = path.join(RENDERER_DIR, 'app.js');
 
 const htmlSource = fs.readFileSync(HTML_PATH, 'utf8');
-const appSource = fs.readFileSync(APP_PATH, 'utf8');
+const rendererScripts = [...htmlSource.matchAll(/<script\s+(?:type="module"\s+)?src="([^"]+)"/g)].map((m) => {
+  const relPath = m[1];
+  return {
+    relPath: `renderer/${relPath}`,
+    source: fs.readFileSync(path.join(RENDERER_DIR, relPath), 'utf8'),
+  };
+});
+const appSource = rendererScripts.map((s) => s.source).join('\n');
 
 const VOID_TAGS = new Set([
   'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
@@ -280,17 +288,21 @@ function parseHtmlDom(html) {
 function extractAppIdReferences(source) {
   const ids = new Set();
 
-  // $('id') and document.getElementById('id')
+  // $('id'), document.getElementById('id'), dom.byId('id'), dom.setText('id', ...), dom.toggleHidden('id', ...), store.showScreen('id')
   for (const re of [
     /\$\(\s*['"]([A-Za-z0-9_-]+)['"]\s*\)/g,
     /document\.getElementById\(\s*['"]([A-Za-z0-9_-]+)['"]\s*\)/g,
+    /\bbyId\(\s*['"]([A-Za-z0-9_-]+)['"]\s*\)/g,
+    /\bsetText\(\s*['"]([A-Za-z0-9_-]+)['"]/g,
+    /\btoggleHidden\(\s*['"]([A-Za-z0-9_-]+)['"]/g,
+    /\bshowScreen\(\s*['"]([A-Za-z0-9_-]+)['"]\s*\)/g,
   ]) {
     let m;
     while ((m = re.exec(source)) !== null) ids.add(m[1]);
   }
 
-  // querySelector('#id...') / querySelectorAll('#id...') — any #id token in selector strings
-  const qsStringRe = /querySelector(?:All)?\(\s*(['"`])([^'"`]+)\1\s*\)/g;
+  // querySelector('#id...') / querySelectorAll('#id...') / dom.query('#id...')
+  const qsStringRe = /(?:querySelector(?:All)?|\b_dom\.query(?:All)?)\(\s*(['"`])([^'"`]+)\1\s*\)/g;
   let qsm;
   while ((qsm = qsStringRe.exec(source)) !== null) {
     const idTokenRe = /#([A-Za-z0-9_-]+)/g;
@@ -298,22 +310,18 @@ function extractAppIdReferences(source) {
     while ((tm = idTokenRe.exec(qsm[2])) !== null) ids.add(tm[1]);
   }
 
-  // mostrar('screenId') and mostrar({ ...: 'screenId' }[...])
-  const mostrarDirectRe = /\bmostrar\(\s*['"]([A-Za-z0-9_-]+)['"]\s*\)/g;
-  let mdm;
-  while ((mdm = mostrarDirectRe.exec(source)) !== null) ids.add(mdm[1]);
-
-  const mostrarMapRe = /\bmostrar\(\s*\{([\s\S]*?)\}/g;
-  let mmm;
-  while ((mmm = mostrarMapRe.exec(source)) !== null) {
+  // SCREEN_MAP = { ...: 'screenId' }
+  const screenMapRe = /\bSCREEN_MAP\s*=\s*\{([\s\S]*?)\}/g;
+  let smm;
+  while ((smm = screenMapRe.exec(source)) !== null) {
     const valRe = /:\s*['"]([A-Za-z0-9_-]+)['"]/g;
     let vm2;
-    while ((vm2 = valRe.exec(mmm[1])) !== null) ids.add(vm2[1]);
+    while ((vm2 = valRe.exec(smm[1])) !== null) ids.add(vm2[1]);
   }
 
-  // Keydown pairing arrays: [['phoneInput', 'btnSendCode'], ...] and [['inpVaultCreateConfirm', 'btnVaultSetup'], ...]
+  // Keydown pairing arrays: [['phoneInput', 'btnSendCode'], ...]
   const keydownPairRe = /\[\s*['"]([A-Za-z0-9_-]+)['"]\s*,\s*['"]([A-Za-z0-9_-]+)['"]\s*\]\s*(?:,|\])/g;
-  const keydownBlockRe = /for\s*\(\s*const\s*\[\s*inp\s*,\s*bt\s*\]\s*of\s*\[([\s\S]*?)\]\s*\)/g;
+  const keydownBlockRe = /pairs\s*=\s*\[([\s\S]*?)\]/g;
   let kb;
   while ((kb = keydownBlockRe.exec(source)) !== null) {
     let pm;
@@ -323,23 +331,23 @@ function extractAppIdReferences(source) {
     }
   }
 
-  // limparTodasSenhasCofre -> limparInputsSenha(...)
-  const limparMatch = source.match(/function\s+limparTodasSenhasCofre\s*\(\)\s*\{([\s\S]*?)\}/);
-  assert.ok(limparMatch, 'limparTodasSenhasCofre must exist in renderer/app.js');
+  // clearAllPasswords -> clearInputs(...)
+  const limparMatch = source.match(/clearAllPasswords\s*\(\)\s*\{([\s\S]*?)\}/);
+  assert.ok(limparMatch, 'clearAllPasswords must exist in renderer modules');
   const strRe = /['"]([A-Za-z0-9_-]+)['"]/g;
   let lm;
   while ((lm = strRe.exec(limparMatch[1])) !== null) ids.add(lm[1]);
 
-  // syncOpcaoDpapi('chkId', 'dicaId', ...)
-  const syncRe = /syncOpcaoDpapi\(\s*['"]([A-Za-z0-9_-]+)['"]\s*,\s*['"]([A-Za-z0-9_-]+)['"]/g;
+  // _syncDpapiOption('chkId', 'dicaId', ...)
+  const syncRe = /_syncDpapiOption\(\s*['"]([A-Za-z0-9_-]+)['"]\s*,\s*['"]([A-Za-z0-9_-]+)['"]/g;
   let sm;
   while ((sm = syncRe.exec(source)) !== null) {
     ids.add(sm[1]);
     ids.add(sm[2]);
   }
 
-  // vincularImportacaoChave({ ...Id: '...' })
-  const vincularRe = /vincularImportacaoChave\(\s*\{([\s\S]*?)\}\s*\)/g;
+  // new KeyImportFlow({ ...Id: '...' })
+  const vincularRe = /new\s+KeyImportFlow\(\s*\{([\s\S]*?)\}/g;
   let vmMatch;
   while ((vmMatch = vincularRe.exec(source)) !== null) {
     const valRe = /:\s*['"]([A-Za-z0-9_-]+)['"]/g;
@@ -488,9 +496,11 @@ test('carregamento de renderer/app.js sobre renderer/index.html e renders inicia
   };
 
   const noopTimer = () => 1;
+  const winObj = { api: apiMock, addEventListener() {}, removeEventListener() {} };
+  winObj.window = winObj;
   const context = vm.createContext({
     document: doc,
-    window: { api: apiMock, addEventListener() {}, removeEventListener() {} },
+    window: winObj,
     navigator: { clipboard: { writeText: async () => {} } },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     setTimeout: noopTimer,
@@ -515,7 +525,9 @@ test('carregamento de renderer/app.js sobre renderer/index.html e renders inicia
     URL,
   });
 
-  vm.runInContext(appSource, context, { filename: 'renderer/app.js' });
+  for (const script of rendererScripts) {
+    vm.runInContext(script.source, context, { filename: script.relPath });
+  }
 
   // Aguarda promise inicial de estado() e valida renderizacao em todos os estados do cofre
   await new Promise((r) => setImmediate(r));
