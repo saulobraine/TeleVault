@@ -17,7 +17,7 @@
         <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
       </svg>
     </span>
-    <span class="titlebar-title" id="titlebarTitle">TeleVault v1.4.0 — Cofre Criptografado</span>
+    <span class="titlebar-title" id="titlebarTitle">TeleVault — Cofre Criptografado</span>
     <span class="titlebar-sep" aria-hidden="true"></span>
     <span class="titlebar-pill" id="titlebarStatusPill">TELEGRAM MTPROTO ATIVO</span>
   </div>
@@ -134,7 +134,7 @@
         <div class="login-glow" aria-hidden="true"></div>
         <div class="pilula-auth">
           <span class="dot-verde pulse"></span>
-          <span class="texto-ciano">AUTENTICAÇÃO MTPROTO V1.4.0</span>
+          <span class="texto-ciano" id="loginAuthBadge">AUTENTICAÇÃO MTPROTO</span>
           <span class="sep-dot">•</span>
           <svg class="ico-13 texto-verde" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/><path d="M9 12l2 2 4-4"/></svg>
           <span>Handshake Seguro</span>
@@ -536,7 +536,7 @@
               <div class="disco-info">
                 <div class="disco-titulo-wrap">
                   <h1 id="discoTitulo">TeleVault Virtual Drive</h1>
-                  <span class="badge-versao">v1.4.0</span>
+                  <span class="badge-versao" id="discoVersaoBadge"></span>
                 </div>
                 <p id="discoSub" class="sub">Desmontado</p>
               </div>
@@ -901,7 +901,7 @@
         <div>
           <div class="sync-title-row">
             <h1>Opções</h1>
-            <span class="chip-seg"><span class="dot-ciano-sm"></span> PREFERÊNCIAS V1.4.0</span>
+            <span class="chip-seg"><span class="dot-ciano-sm"></span> <span id="opcoesVersaoChip">PREFERÊNCIAS</span></span>
             <span class="badge-versao">SYS: WIN-X64</span>
           </div>
           <p class="sub">Gerenciamento de cache local, segurança da partição virtual criptografada e vinculação da conta Telegram.</p>
@@ -932,7 +932,7 @@
 
         <div class="opcoes-subcards">
           <div class="subcard-switch">
-            <label class="chave chave-row"><input type="checkbox" id="optAutoMount"><span><b>Montar a unidade automaticamente ao abrir</b><small>Inicializa a partição virtual assim que o binário do TeleVault for carregado</small></span></label>
+            <label class="chave chave-row"><input type="checkbox" id="optAutoMount" checked><span><b>Montar a unidade automaticamente ao abrir</b><small>Inicializa a partição virtual assim que o binário do TeleVault for carregado</small></span></label>
           </div>
           <div class="subcard-switch">
             <label class="chave chave-row"><input type="checkbox" id="optAutoStart"><span><b>Iniciar com o Windows</b><small>Executa em segundo plano na bandeja do sistema operacional (SysTray) ao ligar o PC</small></span></label>
@@ -1186,7 +1186,7 @@
               <p class="dica">Verificação e instalação automática de novas versões do aplicativo</p>
             </div>
           </div>
-          <span class="badge-versao" id="updVersaoAtual">v1.0.0</span>
+          <span class="badge-versao" id="updVersaoAtual"></span>
         </div>
         <div class="subcard subcard-conta-row">
           <div>
@@ -1298,7 +1298,7 @@
           <div class="terminal-pontos" aria-hidden="true"><span></span><span></span><span></span></div>
           <span class="terminal-titulo flex-ico">
             <svg class="ico-14 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-            <span>console://tele-vault-v1.4.0/runtime.sock</span>
+            <span id="consoleSocketLabel">console://tele-vault/runtime.sock</span>
           </span>
           <div class="terminal-acoes">
             <div class="time-toggle-pill">

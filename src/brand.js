@@ -1,5 +1,7 @@
 'use strict';
 
+const pkg = require('../package.json');
+
 /**
  * Identidade centralizada (100% whitelabel).
  * Altere apenas este arquivo para personalizar nome, IDs, canais e rótulos do aplicativo.
@@ -8,7 +10,7 @@ const brand = Object.freeze({
   appName: 'TeleVault',
   appSlug: 'televault',
   appId: 'com.televault.app',
-  appVersion: '1.0.0',
+  appVersion: pkg.version,
   tagline: 'Cofre criptografado no Telegram',
   description: 'Unidade de disco ilimitada e criptografada via Telegram no Windows',
 

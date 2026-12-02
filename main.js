@@ -329,10 +329,11 @@ app.whenReady().then(async () => {
     onState: (s) => { send('estado', s); updateTray(s); },
   });
   engine.onLoggedIn = () => {
-    if (config.autoMount !== false && engine.vaultStatus() === 'desbloqueado') {
+    if (engine.config.autoMount !== false && engine.vaultStatus() === 'desbloqueado') {
       doMount().then(() => engine.refreshLetters()).catch(() => {});
     }
   };
+  const resumePromise = engine.resume().catch((e) => { engine.log('Não reconectou:', e.message); return false; });
   createWindow();
   initAutoUpdater({
     app,
@@ -346,9 +347,7 @@ app.whenReady().then(async () => {
   reconciliarAutoStart();
   engine.refreshLetters();
 
-  try {
-    await engine.resume();
-  } catch (e) { engine.log('Não reconectou:', e.message); }
+  await resumePromise;
   engine.refreshLetters();
 });
 

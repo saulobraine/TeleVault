@@ -78,7 +78,7 @@ function repositorioPublicado() {
 
 async function repositorioExiste(owner, repo) {
   if (typeof fetch !== 'function') return true;
-  const versao = _app && typeof _app.getVersion === 'function' ? _app.getVersion() : '1.0.0';
+  const versao = _app && typeof _app.getVersion === 'function' ? _app.getVersion() : brand.appVersion;
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
   try {

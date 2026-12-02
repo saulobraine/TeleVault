@@ -241,12 +241,17 @@ function mostrar(id) {
   for (const s of document.querySelectorAll('.tela')) s.classList.toggle('oculto', s.id !== id);
 }
 
-function aplicarMarca(brand) {
+function aplicarMarca(brand, appVersion) {
   if (!brand) return;
+  const ver = String(appVersion || brand.appVersion || '').replace(/^v/i, '');
   document.title = brand.appName;
   $('brandName').textContent = brand.appName;
   $('brandTagline').textContent = brand.tagline;
-  $('titlebarTitle').textContent = `${brand.appName} v1.4.0 — ${brand.tagline}`;
+  $('titlebarTitle').textContent = ver ? `${brand.appName} v${ver} — ${brand.tagline}` : `${brand.appName} — ${brand.tagline}`;
+  if ($('loginAuthBadge')) $('loginAuthBadge').textContent = ver ? `AUTENTICAÇÃO MTPROTO V${ver}` : 'AUTENTICAÇÃO MTPROTO';
+  if ($('discoVersaoBadge')) $('discoVersaoBadge').textContent = ver ? `v${ver}` : '';
+  if ($('opcoesVersaoChip')) $('opcoesVersaoChip').textContent = ver ? `PREFERÊNCIAS V${ver}` : 'PREFERÊNCIAS';
+  if ($('consoleSocketLabel')) $('consoleSocketLabel').textContent = ver ? `console://tele-vault-v${ver}/runtime.sock` : 'console://tele-vault/runtime.sock';
   $('brandCanalLogin').textContent = brand.channelTitle;
   $('brandAvisoWinfsp').textContent = brand.appName;
   $('brandCaminho').textContent = brand.volumeLabel;
@@ -624,7 +629,7 @@ function render(s) {
     carregarOpcoes();
   }
   const appName = (s.brand && s.brand.appName) || 'TeleVault';
-  aplicarMarca(s.brand);
+  aplicarMarca(s.brand, s.appVersion);
 
   const logado = s.status === 'conectado' || s.status === 'montado';
   const userLabel = s.user ? (s.user.name || s.user.phone) : 'Não conectado';
@@ -834,7 +839,8 @@ function renderAtualizacao(s) {
   if (card) card.classList.remove('oculto');
   if (btVerificar) btVerificar.classList.remove('oculto');
 
-  const ver = s.appVersion ? (String(s.appVersion).startsWith('v') ? s.appVersion : `v${s.appVersion}`) : 'v1.0.0';
+  const rawVer = s.appVersion || (s.brand && s.brand.appVersion) || '';
+  const ver = rawVer ? (String(rawVer).startsWith('v') ? String(rawVer) : `v${rawVer}`) : '';
   $('updVersaoAtual').textContent = ver;
 
   const vNova = st.version ? (String(st.version).startsWith('v') ? st.version : `v${st.version}`) : '';
