@@ -629,7 +629,8 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
   transition: background var(--transicao);
 }
 .kpi-number:hover { background: var(--surface); }
-.kpi-top { display: flex; align-items: center; justify-content: space-between; font: 500 10px/12px "JetBrains Mono", Consolas, monospace; color: var(--suave); letter-spacing: 0.05em; }
+.kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; font: 500 10px/12px "JetBrains Mono", Consolas, monospace; color: var(--suave); letter-spacing: 0.05em; }
+.kpi-top svg { flex: none; }
 .kpi-ico { width: 32px; height: 32px; border-radius: 8px; background: var(--surface); display: grid; place-items: center; flex: none; }
 .kpi-ico svg { width: 17px; height: 17px; }
 .kpi-ico.cyan { color: var(--ciano-container); }

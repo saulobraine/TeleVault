@@ -159,9 +159,9 @@ class DriveServer {
     res.end(String(e.message || e));
   }
 
-  _track(type, name, total) {
+  _track(type, name, total, relPath = '') {
     const id = crypto.randomBytes(4).toString('hex');
-    const t = { id, type, name, done: 0, total, started: Date.now(), speedBps: 0 };
+    const t = { id, type, name, path: relPath || '', done: 0, total, started: Date.now(), speedBps: 0 };
     t._amostraEm = t.started;
     t._amostraDone = 0;
     t._mudouEm = t.started;
@@ -344,7 +344,7 @@ class DriveServer {
       res.writeHead(status, headers);
       if (req.method === 'HEAD' || size === 0) return res.end();
 
-      const t = this._track('baixando', baseOf(node.path), end - start + 1);
+      const t = this._track('baixando', baseOf(node.path), end - start + 1, node.path);
       let aborted = false;
       res.on('close', () => { aborted = true; });
       try {
@@ -468,7 +468,7 @@ class DriveServer {
       ends.push(closeStream(partObj.stream));
     };
 
-    const tRecv = this._track('recebendo', baseOf(p), Number(req.headers['content-length']) || 0);
+    const tRecv = this._track('recebendo', baseOf(p), Number(req.headers['content-length']) || 0, p);
     try {
       const wrappedKey = cryptoMod.wrapFileKey(masterKey, fileKey, fileId);
       try {
@@ -552,7 +552,7 @@ class DriveServer {
       const releaseSlot = () => { if (!slotReleased) { slotReleased = true; this._releaseUploadSlot(); } };
       try {
         if (cancelado()) throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
-        const tUp = this._track('enviando', name, totalEnc);
+        const tUp = this._track('enviando', name, totalEnc, p);
         transferId = tUp.id;
         transferStarted = tUp.started;
         try {
