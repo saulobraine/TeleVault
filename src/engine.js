@@ -992,7 +992,7 @@ class Engine {
       .filter((a) => a.type !== 'baixando' || (a.name !== mini && a.done >= 8 * 1024 * 1024))
       // Projeção clonável: o objeto de `active` é um Track interno com um método `set`;
       // enviá-lo cru por IPC faz o structured clone falhar ("An object could not be cloned").
-      .map((a) => ({ id: a.id, type: a.type, name: a.name, done: a.done, total: a.total, started: a.started, speedBps: a.speedBps }));
+      .map((a) => ({ id: a.id, type: a.type, name: a.name, path: a.path || '', done: a.done, total: a.total, started: a.started, speedBps: a.speedBps }));
   }
 
   _newClient(session) {
