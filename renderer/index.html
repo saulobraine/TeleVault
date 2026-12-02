@@ -22,13 +22,13 @@
     <span class="titlebar-pill" id="titlebarStatusPill">TELEGRAM MTPROTO ATIVO</span>
   </div>
   <div class="titlebar-controls">
-    <button class="win-btn" id="btWinMin" title="Minimizar" aria-label="Minimizar">
+    <button class="win-btn" id="btnWinMin" title="Minimizar" aria-label="Minimizar">
       <svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.3"/></svg>
     </button>
-    <button class="win-btn" id="btWinMax" title="Maximizar" aria-label="Maximizar">
+    <button class="win-btn" id="btnWinMax" title="Maximizar" aria-label="Maximizar">
       <svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
     </button>
-    <button class="win-btn win-close" id="btWinClose" title="Fechar" aria-label="Fechar">
+    <button class="win-btn win-close" id="btnWinClose" title="Fechar" aria-label="Fechar">
       <svg viewBox="0 0 12 12"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5" stroke="currentColor" stroke-width="1.3"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5" stroke="currentColor" stroke-width="1.3"/></svg>
     </button>
   </div>
@@ -36,24 +36,24 @@
 
 <!-- Workspace: Fixed 240px Sidebar + Scrollable Main -->
 <div class="workspace">
-  <aside class="lateral">
-    <div class="lateral-topo">
-      <div class="marca">
-        <div class="marca-logo" aria-hidden="true">
+  <aside class="sidebar">
+    <div class="sidebar-top">
+      <div class="brand-box">
+        <div class="brand-logo" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/>
             <rect x="9" y="11" width="6" height="5" rx="1"/>
             <path d="M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11"/>
           </svg>
         </div>
-        <div class="marca-texto">
+        <div class="brand-text">
           <b id="brandName">TeleVault</b>
           <small id="brandTagline">Cofre criptografado</small>
         </div>
       </div>
 
       <nav>
-        <button class="nav ativo" data-tela="unidade">
+        <button class="nav active" data-tela="unidade">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="4" width="18" height="16" rx="2.5"/>
             <path d="M3 14h18"/>
@@ -106,20 +106,27 @@
       </nav>
     </div>
 
-    <div class="lateral-rodape">
-      <div class="usuario-card" id="usuarioCard">
-        <div class="usuario-esq">
-          <div class="usuario-avatar" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg>
-            <span class="usuario-dot" id="usuarioDot"></span>
-          </div>
-          <div class="usuario" id="usuario"><span>Desconectado</span></div>
+    <div class="sidebar-footer">
+      <div class="upload-sidebar-card hidden" id="sidebarUploadCard" aria-live="polite">
+        <div class="upload-sidebar-left">
+          <span class="upload-sidebar-dot" aria-hidden="true"></span>
+          <span class="upload-sidebar-label">UPLOAD</span>
         </div>
-        <svg class="usuario-more" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
+        <span class="upload-sidebar-speed" id="sidebarUploadSpeed">0 MB/s</span>
       </div>
-      <div class="rodape-selo">
-        <footer id="rodapeMarca">Armazenamento cifrado local</footer>
-        <svg class="rodape-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <div class="user-card" id="userCard">
+        <div class="user-left">
+          <div class="user-avatar" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg>
+            <span class="user-dot" id="userDot"></span>
+          </div>
+          <div class="user-info" id="userInfo"><span>Desconectado</span></div>
+        </div>
+        <svg class="user-more" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
+      </div>
+      <div class="footer-seal">
+        <footer id="footerBrand">Armazenamento cifrado local</footer>
+        <svg class="footer-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/>
           <path d="M9 12l2 2 4-4"/>
         </svg>
@@ -129,86 +136,86 @@
 
   <main>
     <!-- TELA 2: Login (02-entrar-telegram.html) -->
-    <section id="telaLogin" class="tela tela-login oculto">
+    <section id="screenLogin" class="screen screen-login hidden">
       <div class="login-hero">
         <div class="login-glow" aria-hidden="true"></div>
-        <div class="pilula-auth">
-          <span class="dot-verde pulse"></span>
-          <span class="texto-ciano" id="loginAuthBadge">AUTENTICAÇÃO MTPROTO</span>
+        <div class="auth-pill">
+          <span class="dot-green pulse"></span>
+          <span class="text-cyan" id="loginAuthBadge">AUTENTICAÇÃO MTPROTO</span>
           <span class="sep-dot">•</span>
-          <svg class="ico-13 texto-verde" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/><path d="M9 12l2 2 4-4"/></svg>
+          <svg class="ico-13 text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/><path d="M9 12l2 2 4-4"/></svg>
           <span>Handshake Seguro</span>
         </div>
-        <h1>Entrar no <span class="grad-ciano">Telegram</span></h1>
-        <p class="sub">Depois do login é tudo automático: o canal privado <b id="brandCanalLogin" class="texto-ciano">TeleVault Storage</b> é provisionado na sua conta e a unidade virtual cifrada é montada localmente.</p>
+        <h1>Entrar no <span class="grad-cyan">Telegram</span></h1>
+        <p class="sub">Depois do login é tudo automático: o canal privado <b id="brandLoginChannel" class="text-cyan">TeleVault Storage</b> é provisionado na sua conta e a unidade virtual cifrada é montada localmente.</p>
 
-        <div class="abas" id="abas">
-          <button class="aba ativo" data-aba="qr">
+        <div class="login-tabs" id="loginTabs">
+          <button class="login-tab active" data-aba="qr">
             <svg class="ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2"/></svg>
             <span>QR Code Rápido</span>
-            <span class="aba-tag">RECOMENDADO</span>
+            <span class="login-tab-tag">RECOMENDADO</span>
           </button>
-          <button class="aba" data-aba="tel">
+          <button class="login-tab" data-aba="tel">
             <svg class="ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12" y2="18.01"/></svg>
             <span>Número de Telefone</span>
           </button>
         </div>
       </div>
 
-      <div class="cartao card-login-principal" id="cardLoginFluxo">
+      <div class="card card-login-main" id="cardLoginFlow">
         <div class="card-specular-line" aria-hidden="true"></div>
-        <div class="modulo-topo">
-          <span>MÓDULO DE ACESSO: <span class="texto-ciano">Telegram Passport Core 2.0</span></span>
-          <span class="modulo-seg-cluster">
-            <span class="flex-ico"><svg class="ico-13 texto-verde" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> E2EE Ponta a Ponta</span>
+        <div class="module-top">
+          <span>MÓDULO DE ACESSO: <span class="text-cyan">Telegram Passport Core 2.0</span></span>
+          <span class="module-sec-cluster">
+            <span class="flex-ico"><svg class="ico-13 text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> E2EE Ponta a Ponta</span>
             <span class="sep-slash">/</span>
-            <span class="flex-ico"><svg class="ico-13 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.85 12.15L19 4l2 2-2 2 1.5 1.5L19 11l-1.5-1.5"/></svg> Chave Local DPAPI</span>
+            <span class="flex-ico"><svg class="ico-13 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.85 12.15L19 4l2 2-2 2 1.5 1.5L19 11l-1.5-1.5"/></svg> Chave Local DPAPI</span>
           </span>
         </div>
 
         <!-- QR View -->
-        <div class="qr-layout" id="passoQr">
-          <div class="qr-col-esq">
-            <div class="qrbox-moldura">
-              <span class="qr-canto tl"></span>
-              <span class="qr-canto tr"></span>
-              <span class="qr-canto bl"></span>
-              <span class="qr-canto br"></span>
-              <div class="qrbox">
+        <div class="qr-layout" id="stepQr">
+          <div class="qr-col-left">
+            <div class="qr-box-frame">
+              <span class="qr-corner tl"></span>
+              <span class="qr-corner tr"></span>
+              <span class="qr-corner bl"></span>
+              <span class="qr-corner break-word"></span>
+              <div class="qr-box">
                 <img id="qrImg" alt="QR Code de login">
-                <div id="qrCarregando" class="qrcarr">Gerando QR Code…</div>
-                <div class="qr-emblema oculto" id="qrEmblema" aria-hidden="true">
+                <div id="qrLoading" class="qr-loading">Gerando QR Code…</div>
+                <div class="qr-badge hidden" id="qrBadge" aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-3zm-1 16l-4-4 1.41-1.41L11 15.17l6.59-6.59L19 10l-8 8z"/></svg>
                 </div>
               </div>
             </div>
             <div class="qr-timer-row">
               <span class="qr-timer-pill" id="qrTimerWrap">
-                <svg class="ico-13 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+                <svg class="ico-13 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
                 <span id="qrTimer">Expira em 02:00</span>
               </span>
-              <button class="link-ciano flex-ico" id="btAtualizarQr" type="button">
+              <button class="link-cyan flex-ico" id="btnRefreshQr" type="button">
                 <svg class="ico-13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
                 <span>Atualizar</span>
               </button>
             </div>
           </div>
 
-          <div class="qr-instrucoes">
+          <div class="qr-instructions">
             <span class="eyebrow">ETAPAS DE EMPARELHAMENTO</span>
             <h2>Conecte via câmera do Telegram</h2>
-            <p class="dica">Certifique-se de que a verificação em duas etapas (2FA) esteja ativa para proteção máxima da unidade.</p>
-            <ol class="passos">
-              <li><div><div class="passo-topo"><b>Abra o Telegram no celular</b><span>Android ou iOS</span></div><small>Inicie o aplicativo oficial do Telegram com sua conta principal.</small></div></li>
-              <li><div><b>Acesse a aba de Dispositivos</b><small class="passo-pills"><span>Configurações</span> → <span>Dispositivos</span> → <span class="pill-hl">Conectar Dispositivo</span></small></div></li>
-              <li class="passo-verde"><div><div class="passo-topo"><b>Aponte a câmera para este QR Code</b><span class="badge-verde-sm"><span class="dot-verde-sm"></span> Pronto para ler</span></div><small>A sessão será criptografada e armazenada no cofre local DPAPI.</small></div></li>
+            <p class="hint">Certifique-se de que a verificação em duas etapas (2FA) esteja ativa para proteção máxima da unidade.</p>
+            <ol class="steps-row">
+              <li><div><div class="step-top"><b>Abra o Telegram no celular</b><span>Android ou iOS</span></div><small>Inicie o aplicativo oficial do Telegram com sua conta principal.</small></div></li>
+              <li><div><b>Acesse a aba de Dispositivos</b><small class="step-pills"><span>Configurações</span> → <span>Dispositivos</span> → <span class="pill-hl">Conectar Dispositivo</span></small></div></li>
+              <li class="step-green"><div><div class="step-top"><b>Aponte a câmera para este QR Code</b><span class="badge-green-sm"><span class="dot-green-sm"></span> Pronto para ler</span></div><small>A sessão será criptografada e armazenada no cofre local DPAPI.</small></div></li>
             </ol>
-            <div class="qr-links-inf">
-              <button class="link-ciano flex-ico" id="btIrParaTel" type="button">
+            <div class="qr-bottom-links">
+              <button class="link-cyan flex-ico" id="btnGoToPhone" type="button">
                 <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
                 <span>Entrar com número de telefone alternativo</span>
               </button>
-              <span class="dica flex-ico">
+              <span class="hint flex-ico">
                 <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                 <span>Precisa de ajuda com o 2FA?</span>
               </span>
@@ -217,7 +224,7 @@
         </div>
 
         <!-- Phone View -->
-        <div class="login-subview login-tel-view oculto" id="passoTel">
+        <div class="login-subview login-tel-view hidden" id="stepPhone">
           <div class="tel-dialpad-box" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="currentColor">
               <circle cx="7" cy="5" r="1.7"/><circle cx="12" cy="5" r="1.7"/><circle cx="17" cy="5" r="1.7"/>
@@ -228,98 +235,98 @@
           </div>
           <div class="tel-hero-txt">
             <h2>Informe seu número com DDI</h2>
-            <p class="dica">Você receberá o código de autorização diretamente no aplicativo oficial do Telegram.</p>
+            <p class="hint">Você receberá o código de autorização diretamente no aplicativo oficial do Telegram.</p>
           </div>
           <div class="tel-form-col">
-            <label for="tel" class="lbl-upper">NÚMERO DE TELEFONE INTERNACIONAL</label>
+            <label for="phoneInput" class="lbl-upper">NÚMERO DE TELEFONE INTERNACIONAL</label>
             <div class="tel-input-box">
-              <span class="tel-prefix">+55 (BR)</span>
-              <input id="tel" placeholder="(11) 98765-4321" inputmode="tel" autocomplete="off">
+              <span class="phone-prefix">+55 (BR)</span>
+              <input id="phoneInput" placeholder="(11) 98765-4321" inputmode="tel" autocomplete="off">
               <svg class="ico-16 tel-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
             </div>
-            <p class="dica" id="telPrevia"></p>
-            <button class="prim full-w" id="btCodigo">
+            <p class="hint" id="phonePreview"></p>
+            <button class="prim full-w" id="btnSendCode">
               <span>Enviar Código de Confirmação</span>
               <svg class="ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
             </button>
-            <button class="link-suave-centro" id="btVoltarQr" type="button">Voltar para login via QR Code</button>
+            <button class="link-muted-center" id="btnBackToQr" type="button">Voltar para login via QR Code</button>
           </div>
         </div>
 
         <!-- Code View -->
-        <div class="login-subview oculto" id="passoCod">
+        <div class="login-subview hidden" id="stepCode">
           <h2>Código de verificação</h2>
-          <p class="dica" id="dicaCod">Digite o código que chegou no app do Telegram.</p>
-          <label>Código<input id="cod" inputmode="numeric" maxlength="8" placeholder="12345"></label>
-          <div class="acoes"><button class="prim" id="btEntrar">Entrar</button><button class="sec" id="btVoltarTel">Voltar</button></div>
+          <p class="hint" id="codeHint">Digite o código que chegou no app do Telegram.</p>
+          <label>Código<input id="codeInput" inputmode="numeric" maxlength="8" placeholder="12345"></label>
+          <div class="actions-row"><button class="prim" id="btnSignIn">Entrar</button><button class="sec" id="btnBackToPhone">Voltar</button></div>
         </div>
 
         <!-- 2FA View -->
-        <div class="login-subview oculto" id="passoSenha">
+        <div class="login-subview hidden" id="stepPassword">
           <h2>Verificação em duas etapas</h2>
-          <p class="dica">Sua conta tem senha de duas etapas. Digite-a para concluir.</p>
-          <label>Senha da nuvem do Telegram<input id="senha" type="password" autocomplete="off"></label>
-          <div class="acoes"><button class="prim" id="btSenha">Confirmar</button></div>
+          <p class="hint">Sua conta tem senha de duas etapas. Digite-a para concluir.</p>
+          <label>Senha da nuvem do Telegram<input id="passwordInput" type="password" autocomplete="off"></label>
+          <div class="actions-row"><button class="prim" id="btnSubmitPassword">Confirmar</button></div>
         </div>
 
         <!-- Reconnecting View -->
-        <div class="login-subview oculto" id="passoReconectando">
+        <div class="login-subview hidden" id="stepReconnecting">
           <h2>Entrando na sua conta...</h2>
-          <p class="dica" id="dicaReconectando">Usando o login salvo. Não precisa escanear de novo.</p>
-          <div class="barra"><i class="anda"></i></div>
-          <div class="acoes"><button class="sec" id="btOutraConta">Entrar com outra conta</button></div>
+          <p class="hint" id="reconnectingHint">Usando o login salvo. Não precisa escanear de novo.</p>
+          <div class="bar-track"><i class="progress-bar"></i></div>
+          <div class="actions-row"><button class="sec" id="btnSwitchAccount">Entrar com outra conta</button></div>
         </div>
       </div>
 
       <!-- Collapsible API Credentials Card (Always visible on Login) -->
-      <div class="cartao card-api-sec" id="cardApiSec">
-        <div class="cartao-topo api-header" id="btToggleApiSec">
-          <div class="api-header-esq">
+      <div class="card card-api-sec" id="cardApiSec">
+        <div class="card-top api-header" id="btnToggleApiSec">
+          <div class="api-header-left">
             <div class="ico-box-sm" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
             </div>
             <div>
               <h2>Credenciais da API do Telegram</h2>
-              <p class="dica">Criptografia Windows DPAPI &amp; Isolamento de Memória</p>
+              <p class="hint">Criptografia Windows DPAPI &amp; Isolamento de Memória</p>
             </div>
           </div>
-          <div class="api-header-dir">
-            <span class="badge-verde-sm" id="badgeApiStatus">● DPAPI Pronto</span>
+          <div class="api-header-right">
+            <span class="badge-green-sm" id="badgeApiStatus">● DPAPI Pronto</span>
             <svg class="ico-18 api-arrow" id="apiSecArrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
           </div>
         </div>
 
         <div class="api-body" id="apiSecBody">
-          <div class="sem-chave-box oculto" id="semChave">
-            <p class="dica">Informe seu <code>api_id</code> e <code>api_hash</code> (obtidos em <b>my.telegram.org</b>) ou defina as variáveis <code>TELEVAULT_API_ID</code> e <code>TELEVAULT_API_HASH</code>.</p>
-            <div class="linha">
+          <div class="no-key-box hidden" id="noApiKey">
+            <p class="hint">Informe seu <code>api_id</code> e <code>api_hash</code> (obtidos em <b>my.telegram.org</b>) ou defina as variáveis <code>TELEVAULT_API_ID</code> e <code>TELEVAULT_API_HASH</code>.</p>
+            <div class="form-row">
               <label>API ID<input id="inpApiId" placeholder="12345678" inputmode="numeric" autocomplete="off"></label>
-              <label class="largo">API Hash<input id="inpApiHash" type="password" placeholder="32 caracteres hexadecimais" autocomplete="off"></label>
+              <label class="wide">API Hash<input id="inpApiHash" type="password" placeholder="32 caracteres hexadecimais" autocomplete="off"></label>
             </div>
-            <p class="erro-inline oculto" id="erroApi"></p>
-            <div class="acoes"><button class="prim" id="btSalvarApi">Salvar credenciais</button></div>
+            <p class="error-inline hidden" id="apiError"></p>
+            <div class="actions-row"><button class="prim" id="btnSaveApi">Salvar credenciais</button></div>
           </div>
 
           <div class="api-3cols">
             <div class="subcard">
               <span class="subcard-lbl flex-ico">
-                <svg class="ico-14 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M13 10h5M13 14h3M6 16c.5-1.5 2-2 3-2s2.5.5 3 2"/></svg>
+                <svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M13 10h5M13 14h3M6 16c.5-1.5 2-2 3-2s2.5.5 3 2"/></svg>
                 <span>Identificação da Aplicação</span>
               </span>
               <b>API ID &amp; Hash Embutidos</b>
-              <small id="apiResumoTexto">Assinatura SHA-256 Verificada</small>
+              <small id="apiSummaryText">Assinatura SHA-256 Verificada</small>
             </div>
             <div class="subcard">
               <span class="subcard-lbl flex-ico">
-                <svg class="ico-14 texto-verde" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/></svg>
+                <svg class="ico-14 text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/></svg>
                 <span>Isolamento Criptográfico</span>
               </span>
               <b>Windows DPAPI Local</b>
-              <small class="texto-verde">Zero-Knowledge Arquitetural</small>
+              <small class="text-green">Zero-Knowledge Arquitetural</small>
             </div>
             <div class="subcard">
               <span class="subcard-lbl flex-ico">
-                <svg class="ico-14 texto-ciano-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="M6.7 7.4l3.5 3.1M17.3 7.4l-3.5 3.1M6.7 16.6l3.5-3.1M17.3 16.6l-3.5-3.1"/></svg>
+                <svg class="ico-14 text-cyan-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="M6.7 7.4l3.5 3.1M17.3 7.4l-3.5 3.1M6.7 16.6l3.5-3.1M17.3 16.6l-3.5-3.1"/></svg>
                 <span>Sessão MTProto Ativa</span>
               </span>
               <b>TLS 1.3 Transport Obfuscation</b>
@@ -329,403 +336,404 @@
         </div>
       </div>
 
-      <div class="login-rodape">
+      <div class="login-footer">
         <span class="flex-ico">
-          <svg class="ico-14 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+          <svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
           <span>O TeleVault nunca armazena mensagens, contatos ou senhas em texto puro.</span>
         </span>
-        <span class="mono-dim">ID do Cliente: <strong class="texto-branco" id="loginClientId">—</strong></span>
+        <span class="mono-dim">ID do Cliente: <strong class="text-white" id="loginClientId">—</strong></span>
       </div>
     </section>
 
     <!-- TELA 1 & 3: Unidade / Desbloquear Cofre -->
-    <section id="telaUnidade" class="tela oculto">
+    <section id="screenDrive" class="screen hidden">
       <!-- Criar Cofre (Centralizado estilo Tela 3) -->
-      <div class="cofre-wrap oculto" id="wrapCriarCofre">
-        <div class="cartao cartao-cofre-central" id="cartaoCriarCofre">
-          <div class="cofre-topo-linha"></div>
-          <div class="cofre-hero">
-            <div class="cofre-escudo-wrap">
-              <div class="cofre-escudo-glow" aria-hidden="true"></div>
-              <div class="cofre-escudo" aria-hidden="true">
+      <div class="vault-wrap hidden" id="wrapCreateVault">
+        <div class="card card-vault-center" id="cardCreateVault">
+          <div class="vault-top-row"></div>
+          <div class="vault-hero">
+            <div class="vault-shield-wrap">
+              <div class="vault-shield-glow" aria-hidden="true"></div>
+              <div class="vault-shield" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 6c1.4 0 2.5 1.1 2.5 2.5V11h.5a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h.5V9.5C9.5 8.1 10.6 7 12 7zm0 1.5c-.55 0-1 .45-1 1V11h2V9.5c0-.55-.45-1-1-1z"/></svg>
               </div>
             </div>
             <h1>Criar cofre criptografado</h1>
-            <p class="dica">Defina sua senha mestra para derivar as chaves AES-256-GCM e inicializar a unidade virtual.</p>
+            <p class="hint">Defina sua senha mestra para derivar as chaves AES-256-GCM e inicializar a unidade virtual.</p>
           </div>
-          <p class="aviso">Atenção: todos os arquivos e o índice são cifrados localmente antes do envio ao Telegram. <b>Sem a senha mestra, não há recuperação dos dados enviados.</b></p>
-          <div class="linha">
-            <label>Senha mestra<input id="inpVaultCriarSenha" type="password" placeholder="Crie uma senha forte" autocomplete="new-password"></label>
-            <label>Confirmar senha mestra<input id="inpVaultCriarConfirma" type="password" placeholder="Repita a senha mestra" autocomplete="new-password"></label>
+          <p class="notice-banner">Atenção: todos os arquivos e o índice são cifrados localmente antes do envio ao Telegram. <b>Sem a senha mestra, não há recuperação dos dados enviados.</b></p>
+          <div class="form-row">
+            <label>Senha mestra<input id="inpVaultCreatePassword" type="password" placeholder="Crie uma senha forte" autocomplete="new-password"></label>
+            <label>Confirmar senha mestra<input id="inpVaultCreateConfirm" type="password" placeholder="Repita a senha mestra" autocomplete="new-password"></label>
           </div>
           <div class="dpapi-row">
-            <label class="chave chave-switch-row"><input type="checkbox" id="chkVaultCriarLembrar"><span><b>Lembrar chave neste computador (Windows DPAPI)</b><small>Criptografado pelo TPM 2.0 / Windows Hello</small></span></label>
+            <label class="switch-row-base switch-toggle-row"><input type="checkbox" id="chkVaultCreateRemember"><span><b>Lembrar chave neste computador (Windows DPAPI)</b><small>Criptografado pelo TPM 2.0 / Windows Hello</small></span></label>
             <svg class="ico-finger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>
           </div>
-          <p class="dica oculto" id="dicaVaultCriarDpapi">Armazenamento seguro (DPAPI) indisponível neste computador.</p>
-          <div class="acoes-cofre">
-            <button class="prim" id="btVaultConfigurar">
+          <p class="hint hidden" id="vaultCreateDpapiHint">Armazenamento seguro (DPAPI) indisponível neste computador.</p>
+          <div class="vault-actions">
+            <button class="prim" id="btnVaultSetup">
               <svg class="ico-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
               <span>Criar e desbloquear cofre</span>
             </button>
-            <button class="sec" id="btVaultImportarCriar">
+            <button class="sec" id="btnVaultImportCreate">
               <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6M9 15l3-3 3 3"/></svg>
               <span>Importar arquivo de chave (.tvkey)</span>
               <span class="kbd-inline">⌘O</span>
             </button>
           </div>
-          <div class="import-chave-box oculto" id="boxImportarCriar">
-            <label>Senha do arquivo de chave<input id="inpImportarSenhaCriar" type="password" placeholder="Digite a senha do arquivo .tvkey" autocomplete="off"></label>
-            <div class="acoes">
-              <button class="prim" id="btConfirmarImportarCriar">Confirmar importação</button>
-              <button class="sec" id="btCancelarImportarCriar">Cancelar</button>
+          <div class="import-key-box hidden" id="boxImportCreate">
+            <label>Senha do arquivo de chave<input id="inpImportPasswordCreate" type="password" placeholder="Digite a senha do arquivo .tvkey" autocomplete="off"></label>
+            <div class="actions-row">
+              <button class="prim" id="btnConfirmImportCreate">Confirmar importação</button>
+              <button class="sec" id="btnCancelImportCreate">Cancelar</button>
             </div>
           </div>
-          <p class="erro-inline oculto" id="erroVaultCriar"></p>
-          <div class="cofre-rodape-chips">
-            <span class="flex-ico"><span class="dot-verde-sm"></span> Zero-Knowledge</span>
-            <span class="flex-ico"><svg class="ico-12 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg> scrypt KDF</span>
+          <p class="error-inline hidden" id="vaultCreateError"></p>
+          <div class="vault-footer-chips">
+            <span class="flex-ico"><span class="dot-green-sm"></span> Zero-Knowledge</span>
+            <span class="flex-ico"><svg class="ico-12 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg> scrypt KDF</span>
             <span class="flex-ico"><svg class="ico-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg> Auto-bloqueio: 15 min</span>
           </div>
         </div>
       </div>
 
       <!-- Desbloquear Cofre (03-desbloquear-cofre.html) -->
-      <div class="cofre-wrap oculto" id="wrapDesbloquearCofre">
-        <div class="cartao cartao-cofre-central" id="cartaoDesbloquearCofre">
-          <div class="cofre-topo-linha"></div>
-          <div class="cofre-hero">
-            <div class="cofre-escudo-wrap">
-              <div class="cofre-escudo-glow" aria-hidden="true"></div>
-              <div class="cofre-escudo" aria-hidden="true">
+      <div class="vault-wrap hidden" id="wrapUnlockVault">
+        <div class="card card-vault-center" id="cardUnlockVault">
+          <div class="vault-top-row"></div>
+          <div class="vault-hero">
+            <div class="vault-shield-wrap">
+              <div class="vault-shield-glow" aria-hidden="true"></div>
+              <div class="vault-shield" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 6c1.4 0 2.5 1.1 2.5 2.5V11h.5a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h.5V9.5C9.5 8.1 10.6 7 12 7zm0 1.5c-.55 0-1 .45-1 1V11h2V9.5c0-.55-.45-1-1-1z"/></svg>
-                <span class="cofre-check">
+                <span class="vault-check">
                   <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"><polyline points="2.5 6 5 8.5 9.5 3.5"/></svg>
                 </span>
               </div>
             </div>
             <h1>Desbloquear cofre</h1>
-            <p class="dica" id="dicaVaultDesbloquear">Insira sua chave de autenticação para derivar as credenciais AES-256-GCM e montar a unidade virtual segura.</p>
+            <p class="hint" id="vaultUnlockHint">Insira sua chave de autenticação para derivar as credenciais AES-256-GCM e montar a unidade virtual segura.</p>
           </div>
 
-          <div class="banner-remoto oculto" id="avisoIndiceRemoto">
-            <div class="banner-remoto-ico" aria-hidden="true">
+          <div class="remote-banner hidden" id="remoteIndexNotice">
+            <div class="remote-banner-ico" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><path d="M12 13v5M9.5 15.5l2.5 2.5 2.5-2.5"/></svg>
             </div>
-            <div class="banner-remoto-body">
-              <div class="banner-remoto-topo">
+            <div class="remote-banner-body">
+              <div class="remote-banner-top">
                 <span>CANAL TELEGRAM SINCRONIZADO</span>
-                <span class="texto-verde flex-ico"><span class="dot-verde-sm"></span> MTProto v2.0</span>
+                <span class="text-green flex-ico"><span class="dot-green-sm"></span> MTProto v2.0</span>
               </div>
               <p>Há um índice remoto cifrado no Telegram aguardando desbloqueio com a senha mestra.</p>
-              <div class="banner-remoto-meta">
-                <span>Canal: <strong id="remotoCanalNome">TeleVault Storage</strong></span>
+              <div class="remote-banner-meta">
+                <span>Canal: <strong id="remoteChannelName">TeleVault Storage</strong></span>
                 <span>·</span>
-                <span>Chunks: <strong id="remotoChunks">0 itens</strong></span>
+                <span>Chunks: <strong id="remoteChunks">0 itens</strong></span>
                 <span>·</span>
-                <span>Cifra: <strong class="texto-verde">AES-256-GCM</strong></span>
+                <span>Cifra: <strong class="text-green">AES-256-GCM</strong></span>
               </div>
             </div>
           </div>
 
-          <div class="campo-senha-wrap">
-            <div class="campo-senha-topo">
-              <label for="inpVaultDesbloquearSenha" class="flex-ico lbl-senha">
-                <svg class="ico-14 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.85 12.15L19 4l2 2-2 2 1.5 1.5L19 11l-1.5-1.5"/></svg>
+          <div class="password-field-wrap">
+            <div class="password-field-top">
+              <label for="inpVaultUnlockPassword" class="flex-ico lbl-password">
+                <svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.85 12.15L19 4l2 2-2 2 1.5 1.5L19 11l-1.5-1.5"/></svg>
                 <span>Senha mestra do cofre</span>
               </label>
-              <span class="badge-forca">
+              <span class="strength-badge">
                 <svg class="ico-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/></svg>
                 <span>Força: 256 bits scrypt</span>
               </span>
             </div>
-            <div class="input-olho-box">
-              <svg class="ico-18 input-ico-esq" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 18h18"/><path d="M6 8v5M3.8 9.2l4.4 2.6M8.2 9.2l-4.4 2.6"/><path d="M12 8v5M9.8 9.2l4.4 2.6M14.2 9.2l-4.4 2.6"/><path d="M18 8v5M15.8 9.2l4.4 2.6M20.2 9.2l-4.4 2.6"/></svg>
-              <input id="inpVaultDesbloquearSenha" type="password" placeholder="Digite sua senha de cifragem" autocomplete="current-password">
-              <button class="btn-olho" id="btTogglePwdDesbloquear" type="button" title="Mostrar/ocultar senha" aria-label="Alternar visibilidade da senha">
-                <svg id="icoPwdDesbloquear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            <div class="input-eye-box">
+              <svg class="ico-18 input-ico-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 18h18"/><path d="M6 8v5M3.8 9.2l4.4 2.6M8.2 9.2l-4.4 2.6"/><path d="M12 8v5M9.8 9.2l4.4 2.6M14.2 9.2l-4.4 2.6"/><path d="M18 8v5M15.8 9.2l4.4 2.6M20.2 9.2l-4.4 2.6"/></svg>
+              <input id="inpVaultUnlockPassword" type="password" placeholder="Digite sua senha de cifragem" autocomplete="current-password">
+              <button class="btn-eye" id="btnToggleUnlockPwd" type="button" title="Mostrar/ocultar senha" aria-label="Alternar visibilidade da senha">
+                <svg id="icoUnlockPwd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>
             </div>
           </div>
 
           <div class="dpapi-row">
-            <label class="chave chave-switch-row"><input type="checkbox" id="chkVaultDesbloquearLembrar"><span><b>Lembrar neste computador (Windows DPAPI)</b><small>Criptografado pelo TPM 2.0 / Windows Hello</small></span></label>
+            <label class="switch-row-base switch-toggle-row"><input type="checkbox" id="chkVaultUnlockRemember"><span><b>Lembrar neste computador (Windows DPAPI)</b><small>Criptografado pelo TPM 2.0 / Windows Hello</small></span></label>
             <svg class="ico-finger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>
           </div>
-          <p class="dica oculto" id="dicaVaultDesbloquearDpapi">Armazenamento seguro (DPAPI) indisponível neste computador.</p>
+          <p class="hint hidden" id="vaultUnlockDpapiHint">Armazenamento seguro (DPAPI) indisponível neste computador.</p>
 
-          <div class="acoes-cofre">
-            <button class="prim" id="btVaultDesbloquear">
+          <div class="vault-actions">
+            <button class="prim" id="btnVaultUnlock">
               <svg class="ico-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
               <span>Desbloquear cofre</span>
               <span class="kbd-prim">↵ Enter</span>
             </button>
-            <button class="sec" id="btVaultImportarDesbloquear">
+            <button class="sec" id="btnVaultImportUnlock">
               <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6M9 15l3-3 3 3"/></svg>
               <span>Importar arquivo de chave (.tvkey)</span>
               <span class="kbd-inline">⌘O</span>
             </button>
           </div>
-          <div class="import-chave-box oculto" id="boxImportarDesbloquear">
-            <label>Senha do arquivo de chave<input id="inpImportarSenhaDesbloquear" type="password" placeholder="Digite a senha do arquivo .tvkey" autocomplete="off"></label>
-            <div class="acoes">
-              <button class="prim" id="btConfirmarImportarDesbloquear">Confirmar importação</button>
-              <button class="sec" id="btCancelarImportarDesbloquear">Cancelar</button>
+          <div class="import-key-box hidden" id="boxImportUnlock">
+            <label>Senha do arquivo de chave<input id="inpImportPasswordUnlock" type="password" placeholder="Digite a senha do arquivo .tvkey" autocomplete="off"></label>
+            <div class="actions-row">
+              <button class="prim" id="btnConfirmImportUnlock">Confirmar importação</button>
+              <button class="sec" id="btnCancelImportUnlock">Cancelar</button>
             </div>
           </div>
-          <p class="erro-inline oculto" id="erroVaultDesbloquear"></p>
+          <p class="error-inline hidden" id="vaultUnlockError"></p>
 
-          <div class="cofre-rodape-chips">
-            <span class="flex-ico"><span class="dot-verde-sm"></span> Zero-Knowledge</span>
-            <span class="flex-ico"><svg class="ico-12 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg> scrypt KDF</span>
+          <div class="vault-footer-chips">
+            <span class="flex-ico"><span class="dot-green-sm"></span> Zero-Knowledge</span>
+            <span class="flex-ico"><svg class="ico-12 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg> scrypt KDF</span>
             <span class="flex-ico"><svg class="ico-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg> Auto-bloqueio: 15 min</span>
           </div>
         </div>
       </div>
 
       <!-- Ghosted Preview Panel (shown when vault is locked or unconfigured, Stitch 03) -->
-      <div class="ghost-preview oculto" id="ghostPreviewCofre">
-        <div class="ghost-topo">
+      <div class="ghost-preview hidden" id="vaultGhostPreview">
+        <div class="ghost-top">
           <div class="flex-ico-gap10">
-            <svg class="ico-20 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="12" y1="7" x2="12" y2="11"/><line x1="12" y1="14" x2="12.01" y2="14"/></svg>
+            <svg class="ico-20 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="12" y1="7" x2="12" y2="11"/><line x1="12" y1="14" x2="12.01" y2="14"/></svg>
             <div>
-              <b id="ghostTitulo">Unidade T:\ (TeleVault) aguardando montagem</b>
+              <b id="ghostTitle">Unidade T:\ (TeleVault) aguardando montagem</b>
               <small>Driver WinFsp v2.0 · Sistema de Arquivos Virtual Cifrado</small>
             </div>
           </div>
-          <span class="badge-erro-sm flex-ico">
+          <span class="badge-err-sm flex-ico">
             <svg class="ico-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
             <span>BLOQUEADA</span>
           </span>
         </div>
         <div class="ghost-bars">
           <div>
-            <div class="ghost-bar-lbl"><span>Uso de Nuvem (Telegram)</span><span id="ghostUso">— / Ilimitado</span></div>
-            <div class="barra"><i class="bar-38"></i></div>
+            <div class="ghost-bar-lbl"><span>Uso de Nuvem (Telegram)</span><span id="ghostUsage">— / Ilimitado</span></div>
+            <div class="bar-track"><i class="bar-38"></i></div>
           </div>
           <div>
-            <div class="ghost-bar-lbl"><span>Integridade SHA-256</span><span class="texto-verde">100% Verificado</span></div>
-            <div class="barra"><i class="bar-100-verde"></i></div>
+            <div class="ghost-bar-lbl"><span>Integridade SHA-256</span><span class="text-green">100% Verificado</span></div>
+            <div class="bar-track"><i class="bar-100-green"></i></div>
           </div>
         </div>
       </div>
-      <div class="diag-strip oculto" id="diagStripCofre">
-        <span class="flex-ico"><span class="dot-verde-sm"></span> MTProto Socket: Ativo</span>
+      <div class="diag-strip hidden" id="vaultDiagStrip">
+        <span class="flex-ico"><span class="dot-green-sm"></span> MTProto Socket: Ativo</span>
         <span>•</span>
-        <span class="flex-ico"><svg class="ico-12 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Sessão segura TLS 1.3</span>
+        <span class="flex-ico"><svg class="ico-12 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Sessão segura TLS 1.3</span>
         <span>•</span>
-        <span>ID do Cliente: <strong class="texto-branco" id="cofreClientId">—</strong></span>
+        <span>ID do Cliente: <strong class="text-white" id="vaultClientId">—</strong></span>
         <span>•</span>
-        <span class="texto-verde" id="cofreDcLabel">Desconectado</span>
+        <span class="text-green" id="vaultDcLabel">Desconectado</span>
       </div>
 
       <!-- Hero Virtual Disk (01-unidade-montada.html) -->
-      <div class="disco" id="disco">
-        <div class="disco-glow-1" aria-hidden="true"></div>
-        <div class="disco-glow-2" aria-hidden="true"></div>
-        <div class="disco-inner">
-          <div class="disco-top">
-            <div class="disco-top-esq">
-              <div class="disco-icone">
+      <div class="drive-card" id="driveHero">
+        <div class="drive-glow-1" aria-hidden="true"></div>
+        <div class="drive-glow-2" aria-hidden="true"></div>
+        <div class="drive-inner">
+          <div class="drive-top">
+            <div class="drive-top-left">
+              <div class="drive-icon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 14h18"/><circle cx="17" cy="17" r="1"/></svg>
-                <span class="disco-verified" aria-hidden="true">
+                <span class="drive-verified" aria-hidden="true">
                   <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="2.5 6 5 8.5 9.5 3.5"/></svg>
                 </span>
               </div>
-              <div class="disco-info">
-                <div class="disco-titulo-wrap">
-                  <h1 id="discoTitulo">TeleVault Virtual Drive</h1>
-                  <span class="badge-versao" id="discoVersaoBadge"></span>
+              <div class="drive-info">
+                <div class="drive-title-wrap">
+                  <h1 id="driveTitle">TeleVault Virtual Drive</h1>
+                  <span class="version-badge" id="driveVersionBadge"></span>
                 </div>
-                <p id="discoSub" class="sub">Desmontado</p>
+                <p id="driveSub" class="sub">Desmontado</p>
               </div>
             </div>
-            <div class="disco-badges">
-              <span class="disco-pill" id="discoStatusPill"><span class="dot-verde-sm pulse oculto" id="discoStatusDot"></span><span id="discoStatusTxt">Desmontado</span></span>
-              <span class="pill-cripto flex-ico">
-                <svg class="ico-14 texto-ciano-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/><rect x="9.5" y="10.5" width="5" height="4.5" rx="1"/><path d="M10.5 10.5V9a1.5 1.5 0 0 1 3 0v1.5"/></svg>
+            <div class="drive-badges">
+              <span class="drive-pill" id="driveStatusPill"><span class="dot-green-sm pulse hidden" id="driveStatusDot"></span><span id="driveStatusTxt">Desmontado</span></span>
+              <span class="pill-crypto flex-ico">
+                <svg class="ico-14 text-cyan-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/><rect x="9.5" y="10.5" width="5" height="4.5" rx="1"/><path d="M10.5 10.5V9a1.5 1.5 0 0 1 3 0v1.5"/></svg>
                 <span>AES-256-GCM ATIVO</span>
               </span>
             </div>
           </div>
 
-          <div class="disco-barra-box">
-            <div class="disco-barra-meta">
-              <div class="disco-uso-wrap" id="discoUsoWrap">
-                <span class="disco-uso-val" id="discoUsoVal">0 B</span>
-                <span class="disco-uso-lbl">enviados</span>
-                <span class="disco-sep">·</span>
-                <span class="disco-livre">∞ livre</span>
-                <span class="disco-uso-lbl">(Armazenamento ilimitado via Telegram Cloud API)</span>
+          <div class="drive-bar-box">
+            <div class="drive-bar-meta">
+              <div class="drive-usage-wrap" id="driveUsageWrap">
+                <span class="drive-usage-val" id="driveUsageVal">0 B</span>
+                <span class="drive-usage-lbl">enviados</span>
+                <span class="drive-sep">·</span>
+                <span class="drive-free">∞ livre</span>
+                <span class="drive-usage-lbl">(Armazenamento ilimitado via Telegram Cloud API)</span>
               </div>
               <small class="mono-dim">Alocação Dinâmica MTProto</small>
             </div>
-            <div class="barra"><i id="discoBarra"></i></div>
-            <div class="disco-sublabels">
-              <div class="disco-sub-esq">
-                <span class="flex-ico"><span class="dot-ciano-sm"></span> <span id="subLblCache">Cache Local: 0 B / 0 B</span></span>
-                <span class="flex-ico"><span class="dot-verde-sm"></span> <span id="subLblDc">Telegram Data Center: Desconectado</span></span>
+            <div class="bar-track"><i id="driveBar"></i></div>
+            <div class="drive-sublabels">
+              <div class="drive-sub-left">
+                <span class="flex-ico"><span class="dot-cyan-sm"></span> <span id="subLblCache">Cache Local: 0 B / 0 B</span></span>
+                <span class="flex-ico"><span class="dot-green-sm"></span> <span id="subLblDc">Telegram Data Center: Desconectado</span></span>
               </div>
               <span>Partes até 2 GB (blocos 1 MiB)</span>
             </div>
           </div>
 
-          <div class="disco-controles">
-            <div class="disco-letra-wrap">
-              <label class="letra" for="letra">Letra da unidade:</label>
+          <div class="drive-controls">
+            <div class="drive-letter-wrap">
+              <label class="drive-letter" for="driveLetterSelect">Letra da unidade:</label>
               <div class="select-wrap">
-                <select id="letra"></select>
+                <select id="driveLetterSelect"></select>
                 <svg class="select-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
               </div>
-              <span class="pill-pronto flex-ico" id="pillProntoIoWrap">
+              <span class="pill-ready flex-ico" id="pillReadyIoWrap">
                 <svg class="ico-13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg>
-                <span id="pillProntoIo">Pronto para I/O</span>
+                <span id="pillReadyIo">Pronto para I/O</span>
               </span>
             </div>
-            <div class="disco-acoes">
-              <button class="sec" id="btVerificarIntegridade">
-                <svg class="ico-16 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg>
+            <div class="drive-actions">
+              <button class="sec" id="btnVerifyIntegrity">
+                <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg>
                 <span>Verificar integridade</span>
               </button>
-              <button class="sec-perigo oculto" id="btDesmontar">
+              <button class="sec-danger hidden" id="btnUnmount">
                 <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 5 5 14 19 14"/><line x1="5" y1="18" x2="19" y2="18"/></svg>
                 <span>Desmontar</span>
                 <span class="kbd-inline">⌥E</span>
               </button>
-              <button class="prim" id="btMontar">
+              <button class="prim" id="btnMount">
                 <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 14h18"/></svg>
                 <span>Montar unidade</span>
               </button>
-              <button class="prim oculto" id="btAbrir">
+              <button class="prim hidden" id="btnOpenDrive">
                 <svg class="ico-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
                 <span>Abrir no Explorador</span>
                 <span class="kbd-prim">↵</span>
               </button>
             </div>
           </div>
-          <p class="info-inline oculto" id="resIntegridade"></p>
+          <p class="info-inline hidden" id="integrityResult"></p>
         </div>
       </div>
 
       <!-- 4 KPI Cards (Stitch 01) -->
-      <div class="grade" id="gradeUnidade">
-        <div class="numero">
-          <div class="kpi-topo">
+      <div class="grid-layout" id="driveGrid">
+        <div class="kpi-number">
+          <div class="kpi-top">
             <span>TOTAL DE ARQUIVOS</span>
-            <div class="kpi-ico ciano" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
+            <div class="kpi-ico cyan" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
           </div>
           <div>
-            <b id="nArq">0</b>
+            <b id="nFiles">0</b>
             <span class="kpi-sub flex-ico">
-              <svg class="ico-14 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><rect x="15" y="5" width="6" height="6" rx="1"/><path d="M6 9v9h9M6 12h9"/></svg>
-              <span id="kpiPastasRaiz">Em 0 diretórios raiz</span>
+              <svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><rect x="15" y="5" width="6" height="6" rx="1"/><path d="M6 9v9h9M6 12h9"/></svg>
+              <span id="kpiRootFolders">Em 0 diretórios raiz</span>
             </span>
           </div>
-          <div class="kpi-rodape"><span>Índice SQLite</span><span class="texto-verde">Sincronizado</span></div>
+          <div class="kpi-footer"><span>Índice SQLite</span><span class="text-green">Sincronizado</span></div>
         </div>
-        <div class="numero">
-          <div class="kpi-topo">
+        <div class="kpi-number">
+          <div class="kpi-top">
             <span>PASTAS MAPEADAS</span>
-            <div class="kpi-ico ciano" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></div>
+            <div class="kpi-ico cyan" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></div>
           </div>
           <div>
-            <b id="nPastas">0</b>
+            <b id="nFolders">0</b>
             <span class="kpi-sub flex-ico">
-              <svg class="ico-14 texto-verde" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L7 17l-5-5"/><path d="M22 10l-7.5 7.5L13 16"/></svg>
+              <svg class="ico-14 text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L7 17l-5-5"/><path d="M22 10l-7.5 7.5L13 16"/></svg>
               <span>Estrutura virtual montada</span>
             </span>
           </div>
-          <div class="kpi-rodape"><span>Profundidade máx.</span><span id="kpiProfundidade" class="texto-branco">0 níveis</span></div>
+          <div class="kpi-footer"><span>Profundidade máx.</span><span id="kpiMaxDepth" class="text-white">0 níveis</span></div>
         </div>
-        <div class="numero">
-          <div class="kpi-topo">
+        <div class="kpi-number">
+          <div class="kpi-top">
             <span>NUVEM TELEGRAM</span>
-            <div class="kpi-ico ciano" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg></div>
+            <div class="kpi-ico cyan" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg></div>
           </div>
           <div>
-            <b id="nUso"><span id="nUsoNum">0</span> <span class="kpi-unit" id="nUsoUnit">B</span></b>
+            <b id="nUsage"><span id="nUsageNum">0</span> <span class="kpi-unit" id="nUsageUnit">B</span></b>
             <span class="kpi-sub flex-ico">
-              <svg class="ico-14 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="6" rx="1"/><rect x="3" y="14" width="18" height="6" rx="1"/></svg>
+              <svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="6" rx="1"/><rect x="3" y="14" width="18" height="6" rx="1"/></svg>
               <span>Partes criptografadas (até 2 GB)</span>
             </span>
           </div>
-          <div class="kpi-rodape"><span>Canal Cofre</span><span class="texto-ciano" id="kpiCanalResumo">TeleVault Storage</span></div>
+          <div class="kpi-footer"><span>Canal Cofre</span><span class="text-cyan" id="kpiChannelSummary">TeleVault Storage</span></div>
         </div>
-        <div class="numero">
-          <div class="kpi-topo">
+        <div class="kpi-number">
+          <div class="kpi-top">
             <span>DRIVER DO SISTEMA</span>
-            <div class="kpi-ico verde" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg></div>
+            <div class="kpi-ico green" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg></div>
           </div>
           <div>
-            <div class="kpi-val-row"><b id="nModo">—</b><span class="badge-verde-sm" id="pillDriverMs"><span class="dot-verde-sm" id="pillDriverDot"></span><span id="pillDriverTxt">—</span></span></div>
+            <div class="kpi-val-row"><b id="nMountMode">—</b><span class="badge-green-sm" id="pillDriverMs"><span class="dot-green-sm" id="pillDriverDot"></span><span id="pillDriverTxt">—</span></span></div>
             <span class="kpi-sub flex-ico">
-              <svg class="ico-14 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 14l4-4"/><circle cx="12" cy="14" r="1.5"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+              <svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 14l4-4"/><circle cx="12" cy="14" r="1.5"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
               <span>Driver de sistema de arquivos</span>
             </span>
           </div>
-          <div class="kpi-rodape"><span>Modo Kernel</span><span class="texto-verde">Zero-Copy Direct I/O</span></div>
+          <div class="kpi-footer"><span>Modo Kernel</span><span class="text-green">Zero-Copy Direct I/O</span></div>
         </div>
       </div>
 
       <!-- Transferências Card (Stitch 01) -->
-      <div class="cartao card-flush" id="cartaoTransferencias">
+      <div class="card card-flush" id="cardTransfers">
         <div class="card-header-bar">
-          <div class="transf-titulo">
-            <svg class="ico-20 texto-ciano-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="17 11 12 6 7 11"/><line x1="12" y1="6" x2="12" y2="18"/><polyline points="7 13 12 18 17 13"/></svg>
+          <div class="transf-title">
+            <svg class="ico-20 text-cyan-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="17 11 12 6 7 11"/><line x1="12" y1="6" x2="12" y2="18"/><polyline points="7 13 12 18 17 13"/></svg>
             <h2>Transferências</h2>
-            <span class="pill-ativas" id="nAtivasPill"><span class="dot-ciano-sm pulse"></span> <span id="nAtivas">0 ativas</span></span>
+            <span class="pill-active" id="activeTransfersPill"><span class="dot-cyan-sm pulse"></span> <span id="nActiveTransfers">0 ativas</span></span>
+            <span class="pill-pending hidden" id="pendingSyncPill"><span class="dot-amber-sm" aria-hidden="true"></span> <span id="nPendingSync">0 para sincronizar</span></span>
           </div>
           <div class="transf-toolbar">
-            <div class="transf-filtros" id="transfFiltros">
-              <button class="filtro-btn ativo" data-filtro="todas" id="ftTodas">Todas (0)</button>
-              <button class="filtro-btn" data-filtro="upload" id="ftUploads">Uploads (0)</button>
-              <button class="filtro-btn" data-filtro="download" id="ftDownloads">Downloads (0)</button>
-              <button class="filtro-btn" data-filtro="concluida" id="ftConcluidas">Concluídas (0)</button>
+            <div class="transf-filters" id="transfFilters">
+              <button class="filter-btn active" data-filtro="todas" id="ftAll">Todas (0)</button>
+              <button class="filter-btn" data-filtro="upload" id="ftUploads">Uploads (0)</button>
+              <button class="filter-btn" data-filtro="download" id="ftDownloads">Downloads (0)</button>
+              <button class="filter-btn" data-filtro="concluida" id="ftCompleted">Concluídas (0)</button>
             </div>
             <div class="v-div" aria-hidden="true"></div>
             <div class="search-mini">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input id="filtroTransf" placeholder="Filtrar fila..." spellcheck="false">
+              <input id="transfFilter" placeholder="Filtrar fila..." spellcheck="false">
             </div>
           </div>
         </div>
-        <div id="atividade" class="atividade-lista"><p class="vazio">Nenhuma transferência agora.</p></div>
+        <div id="activityList" class="activity-list"><p class="empty-state">Nenhuma transferência agora.</p></div>
         <div class="card-footer-bar">
-          <div class="transf-foot-esq">
-            <span class="flex-ico"><span class="dot-verde-sm"></span> MTProto Socket: Ativo (pool de conexões)</span>
+          <div class="transf-foot-left">
+            <span class="flex-ico"><span class="dot-green-sm"></span> MTProto Socket: Ativo (pool de conexões)</span>
           </div>
-          <button class="link-ciano flex-ico" id="btLimparHistorico">
+          <button class="link-cyan flex-ico" id="btnClearHistory">
             <span>Limpar histórico concluído</span>
             <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="8" x2="19" y2="8"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="9" y1="16" x2="15" y2="16"/></svg>
           </button>
         </div>
       </div>
 
-      <div class="aviso oculto" id="avisoWinfsp">
-        <span>Falta o componente <b>WinFsp</b>: sem ele a unidade só aceita arquivos de até 50 MB. Ele já vem junto com o <span id="brandAvisoWinfsp">TeleVault</span>, é só instalar (o Windows vai pedir permissão).</span>
-        <button class="prim" id="btWinfsp">Instalar WinFsp</button>
+      <div class="notice-banner hidden" id="winfspNotice">
+        <span>Falta o componente <b>WinFsp</b>: sem ele a unidade só aceita arquivos de até 50 MB. Ele já vem junto com o <span id="brandWinfspNotice">TeleVault</span>, é só instalar (o Windows vai pedir permissão).</span>
+        <button class="prim" id="btnInstallWinfsp">Instalar WinFsp</button>
       </div>
     </section>
 
     <!-- TELA 4: Sincronizar (04-sincronizar.html) -->
-    <section id="telaSync" class="tela oculto">
-      <div class="cartao card-header-hero">
-        <div class="sync-hero-esq">
+    <section id="screenSync" class="screen hidden">
+      <div class="card card-header-hero">
+        <div class="sync-hero-left">
           <div class="ico-box-40" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 12a9 9 0 0 0-15.5-6.3L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.3L21 16"/><path d="M16 16h5v5"/></svg>
           </div>
           <div>
             <div class="sync-title-row">
               <h1>Sincronizar</h1>
-              <span class="badge-versao">MTPROTO V2.0</span>
+              <span class="version-badge">MTPROTO V2.0</span>
             </div>
-            <p class="sub">Mapeamento contínuo de conversas e canais do Telegram para pastas virtuais criptografadas <span class="texto-ciano mono-val" id="syncDrivePath">em T:\</span></p>
+            <p class="sub">Mapeamento contínuo de conversas e canais do Telegram para pastas virtuais criptografadas <span class="text-cyan mono-val" id="syncDrivePath">em T:\</span></p>
           </div>
         </div>
-        <div class="acoes">
-          <span class="badge-verde-sm"><span class="dot-verde-sm pulse"></span> EXECUÇÃO CONTÍNUA</span>
-          <button class="sec" id="btLimparCacheSync">
+        <div class="actions-row">
+          <span class="badge-green-sm"><span class="dot-green-sm pulse"></span> EXECUÇÃO CONTÍNUA</span>
+          <button class="sec" id="btnClearSyncCache">
             <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3l5 5-9 9-5-5 9-9z"/><path d="M7 12l-4 4 5 5 4-4"/></svg>
             <span>Limpar cache local</span>
             <span class="kbd-inline">⌥C</span>
@@ -733,115 +741,115 @@
         </div>
       </div>
 
-      <div class="cartao">
-        <div class="cartao-topo">
+      <div class="card">
+        <div class="card-top">
           <div class="flex-ico-gap8">
-            <svg class="ico-20 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><rect x="15" y="5" width="6" height="6" rx="1"/><path d="M6 9v9h9M6 12h9"/></svg>
+            <svg class="ico-20 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><rect x="15" y="5" width="6" height="6" rx="1"/><path d="M6 9v9h9M6 12h9"/></svg>
             <h2>Como fica na unidade virtual</h2>
           </div>
           <span class="mono-dim">SISTEMA DE ARQUIVOS WINFSP / WEBDAV ATIVO</span>
         </div>
-        <div class="caminho-bar">
-          <div class="caminho-crumbs">
-            <span class="texto-ciano font-bold" id="syncBreadDrive">T:\</span>
+        <div class="path-bar">
+          <div class="path-crumbs">
+            <span class="text-cyan font-bold" id="syncBreadDrive">T:\</span>
             <span class="sep-crumb">›</span>
-            <span id="brandCaminho">TeleVault</span>
+            <span id="brandDriveName">TeleVault</span>
             <span class="sep-crumb">›</span>
             <span>Telegram</span>
             <span class="sep-crumb">›</span>
-            <span class="caminho-pill flex-ico">
+            <span class="path-pill flex-ico">
               <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><polygon points="12 10 13 12 15 12.2 13.5 13.5 14 15.5 12 14.3 10 15.5 10.5 13.5 9 12.2 11 12"/></svg>
               <span>[Nome da conversa]</span>
             </span>
             <span class="sep-crumb">›</span>
-            <span class="texto-verde">Categorias Automáticas</span>
+            <span class="text-green">Categorias Automáticas</span>
           </div>
-          <div class="caminho-acoes">
-            <button class="ico-btn-sm" id="btCopiarCaminhoSync" type="button" title="Copiar caminho">
+          <div class="path-actions">
+            <button class="ico-btn-sm" id="btnCopySyncPath" type="button" title="Copiar caminho">
               <svg class="ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             </button>
-            <button class="ico-btn-sm" id="btAbrirCaminhoSync" type="button" title="Abrir no Explorer">
+            <button class="ico-btn-sm" id="btnOpenSyncPath" type="button" title="Abrir no Explorer">
               <svg class="ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
             </button>
           </div>
         </div>
-        <p class="dica">Os arquivos recebidos ou enviados em cada chat são desmembrados em blocos cifrados e dispostos em subpastas inteligentes em tempo real:</p>
-        <div class="grid-categorias" aria-label="Categorias automáticas">
-          <div class="cat-card"><div class="cat-topo"><span>📷</span><b>FOTOS</b></div><small>.jpg, .png, .raw, .webp</small><span id="catFotos">0 itens</span></div>
-          <div class="cat-card"><div class="cat-topo"><span>🎬</span><b>VÍDEOS</b></div><small>.mp4, .mkv, .mov, .avi</small><span id="catVideos">0 itens</span></div>
-          <div class="cat-card"><div class="cat-topo"><span>🎵</span><b>ÁUDIO</b></div><small>.flac, .mp3, .ogg, .wav</small><span id="catAudio">0 itens</span></div>
-          <div class="cat-card"><div class="cat-topo"><span>📄</span><b>DOCS</b></div><small>.pdf, .docx, .xlsx, .md</small><span id="catDocs">0 itens</span></div>
-          <div class="cat-card"><div class="cat-topo"><span>⚡</span><b>BINÁRIOS</b></div><small>.exe, .msi, .iso, .sh</small><span id="catBinarios">0 itens</span></div>
-          <div class="cat-card"><div class="cat-topo"><span>📦</span><b>ARQUIVOS</b></div><small>.zip, .tar.gz, .7z, .zst</small><span id="catOutros">0 itens</span></div>
+        <p class="hint">Os arquivos recebidos ou enviados em cada chat são desmembrados em blocos cifrados e dispostos em subpastas inteligentes em tempo real:</p>
+        <div class="grid-categories" aria-label="Categorias automáticas">
+          <div class="cat-card"><div class="cat-top"><span>📷</span><b>FOTOS</b></div><small>.jpg, .png, .raw, .webp</small><span id="catPhotos">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><span>🎬</span><b>VÍDEOS</b></div><small>.mp4, .mkv, .mov, .avi</small><span id="catVideos">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><span>🎵</span><b>ÁUDIO</b></div><small>.flac, .mp3, .ogg, .wav</small><span id="catAudio">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><span>📄</span><b>DOCS</b></div><small>.pdf, .docx, .xlsx, .md</small><span id="catDocs">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><span>⚡</span><b>BINÁRIOS</b></div><small>.exe, .msi, .iso, .sh</small><span id="catBinaries">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><span>📦</span><b>ARQUIVOS</b></div><small>.zip, .tar.gz, .7z, .zst</small><span id="catOthers">0 itens</span></div>
         </div>
-        <div class="sync-barra-acoes">
+        <div class="sync-bar-actions">
           <div class="sync-status-wrap">
             <div class="flex-ico">
-              <span class="dot-verde-sm pulse"></span>
+              <span class="dot-green-sm pulse"></span>
               <div class="sync-status" id="syncStatus">Ainda não sincronizado.</div>
             </div>
-            <label class="chave"><input type="checkbox" id="optSyncAuto"><span>Auto-sync periódico (15 min)</span></label>
+            <label class="switch-row-base"><input type="checkbox" id="optSyncAuto"><span>Auto-sync periódico (15 min)</span></label>
           </div>
-          <button class="prim" id="btSincronizar">
+          <button class="prim" id="btnSyncNow">
             <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-15.5-6.3L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.3L21 16"/><path d="M16 16h5v5"/></svg>
             <span>Sincronizar agora</span>
             <span class="kbd-prim">⌘S</span>
           </button>
         </div>
-        <div class="barra oculto" id="syncBarra"><i class="anda"></i></div>
+        <div class="bar-track hidden" id="syncBar"><i class="progress-bar"></i></div>
       </div>
 
       <div class="sync-grid-5-7">
-        <div class="cartao">
-          <div class="cartao-topo">
+        <div class="card">
+          <div class="card-top">
             <div class="flex-ico-gap8">
-              <svg class="ico-20 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><circle cx="14" cy="14" r="2"/></svg>
+              <svg class="ico-20 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><circle cx="14" cy="14" r="2"/></svg>
               <h2>Pastas = canais privados</h2>
             </div>
-            <span class="chip-seg" id="nPastasSync">0 MAPEADOS</span>
+            <span class="sec-chip" id="nSyncFolders">0 MAPEADOS</span>
           </div>
-          <p class="dica">Canais privados funcionam como volumes dedicados de armazenamento em nuvem no Telegram com histórico ilimitado e chave de partição única.</p>
-          <div class="convs convs-pastas" id="listaPastas"><p class="vazio">Nenhuma pasta ainda. Crie uma pasta na unidade ou um canal privado no Telegram.</p></div>
-          <div class="linha-criar-canal">
-            <input id="inpNovoCanalPasta" placeholder="Nome do novo canal privado..." spellcheck="false">
-            <button class="sec" id="btCriarCanalPasta">
-              <svg class="ico-16 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+          <p class="hint">Canais privados funcionam como volumes dedicados de armazenamento em nuvem no Telegram com histórico ilimitado e chave de partição única.</p>
+          <div class="chats-list chats-folders" id="folderList"><p class="empty-state">Nenhuma pasta ainda. Crie uma pasta na unidade ou um canal privado no Telegram.</p></div>
+          <div class="create-channel-row">
+            <input id="inpNewFolderChannel" placeholder="Nome do novo canal privado..." spellcheck="false">
+            <button class="sec" id="btnCreateFolderChannel">
+              <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
               <span>Criar novo canal privado como pasta</span>
             </button>
           </div>
         </div>
 
-        <div class="cartao sync-card-dir">
-          <div class="sync-dir-top">
-            <div class="cartao-topo">
+        <div class="card sync-card-right">
+          <div class="sync-right-top">
+            <div class="card-top">
               <div class="flex-ico-gap8">
-                <svg class="ico-20 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                <svg class="ico-20 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                 <h2>Conversas para sincronizar</h2>
               </div>
-              <span class="chip-seg" id="nConvMarcadas">0 SELECIONADAS</span>
+              <span class="sec-chip" id="nSelectedChats">0 SELECIONADAS</span>
             </div>
-            <div class="linha-unica">
+            <div class="single-row">
               <div class="search-box-full">
                 <svg class="ico-16 search-ico-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                <input id="filtroConv" placeholder="Procurar conversa ou canal..." spellcheck="false">
+                <input id="chatFilter" placeholder="Procurar conversa ou canal..." spellcheck="false">
                 <span class="search-slash">/</span>
               </div>
-              <button class="sec" id="btMarcarMeus">
+              <button class="sec" id="btnSelectOwn">
                 <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
                 <span>Só os meus</span>
               </button>
-              <button class="sec" id="btDesmarcar">Desmarcar todos</button>
+              <button class="sec" id="btnUnselectAll">Desmarcar todos</button>
             </div>
-            <div class="convs" id="listaConv"><p class="vazio">Abra esta aba conectado para carregar suas conversas.</p></div>
+            <div class="chats-list" id="chatList"><p class="empty-state">Abra esta aba conectado para carregar suas conversas.</p></div>
           </div>
-          <div class="sync-conv-footer">
-            <div class="flex-ico dica">
-              <svg class="ico-16 texto-verde" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg>
+          <div class="sync-chat-footer">
+            <div class="flex-ico hint">
+              <svg class="ico-16 text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg>
               <span id="syncFooterMonitor">0 conversas monitoradas para novos arquivos</span>
             </div>
-            <div class="acoes">
-              <button class="sec" id="btCancelarSync" type="button">Cancelar</button>
-              <button class="prim" id="btSalvarConv">
+            <div class="actions-row">
+              <button class="sec" id="btnCancelQr" type="button">Cancelar</button>
+              <button class="prim" id="btnSaveChats">
                 <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
                 <span>Salvar escolha</span>
               </button>
@@ -850,152 +858,152 @@
         </div>
       </div>
 
-      <div class="cartao">
-        <div class="cartao-topo">
+      <div class="card">
+        <div class="card-top">
           <h2>Outros computadores</h2>
-          <button class="sec" id="btBuscar">Buscar mudanças agora</button>
+          <button class="sec" id="btnFetchChanges">Buscar mudanças agora</button>
         </div>
-        <p class="dica">Instale o <span id="brandOutrosPcs">TeleVault</span> no outro computador e entre com a <b>mesma conta</b>. A unidade aparece igual, com as mesmas pastas e arquivos.</p>
+        <p class="hint">Instale o <span id="brandOtherDevices">TeleVault</span> no outro computador e entre com a <b>mesma conta</b>. A unidade aparece igual, com as mesmas pastas e arquivos.</p>
       </div>
 
       <!-- Arquivos faltantes para sincronização -->
-      <div class="cartao card-flush" id="cardFaltantesSync">
+      <div class="card card-flush" id="cardPendingSync">
         <div class="card-header-bar">
-          <div class="transf-titulo">
-            <svg class="ico-20 texto-ciano-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <div class="transf-title">
+            <svg class="ico-20 text-cyan-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <circle cx="12" cy="12" r="9"/>
               <path d="M12 7v5l3 2"/>
             </svg>
             <h2>Arquivos faltantes para sincronização</h2>
-            <span class="pill-ativas" id="badgeFaltantesSync">0 faltantes (0 B)</span>
+            <span class="pill-active" id="pendingSyncBadge">0 faltantes (0 B)</span>
           </div>
-          <button class="sec" id="btVerificarFaltantes" type="button">Verificar agora</button>
+          <button class="sec" id="btnCheckPending" type="button">Verificar agora</button>
         </div>
-        <div id="listaFaltantesSync" class="faltantes-lista">
-          <p class="vazio">Clique em "Verificar agora" para listar arquivos ainda não indexados.</p>
+        <div id="pendingSyncList" class="pending-list">
+          <p class="empty-state">Clique em "Verificar agora" para listar arquivos ainda não indexados.</p>
         </div>
         <div class="card-footer-bar">
-          <span class="dica" id="resumoFaltantesSync">Nenhuma verificação executada ainda.</span>
-          <button class="prim" id="btSincronizarFaltantes" type="button">Sincronizar faltantes</button>
+          <span class="hint" id="pendingSyncSummary">Nenhuma verificação executada ainda.</span>
+          <button class="prim" id="btnSyncPending" type="button">Sincronizar faltantes</button>
         </div>
       </div>
 
-      <div class="tira-inferior">
-        <div class="tira-esq">
-          <span class="flex-ico texto-ciano"><span class="dot-ciano-sm pulse"></span> <b>TÚNEL MTPROTO V2.0 ATIVO</b></span>
-          <span class="tira-meta" id="syncTiraMeta">Sessão: — • Latência: — • Velocidade: 0 B/s</span>
+      <div class="strip-bottom">
+        <div class="strip-left">
+          <span class="flex-ico text-cyan"><span class="dot-cyan-sm pulse"></span> <b>TÚNEL MTPROTO V2.0 ATIVO</b></span>
+          <span class="strip-meta" id="syncStripMeta">Sessão: — • Latência: — • Velocidade: 0 B/s</span>
         </div>
-        <div class="tira-dir">
-          <div class="tira-vol">
+        <div class="strip-right">
+          <div class="strip-vol">
             <small>Total na nuvem do Telegram</small>
-            <b id="syncTotalNuvem">0 B / Ilimitado</b>
+            <b id="syncTotalCloud">0 B / Ilimitado</b>
           </div>
-          <div class="barra tira-barra"><i class="bar-60"></i></div>
+          <div class="bar-track strip-bar"><i class="bar-60"></i></div>
         </div>
       </div>
     </section>
 
     <!-- TELA 5: Opções (05-opcoes.html) -->
-    <section id="telaOpcoes" class="tela oculto">
-      <div class="tela-cabecalho-row">
+    <section id="screenOptions" class="screen hidden">
+      <div class="screen-header-row">
         <div>
           <div class="sync-title-row">
             <h1>Opções</h1>
-            <span class="chip-seg"><span class="dot-ciano-sm"></span> <span id="opcoesVersaoChip">PREFERÊNCIAS</span></span>
-            <span class="badge-versao">SYS: WIN-X64</span>
+            <span class="sec-chip"><span class="dot-cyan-sm"></span> <span id="optionsVersionChip">PREFERÊNCIAS</span></span>
+            <span class="version-badge">SYS: WIN-X64</span>
           </div>
           <p class="sub">Gerenciamento de cache local, segurança da partição virtual criptografada e vinculação da conta Telegram.</p>
         </div>
         <div class="dpapi-badge-card">
-          <svg class="ico-16 texto-verde" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/></svg>
+          <svg class="ico-16 text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/></svg>
           <div>
-            <b id="chipOpcoesDpapi">Auto-salvamento ativo · DPAPI OK</b>
+            <b id="chipOptionsDpapi">Auto-salvamento ativo · DPAPI OK</b>
             <small>Metadados protegidos via DPAPI local</small>
           </div>
         </div>
       </div>
 
       <!-- Card 1: Geral e Cache -->
-      <div class="cartao">
-        <div class="cartao-topo">
+      <div class="card">
+        <div class="card-top">
           <div class="flex-ico-gap12">
-            <div class="ico-box-32 texto-ciano" aria-hidden="true">
+            <div class="ico-box-32 text-cyan" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
             </div>
             <div>
-              <h2>Geral e Cache <span class="badge-versao">VFS CACHE</span></h2>
-              <p class="dica">Políticas do subsistema local e alocação de buffer em disco SSD</p>
+              <h2>Geral e Cache <span class="version-badge">VFS CACHE</span></h2>
+              <p class="hint">Políticas do subsistema local e alocação de buffer em disco SSD</p>
             </div>
           </div>
-          <span class="mono-dim" id="opcParticaoLabel">PARTIÇÃO T:\WINFSP</span>
+          <span class="mono-dim" id="optPartitionLabel">PARTIÇÃO T:\WINFSP</span>
         </div>
 
-        <div class="opcoes-subcards">
+        <div class="options-subcards">
           <div class="subcard-switch">
-            <label class="chave chave-row"><input type="checkbox" id="optAutoMount" checked><span><b>Montar a unidade automaticamente ao abrir</b><small>Inicializa a partição virtual assim que o binário do TeleVault for carregado</small></span></label>
+            <label class="switch-row-base switch-row"><input type="checkbox" id="optAutoMount" checked><span><b>Montar a unidade automaticamente ao abrir</b><small>Inicializa a partição virtual assim que o binário do TeleVault for carregado</small></span></label>
           </div>
           <div class="subcard-switch">
-            <label class="chave chave-row"><input type="checkbox" id="optAutoStart"><span><b>Iniciar com o Windows</b><small>Executa em segundo plano na bandeja do sistema operacional (SysTray) ao ligar o PC</small></span></label>
-            <p class="dica oculto" id="avisoAutoStartWindows"></p>
+            <label class="switch-row-base switch-row"><input type="checkbox" id="optAutoStart"><span><b>Iniciar com o Windows</b><small>Executa em segundo plano na bandeja do sistema operacional (SysTray) ao ligar o PC</small></span></label>
+            <p class="hint hidden" id="windowsAutoStartNotice"></p>
           </div>
           <div class="subcard-switch">
-            <label class="chave chave-row"><input type="checkbox" id="optMiniaturas"><span><b>Pré-carregamento automático de miniaturas</b><small id="infoMiniaturas">Gera cache rápido de previews para imagens e vídeos dentro do Windows Explorer</small></span></label>
+            <label class="switch-row-base switch-row"><input type="checkbox" id="optThumbnails"><span><b>Pré-carregamento automático de miniaturas</b><small id="infoThumbnails">Gera cache rápido de previews para imagens e vídeos dentro do Windows Explorer</small></span></label>
           </div>
 
           <div class="subcard-cache">
-            <div class="subcard-cache-topo">
+            <div class="subcard-cache-top">
               <div>
                 <b>Cache local máximo em disco</b>
-                <small class="dica mono-val" id="infoPrevias">Dados locais gerenciados automaticamente</small>
+                <small class="hint mono-val" id="infoPreviews">Dados locais gerenciados automaticamente</small>
               </div>
               <div class="stepper-box">
                 <span>LIMITE:</span>
                 <input id="optCache" type="number" min="1" max="500" value="10">
                 <span>GB</span>
                 <div class="stepper-arrows">
-                  <button type="button" id="btCacheUp" aria-label="Aumentar limite de cache">▲</button>
-                  <button type="button" id="btCacheDown" aria-label="Diminuir limite de cache">▼</button>
+                  <button type="button" id="btnCacheUp" aria-label="Aumentar limite de cache">▲</button>
+                  <button type="button" id="btnCacheDown" aria-label="Diminuir limite de cache">▼</button>
                 </div>
               </div>
             </div>
-            <div class="barra"><i id="optCacheBar" class="bar-20"></i></div>
-            <div class="cache-legendas">
-              <span>Alocado: <strong id="optCacheAlocado">10.0 GB</strong> (<span id="optCachePct">20%</span> do teto selecionado)</span>
-              <span>Disponível em disco: <strong class="texto-verde" id="optCacheLivre">—</strong></span>
+            <div class="bar-track"><i id="optCacheBar" class="bar-20"></i></div>
+            <div class="cache-legends">
+              <span>Alocado: <strong id="optCacheAllocated">10.0 GB</strong> (<span id="optCachePct">20%</span> do teto selecionado)</span>
+              <span>Disponível em disco: <strong class="text-green" id="optCacheFree">—</strong></span>
             </div>
           </div>
 
           <!-- Transferências simultâneas (ligado a opcoes.transfersSimultaneas) -->
           <div class="subcard-cache">
-            <div class="subcard-cache-topo">
+            <div class="subcard-cache-top">
               <div>
                 <div class="flex-ico-gap8">
                   <b>Transferências simultâneas</b>
-                  <span class="badge-verde-sm">Recomendado: 4-6</span>
+                  <span class="badge-green-sm">Recomendado: 4-6</span>
                 </div>
-                <small class="dica">Define o paralelismo de uploads/downloads no driver. Valores acima de 6 podem acionar <code>FLOOD_WAIT</code> no Telegram.</small>
+                <small class="hint">Define o paralelismo de uploads/downloads no driver. Valores acima de 6 podem acionar <code>FLOOD_WAIT</code> no Telegram.</small>
               </div>
               <div class="stepper-box stepper-pm">
-                <button type="button" class="pm-btn" id="btTransfMinus" aria-label="Diminuir transferências simultâneas">−</button>
+                <button type="button" class="pm-btn" id="btnTransfMinus" aria-label="Diminuir transferências simultâneas">−</button>
                 <input id="optTransfers" type="number" min="1" max="10" value="4" aria-label="Transferências simultâneas">
-                <button type="button" class="pm-btn" id="btTransfPlus" aria-label="Aumentar transferências simultâneas">+</button>
+                <button type="button" class="pm-btn" id="btnTransfPlus" aria-label="Aumentar transferências simultâneas">+</button>
               </div>
             </div>
           </div>
         </div>
 
-        <div class="cartao-rodape">
-          <span class="dica flex-ico">
+        <div class="card-footer">
+          <span class="hint flex-ico">
             <svg class="ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
             <span>Alterações de buffer não requerem reinicialização da sessão MTProto</span>
           </span>
-          <div class="acoes">
-            <button class="sec" id="btLimparPrevias">
+          <div class="actions-row">
+            <button class="sec" id="btnClearPreviews">
               <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3l5 5-9 9-5-5 9-9z"/><path d="M7 12l-4 4 5 5 4-4"/></svg>
               <span>Limpar cache de carregamento</span>
-              <span class="kbd-inline" id="badgeCacheUso">0 B</span>
+              <span class="kbd-inline" id="badgeCacheUsage">0 B</span>
             </button>
-            <button class="prim" id="btSalvarOpc">
+            <button class="prim" id="btnSaveOptions">
               <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
               <span>Salvar alterações</span>
             </button>
@@ -1004,170 +1012,170 @@
       </div>
 
       <!-- Card 2: Cofre Criptografado -->
-      <div class="cartao" id="cartaoCofreOpcoes">
-        <div class="cartao-topo">
+      <div class="card" id="cardVaultOptions">
+        <div class="card-top">
           <div class="flex-ico-gap12">
-            <div class="ico-box-32 texto-verde" aria-hidden="true">
+            <div class="ico-box-32 text-green" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
             </div>
             <div>
-              <h2>Cofre Criptografado <span class="badge-verde-sm">FIPS COMPLIANT</span></h2>
-              <p class="dica">Parâmetros criptográficos AES-256-GCM e derivação scrypt</p>
+              <h2>Cofre Criptografado <span class="badge-green-sm">FIPS COMPLIANT</span></h2>
+              <p class="hint">Parâmetros criptográficos AES-256-GCM e derivação scrypt</p>
             </div>
           </div>
-          <div class="cofre-estado-linha">
-            <span class="badge-cofre" id="badgeEstadoCofre">Sem cofre</span>
-            <small class="dica" id="infoCofreRemember"></small>
-            <button class="sec oculto" id="btVaultBloquear">
+          <div class="vault-state-row">
+            <span class="vault-badge" id="vaultStateBadge">Sem cofre</span>
+            <small class="hint" id="infoVaultRemember"></small>
+            <button class="sec hidden" id="btnVaultLock">
               <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
               <span>Bloquear agora</span>
             </button>
           </div>
         </div>
 
-        <p class="dica oculto" id="dicaTrocaSenhaBloqueado">Configure ou desbloqueie o cofre na aba Unidade para gerenciar ou alterar a senha mestra.</p>
+        <p class="hint hidden" id="changePasswordLockedHint">Configure ou desbloqueie o cofre na aba Unidade para gerenciar ou alterar a senha mestra.</p>
 
-        <div class="cofre-opcoes-grid">
-          <div id="secTrocarSenha" class="subcard-cofre oculto">
-            <div class="cartao-topo">
+        <div class="vault-options-grid">
+          <div id="secChangePassword" class="subcard-vault hidden">
+            <div class="card-top">
               <h3 class="flex-ico-gap8">
-                <svg class="ico-16 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.85 12.15L19 4l2 2-2 2 1.5 1.5L19 11l-1.5-1.5"/></svg>
+                <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.85 12.15L19 4l2 2-2 2 1.5 1.5L19 11l-1.5-1.5"/></svg>
                 <span>Alterar senha mestra</span>
               </h3>
               <span class="mono-dim">KEK / DERIVADA</span>
             </div>
             <label>Senha mestra atual
-              <div class="input-icon-dir">
-                <input id="inpVaultSenhaAtual" type="password" placeholder="Digite a senha mestra atual" autocomplete="current-password">
-                <svg class="ico-15 input-ico-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+              <div class="input-icon-right">
+                <input id="inpVaultCurrentPassword" type="password" placeholder="Digite a senha mestra atual" autocomplete="current-password">
+                <svg class="ico-15 input-ico-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
               </div>
             </label>
             <label>Nova senha mestra
-              <div class="input-icon-dir">
-                <input id="inpVaultTrocarNova" type="password" placeholder="Digite uma frase-passe forte..." autocomplete="new-password">
-                <button class="btn-olho-sm" id="btTogglePwdNova" type="button" title="Mostrar/ocultar nova senha" aria-label="Alternar visibilidade da nova senha">
-                  <svg id="icoPwdNova" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+              <div class="input-icon-right">
+                <input id="inpVaultChangeNew" type="password" placeholder="Digite uma frase-passe forte..." autocomplete="new-password">
+                <button class="btn-eye-sm" id="btnToggleNewPwd" type="button" title="Mostrar/ocultar nova senha" aria-label="Alternar visibilidade da nova senha">
+                  <svg id="icoNewPwd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
                 </button>
               </div>
             </label>
             <label>Confirmar nova senha
-              <div class="input-icon-dir">
-                <input id="inpVaultTrocarConfirma" type="password" placeholder="Repita a nova senha mestra..." autocomplete="new-password">
-                <svg class="ico-15 input-ico-dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg>
+              <div class="input-icon-right">
+                <input id="inpVaultChangeConfirm" type="password" placeholder="Repita a nova senha mestra..." autocomplete="new-password">
+                <svg class="ico-15 input-ico-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg>
               </div>
             </label>
-            <div class="forca-meter" id="medidorForca">
-              <div class="forca-barras"><span></span><span></span><span></span><span></span></div>
-              <small id="medidorForcaTexto">Complexidade: aguardando senha</small>
+            <div class="strength-meter" id="strengthMeter">
+              <div class="strength-bars"><span></span><span></span><span></span><span></span></div>
+              <small id="strengthMeterText">Complexidade: aguardando senha</small>
             </div>
-            <label class="chave"><input type="checkbox" id="chkVaultTrocarLembrar"><span>Lembrar neste computador (DPAPI)</span></label>
-            <p class="dica oculto" id="dicaVaultTrocarDpapi">Armazenamento seguro (DPAPI) indisponível neste computador.</p>
-            <button class="sec full-w" id="btVaultTrocarSenha">
-              <svg class="ico-16 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="7" r="4"/><path d="M12 11v10M12 17h4M12 20h3"/></svg>
+            <label class="switch-row-base"><input type="checkbox" id="chkVaultChangeRemember"><span>Lembrar neste computador (DPAPI)</span></label>
+            <p class="hint hidden" id="vaultChangeDpapiHint">Armazenamento seguro (DPAPI) indisponível neste computador.</p>
+            <button class="sec full-w" id="btnVaultChangePassword">
+              <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="7" r="4"/><path d="M12 11v10M12 17h4M12 20h3"/></svg>
               <span>Atualizar senha mestra</span>
             </button>
           </div>
 
-          <div class="subcard-cofre">
-            <div class="cartao-topo">
+          <div class="subcard-vault">
+            <div class="card-top">
               <h3 class="flex-ico-gap8">
-                <svg class="ico-16 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 12v6M9.5 15.5L12 18l2.5-2.5"/></svg>
+                <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 12v6M9.5 15.5L12 18l2.5-2.5"/></svg>
                 <span>Exportar / Importar chave (.tvkey)</span>
               </h3>
               <span class="mono-dim">PAPER KEY</span>
             </div>
-            <p class="dica">O arquivo de recuperação contém a semente primária encapsulada com criptografia de envelope para restaurar seus blocos no Telegram.</p>
+            <p class="hint">O arquivo de recuperação contém a semente primária encapsulada com criptografia de envelope para restaurar seus blocos no Telegram.</p>
             <div class="tpm-info-box">
-              <svg class="ico-20 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/><path d="M9 12l2 2 4-4"/></svg>
+              <svg class="ico-20 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/><path d="M9 12l2 2 4-4"/></svg>
               <div>
                 <b>Chave vinculada ao TPM 2.0 / Windows Hello</b>
                 <small>Hardware-isolated keystore ativo no chip de segurança do PC</small>
               </div>
             </div>
-            <div id="secExportarChave" class="sec-cofre-sub oculto">
-              <label>Senha para proteger o arquivo (opcional)<input id="inpVaultExportSenha" type="password" placeholder="Deixe em branco para exportar direto" autocomplete="new-password"></label>
+            <div id="secExportKey" class="sec-vault-sub hidden">
+              <label>Senha para proteger o arquivo (opcional)<input id="inpVaultExportPassword" type="password" placeholder="Deixe em branco para exportar direto" autocomplete="new-password"></label>
             </div>
-            <div id="secImportarChaveOpcoes" class="sec-cofre-sub">
-              <label class="chave"><input type="checkbox" id="chkVaultImportarOpcoesLembrar"><span>Lembrar chave importada (DPAPI)</span></label>
-              <p class="dica oculto" id="dicaVaultImportarOpcoesDpapi">Armazenamento seguro (DPAPI) indisponível neste computador.</p>
-              <div class="import-chave-box oculto" id="boxImportarOpcoes">
-                <label>Senha do arquivo de chave<input id="inpImportarSenhaOpcoes" type="password" placeholder="Digite a senha do arquivo .tvkey" autocomplete="off"></label>
-                <div class="acoes">
-                  <button class="prim" id="btConfirmarImportarOpcoes">Confirmar</button>
-                  <button class="sec" id="btCancelarImportarOpcoes">Cancelar</button>
+            <div id="secImportKeyOptions" class="sec-vault-sub">
+              <label class="switch-row-base"><input type="checkbox" id="chkVaultImportOptionsRemember"><span>Lembrar chave importada (DPAPI)</span></label>
+              <p class="hint hidden" id="vaultImportOptionsDpapiHint">Armazenamento seguro (DPAPI) indisponível neste computador.</p>
+              <div class="import-key-box hidden" id="boxImportOptions">
+                <label>Senha do arquivo de chave<input id="inpImportPasswordOptions" type="password" placeholder="Digite a senha do arquivo .tvkey" autocomplete="off"></label>
+                <div class="actions-row">
+                  <button class="prim" id="btnConfirmImportOptions">Confirmar</button>
+                  <button class="sec" id="btnCancelImportOptions">Cancelar</button>
                 </div>
               </div>
             </div>
-            <div class="acoes-2col">
-              <button class="sec" id="btVaultExportarChave">
-                <svg class="ico-16 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <div class="actions-2col">
+              <button class="sec" id="btnVaultExportKey">
+                <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 <span>Exportar (.tvkey)</span>
               </button>
-              <button class="sec" id="btVaultImportarOpcoes">
+              <button class="sec" id="btnVaultImportOptions">
                 <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6M9 15l3-3 3 3"/></svg>
                 <span>Importar chave</span>
               </button>
             </div>
           </div>
         </div>
-        <p class="erro-inline oculto" id="erroVaultOpcoes"></p>
+        <p class="error-inline hidden" id="vaultOptionsError"></p>
       </div>
 
       <!-- Card 3: Conta e Dados -->
-      <div class="cartao">
-        <div class="cartao-topo">
+      <div class="card">
+        <div class="card-top">
           <div class="flex-ico-gap12">
-            <div class="ico-box-32 texto-ciano" aria-hidden="true">
+            <div class="ico-box-32 text-cyan" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
             </div>
             <div>
-              <h2>Conta e dados <span class="badge-versao">TELEGRAM MTPROTO</span></h2>
-              <p class="dica">Armazenamento em nuvem ilimitado via Telegram MTProto v2.0 com chunks criptografados</p>
+              <h2>Conta e dados <span class="version-badge">TELEGRAM MTPROTO</span></h2>
+              <p class="hint">Armazenamento em nuvem ilimitado via Telegram MTProto v2.0 com chunks criptografados</p>
             </div>
           </div>
-          <span class="badge-verde-sm"><span class="dot-verde-sm"></span> SESSÃO CRIPTOGRAFADA VÁLIDA</span>
+          <span class="badge-green-sm"><span class="dot-green-sm"></span> SESSÃO CRIPTOGRAFADA VÁLIDA</span>
         </div>
-        <div class="conta-2cols">
-          <div class="subcard subcard-conta-row">
+        <div class="account-2cols">
+          <div class="subcard subcard-account-row">
             <div class="flex-ico-gap12">
-              <div class="usuario-avatar av-40" aria-hidden="true">
+              <div class="user-avatar av-40" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg>
-                <span class="usuario-dot"></span>
+                <span class="user-dot"></span>
               </div>
               <div>
-                <div class="flex-ico-gap8"><b id="opcContaUsuario">Usuário Telegram</b><span class="badge-verde-sm">ATIVO</span></div>
-                <small id="opcContaMeta">ID: — · DataCenter: —</small>
+                <div class="flex-ico-gap8"><b id="optAccountUser">Usuário Telegram</b><span class="badge-green-sm">ATIVO</span></div>
+                <small id="optAccountMeta">ID: — · DataCenter: —</small>
               </div>
             </div>
-            <span class="mono-dim" id="opcContaPing">PING —</span>
+            <span class="mono-dim" id="optAccountPing">PING —</span>
           </div>
-          <div class="subcard subcard-conta-row">
+          <div class="subcard subcard-account-row">
             <div class="flex-ico-gap12">
               <div class="ico-box-40" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
               </div>
               <div>
-                <b id="nomeCanal">TeleVault Storage</b>
-                <small>Canal Privado MTProto · <span class="texto-verde" id="opcCanalUso">0 B utilizados</span></small>
+                <b id="channelName">TeleVault Storage</b>
+                <small>Canal Privado MTProto · <span class="text-green" id="optChannelUsage">0 B utilizados</span></small>
               </div>
             </div>
-            <svg class="ico-18 texto-suave" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg>
+            <svg class="ico-18 text-muted-soft" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg>
           </div>
         </div>
-        <div class="cartao-rodape">
-          <div class="acoes">
-            <button class="sec" id="btBackup">
-              <svg class="ico-16 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+        <div class="card-footer">
+          <div class="actions-row">
+            <button class="sec" id="btnBackup">
+              <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
               <span>Salvar índice no Telegram</span>
               <span class="kbd-inline">SQLite.enc</span>
             </button>
-            <button class="sec" id="btDados">
+            <button class="sec" id="btnOpenDataDir">
               <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
               <span>Abrir pasta de dados</span>
               <span class="kbd-inline">%APPDATA%</span>
             </button>
           </div>
-          <button class="perigo" id="btSair">
+          <button class="danger" id="btnLogout">
             <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
             <span>Sair da conta</span>
           </button>
@@ -1175,228 +1183,228 @@
       </div>
 
       <!-- Card 4: Atualização Automática -->
-      <div class="cartao" id="cartaoAtualizacao">
-        <div class="cartao-topo">
+      <div class="card" id="cardUpdate">
+        <div class="card-top">
           <div class="flex-ico-gap12">
-            <div class="ico-box-32 texto-ciano" aria-hidden="true">
+            <div class="ico-box-32 text-cyan" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             </div>
             <div>
-              <h2>Atualização Automática <span class="badge-versao">GITHUB RELEASES</span></h2>
-              <p class="dica">Verificação e instalação automática de novas versões do aplicativo</p>
+              <h2>Atualização Automática <span class="version-badge">GITHUB RELEASES</span></h2>
+              <p class="hint">Verificação e instalação automática de novas versões do aplicativo</p>
             </div>
           </div>
-          <span class="badge-versao" id="updVersaoAtual"></span>
+          <span class="version-badge" id="updCurrentVersion"></span>
         </div>
-        <div class="subcard subcard-conta-row">
+        <div class="subcard subcard-account-row">
           <div>
-            <b id="updEstadoTitulo">Atualizado</b>
-            <small id="updEstadoDetalhe">Nenhuma atualização pendente.</small>
+            <b id="updStateTitle">Atualizado</b>
+            <small id="updStateDetail">Nenhuma atualização pendente.</small>
           </div>
-          <span class="badge-verde-sm" id="updEstadoBadge">● Atualizado</span>
+          <span class="badge-green-sm" id="updStateBadge">● Atualizado</span>
         </div>
-        <div class="cartao-rodape">
-          <button class="sec" id="btVerificarAtualizacoes" type="button">Verificar atualizações</button>
-          <button class="prim oculto" id="btInstalarAtualizacao" type="button">Reiniciar e atualizar</button>
+        <div class="card-footer">
+          <button class="sec" id="btnCheckUpdates" type="button">Verificar atualizações</button>
+          <button class="prim hidden" id="btnInstallUpdate" type="button">Reiniciar e atualizar</button>
         </div>
       </div>
 
-      <div class="opcoes-footer-meta">
-        <span>TELEVAULT RUNTIME DESKTOP / BUILD 2025.04.14-RELEASE / <span class="texto-verde">ESTADO: EM OPERAÇÃO NOMINAL</span></span>
+      <div class="options-footer-meta">
+        <span>TELEVAULT RUNTIME DESKTOP / BUILD 2025.04.14-RELEASE / <span class="text-green">ESTADO: EM OPERAÇÃO NOMINAL</span></span>
         <span class="flex-ico">
-          <svg class="ico-12 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          <svg class="ico-12 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
           <span>CONSOLE RPC: IPC_LOCAL_PIPE://TELEVAULT</span>
         </span>
       </div>
     </section>
 
     <!-- TELA 6: Registro (06-registro.html) -->
-    <section id="telaRegistro" class="tela oculto">
-      <div class="tela-cabecalho-row">
-        <div class="sync-hero-esq">
+    <section id="screenLog" class="screen hidden">
+      <div class="screen-header-row">
+        <div class="sync-hero-left">
           <div class="ico-box-40 bg-high" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
           </div>
           <div>
             <div class="sync-title-row">
               <h1>Registro</h1>
-              <span class="badge-verde-sm"><span class="dot-verde-sm pulse"></span> AO VIVO / BUFFER ATIVO</span>
-              <span class="badge-versao">Nível: Detalhado (Verbose)</span>
+              <span class="badge-green-sm"><span class="dot-green-sm pulse"></span> AO VIVO / BUFFER ATIVO</span>
+              <span class="version-badge">Nível: Detalhado (Verbose)</span>
             </div>
             <p class="sub">Eventos em tempo real do subsistema WinFsp, isolamento de chaves DPAPI e sincronia de blocos MTProto.</p>
           </div>
         </div>
-        <div class="acoes">
-          <button class="sec" id="btCopiarLogs">
-            <svg class="ico-16 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        <div class="actions-row">
+          <button class="sec" id="btnCopyLogs">
+            <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             <span>Copiar logs</span>
           </button>
-          <button class="sec" id="btPausarLogs">
-            <svg class="ico-16 texto-verde" id="icoPauseLogs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+          <button class="sec" id="btnPauseLogs">
+            <svg class="ico-16 text-green" id="icoPauseLogs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
             <span id="txtPauseLogs">Pausar fluxo</span>
           </button>
-          <button class="sec" id="btExportarLogs">
-            <svg class="ico-16 texto-ciano-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6M9 15l3 3 3-3"/></svg>
+          <button class="sec" id="btnExportLogs">
+            <svg class="ico-16 text-cyan-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6M9 15l3 3 3-3"/></svg>
             <span>Exportar .log</span>
           </button>
-          <button class="sec sec-hover-erro" id="btLimparLogs">
+          <button class="sec sec-hover-err" id="btnClearLogs">
             <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
             <span>Limpar</span>
           </button>
         </div>
       </div>
 
-      <div class="grade">
-        <div class="numero reg-kpi-row">
+      <div class="grid-layout">
+        <div class="kpi-number reg-kpi-row">
           <div>
             <span class="kpi-lbl-sm">EVENTOS CAPTURADOS</span>
-            <div class="kpi-inline-val"><b id="logTotal">0</b><span class="texto-verde mono-xs">+14/min</span></div>
+            <div class="kpi-inline-val"><b id="logTotal">0</b><span class="text-green mono-xs">+14/min</span></div>
           </div>
-          <div class="kpi-ico ciano" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></div>
+          <div class="kpi-ico cyan" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></div>
         </div>
-        <div class="numero reg-kpi-row">
+        <div class="kpi-number reg-kpi-row">
           <div>
             <span class="kpi-lbl-sm">STATUS DO PIPELINE</span>
-            <div class="kpi-inline-val"><b id="logInfo" class="texto-verde">100%</b><span class="mono-xs text-suave" id="regPipelineRing">Ring: 0 B / 16 MB</span></div>
+            <div class="kpi-inline-val"><b id="logInfo" class="text-green">100%</b><span class="mono-xs text-muted" id="regPipelineRing">Ring: 0 B / 16 MB</span></div>
           </div>
-          <div class="kpi-ico verde" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6 12h3l2-4 2 8 2-4h3"/></svg></div>
+          <div class="kpi-ico green" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6 12h3l2-4 2 8 2-4h3"/></svg></div>
         </div>
-        <div class="numero reg-kpi-row">
+        <div class="kpi-number reg-kpi-row">
           <div>
             <span class="kpi-lbl-sm">ÚLTIMA FALHA</span>
-            <div class="kpi-inline-val"><b class="reg-kpi-sm" id="logUltimaFalha">Nenhum crítico</b><span class="mono-xs text-suave" id="logRetransCount"></span></div>
-            <span class="oculto" id="logWarn">0</span><span class="oculto" id="logErro">0</span>
+            <div class="kpi-inline-val"><b class="reg-kpi-sm" id="logLastFailure">Nenhum crítico</b><span class="mono-xs text-muted" id="logRetransCount"></span></div>
+            <span class="hidden" id="logWarn">0</span><span class="hidden" id="logErr">0</span>
           </div>
-          <div class="kpi-ico ciano" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg></div>
+          <div class="kpi-ico cyan" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg></div>
         </div>
-        <div class="numero reg-kpi-row">
+        <div class="kpi-number reg-kpi-row">
           <div>
             <span class="kpi-lbl-sm">ALVO DE GRAVAÇÃO</span>
             <div class="kpi-inline-val"><b class="reg-kpi-sm mono-val">tv-runtime.log</b></div>
           </div>
-          <div class="kpi-ico ciano" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg></div>
+          <div class="kpi-ico cyan" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg></div>
         </div>
       </div>
 
-      <div class="barra-filtros-card">
-        <div class="transf-filtros bg-transparent" id="logFiltros">
-          <button class="filtro-btn ativo" data-nivel="todos" id="lfTodos">Todos <span class="f-cnt" id="cntLogTodos">0</span></button>
-          <button class="filtro-btn" data-nivel="info" id="lfInfo">Info <span class="f-cnt" id="cntLogInfo">0</span></button>
-          <button class="filtro-btn" data-nivel="ok" id="lfOk"><span class="dot-verde-sm"></span> Sucesso <span class="f-cnt" id="cntLogOk">0</span></button>
-          <button class="filtro-btn" data-nivel="warn" id="lfWarn"><span class="dot-ciano-sm"></span> Avisos <span class="f-cnt" id="cntLogWarn">0</span></button>
-          <button class="filtro-btn" data-nivel="erro" id="lfErro"><span class="dot-erro-sm"></span> Erros <span class="f-cnt" id="cntLogErro">0</span></button>
+      <div class="card-filters-bar">
+        <div class="transf-filters bg-transparent" id="logFilters">
+          <button class="filter-btn active" data-nivel="todos" id="lfAll">Todos <span class="f-cnt" id="cntLogAll">0</span></button>
+          <button class="filter-btn" data-nivel="info" id="lfInfo">Info <span class="f-cnt" id="cntLogInfo">0</span></button>
+          <button class="filter-btn" data-nivel="ok" id="lfOk"><span class="dot-green-sm"></span> Sucesso <span class="f-cnt" id="cntLogOk">0</span></button>
+          <button class="filter-btn" data-nivel="warn" id="lfWarn"><span class="dot-cyan-sm"></span> Avisos <span class="f-cnt" id="cntLogWarn">0</span></button>
+          <button class="filter-btn" data-nivel="erro" id="lfErr"><span class="dot-err-sm"></span> Erros <span class="f-cnt" id="cntLogErr">0</span></button>
         </div>
         <div class="search-box-reg">
           <svg class="ico-16 search-ico-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input id="filtroLog" placeholder="Filtrar por tag, hash ou processo... /" spellcheck="false">
+          <input id="logFilter" placeholder="Filtrar por tag, hash ou processo... /" spellcheck="false">
           <span class="search-slash">/</span>
         </div>
       </div>
 
-      <div class="terminal-moldura">
-        <div class="terminal-barra">
-          <div class="terminal-pontos" aria-hidden="true"><span></span><span></span><span></span></div>
-          <span class="terminal-titulo flex-ico">
-            <svg class="ico-14 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+      <div class="terminal-frame">
+        <div class="terminal-bar">
+          <div class="terminal-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+          <span class="terminal-title flex-ico">
+            <svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
             <span id="consoleSocketLabel">console://tele-vault/runtime.sock</span>
           </span>
-          <div class="terminal-acoes">
+          <div class="terminal-actions">
             <div class="time-toggle-pill">
-              <button class="filtro-btn ativo" id="btToggleTempoLog" type="button">ISO</button>
-              <button class="filtro-btn" id="btToggleTempoRel" type="button">Relativo</button>
+              <button class="filter-btn active" id="btnToggleTimeLog" type="button">ISO</button>
+              <button class="filter-btn" id="btnToggleTimeRel" type="button">Relativo</button>
             </div>
-            <label class="chave"><input type="checkbox" id="chkAutoScroll" checked><span>Auto-scroll</span></label>
-            <button class="btn-term-end" id="btLogFim" type="button">
+            <label class="switch-row-base"><input type="checkbox" id="chkAutoScroll" checked><span>Auto-scroll</span></label>
+            <button class="btn-term-end" id="btnLogEnd" type="button">
               <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
               <span>Descer ao fim</span>
             </button>
           </div>
         </div>
         <div id="log" class="log log-rich"></div>
-        <div class="terminal-rodape">
-          <div class="term-foot-esq">
-            <span id="logRodapeResumo">Linhas exibidas: 0 de 0</span>
+        <div class="terminal-footer">
+          <div class="term-foot-left">
+            <span id="logFooterSummary">Linhas exibidas: 0 de 0</span>
             <span class="sb-sep">|</span>
-            <span>Filtro ativo: <strong class="texto-ciano" id="logFiltroAtivo">Nenhum</strong></span>
+            <span>Filtro ativo: <strong class="text-cyan" id="logActiveFilter">Nenhum</strong></span>
             <span class="sb-sep">|</span>
             <span>Memória do buffer: <strong id="logMemBuf">—</strong></span>
           </div>
-          <div class="term-foot-dir">
-            <span>Auto-scroll: <strong class="texto-verde" id="logAutoScrollLbl">Ativado</strong></span>
-            <span class="texto-verde flex-ico"><span class="dot-verde-sm pulse"></span> Escutando eventos do kernel WinFsp...</span>
+          <div class="term-foot-right">
+            <span>Auto-scroll: <strong class="text-green" id="logAutoScrollLbl">Ativado</strong></span>
+            <span class="text-green flex-ico"><span class="dot-green-sm pulse"></span> Escutando eventos do kernel WinFsp...</span>
           </div>
         </div>
       </div>
 
       <div class="reg-3cards">
-        <div class="cartao reg-subcard">
-          <div class="cartao-topo">
+        <div class="card reg-subcard">
+          <div class="card-top">
             <h3>Subsistemas Conectados</h3>
-            <svg class="ico-18 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="M6.7 7.4l3.5 3.1M17.3 7.4l-3.5 3.1M6.7 16.6l3.5-3.1M17.3 16.6l-3.5-3.1"/></svg>
+            <svg class="ico-18 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="M6.7 7.4l3.5 3.1M17.3 7.4l-3.5 3.1M6.7 16.6l3.5-3.1M17.3 16.6l-3.5-3.1"/></svg>
           </div>
-          <div class="subsis-row"><span>WinFsp Virtual Driver</span><span class="texto-verde" id="regSubWinFsp">● PRONTO</span></div>
-          <div class="subsis-row"><span>Telegram MTProto v2.0</span><span class="texto-verde" id="regSubMtproto">● ATIVO</span></div>
-          <div class="subsis-row"><span>Windows Hello / DPAPI KEK</span><span class="texto-verde" id="regSubDpapi">● ISOLADO</span></div>
-          <div class="subsis-row"><span>Pipeline AES-256-GCM</span><span class="texto-verde">● ATIVO</span></div>
+          <div class="subsys-row"><span>WinFsp Virtual Driver</span><span class="text-green" id="regSubWinFsp">● PRONTO</span></div>
+          <div class="subsys-row"><span>Telegram MTProto v2.0</span><span class="text-green" id="regSubMtproto">● ATIVO</span></div>
+          <div class="subsys-row"><span>Windows Hello / DPAPI KEK</span><span class="text-green" id="regSubDpapi">● ISOLADO</span></div>
+          <div class="subsys-row"><span>Pipeline AES-256-GCM</span><span class="text-green">● ATIVO</span></div>
         </div>
-        <div class="cartao reg-subcard">
-          <div class="cartao-topo">
+        <div class="card reg-subcard">
+          <div class="card-top">
             <h3>Ocupação do Buffer Circular</h3>
-            <span class="mono-xs texto-ciano" id="regBufferInfo">0 linhas</span>
+            <span class="mono-xs text-cyan" id="regBufferInfo">0 linhas</span>
           </div>
-          <p class="dica">Buffer volátil mantido em memória protegida com descarte LRU automático em caso de sobrecarga.</p>
-          <div class="barra barra-lg"><i id="regBufferBar" class="bar-20"></i></div>
-          <div class="kpi-rodape"><span>0 MB</span><span class="texto-ciano" id="regBufferPct">0% Utilizado</span><span>16.0 MB Max</span></div>
+          <p class="hint">Buffer volátil mantido em memória protegida com descarte LRU automático em caso de sobrecarga.</p>
+          <div class="bar-track bar-lg"><i id="regBufferBar" class="bar-20"></i></div>
+          <div class="kpi-footer"><span>0 MB</span><span class="text-cyan" id="regBufferPct">0% Utilizado</span><span>16.0 MB Max</span></div>
         </div>
-        <div class="cartao reg-subcard">
-          <div class="cartao-topo">
+        <div class="card reg-subcard">
+          <div class="card-top">
             <h3>Atalhos de Console</h3>
-            <svg class="ico-18 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
+            <svg class="ico-18 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
           </div>
-          <p class="dica">Comandos de alta performance para operação rápida sem uso do cursor.</p>
-          <div class="atalhos-2x2">
-            <div class="atalho-item"><span>Focar Busca</span><kbd>/</kbd></div>
-            <div class="atalho-item"><span>Pausar/Play</span><kbd>Espaço</kbd></div>
-            <div class="atalho-item"><span>Ir ao Fim</span><kbd>End</kbd></div>
-            <div class="atalho-item"><span>Limpar Buffer</span><kbd>⌘K</kbd></div>
+          <p class="hint">Comandos de alta performance para operação rápida sem uso do cursor.</p>
+          <div class="shortcuts-2x2">
+            <div class="shortcut-item"><span>Focar Busca</span><kbd>/</kbd></div>
+            <div class="shortcut-item"><span>Pausar/Play</span><kbd>Espaço</kbd></div>
+            <div class="shortcut-item"><span>Ir ao Fim</span><kbd>End</kbd></div>
+            <div class="shortcut-item"><span>Limpar Buffer</span><kbd>⌘K</kbd></div>
           </div>
         </div>
       </div>
     </section>
 
     <!-- TELA 7: Auditoria Criptográfica (07-auditoria-criptografica.html) -->
-    <section id="telaAuditoria" class="tela oculto">
-      <div class="cartao card-aud-header">
+    <section id="screenAudit" class="screen hidden">
+      <div class="card card-aud-header">
         <div>
           <div class="sync-title-row">
             <h1>Registro de Auditoria Criptográfica</h1>
-            <span class="badge-verde-sm"><span class="dot-verde-sm pulse"></span> STREAMING EM VIVO</span>
+            <span class="badge-green-sm"><span class="dot-green-sm pulse"></span> STREAMING EM VIVO</span>
           </div>
           <p class="sub">Monitoramento de integridade e stream assinado via HMAC-SHA256 • Montagem WinFsp / WebDAV</p>
         </div>
-        <div class="acoes aud-header-acoes">
+        <div class="actions-row aud-header-actions">
           <div class="aud-badge-pill">
-            <svg class="ico-15 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>
+            <svg class="ico-15 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>
             <div><b>Windows Hello DPAPI</b><small>Master Key Selada</small></div>
           </div>
           <div class="aud-badge-pill">
-            <svg class="ico-15 texto-verde" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/></svg>
-            <div><b class="texto-verde">Zero-Knowledge</b><small>E2EE Telegram Cloud</small></div>
+            <svg class="ico-15 text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/></svg>
+            <div><b class="text-green">Zero-Knowledge</b><small>E2EE Telegram Cloud</small></div>
           </div>
           <div class="v-div-24" aria-hidden="true"></div>
-          <button class="sec bg-high-btn" id="btAuditoriaExportar">
-            <svg class="ico-16 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <button class="sec bg-high-btn" id="btnAuditExport">
+            <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>Exportar</span>
             <span class="kbd-inline">⌘E</span>
           </button>
         </div>
       </div>
 
-      <div class="grade">
-        <div class="numero">
-          <div class="kpi-topo">
+      <div class="grid-layout">
+        <div class="kpi-number">
+          <div class="kpi-top">
             <span>EVENTOS ASSINADOS</span>
-            <svg class="ico-18 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3 2.5L19 5l.5 4L22 12l-2.5 3-.5 4-4 .5L12 22l-3-2.5L5 19l-.5-4L2 12l2.5-3L5 5l4-.5z"/><polyline points="9 12 11 14 15 10"/></svg>
+            <svg class="ico-18 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3 2.5L19 5l.5 4L22 12l-2.5 3-.5 4-4 .5L12 22l-3-2.5L5 19l-.5-4L2 12l2.5-3L5 5l4-.5z"/><polyline points="9 12 11 14 15 10"/></svg>
           </div>
           <div>
             <b id="audTotal">0</b>
@@ -1407,161 +1415,161 @@
             <polyline fill="none" stroke="#bff3ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="0,18 12,14 24,19 36,9 48,12 60,4 72,11 84,6 100,2"/>
           </svg>
         </div>
-        <div class="numero">
-          <div class="kpi-topo">
+        <div class="kpi-number">
+          <div class="kpi-top">
             <span>MERKLE TREE ROOT</span>
-            <svg class="ico-18 texto-verde" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><rect x="15" y="5" width="6" height="6" rx="1"/><path d="M6 9v9h9M6 12h9"/></svg>
+            <svg class="ico-18 text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><rect x="15" y="5" width="6" height="6" rx="1"/><path d="M6 9v9h9M6 12h9"/></svg>
           </div>
           <div>
-            <div class="kpi-inline-val"><b id="audIntegridade" class="texto-verde">100%</b><span class="kpi-sub">Íntegro</span></div>
-            <span class="kpi-sub mono-val texto-ciano" id="audRootHash">Raiz: —</span>
+            <div class="kpi-inline-val"><b id="audIntegrity" class="text-green">100%</b><span class="kpi-sub">Íntegro</span></div>
+            <span class="kpi-sub mono-val text-cyan" id="audRootHash">Raiz: —</span>
           </div>
-          <div class="barra"><i id="audMerkleBar" class="bar-100-verde"></i></div>
+          <div class="bar-track"><i id="audMerkleBar" class="bar-100-green"></i></div>
         </div>
-        <div class="numero">
-          <div class="kpi-topo">
+        <div class="kpi-number">
+          <div class="kpi-top">
             <span>MTPROTO V2.0 LATÊNCIA</span>
-            <svg class="ico-18 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="M6.7 7.4l3.5 3.1M17.3 7.4l-3.5 3.1M6.7 16.6l3.5-3.1M17.3 16.6l-3.5-3.1"/></svg>
+            <svg class="ico-18 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="M6.7 7.4l3.5 3.1M17.3 7.4l-3.5 3.1M6.7 16.6l3.5-3.1M17.3 16.6l-3.5-3.1"/></svg>
           </div>
           <div>
-            <div class="kpi-inline-val"><b id="audVerificados">—</b><span class="kpi-sub texto-verde" id="audPerdaLbl">RTT MTProto</span></div>
+            <div class="kpi-inline-val"><b id="audVerified">—</b><span class="kpi-sub text-green" id="audLossLbl">RTT MTProto</span></div>
             <span class="kpi-sub mono-xs" id="audKpiRtt">— RTT · — (TLS 1.3)</span>
           </div>
-          <div class="sinal-10" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span class="off"></span><span class="off"></span></div>
+          <div class="signal-10" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span class="off"></span><span class="off"></span></div>
         </div>
-        <div class="numero">
-          <div class="kpi-topo">
+        <div class="kpi-number">
+          <div class="kpi-top">
             <span>ROTAÇÃO DE SESSÃO</span>
-            <svg class="ico-18 texto-ciano-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.85 12.15L19 4l2 2-2 2 1.5 1.5L19 11l-1.5-1.5"/></svg>
+            <svg class="ico-18 text-cyan-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.85 12.15L19 4l2 2-2 2 1.5 1.5L19 11l-1.5-1.5"/></svg>
           </div>
           <div>
-            <b id="audRotacao" class="texto-ciano">00m 00s</b>
-            <span class="kpi-sub mono-xs">AES-256-GCM <span class="texto-verde" id="audSeqLbl">Falhas: <span id="audFalhas">0</span></span></span>
+            <b id="audRotation" class="text-cyan">00m 00s</b>
+            <span class="kpi-sub mono-xs">AES-256-GCM <span class="text-green" id="audSeqLbl">Falhas: <span id="audFailures">0</span></span></span>
           </div>
-          <div class="barra"><i class="bar-72"></i></div>
+          <div class="bar-track"><i class="bar-72"></i></div>
         </div>
       </div>
 
-      <div class="barra-filtros-card">
-        <div class="transf-filtros bg-transparent" id="audFiltros">
-          <button class="filtro-btn ativo" data-tipo="" data-level="">Todos <span class="f-cnt" id="cntAudTodos">0</span></button>
-          <button class="filtro-btn" data-tipo="CRYPTO" data-level=""><span class="dot-ciano-sm"></span> [CRYPTO]</button>
-          <button class="filtro-btn" data-tipo="MTPROTO" data-level=""><span class="dot-verde-sm"></span> [MTPROTO]</button>
-          <button class="filtro-btn" data-tipo="MERKLE" data-level=""><span class="dot-lav-sm"></span> [MERKLE]</button>
-          <button class="filtro-btn" data-tipo="WIN_FSP" data-level=""><span class="dot-suave-sm"></span> [WIN_FSP]</button>
-          <button class="filtro-btn" data-tipo="" data-level="WARN"><span class="dot-amber-sm"></span> Alertas <span class="f-cnt" id="cntAudWarn">0</span></button>
-          <button class="filtro-btn" data-tipo="" data-level="ERR"><span class="dot-erro-sm"></span> Falhas <span class="f-cnt badge-err-cnt" id="cntAudErr">0</span></button>
+      <div class="card-filters-bar">
+        <div class="transf-filters bg-transparent" id="audFilters">
+          <button class="filter-btn active" data-tipo="" data-level="">Todos <span class="f-cnt" id="cntAudAll">0</span></button>
+          <button class="filter-btn" data-tipo="CRYPTO" data-level=""><span class="dot-cyan-sm"></span> [CRYPTO]</button>
+          <button class="filter-btn" data-tipo="MTPROTO" data-level=""><span class="dot-green-sm"></span> [MTPROTO]</button>
+          <button class="filter-btn" data-tipo="MERKLE" data-level=""><span class="dot-lav-sm"></span> [MERKLE]</button>
+          <button class="filter-btn" data-tipo="WIN_FSP" data-level=""><span class="dot-muted-sm"></span> [WIN_FSP]</button>
+          <button class="filter-btn" data-tipo="" data-level="WARN"><span class="dot-amber-sm"></span> Alertas <span class="f-cnt" id="cntAudWarn">0</span></button>
+          <button class="filter-btn" data-tipo="" data-level="ERR"><span class="dot-err-sm"></span> Falhas <span class="f-cnt badge-err-cnt" id="cntAudErr">0</span></button>
         </div>
-        <div class="aud-filtros-dir">
+        <div class="aud-filters-right">
           <div class="search-box-reg search-box-aud">
             <svg class="ico-16 search-ico-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input id="filtroAuditoria" placeholder="Filtrar por hash, chunk ID, nonce..." spellcheck="false">
+            <input id="auditFilter" placeholder="Filtrar por hash, chunk ID, nonce..." spellcheck="false">
             <span class="search-slash">/</span>
           </div>
           <div class="aud-ctrl-pill">
-            <button class="filtro-btn ativo" id="btAudAutoScroll" type="button">
+            <button class="filter-btn active" id="btnAudAutoScroll" type="button">
               <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="4" x2="12" y2="16"/><polyline points="7 11 12 16 17 11"/><line x1="5" y1="20" x2="19" y2="20"/></svg>
               <span>Auto-Scroll</span>
             </button>
-            <button class="filtro-btn" id="btAudPausar" type="button">
+            <button class="filter-btn" id="btnAudPause" type="button">
               <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
               <span>Pausar</span>
             </button>
-            <button class="filtro-btn" id="btAudLimpar" type="button" title="Limpar buffer visual">
+            <button class="filter-btn" id="btnAudClear" type="button" title="Limpar buffer visual">
               <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
             </button>
           </div>
         </div>
       </div>
 
-      <div class="auditoria-grid">
-        <div class="terminal-moldura">
-          <div class="terminal-barra">
-            <div class="terminal-pontos" aria-hidden="true"><span></span><span></span><span></span></div>
-            <span class="terminal-titulo">tty: winfsp_webdav://televault-audit.stream</span>
-            <div class="terminal-meta-dir">
-              <span>CAPACIDADE: <strong class="texto-branco">2.000 eventos</strong></span>
-              <span>SESSÃO: <strong class="texto-ciano" id="audSessionId">—</strong></span>
+      <div class="audit-grid">
+        <div class="terminal-frame">
+          <div class="terminal-bar">
+            <div class="terminal-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span class="terminal-title">tty: winfsp_webdav://televault-audit.stream</span>
+            <div class="terminal-meta-right">
+              <span>CAPACIDADE: <strong class="text-white">2.000 eventos</strong></span>
+              <span>SESSÃO: <strong class="text-cyan" id="audSessionId">—</strong></span>
             </div>
           </div>
-          <div id="listaAuditoria" class="auditoria-lista"><p class="vazio">Nenhum evento de auditoria registrado.</p></div>
-          <div class="terminal-rodape">
-            <div class="term-foot-esq">
-              <span class="flex-ico"><svg class="ico-14 texto-verde" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 14l4-4"/><circle cx="12" cy="14" r="1.5"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg> TRANSFERÊNCIA ATUAL: <strong id="audSpeedAtual">0 MB/s</strong></span>
+          <div id="auditList" class="audit-list"><p class="empty-state">Nenhum evento de auditoria registrado.</p></div>
+          <div class="terminal-footer">
+            <div class="term-foot-left">
+              <span class="flex-ico"><svg class="ico-14 text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 14l4-4"/><circle cx="12" cy="14" r="1.5"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg> TRANSFERÊNCIA ATUAL: <strong id="audCurrentSpeed">0 MB/s</strong></span>
               <span class="sb-sep">|</span>
-              <span class="flex-ico"><svg class="ico-14 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> CHUNKS NA FILA: <strong class="texto-ciano" id="audChunksFila">0</strong></span>
+              <span class="flex-ico"><svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> CHUNKS NA FILA: <strong class="text-cyan" id="audQueueChunks">0</strong></span>
             </div>
-            <div class="term-foot-dir">
-              <button class="link-ciano flex-ico" id="btAudCopiarLinhas" type="button">
+            <div class="term-foot-right">
+              <button class="link-cyan flex-ico" id="btnAudCopyLines" type="button">
                 <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                 <span>Copiar Linhas</span>
               </button>
               <span class="sb-sep">|</span>
-              <span class="texto-verde">SHA-256 HMAC VERIFICADO</span>
+              <span class="text-green">SHA-256 HMAC VERIFICADO</span>
             </div>
           </div>
         </div>
 
-        <div class="aud-col-dir">
-          <div class="cartao aud-inspetor" id="audInspetor">
-            <div class="cartao-topo">
+        <div class="aud-col-right">
+          <div class="card aud-inspector" id="audInspector">
+            <div class="card-top">
               <h2 class="flex-ico-gap8">
-                <svg class="ico-20 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><polyline points="3 7 12 12 21 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>
+                <svg class="ico-20 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><polyline points="3 7 12 12 21 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>
                 <span>Inspeção de Bloco / Evento</span>
               </h2>
-              <span class="chip-seg" id="audInspId">—</span>
+              <span class="sec-chip" id="audInspId">—</span>
             </div>
             <div class="subcard">
-              <div class="insp-top-row"><span class="insp-label">ALGORITMO DE DERIVAÇÃO</span><span class="texto-verde mono-xs">scrypt KDF</span></div>
-              <div class="insp-val mono-val" id="audInspTipo">Selecione um evento na lista</div>
+              <div class="insp-top-row"><span class="insp-label">ALGORITMO DE DERIVAÇÃO</span><span class="text-green mono-xs">scrypt KDF</span></div>
+              <div class="insp-val mono-val" id="audInspType">Selecione um evento na lista</div>
               <small>Derivação local Zero-Knowledge · KEK isolada</small>
             </div>
             <div class="subcard">
-              <div class="insp-top-row"><span class="insp-label">CIFRA SIMÉTRICA EM USO</span><span class="texto-ciano mono-xs font-bold">AES-256-GCM</span></div>
-              <div class="insp-val" id="audInspDetalhe">—</div>
+              <div class="insp-top-row"><span class="insp-label">CIFRA SIMÉTRICA EM USO</span><span class="text-cyan mono-xs font-bold">AES-256-GCM</span></div>
+              <div class="insp-val" id="audInspDetail">—</div>
             </div>
             <div class="subcard">
               <div class="insp-top-row">
                 <span class="insp-label">DIGEST SHA-256 DO PAYLOAD</span>
-                <span class="texto-verde mono-xs flex-ico"><svg class="ico-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L7 17l-5-5"/><path d="M22 10l-7.5 7.5L13 16"/></svg> Verificado</span>
+                <span class="text-green mono-xs flex-ico"><svg class="ico-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L7 17l-5-5"/><path d="M22 10l-7.5 7.5L13 16"/></svg> Verificado</span>
               </div>
               <code class="insp-hash" id="audInspHash">—</code>
               <span class="insp-label mt-4">ENCADEAMENTO ANTERIOR</span>
               <code class="insp-hash" id="audInspPrevHash">—</code>
             </div>
-            <div class="aud-insp-acoes">
-              <button class="sec full-w bg-high-btn" id="btAuditoriaVerificarItem" title="Validar Prova de Merkle deste Bloco" disabled>
-                <svg class="ico-15 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/><path d="M9 12l2 2 4-4"/></svg>
+            <div class="aud-insp-actions">
+              <button class="sec full-w bg-high-btn" id="btnAuditVerifyItem" title="Validar Prova de Merkle deste Bloco" disabled>
+                <svg class="ico-15 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/><path d="M9 12l2 2 4-4"/></svg>
                 <span>Validar Merkle</span>
               </button>
-              <button class="sec full-w bg-high-btn" id="btAuditoriaVerificar" title="Verificar toda a cadeia SHA-256">
-                <svg class="ico-15 texto-verde" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L7 17l-5-5"/><path d="M22 10l-7.5 7.5L13 16"/></svg>
+              <button class="sec full-w bg-high-btn" id="btnAuditVerify" title="Verificar toda a cadeia SHA-256">
+                <svg class="ico-15 text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L7 17l-5-5"/><path d="M22 10l-7.5 7.5L13 16"/></svg>
                 <span>Verificar Cadeia</span>
               </button>
             </div>
-            <p class="info-inline oculto" id="audInspStatus"></p>
+            <p class="info-inline hidden" id="audInspStatus"></p>
           </div>
 
-          <div class="cartao">
-            <div class="cartao-topo">
+          <div class="card">
+            <div class="card-top">
               <h2>Canal de Transmissão MTProto</h2>
-              <span class="badge-verde-sm"><span class="dot-verde-sm"></span> ATIVO</span>
+              <span class="badge-green-sm"><span class="dot-green-sm"></span> ATIVO</span>
             </div>
-            <p class="dica">Pipeline de fragmentação instantânea antes da emissão de pacotes através do WinFsp / WebDAV para os servidores em nuvem.</p>
+            <p class="hint">Pipeline de fragmentação instantânea antes da emissão de pacotes através do WinFsp / WebDAV para os servidores em nuvem.</p>
             <div class="pipeline-3">
               <div class="pipe-step">
-                <span class="flex-ico"><svg class="ico-16 texto-ciano" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> 1. Gravação do SO (WinFsp)</span>
-                <b class="mono-xs text-suave" id="audPipePayload">1.048.576B</b>
+                <span class="flex-ico"><svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> 1. Gravação do SO (WinFsp)</span>
+                <b class="mono-xs text-muted" id="audPipePayload">1.048.576B</b>
               </div>
               <div class="pipe-arrow" aria-hidden="true"><svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg></div>
               <div class="pipe-step">
-                <span class="flex-ico"><svg class="ico-16 texto-verde" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/></svg> 2. AES-GCM + Tag 128-bit</span>
-                <b class="texto-verde mono-xs">Zero-Knowledge</b>
+                <span class="flex-ico"><svg class="ico-16 text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/></svg> 2. AES-GCM + Tag 128-bit</span>
+                <b class="text-green mono-xs">Zero-Knowledge</b>
               </div>
               <div class="pipe-arrow" aria-hidden="true"><svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg></div>
               <div class="pipe-step">
-                <span class="flex-ico"><svg class="ico-16 texto-lav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><polyline points="16 16 12 12 8 16"/><line x1="12" y1="12" x2="12" y2="21"/></svg> 3. MTProto v2.0 Envelope</span>
-                <b class="texto-ciano mono-xs" id="audPipeDestino">Telegram —</b>
+                <span class="flex-ico"><svg class="ico-16 text-lav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><polyline points="16 16 12 12 8 16"/><line x1="12" y1="12" x2="12" y2="21"/></svg> 3. MTProto v2.0 Envelope</span>
+                <b class="text-cyan mono-xs" id="audPipeTarget">Telegram —</b>
               </div>
             </div>
             <div class="pipe-footer">
@@ -1573,7 +1581,7 @@
       </div>
     </section>
 
-    <div id="toast" class="toast oculto"></div>
+    <div id="toast" class="toast hidden"></div>
   </main>
 </div>
 
@@ -1584,9 +1592,9 @@
     <span class="sb-sep">|</span>
     <span id="statusDc">DC: <strong class="sb-white" id="statusDcVal">—</strong></span>
     <span class="sb-sep">|</span>
-    <span id="statusLatencia">LATÊNCIA: <strong class="sb-verde" id="statusLatenciaVal">—</strong></span>
+    <span id="statusLatency">LATÊNCIA: <strong class="sb-green" id="statusLatencyVal">—</strong></span>
     <span class="sb-sep">|</span>
-    <span id="statusCripto">ENCRIPTAÇÃO: <strong class="sb-white">AES-256-GCM / SHA-256</strong></span>
+    <span id="statusCrypto">ENCRIPTAÇÃO: <strong class="sb-white">AES-256-GCM / SHA-256</strong></span>
   </div>
   <div class="statusbar-right">
     <span id="statusRam">MEMÓRIA RAM: <strong class="sb-white" id="statusRamVal">—</strong></span>

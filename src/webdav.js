@@ -31,7 +31,7 @@ function clampMaxUploads(val) {
 }
 
 class DriveServer {
-  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos, getMasterKey, getVaultEpoch, maxUploads }) {
+  constructor({ index, storage, tmpDir, token, log, onActivity, onTransferComplete, ganchos, getMasterKey, getVaultEpoch, maxUploads }) {
     this.index = index;
     this.ganchos = ganchos || {};
     this.storage = storage;
@@ -39,6 +39,7 @@ class DriveServer {
     this.token = token || null;
     this.log = log || (() => {});
     this.onActivity = onActivity || (() => {});
+    this.onTransferComplete = typeof onTransferComplete === 'function' ? onTransferComplete : () => {};
     this.getMasterKey = typeof getMasterKey === 'function' ? getMasterKey : () => null;
     this.getVaultEpoch = typeof getVaultEpoch === 'function' ? getVaultEpoch : () => 0;
     this.maxUploads = clampMaxUploads(maxUploads);
@@ -371,7 +372,21 @@ class DriveServer {
           if (aborted) break;
           partStart += part.size;
         }
-        if (!aborted) res.end();
+        if (!aborted) {
+          res.end();
+          this.onTransferComplete({
+            id: t.id,
+            type: 'concluído',
+            direction: 'download',
+            name: t.name,
+            path: node.path,
+            done: t.done || (end - start + 1),
+            total: end - start + 1,
+            started: t.started,
+            finishedAt: Date.now(),
+            ts: Date.now(),
+          });
+        }
       } catch (e) {
         this.log('Falha ao ler', node.path, e.message);
         res.destroy(e);
@@ -530,12 +545,16 @@ class DriveServer {
       }
 
       const name = baseOf(p);
+      let transferId = null;
+      let transferStarted = Date.now();
       await this._acquireUploadSlot();
       let slotReleased = false;
       const releaseSlot = () => { if (!slotReleased) { slotReleased = true; this._releaseUploadSlot(); } };
       try {
         if (cancelado()) throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
         const tUp = this._track('enviando', name, totalEnc);
+        transferId = tUp.id;
+        transferStarted = tUp.started;
         try {
           ref = this.ganchos.canalPara ? await this.ganchos.canalPara(p) : null;
           let sent = 0;
@@ -572,6 +591,18 @@ class DriveServer {
 
       const old = this.index.putFile(p, { size: totalPlain, parts: uploadedParts, fileId, wrappedKey });
       await this._deleteOrphans(old);
+      this.onTransferComplete({
+        id: transferId,
+        type: 'concluído',
+        direction: 'upload',
+        name,
+        path: p,
+        done: totalEnc,
+        total: totalEnc,
+        started: transferStarted,
+        finishedAt: Date.now(),
+        ts: Date.now(),
+      });
       res.writeHead(existing ? 204 : 201);
       res.end();
     } catch (e) {
