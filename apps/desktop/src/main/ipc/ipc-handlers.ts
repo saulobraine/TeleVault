@@ -16,6 +16,42 @@ interface IpcContext {
   bootstrap: ApplicationBootstrap;
 }
 
+function ok<T>(data: T): { ok: true; data: T } {
+  return { ok: true, data };
+}
+
+function err(error: string): { ok: false; error: string } {
+  return { ok: false, error };
+}
+
+/** Registers a channel that always answers with the { ok, data } / { ok, error } envelope. */
+export function registerEnveloped<T>(
+  ipc: typeof ipcMain,
+  channel: string,
+  handler: (...args: never[]) => Promise<T>,
+): void {
+  const call = handler as (...args: unknown[]) => Promise<T>;
+  // Drop the IpcMainInvokeEvent: registered handlers take only business arguments.
+  ipc.handle(channel, async (_event: IpcMainInvokeEvent, ...args: unknown[]) => {
+    try {
+      const value = await call(...args);
+      return toEnvelope(value);
+    } catch (error) {
+      return err(error instanceof Error ? error.message : String(error));
+    }
+  });
+}
+
+/** Handlers that already return `{ ok, ... }` keep their contract; anything else gets wrapped. */
+function toEnvelope(value: unknown): { ok: boolean; data?: unknown; error?: string } {
+  if (value && typeof value === 'object' && typeof (value as { ok?: unknown }).ok === 'boolean') {
+    const { ok: success, error, ...rest } = value as { ok: boolean; error?: string } & Record<string, unknown>;
+    if (!success) return error ? { ok: false, error } : { ok: false };
+    return { ok: true, data: rest };
+  }
+  return ok(value);
+}
+
 export function setupIpcHandlers(
   ipc: typeof ipcMain,
   engine: Engine,
@@ -24,100 +60,103 @@ export function setupIpcHandlers(
   bootstrap: ApplicationBootstrap
 ): void {
   const ctx: IpcContext = { engine, driveOpener, autoStart, bootstrap };
+  const register = (channel: string, handler: (...args: never[]) => Promise<unknown>) =>
+    registerEnveloped(ipc, channel, handler);
 
   // State
-  ipc.handle('estado', () => handleEstado(ctx));
+  register('estado', async () => handleEstado(ctx));
 
   // API credentials
-  ipc.handle('salvarApi', (_evt, apiId: string, apiHash: string) => handleSalvarApi(ctx, apiId, apiHash));
+  register('salvarApi', async (payload: { apiId: string; apiHash: string }) => handleSalvarApi(ctx, payload));
 
   // Vault
-  ipc.handle('vaultConfigurar', (_evt, opts: { password: string; hint?: string }) => handleVaultConfigurar(ctx, opts));
-  ipc.handle('vaultDesbloquear', (_evt, opts: { password: string; remember?: boolean }) => handleVaultDesbloquear(ctx, opts));
-  ipc.handle('vaultBloquear', () => handleVaultBloquear(ctx));
-  ipc.handle('vaultTrocarSenha', (_evt, opts: { currentPassword: string; newPassword: string; hint?: string }) => handleVaultTrocarSenha(ctx, opts));
-  ipc.handle('vaultExportarChave', (_evt, exportPassword: string) => handleVaultExportarChave(ctx, exportPassword));
-  ipc.handle('vaultImportarChave', (_evt, opts: { payload: string; password: string }) => handleVaultImportarChave(ctx, opts));
+  register('vaultConfigurar', async (opts: { password: string; hint?: string }) => handleVaultConfigurar(ctx, opts));
+  register('vaultDesbloquear', async (opts: { password: string; remember?: boolean }) => handleVaultDesbloquear(ctx, opts));
+  register('vaultBloquear', async () => handleVaultBloquear(ctx));
+  register('vaultTrocarSenha', async (opts: { currentPassword: string; newPassword: string; hint?: string }) => handleVaultTrocarSenha(ctx, opts));
+  register('vaultExportarChave', async (exportPassword: string) => handleVaultExportarChave(ctx, exportPassword));
+  register('vaultImportarChave', async (opts: { payload: string; password: string }) => handleVaultImportarChave(ctx, opts));
 
   // Auth
-  ipc.handle('enviarCodigo', (_evt, phone: string) => handleEnviarCodigo(ctx, phone));
-  ipc.handle('entrar', (_evt, code: string) => handleEntrar(ctx, code));
-  ipc.handle('senha', (_evt, pw: string) => handleSenha(ctx, pw));
-  ipc.handle('qrIniciar', () => handleQrIniciar(ctx));
-  ipc.handle('qrCancelar', () => handleQrCancelar(ctx));
-  ipc.handle('pararReconexao', () => handlePararReconexao(ctx));
+  register('enviarCodigo', async (phone: string) => handleEnviarCodigo(ctx, phone));
+  register('entrar', async (code: string) => handleEntrar(ctx, code));
+  register('senha', async (pw: string) => handleSenha(ctx, pw));
+  register('qrIniciar', async () => handleQrIniciar(ctx));
+  register('qrCancelar', async () => { await handleQrCancelar(ctx); return; });
+  register('pararReconexao', async () => { await handlePararReconexao(ctx); return; });
+  register('stopReconnect', async () => { await handlePararReconexao(ctx); return; });
 
   // Previews
-  ipc.handle('limparPrevias', () => handleLimparPrevias(ctx));
+  register('limparPrevias', async () => handleLimparPrevias(ctx));
 
   // Mount
-  ipc.handle('montar', (_evt, letter?: string) => handleMontar(ctx, letter));
-  ipc.handle('desmontar', () => handleDesmontar(ctx));
-  ipc.handle('instalarWinfsp', () => handleInstalarWinfsp(ctx));
-  ipc.handle('abrirUnidade', () => handleAbrirUnidade(ctx));
-  ipc.handle('openDriveFile', (_evt, relPath: string) => handleOpenDriveFile(ctx, relPath));
-  ipc.handle('openDriveFolder', (_evt, relPath: string) => handleOpenDriveFolder(ctx, relPath));
-  ipc.handle('letras', () => handleLetras(ctx));
+  register('montar', async (letter?: string) => handleMontar(ctx, letter));
+  register('desmontar', async () => handleDesmontar(ctx));
+  register('instalarWinfsp', async () => handleInstalarWinfsp(ctx));
+  register('abrirUnidade', async () => handleAbrirUnidade(ctx));
+  register('openDriveFile', async (relPath: string) => handleOpenDriveFile(ctx, relPath));
+  register('openDriveFolder', async (relPath: string) => handleOpenDriveFolder(ctx, relPath));
+  register('letras', async () => handleLetras(ctx));
 
   // Backup
-  ipc.handle('backup', () => handleBackup(ctx));
+  register('backup', async () => handleBackup(ctx));
 
   // Sync
-  ipc.handle('conversas', () => handleConversas(ctx));
-  ipc.handle('salvarSync', (_evt, opts: Record<string, unknown>) => handleSalvarSync(ctx, opts));
-  ipc.handle('sincronizar', () => handleSincronizar(ctx));
-  ipc.handle('verificarFaltantesSync', (_evt, opts?: Record<string, unknown>) => handleVerificarFaltantesSync(ctx, opts));
-  ipc.handle('buscarMudancas', () => handleBuscarMudancas(ctx));
-  ipc.handle('reativarPasta', (_evt, chave: string) => handleReativarPasta(ctx, chave));
-  ipc.handle('criarCanalPasta', (_evt, nome: string) => handleCriarCanalPasta(ctx, nome));
+  register('conversas', async () => handleConversas(ctx));
+  register('salvarSync', async (opts: Record<string, unknown>) => handleSalvarSync(ctx, opts));
+  register('sincronizar', async () => handleSincronizar(ctx));
+  register('verificarFaltantesSync', async (opts?: Record<string, unknown>) => handleVerificarFaltantesSync(ctx, opts));
+  register('buscarMudancas', async () => handleBuscarMudancas(ctx));
+  register('reativarPasta', async (chave: string) => handleReativarPasta(ctx, chave));
+  register('criarCanalPasta', async (nome: string) => handleCriarCanalPasta(ctx, nome));
 
   // App lifecycle
-  ipc.handle('sair', () => handleSair(ctx));
-  ipc.handle('abrirDados', () => handleAbrirDados(ctx));
+  register('sair', async () => handleSair(ctx));
+  register('abrirDados', async () => handleAbrirDados(ctx));
 
   // Options
-  ipc.handle('opcoes', () => handleOpcoes(ctx));
-  ipc.handle('salvarOpcoes', (_evt, o: Record<string, unknown>) => handleSalvarOpcoes(ctx, o));
+  register('opcoes', async () => handleOpcoes(ctx));
+  register('salvarOpcoes', async (o: Record<string, unknown>) => handleSalvarOpcoes(ctx, o));
 
   // Window controls
-  ipc.handle('winMinimize', (_evt) => handleWinMinimize(ctx));
-  ipc.handle('winMaximize', (_evt) => handleWinMaximize(ctx));
-  ipc.handle('winClose', (_evt) => handleWinClose(ctx));
+  register('winMinimize', async () => handleWinMinimize(ctx));
+  register('winMaximize', async () => handleWinMaximize(ctx));
+  register('winClose', async () => handleWinClose(ctx));
 
   // Integrity
-  ipc.handle('verificarIntegridade', (_evt, opts?: { verificarRemoto?: boolean }) => handleVerificarIntegridade(ctx, opts));
+  register('verificarIntegridade', async (opts?: { verificarRemoto?: boolean }) => handleVerificarIntegridade(ctx, opts));
 
   // Transfer history
-  ipc.handle('limparHistoricoTransferencias', () => handleLimparHistoricoTransferencias(ctx));
+  register('limparHistoricoTransferencias', async () => handleLimparHistoricoTransferencias(ctx));
 
   // Transfer controls (handled by WebDAV server via Engine)
-  ipc.handle('pausarTransferencia', (_evt, id: string) => handlePausarTransferencia(ctx, id));
-  ipc.handle('retomarTransferencia', (_evt, id: string) => handleRetomarTransferencia(ctx, id));
-  ipc.handle('cancelarTransferencia', (_evt, id: string) => handleCancelarTransferencia(ctx, id));
+  register('pausarTransferencia', async (id: string) => handlePausarTransferencia(ctx, id));
+  register('retomarTransferencia', async (id: string) => handleRetomarTransferencia(ctx, id));
+  register('cancelarTransferencia', async (id: string) => handleCancelarTransferencia(ctx, id));
 
   // Logs
-  ipc.handle('exportarLogs', () => handleExportarLogs(ctx));
+  register('exportarLogs', async () => handleExportarLogs(ctx));
 
   // Audit
-  ipc.handle('auditoriaEventos', (_evt, opts?: Record<string, unknown>) => handleAuditoriaEventos(ctx, opts));
-  ipc.handle('auditoriaVerificar', (_evt, id: string) => handleAuditoriaVerificar(ctx, id));
-  ipc.handle('auditoriaExportar', (_evt, opts?: Record<string, unknown>) => handleAuditoriaExportar(ctx, opts));
+  register('auditoriaEventos', async (opts?: Record<string, unknown>) => handleAuditoriaEventos(ctx, opts));
+  register('auditoriaVerificar', async (id: string) => handleAuditoriaVerificar(ctx, id));
+  register('auditoriaExportar', async (opts?: Record<string, unknown>) => handleAuditoriaExportar(ctx, opts));
 
   // Updates
-  ipc.handle('checkForUpdates', () => handleCheckForUpdates(ctx));
-  ipc.handle('installUpdate', () => handleInstallUpdate(ctx));
+  register('checkForUpdates', async () => handleCheckForUpdates(ctx));
+  register('installUpdate', async () => handleInstallUpdate(ctx));
 
   // Auto-start
-  ipc.handle('autoStartState', () => handleAutoStartState(ctx));
-  ipc.handle('autoStartApply', (_evt, enabled: boolean) => handleAutoStartApply(ctx, enabled));
+  register('autoStartState', async () => handleAutoStartState(ctx));
+  register('autoStartApply', async (enabled: boolean) => handleAutoStartApply(ctx, enabled));
 }
 
 async function handleEstado(ctx: IpcContext): Promise<ReturnType<Engine['state']>> {
   return ctx.engine.state();
 }
 
-async function handleSalvarApi(ctx: IpcContext, apiId: string, apiHash: string): Promise<{ apiId: string }> {
-  return ctx.engine.setApiCredentials(apiId, apiHash);
+async function handleSalvarApi(ctx: IpcContext, payload: { apiId: string; apiHash: string }): Promise<{ apiId: string }> {
+  return ctx.engine.setApiCredentials(payload.apiId, payload.apiHash);
 }
 
 async function handleVaultConfigurar(ctx: IpcContext, opts: { password: string; hint?: string }): Promise<ReturnType<Engine['vaultConfigurar']>> {

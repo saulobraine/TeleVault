@@ -4,8 +4,9 @@
 import { app } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as brand from '../brand';
 
-const APP_NAME = 'TeleVault';
+const REG_VALUE_NAME = brand.appId; // 'com.televault.app' — stable across versions
 const DESKTOP_ENTRY_NAME = 'televault.desktop';
 
 export class AutoStartService {
@@ -41,8 +42,8 @@ export class AutoStartService {
     try {
       const { execSync } = require('child_process');
       const key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run`;
-      const output = execSync(`reg query "${key}" /v "${APP_NAME}"`, { encoding: 'utf8', windowsHide: true });
-      return { enabled: output.includes(APP_NAME) };
+      const output = execSync(`reg query "${key}" /v "${REG_VALUE_NAME}"`, { encoding: 'utf8', windowsHide: true });
+      return { enabled: output.includes(REG_VALUE_NAME) };
     } catch {
       return { enabled: false };
     }
@@ -54,9 +55,9 @@ export class AutoStartService {
       const key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run`;
       if (enabled) {
         const exePath = process.execPath.replace(/\\/g, '\\\\');
-        execSync(`reg add "${key}" /v "${APP_NAME}" /t REG_SZ /d "${exePath}" /f`, { windowsHide: true });
+        execSync(`reg add "${key}" /v "${REG_VALUE_NAME}" /t REG_SZ /d "${exePath} --oculto" /f`, { windowsHide: true });
       } else {
-        execSync(`reg delete "${key}" /v "${APP_NAME}" /f`, { windowsHide: true });
+        execSync(`reg delete "${key}" /v "${REG_VALUE_NAME}" /f`, { windowsHide: true });
       }
       return { ok: true };
     } catch (err) {
@@ -79,10 +80,10 @@ export class AutoStartService {
         const exePath = process.execPath;
         const content = `[Desktop Entry]
 Type=Application
-Name=${APP_NAME}
-Exec=${exePath} --hidden
+Name=${brand.appName}
+Exec=${exePath} --oculto
 Icon=televault
-Comment=Iniciar ${APP_NAME} automaticamente no login
+Comment=Iniciar ${brand.appName} automaticamente no login
 X-GNOME-Autostart-enabled=true
 `;
         fs.writeFileSync(this._desktopFilePath, content, 'utf8');

@@ -95,7 +95,7 @@ export class Engine {
   _tActivity: ReturnType<typeof setInterval> | null;
   _letters: string[];
   token = '';
-  onLoggedIn: (() => void) | null;
+  onLoggedIn: (() => void | Promise<void>) | null;
   status: string;
 
   // Vault state delegation
@@ -492,7 +492,7 @@ export class Engine {
     if (!this.onLoggedIn || this.vaultStatus() !== 'desbloqueado' || this.mounter.letter) return;
     if (this.status === 'conectado' || (this.status === 'reconectando' && this.config.session && this._api())) {
       await this._startServer();
-      this.onLoggedIn();
+      await this.onLoggedIn();
     }
   }
 

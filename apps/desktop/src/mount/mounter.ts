@@ -99,8 +99,6 @@ export class DriveMounter implements MounterHost {
 
     // Windows logic
     if (await driveExists(cleanLetter)) throw new Error(`A letra ${cleanLetter}: já está em uso. Escolha outra.`);
-    this.letter = cleanLetter;
-    this.mountPath = `${cleanLetter}:\\`;
 
     if (this.hasRclone() && isWinfspInstalled()) {
       const opts: RcloneMountOptions = {
@@ -112,8 +110,10 @@ export class DriveMounter implements MounterHost {
         transfers: clampTransfers(transfers),
         getLastActivity,
       };
+      // mountRclone assigns letter/mountPath only after the drive is visible.
       return mountRclone(this, opts);
     }
+    // net use is synchronous: it assigns mode/letter once the mount is confirmed.
     if (!isWinfspInstalled()) this.log('WinFsp não encontrado — usando modo nativo do Windows (limite de 50 MB por arquivo).');
     return mountNetUse(this, { letter: cleanLetter, port, token });
   }

@@ -35,7 +35,7 @@ export function createVaultManager(engine: Engine): VaultManager {
       };
     },
     onPostUnlock: async () => {
-      if (engine.status === 'conectado' && engine.onLoggedIn) { engine.onLoggedIn(); return; }
+      if (engine.status === 'conectado' && engine.onLoggedIn) { await engine.onLoggedIn(); return; }
       await engine._triggerAutoMount();
     },
     onUnlockedConnected: () => {

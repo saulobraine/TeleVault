@@ -41,7 +41,12 @@ export function handleRcloneExit(host: MounterHost, proc: ChildProcess, code: nu
   host.log(`rclone saiu com código ${String(code)}${state.lastErr ? ` (${state.lastErr})` : ''}`);
   if (host.proc !== proc) return;
   host.proc = null;
+
+  // On Windows rclone hands off to a service and this child exits 1 while the
+  // mount is still coming up. Only a mount that was finalized can be "lost".
+  const wasMounted = host.mode === 'rclone';
   host.mode = null;
+  if (!wasMounted) return;
   host.letter = null;
   if (host.onUnexpectedExit) host.onUnexpectedExit(code);
 }

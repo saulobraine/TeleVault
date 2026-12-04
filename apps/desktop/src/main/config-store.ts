@@ -1,5 +1,6 @@
 'use strict';
-// Persistent config store (JSON file) with atomic writes.
+// Persistent config store (JSON file) with atomic writes and safeStorage encryption.
+
 import fs = require('node:fs');
 import path = require('node:path');
 import { app } from 'electron';
@@ -9,27 +10,124 @@ export interface ConfigStore {
   data: Record<string, unknown>;
 }
 
-export function loadConfig(file: string): ConfigStore {
+const SECRET_KEYS = Object.freeze(['apiHash', 'session', 'masterKey', 'webdavToken']);
+
+interface SafeStorageLike {
+  isEncryptionAvailable: () => boolean;
+  encryptString: (value: string) => Buffer;
+  decryptString: (value: Buffer) => string;
+}
+
+/**
+ * safeStorage only reports availability after `app.whenReady()` on Windows, so this
+ * must never be captured at module load — it is resolved per call.
+ */
+function getSafeStorage(): SafeStorageLike | null {
   try {
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return { file, data: data || {} };
+    const { safeStorage } = require('electron') as { safeStorage?: SafeStorageLike };
+    if (safeStorage && safeStorage.isEncryptionAvailable()) return safeStorage;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function isEncryptionAvailable(): boolean {
+  return getSafeStorage() !== null;
+}
+
+function encryptIfAvailable(value: string): string | undefined {
+  return getSafeStorage()?.encryptString(value).toString('base64');
+}
+
+function decryptIfAvailable(base64Value: string): string | undefined {
+  const storage = getSafeStorage();
+  if (!storage) return undefined;
+  try {
+    return storage.decryptString(Buffer.from(base64Value, 'base64'));
+  } catch {
+    return undefined;
+  }
+}
+
+export function loadConfig(file: string): ConfigStore {
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
   } catch {
     return { file, data: {} };
   }
+
+  const data: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (key.endsWith('Enc') && SECRET_KEYS.includes(key.slice(0, -3))) {
+      const decrypted = decryptIfAvailable(String(value));
+      // Keep the encrypted blob when decryption is unavailable so a later run can retry.
+      if (decrypted !== undefined) data[key.slice(0, -3)] = decrypted;
+      else data[key] = value;
+      continue;
+    }
+    data[key] = value;
+  }
+  return { file, data };
 }
 
 export function saveConfig(store: ConfigStore): void {
   fs.mkdirSync(path.dirname(store.file), { recursive: true });
-  const tmp = store.file + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(store.data, null, 2));
+  const output: Record<string, unknown> = {};
+
+  for (const [key, value] of Object.entries(store.data)) {
+    if (!SECRET_KEYS.includes(key) || value === undefined || value === null || value === '') {
+      output[key] = value;
+      continue;
+    }
+    const encrypted = encryptIfAvailable(String(value));
+    if (encrypted !== undefined) {
+      output[`${key}Enc`] = encrypted;
+      continue;
+    }
+    // No safeStorage: never persist the vault key in the clear.
+    if (key !== 'masterKey') output[key] = value;
+  }
+
+  const tmp = `${store.file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(output, null, 2));
   fs.renameSync(tmp, store.file);
 }
 
-export function getConfigPath(): string {
-  return path.join(app.getPath('userData'), 'config.json');
+export function getConfigPath(dataDir: string): string {
+  return path.join(dataDir, 'config.json');
 }
 
-export function createConfigStore(): ConfigStore {
-  const file = getConfigPath();
-  return loadConfig(file);
+/** Copies files from a previous data folder, never overwriting anything already present. */
+export function recoverFilesFrom(previousDirs: string[], targetDir: string): string[] {
+  const recovered: string[] = [];
+  if (!fs.existsSync(targetDir)) return recovered;
+
+  for (const previousDir of previousDirs) {
+    if (!previousDir || previousDir === targetDir || !fs.existsSync(previousDir)) continue;
+    let entries: string[];
+    try {
+      entries = fs.readdirSync(previousDir);
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const src = path.join(previousDir, entry);
+      const dst = path.join(targetDir, entry);
+      try {
+        if (!fs.statSync(src).isFile() || fs.existsSync(dst)) continue;
+        fs.copyFileSync(src, dst);
+        recovered.push(entry);
+      } catch {
+        // Skip unreadable entries; recovery is best-effort.
+      }
+    }
+  }
+  return recovered;
+}
+
+/** Recovers data written by the 1.3.1 pre-release build, which used the `TeleVault` subfolder. */
+export function recoverLegacyDataDir(userDataDir: string = app.getPath('userData')): string[] {
+  return recoverFilesFrom([path.join(userDataDir, 'TeleVault')], path.join(userDataDir, 'dados'));
 }

@@ -212,11 +212,10 @@ class AutoUpdaterService {
   }
 
   private async _runUpdaterCheck(): Promise<void> {
-    try {
-      await this.getAutoUpdater().checkForUpdatesAndNotify();
-    } catch (err) {
-      this.handleUpdateError(err);
-    }
+    // checkForUpdatesAndNotify can throw synchronously on entry (reads app-update.yml)
+    // before returning a promise. Wrap in Promise.resolve to normalize both paths.
+    await Promise.resolve().then(() => this.getAutoUpdater().checkForUpdatesAndNotify())
+      .catch((err) => this.handleUpdateError(err));
   }
 
   installUpdate(): void {

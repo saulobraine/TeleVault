@@ -129,8 +129,8 @@ export class CfApiManager {
     }
   }
 
-  /** Send command to sidecar and wait for response. */
-  private sendCommand(cmd: Record<string, unknown>): Promise<unknown> {
+  /** Send command to sidecar and wait for response. Public so the runtime can forward in-sync state. */
+  sendCommand(cmd: Record<string, unknown>): Promise<unknown> {
     return new Promise((resolve, reject) => {
       if (!this.sidecar?.stdin?.writable) {
         reject(new Error('Sidecar not connected'));

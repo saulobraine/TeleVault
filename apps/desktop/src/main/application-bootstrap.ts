@@ -9,10 +9,11 @@ import { setupIpcHandlers } from './ipc/ipc-handlers';
 import { AutoUpdaterService, initAutoUpdater } from '../updater';
 import { DriveTargetOpener } from './drive-target-opener';
 import { AutoStartService } from './auto-start-service';
+import { CfApiRuntime, defaultSyncRootPath } from './cfapi-runtime';
+import { FileLogger } from './file-logger';
+import { setupCrashGuard } from './crash-guard';
 import * as brand from '../brand';
-
-const CONFIG_FILE_NAME = 'config.json';
-const LOCAL_INDEX_FILE_NAME = 'index.json';
+import { loadConfig, saveConfig, getConfigPath, recoverLegacyDataDir, isEncryptionAvailable } from './config-store';
 
 /** Resolve bundled extraResources in packaged and portable Electron layouts. */
 export function resolveRclonePath(
@@ -33,60 +34,115 @@ export function resolveRclonePath(
   return 'rclone';
 }
 
-interface BootstrapConfig {
-  dataDir: string;
-  rclonePath: string;
-  iconPath: string;
+/**
+ * Resolve the data directory. Portable builds keep data next to the executable;
+ * installed builds use the `dados` subfolder that every released version has used,
+ * so upgrading never orphans an existing session.
+ */
+export function resolveDataDir(
+  userDataDir: string,
+  portableDir: string | undefined = process.env.PORTABLE_EXECUTABLE_DIR,
+  dataFolderName: string = brand.dataFolderName,
+): string {
+  if (portableDir) return path.join(portableDir, dataFolderName);
+  return path.join(userDataDir, 'dados');
 }
 
 export class ApplicationBootstrap {
-  private readonly _dataDir: string;
+  private readonly _baseDir: string;
+  private readonly _engineCtor: typeof Engine;
   private readonly _rclonePath: string;
   private readonly _iconPath: string;
+  private _dataDir = '';
   private _engine: Engine | null = null;
   public _mainWindow: BrowserWindow | null = null;
   private _autoUpdater: AutoUpdaterService | null = null;
   private _driveOpener: DriveTargetOpener | null = null;
   private _autoStart: AutoStartService | null = null;
+  private _cfapi: CfApiRuntime | null = null;
+  private _logger: FileLogger | null = null;
 
   constructor(baseDir: string, engineCtor: typeof Engine) {
-    this._dataDir = path.join(app.getPath('userData'), 'TeleVault');
+    this._baseDir = baseDir;
+    this._engineCtor = engineCtor;
     this._rclonePath = this._resolveRclonePath(baseDir);
     this._iconPath = this._resolveIconPath(baseDir);
+    this._wireAppEvents();
+  }
 
+  /**
+   * Everything that touches safeStorage or the filesystem must run after `ready`:
+   * on Windows `safeStorage.isEncryptionAvailable()` reports false before then, and
+   * decrypting too early silently drops every stored secret.
+   */
+  async start(): Promise<void> {
+    await app.whenReady();
+    app.setAppUserModelId(brand.appId);
+
+    this._dataDir = resolveDataDir(app.getPath('userData'));
     fs.mkdirSync(this._dataDir, { recursive: true });
 
-    const configPath = path.join(this._dataDir, CONFIG_FILE_NAME);
-    let config: Record<string, unknown> = {};
-    try {
-      config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    } catch {
-      // Ignore missing/invalid config
-    }
+    // Diagnostics must exist before anything else can fail.
+    this._logger = new FileLogger('main');
+    setupCrashGuard((line: string) => { this._logger?.log(line); console.error(line); });
+    app.on('before-quit', () => this._logger?.flush());
 
-    const saveConfig = (cfg: Record<string, unknown>): void => {
-      fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2));
+    const migration = recoverLegacyDataDir();
+    if (migration.length) this._log(`Dados recuperados de TeleVault/: ${migration.join(', ')}`);
+
+    this._log(`--- Iniciando ${brand.appName} v${brand.appVersion} dados=${this._dataDir} cifra=${isEncryptionAvailable()}`);
+
+    this._createEngine();
+    if (!this._mainWindow) this._createWindow();
+    this._engine?.resume().catch((err: unknown) => {
+      this._log(`Falha ao retomar sessão: ${err instanceof Error ? err.message : String(err)}`);
+    });
+    this._initAutoUpdater();
+  }
+
+  private _log(line: string): void {
+    console.log(line);
+    if (!this._logger) return;
+    this._logger.log(line);
+    // Startup/crash diagnosis is worthless buffered: a dying process never flushes.
+    this._logger.flush();
+  }
+
+  private _createEngine(): void {
+    const configPath = getConfigPath(this._dataDir);
+    const config = loadConfig(configPath).data;
+    const saveConfigFn = (cfg: Record<string, unknown>): void => {
+      saveConfig({ file: configPath, data: cfg });
     };
 
-    const canRememberKey = this._canUseSafeStorage();
-
-    this._engine = new engineCtor({
+    const engine = new this._engineCtor({
       dataDir: this._dataDir,
       rclonePath: this._rclonePath,
       config,
-      saveConfig,
-      log: (line: string) => console.log(line),
-      canRememberKey,
+      saveConfig: saveConfigFn,
+      log: (line: string) => this._log(line),
+      canRememberKey: this._canUseSafeStorage(),
       getWindowMaximized: () => this._mainWindow?.isMaximized() ?? false,
       onState: (state: unknown) => this._sendState(state),
       onIntegrityEvent: (evt: unknown) => this._mainWindow?.webContents.send('integridade', evt),
       appVersion: brand.appVersion,
     });
 
-    this._driveOpener = new DriveTargetOpener(this._engine);
-    this._autoStart = new AutoStartService();
+    // Auto-mount after a restored login or a fresh unlock.
+    engine.onLoggedIn = () => this._handleLoggedIn();
+    this._engine = engine;
 
-    this._wireAppEvents();
+    const configuredRoot = typeof config.syncRootPath === 'string' && config.syncRootPath
+      ? config.syncRootPath
+      : defaultSyncRootPath();
+    this._cfapi = new CfApiRuntime(engine, {
+      syncRootPath: configuredRoot,
+      log: (...args: unknown[]) => this._log(`[cfapi] ${args.map(String).join(' ')}`),
+      onStateChange: () => this._sendState(engine.state()),
+    });
+
+    this._driveOpener = new DriveTargetOpener(engine);
+    this._autoStart = new AutoStartService();
     this._registerIpc();
   }
 
@@ -103,12 +159,7 @@ export class ApplicationBootstrap {
   }
 
   private _canUseSafeStorage(): boolean {
-    try {
-      const { safeStorage } = require('electron');
-      return safeStorage.isEncryptionAvailable();
-    } catch {
-      return false;
-    }
+    return isEncryptionAvailable();
   }
 
   private _wireAppEvents(): void {
@@ -168,38 +219,53 @@ export class ApplicationBootstrap {
       this._mainWindow = null;
     });
 
-    this._mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    this._mainWindow.webContents.setWindowOpenHandler(() => {
       // Block external navigation to comply with zero redirecionamentos
       return { action: 'deny' };
     });
 
-    const indexPath = path.join(__dirname, '..', '..', 'renderer', 'index.html');
-    this._mainWindow.loadFile(indexPath);
+    this._mainWindow.loadFile(path.join(__dirname, '..', '..', 'renderer', 'index.html'));
   }
 
   private _sendState(state: unknown): void {
     this._mainWindow?.webContents.send('estado', state);
   }
 
-  async start(): Promise<void> {
-    await app.whenReady();
-    if (!this._mainWindow) this._createWindow();
+  private async _handleLoggedIn(): Promise<void> {
+    const engine = this._engine;
+    if (!engine) return;
+    if (engine.config.autoMount === false || engine.vaultStatus() !== 'desbloqueado') return;
+    // Never run twice: CfApi and the letter mount are alternatives.
+    if (this._cfapi?.running || engine.mounter.letter) return;
 
-    this._engine?.resume().catch((err: unknown) => {
-      console.error('Falha ao retomar sessão:', err);
+    // Native mode first (Windows); fall through to the rclone letter mount.
+    if (engine.config.mountMode !== 'rclone' && this._cfapi) {
+      const started = await this._cfapi.start();
+      if (started) {
+        this._sendState(engine.state());
+        return;
+      }
+    }
+    engine.mount().then(() => engine.refreshLetters()).catch((err: unknown) => {
+      console.error('Falha ao montar:', err instanceof Error ? err.message : String(err));
     });
-    this._initAutoUpdater();
   }
 
   private _initAutoUpdater(): void {
     this._autoUpdater = new AutoUpdaterService();
-    initAutoUpdater({
-      app,
-      Notification: require('electron').Notification,
-      log: (line: string) => console.log('[updater]', line),
-      onStatus: (status: { state: string; version: string | null; error: string | null }) => {
-        this._engine?.setUpdateStatus(status);
-      },
-    });
+    // The updater is optional: a missing or broken update feed must never take
+    // the app down (electron-updater throws when app-update.yml is absent).
+    try {
+      initAutoUpdater({
+        app,
+        Notification: require('electron').Notification,
+        log: (line: string) => this._log(`[updater] ${line}`),
+        onStatus: (status: { state: string; version: string | null; error: string | null }) => {
+          this._engine?.setUpdateStatus(status);
+        },
+      });
+    } catch (err) {
+      this._log(`Updater desativado: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 }
