@@ -8,6 +8,7 @@ import { Engine } from '../../engine';
 import { DriveTargetOpener } from '../drive-target-opener';
 import { AutoStartService } from '../auto-start-service';
 import { ApplicationBootstrap } from '../application-bootstrap';
+import { runCommand } from '../../mount/win-process';
 
 interface IpcContext {
   engine: Engine;
@@ -220,12 +221,35 @@ async function handleDesmontar(ctx: IpcContext): Promise<ReturnType<Engine['unmo
 }
 
 async function handleInstalarWinfsp(ctx: IpcContext): Promise<{ ok: boolean; error?: string }> {
+  const msiPath = resolveBundledAsset('winfsp.msi');
+  if (!msiPath) {
+    // Only fall back to the site when the bundle is missing the installer.
+    try {
+      await shell.openExternal('https://winfsp.dev/rel/');
+      return { ok: true };
+    } catch (err: unknown) {
+      return { ok: false, error: String(err) };
+    }
+  }
   try {
-    await shell.openExternal('https://winfsp.dev/rel/');
-    return { ok: true };
+    const res = await runCommand('msiexec', ['/i', msiPath, '/qb', '/norestart']);
+    return res.ok ? { ok: true } : { ok: false, error: res.out.trim() || 'msiexec falhou.' };
   } catch (err: unknown) {
     return { ok: false, error: String(err) };
   }
+}
+
+/** Locate a bundled extraResource (`<resources>/vendor/<name>`) or the dev copy. */
+function resolveBundledAsset(name: string): string | null {
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const candidates = [
+    resourcesPath ? path.join(resourcesPath, 'vendor', name) : null,
+    path.join(__dirname, '..', '..', 'vendor', name),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) return candidate;
+  }
+  return null;
 }
 
 async function handleAbrirUnidade(ctx: IpcContext): Promise<ReturnType<DriveTargetOpener['openMountPoint']>> {
