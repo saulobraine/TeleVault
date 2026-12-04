@@ -12,6 +12,7 @@ import { AutoStartService } from './auto-start-service';
 import { CfApiRuntime, defaultSyncRootPath } from './cfapi-runtime';
 import { FileLogger } from './file-logger';
 import { setupCrashGuard } from './crash-guard';
+import { TrayService } from './tray-service';
 import * as brand from '../brand';
 import { loadConfig, saveConfig, getConfigPath, recoverLegacyDataDir, isEncryptionAvailable } from './config-store';
 
@@ -61,6 +62,7 @@ export class ApplicationBootstrap {
   private _autoStart: AutoStartService | null = null;
   private _cfapi: CfApiRuntime | null = null;
   private _logger: FileLogger | null = null;
+  private _tray: TrayService | null = null;
 
   constructor(baseDir: string, engineCtor: typeof Engine) {
     this._baseDir = baseDir;
@@ -94,10 +96,43 @@ export class ApplicationBootstrap {
 
     this._createEngine();
     if (!this._mainWindow) this._createWindow();
+    this._createTray();
     this._engine?.resume().catch((err: unknown) => {
       this._log(`Falha ao retomar sessão: ${err instanceof Error ? err.message : String(err)}`);
     });
     this._initAutoUpdater();
+  }
+
+  /** Tray is optional sugar: a failure here must never stop the app booting. */
+  private _createTray(): void {
+    try {
+      this._tray = new TrayService(
+        () => this._mainWindow?.show(),
+        () => {
+          this._mainWindow?.show();
+          void this._handleLoggedIn();
+        },
+        () => { void this._engine?.unmount().catch(() => {}); },
+        () => app.quit(),
+      );
+      this._tray.create();
+      this._syncTrayStatus();
+    } catch (err) {
+      this._log(`Bandeja indisponível: ${err instanceof Error ? err.message : String(err)}`);
+      this._tray = null;
+    }
+  }
+
+  private _syncTrayStatus(): void {
+    const engine = this._engine;
+    if (!this._tray || !engine) return;
+    const mounted = Boolean(engine.mounter.letter) || Boolean(this._cfapi?.running);
+    const mode = engine.mounter.letter ? engine.mounter.mode : (this._cfapi?.running ? 'cfapi' : null);
+    this._tray.setStatus({
+      mounted,
+      mode,
+      syncRootPath: mode === 'cfapi' ? this._cfapi?.syncRootPath : null,
+    });
   }
 
   private _log(line: string): void {
@@ -230,6 +265,7 @@ export class ApplicationBootstrap {
 
   private _sendState(state: unknown): void {
     this._mainWindow?.webContents.send('estado', state);
+    this._syncTrayStatus();
   }
 
   private async _handleLoggedIn(): Promise<void> {
