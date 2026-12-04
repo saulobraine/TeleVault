@@ -19,6 +19,7 @@ export interface RuntimeOptions {
   modoMontagem: string;
   miniaturas: boolean;
   transfersSimultaneas: number;
+  syncRootPath: string;
 }
 
 interface OptionsManagerDeps {
@@ -89,6 +90,7 @@ export class OptionsManager {
     const cacheDir = cfg.pastaCache || cfg.cacheDir || this.deps.getMounter().cacheDir || this.defaultCacheDir();
     const letter = cfg.letraPreferida || cfg.letter || 'T';
     const mountMode = cfg.modoMontagem || cfg.mountMode || 'auto';
+    const syncRootPath = cfg.syncRootPath || '';
     return {
       autoMount: cfg.autoMount !== false,
       autoStart: cfg.autoStart === true,
@@ -99,6 +101,7 @@ export class OptionsManager {
       modoMontagem: mountMode,
       miniaturas: cfg.miniaturas !== false,
       transfersSimultaneas: clampTransfers(cfg.transfersSimultaneas),
+      syncRootPath,
     };
   }
 
@@ -141,8 +144,16 @@ export class OptionsManager {
     }
     const rawMode = 'modoMontagem' in o ? o.modoMontagem : ('mountMode' in o ? o.mountMode : undefined);
     if (rawMode !== undefined) {
-      cfg.modoMontagem = String(rawMode || 'auto');
-      cfg.mountMode = cfg.modoMontagem;
+      const mode = String(rawMode || 'auto');
+      if (mode === 'auto' || mode === 'rclone' || mode === 'cfapi') {
+        cfg.modoMontagem = mode;
+        cfg.mountMode = mode;
+      }
+    }
+    const rawSyncRoot = 'syncRootPath' in o ? o.syncRootPath : undefined;
+    if (rawSyncRoot !== undefined) {
+      const trimmed = String(rawSyncRoot || '').trim();
+      if (trimmed) cfg.syncRootPath = trimmed;
     }
     const rawCacheDir = 'pastaCache' in o ? o.pastaCache : ('cacheDir' in o ? o.cacheDir : undefined);
     if (rawCacheDir !== undefined) {

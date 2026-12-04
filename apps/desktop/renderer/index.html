@@ -979,6 +979,34 @@
             </div>
           </div>
 
+          <div class="subcard-cache">
+            <div class="subcard-cache-top">
+              <div>
+                <div class="flex-ico-gap8">
+                  <b>Modo de montagem</b>
+                  <span class="badge-green-sm">WINDOWS 10/11</span>
+                </div>
+                <small class="hint"><strong>Nativo (Cloud Files)</strong> mostra o TeleVault no Explorer como pasta sincronizada, com ícones de nuvem e "Liberar espaço". <strong>Letra de unidade</strong> usa rclone + WinFsp (modo clássico).</small>
+              </div>
+              <div class="calib-profile-seg" id="optMountModeSeg" role="group" aria-label="Modo de montagem">
+                <button type="button" class="calib-profile-btn active" data-mount-mode="rclone" aria-pressed="true">Letra de unidade</button>
+                <button type="button" class="calib-profile-btn" data-mount-mode="cfapi">Nativo</button>
+              </div>
+            </div>
+            <div class="calib-rows" id="optSyncRootRow">
+              <div class="calib-row">
+                <div class="calib-row-main">
+                  <div class="flex-ico-gap8"><b>Pasta sincronizada</b></div>
+                  <small class="hint">Onde o TeleVault aparece no Explorer quando o modo nativo está ativo.</small>
+                </div>
+                <div class="flex-ico-gap8">
+                  <input id="optSyncRootPath" type="text" class="mono-val" style="min-width:280px" readonly aria-label="Caminho da pasta sincronizada">
+                  <button type="button" class="sec" id="btnPickSyncRoot">Alterar…</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- Transferências simultâneas (ligado a opcoes.transfersSimultaneas) -->
           <div class="subcard-cache">
             <div class="subcard-cache-top">

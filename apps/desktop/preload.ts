@@ -20,6 +20,7 @@ const INVOKE_CHANNELS = Object.freeze([
   'stopReconnect',
   'autoStartState',
   'autoStartApply',
+  'escolherSyncRoot',
   'limparPrevias',
   'montar',
   'desmontar',

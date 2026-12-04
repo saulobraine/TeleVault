@@ -147,6 +147,9 @@ export function setupIpcHandlers(
   register('checkForUpdates', async () => handleCheckForUpdates(ctx));
   register('installUpdate', async () => handleInstallUpdate(ctx));
 
+  // SyncRoot folder picker (native CfApi mode)
+  register('escolherSyncRoot', async () => handleEscolherSyncRoot(ctx));
+
   // Auto-start
   register('autoStartState', async () => handleAutoStartState(ctx));
   register('autoStartApply', async (enabled: boolean) => handleAutoStartApply(ctx, enabled));
@@ -425,8 +428,18 @@ async function handleInstallUpdate(ctx: IpcContext): Promise<{ ok: boolean }> {
   return { ok: true };
 }
 
-async function handleAutoStartState(ctx: IpcContext): Promise<ReturnType<AutoStartService['getState']>> {
-  return ctx.autoStart.getState();
+async function handleEscolherSyncRoot(ctx: IpcContext): Promise<{ cancelled: boolean; path?: string }> {
+  const current = String(ctx.engine.config.syncRootPath || '');
+  const res = await dialog.showOpenDialog(ctx.bootstrap._mainWindow!, {
+    title: 'Escolher pasta sincronizada do TeleVault',
+    properties: ['openDirectory', 'createDirectory'],
+    defaultPath: current || app.getPath('home'),
+  });
+  if (res.canceled || !res.filePaths.length) return { cancelled: true };
+  return { cancelled: false, path: res.filePaths[0] };
+}
+
+async function handleAutoStartState(ctx: IpcContext): Promise<ReturnType<AutoStartService['getState']>> {  return ctx.autoStart.getState();
 }
 
 async function handleAutoStartApply(ctx: IpcContext, enabled: boolean): Promise<ReturnType<AutoStartService['apply']>> {

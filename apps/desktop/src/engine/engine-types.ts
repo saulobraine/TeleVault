@@ -28,6 +28,7 @@ export interface EngineConfig {
   lastBackupMsgId?: number | null;
   vault?: VaultMeta | null;
   masterKey?: unknown;
+  syncRootPath?: string;
   [key: string]: unknown;
 }
 

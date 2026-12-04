@@ -314,6 +314,8 @@ interface OptionsPayload {
   transfersSimultaneas?: number;
   tuning?: Record<string, unknown>;
   autoStartBloqueadoPeloWindows?: boolean;
+  modoMontagem?: string;
+  syncRootPath?: string;
 }
 
 interface SaveOptionsResponse {

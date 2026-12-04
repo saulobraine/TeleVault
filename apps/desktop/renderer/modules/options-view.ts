@@ -57,6 +57,7 @@ namespace TeleVaultUI {
     private _reqSeq: number;
     private _autoSaveTimer: ReturnType<typeof setTimeout> | null;
     private _loaded: boolean;
+    private _mountMode = 'rclone';
 
     constructor({ dom, ipc, toast, onLogout }: OptionsViewDeps) {
       this._dom = dom;
@@ -73,6 +74,7 @@ namespace TeleVaultUI {
       this._bindCacheControls();
       this._bindTransferControls();
       this._bindTuningControls();
+      this._bindMountModeControls();
       this._bindActionButtons();
     }
 
@@ -99,7 +101,43 @@ namespace TeleVaultUI {
       this._dom.byId<HTMLInputElement>('optThumbnails')!.checked = !!opts.miniaturas;
       this._updateCacheVisual(opts.cacheSizeGB);
       this._dom.byId<HTMLInputElement>('optTransfers')!.value = String(OptionsView.clampTransfers(opts.transfersSimultaneas));
+      this._applyMountMode(opts.modoMontagem, opts.syncRootPath);
       this._applyTuning(opts.tuning);
+    }
+
+    /** Native CfApi mode is Windows-only; hide the selector elsewhere. */
+    private _bindMountModeControls(): void {
+      const seg = this._dom.byId('optMountModeSeg');
+      if (!seg) return;
+      seg.querySelectorAll<HTMLButtonElement>('[data-mount-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this._applyMountMode(btn.dataset.mountMode, undefined);
+          this.saveCurrent({ silent: true });
+        });
+      });
+      this._dom.byId('btnPickSyncRoot')?.addEventListener('click', () => this._pickSyncRoot());
+    }
+
+    private _applyMountMode(mode: string | undefined, syncRootPath: string | undefined): void {
+      const normalized = mode === 'cfapi' ? 'cfapi' : 'rclone';
+      const seg = this._dom.byId('optMountModeSeg');
+      seg?.querySelectorAll<HTMLButtonElement>('[data-mount-mode]').forEach((btn) => {
+        const active = btn.dataset.mountMode === normalized;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+      this._mountMode = normalized;
+      const input = this._dom.byId<HTMLInputElement>('optSyncRootPath');
+      if (input && typeof syncRootPath === 'string') input.value = syncRootPath;
+      this._dom.byId('optSyncRootRow')?.classList.toggle('hidden', normalized !== 'cfapi');
+    }
+
+    private async _pickSyncRoot(): Promise<void> {
+      const res = await this._ipc.call<{ path?: string }>(this._dom.byId('btnPickSyncRoot'), 'escolherSyncRoot');
+      if (!res || typeof res.path !== 'string') return;
+      const input = this._dom.byId<HTMLInputElement>('optSyncRootPath');
+      if (input) input.value = res.path;
+      this.saveCurrent({ silent: true });
     }
 
     private _renderThumbnailInfo(state: RendererState): void {
@@ -345,12 +383,15 @@ namespace TeleVaultUI {
     }
 
     private _readFormPayload(transfersSimultaneas: number, tuning: Record<string, number>): OptionsPayload {
+      const syncRootInput = this._dom.byId<HTMLInputElement>('optSyncRootPath');
       return {
         autoMount: this._dom.byId<HTMLInputElement>('optAutoMount')!.checked,
         autoStart: this._dom.byId<HTMLInputElement>('optAutoStart')!.checked,
         cacheSizeGB: Math.max(1, Math.min(500, Number(this._dom.byId<HTMLInputElement>('optCache')!.value) || 10)),
         miniaturas: this._dom.byId<HTMLInputElement>('optThumbnails')!.checked,
         transfersSimultaneas,
+        modoMontagem: this._mountMode,
+        syncRootPath: syncRootInput ? syncRootInput.value.trim() : undefined,
         tuning,
       };
     }
