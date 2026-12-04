@@ -71,12 +71,14 @@ export class DriveTargetOpener {
   }
 
   private _joinMountPath(mountInfo: { letter: string; mode: string }, relPath: string): string {
-    const base = mountInfo.letter ? `${mountInfo.letter}:\\` : null;
-    if (!base) throw new Error('Caminho de montagem indisponível.');
+    const letter = mountInfo.letter;
+    if (!letter) throw new Error('Caminho de montagem indisponível.');
 
+    // The base separator must match the joiner, otherwise posix.join produces
+    // 'T:\/Pasta/...' on non-Windows hosts (e.g. the Linux CI runner).
     if (process.platform === 'win32') {
-      return path.win32.join(base, relPath);
+      return path.win32.join(`${letter}:\\`, relPath);
     }
-    return path.posix.join(base, relPath);
+    return path.posix.join(`${letter}:/`, relPath);
   }
 }
