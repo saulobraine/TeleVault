@@ -49,7 +49,7 @@ mod cfapi {
     use std::path::{Component, Path, PathBuf};
     use std::ptr;
     use windows::core::{GUID, PCWSTR};
-    use windows::Win32::Foundation::{NTSTATUS, STATUS_CLOUD_FILE_UNSUCCESSFUL};
+    use windows::Win32::Foundation::{HANDLE, NTSTATUS, STATUS_CLOUD_FILE_UNSUCCESSFUL};
     use windows::Win32::Storage::CloudFilters::*;
     use windows::Win32::Storage::FileSystem::{FILE_BASIC_INFO, FILE_ATTRIBUTE_NORMAL};
 
@@ -238,8 +238,7 @@ mod cfapi {
         Ok((parent, name))
     }
 
-    fn create_placeholder(cmd: &Value) -> Result<Value, String> {
-        let current = registered().lock().map_err(|_| "registration lock poisoned")?;
+    fn create_placeholder(cmd: &Value) -> Result<Value, String> {        let current = registered().lock().map_err(|_| "registration lock poisoned")?;
         let root = current.as_ref().ok_or("SyncRoot is not registered")?;
         let rel = field_string(cmd, "path")?;
         let size = cmd.get("size").and_then(Value::as_u64).ok_or("missing placeholder size")?;
@@ -353,6 +352,104 @@ mod cfapi {
         }
     }
 
+    /// Open a placeholder by SyncRoot-relative path. Everything that mutates a
+    /// placeholder's state goes through a real file handle, never the path alone.
+    fn open_placeholder(root: &Path, rel: &str) -> Result<(std::fs::File, PathBuf), String> {
+        let rel_path = Path::new(rel.trim_start_matches(['/', '\\']));
+        if rel_path.as_os_str().is_empty()
+            || rel_path.components().any(|c| !matches!(c, Component::Normal(_)))
+        {
+            return Err("placeholder path must be a non-empty relative path without dot segments".into());
+        }
+        let full = root.join(rel_path);
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&full)
+            .map_err(|e| format!("open placeholder {}: {e}", full.display()))?;
+        Ok((file, full))
+    }
+
+    /// CF_IN_SYNC_STATE_IN_SYNC = 1, NOT_IN_SYNC = 2 (cldapi.h).
+    fn set_in_sync_state(cmd: &Value) -> Result<Value, String> {
+        use std::os::windows::io::AsRawHandle;
+        let current = registered().lock().map_err(|_| "registration lock poisoned")?;
+        let root = current.as_ref().ok_or("SyncRoot is not registered")?;
+        let rel = field_string(cmd, "path")?;
+        let state = cmd.get("state").and_then(Value::as_u64).ok_or("missing in-sync state")?;
+        let insync_state = match state {
+            1 => CF_IN_SYNC_STATE_IN_SYNC,
+            2 => CF_IN_SYNC_STATE_NOT_IN_SYNC,
+            other => return Err(format!("invalid in-sync state: {other}")),
+        };
+        let (file, _) = open_placeholder(&root._config.root, rel)?;
+        let handle = HANDLE(file.as_raw_handle());
+        unsafe {
+            CfSetInSyncState(handle, insync_state, CF_SET_IN_SYNC_FLAG_NONE, None)
+                .map_err(|e| format!("CfSetInSyncState: {e}"))?;
+        }
+        Ok(json!({ "inSyncState": state, "path": rel }))
+    }
+
+    /// Pin state: CF_PIN_STATE_PINNED = 1, UNPINNED = 2, EXCLUDED = 3, INHERIT = 4.
+    fn set_pin_state(cmd: &Value) -> Result<Value, String> {
+        use std::os::windows::io::AsRawHandle;
+        let current = registered().lock().map_err(|_| "registration lock poisoned")?;
+        let root = current.as_ref().ok_or("SyncRoot is not registered")?;
+        let rel = field_string(cmd, "path")?;
+        let state = field_string(cmd, "pinState")?;
+        let pin = match state {
+            "pinned" => CF_PIN_STATE_PINNED,
+            "unpinned" => CF_PIN_STATE_UNPINNED,
+            "excluded" => CF_PIN_STATE_EXCLUDED,
+            "inherit" => CF_PIN_STATE_INHERIT,
+            other => return Err(format!("invalid pin state: {other}")),
+        };
+        let (file, _) = open_placeholder(&root._config.root, rel)?;
+        let handle = HANDLE(file.as_raw_handle());
+        unsafe {
+            CfSetPinState(handle, pin, CF_SET_PIN_FLAG_NONE, None)
+                .map_err(|e| format!("CfSetPinState: {e}"))?;
+        }
+        Ok(json!({ "pinState": state, "path": rel }))
+    }
+
+    /// "Sempre manter neste dispositivo": mark pinned and pull every byte locally.
+    fn hydrate_placeholder(cmd: &Value) -> Result<Value, String> {
+        use std::os::windows::io::AsRawHandle;
+        let current = registered().lock().map_err(|_| "registration lock poisoned")?;
+        let root = current.as_ref().ok_or("SyncRoot is not registered")?;
+        let rel = field_string(cmd, "path")?;
+        let (file, _) = open_placeholder(&root._config.root, rel)?;
+        let handle = HANDLE(file.as_raw_handle());
+        let size = file.metadata().map_err(|e| format!("stat placeholder: {e}"))?.len() as i64;
+        unsafe {
+            CfSetPinState(handle, CF_PIN_STATE_PINNED, CF_SET_PIN_FLAG_NONE, None)
+                .map_err(|e| format!("CfSetPinState: {e}"))?;
+            CfHydratePlaceholder(handle, 0, size, CF_HYDRATE_FLAG_NONE, None)
+                .map_err(|e| format!("CfHydratePlaceholder: {e}"))?;
+        }
+        Ok(json!({ "hydrated": true, "path": rel, "size": size }))
+    }
+
+    /// "Liberar espaço": unpin and dehydrate; the placeholder keeps its range source.
+    fn dehydrate_placeholder(cmd: &Value) -> Result<Value, String> {
+        use std::os::windows::io::AsRawHandle;
+        let current = registered().lock().map_err(|_| "registration lock poisoned")?;
+        let root = current.as_ref().ok_or("SyncRoot is not registered")?;
+        let rel = field_string(cmd, "path")?;
+        let (file, _) = open_placeholder(&root._config.root, rel)?;
+        let handle = HANDLE(file.as_raw_handle());
+        let size = file.metadata().map_err(|e| format!("stat placeholder: {e}"))?.len() as i64;
+        unsafe {
+            CfSetPinState(handle, CF_PIN_STATE_UNPINNED, CF_SET_PIN_FLAG_NONE, None)
+                .map_err(|e| format!("CfSetPinState: {e}"))?;
+            CfDehydratePlaceholder(handle, 0, size, CF_DEHYDRATE_FLAG_NONE, None)
+                .map_err(|e| format!("CfDehydratePlaceholder: {e}"))?;
+        }
+        Ok(json!({ "dehydrated": true, "path": rel }))
+    }
+
     pub(super) fn command(cmd: &Value) -> Result<Value, String> {
         match field_string(cmd, "action")? {
             "registerSyncRoot" => register(cmd),
@@ -360,6 +457,10 @@ mod cfapi {
             "querySyncRootRegistration" => query_sync_root(cmd),
             "removeSyncRoot" => remove_sync_root(cmd),
             "createPlaceholder" => create_placeholder(cmd),
+            "setInSyncState" => set_in_sync_state(cmd),
+            "setPinState" | "pin" | "unpin" => set_pin_state(cmd),
+            "hydratePlaceholder" | "pinFile" => hydrate_placeholder(cmd),
+            "dehydratePlaceholder" | "dehydrate" => dehydrate_placeholder(cmd),
             _ => Err("unsupported sidecar action".into()),
         }
     }
