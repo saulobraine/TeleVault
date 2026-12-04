@@ -279,8 +279,9 @@ export class ApplicationBootstrap {
     // Never run twice: CfApi and the letter mount are alternatives.
     if (this._cfapi?.running || engine.mounter.letter) return;
 
-    // Native mode is opt-in: the sidecar still returns "unsupported" for
-    // setInSyncState, so defaulting to it would break sync on the first event.
+    // Native mode is opt-in, chosen in Options. 'auto' and legacy configs stay
+    // on the rclone letter mount so an upgrade never changes mount behaviour
+    // underneath the user.
     if (engine.config.mountMode === 'cfapi' && this._cfapi) {
       const started = await this._cfapi.start();
       if (started) {
