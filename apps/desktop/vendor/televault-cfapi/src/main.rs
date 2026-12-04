@@ -435,6 +435,7 @@ mod cfapi {
     /// "Liberar espaço": unpin and dehydrate; the placeholder keeps its range source.
     fn dehydrate_placeholder(cmd: &Value) -> Result<Value, String> {
         use std::os::windows::io::AsRawHandle;
+        const ERROR_CLOUD_FILE_NOT_IN_SYNC: i32 = 0x8007_0179u32 as i32;
         let current = registered().lock().map_err(|_| "registration lock poisoned")?;
         let root = current.as_ref().ok_or("SyncRoot is not registered")?;
         let rel = field_string(cmd, "path")?;
@@ -444,8 +445,17 @@ mod cfapi {
         unsafe {
             CfSetPinState(handle, CF_PIN_STATE_UNPINNED, CF_SET_PIN_FLAG_NONE, None)
                 .map_err(|e| format!("CfSetPinState: {e}"))?;
-            CfDehydratePlaceholder(handle, 0, size, CF_DEHYDRATE_FLAG_NONE, None)
-                .map_err(|e| format!("CfDehydratePlaceholder: {e}"))?;
+            if let Err(e) = CfDehydratePlaceholder(handle, 0, size, CF_DEHYDRATE_FLAG_NONE, None) {
+                // Dehydrating a file with unsynced local changes would discard them;
+                // Windows refuses, and so do we — but say so in plain terms.
+                if e.code().0 == ERROR_CLOUD_FILE_NOT_IN_SYNC {
+                    return Err(
+                        "Não é possível liberar espaço: o arquivo tem alterações locais ainda não enviadas ao Telegram."
+                            .into(),
+                    );
+                }
+                return Err(format!("CfDehydratePlaceholder: {e}"));
+            }
         }
         Ok(json!({ "dehydrated": true, "path": rel }))
     }
