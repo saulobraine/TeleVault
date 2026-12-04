@@ -367,16 +367,22 @@ test('main.js valida caminho relativo (rejeita ..) e diferencia openDriveFile (s
   assert.equal(ctx.shellCalls.openPath.length, 0, 'shell.openPath não deve ser chamado em caminho inválido');
   assert.equal(ctx.shellCalls.showItemInFolder.length, 0, 'shell.showItemInFolder não deve ser chamado em caminho inválido');
 
+  // DriveTargetOpener joins with win32 separators on Windows and posix elsewhere,
+  // so the expected path has to follow the host platform.
+  const expectedFile = process.platform === 'win32'
+    ? /^T:\\Pasta\\Subpasta\\relatorio\.pdf$/i
+    : /^T:\/Pasta\/Subpasta\/relatorio\.pdf$/;
+
   const okFile = await openFileHandler({}, '/Pasta/Subpasta/relatorio.pdf');
   assert.equal(okFile.ok, true);
   assert.equal(ctx.shellCalls.openPath.length, 1);
-  assert.match(ctx.shellCalls.openPath[0], /^T:\\Pasta\\Subpasta\\relatorio\.pdf$/i);
+  assert.match(ctx.shellCalls.openPath[0], expectedFile);
   assert.equal(ctx.shellCalls.showItemInFolder.length, 0);
 
   const okFolder = await openFolderHandler({}, '/Pasta/Subpasta/relatorio.pdf');
   assert.equal(okFolder.ok, true);
   assert.equal(ctx.shellCalls.showItemInFolder.length, 1);
-  assert.match(ctx.shellCalls.showItemInFolder[0], /^T:\\Pasta\\Subpasta\\relatorio\.pdf$/i);
+  assert.match(ctx.shellCalls.showItemInFolder[0], expectedFile);
   assert.equal(ctx.shellCalls.openPath.length, 1);
 });
 
