@@ -79,37 +79,43 @@ test('upload-bridge: paths map from the SyncRoot to a WebDAV path', () => {
 test('upload-bridge: uploadFile PUTs the file with Bearer and exact Content-Length', async () => {
   const srv = await startServer(() => ({ status: 201 }));
   const dir = tmpDir();
-  const file = path.join(dir, 'hello.txt');
-  fs.writeFileSync(file, 'hello world');
-  const bridge = makeBridge(srv.baseUrl);
-  const res = await bridge.uploadFile(file);
-  await srv.close();
+  try {
+    const file = path.join(dir, 'hello.txt');
+    fs.writeFileSync(file, 'hello world');
+    const bridge = makeBridge(srv.baseUrl, { syncRootPath: dir });
+    const res = await bridge.uploadFile(file);
 
-  assert.equal(srv.seen.length, 1);
-  const req = srv.seen[0];
-  assert.equal(req.method, 'PUT');
-  assert.equal(req.url, '/hello.txt');
-  assert.equal(req.auth, 'Bearer tok-123');
-  assert.equal(req.contentLength, String('hello world'.length));
-  assert.equal(req.bytes, 'hello world'.length);
+    assert.equal(srv.seen.length, 1);
+    const req = srv.seen[0];
+    assert.equal(req.method, 'PUT');
+    assert.equal(req.url, '/hello.txt');
+    assert.equal(req.auth, 'Bearer tok-123');
+    assert.equal(req.contentLength, String('hello world'.length));
+    assert.equal(req.bytes, 'hello world'.length);
 
-  assert.equal(res.size, 11);
-  assert.ok(res.encSize > res.size, 'encSize must include per-block overhead');
-  assert.match(res.fileId, /^[0-9a-f]{32}$/);
-  fs.rmSync(dir, { recursive: true, force: true });
+    assert.equal(res.size, 11);
+    assert.ok(res.encSize > res.size, 'encSize must include per-block overhead');
+    assert.match(res.fileId, /^[0-9a-f]{32}$/);
+  } finally {
+    await srv.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('upload-bridge: uploadFile returns a stable fileId for the same path', async () => {
   const srv = await startServer(() => ({ status: 201 }));
   const dir = tmpDir();
-  const file = path.join(dir, 'x.bin');
-  fs.writeFileSync(file, 'abc');
-  const bridge = makeBridge(srv.baseUrl);
-  const a = await bridge.uploadFile(file);
-  const b = await bridge.uploadFile(file);
-  await srv.close();
-  assert.equal(a.fileId, b.fileId);
-  fs.rmSync(dir, { recursive: true, force: true });
+  try {
+    const file = path.join(dir, 'x.bin');
+    fs.writeFileSync(file, 'abc');
+    const bridge = makeBridge(srv.baseUrl, { syncRootPath: dir });
+    const a = await bridge.uploadFile(file);
+    const b = await bridge.uploadFile(file);
+    assert.equal(a.fileId, b.fileId);
+  } finally {
+    await srv.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('upload-bridge: deleteFile sends DELETE to the mapped path', async () => {

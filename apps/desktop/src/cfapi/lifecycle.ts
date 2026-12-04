@@ -111,6 +111,7 @@ export class CfApiLifecycle {
   }
 
   private _retry(): void {
+    if (!this._running || this._inFlight.size > 0) return;
     this._lastRetry = (this._cfg.now ?? Date.now)();
     const task = this._bridge
       .retryPending()

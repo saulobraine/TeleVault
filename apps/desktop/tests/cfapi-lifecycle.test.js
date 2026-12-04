@@ -100,7 +100,7 @@ test('lifecycle: a failed upload stays dirty and the retry timer recovers it', a
   const life = makeLifecycle(root, fakes);
   life.start();
   try {
-    const target = path.join(root, 'instavel.txt');
+    const target = path.join(root, 'instavel.txt').replace(/\\/g, '/');
     fakes.fail.upload.add(target);
     fs.writeFileSync(target, 'x');
     assert.ok(await waitFor(() => fakes.fail.upload.size === 1 && life.status().pendingOps === 1),
