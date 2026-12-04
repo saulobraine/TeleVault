@@ -134,7 +134,7 @@ export class ApplicationBootstrap {
 
     const configuredRoot = typeof config.syncRootPath === 'string' && config.syncRootPath
       ? config.syncRootPath
-      : defaultSyncRootPath();
+      : defaultSyncRootPath(process.env.APPDATA);
     this._cfapi = new CfApiRuntime(engine, {
       syncRootPath: configuredRoot,
       log: (...args: unknown[]) => this._log(`[cfapi] ${args.map(String).join(' ')}`),
@@ -168,6 +168,7 @@ export class ApplicationBootstrap {
     });
 
     app.on('before-quit', async () => {
+      await this._cfapi?.stop();
       if (this._engine) await this._engine.shutdown();
     });
 
@@ -238,8 +239,9 @@ export class ApplicationBootstrap {
     // Never run twice: CfApi and the letter mount are alternatives.
     if (this._cfapi?.running || engine.mounter.letter) return;
 
-    // Native mode first (Windows); fall through to the rclone letter mount.
-    if (engine.config.mountMode !== 'rclone' && this._cfapi) {
+    // Native mode is opt-in: the sidecar still returns "unsupported" for
+    // setInSyncState, so defaulting to it would break sync on the first event.
+    if (engine.config.mountMode === 'cfapi' && this._cfapi) {
       const started = await this._cfapi.start();
       if (started) {
         this._sendState(engine.state());

@@ -16,9 +16,12 @@ export interface CfApiRuntimeConfig {
   onStateChange?: () => void;
 }
 
-/** Default SyncRoot folder; one level under the profile, matching the installer registration. */
-export function defaultSyncRootPath(userProfile: string = process.env.USERPROFILE || ''): string {
-  return path.join(userProfile, brand.rootDisplayName);
+/**
+ * Default SyncRoot folder. Must match the path registered by build/installer.nsh,
+ * which uses `$APPDATA\TeleVault` — not the user profile root.
+ */
+export function defaultSyncRootPath(appDataDir: string = process.env.APPDATA || process.env.USERPROFILE || ''): string {
+  return path.join(appDataDir, brand.rootDisplayName);
 }
 
 /**
