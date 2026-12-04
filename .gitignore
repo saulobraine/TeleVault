@@ -8,6 +8,7 @@ Xerife-TeleDisco-*
 Thumbs.db
 apps/desktop/dist/
 apps/desktop/node_modules/
+apps/desktop/vendor/televault-cfapi/target/
 
 # tsc output (electron-builder packs after `npm run compile`; sources are the .ts files)
 apps/desktop/main.js

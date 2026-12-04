@@ -141,8 +141,8 @@ mod cfapi {
                 if provider != "TeleVault" && provider != "TeleVaultSyncRoot" && identity != SYNC_ROOT_IDENTITY {
                     return Err(format!("SyncRoot path is already registered by another provider ({provider})"));
                 }
-                // WinRT StorageProviderSyncRootManager and CfRegisterSyncRoot share
-                // the OS registry. UPDATE refreshes the existing same-path entry.
+                // This lookup is CFAPI-specific; a WinRT SyncRootManager entry may
+                // not be discoverable here. Use UPDATE only for a confirmed CFAPI root.
                 CF_REGISTER_FLAG_UPDATE
             }
             None => CF_REGISTER_FLAGS(0),
