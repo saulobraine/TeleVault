@@ -1,0 +1,58 @@
+{
+  "generatedBy": "apps/android/tools/gen-interop-fixture.js",
+  "constants": {
+    "masterKeyB64": "6ssPWxZ/H9Vd9WC4nJJenbuqZgzAJUyHgiKgivLDJ6Y=",
+    "fileKeyB64": "X2TPxpM9l1zLsIR8oqyExdXaNWX9V1bhF8cE28FGpFc=",
+    "fileId": "televault-test-file-0001",
+    "plainBlockB64": "VGVsZVZhdWx0IGludGVyb3A6IG8gbWVzbW8gYmxvY28gZGVjaWZyYSBlbSBXaW5kb3dzIGUgQW5kcm9pZC4gVGVsZVZhdWx0IGludGVyb3A6IG8gbWVzbW8gYmxvY28gZGVjaWZyYSBlbSBXaW5kb3dzIGUgQW5kcm9pZC4gVGVsZVZhdWx0IGludGVyb3A6IG8gbWVzbW8gYmxvY28gZGVjaWZyYSBlbSBXaW5kb3dzIGUgQW5kcm9pZC4gVGVsZVZhdWx0IGludGVyb3A6IG8gbWVzbW8gYmxvY28gZGVjaWZyYSBlbSBXaW5kb3dzIGUgQW5kcm9pZC4g",
+    "partIndex": 0,
+    "blockIndex": 2
+  },
+  "scrypt": {
+    "password": "correta cavalo bateria grampo",
+    "saltB64": "eJU6+/768WcTJV2uc3/8eLt5IvlrZt3uiy8IXJEYupc=",
+    "N": 32768,
+    "r": 8,
+    "p": 1,
+    "derivedKeyB64": "6ssPWxZ/H9Vd9WC4nJJenbuqZgzAJUyHgiKgivLDJ6Y="
+  },
+  "keyCheck": {
+    "v": 1,
+    "iv": "nDs31cJph6mohSm5",
+    "tag": "sYbnJqFcUUSHTVhCL7XcmA==",
+    "ct": "FxD5AGewshb+IpOpWIQooKhqz7Hc"
+  },
+  "wrappedFileKey": {
+    "v": 1,
+    "iv": "DAe49H8UUWMy60yT",
+    "tag": "+4lUJ1vIeFBupRUbCWpWnw==",
+    "ct": "mMegLOx6keBoZY10ZJ2A6c925/E4tYcEo1bNvKyhiT8="
+  },
+  "index": {
+    "payloadB64": "VFZMVDE+MwTDJsqsKqYr+bMvF7OrbTKeE8GqoQYU1/Bif9aIpWBXz/93NBVqg25bx8L654dimnblc5EG7IS/XYzv2Cr6i+xemleKmOolM51gZl9xwnvsTzZb+bOpxQi6egqQKN7su7i8nCmhqydJqJsuYRVQL4B5oc8WW32dYyO39jRhdcktDOhH3Z/MT82Z2J1+M7oNhdZPAsGUqhIhIxKgVp76GyaxR5tMDX8bZigh9G1RXP8aAwzxd7iCUCkTc9UYJCZ8VluT0V7KU0z3Xsjsf/Qjqk8gZUsB8AwKKk5fWSJ/8Q/MxfLif2EGu1BNK1jWQdMxEQ629w284QpiA1gSs4tpuMuOy0E8NhvgSbSnVCy5SCSGZ0jUxFZ8UZMBgHfvkoqmzrthD8XWSzo=",
+    "json": {
+      "v": 1,
+      "files": [
+        {
+          "id": "televault-test-file-0001",
+          "name": "relatorio.pdf",
+          "size": 1048576,
+          "parts": 1,
+          "blocks": 1
+        },
+        {
+          "id": "televault-test-file-0002",
+          "name": "foto de férias.jpg",
+          "size": 2048,
+          "parts": 1,
+          "blocks": 1
+        }
+      ],
+      "note": "índice criptografado"
+    },
+    "jsonText": "{\"v\":1,\"files\":[{\"id\":\"televault-test-file-0001\",\"name\":\"relatorio.pdf\",\"size\":1048576,\"parts\":1,\"blocks\":1},{\"id\":\"televault-test-file-0002\",\"name\":\"foto de férias.jpg\",\"size\":2048,\"parts\":1,\"blocks\":1}],\"note\":\"índice criptografado\"}"
+  },
+  "block": {
+    "encB64": "MfCXsGotDXDAMdCceHlzSRAD38zew+XpcR2mxUIDdQLGUmMgrr2Qt2KSPIspfVOJAmmViwNZVYgwmmiAg2keAemeG80wkC9EciG3a7himimcvazfcKnn9wd4wkePTqFIaOOnt9PHanukT2OiIUVGes0wDyWIIVPtcM+I/2iCj3fRBv6wkqP56/UJ3nBq0Urq+7pDsEfW9/bHWETnneGvQ/1Wr2OO0B46Hx258nW3M42WaqiqGreIAfxTrMCs5KPEFU/CiUdGBzLas7mNkNz4/rbi32JbVmwTAxsxB2nw8k9MN0kxTgi1enhkZ9Z/JFS6fjMMhNthwygsSddY/W650a1V9QhgCIlAWGdjNFJTMfp816/iUiIE+g=="
+  }
+}

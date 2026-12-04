@@ -1,0 +1,218 @@
+'use strict';
+// Runtime options manager: persists settings, propagates live upload limits,
+// migrates cache directories safely, and triggers mount/remount when needed.
+import fs = require('node:fs');
+import fsp = require('node:fs/promises');
+import path = require('node:path');
+import { clampTransfers } from '../mount';
+import type { Mounter } from '../mount';
+import type { DriveServer } from '../webdav';
+import type { EngineConfig } from './engine-types';
+
+export interface RuntimeOptions {
+  autoMount: boolean;
+  autoStart: boolean;
+  cacheSizeGB: number;
+  cacheMaxGb: number;
+  pastaCache: string;
+  letraPreferida: string;
+  modoMontagem: string;
+  miniaturas: boolean;
+  transfersSimultaneas: number;
+  syncRootPath: string;
+}
+
+interface OptionsManagerDeps {
+  dataDir: string;
+  getConfig: () => EngineConfig;
+  saveConfig: (cfg: EngineConfig) => void;
+  getServer: () => DriveServer | null;
+  getMounter: () => Mounter;
+  getStatus: () => string;
+  getVaultStatus: () => string;
+  hasApi: () => boolean;
+  setMiniaturas: (enabled: boolean) => void;
+  mount: (letter?: string) => Promise<unknown>;
+  unmount: () => Promise<void>;
+  startServer: () => Promise<void>;
+  emit: () => void;
+  log: (...args: unknown[]) => void;
+}
+
+function sanitizeDriveLetter(raw: unknown): string | null {
+  const clean = String(raw || '').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1);
+  return clean || null;
+}
+
+function clampCacheGb(raw: unknown): number {
+  return Math.max(1, Math.min(500, Number(raw) || 10));
+}
+
+async function moveEntry(src: string, dst: string): Promise<void> {
+  try {
+    await fsp.rename(src, dst);
+  } catch {
+    await fsp.cp(src, dst, { recursive: true, force: false });
+    await fsp.rm(src, { recursive: true, force: true });
+  }
+}
+
+async function migrateCacheDirectory(oldDir: string | null | undefined, newDir: string, log: (...args: unknown[]) => void): Promise<void> {
+  if (!newDir) return;
+  await fsp.mkdir(newDir, { recursive: true });
+  if (!oldDir || path.resolve(oldDir) === path.resolve(newDir) || !fs.existsSync(oldDir)) return;
+  let entries: string[];
+  try {
+    entries = await fsp.readdir(oldDir);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    await moveEntry(path.join(oldDir, name), path.join(newDir, name));
+  }
+  if (log) log(`Cache migrado para ${newDir}.`);
+}
+
+export class OptionsManager {
+  private readonly deps: OptionsManagerDeps;
+
+  constructor(deps: OptionsManagerDeps) {
+    this.deps = deps;
+  }
+
+  defaultCacheDir(): string {
+    return path.join(this.deps.dataDir, 'cache');
+  }
+
+  read(): RuntimeOptions {
+    const cfg = this.deps.getConfig();
+    const cacheGb = cfg.cacheSizeGB || 10;
+    const cacheDir = cfg.pastaCache || cfg.cacheDir || this.deps.getMounter().cacheDir || this.defaultCacheDir();
+    const letter = cfg.letraPreferida || cfg.letter || 'T';
+    const mountMode = cfg.modoMontagem || cfg.mountMode || 'auto';
+    const syncRootPath = cfg.syncRootPath || '';
+    return {
+      autoMount: cfg.autoMount !== false,
+      autoStart: cfg.autoStart === true,
+      cacheSizeGB: cacheGb,
+      cacheMaxGb: cacheGb,
+      pastaCache: cacheDir,
+      letraPreferida: letter,
+      modoMontagem: mountMode,
+      miniaturas: cfg.miniaturas !== false,
+      transfersSimultaneas: clampTransfers(cfg.transfersSimultaneas),
+      syncRootPath,
+    };
+  }
+
+  _snapshotMountState() {
+    const cfg = this.deps.getConfig();
+    const mounter = this.deps.getMounter();
+    return {
+      wasMounted: Boolean(mounter.letter) || this.deps.getStatus() === 'montado',
+      prevAutoMount: cfg.autoMount !== false,
+      prevCacheGb: cfg.cacheSizeGB || 10,
+      prevCacheDir: mounter.cacheDir || cfg.pastaCache || cfg.cacheDir || this.defaultCacheDir(),
+      prevLetter: cfg.letraPreferida || cfg.letter || 'T',
+      prevMode: cfg.modoMontagem || cfg.mountMode || 'auto',
+    };
+  }
+
+  _applyBasicFields(o: Record<string, unknown>, cfg: EngineConfig): void {
+    if ('autoMount' in o) cfg.autoMount = !!o.autoMount;
+    if ('autoStart' in o) cfg.autoStart = !!o.autoStart;
+    if ('miniaturas' in o) this.deps.setMiniaturas(!!o.miniaturas);
+    if ('transfersSimultaneas' in o) {
+      cfg.transfersSimultaneas = clampTransfers(o.transfersSimultaneas);
+      const server = this.deps.getServer();
+      if (server && typeof server.setMaxUploads === 'function') {
+        server.setMaxUploads(cfg.transfersSimultaneas);
+      }
+    }
+  }
+
+  _applyMountFields(o: Record<string, unknown>, cfg: EngineConfig): void {
+    const rawCacheGb = 'cacheMaxGb' in o ? o.cacheMaxGb : ('cacheSizeGB' in o ? o.cacheSizeGB : undefined);
+    if (rawCacheGb !== undefined) cfg.cacheSizeGB = clampCacheGb(rawCacheGb);
+    const rawLetter = 'letraPreferida' in o ? o.letraPreferida : ('letter' in o ? o.letter : undefined);
+    if (rawLetter !== undefined) {
+      const clean = sanitizeDriveLetter(rawLetter);
+      if (clean) {
+        cfg.letter = clean;
+        cfg.letraPreferida = clean;
+      }
+    }
+    const rawMode = 'modoMontagem' in o ? o.modoMontagem : ('mountMode' in o ? o.mountMode : undefined);
+    if (rawMode !== undefined) {
+      const mode = String(rawMode || 'auto');
+      if (mode === 'auto' || mode === 'rclone' || mode === 'cfapi') {
+        cfg.modoMontagem = mode;
+        cfg.mountMode = mode;
+      }
+    }
+    const rawSyncRoot = 'syncRootPath' in o ? o.syncRootPath : undefined;
+    if (rawSyncRoot !== undefined) {
+      const trimmed = String(rawSyncRoot || '').trim();
+      if (trimmed) cfg.syncRootPath = trimmed;
+    }
+    const rawCacheDir = 'pastaCache' in o ? o.pastaCache : ('cacheDir' in o ? o.cacheDir : undefined);
+    if (rawCacheDir !== undefined) {
+      const trimmed = String(rawCacheDir || '').trim();
+      cfg.pastaCache = trimmed || this.defaultCacheDir();
+      cfg.cacheDir = cfg.pastaCache;
+    }
+  }
+
+  _hasMountConfigChanged(snap: { prevCacheGb: number; prevLetter: string; prevMode: string }, cfg: EngineConfig): boolean {
+    const nextMode = cfg.modoMontagem || cfg.mountMode || 'auto';
+    const nextLetter = cfg.letraPreferida || cfg.letter || 'T';
+    return (cfg.cacheSizeGB || 10) !== snap.prevCacheGb
+      || nextLetter !== snap.prevLetter
+      || nextMode !== snap.prevMode;
+  }
+
+  async _applyCacheMigration(prevDir: string, nextDir: string): Promise<void> {
+    await migrateCacheDirectory(prevDir, nextDir, this.deps.log);
+    this.deps.getMounter().cacheDir = nextDir;
+  }
+
+  _canAutoMountNow(): boolean {
+    const cfg = this.deps.getConfig();
+    const status = this.deps.getStatus();
+    if (this.deps.getVaultStatus() !== 'desbloqueado') return false;
+    if (this.deps.getMounter().letter) return false;
+    if (status === 'conectado') return true;
+    return status === 'reconectando' && Boolean(cfg.session) && this.deps.hasApi();
+  }
+
+  async apply(options: Record<string, unknown> = {}): Promise<RuntimeOptions> {
+    const snap = this._snapshotMountState();
+    const cfg = this.deps.getConfig();
+    this._applyBasicFields(options, cfg);
+    this._applyMountFields(options, cfg);
+    this.deps.saveConfig(cfg);
+    this.deps.emit();
+
+    const nextCacheDir = cfg.pastaCache || cfg.cacheDir || snap.prevCacheDir;
+    const cacheDirChanged = path.resolve(nextCacheDir) !== path.resolve(snap.prevCacheDir);
+    const mountChanged = cacheDirChanged || this._hasMountConfigChanged(snap, cfg);
+
+    if (snap.wasMounted && mountChanged) {
+      await this.deps.unmount();
+      if (cacheDirChanged) await this._applyCacheMigration(snap.prevCacheDir, nextCacheDir);
+      await this.deps.mount(cfg.letter);
+      return this.read();
+    }
+
+    if (cacheDirChanged) await this._applyCacheMigration(snap.prevCacheDir, nextCacheDir);
+
+    if (!snap.prevAutoMount && cfg.autoMount === true && this._canAutoMountNow()) {
+      await this.deps.startServer();
+      await this.deps.mount(cfg.letter);
+    }
+
+    return this.read();
+  }
+}
+
+export { migrateCacheDirectory };

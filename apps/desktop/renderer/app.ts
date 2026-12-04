@@ -1,0 +1,204 @@
+// TypeScript (Browser), renderer/app.ts, TeleVault Renderer
+// Global script: TeleVaultUI is a namespace shared by the modules (see globals.d.ts).
+
+const SCREEN_MAP = {
+  unidade: 'screenDrive',
+  sync: 'screenSync',
+  opcoes: 'screenOptions',
+  registro: 'screenLog',
+  auditoria: 'screenAudit',
+};
+
+const CTRL_TAB_MAP = {
+  '1': 'unidade',
+  '2': 'sync',
+  '3': 'opcoes',
+  '4': 'registro',
+  '5': 'auditoria',
+};
+
+const SLASH_FOCUS_MAP = {
+  sync: 'chatFilter',
+  registro: 'logFilter',
+  auditoria: 'auditFilter',
+};
+
+class TeleVaultApp {
+  private _dom: TeleVaultUI.DomHelper;
+  private _toast: TeleVaultUI.ToastNotifier;
+  private _ipc: TeleVaultUI.IpcClient;
+  private _store: TeleVaultUI.StateStore;
+  private _views: AppViews;
+
+  constructor() {
+    this._dom = new TeleVaultUI.DomHelper();
+    this._toast = new TeleVaultUI.ToastNotifier();
+    this._ipc = new TeleVaultUI.IpcClient(window.api, this._dom, this._toast);
+    this._store = new TeleVaultUI.StateStore(this._dom);
+    this._views = this._createViews();
+  }
+
+  private _createViews(): AppViews {
+    const deps: RendererViewDeps = { dom: this._dom, ipc: this._ipc, toast: this._toast, store: this._store };
+    const vault = new TeleVaultUI.VaultView(deps);
+    return {
+      brand: new TeleVaultUI.BrandView(this._dom),
+      auth: new TeleVaultUI.AuthView(deps),
+      vault,
+      drive: new TeleVaultUI.DriveView(deps),
+      transfers: new TeleVaultUI.TransfersView(deps),
+      sync: new TeleVaultUI.SyncView(deps),
+      options: new TeleVaultUI.OptionsView({ ...deps, onLogout: () => vault.resetAll() }),
+      updates: new TeleVaultUI.UpdatesView(deps),
+      logs: new TeleVaultUI.LogsView(deps),
+      audit: new TeleVaultUI.AuditView(deps),
+    };
+  }
+
+  start(): void {
+    this._bindAllViews();
+    this._bindWindowControls();
+    this._bindNavigation();
+    this._bindKeyboardShortcuts();
+    this._ipc.raw.aoMudarEstado((state) => this.render(state));
+    this._ipc.call<RendererState>(null, 'estado').then((state) => {
+      if (state) this.render(state);
+    });
+  }
+
+  render(state: RendererState): void {
+    this._store.setState(state);
+    this._views.brand.render(state);
+    this._views.auth.render(state);
+    this._renderAuthenticatedScreen(state);
+    this._views.vault.render(state);
+    this._views.drive.render(state);
+    this._views.options.render(state);
+    this._views.updates.render(state);
+    this._views.transfers.onStateChange(state);
+    this._views.logs.render(state.log || []);
+  }
+
+  private _renderAuthenticatedScreen(state: RendererState): void {
+    if (!this._store.isLoggedIn(state)) return;
+    const screenId = (SCREEN_MAP as Record<string, string>)[this._store.screen] || 'screenDrive';
+    this._store.showScreen(screenId);
+    this._views.sync.render(state);
+    if (this._store.screen === 'auditoria') this._views.audit.renderTelemetry(state);
+  }
+
+  private _bindAllViews(): void {
+    this._views.auth.bind();
+    this._views.vault.bind();
+    this._views.drive.bind();
+    this._views.transfers.bind();
+    this._views.sync.bind();
+    this._views.options.bind();
+    this._views.updates.bind();
+    this._views.logs.bind();
+    this._views.audit.bind();
+  }
+
+  private _bindWindowControls(): void {
+    this._dom.byId('btnWinMin')!.onclick = () => this._ipc.raw.winMinimize();
+    this._dom.byId('btnWinMax')!.onclick = () => this._ipc.raw.winMaximize();
+    this._dom.byId('btnWinClose')!.onclick = () => this._ipc.raw.winClose();
+  }
+
+  private _bindNavigation(): void {
+    for (const btn of this._dom.queryAll('.nav')) {
+      btn.addEventListener('click', () => this._navigateTo(btn));
+    }
+  }
+
+  private _navigateTo(activeBtn: HTMLElement): void {
+    const state = this._store.state;
+    if (state && state.mounting && !state.mounted) return;
+    for (const btn of this._dom.queryAll('.nav')) {
+      btn.classList.toggle('active', btn === activeBtn);
+    }
+    const screen = activeBtn.dataset.tela || '';
+    this._store.setScreen(screen);
+    this._onScreenActivated(screen);
+    if (this._store.state) this.render(this._store.state);
+  }
+
+  private _onScreenActivated(screen: string): void {
+    if (screen === 'opcoes') this._views.options.load();
+    if (screen === 'sync') this._views.sync.ensureChatsLoaded();
+    if (screen === 'auditoria') this._views.audit.load();
+  }
+
+  private _bindKeyboardShortcuts(): void {
+    document.addEventListener('keydown', (e) => this._handleKeydown(e));
+  }
+
+  private _handleKeydown(e: KeyboardEvent): void {
+    const state = this._store.state;
+    if (state && state.mounting && !state.mounted) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      if (this._handleCtrlShortcut(e)) return;
+    }
+    if (this._isTypingFocused()) return;
+    this._handlePlainShortcut(e);
+  }
+
+  private _isTypingFocused(): boolean {
+    const tag = document.activeElement && document.activeElement.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  }
+
+  private _handleCtrlShortcut(e: KeyboardEvent): boolean {
+    if (this._trySwitchTabShortcut(e)) return true;
+    return this._tryActionShortcut(e);
+  }
+
+  private _trySwitchTabShortcut(e: KeyboardEvent): boolean {
+    const targetScreen = (CTRL_TAB_MAP as Record<string, string>)[e.key];
+    if (!targetScreen || !this._store.isLoggedIn()) return false;
+    e.preventDefault();
+    const btn = this._dom.query(`.nav[data-tela="${targetScreen}"]`);
+    if (btn) btn.click();
+    return true;
+  }
+
+  private _tryActionShortcut(e: KeyboardEvent): boolean {
+    const key = e.key.toLowerCase();
+    const screen = this._store.screen;
+    const actionMap: Record<string, string | null> = {
+      k: screen === 'registro' ? 'btnClearLogs' : null,
+      e: screen === 'auditoria' ? 'btnAuditExport' : null,
+      s: screen === 'sync' ? 'btnSyncNow' : null,
+    };
+    const btnId = actionMap[key];
+    if (!btnId) return false;
+    e.preventDefault();
+    this._dom.byId(btnId)!.click();
+    return true;
+  }
+
+  private _handlePlainShortcut(e: KeyboardEvent): void {
+    if (e.key === '/') {
+      this._focusScreenFilter(e);
+      return;
+    }
+    if (this._store.screen !== 'registro') return;
+    if (e.code === 'Space') this._triggerShortcutClick(e, 'btnPauseLogs');
+    if (e.key === 'End') this._triggerShortcutClick(e, 'btnLogEnd');
+  }
+
+  private _focusScreenFilter(e: KeyboardEvent): void {
+    const targetId = (SLASH_FOCUS_MAP as Record<string, string>)[this._store.screen];
+    if (!targetId) return;
+    e.preventDefault();
+    this._dom.byId(targetId)!.focus();
+  }
+
+  private _triggerShortcutClick(e: KeyboardEvent, buttonId: string): void {
+    e.preventDefault();
+    this._dom.byId(buttonId)!.click();
+  }
+}
+
+const app = new TeleVaultApp();
+app.start();

@@ -1,0 +1,84 @@
+'use strict';
+// Opens files/folders on the mounted drive using the correct path separator for the platform.
+
+import { shell } from 'electron';
+import * as path from 'path';
+import { Engine } from '../engine';
+
+/** Rejects absolute drive paths and any segment that escapes the mount root. */
+function isSafeRelativePath(relPath: string): boolean {
+  if (typeof relPath !== 'string' || relPath.length === 0) return false;
+  if (/^[A-Za-z]:/.test(relPath)) return false;
+  return relPath.split(/[\\/]/).every((p) => p !== '..');
+}
+
+export class DriveTargetOpener {
+  private readonly _engine: Engine;
+
+  constructor(engine: Engine) {
+    this._engine = engine;
+  }
+
+  async openDriveFile(relPath: string): Promise<{ ok: boolean; error?: string }> {
+    const mountInfo = this._getMountInfo();
+    if (!mountInfo) return { ok: false, error: 'Unidade não montada.' };
+    if (!isSafeRelativePath(relPath)) return { ok: false, error: 'Caminho inválido.' };
+
+    const fullPath = this._joinMountPath(mountInfo, relPath);
+    try {
+      await shell.openPath(fullPath);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  }
+
+  async openDriveFolder(relPath: string): Promise<{ ok: boolean; error?: string }> {
+    const mountInfo = this._getMountInfo();
+    if (!mountInfo) return { ok: false, error: 'Unidade não montada.' };
+    if (!isSafeRelativePath(relPath)) return { ok: false, error: 'Caminho inválido.' };
+
+    const fullPath = this._joinMountPath(mountInfo, relPath);
+    try {
+      shell.showItemInFolder(fullPath);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  }
+
+  async openMountPoint(): Promise<{ ok: boolean; error?: string }> {
+    const mountInfo = this._getMountInfo();
+    if (!mountInfo) return { ok: false, error: 'Unidade não montada.' };
+
+    const fullPath = this._joinMountPath(mountInfo, '');
+    try {
+      await shell.openPath(fullPath);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  }
+
+  private _getMountInfo(): { letter: string; mode: string } | null {
+    const state = this._engine.state();
+    const mounted = state.mounted as { letter?: unknown; mode?: unknown } | null | undefined;
+    if (!mounted) return null;
+    return {
+      letter: String(mounted.letter ?? ''),
+      mode: String(mounted.mode ?? ''),
+    };
+  }
+
+  private _joinMountPath(mountInfo: { letter: string; mode: string }, relPath: string): string {
+    const letter = mountInfo.letter;
+    if (!letter) throw new Error('Caminho de montagem indisponível.');
+
+    // The base separator must match the joiner, otherwise posix.join produces
+    // 'T:\/Pasta/...' on non-Windows hosts (e.g. the Linux CI runner).
+    if (process.platform === 'win32') {
+      return path.win32.join(`${letter}:\\`, relPath);
+    }
+    return path.posix.join(`${letter}:/`, relPath);
+  }
+}

@@ -1,0 +1,188 @@
+'use strict';
+// CfApi Phase 2 bridge: turns local filesystem events inside the SyncRoot into
+// CfApi state transitions and DriveServer uploads, keeping the sync-state table
+// in lockstep with every operation. Filesystem, server, and sidecar are all
+// injected so the bridge can run against fakes in tests.
+
+import type { SyncState, SyncStateTracker } from './sync-state';
+
+/** Minimal filesystem surface the watcher needs (injectable for tests). */
+export interface WatchFs {
+  stat(path: string): { isDirectory(): boolean; mtimeMs: number; size: number };
+  exists(path: string): boolean;
+}
+
+/** Local file event kinds emitted by the SyncRoot watcher. */
+export type LocalEventKind = 'create' | 'change' | 'rename' | 'delete';
+
+export interface LocalEvent {
+  readonly kind: LocalEventKind;
+  readonly path: string;
+  readonly fromPath?: string;
+  readonly at: number;
+}
+
+/** DriveServer call surface used by the bridge (a subset of the real class). */
+export interface UploadBridge {
+  uploadFile(path: string): Promise<{ fileId: string; encSize: number; size: number }>;
+  deleteFile(path: string): Promise<void>;
+  renameFile(from: string, to: string): Promise<void>;
+}
+
+/** cldapi state surface used by the bridge (implemented by the Rust sidecar). */
+export interface PlaceholderStateApi {
+  setInSyncState(path: string, state: number): Promise<void>;
+}
+
+export interface SyncBridgeConfig {
+  syncRootPath: string;
+  fs: WatchFs;
+  tracker: SyncStateTracker;
+  uploads: UploadBridge;
+  placeholders: PlaceholderStateApi;
+  toCfInSyncState(state: SyncState): number;
+  log: (...args: unknown[]) => void;
+  now?: () => number;
+}
+
+/** Absolute path of `rel` under the SyncRoot, normalized to forward slashes. */
+export function joinSyncRoot(syncRootPath: string, rel: string): string {
+  const root = syncRootPath.replace(/[\\/]+$/, '').replace(/\\/g, '/');
+  const child = rel.replace(/^[\\/]+/, '').replace(/\\/g, '/');
+  return `${root}/${child}`;
+}
+
+/** Paths an event touches: a rename claims both halves, everything else one. */
+function touchedPaths(event: LocalEvent): string[] {
+  return event.kind === 'rename' && event.fromPath ? [event.fromPath, event.path] : [event.path];
+}
+
+/** A dirty operation remembered for retry, keyed by the path it marked dirty. */
+interface PendingOp {
+  readonly kind: LocalEventKind;
+  readonly path: string;
+  readonly fromPath?: string;
+  readonly startPath: string;
+  readonly at: number;
+}
+
+/**
+ * Applies a local event: marks not-in-sync, forwards the change, then marks
+ * in-sync only after the placeholder write confirms. A failed forward leaves
+ * the path not-in-sync with its original operation remembered, so retry replays
+ * a delete as a delete instead of uploading a path that no longer exists.
+ *
+ * Every handle() call claims a fresh sequence for the paths it touches.
+ * Completions from an older sequence are discarded, so an older upload that
+ * finishes after a newer one failed cannot flip the path back to green.
+ */
+export class CfApiSyncBridge {
+  private readonly _cfg: SyncBridgeConfig;
+  private readonly _now: () => number;
+  private _seq = 0;
+  private readonly _pathSeq = new Map<string, number>();
+  private readonly _pendingOps = new Map<string, PendingOp>();
+
+  constructor(cfg: SyncBridgeConfig) {
+    this._cfg = cfg;
+    this._now = cfg.now ?? (() => Date.now());
+  }
+
+  async handle(event: LocalEvent): Promise<SyncState> {
+    const paths = touchedPaths(event);
+    const seq = ++this._seq;
+    for (const p of paths) this._pathSeq.set(p, seq);
+    if (event.kind === 'rename') return this._handleRename(event, paths, seq);
+    if (event.kind === 'delete') return this._handleDelete(event, paths, seq);
+    return this._handleUpload(event, paths, seq);
+  }
+
+  /** True once any path this operation owns has been claimed by a newer one. */
+  private _isStale(paths: string[], seq: number): boolean {
+    return paths.some((p) => this._pathSeq.get(p) !== seq);
+  }
+
+  private _handleUpload(event: LocalEvent, paths: string[], seq: number): Promise<SyncState> {
+    return this._run(event, paths, seq, event.at || this._now(), async () => {
+      await this._cfg.uploads.uploadFile(event.path);
+      return event.path;
+    });
+  }
+
+  private _handleDelete(event: LocalEvent, paths: string[], seq: number): Promise<SyncState> {
+    return this._run(event, paths, seq, event.at || this._now(), async () => {
+      await this._cfg.uploads.deleteFile(event.path);
+      this._cfg.tracker.forget(event.path);
+      return null;
+    });
+  }
+
+  private _handleRename(event: LocalEvent, paths: string[], seq: number): Promise<SyncState> {
+    const from = event.fromPath ?? event.path;
+    return this._run(event, paths, seq, event.at || this._now(), async () => {
+      await this._cfg.uploads.renameFile(from, event.path);
+      this._cfg.tracker.move(from, event.path);
+      return event.path;
+    });
+  }
+
+  /**
+   * NOT_IN_SYNC is written inside the try, so a sidecar rejection surfaces as a
+   * handled failure (path stays dirty) rather than an unhandled rejection.
+   * A pending op is keyed by `startPath` — the path actually marked dirty — so
+   * retry finds it again even when a rename never reached its destination.
+   */
+  private async _run(
+    event: LocalEvent,
+    paths: string[],
+    seq: number,
+    at: number,
+    forward: () => Promise<string | null>,
+  ): Promise<SyncState> {
+    const startPath = event.kind === 'rename' && event.fromPath ? event.fromPath : event.path;
+    const op: PendingOp = { kind: event.kind, path: event.path, fromPath: event.fromPath, startPath, at };
+    try {
+      if (this._isStale(paths, seq)) return 'not-in-sync';
+      await this._writePlaceholder(startPath, 'not-in-sync');
+      this._cfg.tracker.mark(startPath, 'not-in-sync', at);
+      this._pendingOps.set(startPath, op);
+      const finalPath = await forward();
+      if (finalPath === null) {
+        this._pendingOps.delete(startPath);
+        return 'in-sync';
+      }
+      // The forward may have been overtaken: only the newest owner goes green.
+      if (this._isStale(paths, seq)) return 'not-in-sync';
+      await this._writePlaceholder(finalPath, 'in-sync');
+      this._cfg.tracker.mark(finalPath, 'in-sync', this._now());
+      this._pendingOps.delete(startPath);
+      return 'in-sync';
+    } catch (e) {
+      this._cfg.log('CfApi sync: operação falhou:', event.kind, event.path, (e as Error).message);
+      if (!this._isStale(paths, seq)) {
+        this._cfg.tracker.mark(startPath, 'not-in-sync', this._now());
+        this._pendingOps.set(startPath, op);
+      }
+      return 'not-in-sync';
+    }
+  }
+
+  /** Writes the placeholder state; a rejection here must leave the path dirty. */
+  private async _writePlaceholder(path: string, state: SyncState): Promise<void> {
+    if (state === 'unknown') return;
+    await this._cfg.placeholders.setInSyncState(path, this._cfg.toCfInSyncState(state));
+  }
+
+  /** Replays every dirty path with its original operation kind. */
+  async retryPending(): Promise<{ retried: number; recovered: number }> {
+    let retried = 0;
+    let recovered = 0;
+    for (const op of [...this._pendingOps.values()]) {
+      if (this._cfg.tracker.stateOf(op.startPath) !== 'not-in-sync') continue;
+      retried++;
+      const state = await this.handle({ kind: op.kind, path: op.path, fromPath: op.fromPath, at: this._now() });
+      if (state === 'in-sync') recovered++;
+    }
+    return { retried, recovered };
+  }
+}

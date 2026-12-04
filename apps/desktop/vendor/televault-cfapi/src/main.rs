@@ -1,0 +1,584 @@
+#![cfg_attr(not(windows), allow(dead_code))]
+
+//! Minimal, real Windows Cloud Files provider sidecar.
+//! The process uses newline-delimited JSON on stdin/stdout. CfApi callbacks
+//! perform an authenticated byte-range GET against the loopback DriveServer.
+
+use serde_json::{json, Value};
+use std::io::{self, BufRead, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+const CF_TRANSFER_ALIGNMENT: u64 = 4096;
+
+/// Expand a requested Cloud Files range to the 4-KiB transfer alignment.
+/// The final range may be shorter only when it ends at the logical EOF.
+fn aligned_transfer_range(offset: i64, length: i64, file_size: i64) -> Result<(u64, u64), String> {
+    if offset < 0 || length <= 0 || file_size <= 0 {
+        return Err("FETCH_DATA range is empty or invalid".into());
+    }
+    let file_size = file_size as u64;
+    let requested_start = offset as u64;
+    if requested_start >= file_size {
+        return Err("FETCH_DATA offset is at or beyond EOF".into());
+    }
+
+    let start = (requested_start / CF_TRANSFER_ALIGNMENT) * CF_TRANSFER_ALIGNMENT;
+    let requested_end = requested_start.saturating_add(length as u64).min(file_size);
+    if requested_end <= start {
+        return Err("FETCH_DATA range does not overlap the file".into());
+    }
+    let rounded_end = requested_end
+        .saturating_add(CF_TRANSFER_ALIGNMENT - 1)
+        .checked_div(CF_TRANSFER_ALIGNMENT)
+        .unwrap_or(0)
+        .saturating_mul(CF_TRANSFER_ALIGNMENT)
+        .min(file_size);
+    let transfer_length = rounded_end.saturating_sub(start);
+    if transfer_length == 0 {
+        return Err("FETCH_DATA transfer range is empty".into());
+    }
+    Ok((start, transfer_length))
+}
+
+#[cfg(windows)]
+mod cfapi {
+    use super::*;
+    use std::ffi::c_void;
+    use std::path::{Component, Path, PathBuf};
+    use std::ptr;
+    use windows::core::{GUID, PCWSTR};
+    use windows::Win32::Foundation::{HANDLE, NTSTATUS, STATUS_CLOUD_FILE_UNSUCCESSFUL};
+    use windows::Win32::Storage::CloudFilters::*;
+    use windows::Win32::Storage::FileSystem::{FILE_BASIC_INFO, FILE_ATTRIBUTE_NORMAL};
+
+    struct CallbackConfig {
+        root: PathBuf,
+        base_url: String,
+        token: String,
+    }
+
+    struct RegisteredRoot {
+        connection: Option<CF_CONNECTION_KEY>,
+        _config: Box<CallbackConfig>,
+    }
+
+    static REGISTERED: OnceLock<Mutex<Option<RegisteredRoot>>> = OnceLock::new();
+    fn registered() -> &'static Mutex<Option<RegisteredRoot>> {
+        REGISTERED.get_or_init(|| Mutex::new(None))
+    }
+
+    fn wide(value: &str) -> Vec<u16> {
+        value.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn field_string<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
+        value.get(key).and_then(Value::as_str).ok_or_else(|| format!("missing string field: {key}"))
+    }
+
+    const SYNC_ROOT_IDENTITY: &[u8] = b"TeleVaultSyncRoot";
+
+    fn existing_sync_root(path: &[u16]) -> Option<(String, Vec<u8>)> {
+        let buffer_bytes = std::mem::size_of::<CF_SYNC_ROOT_STANDARD_INFO>() + 64 * 1024;
+        let mut buffer = vec![0u64; buffer_bytes.div_ceil(std::mem::size_of::<u64>())];
+        let buffer_len = (buffer.len() * std::mem::size_of::<u64>()) as u32;
+        let result = unsafe {
+            CfGetSyncRootInfoByPath(
+                PCWSTR::from_raw(path.as_ptr()),
+                CF_SYNC_ROOT_INFO_STANDARD,
+                buffer.as_mut_ptr().cast(),
+                buffer_len,
+                None,
+            )
+        };
+        if result.is_err() { return None; }
+        let info = unsafe { &*buffer.as_ptr().cast::<CF_SYNC_ROOT_STANDARD_INFO>() };
+        let name_len = info.ProviderName.iter().position(|c| *c == 0).unwrap_or(info.ProviderName.len());
+        let provider_name = String::from_utf16_lossy(&info.ProviderName[..name_len]);
+        let identity_len = info.SyncRootIdentityLength as usize;
+        let identity_start = std::mem::offset_of!(CF_SYNC_ROOT_STANDARD_INFO, SyncRootIdentity);
+        let bytes = buffer_len as usize;
+        if identity_len > bytes.saturating_sub(identity_start) { return None; }
+        let identity_ptr = unsafe { (buffer.as_ptr().cast::<u8>()).add(identity_start) };
+        let identity = unsafe { std::slice::from_raw_parts(identity_ptr, identity_len) }.to_vec();
+        Some((provider_name, identity))
+    }
+
+    fn register(cmd: &Value) -> Result<Value, String> {
+        let root = PathBuf::from(field_string(cmd, "path")?);
+        let base_url = field_string(cmd, "driveServerUrl")?.trim_end_matches('/').to_owned();
+        let token = field_string(cmd, "token")?.to_owned();
+        validate_local_url(&base_url)?;
+        std::fs::create_dir_all(&root).map_err(|e| format!("create SyncRoot: {e}"))?;
+
+        let mut current = registered().lock().map_err(|_| "registration lock poisoned")?;
+        if current.is_some() {
+            return Err("a SyncRoot is already registered in this sidecar".into());
+        }
+
+        let provider_name = wide("TeleVault");
+        let provider_version = wide(field_string(cmd, "version").unwrap_or("1.0.0"));
+        let root_identity = b"TeleVaultSyncRoot";
+        let mut registration = CF_SYNC_REGISTRATION::default();
+        registration.StructSize = std::mem::size_of::<CF_SYNC_REGISTRATION>() as u32;
+        registration.ProviderName = PCWSTR::from_raw(provider_name.as_ptr());
+        registration.ProviderVersion = PCWSTR::from_raw(provider_version.as_ptr());
+        registration.SyncRootIdentity = root_identity.as_ptr().cast();
+        registration.SyncRootIdentityLength = root_identity.len() as u32;
+        registration.ProviderId = GUID::from_u128(0x65a09e19_42fd_4a52_9b56_6e9fbab87c42);
+        let policies = CF_SYNC_POLICIES {
+            StructSize: std::mem::size_of::<CF_SYNC_POLICIES>() as u32,
+            Hydration: CF_HYDRATION_POLICY { Primary: CF_HYDRATION_POLICY_FULL, Modifier: CF_HYDRATION_POLICY_MODIFIER(0) },
+            Population: CF_POPULATION_POLICY { Primary: CF_POPULATION_POLICY_PARTIAL, Modifier: CF_POPULATION_POLICY_MODIFIER(0) },
+            InSync: CF_INSYNC_POLICY(0),
+            HardLink: CF_HARDLINK_POLICY(0),
+            PlaceholderManagement: CF_PLACEHOLDER_MANAGEMENT_POLICY(0),
+        };
+        let root_wide = wide(&root.to_string_lossy());
+        let register_flags = match existing_sync_root(&root_wide) {
+            Some((provider, identity)) => {
+                if provider != "TeleVault" && provider != "TeleVaultSyncRoot" && identity != SYNC_ROOT_IDENTITY {
+                    return Err(format!("SyncRoot path is already registered by another provider ({provider})"));
+                }
+                // This lookup is CFAPI-specific; a WinRT SyncRootManager entry may
+                // not be discoverable here. Use UPDATE only for a confirmed CFAPI root.
+                CF_REGISTER_FLAG_UPDATE
+            }
+            None => CF_REGISTER_FLAGS(0),
+        };
+        unsafe {
+            CfRegisterSyncRoot(PCWSTR::from_raw(root_wide.as_ptr()), &registration, &policies, register_flags)
+                .map_err(|e| format!("CfRegisterSyncRoot: {e}"))?;
+        }
+
+        let callbacks = [
+            CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_FETCH_DATA, Callback: Some(fetch_data) },
+            CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_NONE, Callback: None },
+        ];
+        let config = Box::new(CallbackConfig { root: root.clone(), base_url, token });
+        let callback_context = (&*config as *const CallbackConfig).cast::<c_void>();
+        let connection = unsafe {
+            match CfConnectSyncRoot(PCWSTR::from_raw(root_wide.as_ptr()), callbacks.as_ptr(), Some(callback_context), CF_CONNECT_FLAGS(0)) {
+                Ok(key) => key,
+                Err(e) => return Err(format!("CfConnectSyncRoot: {e}")),
+            }
+        };
+        *current = Some(RegisteredRoot { connection: Some(connection), _config: config });
+        Ok(json!({ "registered": true, "path": root }))
+    }
+
+    fn disconnect() -> Result<Value, String> {
+        let mut current = registered().lock().map_err(|_| "registration lock poisoned")?;
+        if let Some(root) = current.as_mut() {
+            if let Some(connection) = root.connection.take() {
+                if let Err(error) = unsafe { CfDisconnectSyncRoot(connection) } {
+                    root.connection = Some(connection);
+                    return Err(format!("CfDisconnectSyncRoot: {error}"));
+                }
+            }
+            // Registration is persistent and owned by installer/explicit removal;
+            // app shutdown only disconnects callbacks, it must not unregister it.
+            current.take();
+        }
+        Ok(json!({ "connected": false }))
+    }
+
+    fn query_sync_root(cmd: &Value) -> Result<Value, String> {
+        let path = wide(field_string(cmd, "path")?);
+        match existing_sync_root(&path) {
+            Some((provider, identity)) => Ok(json!({
+                "registered": true,
+                "provider": provider,
+                "identityMatches": identity == SYNC_ROOT_IDENTITY,
+            })),
+            None => Ok(json!({ "registered": false })),
+        }
+    }
+
+    fn remove_sync_root(cmd: &Value) -> Result<Value, String> {
+        let root_path = PathBuf::from(field_string(cmd, "path")?);
+        let root_wide = wide(&root_path.to_string_lossy());
+        let existing = existing_sync_root(&root_wide);
+        if let Some((provider, identity)) = existing {
+            if provider != "TeleVault" && provider != "TeleVaultSyncRoot" && identity != SYNC_ROOT_IDENTITY {
+                return Err(format!("refusing to unregister a root owned by another provider ({provider})"));
+            }
+        } else {
+            return Ok(json!({ "removed": false }));
+        }
+        let mut current = registered().lock().map_err(|_| "registration lock poisoned")?;
+        if let Some(root) = current.as_mut() {
+            if root._config.root != root_path {
+                return Err("refusing to unregister a different active SyncRoot".into());
+            }
+            if let Some(connection) = root.connection.take() {
+                if let Err(error) = unsafe { CfDisconnectSyncRoot(connection) } {
+                    root.connection = Some(connection);
+                    return Err(format!("CfDisconnectSyncRoot: {error}"));
+                }
+            }
+        }
+        unsafe {
+            CfUnregisterSyncRoot(PCWSTR::from_raw(root_wide.as_ptr()))
+                .map_err(|e| format!("CfUnregisterSyncRoot: {e}"))?;
+        }
+        current.take();
+        Ok(json!({ "removed": true }))
+    }
+
+    fn relative_path(root: &Path, rel: &str) -> Result<(PathBuf, String), String> {
+        let rel_path = Path::new(rel.trim_start_matches(['/', '\\']));
+        if rel_path.as_os_str().is_empty() || rel_path.components().any(|c| !matches!(c, Component::Normal(_))) {
+            return Err("placeholder path must be a non-empty relative path without dot segments".into());
+        }
+        let full = root.join(rel_path);
+        let parent = full.parent().ok_or("placeholder has no parent")?.to_path_buf();
+        let name = full.file_name().ok_or("placeholder has no filename")?.to_string_lossy().into_owned();
+        Ok((parent, name))
+    }
+
+    fn create_placeholder(cmd: &Value) -> Result<Value, String> {        let current = registered().lock().map_err(|_| "registration lock poisoned")?;
+        let root = current.as_ref().ok_or("SyncRoot is not registered")?;
+        let rel = field_string(cmd, "path")?;
+        let size = cmd.get("size").and_then(Value::as_u64).ok_or("missing placeholder size")?;
+        let (parent, name) = relative_path(&root._config.root, rel)?;
+        std::fs::create_dir_all(&parent).map_err(|e| format!("create placeholder parent: {e}"))?;
+        let parent_wide = wide(&parent.to_string_lossy());
+        let name_wide = wide(&name);
+        // File identity is the canonical WebDAV path, consumed by FETCH_DATA.
+        let identity = rel.replace('\\', "/");
+        let identity_bytes = identity.as_bytes();
+        let metadata = CF_FS_METADATA {
+            BasicInfo: FILE_BASIC_INFO { FileAttributes: FILE_ATTRIBUTE_NORMAL.0, ..Default::default() },
+            FileSize: size as i64,
+        };
+        let mut item = CF_PLACEHOLDER_CREATE_INFO {
+            RelativeFileName: PCWSTR::from_raw(name_wide.as_ptr()),
+            FsMetadata: metadata,
+            FileIdentity: identity_bytes.as_ptr().cast(),
+            FileIdentityLength: identity_bytes.len() as u32,
+            Flags: CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC | CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE,
+            ..Default::default()
+        };
+        let mut processed = 0u32;
+        unsafe {
+            CfCreatePlaceholders(PCWSTR::from_raw(parent_wide.as_ptr()), std::slice::from_mut(&mut item), CF_CREATE_FLAG_NONE, Some(&mut processed))
+                .map_err(|e| format!("CfCreatePlaceholders: {e}"))?;
+        }
+        if item.Result.is_err() {
+            return Err(format!("CfCreatePlaceholders item failed: {:?}", item.Result));
+        }
+        Ok(json!({ "created": true, "path": rel, "processed": processed }))
+    }
+
+    unsafe extern "system" fn fetch_data(info: *const CF_CALLBACK_INFO, params: *const CF_CALLBACK_PARAMETERS) {
+        let result = std::panic::catch_unwind(|| unsafe { do_fetch_data(info, params) });
+        if let Err(payload) = result {
+            eprintln!("FETCH_DATA callback panic: {}", panic_text(payload));
+        }
+    }
+
+    fn panic_text(value: Box<dyn std::any::Any + Send>) -> String {
+        value.downcast_ref::<&str>().map(|s| s.to_string())
+            .or_else(|| value.downcast_ref::<String>().cloned()).unwrap_or_else(|| "unknown panic".into())
+    }
+
+    unsafe fn do_fetch_data(info: *const CF_CALLBACK_INFO, params: *const CF_CALLBACK_PARAMETERS) {
+        if info.is_null() || params.is_null() { return; }
+        let info = unsafe { &*info };
+        let params = unsafe { &*params };
+        let fetch = unsafe { params.Anonymous.FetchData };
+        let identity = if info.FileIdentity.is_null() || info.FileIdentityLength == 0 {
+            Err("placeholder file identity is missing".to_owned())
+        } else {
+            let bytes = unsafe { std::slice::from_raw_parts(info.FileIdentity.cast::<u8>(), info.FileIdentityLength as usize) };
+            std::str::from_utf8(bytes).map(str::to_owned).map_err(|e| e.to_string())
+        };
+        let aligned = aligned_transfer_range(fetch.RequiredFileOffset, fetch.RequiredLength, info.FileSize);
+        // Even an error completion must carry a structurally valid, aligned range.
+        let fallback = aligned.as_ref().copied().unwrap_or((
+            0,
+            (info.FileSize.max(0) as u64).min(CF_TRANSFER_ALIGNMENT),
+        ));
+        let data = identity.and_then(|path| {
+            let (start, length) = aligned?;
+            let runtime = unsafe { &*(info.CallbackContext.cast::<CallbackConfig>()) };
+            let end = start.saturating_add(length).saturating_sub(1);
+            drive_range_get(&runtime.base_url, &runtime.token, &path, start, end).map(|bytes| (start, bytes))
+        });
+
+        let (offset, bytes, status, transfer_length) = match data {
+            Ok((offset, bytes)) => {
+                let length = bytes.len() as i64;
+                (offset, bytes, NTSTATUS(0), length)
+            }
+            Err(error) => {
+                eprintln!("FETCH_DATA failed: {error}");
+                (
+                    fallback.0,
+                    Vec::new(),
+                    STATUS_CLOUD_FILE_UNSUCCESSFUL,
+                    fallback.1 as i64,
+                )
+            }
+        };
+        let mut operation = CF_OPERATION_INFO {
+            StructSize: std::mem::size_of::<CF_OPERATION_INFO>() as u32,
+            Type: CF_OPERATION_TYPE_TRANSFER_DATA,
+            ConnectionKey: info.ConnectionKey,
+            TransferKey: info.TransferKey,
+            CorrelationVector: info.CorrelationVector,
+            SyncStatus: ptr::null(),
+            RequestKey: info.RequestKey,
+        };
+        let transfer = CF_OPERATION_PARAMETERS_0_0 {
+            Flags: CF_OPERATION_TRANSFER_DATA_FLAG_NONE,
+            CompletionStatus: status,
+            Buffer: if bytes.is_empty() { ptr::null() } else { bytes.as_ptr().cast() },
+            Offset: offset as i64,
+            Length: transfer_length,
+        };
+        let mut parameters = CF_OPERATION_PARAMETERS {
+            // CF_OPERATION_PARAMETERS includes ParamSize (4 bytes) and alignment
+            // padding before the union; the SDK contract requires the offset plus
+            // the active union member size, not just the member size.
+            ParamSize: (std::mem::offset_of!(CF_OPERATION_PARAMETERS, Anonymous)
+                + std::mem::size_of::<CF_OPERATION_PARAMETERS_0_0>()) as u32,
+            Anonymous: CF_OPERATION_PARAMETERS_0 { TransferData: transfer },
+        };
+        if let Err(error) = unsafe { CfExecute(&mut operation, &mut parameters) } {
+            eprintln!("CfExecute TRANSFER_DATA failed: {error}");
+        }
+    }
+
+    /// Open a placeholder by SyncRoot-relative path. Everything that mutates a
+    /// placeholder's state goes through a real file handle, never the path alone.
+    fn open_placeholder(root: &Path, rel: &str) -> Result<(std::fs::File, PathBuf), String> {
+        let rel_path = Path::new(rel.trim_start_matches(['/', '\\']));
+        if rel_path.as_os_str().is_empty()
+            || rel_path.components().any(|c| !matches!(c, Component::Normal(_)))
+        {
+            return Err("placeholder path must be a non-empty relative path without dot segments".into());
+        }
+        let full = root.join(rel_path);
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&full)
+            .map_err(|e| format!("open placeholder {}: {e}", full.display()))?;
+        Ok((file, full))
+    }
+
+    /// CF_IN_SYNC_STATE_IN_SYNC = 1, NOT_IN_SYNC = 2 (cldapi.h).
+    fn set_in_sync_state(cmd: &Value) -> Result<Value, String> {
+        use std::os::windows::io::AsRawHandle;
+        let current = registered().lock().map_err(|_| "registration lock poisoned")?;
+        let root = current.as_ref().ok_or("SyncRoot is not registered")?;
+        let rel = field_string(cmd, "path")?;
+        let state = cmd.get("state").and_then(Value::as_u64).ok_or("missing in-sync state")?;
+        let insync_state = match state {
+            1 => CF_IN_SYNC_STATE_IN_SYNC,
+            2 => CF_IN_SYNC_STATE_NOT_IN_SYNC,
+            other => return Err(format!("invalid in-sync state: {other}")),
+        };
+        let (file, _) = open_placeholder(&root._config.root, rel)?;
+        let handle = HANDLE(file.as_raw_handle());
+        unsafe {
+            CfSetInSyncState(handle, insync_state, CF_SET_IN_SYNC_FLAG_NONE, None)
+                .map_err(|e| format!("CfSetInSyncState: {e}"))?;
+        }
+        Ok(json!({ "inSyncState": state, "path": rel }))
+    }
+
+    /// Pin state: CF_PIN_STATE_PINNED = 1, UNPINNED = 2, EXCLUDED = 3, INHERIT = 4.
+    fn set_pin_state(cmd: &Value) -> Result<Value, String> {
+        use std::os::windows::io::AsRawHandle;
+        let current = registered().lock().map_err(|_| "registration lock poisoned")?;
+        let root = current.as_ref().ok_or("SyncRoot is not registered")?;
+        let rel = field_string(cmd, "path")?;
+        let state = field_string(cmd, "pinState")?;
+        let pin = match state {
+            "pinned" => CF_PIN_STATE_PINNED,
+            "unpinned" => CF_PIN_STATE_UNPINNED,
+            "excluded" => CF_PIN_STATE_EXCLUDED,
+            "inherit" => CF_PIN_STATE_INHERIT,
+            other => return Err(format!("invalid pin state: {other}")),
+        };
+        let (file, _) = open_placeholder(&root._config.root, rel)?;
+        let handle = HANDLE(file.as_raw_handle());
+        unsafe {
+            CfSetPinState(handle, pin, CF_SET_PIN_FLAG_NONE, None)
+                .map_err(|e| format!("CfSetPinState: {e}"))?;
+        }
+        Ok(json!({ "pinState": state, "path": rel }))
+    }
+
+    /// "Sempre manter neste dispositivo": mark pinned and pull every byte locally.
+    fn hydrate_placeholder(cmd: &Value) -> Result<Value, String> {
+        use std::os::windows::io::AsRawHandle;
+        let current = registered().lock().map_err(|_| "registration lock poisoned")?;
+        let root = current.as_ref().ok_or("SyncRoot is not registered")?;
+        let rel = field_string(cmd, "path")?;
+        let (file, _) = open_placeholder(&root._config.root, rel)?;
+        let handle = HANDLE(file.as_raw_handle());
+        let size = file.metadata().map_err(|e| format!("stat placeholder: {e}"))?.len() as i64;
+        unsafe {
+            CfSetPinState(handle, CF_PIN_STATE_PINNED, CF_SET_PIN_FLAG_NONE, None)
+                .map_err(|e| format!("CfSetPinState: {e}"))?;
+            CfHydratePlaceholder(handle, 0, size, CF_HYDRATE_FLAG_NONE, None)
+                .map_err(|e| format!("CfHydratePlaceholder: {e}"))?;
+        }
+        Ok(json!({ "hydrated": true, "path": rel, "size": size }))
+    }
+
+    /// "Liberar espaço": unpin and dehydrate; the placeholder keeps its range source.
+    fn dehydrate_placeholder(cmd: &Value) -> Result<Value, String> {
+        use std::os::windows::io::AsRawHandle;
+        const ERROR_CLOUD_FILE_NOT_IN_SYNC: i32 = 0x8007_0179u32 as i32;
+        let current = registered().lock().map_err(|_| "registration lock poisoned")?;
+        let root = current.as_ref().ok_or("SyncRoot is not registered")?;
+        let rel = field_string(cmd, "path")?;
+        let (file, _) = open_placeholder(&root._config.root, rel)?;
+        let handle = HANDLE(file.as_raw_handle());
+        let size = file.metadata().map_err(|e| format!("stat placeholder: {e}"))?.len() as i64;
+        unsafe {
+            CfSetPinState(handle, CF_PIN_STATE_UNPINNED, CF_SET_PIN_FLAG_NONE, None)
+                .map_err(|e| format!("CfSetPinState: {e}"))?;
+            if let Err(e) = CfDehydratePlaceholder(handle, 0, size, CF_DEHYDRATE_FLAG_NONE, None) {
+                // Dehydrating a file with unsynced local changes would discard them;
+                // Windows refuses, and so do we — but say so in plain terms.
+                if e.code().0 == ERROR_CLOUD_FILE_NOT_IN_SYNC {
+                    return Err(
+                        "Não é possível liberar espaço: o arquivo tem alterações locais ainda não enviadas ao Telegram."
+                            .into(),
+                    );
+                }
+                return Err(format!("CfDehydratePlaceholder: {e}"));
+            }
+        }
+        Ok(json!({ "dehydrated": true, "path": rel }))
+    }
+
+    pub(super) fn command(cmd: &Value) -> Result<Value, String> {
+        match field_string(cmd, "action")? {
+            "registerSyncRoot" => register(cmd),
+            "disconnectSyncRoot" | "unregisterSyncRoot" => disconnect(),
+            "querySyncRootRegistration" => query_sync_root(cmd),
+            "removeSyncRoot" => remove_sync_root(cmd),
+            "createPlaceholder" => create_placeholder(cmd),
+            "setInSyncState" => set_in_sync_state(cmd),
+            "setPinState" | "pin" | "unpin" => set_pin_state(cmd),
+            "hydratePlaceholder" | "pinFile" => hydrate_placeholder(cmd),
+            "dehydratePlaceholder" | "dehydrate" => dehydrate_placeholder(cmd),
+            _ => Err("unsupported sidecar action".into()),
+        }
+    }
+
+    fn drive_range_get(base_url: &str, token: &str, remote_path: &str, start: u64, end: u64) -> Result<Vec<u8>, String> {
+        let authority = base_url.strip_prefix("http://").ok_or("DriveServer URL must use http on loopback")?;
+        let (host_port, _) = authority.split_once('/').unwrap_or((authority, ""));
+        let (host, port) = host_port.rsplit_once(':').ok_or("DriveServer URL must include an explicit port")?;
+        let port: u16 = port.parse().map_err(|_| "invalid DriveServer port")?;
+        if !matches!(host, "127.0.0.1" | "localhost" | "[::1]") { return Err("DriveServer must bind to loopback".into()); }
+        let address = (host.trim_matches(['[', ']']), port).to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or("DriveServer loopback did not resolve")?;
+        let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(10)).map_err(|e| format!("connect DriveServer: {e}"))?;
+        stream.set_read_timeout(Some(Duration::from_secs(60))).map_err(|e| e.to_string())?;
+        stream.set_write_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
+        let uri = encode_path(remote_path);
+        write!(stream, "GET {uri} HTTP/1.1\r\nHost: {host_port}\r\nAuthorization: Bearer {token}\r\nRange: bytes={start}-{end}\r\nConnection: close\r\n\r\n").map_err(|e| e.to_string())?;
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).map_err(|e| format!("read DriveServer response: {e}"))?;
+        let split = response.windows(4).position(|w| w == b"\r\n\r\n").ok_or("invalid HTTP response from DriveServer")?;
+        let headers = std::str::from_utf8(&response[..split]).map_err(|e| e.to_string())?;
+        let status = headers.lines().next().and_then(|l| l.split_whitespace().nth(1)).and_then(|s| s.parse::<u16>().ok()).ok_or("invalid HTTP status")?;
+        if status != 206 { return Err(format!("DriveServer Range GET returned HTTP {status}, expected 206")); }
+        let body = response.split_off(split + 4);
+        let expected = end.saturating_sub(start) + 1;
+        if body.len() as u64 != expected { return Err(format!("DriveServer returned {} bytes, expected {expected}", body.len())); }
+        Ok(body)
+    }
+
+    pub(super) fn encode_path(path: &str) -> String {
+        let mut out = String::new();
+        for byte in path.replace('\\', "/").bytes() {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~') {
+                out.push(byte as char);
+            } else {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        if out.starts_with('/') { out } else { format!("/{out}") }
+    }
+
+    fn validate_local_url(url: &str) -> Result<(), String> {
+        let authority = url.strip_prefix("http://").ok_or("DriveServer URL must use http")?.split('/').next().unwrap_or("");
+        let host = authority.rsplit_once(':').map(|(h, _)| h).unwrap_or(authority);
+        if !matches!(host, "127.0.0.1" | "localhost" | "[::1]") { return Err("DriveServer URL must target loopback".into()); }
+        Ok(())
+    }
+}
+
+fn main() {
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    let _ = writeln!(out, "{}", json!({ "ready": true, "version": env!("CARGO_PKG_VERSION") }));
+    let _ = out.flush();
+
+    for line in io::stdin().lock().lines() {
+        let line = match line { Ok(line) => line, Err(error) => { eprintln!("stdin read failed: {error}"); break; } };
+        if line.trim().is_empty() { continue; }
+        let cmd: Value = match serde_json::from_str(&line) {
+            Ok(cmd) => cmd,
+            Err(error) => {
+                let _ = writeln!(out, "{}", json!({ "ok": false, "error": format!("invalid JSON: {error}") }));
+                let _ = out.flush();
+                continue;
+            }
+        };
+        let id = cmd.get("id").cloned().unwrap_or(Value::Null);
+        #[cfg(windows)]
+        let result = cfapi::command(&cmd);
+        #[cfg(not(windows))]
+        let result: Result<Value, String> = Err("CfApi sidecar can only run on Windows".into());
+        let response = match result {
+            Ok(value) => json!({ "id": id, "ok": true, "result": value }),
+            Err(error) => json!({ "id": id, "ok": false, "error": error }),
+        };
+        let _ = writeln!(out, "{response}");
+        let _ = out.flush();
+    }
+    #[cfg(windows)]
+    let _ = cfapi::command(&json!({ "action": "disconnectSyncRoot" }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn expands_transfer_range_to_4k_boundaries() {
+        let (offset, length) = aligned_transfer_range(5000, 100, 40_000).unwrap();
+        assert_eq!((offset, length), (4096, 4096));
+        assert_eq!(offset % CF_TRANSFER_ALIGNMENT, 0);
+        assert_eq!(length % CF_TRANSFER_ALIGNMENT, 0);
+    }
+
+    #[test]
+    fn clamps_transfer_range_at_eof_and_allows_short_final_chunk() {
+        let (offset, length) = aligned_transfer_range(8192, 4096, 10_000).unwrap();
+        assert_eq!((offset, length), (8192, 1808));
+        assert_eq!(offset + length, 10_000);
+    }
+
+    #[test]
+    fn rejects_empty_or_beyond_eof_fetches() {
+        assert!(aligned_transfer_range(0, 0, 4096).is_err());
+        assert!(aligned_transfer_range(4096, 1, 4096).is_err());
+    }
+
+    #[test]
+    fn percent_encodes_each_path_segment_but_preserves_slashes() {
+        #[cfg(windows)]
+        assert_eq!(cfapi::encode_path("/My folder/á.txt"), "/My%20folder/%C3%A1.txt");
+    }
+}

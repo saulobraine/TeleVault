@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TeleVault</string>
+
+    <!-- Login -->
+    <string name="login_title">TeleVault</string>
+    <string name="login_subtitle">Disco criptografado via Telegram</string>
+    <string name="login_phone_hint">+55 11 99999-9999</string>
+    <string name="login_send_code">Enviar código</string>
+    <string name="login_code_hint">12345</string>
+    <string name="login_verify">Verificar</string>
+    <string name="login_resend">Reenviar código</string>
+    <string name="login_2fa_title">Autenticação de dois fatores</string>
+    <string name="login_2fa_hint">Senha 2FA</string>
+    <string name="login_2fa_continue">Continuar</string>
+    <string name="login_biometric">Usar biometria</string>
+
+    <!-- Vault -->
+    <string name="vault_create_title">Criar novo cofre</string>
+    <string name="vault_password_hint">Mínimo 8 caracteres</string>
+    <string name="vault_confirm_hint">Repita a senha</string>
+    <string name="vault_create_button">Criar cofre</string>
+    <string name="vault_unlock_title">Desbloquear cofre</string>
+    <string name="vault_unlock_button">Desbloquear</string>
+    <string name="vault_forgot_password">Esqueci a senha (apaga cofre)</string>
+    <string name="vault_unlocked">Cofre desbloqueado</string>
+    <string name="vault_open_drive">Abrir unidade (Drive)</string>
+    <string name="vault_add_test">Add teste</string>
+    <string name="vault_change_password">Trocar senha</string>
+    <string name="vault_export_key">Exportar TVKEY1</string>
+    <string name="vault_import_key">Importar TVKEY1</string>
+    <string name="vault_lock">Bloquear cofre</string>
+
+    <!-- Drive -->
+    <string name="drive_new_folder">Nova pasta</string>
+    <string name="drive_folder_name_hint">Minha pasta</string>
+    <string name="drive_create_folder">Criar</string>
+    <string name="drive_rename">Renomear</string>
+    <string name="drive_move">Mover</string>
+    <string name="drive_delete">Apagar</string>
+    <string name="drive_share">Compartilhar</string>
+    <string name="drive_download">Baixar</string>
+    <string name="drive_info">Informações</string>
+    <string name="drive_empty">Pasta vazia</string>
+    <string name="drive_empty_desc">Esta pasta não tem arquivos ainda. Crie uma pasta ou faça upload de arquivos.</string>
+    <string name="drive_sort">Ordenar</string>
+
+    <!-- Sync -->
+    <string name="sync_title">Sincronização</string>
+    <string name="sync_subtitle">Mantenha seu cofre atualizado entre dispositivos</string>
+    <string name="sync_now">Sincronizar agora</string>
+    <string name="sync_full">Sync completo</string>
+    <string name="sync_folder_channels">Pastas ↔ Canais</string>
+    <string name="sync_add_folder_channel">Adicionar pasta/canal</string>
+    <string name="sync_import_media">Importar mídias do Telegram</string>
+    <string name="sync_list_missing">Listar faltantes</string>
+    <string name="sync_configure_chats">Configurar chats</string>
+    <string name="sync_backup_index">Backup do índice remoto</string>
+    <string name="sync_backup_now">Backup agora</string>
+    <string name="sync_history">Histórico</string>
+
+    <!-- Transfers -->
+    <string name="transfers_title">Transferências</string>
+    <string name="transfers_uploading">Enviando</string>
+    <string name="transfers_downloading">Baixando</string>
+    <string name="transfers_completed">Concluídos</string>
+    <string name="transfers_pause">Pausar</string>
+    <string name="transfers_resume">Retomar</string>
+    <string name="transfers_cancel">Cancelar</string>
+    <string name="transfers_retry">Tentar novamente</string>
+    <string name="transfers_open">Abrir</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Configurações</string>
+    <string name="settings_subtitle">Ajuste o comportamento do TeleVault</string>
+    <string name="settings_profile">Perfil de performance</string>
+    <string name="settings_profile_conservative">Conservador</string>
+    <string name="settings_profile_default">Padrão</string>
+    <string name="settings_profile_aggressive">Agressivo</string>
+    <string name="settings_upload">Envio (Upload)</string>
+    <string name="settings_flood">Cadência anti-flood</string>
+    <string name="settings_download">Leitura (Download)</string>
+    <string name="settings_prewarm">Pré-carregamento</string>
+    <string name="settings_ui">Interface &amp; Geral</string>
+    <string name="settings_security">Segurança</string>
+    <string name="settings_api">Credenciais da API Telegram</string>
+    <string name="settings_about">Sobre</string>
+    <string name="settings_danger">Zona de perigo</string>
+    <string name="settings_wipe">Apagar cofre e todos os dados</string>
+    <string name="settings_wipe_desc">Remove índice local, chaves e partes cifradas. Irreversível.</string>
+
+    <!-- Audit -->
+    <string name="audit_title">Auditoria</string>
+    <string name="audit_subtitle">Cadeia verificável TVAUDIT1 (SHA-256 + HMAC + Merkle)</string>
+    <string name="audit_verify">Verificar tudo</string>
+    <string name="audit_export">Exportar log</string>
+
+    <!-- Logs -->
+    <string name="logs_title">Logs</string>
+    <string name="logs_subtitle">Tempo real • Ring buffer 300 linhas • Secrets redacted</string>
+    <string name="logs_export">Exportar</string>
+    <string name="logs_clear">Limpar</string>
+    <string name="logs_search">Buscar logs…</string>
+    <string name="logs_autoscroll">Auto-scroll</string>
+
+    <!-- Preview -->
+    <string name="preview_download">Baixar</string>
+    <string name="preview_share">Compartilhar</string>
+    <string name="preview_open_in_app">Abrir em outro app</string>
+    <string name="preview_unsupported">Pré-visualização não disponível</string>
+    <string name="preview_unsupported_desc">Use \'Baixar\' ou \'Abrir em outro app\'</string>
+
+    <!-- Errors -->
+    <string name="error_generic">Erro desconhecido</string>
+    <string name="error_retry">Tentar novamente</string>
+    <string name="error_go_back">Voltar</string>
+
+    <!-- Common -->
+    <string name="cancel">Cancelar</string>
+    <string name="save">Salvar</string>
+    <string name="delete">Apagar</string>
+    <string name="edit">Editar</string>
+    <string name="close">Fechar</string>
+    <string name="loading">Carregando…</string>
+</resources>

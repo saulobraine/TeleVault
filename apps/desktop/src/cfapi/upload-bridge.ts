@@ -1,0 +1,176 @@
+'use strict';
+// CfApi Phase 3: real UploadBridge + PlaceholderStateApi.
+// The loopback DriveServer already encrypts, chunks and commits to the index,
+// so this client speaks plain WebDAV — no crypto or upload logic is repeated
+// here. The sidecar is reached through an injected `send`, never imported, so
+// this module cannot create a cycle with src/cfapi.ts.
+
+import fs = require('node:fs');
+import http = require('node:http');
+import crypto = require('node:crypto');
+import { encryptedSizeForPlain } from '../crypto';
+import type { UploadBridge, PlaceholderStateApi } from './sync-bridge';
+
+export interface CfApiRemoteBridgeConfig {
+  /** Absolute SyncRoot path (e.g. C:\TeleDrive). */
+  syncRootPath: string;
+  /** Loopback WebDAV base (e.g. http://127.0.0.1:48721). */
+  baseUrl: string;
+  /** Bearer token issued for the loopback server. */
+  token: string;
+  /** Sends a command to the cfapi sidecar (bound to CfApiManager.sendCommand). */
+  send: (cmd: Record<string, unknown>) => Promise<unknown>;
+  timeoutMs?: number;
+  log?: (...args: unknown[]) => void;
+}
+
+interface HttpResult {
+  status: number;
+  body: string;
+  headers: http.IncomingHttpHeaders;
+}
+
+/** Absolute local path -> WebDAV path relative to the SyncRoot root ("/"). */
+export function toRemotePath(syncRootPath: string, absPath: string): string {
+  const root = syncRootPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  const abs = absPath.replace(/\\/g, '/');
+  if (abs === root) return '/';
+  const rootLc = root.toLowerCase();
+  const absLc = abs.toLowerCase();
+  if (!absLc.startsWith(`${rootLc}/`)) {
+    throw new Error(`Caminho fora da SyncRoot: ${absPath}`);
+  }
+  return abs.slice(root.length);
+}
+
+/** Percent-encodes each segment, keeping the leading slash. */
+export function encodeRemotePath(remotePath: string): string {
+  const normalized = remotePath.startsWith('/') ? remotePath : `/${remotePath}`;
+  return normalized.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+}
+
+/**
+ * Stable id derived from the WebDAV path.
+ * ponytail: the index keeps the real fileId but PROPFIND does not expose it,
+ * so this hash is the contract until the sidecar/server reports one; swap it
+ * for the PROPFIND value here and no caller changes.
+ */
+function stableFileId(remotePath: string): string {
+  return crypto.createHash('sha256').update(remotePath).digest('hex').slice(0, 32);
+}
+
+/** Maps the statuses that need their own message; everything else is generic. */
+function assertOk(status: number, method: string, remotePath: string): void {
+  if (status >= 200 && status < 300) return;
+  if (status === 401) {
+    throw new Error('DriveServer recusou a requisição (401): token WebDAV inválido ou expirado.');
+  }
+  if (status === 409) {
+    throw new Error(`DriveServer recusou ${method} ${remotePath} (409): pasta pai inexistente ou destino em uso.`);
+  }
+  if (status === 507) {
+    throw new Error(`DriveServer sem espaço (507) ao enviar ${remotePath}.`);
+  }
+  throw new Error(`DriveServer respondeu ${status} a ${method} ${remotePath}.`);
+}
+
+/** WebDAV client for the loopback DriveServer: upload, delete, move, state. */
+export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
+  private readonly _cfg: CfApiRemoteBridgeConfig;
+  private readonly _timeoutMs: number;
+
+  constructor(cfg: CfApiRemoteBridgeConfig) {
+    this._cfg = cfg;
+    this._timeoutMs = cfg.timeoutMs ?? 120_000;
+  }
+
+  async uploadFile(absPath: string): Promise<{ fileId: string; encSize: number; size: number }> {
+    const remote = toRemotePath(this._cfg.syncRootPath, absPath);
+    const size = this._statSize(absPath);
+    const res = await this._send('PUT', remote, {
+      stream: fs.createReadStream(absPath),
+      headers: { 'Content-Length': size },
+    });
+    assertOk(res.status, 'PUT', remote);
+    return { fileId: stableFileId(remote), encSize: encryptedSizeForPlain(size), size };
+  }
+
+  async deleteFile(absPath: string): Promise<void> {
+    const remote = toRemotePath(this._cfg.syncRootPath, absPath);
+    const res = await this._send('DELETE', remote);
+    assertOk(res.status, 'DELETE', remote);
+  }
+
+  async renameFile(from: string, to: string): Promise<void> {
+    const fromRemote = toRemotePath(this._cfg.syncRootPath, from);
+    const toRemote = toRemotePath(this._cfg.syncRootPath, to);
+    const destination = new URL(encodeRemotePath(toRemote), this._cfg.baseUrl).toString();
+    const res = await this._send('MOVE', fromRemote, {
+      headers: { Destination: destination, Overwrite: 'T' },
+    });
+    assertOk(res.status, 'MOVE', fromRemote);
+  }
+
+  /** CF_IN_SYNC_STATE_* for one placeholder; the sidecar owns the cldapi call. */
+  async setInSyncState(absPath: string, state: number): Promise<void> {
+    await this._cfg.send({ action: 'setInSyncState', path: absPath, state });
+  }
+
+  private _statSize(absPath: string): number {
+    try {
+      return fs.statSync(absPath).size;
+    } catch (e) {
+      throw new Error(`Arquivo local indisponível para upload: ${absPath} (${(e as Error).message})`);
+    }
+  }
+
+  private _send(
+    method: string,
+    remotePath: string,
+    opts: { stream?: fs.ReadStream; headers?: Record<string, string | number> } = {},
+  ): Promise<HttpResult> {
+    const url = new URL(encodeRemotePath(remotePath), this._cfg.baseUrl);
+    const timeoutMs = this._timeoutMs;
+    return new Promise<HttpResult>((resolve, reject) => {
+      let settled = false;
+      const finish = (fn: (v: HttpResult) => void, value: HttpResult): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn(value);
+      };
+      const fail = (err: Error): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      };
+      const timer = setTimeout(() => {
+        req.destroy(new Error(`${method} ${remotePath}: tempo esgotado (${timeoutMs} ms)`));
+      }, timeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+
+      const req = http.request(
+        url,
+        { method, headers: { Authorization: `Bearer ${this._cfg.token}`, ...opts.headers } },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => finish(resolve, {
+            status: res.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString('utf8'),
+            headers: res.headers,
+          }));
+          res.on('error', (e) => fail(e instanceof Error ? e : new Error(String(e))));
+        },
+      );
+      req.on('error', (e) => fail(e instanceof Error ? e : new Error(String(e))));
+      if (opts.stream) {
+        opts.stream.on('error', (e) => req.destroy(e));
+        opts.stream.pipe(req);
+      } else {
+        req.end();
+      }
+    });
+  }
+}

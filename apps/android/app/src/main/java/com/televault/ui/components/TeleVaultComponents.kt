@@ -1,0 +1,771 @@
+package com.televault.ui.components
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.televault.ui.theme.TeleVaultColors
+import com.televault.ui.theme.TeleVaultShapes
+import com.televault.ui.theme.TeleVaultSpacing
+import com.televault.ui.theme.TeleVaultTypography
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+// ==========================================================================
+// TONES
+// ==========================================================================
+
+enum class Tone { Primary, Success, Warning, Error, Neutral, Info }
+
+@Composable
+fun Tone.color(): Color = when (this) {
+    Tone.Primary -> TeleVaultColors.AccentCyan
+    Tone.Success -> TeleVaultColors.Success
+    Tone.Warning -> TeleVaultColors.Warning
+    Tone.Error -> TeleVaultColors.Error
+    Tone.Neutral -> MaterialTheme.colorScheme.onSurfaceVariant
+    Tone.Info -> TeleVaultColors.AccentCyan
+}
+
+// ==========================================================================
+// BUTTONS
+// ==========================================================================
+
+enum class ButtonVariant { Primary, Secondary, Outline, Ghost, Danger }
+enum class ButtonSize { Small, Medium, Large }
+
+@Composable
+fun TeleVaultButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    variant: ButtonVariant = ButtonVariant.Primary,
+    size: ButtonSize = ButtonSize.Medium,
+    enabled: Boolean = true,
+    loading: Boolean = false,
+    leadingIcon: ImageVector? = null,
+    fullWidth: Boolean = false,
+) {
+    val height = when (size) {
+        ButtonSize.Small -> 32.dp
+        ButtonSize.Medium -> 40.dp
+        ButtonSize.Large -> 48.dp
+    }
+    val hPad = when (size) {
+        ButtonSize.Small -> 12.dp
+        ButtonSize.Medium -> 16.dp
+        ButtonSize.Large -> 24.dp
+    }
+    val base = if (fullWidth) modifier.fillMaxWidth() else modifier
+    val content: @Composable () -> Unit = {
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = if (variant == ButtonVariant.Primary) TeleVaultColors.OnAccentCyan else MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(8.dp))
+        } else if (leadingIcon != null) {
+            Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text = text, style = TeleVaultTypography.LabelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+
+    when (variant) {
+        ButtonVariant.Primary, ButtonVariant.Danger, ButtonVariant.Secondary -> {
+            val container = when (variant) {
+                ButtonVariant.Danger -> TeleVaultColors.Error
+                ButtonVariant.Secondary -> TeleVaultColors.AccentMint
+                else -> MaterialTheme.colorScheme.primary
+            }
+            val onContainer = when (variant) {
+                ButtonVariant.Danger -> TeleVaultColors.OnError
+                ButtonVariant.Secondary -> TeleVaultColors.OnAccentMint
+                else -> MaterialTheme.colorScheme.onPrimary
+            }
+            Button(
+                onClick = onClick,
+                modifier = base.height(height),
+                enabled = enabled && !loading,
+                shape = TeleVaultShapes.Medium,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = hPad),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = container,
+                    contentColor = onContainer,
+                    disabledContainerColor = container.copy(alpha = 0.35f),
+                    disabledContentColor = onContainer.copy(alpha = 0.6f),
+                ),
+            ) { content() }
+        }
+
+        ButtonVariant.Outline -> OutlinedButton(
+            onClick = onClick,
+            modifier = base.height(height),
+            enabled = enabled && !loading,
+            shape = TeleVaultShapes.Medium,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = hPad),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            ),
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+            ),
+        ) { content() }
+
+        ButtonVariant.Ghost -> TextButton(
+            onClick = onClick,
+            modifier = base.height(height),
+            enabled = enabled && !loading,
+            shape = TeleVaultShapes.Medium,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = hPad),
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+        ) { content() }
+    }
+}
+
+// ==========================================================================
+// CHIPS / BADGES
+// ==========================================================================
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StatusChip(
+    text: String,
+    tone: Tone = Tone.Neutral,
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier,
+) {
+    val c = tone.color()
+    Row(
+        modifier = modifier
+            .clip(TeleVaultShapes.Full)
+            .background(c.copy(alpha = 0.14f))
+            .border(1.dp, c.copy(alpha = 0.45f), TeleVaultShapes.Full)
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) Icon(icon, contentDescription = null, tint = c, modifier = Modifier.size(12.dp))
+        Text(text = text, style = TeleVaultTypography.LabelSmall, color = c, maxLines = 1)
+    }
+}
+
+@Composable
+fun TeleVaultBadge(
+    text: String,
+    tone: Tone = Tone.Primary,
+    modifier: Modifier = Modifier,
+) {
+    val c = tone.color()
+    Box(
+        modifier = modifier
+            .clip(TeleVaultShapes.Full)
+            .background(c)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = text,
+            style = TeleVaultTypography.LabelSmall,
+            color = if (tone == Tone.Neutral) Color.Black else Color.Black,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+fun TeleVaultFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    count: Int? = null,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = modifier
+            .clip(TeleVaultShapes.Full)
+            .background(if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer)
+            .border(
+                1.dp,
+                if (selected) accent else MaterialTheme.colorScheme.outlineVariant,
+                TeleVaultShapes.Full,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = TeleVaultTypography.LabelMedium,
+            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        if (count != null) {
+            Text(
+                text = count.toString(),
+                style = TeleVaultTypography.MonoSmall,
+                color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+// ==========================================================================
+// CONTAINERS
+// ==========================================================================
+
+@Composable
+fun SubCard(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    padding: Dp = TeleVaultSpacing.CardPadding,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(TeleVaultShapes.Medium)
+            .background(containerColor)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, TeleVaultShapes.Medium)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(padding),
+        content = content,
+    )
+}
+
+@Composable
+fun SectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = TeleVaultSpacing.GapLarge, bottom = TeleVaultSpacing.GapTiny),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = TeleVaultTypography.TitleSmall, color = MaterialTheme.colorScheme.primary)
+            subtitle?.let {
+                Text(text = it, style = TeleVaultTypography.BodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        trailing?.invoke()
+    }
+}
+
+@Composable
+fun InfoRow(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    mono: Boolean = false,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(text = label, style = TeleVaultTypography.BodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = if (mono) TeleVaultTypography.MonoSmall else TeleVaultTypography.BodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
+        )
+    }
+}
+
+@Composable
+fun ToggleRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    enabled: Boolean = true,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = TeleVaultTypography.BodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            subtitle?.let {
+                Text(text = it, style = TeleVaultTypography.BodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = TeleVaultColors.OnAccentCyan,
+                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+            ),
+        )
+    }
+}
+
+@Composable
+fun TeleVaultDivider(modifier: Modifier = Modifier) {
+    HorizontalDivider(modifier = modifier, color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+}
+
+// ==========================================================================
+// TEXT FIELD / SEARCH
+// ==========================================================================
+
+@Composable
+fun TeleVaultTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    placeholder: String? = null,
+    leadingIcon: ImageVector? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    isError: Boolean = false,
+    errorText: String? = null,
+    helperText: String? = null,
+    visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
+    keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
+    singleLine: Boolean = true,
+    enabled: Boolean = true,
+    readOnly: Boolean = false,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth(),
+            enabled = enabled,
+            readOnly = readOnly,
+            singleLine = singleLine,
+            isError = isError,
+            label = label?.let { { Text(it, style = TeleVaultTypography.BodyMedium) } },
+            placeholder = placeholder?.let { { Text(it, style = TeleVaultTypography.BodyMedium) } },
+            leadingIcon = leadingIcon?.let { { Icon(it, contentDescription = null, modifier = Modifier.size(20.dp)) } },
+            trailingIcon = trailingIcon,
+            visualTransformation = visualTransformation,
+            keyboardOptions = keyboardOptions,
+            textStyle = TeleVaultTypography.BodyLarge,
+            shape = TeleVaultShapes.Medium,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                errorBorderColor = MaterialTheme.colorScheme.error,
+                focusedLabelColor = MaterialTheme.colorScheme.primary,
+                unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                cursorColor = MaterialTheme.colorScheme.primary,
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                unfocusedContainerColor = TeleVaultColors.Tonal1,
+            ),
+        )
+        val msg = errorText ?: helperText
+        if (msg != null) {
+            Text(
+                text = msg,
+                style = TeleVaultTypography.BodySmall,
+                color = if (errorText != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 12.dp, top = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+fun SearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "Buscar",
+    onClose: (() -> Unit)? = null,
+) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = modifier.fillMaxWidth(),
+        placeholder = { Text(placeholder, style = TeleVaultTypography.BodyMedium) },
+        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
+        trailingIcon = if (onClose != null) {
+            { IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Fechar busca", modifier = Modifier.size(18.dp)) } }
+        } else null,
+        singleLine = true,
+        textStyle = TeleVaultTypography.BodyMedium,
+        shape = TeleVaultShapes.Full,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+    )
+}
+
+// ==========================================================================
+// STATES
+// ==========================================================================
+
+@Composable
+fun EmptyState(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(TeleVaultSpacing.GapXLarge),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(TeleVaultShapes.Full)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+        }
+        Text(text = title, style = TeleVaultTypography.TitleMedium, textAlign = TextAlign.Center)
+        Text(
+            text = description,
+            style = TeleVaultTypography.BodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        if (actionLabel != null && onAction != null) {
+            TeleVaultButton(text = actionLabel, onClick = onAction, leadingIcon = Icons.Default.Add)
+        }
+    }
+}
+
+@Composable
+fun ErrorState(
+    message: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(TeleVaultSpacing.GapXLarge),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(40.dp))
+        Text("Algo deu errado", style = TeleVaultTypography.TitleMedium, color = MaterialTheme.colorScheme.error)
+        Text(
+            message,
+            style = TeleVaultTypography.BodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        TeleVaultButton(text = "Tentar novamente", onClick = onRetry, variant = ButtonVariant.Outline)
+    }
+}
+
+@Composable
+fun ShimmerBox(
+    modifier: Modifier = Modifier,
+    shape: RoundedCornerShape = TeleVaultShapes.Small,
+) {
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val alpha by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.55f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "shimmerAlpha",
+    )
+    Box(
+        modifier = modifier
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = alpha), shape)
+            .clip(shape),
+    )
+}
+
+@Composable
+fun SkeletonCard(modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(TeleVaultShapes.Medium)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            ShimmerBox(Modifier.size(44.dp), TeleVaultShapes.Full)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ShimmerBox(Modifier.fillMaxWidth(0.45f).height(14.dp))
+                ShimmerBox(Modifier.fillMaxWidth(0.7f).height(10.dp))
+            }
+        }
+        ShimmerBox(Modifier.fillMaxWidth().height(10.dp))
+    }
+}
+
+// ==========================================================================
+// PROGRESS
+// ==========================================================================
+
+@Composable
+fun ProgressRing(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    size: Dp = 120.dp,
+    stroke: Dp = 8.dp,
+    label: String? = null,
+    sublabel: String? = null,
+    color: Color = MaterialTheme.colorScheme.primary,
+) {
+    Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(
+            progress = { progress.coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxSize(),
+            strokeWidth = stroke,
+            color = color,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = label ?: "${(progress * 100).roundToInt()}%",
+                style = TeleVaultTypography.HeadlineMedium.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            sublabel?.let {
+                Text(it, style = TeleVaultTypography.BodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+// ==========================================================================
+// BOTTOM NAVIGATION
+// ==========================================================================
+
+data class BottomDestination(
+    val route: String,
+    val label: String,
+    val icon: ImageVector,
+)
+
+val DefaultBottomDestinations = listOf(
+    BottomDestination("drive", "Drive", Icons.Default.Folder),
+    BottomDestination("sync", "Sync", Icons.Default.Sync),
+    BottomDestination("transfers", "Envios", Icons.Default.CloudUpload),
+    BottomDestination("audit", "Auditoria", Icons.Default.FactCheck),
+    BottomDestination("settings", "Ajustes", Icons.Default.Settings),
+)
+
+@Composable
+fun AppBottomBar(
+    currentRoute: String,
+    onNavigate: (String) -> Unit,
+    destinations: List<BottomDestination> = DefaultBottomDestinations,
+) {
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        destinations.forEach { dest ->
+            val selected = currentRoute == dest.route
+            NavigationBarItem(
+                selected = selected,
+                onClick = { if (!selected) onNavigate(dest.route) },
+                icon = { Icon(dest.icon, contentDescription = dest.label, modifier = Modifier.size(22.dp)) },
+                label = { Text(dest.label, style = TeleVaultTypography.LabelSmall) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            )
+        }
+    }
+}
+
+// ==========================================================================
+// HELPERS
+// ==========================================================================
+
+fun formatBytes(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024) return String.format(Locale.US, "%.1f KB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024) return String.format(Locale.US, "%.1f MB", mb)
+    val gb = mb / 1024.0
+    return String.format(Locale.US, "%.2f GB", gb)
+}
+
+fun formatSpeed(bytesPerSecond: Long): String = formatBytes(bytesPerSecond) + "/s"
+
+fun formatDuration(seconds: Long): String {
+    if (seconds <= 0) return "--"
+    val h = seconds / 3600
+    val m = (seconds % 3600) / 60
+    val s = seconds % 60
+    return when {
+        h > 0 -> "${h}h ${m}min"
+        m > 0 -> "${m}min ${s}s"
+        else -> "${s}s"
+    }
+}
+
+fun formatTime(epochMs: Long): String =
+    SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(epochMs))
+
+fun formatDate(epochMs: Long): String =
+    SimpleDateFormat("dd/MM/yy HH:mm", Locale.getDefault()).format(Date(epochMs))
+
+// ==========================================================================
+// TOP BAR
+// ==========================================================================
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TeleVaultTopBar(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
+) {
+    androidx.compose.material3.TopAppBar(
+        modifier = modifier,
+        title = {
+            Column {
+                Text(
+                    text = title,
+                    style = TeleVaultTypography.TitleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                subtitle?.let {
+                    Text(
+                        text = it,
+                        style = TeleVaultTypography.BodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+        navigationIcon = {
+            if (onBack != null) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.Default.ArrowBack, contentDescription = "Voltar")
+                }
+            }
+        },
+        actions = actions,
+        colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+            containerColor = TeleVaultColors.Background,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+            actionIconContentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+    )
+}

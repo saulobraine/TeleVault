@@ -1,0 +1,86 @@
+'use strict';
+// Pure tree algorithms over the index node/children maps.
+
+import { keyOf, parentOf, partTag } from './paths';
+import type { IndexNode, IndexPart } from './types';
+
+/** Mutable index state consumed by the tree algorithms. */
+export interface TreeHost {
+  nodes: Map<string, IndexNode>;
+  children: Map<string, Set<string>>;
+  get(p: unknown): IndexNode | null;
+  _insert(node: IndexNode): void;
+}
+
+export function resetTree(host: TreeHost): void {
+  host.nodes.clear();
+  host.children.clear();
+  const now = Date.now();
+  host.nodes.set('/', { path: '/', type: 'dir', mtime: now, ctime: now });
+  host.children.set('/', new Set());
+}
+
+export function requireParentDir(host: TreeHost, normalizedPath: string, message: string): IndexNode {
+  const parent = host.get(parentOf(normalizedPath));
+  if (!parent || parent.type !== 'dir') {
+    throw Object.assign(new Error(message), { code: 'ENOENT' });
+  }
+  return parent;
+}
+
+export function upsertFileNode(host: TreeHost, normalizedPath: string, existing: IndexNode | null, node: IndexNode): void {
+  if (existing) { host.nodes.set(keyOf(normalizedPath), node); return; }
+  host._insert(node);
+}
+
+export function removeSubtree(host: TreeHost, key: string, removed: IndexPart[]): void {
+  const nd = host.nodes.get(key);
+  if (!nd) return;
+  if (nd.type === 'dir') removeChildren(host, key, removed);
+  if (nd.type !== 'dir') removed.push(...(nd.parts || []));
+  host.nodes.delete(key);
+  host.children.delete(key);
+}
+
+function removeChildren(host: TreeHost, dirKey: string, removed: IndexPart[]): void {
+  for (const childKey of [...(host.children.get(dirKey) || [])]) {
+    removeSubtree(host, childKey, removed);
+  }
+}
+
+export function collectSubtree(host: TreeHost, key: string, items: IndexNode[] = []): IndexNode[] {
+  const nd = host.nodes.get(key);
+  if (!nd) return items;
+  items.push(nd);
+  if (nd.type !== 'dir') return items;
+  for (const childKey of host.children.get(key) || []) {
+    collectSubtree(host, childKey, items);
+  }
+  return items;
+}
+
+export function assertNotSelfDescendant(from: unknown, dst: string): void {
+  const dstKey = keyOf(dst);
+  const srcKey = keyOf(from);
+  if ((dstKey + '/').startsWith(srcKey + '/') && dstKey !== srcKey) {
+    throw Object.assign(new Error('Não pode mover para dentro de si mesmo'), { code: 'EINVAL' });
+  }
+}
+
+export function relocateSubtree(host: TreeHost, from: unknown, srcPath: string, dst: string): void {
+  const srcKey = keyOf(from);
+  const items = collectSubtree(host, srcKey);
+  for (const nd of items) {
+    host.nodes.delete(keyOf(nd.path));
+    host.children.delete(keyOf(nd.path));
+  }
+  host.children.get(keyOf(parentOf(srcPath)))?.delete(srcKey);
+  for (const nd of items) {
+    nd.path = dst + nd.path.slice(srcPath.length);
+    host._insert(nd);
+  }
+}
+
+export function collectPartTags(parts: IndexPart[] | undefined, tags: Set<string>): void {
+  for (const pt of parts || []) tags.add(partTag(pt));
+}

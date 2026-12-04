@@ -1,0 +1,321 @@
+'use strict';
+// Application bootstrap: single-instance enforcement, config directory, Engine wiring, IPC registration.
+
+import { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } from 'electron';
+import * as path from 'path';
+import * as fs from 'fs';
+import { Engine } from '../engine';
+import { setupIpcHandlers } from './ipc/ipc-handlers';
+import { AutoUpdaterService, initAutoUpdater } from '../updater';
+import { DriveTargetOpener } from './drive-target-opener';
+import { AutoStartService } from './auto-start-service';
+import { CfApiRuntime, defaultSyncRootPath } from './cfapi-runtime';
+import { FileLogger } from './file-logger';
+import { setupCrashGuard } from './crash-guard';
+import { TrayService } from './tray-service';
+import * as brand from '../brand';
+import { loadConfig, saveConfig, getConfigPath, recoverLegacyDataDir, isEncryptionAvailable } from './config-store';
+
+/** Resolve bundled extraResources in packaged and portable Electron layouts. */
+export function resolveRclonePath(
+  baseDir: string,
+  platform: NodeJS.Platform = process.platform,
+  resourcesPath: string | undefined = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath,
+  existsSync: (filePath: string) => boolean = fs.existsSync,
+): string {
+  const binary = platform === 'win32' ? 'rclone.exe' : 'rclone';
+  const candidates = [
+    resourcesPath ? path.join(resourcesPath, 'vendor', binary) : null,
+    path.join(baseDir, 'vendor', binary),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && existsSync(candidate)) return candidate;
+  }
+  // Preserve the legacy PATH fallback for developer or system installations.
+  return 'rclone';
+}
+
+/**
+ * Resolve the data directory. Portable builds keep data next to the executable;
+ * installed builds use the `dados` subfolder that every released version has used,
+ * so upgrading never orphans an existing session.
+ */
+export function resolveDataDir(
+  userDataDir: string,
+  portableDir: string | undefined = process.env.PORTABLE_EXECUTABLE_DIR,
+  dataFolderName: string = brand.dataFolderName,
+): string {
+  if (portableDir) return path.join(portableDir, dataFolderName);
+  return path.join(userDataDir, 'dados');
+}
+
+export class ApplicationBootstrap {
+  private readonly _baseDir: string;
+  private readonly _engineCtor: typeof Engine;
+  private readonly _rclonePath: string;
+  private readonly _iconPath: string;
+  private _dataDir = '';
+  private _engine: Engine | null = null;
+  public _mainWindow: BrowserWindow | null = null;
+  private _autoUpdater: AutoUpdaterService | null = null;
+  private _driveOpener: DriveTargetOpener | null = null;
+  private _autoStart: AutoStartService | null = null;
+  private _cfapi: CfApiRuntime | null = null;
+  private _logger: FileLogger | null = null;
+  private _tray: TrayService | null = null;
+
+  constructor(baseDir: string, engineCtor: typeof Engine) {
+    this._baseDir = baseDir;
+    this._engineCtor = engineCtor;
+    this._rclonePath = this._resolveRclonePath(baseDir);
+    this._iconPath = this._resolveIconPath(baseDir);
+    this._wireAppEvents();
+  }
+
+  /**
+   * Everything that touches safeStorage or the filesystem must run after `ready`:
+   * on Windows `safeStorage.isEncryptionAvailable()` reports false before then, and
+   * decrypting too early silently drops every stored secret.
+   */
+  async start(): Promise<void> {
+    await app.whenReady();
+    app.setAppUserModelId(brand.appId);
+
+    this._dataDir = resolveDataDir(app.getPath('userData'));
+    fs.mkdirSync(this._dataDir, { recursive: true });
+
+    // Diagnostics must exist before anything else can fail.
+    const logDir = path.join(this._dataDir, 'logs');
+    this._logger = new FileLogger('main', logDir);
+    setupCrashGuard(
+      (line: string) => { this._logger?.log(line); console.error(line); },
+      path.join(this._dataDir, 'crash-reports'),
+    );
+    app.on('before-quit', () => this._logger?.flush());
+
+    const migration = recoverLegacyDataDir();
+    if (migration.length) this._log(`Dados recuperados de TeleVault/: ${migration.join(', ')}`);
+
+    this._log(`--- Iniciando ${brand.appName} v${brand.appVersion} dados=${this._dataDir} cifra=${isEncryptionAvailable()}`);
+
+    this._createEngine();
+    if (!this._mainWindow) this._createWindow();
+    this._createTray();
+    this._engine?.resume().catch((err: unknown) => {
+      this._log(`Falha ao retomar sessão: ${err instanceof Error ? err.message : String(err)}`);
+    });
+    this._initAutoUpdater();
+  }
+
+  /** Tray is optional sugar: a failure here must never stop the app booting. */
+  private _createTray(): void {
+    try {
+      this._tray = new TrayService(
+        () => this._mainWindow?.show(),
+        () => {
+          this._mainWindow?.show();
+          void this._handleLoggedIn();
+        },
+        () => { void this._engine?.unmount().catch(() => {}); },
+        () => app.quit(),
+      );
+      this._tray.create();
+      this._syncTrayStatus();
+    } catch (err) {
+      this._log(`Bandeja indisponível: ${err instanceof Error ? err.message : String(err)}`);
+      this._tray = null;
+    }
+  }
+
+  private _syncTrayStatus(): void {
+    const engine = this._engine;
+    if (!this._tray || !engine) return;
+    const mounted = Boolean(engine.mounter.letter) || Boolean(this._cfapi?.running);
+    const mode = engine.mounter.letter ? engine.mounter.mode : (this._cfapi?.running ? 'cfapi' : null);
+    this._tray.setStatus({
+      mounted,
+      mode,
+      syncRootPath: mode === 'cfapi' ? this._cfapi?.syncRootPath : null,
+    });
+  }
+
+  private _log(line: string): void {
+    console.log(line);
+    if (!this._logger) return;
+    this._logger.log(line);
+    // Startup/crash diagnosis is worthless buffered: a dying process never flushes.
+    this._logger.flush();
+  }
+
+  private _createEngine(): void {
+    const configPath = getConfigPath(this._dataDir);
+    const config = loadConfig(configPath).data;
+    const saveConfigFn = (cfg: Record<string, unknown>): void => {
+      saveConfig({ file: configPath, data: cfg });
+    };
+
+    const engine = new this._engineCtor({
+      dataDir: this._dataDir,
+      rclonePath: this._rclonePath,
+      config,
+      saveConfig: saveConfigFn,
+      log: (line: string) => this._log(line),
+      canRememberKey: this._canUseSafeStorage(),
+      getWindowMaximized: () => this._mainWindow?.isMaximized() ?? false,
+      onState: (state: unknown) => this._sendState(state),
+      onIntegrityEvent: (evt: unknown) => this._mainWindow?.webContents.send('integridade', evt),
+      appVersion: brand.appVersion,
+    });
+
+    // Auto-mount after a restored login or a fresh unlock.
+    engine.onLoggedIn = () => this._handleLoggedIn();
+    this._engine = engine;
+
+    const configuredRoot = typeof config.syncRootPath === 'string' && config.syncRootPath
+      ? config.syncRootPath
+      : defaultSyncRootPath();
+    this._cfapi = new CfApiRuntime(engine, {
+      syncRootPath: configuredRoot,
+      log: (...args: unknown[]) => this._log(`[cfapi] ${args.map(String).join(' ')}`),
+      onStateChange: () => this._sendState(engine.state()),
+    });
+
+    this._driveOpener = new DriveTargetOpener(engine);
+    this._autoStart = new AutoStartService();
+    this._registerIpc();
+  }
+
+  private _resolveRclonePath(baseDir: string): string {
+    return resolveRclonePath(baseDir);
+  }
+
+  private _resolveIconPath(baseDir: string): string {
+    if (process.platform === 'linux') {
+      const pngPath = path.join(baseDir, 'assets', 'icon.png');
+      if (fs.existsSync(pngPath)) return pngPath;
+    }
+    return path.join(baseDir, 'assets', 'icon.ico');
+  }
+
+  private _canUseSafeStorage(): boolean {
+    return isEncryptionAvailable();
+  }
+
+  private _wireAppEvents(): void {
+    app.on('window-all-closed', () => {
+      if (process.platform !== 'darwin') app.quit();
+    });
+
+    app.on('before-quit', async () => {
+      await this._cfapi?.stop();
+      if (this._engine) await this._engine.shutdown();
+    });
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) this._createWindow();
+    });
+
+    app.on('second-instance', () => {
+      if (this._mainWindow) {
+        if (this._mainWindow.isMinimized()) this._mainWindow.restore();
+        this._mainWindow.focus();
+      }
+    });
+  }
+
+  private _registerIpc(): void {
+    if (!this._driveOpener) throw new Error('DriveTargetOpener not initialized');
+    if (!this._autoStart) throw new Error('AutoStartService not initialized');
+    if (!this._engine) throw new Error('Engine not initialized');
+    setupIpcHandlers(ipcMain, this._engine, this._driveOpener, this._autoStart, this);
+  }
+
+  private _createWindow(): void {
+    this._mainWindow = new BrowserWindow({
+      width: 1200,
+      height: 800,
+      minWidth: 900,
+      minHeight: 600,
+      icon: this._iconPath,
+      show: false,
+      titleBarStyle: process.platform === 'linux' ? 'hiddenInset' : 'default',
+      webPreferences: {
+        preload: path.join(__dirname, '..', '..', 'preload.js'),
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+        spellcheck: false,
+      },
+    });
+
+    this._mainWindow.once('ready-to-show', () => {
+      this._mainWindow?.show();
+      if (process.env.NODE_ENV === 'development') {
+        this._mainWindow?.webContents.openDevTools({ mode: 'detach' });
+      }
+    });
+
+    this._mainWindow.on('closed', () => {
+      this._mainWindow = null;
+    });
+
+    this._mainWindow.webContents.setWindowOpenHandler(() => {
+      // Block external navigation to comply with zero redirecionamentos
+      return { action: 'deny' };
+    });
+
+    this._mainWindow.loadFile(path.join(__dirname, '..', '..', 'renderer', 'index.html'));
+  }
+
+  private _sendState(state: unknown): void {
+    this._mainWindow?.webContents.send('estado', state);
+    this._syncTrayStatus();
+  }
+
+  private async _handleLoggedIn(): Promise<void> {
+    const engine = this._engine;
+    if (!engine) return;
+    if (engine.config.autoMount === false || engine.vaultStatus() !== 'desbloqueado') return;
+    // Never run twice: CfApi and the letter mount are alternatives.
+    if (this._cfapi?.running || engine.mounter.letter) return;
+
+    // Native mode is opt-in, chosen in Options. 'auto' and legacy configs stay
+    // on the rclone letter mount so an upgrade never changes mount behaviour
+    // underneath the user.
+    if (engine.config.mountMode === 'cfapi' && this._cfapi) {
+      const started = await this._cfapi.start();
+      if (started) {
+        this._sendState(engine.state());
+        return;
+      }
+    }
+    engine.mount().then(() => engine.refreshLetters()).catch((err: unknown) => {
+      console.error('Falha ao montar:', err instanceof Error ? err.message : String(err));
+    });
+  }
+
+  private _initAutoUpdater(): void {
+    // `electron-builder --dir` (and portable/dev runs) ship no app-update.yml;
+    // electron-updater throws on a missing feed, so only arm it when it exists.
+    const feed = process.resourcesPath ? path.join(process.resourcesPath, 'app-update.yml') : '';
+    if (!feed || !fs.existsSync(feed)) {
+      this._log('Updater desativado: app-update.yml ausente neste build.');
+      return;
+    }
+
+    this._autoUpdater = new AutoUpdaterService();
+    // The updater is optional: a broken feed must never take the app down.
+    try {
+      initAutoUpdater({
+        app,
+        Notification: require('electron').Notification,
+        log: (line: string) => this._log(`[updater] ${line}`),
+        onStatus: (status: { state: string; version: string | null; error: string | null }) => {
+          this._engine?.setUpdateStatus(status);
+        },
+      });
+    } catch (err) {
+      this._log(`Updater desativado: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+}
