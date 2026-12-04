@@ -254,9 +254,16 @@ export class ApplicationBootstrap {
   }
 
   private _initAutoUpdater(): void {
+    // `electron-builder --dir` (and portable/dev runs) ship no app-update.yml;
+    // electron-updater throws on a missing feed, so only arm it when it exists.
+    const feed = process.resourcesPath ? path.join(process.resourcesPath, 'app-update.yml') : '';
+    if (!feed || !fs.existsSync(feed)) {
+      this._log('Updater desativado: app-update.yml ausente neste build.');
+      return;
+    }
+
     this._autoUpdater = new AutoUpdaterService();
-    // The updater is optional: a missing or broken update feed must never take
-    // the app down (electron-updater throws when app-update.yml is absent).
+    // The updater is optional: a broken feed must never take the app down.
     try {
       initAutoUpdater({
         app,
