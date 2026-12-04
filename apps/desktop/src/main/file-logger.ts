@@ -11,8 +11,12 @@ export class FileLogger {
   private file: string;
   private buffer: string[] = [];
 
-  constructor(prefix = 'main') {
-    const logDir = path.join(app.getPath('userData'), 'logs');
+  /**
+   * @param prefix log file basename
+   * @param logDir explicit directory (portable builds keep data beside the exe,
+   *               so diagnostics must not be split off into %APPDATA%)
+   */
+  constructor(prefix = 'main', logDir: string = path.join(app.getPath('userData'), 'logs')) {
     fs.mkdirSync(logDir, { recursive: true });
     this.file = path.join(logDir, `${prefix}.log`);
     this.rotate();

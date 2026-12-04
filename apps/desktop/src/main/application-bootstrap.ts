@@ -85,8 +85,12 @@ export class ApplicationBootstrap {
     fs.mkdirSync(this._dataDir, { recursive: true });
 
     // Diagnostics must exist before anything else can fail.
-    this._logger = new FileLogger('main');
-    setupCrashGuard((line: string) => { this._logger?.log(line); console.error(line); });
+    const logDir = path.join(this._dataDir, 'logs');
+    this._logger = new FileLogger('main', logDir);
+    setupCrashGuard(
+      (line: string) => { this._logger?.log(line); console.error(line); },
+      path.join(this._dataDir, 'crash-reports'),
+    );
     app.on('before-quit', () => this._logger?.flush());
 
     const migration = recoverLegacyDataDir();
