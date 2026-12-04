@@ -6,3 +6,17 @@ Xerife-TeleDisco-*
 *.log
 .DS_Store
 Thumbs.db
+apps/desktop/dist/
+apps/desktop/node_modules/
+
+# tsc output (electron-builder packs after `npm run compile`; sources are the .ts files)
+apps/desktop/main.js
+apps/desktop/preload.js
+apps/desktop/src/**/*.js
+apps/desktop/build/*.js
+apps/desktop/renderer/**/*.js
+
+apps/android/.gradle/
+apps/android/app/build/
+apps/android/local.properties
+.asar_ref/

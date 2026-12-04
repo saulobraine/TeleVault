@@ -1,0 +1,188 @@
+'use strict';
+// AIMD rate limiter for Telegram chunk uploads: concurrency gate + cadence,
+// flood-aware backoff (interval doubles, whole gate pauses) and slow decay.
+
+export interface ChunkRateLimiterOptions {
+  maxConcurrency?: number;
+  minIntervalMs?: number;
+  startIntervalMs?: number;
+  maxIntervalMs?: number;
+  floodIntervalMs?: number;
+  floodMarginMs?: number;
+  jitterMs?: number;
+  cooldownMs?: number;
+  increaseFactor?: number;
+  decayFactor?: number;
+  decayEvery?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<unknown>;
+}
+
+export interface ChunkRateLimiterStats {
+  active: number;
+  waiters: number;
+  concurrency: number;
+  intervalMs: number;
+  floods: number;
+  floodWaitMs: number;
+  penaltyRemainingMs: number;
+  pausedRemainingMs: number;
+  streak: number;
+}
+
+export class ChunkRateLimiter {
+  private readonly _maxConcurrency: number;
+  private readonly _minIntervalMs: number;
+  private readonly _maxIntervalMs: number;
+  private readonly _floodIntervalMs: number;
+  private readonly _floodMarginMs: number;
+  private readonly _jitterMs: number;
+  private readonly _cooldownMs: number;
+  private readonly _increaseFactor: number;
+  private readonly _decayFactor: number;
+  private readonly _decayEvery: number;
+  private readonly _now: () => number;
+  private readonly _sleep: (ms: number) => Promise<unknown>;
+  private _active = 0;
+  private _nextSlotAt = 0;
+  private _pausedUntil = 0;
+  private _penaltyUntil = 0;
+  private _floods = 0;
+  private _floodWaitMs = 0;
+  private _streak = 0;
+  private _intervalMs: number;
+  private readonly _waiters: Array<() => void> = [];
+
+  constructor(options: ChunkRateLimiterOptions = {}) {
+    this._maxConcurrency = Math.max(1, options.maxConcurrency ?? 2);
+    this._minIntervalMs = Math.max(0, options.minIntervalMs ?? 170);
+    this._floodIntervalMs = Math.max(this._minIntervalMs, options.floodIntervalMs ?? 1500);
+    // The ceiling can never sit below the flood interval, otherwise the post-flood
+    // pause would be undone by a maxInterval smaller than floodInterval.
+    this._maxIntervalMs = Math.max(this._minIntervalMs, this._floodIntervalMs, options.maxIntervalMs ?? 8000);
+    const start = options.startIntervalMs ?? this._minIntervalMs;
+    this._intervalMs = Math.min(this._maxIntervalMs, Math.max(this._minIntervalMs, start));
+    this._floodMarginMs = options.floodMarginMs ?? 2000;
+    this._jitterMs = Math.max(0, options.jitterMs ?? 0);
+    this._cooldownMs = Math.max(0, options.cooldownMs ?? 30000);
+    this._increaseFactor = Math.max(1, options.increaseFactor ?? 2);
+    this._decayFactor = Math.min(1, Math.max(0.5, options.decayFactor ?? 0.85));
+    this._decayEvery = Math.max(1, options.decayEvery ?? 6);
+    this._now = options.now ?? Date.now;
+    this._sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  }
+
+  get currentConcurrency(): number {
+    return this._limitNow();
+  }
+
+  get currentIntervalMs(): number {
+    return this._intervalMs;
+  }
+
+  /** Runs `task` respecting concurrency and cadence. */
+  async run<T>(task: () => Promise<T>): Promise<T> {
+    await this.enter();
+    try {
+      return await task();
+    } finally {
+      this.leave();
+    }
+  }
+
+  /** Reserves a slot and waits out cadence/pause. Pair with {@link leave}. */
+  async enter(): Promise<void> {
+    await this._acquire();
+    try {
+      await this._pace();
+    } catch (error) {
+      this._release();
+      throw error;
+    }
+  }
+
+  /** Releases a slot reserved by {@link enter}. */
+  leave(): void {
+    this._release();
+  }
+
+  /** Records a `FLOOD_WAIT`: pauses the whole gate and doubles the interval. */
+  notifyFlood(seconds = 0): void {
+    const now = this._now();
+    const waitMs = Math.max(0, seconds) * 1000;
+    this._floods += 1;
+    this._floodWaitMs += waitMs;
+    this._streak = 0;
+    // A flood arriving while already in penalty is the same event (2 simultaneous
+    // parts). Do not multiply the interval again — that pushed cadence to 3-8 s
+    // per part and strangled bandwidth.
+    const fresh = now >= this._penaltyUntil;
+    if (fresh) {
+      this._intervalMs = Math.min(this._maxIntervalMs, Math.max(this._intervalMs * this._increaseFactor, this._floodIntervalMs));
+    }
+    this._penaltyUntil = Math.max(this._penaltyUntil, now + Math.max(this._cooldownMs, waitMs + this._floodMarginMs));
+    this._pausedUntil = Math.max(this._pausedUntil, now + waitMs + this._floodMarginMs + this._jitter());
+    this._nextSlotAt = Math.max(this._nextSlotAt, this._pausedUntil);
+  }
+
+  /** Completed send without flood: slowly step back toward the sustainable rate. */
+  notifySuccess(): void {
+    this._streak += 1;
+    if (this._streak < this._decayEvery) return;
+    this._streak = 0;
+    this._intervalMs = Math.max(this._minIntervalMs, this._intervalMs * this._decayFactor);
+  }
+
+  stats(): ChunkRateLimiterStats {
+    return {
+      active: this._active,
+      waiters: this._waiters.length,
+      concurrency: this._limitNow(),
+      intervalMs: this._intervalMs,
+      floods: this._floods,
+      floodWaitMs: this._floodWaitMs,
+      penaltyRemainingMs: Math.max(0, this._penaltyUntil - this._now()),
+      pausedRemainingMs: Math.max(0, this._pausedUntil - this._now()),
+      streak: this._streak,
+    };
+  }
+
+  private async _acquire(): Promise<void> {
+    while (this._active >= this._limitNow()) {
+      await this._waitForSlot();
+    }
+    this._active += 1;
+  }
+
+  private _waitForSlot(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      this._waiters.push(resolve);
+    });
+  }
+
+  private _release(): void {
+    this._active = Math.max(0, this._active - 1);
+    const next = this._waiters.shift();
+    if (next) next();
+  }
+
+  private async _pace(): Promise<void> {
+    const now = this._now();
+    const at = Math.max(now, this._nextSlotAt, this._pausedUntil);
+    this._nextSlotAt = at + this._intervalMs + this._jitter();
+    const wait = at - now;
+    if (wait > 0) await this._sleep(wait);
+  }
+
+  private _limitNow(): number {
+    return this._inPenalty() ? 1 : this._maxConcurrency;
+  }
+
+  private _inPenalty(): boolean {
+    return this._now() < this._penaltyUntil;
+  }
+
+  private _jitter(): number {
+    return this._jitterMs > 0 ? Math.random() * this._jitterMs : 0;
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "resolveJsonModule": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noImplicitAny": true,
+    "useUnknownInCatchVariables": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noEmitOnError": false,
+    "removeComments": false,
+    "sourceMap": false
+  },
+  "include": [
+    "main.ts",
+    "preload.ts",
+    "src/**/*.ts",
+    "build/**/*.ts"
+  ],
+  "exclude": [
+    "../src/**/*.ts"
+  ]
+}

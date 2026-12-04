@@ -1,0 +1,73 @@
+'use strict';
+// Shared public types for the Engine facade and its collaborators.
+import type { VaultMeta } from '../crypto';
+import type { SavedChannel } from '../telegram';
+import type { IntegrityResult } from './integrity-checker';
+
+/** Persisted application configuration. */
+export interface EngineConfig {
+  apiId?: string;
+  apiHash?: string;
+  session?: string;
+  channel?: SavedChannel | null;
+  letter?: string;
+  cacheSizeGB?: number;
+  pastaCache?: string;
+  cacheDir?: string;
+  letraPreferida?: string;
+  modoMontagem?: string;
+  mountMode?: string;
+  autoMount?: boolean;
+  autoStart?: boolean;
+  miniaturas?: boolean;
+  transfersSimultaneas?: unknown;
+  webdavPort?: number;
+  webdavToken?: string;
+  syncAuto?: boolean;
+  pastasCanais?: boolean;
+  lastBackupMsgId?: number | null;
+  vault?: VaultMeta | null;
+  masterKey?: unknown;
+  [key: string]: unknown;
+}
+
+/** Constructor options for {@link Engine}. */
+export interface EngineOptions {
+  dataDir: string;
+  rclonePath: string;
+  config?: EngineConfig;
+  saveConfig?: (cfg: EngineConfig) => void;
+  log?: (line: string) => void;
+  onState?: (state: unknown) => void;
+  canRememberKey?: boolean;
+  getWindowMaximized?: () => boolean;
+  onIntegrityEvent?: ((result: IntegrityResult) => void) | null;
+  appVersion?: string;
+}
+
+/** UI-facing update status. */
+export interface UpdateStatus {
+  state: string;
+  version: string | null;
+  error: string | null;
+}
+
+/** Authenticated Telegram user summary. */
+export interface EngineUser {
+  id: string;
+  name: string;
+  username: string;
+  phone: string;
+}
+
+/** QR login payload shown by the UI. */
+export interface QrPayload {
+  dataUrl: string;
+  expires: number;
+}
+
+/** QR login cancellation control. */
+export interface QrCancel {
+  cancelled: boolean;
+  wake?: (() => void) | null;
+}

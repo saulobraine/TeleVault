@@ -1,0 +1,296 @@
+'use strict';
+// Runtime telemetry and visible transfer activity collector.
+import fs = require('node:fs');
+import fsp = require('node:fs/promises');
+import path = require('node:path');
+import os = require('node:os');
+import crypto = require('node:crypto');
+import brand = require('../brand');
+import * as cryptoMod from '../crypto';
+import { countVfsMetaDirtyAsync } from '../mount';
+import type { IndexStore, IndexNode } from '../index-store';
+import type { DriveServer, TransferTracker } from '../webdav';
+import type { TelegramStorage, Tuning } from '../telegram';
+import type { ThumbnailGenerator } from '../thumbnails';
+
+const DC_LABELS: Record<number, string> = {
+  1: 'DC1 Miami',
+  2: 'DC2 Amsterdam',
+  3: 'DC3 Miami',
+  4: 'DC4 Amsterdam',
+  5: 'DC5 Singapura',
+};
+
+const CATEGORY_EXTS: Record<string, Set<string>> = {
+  fotos: new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic', '.heif', '.tiff', '.tif', '.svg', '.raw', '.ico']),
+  videos: new Set(['.mp4', '.mkv', '.mov', '.avi', '.wmv', '.webm', '.m4v', '.3gp', '.flv', '.ts']),
+  audio: new Set(['.mp3', '.m4a', '.flac', '.wav', '.ogg', '.opus', '.aac', '.wma', '.alac']),
+  docs: new Set(['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.txt', '.md', '.csv', '.rtf', '.odt', '.ods', '.odp', '.epub', '.json', '.xml', '.yaml', '.yml']),
+  binarios: new Set(['.exe', '.dll', '.msi', '.zip', '.rar', '.7z', '.tar', '.gz', '.bz2', '.xz', '.iso', '.apk', '.bin', '.img', '.sys', '.so', '.dylib']),
+};
+
+function formatDcLabel(dcId: number): string {
+  if (!Number.isInteger(dcId) || dcId <= 0) return '—';
+  return DC_LABELS[dcId] || `DC${dcId}`;
+}
+
+export { formatDcLabel };
+
+function classifyFileCategory(filePath: string): string {
+  const ext = path.extname(String(filePath || '')).toLowerCase();
+  for (const [cat, set] of Object.entries(CATEGORY_EXTS)) {
+    if (set.has(ext)) return cat;
+  }
+  return 'outros';
+}
+
+export { classifyFileCategory };
+
+async function readFileSizeSafe(filePath: string): Promise<number> {
+  try {
+    const st = await fsp.stat(filePath);
+    return st.size;
+  } catch {
+    return 0;
+  }
+}
+
+async function safeDirSize(dir: string, maxEntries = 2000): Promise<number> {
+  let total = 0;
+  let seen = 0;
+  const stack = [dir];
+  while (stack.length && seen < maxEntries) {
+    const cur = stack.pop()!;
+    let entries: fs.Dirent[];
+    try { entries = await fsp.readdir(cur, { withFileTypes: true }); }
+    catch { continue; }
+    for (const ent of entries) {
+      if (++seen > maxEntries) break;
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory()) { stack.push(full); continue; }
+      if (ent.isFile()) total += await readFileSizeSafe(full);
+    }
+  }
+  return total;
+}
+
+function readDiskStats(cacheDir: string, dataDir: string): { cacheFreeBytes: number | null; cacheTotalBytes: number | null } {
+  try {
+    const target = fs.existsSync(cacheDir) ? cacheDir : dataDir;
+    const st = fs.statfsSync(target);
+    return {
+      cacheFreeBytes: Number(st.bavail) * Number(st.bsize),
+      cacheTotalBytes: Number(st.blocks) * Number(st.bsize),
+    };
+  } catch {
+    return { cacheFreeBytes: null, cacheTotalBytes: null };
+  }
+}
+
+function summarizeIndex(index: { nodes: Map<string, IndexNode> }): { categories: Record<string, number>; maxFolderDepth: number; indexItemsCount: number } {
+  const categories: Record<string, number> = { fotos: 0, videos: 0, audio: 0, docs: 0, binarios: 0, outros: 0 };
+  let maxFolderDepth = 0;
+  let indexItemsCount = 0;
+  for (const node of index.nodes.values()) {
+    if (node.type === 'file') {
+      indexItemsCount++;
+      categories[classifyFileCategory(node.path)]++;
+      continue;
+    }
+    if (node.type !== 'dir') continue;
+    if (node.path !== '/') indexItemsCount++;
+    const depth = node.path === '/' ? 0 : node.path.split('/').filter(Boolean).length;
+    if (depth > maxFolderDepth) maxFolderDepth = depth;
+  }
+  return { categories, maxFolderDepth, indexItemsCount };
+}
+
+interface ActiveItem {
+  type?: string;
+  name?: string;
+  done?: number;
+  total?: number;
+  started?: number;
+  speedBps?: number;
+  _changedAt?: number;
+  paused?: boolean;
+  manualPaused?: boolean;
+  id?: string;
+  path?: string;
+}
+
+function summarizeTransfers(webdavServer: { active?: Map<string, ActiveItem>; activity?: ActiveItem[]; _uploadQueue?: unknown[] } | null | undefined): { transferSpeedBps: number; activeUploads: number; queuedUploads: number } {
+  let transferSpeedBps = 0;
+  let activeUploads = 0;
+  const activeItems = webdavServer?.active
+    ? webdavServer.active.values()
+    : (Array.isArray(webdavServer?.activity) ? webdavServer.activity : []);
+  const now = Date.now();
+  for (const item of activeItems) {
+    if (!item || (item.type !== 'enviando' && item.type !== 'baixando')) continue;
+    const stalled = item._changedAt && (now - (item._changedAt as number) > 3000);
+    transferSpeedBps += stalled ? 0 : (item.speedBps as number || 0);
+    if (item.type === 'enviando') activeUploads++;
+  }
+  const queuedUploads = Array.isArray(webdavServer?._uploadQueue) ? webdavServer._uploadQueue.length : 0;
+  return { transferSpeedBps: Math.round(transferSpeedBps), activeUploads, queuedUploads };
+}
+
+export interface VisibleActivityItem {
+  id: string;
+  type: string;
+  name: string;
+  path: string;
+  done: number;
+  total: number;
+  started: number;
+  speedBps: number;
+}
+
+export function projectVisibleActivity(
+  server: { active?: Map<string, ActiveItem> } | null | undefined,
+  miniaturas: ThumbnailGenerator | null | undefined,
+): VisibleActivityItem[] {
+  if (!server) return [];
+  const currentThumb = miniaturas?.atual ? String(miniaturas.atual).split('/').pop() : null;
+  return [...(server.active?.values() || [])]
+    .filter((a) => a.type !== 'baixando' || (a.name !== currentThumb && (a.done as number || 0) >= 8 * 1024 * 1024))
+    .map((a) => ({
+      id: a.id || '',
+      type: a.type || '',
+      name: a.name || '',
+      path: a.path || '',
+      done: a.done as number || 0,
+      total: a.total as number || 0,
+      started: a.started as number || 0,
+      speedBps: a.speedBps as number || 0,
+    }));
+}
+
+export interface TelemetrySnapshot {
+  ramBytes: number;
+  heapUsedBytes: number;
+  cacheFreeBytes: number | null;
+  cacheTotalBytes: number | null;
+  cacheUsedBytes: number;
+  cacheMaxBytes: number;
+  blockSizeBytes: number;
+  categories: Record<string, number>;
+  maxFolderDepth: number;
+  indexItemsCount: number;
+  dcId: number | null;
+  dcLabel: string;
+  pingMs: number | null;
+  clientId: string;
+  transferSpeedBps: number;
+  pendingSyncCount: number;
+  queuedUploads: number;
+  sessionStartedAt: number;
+}
+
+export interface TelemetryCollectorOptions {
+  dataDir: string;
+  cacheDir: string;
+  cacheSizeGB?: number;
+  index: { nodes: Map<string, IndexNode> };
+  status: string;
+  tg: TelegramStorage | null;
+  webdavServer: { active?: Map<string, ActiveItem>; activity?: ActiveItem[]; _uploadQueue?: unknown[] } | null;
+  isStopping: () => boolean;
+  onChange: () => void;
+}
+
+export class TelemetryCollector {
+  sessionStartedAt: number;
+  clientId: string;
+  private _cacheDirBytes: number;
+  private _cacheDirScanAt: number;
+  private _cacheDirScanning: boolean;
+  private _pendingVfsCount: number;
+  private _pendingVfsScanAt: number;
+  private _pendingVfsScanning: boolean;
+
+  constructor() {
+    this.sessionStartedAt = Date.now();
+    this.clientId = `TV-WIN-${crypto.createHash('sha256').update(`${os.hostname()}:${brand.appName}`).digest('hex').slice(0, 4).toUpperCase()}`;
+    this._cacheDirBytes = 0;
+    this._cacheDirScanAt = 0;
+    this._cacheDirScanning = false;
+    this._pendingVfsCount = 0;
+    this._pendingVfsScanAt = 0;
+    this._pendingVfsScanning = false;
+  }
+
+  private _refreshCacheDirSize(cacheDir: string): void {
+    const now = Date.now();
+    if (this._cacheDirScanning || now - this._cacheDirScanAt < 15000) return;
+    this._cacheDirScanning = true;
+    this._cacheDirScanAt = now;
+    safeDirSize(cacheDir)
+      .then((bytes) => { this._cacheDirBytes = bytes; })
+      .catch(() => {})
+      .finally(() => { this._cacheDirScanning = false; });
+  }
+
+  private _refreshPendingSyncCount(cacheDir: string, isStopping: () => boolean, onChange: () => void): void {
+    const now = Date.now();
+    if (this._pendingVfsScanning || isStopping() || now - this._pendingVfsScanAt < 3000) return;
+    this._pendingVfsScanning = true;
+    this._pendingVfsScanAt = now;
+    const vfsMetaDir = path.join(cacheDir, 'vfsMeta');
+    countVfsMetaDirtyAsync(vfsMetaDir, { isCancelled: isStopping })
+      .then((count) => {
+        const prev = this._pendingVfsCount;
+        this._pendingVfsCount = count;
+        this._pendingVfsScanAt = Date.now();
+        if (count !== prev && !isStopping()) onChange();
+      })
+      .catch(() => {})
+      .finally(() => { this._pendingVfsScanning = false; });
+  }
+
+  collect(options: TelemetryCollectorOptions): TelemetrySnapshot {
+    const { dataDir, cacheDir, cacheSizeGB, index, status, tg, webdavServer, isStopping, onChange } = options;
+    const mem = process.memoryUsage();
+    const { cacheFreeBytes, cacheTotalBytes } = readDiskStats(cacheDir, dataDir);
+    this._refreshCacheDirSize(cacheDir);
+    this._refreshPendingSyncCount(cacheDir, isStopping, onChange);
+
+    const { categories, maxFolderDepth, indexItemsCount } = summarizeIndex(index);
+    const connected = status === 'conectado' || status === 'montado';
+    const rawDcId = connected && typeof tg?.getDcId === 'function' ? tg.getDcId() : null;
+    const rawDcNum = Number(rawDcId);
+    const dcId = Number.isInteger(rawDcNum) && rawDcNum > 0 ? rawDcNum : null;
+    const pingMs = connected && typeof tg?.lastPingMs === 'number' ? tg.lastPingMs : null;
+
+    const { transferSpeedBps, activeUploads, queuedUploads } = summarizeTransfers(webdavServer);
+    const pendingSyncCount = Math.max(this._pendingVfsCount || 0, activeUploads + queuedUploads);
+    const previewsBytes = tg?.previews ? (tg.previews.info().bytes || 0) : 0;
+    const dcLabel = formatDcLabel(dcId ?? 0);
+
+    return {
+      ramBytes: mem.rss,
+      heapUsedBytes: mem.heapUsed,
+      cacheFreeBytes,
+      cacheTotalBytes,
+      cacheUsedBytes: previewsBytes + this._cacheDirBytes,
+      cacheMaxBytes: (cacheSizeGB || 10) * 1024 * 1024 * 1024,
+      blockSizeBytes: cryptoMod.ENC_BLOCK_SIZE,
+      categories,
+      maxFolderDepth,
+      indexItemsCount,
+      dcId,
+      dcLabel,
+      pingMs,
+      clientId: this.clientId,
+      transferSpeedBps,
+      pendingSyncCount,
+      queuedUploads,
+      sessionStartedAt: this.sessionStartedAt,
+    };
+  }
+
+  visibleActivity(server: { active?: Map<string, ActiveItem> } | null | undefined, miniaturas: ThumbnailGenerator | null | undefined): VisibleActivityItem[] {
+    return projectVisibleActivity(server, miniaturas);
+  }
+}

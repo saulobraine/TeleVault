@@ -1,0 +1,128 @@
+'use strict';
+// CfApi Phase 3: lifecycle that wires watcher -> bridge and keeps retries alive.
+// Every collaborator is injected so tests drive it with fakes; nothing here
+// touches Electron, the sidecar process, or a real SyncRoot.
+
+import { CfApiSyncBridge } from './sync-bridge';
+import type { LocalEvent, PlaceholderStateApi, UploadBridge, WatchFs } from './sync-bridge';
+import { SyncStateTracker, toCfInSyncState } from './sync-state';
+import { SyncRootWatcher } from './watcher';
+
+export interface CfApiLifecycleConfig {
+  syncRootPath: string;
+  fs: WatchFs;
+  uploads: UploadBridge;
+  placeholders: PlaceholderStateApi;
+  log: (...args: unknown[]) => void;
+  now?: () => number;
+  /** How often dirty paths are replayed. Default 60 s. */
+  retryIntervalMs?: number;
+  maxDepth?: number;
+  debounceMs?: number;
+}
+
+export interface CfApiLifecycleStatus {
+  readonly running: boolean;
+  readonly watching: number;
+  readonly pendingOps: number;
+  readonly lastRetry: number | null;
+}
+
+/** Owns the watcher, the bridge and the retry timer for one mounted SyncRoot. */
+export class CfApiLifecycle {
+  private readonly _cfg: CfApiLifecycleConfig;
+  private readonly _tracker: SyncStateTracker;
+  private readonly _bridge: CfApiSyncBridge;
+  private readonly _watcher: SyncRootWatcher;
+  private readonly _retryIntervalMs: number;
+  private readonly _inFlight = new Set<Promise<unknown>>();
+  private _retryTimer: ReturnType<typeof setInterval> | null = null;
+  private _lastRetry: number | null = null;
+  private _running = false;
+
+  constructor(cfg: CfApiLifecycleConfig) {
+    this._cfg = cfg;
+    this._retryIntervalMs = cfg.retryIntervalMs ?? 60_000;
+    this._tracker = new SyncStateTracker();
+    this._bridge = new CfApiSyncBridge({
+      syncRootPath: cfg.syncRootPath,
+      fs: cfg.fs,
+      tracker: this._tracker,
+      uploads: cfg.uploads,
+      placeholders: cfg.placeholders,
+      toCfInSyncState,
+      log: cfg.log,
+      now: cfg.now,
+    });
+    this._watcher = new SyncRootWatcher({
+      syncRootPath: cfg.syncRootPath,
+      onEvent: (event) => this._onLocalEvent(event),
+      log: cfg.log,
+      maxDepth: cfg.maxDepth,
+      debounceMs: cfg.debounceMs,
+      now: cfg.now,
+    });
+  }
+
+  start(): void {
+    if (this._running) return;
+    this._running = true;
+    this._watcher.start();
+    this._retryTimer = setInterval(() => { this._retry(); }, this._retryIntervalMs);
+    if (typeof this._retryTimer.unref === 'function') this._retryTimer.unref();
+  }
+
+  /** Stops watching and waits for every event already in flight. */
+  async stop(): Promise<void> {
+    if (!this._running) return;
+    this._running = false;
+    this._watcher.stop();
+    if (this._retryTimer) {
+      clearInterval(this._retryTimer);
+      this._retryTimer = null;
+    }
+    if (this._inFlight.size) await Promise.allSettled([...this._inFlight]);
+  }
+
+  status(): CfApiLifecycleStatus {
+    return {
+      running: this._running,
+      watching: this._watcher.watching,
+      pendingOps: this._tracker.pendingPaths().length,
+      lastRetry: this._lastRetry,
+    };
+  }
+
+  private _onLocalEvent(event: LocalEvent): void {
+    this._track(event);
+  }
+
+  /** Runs one bridge pass; a failure is logged and the path stays dirty. */
+  private _track(event: LocalEvent): Promise<void> {
+    const task = this._bridge
+      .handle(event)
+      .then(() => undefined)
+      .catch((e: unknown) => {
+        this._cfg.log('CfApi sync:', event.kind, event.path, (e as Error).message);
+      })
+      .finally(() => { this._inFlight.delete(task); });
+    this._inFlight.add(task);
+    return task;
+  }
+
+  private _retry(): void {
+    this._lastRetry = (this._cfg.now ?? Date.now)();
+    const task = this._bridge
+      .retryPending()
+      .then((result) => {
+        if (result.retried > 0) {
+          this._cfg.log(`CfApi retry: ${result.recovered}/${result.retried} recuperado(s).`);
+        }
+      })
+      .catch((e: unknown) => {
+        this._cfg.log('CfApi retry falhou:', (e as Error).message);
+      })
+      .finally(() => { this._inFlight.delete(task); });
+    this._inFlight.add(task);
+  }
+}

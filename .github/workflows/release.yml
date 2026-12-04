@@ -1,9 +1,11 @@
-name: Release
+# HARD RULE: nada é publicado/pushed ao GitHub sem aprovação explícita do usuário.
+# Este workflow NÃO roda automaticamente em push. Ele só é executado por dispatch
+# manual (Actions > Run workflow), que É a aprovação explícita por execução.
+# Não reintroduza o gatilho `push:` aqui sem autorização — ele publicava releases e
+# sobrescrevia o feed de auto-update (clobber do whitelabel).
+name: Release (manual, aprovação obrigatória)
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       tag:
@@ -24,6 +26,9 @@ jobs:
   release:
     name: Semantic Release
     runs-on: ubuntu-latest
+    # Defesa em profundidade: mesmo que um gatilho `push:` seja reintroduzido por
+    # engano, o publish só ocorre em dispatch manual (aprovação explícita).
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     outputs:
       new_release_published: ${{ steps.semrel.outputs.new_release_published }}
       new_release_version: ${{ steps.semrel.outputs.new_release_version }}
@@ -98,6 +103,7 @@ jobs:
         run: npm ci
 
       - name: Sync package.json version with release tag
+        working-directory: apps/desktop
         shell: pwsh
         run: |
           $rawTag = "${{ needs.release.outputs.new_release_git_tag || inputs.tag }}"
@@ -109,13 +115,18 @@ jobs:
           npm version $ver --no-git-tag-version --allow-same-version
 
       - name: Syntax Check
+        working-directory: apps/desktop
         run: npm run check
 
       - name: Run Test Suite
+        working-directory: apps/desktop
         run: npm test
 
       - name: Build Windows Artifacts
-        run: npx electron-builder --win --x64 --publish never
+        working-directory: apps/desktop
+        run: |
+          npm run compile
+          npx electron-builder --win --x64 --publish never
 
       - name: Attach artifacts to GitHub Release
         shell: pwsh
@@ -128,11 +139,11 @@ jobs:
             gh release create $tag --title $tag --generate-notes
           }
           $files = @()
-          $files += Get-ChildItem -Path dist -Filter "TeleVault-*.exe" | ForEach-Object { $_.FullName }
-          $files += Get-ChildItem -Path dist -Filter "*.blockmap" | ForEach-Object { $_.FullName }
-          $latestYml = Join-Path dist "latest.yml"
+          $files += Get-ChildItem -Path apps/desktop/dist -Filter "TeleVault-*.exe" | ForEach-Object { $_.FullName }
+          $files += Get-ChildItem -Path apps/desktop/dist -Filter "*.blockmap" | ForEach-Object { $_.FullName }
+          $latestYml = Join-Path apps/desktop/dist "latest.yml"
           if (Test-Path $latestYml) { $files += $latestYml }
           if ($files.Count -eq 0) {
-            throw "Nenhum artefato encontrado em dist/ para anexar na release $tag"
+            throw "Nenhum artefato encontrado em apps/desktop/dist/ para anexar na release $tag"
           }
           gh release upload $tag @files --clobber

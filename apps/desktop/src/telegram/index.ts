@@ -1,0 +1,34 @@
+'use strict';
+// Barrel for the Telegram storage module tree. The imports below attach each
+// feature area to TelegramStorage.prototype at load time.
+import './upload';
+import './channels';
+import './reader';
+import './prewarm';
+import './dialogs';
+import './index-backup';
+
+import { findPeIconRegion, extractMediaInfo } from './media-info';
+
+export { TelegramStorage } from './storage';
+export { MediaDcConnectionPool } from './media-dc-pool';
+export type { PoolLane, MediaDcPoolStats, MediaDcPoolOptions } from './media-dc-pool';
+export { SmallFilePacker, crc32Of, SMALL_FILE_THRESHOLD, PACK_MAX_BYTES, PACK_WINDOW_MS } from './small-file-packer';
+export type { PackBatch, PackedEntry, ParsedContainer, SmallFilePackerOptions } from './small-file-packer';
+export { findPeIconRegion, extractMediaInfo };
+export type {
+  ExtractedMediaInfo,
+  PeIconRegion,
+  TgMessage,
+  TelegramStorageOptions,
+  SavedChannel,
+  EnsuredChannel,
+  ChannelRef,
+  CryptoContext,
+  DialogEntry,
+  FindIndexResult,
+} from './protocol';
+export { CHANNEL_TITLE, INDEX_FILE_NAME, ENC_INDEX_FILE_NAME } from './protocol';
+
+export const peIconRegion = findPeIconRegion;
+export const mediaInfo = extractMediaInfo;

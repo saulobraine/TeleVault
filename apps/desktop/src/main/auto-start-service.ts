@@ -1,0 +1,99 @@
+'use strict';
+// Manages auto-start registration on Windows (registry) and Linux (XDG autostart .desktop file).
+
+import { app } from 'electron';
+import * as fs from 'fs';
+import * as path from 'path';
+
+const APP_NAME = 'TeleVault';
+const DESKTOP_ENTRY_NAME = 'televault.desktop';
+
+export class AutoStartService {
+  private readonly _linuxAutostartDir: string;
+  private readonly _desktopFilePath: string;
+
+  constructor() {
+    this._linuxAutostartDir = path.join(app.getPath('home'), '.config', 'autostart');
+    this._desktopFilePath = path.join(this._linuxAutostartDir, DESKTOP_ENTRY_NAME);
+  }
+
+  getState(): { enabled: boolean; error?: string } {
+    if (process.platform === 'win32') {
+      return this._getWin32State();
+    }
+    if (process.platform === 'linux') {
+      return this._getLinuxState();
+    }
+    return { enabled: false, error: 'Plataforma não suportada para auto-início.' };
+  }
+
+  apply(enabled: boolean): { ok: boolean; error?: string } {
+    if (process.platform === 'win32') {
+      return this._applyWin32(enabled);
+    }
+    if (process.platform === 'linux') {
+      return this._applyLinux(enabled);
+    }
+    return { ok: false, error: 'Plataforma não suportada para auto-início.' };
+  }
+
+  private _getWin32State(): { enabled: boolean; error?: string } {
+    try {
+      const { execSync } = require('child_process');
+      const key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run`;
+      const output = execSync(`reg query "${key}" /v "${APP_NAME}"`, { encoding: 'utf8', windowsHide: true });
+      return { enabled: output.includes(APP_NAME) };
+    } catch {
+      return { enabled: false };
+    }
+  }
+
+  private _applyWin32(enabled: boolean): { ok: boolean; error?: string } {
+    try {
+      const { execSync } = require('child_process');
+      const key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run`;
+      if (enabled) {
+        const exePath = process.execPath.replace(/\\/g, '\\\\');
+        execSync(`reg add "${key}" /v "${APP_NAME}" /t REG_SZ /d "${exePath}" /f`, { windowsHide: true });
+      } else {
+        execSync(`reg delete "${key}" /v "${APP_NAME}" /f`, { windowsHide: true });
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  }
+
+  private _getLinuxState(): { enabled: boolean; error?: string } {
+    try {
+      return { enabled: fs.existsSync(this._desktopFilePath) };
+    } catch {
+      return { enabled: false };
+    }
+  }
+
+  private _applyLinux(enabled: boolean): { ok: boolean; error?: string } {
+    try {
+      if (enabled) {
+        fs.mkdirSync(this._linuxAutostartDir, { recursive: true });
+        const exePath = process.execPath;
+        const content = `[Desktop Entry]
+Type=Application
+Name=${APP_NAME}
+Exec=${exePath} --hidden
+Icon=televault
+Comment=Iniciar ${APP_NAME} automaticamente no login
+X-GNOME-Autostart-enabled=true
+`;
+        fs.writeFileSync(this._desktopFilePath, content, 'utf8');
+      } else {
+        if (fs.existsSync(this._desktopFilePath)) {
+          fs.unlinkSync(this._desktopFilePath);
+        }
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  }
+}

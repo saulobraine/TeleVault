@@ -1,0 +1,181 @@
+// Shared WebDAV types. Field/method names are part of the public contract.
+import type { IncomingMessage } from 'node:http';
+import type { WriteStream } from 'node:fs';
+import type { IndexStore, IndexNode, IndexPart, ChatRef } from '../index-store';
+import type { BlockChunkEncryptor } from '../crypto';
+import type { UploadPool } from './upload-pool';
+
+/** Error-like shape read from caught values and thrown objects. */
+export interface ErrorLike {
+  code?: string;
+  message?: string;
+  stack?: string;
+}
+
+/** A cancellation predicate with an optional listener hook. */
+export interface IsCancelledFn {
+  (): boolean;
+  onCancel?: (fn: () => void) => () => void;
+  cancel?: () => void;
+}
+
+/** Control hooks registered for an active transfer so the UI can pause/resume/cancel it. */
+export interface TransferControl {
+  pause?: () => boolean;
+  resume?: () => boolean;
+  cancel: () => void;
+}
+
+/** Crypto context needed to decrypt an encrypted byte range. */
+export interface ReadCryptoContext {
+  fileKey: Buffer;
+  fileId: string;
+  partIndex: number;
+}
+
+/** Storage surface the WebDAV server needs from the Telegram backend. */
+export interface WebdavStorage {
+  readRange(part: IndexPart, start: number, end: number, cryptoCtx?: ReadCryptoContext | null): AsyncGenerator<Buffer>;
+  uploadFile(
+    localPath: string,
+    displayName?: string,
+    caption?: string,
+    onProgress?: (p: number) => void,
+    ref?: ChatRef | null,
+    isCancelled?: () => boolean,
+    waitIfPaused?: () => Promise<void>
+  ): Promise<{ msgId: number; size: number }>;
+  deleteMessages(ids: number[], ref?: ChatRef | null): Promise<void>;
+}
+
+/** Folder-sync hooks wired by the engine. */
+export interface DriveHooks {
+  onList?: (files: IndexNode[]) => void;
+  channelFor?: (reqPath: string) => Promise<ChatRef | null> | ChatRef | null;
+  beforeDelete?: (reqPath: string) => boolean;
+  onFolderCreated?: (reqPath: string) => void;
+  onMoved?: (from: string, to: string, isCopy: boolean) => void;
+}
+
+/** Transfer completed event surfaced to the UI. */
+export interface TransferEvent {
+  id: string;
+  type: string;
+  direction: 'download' | 'upload';
+  name: string;
+  path: string;
+  done: number;
+  total: number;
+  started: number;
+  finishedAt: number;
+  ts: number;
+}
+
+/** Constructor options for {@link DriveServer}. */
+export interface DriveServerOptions {
+  index: IndexStore;
+  storage?: WebdavStorage | null;
+  tmpDir: string;
+  token?: string | null;
+  log?: (...args: unknown[]) => void;
+  onActivity?: () => void;
+  onTransferComplete?: (item: TransferEvent) => void;
+  hooks?: DriveHooks;
+  getMasterKey?: () => Buffer | null;
+  getVaultEpoch?: () => number;
+  maxUploads?: unknown;
+}
+
+/** Live transfer tracker shown in the UI. */
+export interface TransferTracker {
+  id: string;
+  type: string;
+  name: string;
+  path: string;
+  done: number;
+  total: number;
+  started: number;
+  speedBps: number;
+  paused?: boolean;
+  manualPaused?: boolean;
+  warning?: number;
+  _sampleAt: number;
+  _sampleDone: number;
+  _changedAt: number;
+  set(done: number): void;
+}
+
+/** A concurrency-gated upload slot. */
+export interface UploadSlot {
+  paused: boolean;
+  manualPaused: boolean;
+  tracker: TransferTracker | null;
+  _resumeResolvers: Array<() => void>;
+  resume(): void;
+  pause(): void;
+  setManualPause(paused: boolean): boolean;
+  waitIfPaused(isCancelled?: IsCancelledFn): Promise<void>;
+}
+
+/** A temp file holding one encrypted part during upload. */
+export interface PutPartMeta {
+  filePath: string;
+  stream: WriteStream;
+  enc: BlockChunkEncryptor;
+  partIndex: number;
+  plainSize: number;
+  encSize: number;
+}
+
+/** Mutable state of an in-flight PUT. */
+export interface PutState {
+  fileId: string;
+  fileKey: Buffer;
+  tmpId: string;
+  partsMeta: PutPartMeta[];
+  uploadedParts: IndexPart[];
+  ref: ChatRef | null;
+  totalPlain: number;
+  totalEnc: number;
+  cur: PutPartMeta | null;
+  nextPartIndex: number;
+  ends: Promise<void>[];
+  recvAt: TransferTracker;
+}
+
+/** Parsed HTTP byte range. */
+export interface RangeInfo {
+  start: number;
+  end: number;
+  status: number;
+}
+
+/** Token-prefix stripping result. */
+export interface StrippedPath {
+  matched: boolean;
+  path: string;
+}
+
+/** Request augmented with the matched URL prefix. */
+export type DavRequest = IncomingMessage & { _urlPrefix?: string };
+
+/** Mutable server surface shared by the request handlers. */
+export interface DriveContext {
+  index: IndexStore;
+  storage: WebdavStorage | null;
+  hooks: DriveHooks;
+  tmpDir: string;
+  token: string | null;
+  log: (...args: unknown[]) => void;
+  onActivity: () => void;
+  onTransferComplete: (item: TransferEvent) => void;
+  getMasterKey: () => Buffer | null;
+  getVaultEpoch: () => number;
+  active: Map<string, TransferTracker>;
+  _tmpInUse: Set<string>;
+  uploads: UploadPool;
+  lastRequestAt: number;
+  _track(type: string, name: string, total: number, relPath?: string): TransferTracker;
+  _untrack(tracker: TransferTracker): void;
+  registerTransferControl(id: string, control: TransferControl): void;
+}

@@ -1,0 +1,269 @@
+'use strict';
+// Recursive watcher over the SyncRoot. Uses fs.watch with per-directory handles
+// (recursive watch is unreliable on Linux and for network/odd volumes on
+// Windows), debounces bursts, and normalizes rename pairing (fs.watch emits a
+// rename for both halves of a move without telling which is which).
+
+import fs = require('node:fs');
+import path = require('node:path');
+import type { LocalEvent } from './sync-bridge';
+
+export interface SyncRootWatcherOptions {
+  syncRootPath: string;
+  onEvent: (event: LocalEvent) => void;
+  log?: (...args: unknown[]) => void;
+  /** Directory-depth cap so a runaway tree cannot spawn unlimited handles. */
+  maxDepth?: number;
+  debounceMs?: number;
+  now?: () => number;
+}
+
+/** Forward-slash normalized, no trailing separator. */
+function norm(p: string): string {
+  return p.replace(/\\/g, '/').replace(/\/+$/, '');
+}
+
+function parentOf(p: string): string {
+  const n = norm(p);
+  const idx = n.lastIndexOf('/');
+  return idx <= 0 ? '/' : n.slice(0, idx);
+}
+
+/**
+ * True when two paths' directories are the same or siblings. A move keeps the
+ * basename, and fs.watch tells us nothing else, so this is the widest relation
+ * that still covers a cross-directory rename without pairing unrelated trees.
+ */
+function dirsRelated(a: string, b: string): boolean {
+  const pa = parentOf(a);
+  const pb = parentOf(b);
+  if (pa === pb) return true;
+  return parentOf(pa) === parentOf(pb);
+}
+
+/**
+ * Pairs the two halves of a move. Paths already seen are seeded; an arrival
+ * whose basename and directory neighbourhood match a pending removal is
+ * reported as a rename instead of create+delete.
+ */
+export class RenamePairer {
+  private readonly _known = new Set<string>();
+  private readonly _pendingRemovals = new Map<string, number>();
+  private readonly _windowMs: number;
+
+  constructor(windowMs = 250) {
+    this._windowMs = windowMs;
+  }
+
+  /** Records paths that exist on disk, so later renames can be paired. */
+  seed(paths: Iterable<string>): void {
+    for (const p of paths) this._known.add(norm(p));
+  }
+
+  /** True once this arrival has been claimed as a rename target. */
+  pairArrival(arrival: string, now: number): string | null {
+    return this.classifyArrival(arrival, now).from;
+  }
+
+  /**
+   * Classifies an arrival: pairs it with a pending removal when possible and
+   * reports whether the path was already known *before* this arrival (so a
+   * genuine create is not mistaken for a change).
+   */
+  classifyArrival(arrival: string, now: number): { from: string | null; wasKnown: boolean } {
+    const target = norm(arrival);
+    const wasKnown = this._known.has(target);
+    let best: { removed: string; at: number } | null = null;
+    for (const [removed, at] of this._pendingRemovals) {
+      if (now - at > this._windowMs) {
+        this._pendingRemovals.delete(removed);
+        continue;
+      }
+      if (path.posix.basename(removed) !== path.posix.basename(target)) continue;
+      if (!dirsRelated(removed, target)) continue;
+      // Prefer the most recent removal when several candidates match.
+      if (!best || at > best.at) best = { removed, at };
+    }
+    if (best) {
+      this._pendingRemovals.delete(best.removed);
+      this._known.delete(best.removed);
+      this._known.add(target);
+      return { from: best.removed, wasKnown };
+    }
+    this._known.add(target);
+    return { from: null, wasKnown };
+  }
+
+  /** Records a removal, to be matched against a possible arrival. */
+  recordRemoval(removed: string, now: number): void {
+    this._known.delete(norm(removed));
+    this._pendingRemovals.set(norm(removed), now);
+  }
+
+  /**
+   * Claims a pending removal for the delete timer. Returns false when the
+   * removal was already paired into a rename, so no spurious delete escapes.
+   */
+  consumeRemoval(removed: string): boolean {
+    return this._pendingRemovals.delete(norm(removed));
+  }
+
+  isRemovalPending(removed: string): boolean {
+    return this._pendingRemovals.has(norm(removed));
+  }
+
+  isKnown(p: string): boolean {
+    return this._known.has(norm(p));
+  }
+
+  forget(p: string): void {
+    this._known.delete(norm(p));
+  }
+}
+
+/** Watches the SyncRoot tree and emits normalized create/change/rename/delete. */
+export class SyncRootWatcher {
+  private readonly _opts: SyncRootWatcherOptions;
+  private readonly _now: () => number;
+  private readonly _pairer = new RenamePairer();
+  private readonly _watchers = new Map<string, fs.FSWatcher>();
+  private readonly _depth = new Map<string, number>();
+  private readonly _debounceTimers = new Map<string, NodeJS.Timeout>();
+  private readonly _removalTimers = new Map<string, NodeJS.Timeout>();
+  private readonly _debounceMs: number;
+  private _started = false;
+
+  constructor(opts: SyncRootWatcherOptions) {
+    this._opts = opts;
+    this._now = opts.now ?? (() => Date.now());
+    this._debounceMs = opts.debounceMs ?? 250;
+  }
+
+  start(): void {
+    if (this._started) return;
+    this._started = true;
+    // The initial tree is the placeholder mirror, not new local data: seed,
+    // never emit.
+    this._watchDir(norm(this._opts.syncRootPath), 0, false);
+  }
+
+  stop(): void {
+    this._started = false;
+    for (const w of this._watchers.values()) w.close();
+    this._watchers.clear();
+    this._depth.clear();
+    for (const t of this._debounceTimers.values()) clearTimeout(t);
+    this._debounceTimers.clear();
+    for (const t of this._removalTimers.values()) clearTimeout(t);
+    this._removalTimers.clear();
+  }
+
+  get watching(): number {
+    return this._watchers.size;
+  }
+
+  /**
+   * Attaches a watcher to `dir`. When `emitExisting` is true (a directory that
+   * appeared at runtime), files already inside it are emitted as creates —
+   * otherwise anything written before the attach would be silently lost.
+   */
+  private _watchDir(dir: string, depth: number, emitExisting: boolean): void {
+    const maxDepth = this._opts.maxDepth ?? 32;
+    if (depth > maxDepth || this._watchers.has(dir)) return;
+    let watcher: fs.FSWatcher;
+    try {
+      watcher = fs.watch(dir, { persistent: false }, (_evt, name) => this._onRaw(dir, name));
+    } catch (e) {
+      this._log('CfApi watch falhou:', dir, (e as Error).message);
+      return;
+    }
+    this._watchers.set(dir, watcher);
+    this._depth.set(dir, depth);
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    const now = this._now();
+    for (const entry of entries) {
+      const full = path.posix.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        this._watchDir(full, depth + 1, emitExisting);
+        continue;
+      }
+      if (emitExisting) this._emit({ kind: 'create', path: full, at: now });
+      this._pairer.seed([full]);
+    }
+  }
+
+  private _onRaw(dir: string, name: string | null): void {
+    if (!name) return;
+    const full = norm(path.posix.join(dir, String(name)));
+    const existing = this._debounceTimers.get(full);
+    if (existing) clearTimeout(existing);
+    this._debounceTimers.set(full, setTimeout(() => {
+      this._debounceTimers.delete(full);
+      this._classify(full);
+    }, this._debounceMs));
+  }
+
+  private _classify(full: string): void {
+    const now = this._now();
+    let stat: fs.Stats | null = null;
+    try {
+      stat = fs.statSync(full);
+    } catch {
+      stat = null;
+    }
+
+    if (!stat) {
+      if (!this._pairer.isKnown(full)) return;
+      this._pairer.recordRemoval(full, now);
+      this._later(full);
+      return;
+    }
+
+    if (stat.isDirectory()) {
+      // Attach now, not after a debounce: the tree may already be populated.
+      const parentDepth = this._depth.get(parentOf(full)) ?? 0;
+      this._watchDir(full, parentDepth + 1, true);
+      return;
+    }
+
+    const { from, wasKnown } = this._pairer.classifyArrival(full, now);
+    if (from) {
+      // Paired into a rename: cancel the pending delete for the old path.
+      const pending = this._removalTimers.get(from);
+      if (pending) { clearTimeout(pending); this._removalTimers.delete(from); }
+      this._pairer.consumeRemoval(from);
+      this._emit({ kind: 'rename', path: full, fromPath: from, at: now });
+      return;
+    }
+    this._emit({ kind: wasKnown ? 'change' : 'create', path: full, at: now });
+  }
+
+  /** Declares an unmatched removal a delete only if it is still unpaired. */
+  private _later(full: string): void {
+    const existing = this._removalTimers.get(full);
+    if (existing) clearTimeout(existing);
+    this._removalTimers.set(full, setTimeout(() => {
+      this._removalTimers.delete(full);
+      // A rename may have consumed the removal while this timer was pending.
+      if (!this._pairer.consumeRemoval(full)) return;
+      this._emit({ kind: 'delete', path: full, at: this._now() });
+    }, 300));
+  }
+
+  private _emit(event: LocalEvent): void {
+    try {
+      this._opts.onEvent(event);
+    } catch (e) {
+      this._log('CfApi onEvent falhou:', (e as Error).message);
+    }
+  }
+
+  private _log(...args: unknown[]): void {
+    this._opts.log?.(...args);
+  }
+}

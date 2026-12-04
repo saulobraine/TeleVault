@@ -1,0 +1,105 @@
+'use strict';
+// Composition root: builds the Engine's collaborator instances and logger.
+import type { Engine } from '../engine';
+import { VaultManager } from './vault-manager';
+import { IndexSyncCoordinator } from './index-sync-coordinator';
+import type { CoordinatorFolders, CoordinatorServer } from './index-sync-coordinator';
+import { IntegrityChecker } from './integrity-checker';
+import { OptionsManager } from './options-manager';
+
+/** Builds the vault lifecycle manager bound to an Engine. */
+export function createVaultManager(engine: Engine): VaultManager {
+  return new VaultManager({
+    index: engine.index,
+    canRememberKey: engine.canRememberKey,
+    getConfig: () => engine.config,
+    setConfig: (cfg) => { engine.config = cfg; },
+    saveConfig: (cfg) => engine.saveConfig(cfg),
+    log: engine.log,
+    emit: () => engine._emit(),
+    audit: (type, detail, meta) => engine._recordAudit(type, detail, meta),
+    backupNow: () => engine.backupNow(),
+    hasPeer: () => !!(engine.tg && engine.tg.peer),
+    hasActiveTransfers: () => !!(engine.server && engine.server.active && engine.server.active.size > 0),
+    writeBaseIndex: (data) => engine.syncCoordinator.writeBase(data),
+    triggerAutoMount: () => engine._triggerAutoMount(),
+    getVaultState: () => {
+      const status = engine.vaultStatus();
+      return {
+        status,
+        configured: status !== 'sem-cofre',
+        unlocked: status === 'desbloqueado',
+        remembered: Boolean(engine.config.masterKey),
+        canRemember: engine.canRememberKey,
+        remoteLocked: Boolean(engine._remoteLockedIndex),
+      };
+    },
+    onPostUnlock: async () => {
+      if (engine.status === 'conectado' && engine.onLoggedIn) { engine.onLoggedIn(); return; }
+      await engine._triggerAutoMount();
+    },
+    onUnlockedConnected: () => {
+      if (engine.status === 'conectado' && engine.onLoggedIn) engine.onLoggedIn();
+    },
+    onLockUnmount: async () => {
+      if (engine._mountPromise) await engine._mountPromise.catch(() => {});
+      if (engine.mounter.letter) await engine.unmount().catch(() => {});
+    },
+  });
+}
+
+/** Builds the index sync coordinator bound to an Engine. */
+export function createSyncCoordinator(engine: Engine): IndexSyncCoordinator {
+  return new IndexSyncCoordinator({
+    dataDir: engine.dataDir,
+    index: engine.index,
+    pastas: engine.pastas,
+    getConfig: () => engine.config,
+    saveConfig: (cfg) => engine.saveConfig(cfg),
+    getTg: () => engine.tg,
+    getServer: () => engine.server as unknown as CoordinatorServer | null,
+    getMasterKey: () => engine._masterKey,
+    setRemoteLockedIndex: (remote) => {
+      engine._remoteLockedIndex = remote && remote.rawBuf
+        ? { msgId: remote.msgId, rawBuf: remote.rawBuf, kdf: remote.kdf }
+        : null;
+    },
+    isStopping: () => engine._parando,
+    serial: (fn) => engine._serial(fn),
+    log: engine.log,
+    emit: () => engine._emit(),
+    audit: (type, detail, meta) => engine._recordAudit(type, detail, meta),
+  });
+}
+
+/** Builds the runtime options manager bound to an Engine. */
+export function createOptionsManager(engine: Engine): OptionsManager {
+  return new OptionsManager({
+    dataDir: engine.dataDir,
+    getConfig: () => engine.config,
+    saveConfig: (cfg) => engine.saveConfig(cfg),
+    getServer: () => engine.server,
+    getMounter: () => engine.mounter,
+    getStatus: () => engine.status,
+    getVaultStatus: () => engine.vaultStatus(),
+    hasApi: () => Boolean(engine._api()),
+    setMiniaturas: (enabled) => engine.setMiniaturas(enabled),
+    mount: (letter) => engine.mount(letter),
+    unmount: () => engine.unmount(),
+    startServer: () => engine._startServer(),
+    emit: () => engine._emit(),
+    log: engine.log,
+  });
+}
+
+/** Creates the bounded in-memory logger used across the Engine. */
+export function createLogger(engine: Engine, externalLog?: (line: string) => void): (...args: unknown[]) => void {
+  return (...args: unknown[]) => {
+    const text = args.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ');
+    const line = `[${new Date().toLocaleTimeString('pt-BR')}] ${text}`;
+    engine.logLines.push(line);
+    if (engine.logLines.length > 1000) engine.logLines.shift();
+    if (externalLog) externalLog(line);
+    engine._emit();
+  };
+}
