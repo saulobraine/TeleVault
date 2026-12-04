@@ -173,7 +173,7 @@ export class ApplicationBootstrap {
 
     const configuredRoot = typeof config.syncRootPath === 'string' && config.syncRootPath
       ? config.syncRootPath
-      : defaultSyncRootPath(process.env.APPDATA);
+      : defaultSyncRootPath();
     this._cfapi = new CfApiRuntime(engine, {
       syncRootPath: configuredRoot,
       log: (...args: unknown[]) => this._log(`[cfapi] ${args.map(String).join(' ')}`),
