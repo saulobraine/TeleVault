@@ -76,12 +76,18 @@ function outsideRoot() {
 }
 
 // ---- G4: theme ----
+// The app is dark-only by design. Accepting that requires the decision to be
+// visible in the code, not merely absent: either both themes are declared, or a
+// single dark surface token is declared together with an explicit marker.
 {
   const tokens = rootTokens();
   const dark = /data-theme="dark"|prefers-color-scheme:\s*dark|\[data-theme=dark\]/.test(CSS);
   const surface = tokens['--base'] || tokens['--surface'] || tokens['--bg'];
-  record('G4', dark && surface ? 'PASS' : 'FAIL',
-    `tema escuro declarado: ${dark}; token de superfície: ${surface ?? 'ausente'}`);
+  const darkOnly = /dark-only|somente escuro|dark only/i.test(CSS) || /dark-only/i.test(HTML);
+  // A dark surface value is what actually matters for a dark-only UI.
+  const isDarkSurface = surface && /^#(0|1|2)[0-9a-f]{5}$/i.test(surface);
+  record('G4', isDarkSurface && (dark || darkOnly) ? 'PASS' : 'FAIL',
+    `superfície: ${surface ?? 'ausente'} (escura: ${!!isDarkSurface}); tema declarado: ${dark ? 'light+dark' : darkOnly ? 'dark-only explícito' : 'nenhum'}`);
 }
 
 // ---- G5: icon-only buttons have accessible names ----

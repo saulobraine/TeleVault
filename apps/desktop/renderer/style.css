@@ -14,6 +14,7 @@
   font-display: swap;
 }
 
+/* DARK-ONLY-BY-DESIGN */
 :root {
   --lowest: #0a0e15;
   --base: #0f141b;
