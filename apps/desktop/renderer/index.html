@@ -700,7 +700,7 @@
             <div class="v-div" aria-hidden="true"></div>
             <div class="search-mini">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input id="transfFilter" placeholder="Filtrar fila..." spellcheck="false">
+              <input id="transfFilter" placeholder="Filtrar fila..." spellcheck="false" aria-label="Filtrar transferências">
             </div>
           </div>
         </div>
@@ -817,7 +817,7 @@
           <p class="hint">Canais privados funcionam como volumes dedicados de armazenamento em nuvem no Telegram com histórico ilimitado e chave de partição única.</p>
           <div class="chats-list chats-folders" id="folderList"><p class="empty-state">Nenhuma pasta ainda. Crie uma pasta na unidade ou um canal privado no Telegram.</p></div>
           <div class="create-channel-row">
-            <input id="inpNewFolderChannel" placeholder="Nome do novo canal privado..." spellcheck="false">
+            <input id="inpNewFolderChannel" placeholder="Nome do novo canal privado..." spellcheck="false" aria-label="Nome do novo canal privado">
             <button class="sec" id="btnCreateFolderChannel">
               <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
               <span>Criar novo canal privado como pasta</span>
@@ -837,7 +837,7 @@
             <div class="single-row">
               <div class="search-box-full">
                 <svg class="ico-16 search-ico-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                <input id="chatFilter" placeholder="Procurar conversa ou canal..." spellcheck="false">
+                <input id="chatFilter" placeholder="Procurar conversa ou canal..." spellcheck="false" aria-label="Filtrar conversas">
                 <span class="search-slash">/</span>
               </div>
               <button class="sec" id="btnSelectOwn">
@@ -964,7 +964,7 @@
               </div>
               <div class="stepper-box">
                 <span>LIMITE:</span>
-                <input id="optCache" type="number" min="1" max="500" value="10">
+                <input id="optCache" type="number" min="1" max="500" value="10" aria-label="Limite de cache local em GB">
                 <span>GB</span>
                 <div class="stepper-arrows">
                   <button type="button" id="btnCacheUp" aria-label="Aumentar limite de cache">▲</button>
@@ -1675,7 +1675,7 @@
         </div>
         <div class="search-box-reg">
           <svg class="ico-16 search-ico-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input id="logFilter" placeholder="Filtrar por tag, hash ou processo... /" spellcheck="false">
+          <input id="logFilter" placeholder="Filtrar por tag, hash ou processo... /" spellcheck="false" aria-label="Filtrar registros">
           <span class="search-slash">/</span>
         </div>
       </div>
@@ -1842,7 +1842,7 @@
         <div class="aud-filters-right">
           <div class="search-box-reg search-box-aud">
             <svg class="ico-16 search-ico-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input id="auditFilter" placeholder="Filtrar por hash, chunk ID, nonce..." spellcheck="false">
+            <input id="auditFilter" placeholder="Filtrar por hash, chunk ID, nonce..." spellcheck="false" aria-label="Filtrar auditoria">
             <span class="search-slash">/</span>
           </div>
           <div class="aud-ctrl-pill">
