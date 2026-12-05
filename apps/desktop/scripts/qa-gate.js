@@ -214,6 +214,18 @@ function outsideRoot() {
     wrong.length ? wrong.join('; ') : 'paleta oficial confere');
 }
 
+// ---- G18: colour parity with the Stitch renders ----
+{
+  const parityPath = path.join(ROOT, '.visual', 'parity.json');
+  if (!fs.existsSync(parityPath)) {
+    record('G18', 'N/A', 'rode `npm run parity` para comparar cor contra o Stitch');
+  } else {
+    const parity = JSON.parse(fs.readFileSync(parityPath, 'utf8'));
+    record('G18', parity.failed === 0 ? 'PASS' : 'FAIL',
+      `${parity.total - parity.failed}/${parity.total} regiões em ${parity.screens} telas dentro da tolerância de cor`);
+  }
+}
+
 // ---- G17: computed tokens match the Stitch specification ----
 // Reads the result of scripts/token-conformance.js when it has been run, so the
 // gate reflects measured browser styles rather than source-level assertions.

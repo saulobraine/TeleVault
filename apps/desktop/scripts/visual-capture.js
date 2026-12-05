@@ -20,7 +20,7 @@ const OUT_DIR = outArgIdx > 0 ? path.resolve(process.argv[outArgIdx + 1]) : path
 const SCREENS = [
   { id: 'screenLogin', nav: null, name: 'entrar-no-telegram', state: 'loggedOut' },
   { id: 'screenDrive', nav: 'unidade', name: 'unidade-montada' },
-  { id: 'screenUnlock', nav: 'desbloquear', name: 'desbloquear-cofre' },
+  { id: 'screenUnlock', nav: 'desbloquear', name: 'desbloquear-cofre', vault: 'bloqueado' },
   { id: 'screenFiles', nav: 'arquivos', name: 'arquivos-no-drive' },
   { id: 'screenTransfers', nav: 'transferencias', name: 'transferencias' },
   { id: 'screenSync', nav: 'sync', name: 'sincronizar' },
@@ -147,7 +147,10 @@ async function main() {
   for (const screen of SCREENS) {
     // Fresh load per screen so state does not leak between captures.
     await page.goto('about:blank');
-    const st = screen.state === 'loggedOut' ? loggedOutState() : fakeState();
+    let st = screen.state === 'loggedOut' ? loggedOutState() : fakeState();
+    // A screen can require a specific vault state; the unlock card only exists
+    // when the vault is locked, otherwise the screen is legitimately empty.
+    if (screen.vault) st = { ...st, vault: { ...st.vault, status: screen.vault } };
     await page.addInitScript(installFakeApi, st);
     await page.goto('file://' + path.join(RENDERER, 'index.html').replace(/\\/g, '/'));
     await page.waitForFunction(() => Boolean(window.TeleVaultUI));

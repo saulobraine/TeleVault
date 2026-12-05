@@ -966,7 +966,17 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 /* TELA 3: Cofre Centralizado + Ghost Preview */
 #screenDrive:has(#wrapUnlockVault:not(.hidden)),
 #screenDrive:has(#wrapCreateVault:not(.hidden)) { gap: 10px; }
-.vault-wrap { display: flex; justify-content: center; width: 100%; }
+/* The Stitch places the unlock card in the vertical middle of the content
+   area (py-space-xl on a centred column). Left un-centred it sat under a large
+   empty band at the top of the screen. */
+.vault-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  min-height: calc(100vh - 140px);
+  padding-block: var(--space-xl);
+}
 .card-vault-center { max-width: 540px; width: 100%; position: relative; overflow: hidden; padding: 18px 22px; gap: 10px; }
 .vault-top-row { position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--ciano-container), transparent); }
 .vault-hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 5px; }
