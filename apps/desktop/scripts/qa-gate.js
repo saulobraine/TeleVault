@@ -1,0 +1,163 @@
+#!/usr/bin/env node
+'use strict';
+// QA acceptance gate — objective, static audit of the desktop renderer.
+// Run with: npm run qa
+//
+// Deliberately NOT named *.test.js: it is a gate that can legitimately fail while
+// work is in progress, and it must not break `npm test` for everyone else.
+//
+// Scope: static analysis only. There is no layout engine here, so no criterion
+// depends on measured geometry, screenshots, or a running app. Those are marked
+// N/A and must be validated in a real browser.
+//
+// Exit codes: 0 = approved, 1 = reproved (any FAIL), 2 = script error.
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..');
+const HTML_PATH = path.join(ROOT, 'renderer', 'index.html');
+const CSS_PATH = path.join(ROOT, 'renderer', 'style.css');
+
+const HTML = fs.readFileSync(HTML_PATH, 'utf8');
+const CSS = fs.readFileSync(CSS_PATH, 'utf8');
+
+const results = [];
+function record(item, status, details) {
+  results.push({ item, status, details });
+}
+
+/** Screen containers that actually exist in index.html. */
+function screenIds() {
+  return [...HTML.matchAll(/id="(screen[A-Za-z]+)"/g)].map((m) => m[1]);
+}
+
+/** :root custom properties. */
+function rootTokens() {
+  const block = CSS.match(/:root\s*\{([\s\S]*?)\n\}/);
+  const tokens = {};
+  if (!block) return tokens;
+  for (const line of block[1].split('\n')) {
+    const m = line.match(/^\s*(--[\w-]+)\s*:\s*([^;]+);/);
+    if (m) tokens[m[1]] = m[2].trim();
+  }
+  return tokens;
+}
+
+/** CSS text with the :root block removed, for hardcoded-value scanning. */
+function outsideRoot() {
+  return CSS.replace(/:root\s*\{[\s\S]*?\n\}/g, '');
+}
+
+// ---- G1: screens exist and carry the .screen class ----
+{
+  const ids = screenIds();
+  const missingClass = ids.filter((id) => {
+    const tag = new RegExp(`<[^>]*id="${id}"[^>]*>`).exec(HTML);
+    return !tag || !/class="[^"]*\bscreen\b/.test(tag[0]);
+  });
+  record('G1', ids.length >= 6 && missingClass.length === 0 ? 'PASS' : 'FAIL',
+    `telas: ${ids.length} (${ids.join(', ')})${missingClass.length ? `; sem .screen: ${missingClass.join(', ')}` : ''}`);
+}
+
+// ---- G2: hardcoded colors confined to tokens ----
+{
+  const hits = outsideRoot().match(/#[0-9a-fA-F]{3,8}\b|rgba?\(\s*\d[^)]*\)|hsla?\([^)]*\)/g) || [];
+  const BUDGET = 40; // vendor fallbacks / media queries
+  record('G2', hits.length <= BUDGET ? 'PASS' : 'FAIL',
+    `cores literais fora de :root: ${hits.length} (orçamento ${BUDGET})`);
+}
+
+// ---- G3: spacing tokens ----
+{
+  const tokens = Object.keys(rootTokens()).filter((t) => /space|spacing|gap|pad/i.test(t));
+  record('G3', tokens.length > 0 ? 'PASS' : 'N/A',
+    tokens.length ? `tokens: ${tokens.join(', ')}` : 'nenhum token de espaçamento definido no design system');
+}
+
+// ---- G4: theme ----
+{
+  const tokens = rootTokens();
+  const dark = /data-theme="dark"|prefers-color-scheme:\s*dark|\[data-theme=dark\]/.test(CSS);
+  const surface = tokens['--base'] || tokens['--surface'] || tokens['--bg'];
+  record('G4', dark && surface ? 'PASS' : 'FAIL',
+    `tema escuro declarado: ${dark}; token de superfície: ${surface ?? 'ausente'}`);
+}
+
+// ---- G5: icon-only buttons have accessible names ----
+{
+  const buttons = [...HTML.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)];
+  const nameless = buttons
+    .filter(([full, inner]) => inner.replace(/<[^>]+>/g, '').trim().length === 0
+      && !/aria-label=|aria-labelledby=|title=/.test(full))
+    .map(([full]) => full.slice(0, 90).replace(/\s+/g, ' '));
+  record('G5', nameless.length === 0 ? 'PASS' : 'FAIL',
+    `botões só-ícone sem nome: ${nameless.length}${nameless.length ? ` — ${nameless[0]}` : ''}`);
+}
+
+// ---- G6: inputs have labels ----
+{
+  const inputs = [...HTML.matchAll(/<input\b[^>]*>/g)].map((m) => m[0]);
+  const unlabeled = inputs.filter((tag) => {
+    if (/type="hidden"|aria-label=|aria-labelledby=/.test(tag)) return false;
+    const id = (tag.match(/id="([^"]+)"/) || [])[1];
+    return !(id && new RegExp(`<label[^>]*for="${id}"`).test(HTML));
+  });
+  record('G6', unlabeled.length === 0 ? 'PASS' : 'FAIL',
+    `inputs sem label: ${unlabeled.length}${unlabeled.length ? ` — ${unlabeled[0].slice(0, 80)}` : ''}`);
+}
+
+// ---- G7: no leftover markers ----
+{
+  const hits = HTML.match(/\bTODO\b|\bFIXME\b|\bXXX\b|lorem ipsum/gi) || [];
+  record('G7', hits.length === 0 ? 'PASS' : 'FAIL', `marcadores de placeholder: ${hits.length}`);
+}
+
+// ---- G8: mono font on technical surfaces ----
+{
+  const mono = /font-family:\s*[^;]*(JetBrains Mono|monospace|Consolas)/i.test(CSS);
+  const monoEls = (HTML.match(/class="[^"]*\b(mono|mono-val|mono-dim)\b/g) || []).length;
+  record('G8', mono && monoEls > 0 ? 'PASS' : 'FAIL',
+    `família mono: ${mono}; elementos mono: ${monoEls}`);
+}
+
+// ---- G9: navigation affordances ----
+{
+  const ids = screenIds().filter((id) => !/login/i.test(id));
+  const missing = ids.filter((id) => {
+    const start = HTML.indexOf(`id="${id}"`);
+    if (start < 0) return true;
+    const slice = HTML.slice(start, start + 1500);
+    return !/data-action="(back|close)"|class="[^"]*back\b|btnBack|winClose/i.test(slice);
+  });
+  record('G9', missing.length === 0 ? 'PASS' : 'FAIL',
+    `telas sem controle de navegação: ${missing.length ? missing.join(', ') : 'nenhuma'}`);
+}
+
+// ---- G10: every screen has its view module ----
+{
+  const expected = ['auth', 'vault', 'drive', 'sync', 'transfers', 'audit', 'logs', 'options'];
+  const missing = expected.filter((n) => !fs.existsSync(path.join(ROOT, 'renderer', 'modules', `${n}-view.js`)));
+  record('G10', missing.length === 0 ? 'PASS' : 'FAIL',
+    `módulos: ${expected.length - missing.length}/${expected.length}${missing.length ? ` — falta: ${missing.join(', ')}` : ''}`);
+}
+
+// ---- geometry-dependent criteria are out of scope here ----
+record('G11', 'N/A', 'alvos de toque: exige layout real; validar com Playwright/emulador');
+record('G12', 'N/A', 'font-scale 1.3x/2.0x: exige renderização real; validar com screenshot diff');
+
+// ---- report ----
+const fail = results.filter((r) => r.status === 'FAIL');
+const pass = results.filter((r) => r.status === 'PASS');
+const na = results.filter((r) => r.status === 'N/A');
+
+console.log('\n=== QA ACCEPTANCE GATE (static) ===');
+console.log(`TOTAL ${results.length} | PASS ${pass.length} | FAIL ${fail.length} | N/A ${na.length}\n`);
+for (const r of results) console.log(`[${r.status}] ${r.item}: ${r.details}`);
+console.log(`\nVEREDITO: ${fail.length ? 'REPROVADO' : 'APROVADO (critérios estáticos)'}`);
+if (fail.length) {
+  console.log('\nFAILs a resolver:');
+  for (const r of fail) console.log(` - ${r.item}: ${r.details}`);
+}
+
+process.exit(fail.length ? 1 : 0);
