@@ -56,6 +56,13 @@
           "!televault-cfapi/Cargo.toml",
           "!televault-cfapi/Cargo.lock"
         ]
+      },
+      {
+        "from": "assets",
+        "to": "assets",
+        "filter": [
+          "icon.ico"
+        ]
       }
     ],
     "win": {

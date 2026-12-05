@@ -101,6 +101,24 @@ export class CfApiManager {
     return packaged ?? path.join(__dirname, '..', rel);
   }
 
+  /**
+   * Icon the shell shows for the sync root. The product icon ships as an
+   * extraResource; fall back to shell32 only when it is missing, so a broken
+   * install still registers instead of failing outright.
+   */
+  private resolveIconResource(): string {
+    const rel = path.join('assets', 'icon.ico');
+    const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+    const candidates = [
+      resourcesPath ? path.join(resourcesPath, rel) : null,
+      path.join(__dirname, '..', rel),
+    ];
+    for (const candidate of candidates) {
+      if (candidate && fs.existsSync(candidate)) return `${candidate},0`;
+    }
+    return '%SystemRoot%\\System32\\shell32.dll,0';
+  }
+
   /** Handle JSON messages from sidecar. */
   private handleSidecarMessage(data: Buffer): void {
     const lines = data.toString().trim().split('\n');
@@ -168,7 +186,7 @@ export class CfApiManager {
       path: this.config.syncRootPath,
       driveServerUrl: `http://127.0.0.1:${this.config.driveServer.port}`,
       token: this.config.driveServer.token ?? '',
-      iconResource: '%SystemRoot%\\System32\\shell32.dll,0',
+      iconResource: this.resolveIconResource(),
       hydrationPolicy: 'full',
       version: '1.0.0',
     });
@@ -184,13 +202,31 @@ export class CfApiManager {
     await this.disconnectSyncRoot();
   }
 
-  /** Create placeholders for all files in IndexStore (20/100 MiB chunks + legacy 1.8 GB). */
+  /**
+   * Create placeholders for all files in IndexStore.
+   *
+   * One failure must not abort the rest: a single path with an odd character or
+   * a missing parent used to reject the loop and leave the SyncRoot empty, while
+   * the old code still logged "Created N placeholders" because it counted what
+   * it had queued. Both are fixed: failures are collected and the log reports
+   * what actually landed.
+   */
   async createPlaceholdersFromIndex(): Promise<void> {
     const placeholders = this.buildPlaceholdersFromIndex();
+    let created = 0;
+    const failures: string[] = [];
     for (const ph of placeholders) {
-      await this.createPlaceholder(ph);
+      try {
+        await this.createPlaceholder(ph);
+        created++;
+      } catch (err) {
+        // Keep the first few messages; a thousand identical lines help nobody.
+        if (failures.length < 5) failures.push(`${ph.path}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
-    this.config.log(`Created ${placeholders.length} placeholders`);
+    const failed = placeholders.length - created;
+    this.config.log(`Placeholders: ${created}/${placeholders.length} criados${failed ? `, ${failed} falharam` : ''}`);
+    if (failures.length) this.config.log(`Falhas: ${failures.join(' | ')}`);
   }
 
   /**

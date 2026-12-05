@@ -131,7 +131,16 @@ mod cfapi {
             StructSize: std::mem::size_of::<CF_SYNC_POLICIES>() as u32,
             Hydration: CF_HYDRATION_POLICY { Primary: CF_HYDRATION_POLICY_FULL, Modifier: CF_HYDRATION_POLICY_MODIFIER(0) },
             Population: CF_POPULATION_POLICY { Primary: CF_POPULATION_POLICY_PARTIAL, Modifier: CF_POPULATION_POLICY_MODIFIER(0) },
-            InSync: CF_INSYNC_POLICY(0),
+            // TRACK_ALL: the shell itself now maintains the in-sync flag from
+            // creation time and attributes. Without a policy the check mark had
+            // no source of truth and stayed whatever the placeholder said at
+            // creation - which is why every file looked synced.
+            InSync: CF_INSYNC_POLICY(
+                CF_INSYNC_POLICY_TRACK_FILE_CREATION_TIME.0
+                    | CF_INSYNC_POLICY_TRACK_FILE_LAST_WRITE_TIME.0
+                    | CF_INSYNC_POLICY_TRACK_FILE_READONLY_ATTRIBUTE.0
+                    | CF_INSYNC_POLICY_TRACK_DIRECTORY_CREATION_TIME.0,
+            ),
             HardLink: CF_HARDLINK_POLICY(0),
             PlaceholderManagement: CF_PLACEHOLDER_MANAGEMENT_POLICY(0),
         };
@@ -152,8 +161,16 @@ mod cfapi {
                 .map_err(|e| format!("CfRegisterSyncRoot: {e}"))?;
         }
 
+        // Every callback the shell can invoke. Registering only FETCH_DATA left
+        // the others unhandled: "Liberar espaço" did nothing, and deletes/renames
+        // never completed because nobody acknowledged them.
         let callbacks = [
             CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_FETCH_DATA, Callback: Some(fetch_data) },
+            CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_FETCH_PLACEHOLDERS, Callback: Some(fetch_placeholders) },
+            CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_CANCEL_FETCH_DATA, Callback: Some(cancel_fetch_data) },
+            CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_NOTIFY_DEHYDRATE, Callback: Some(notify_dehydrate) },
+            CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_NOTIFY_DELETE, Callback: Some(notify_delete) },
+            CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_NOTIFY_RENAME, Callback: Some(notify_rename) },
             CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_NONE, Callback: None },
         ];
         let config = Box::new(CallbackConfig { root: root.clone(), base_url, token });
@@ -258,7 +275,12 @@ mod cfapi {
             FsMetadata: metadata,
             FileIdentity: identity_bytes.as_ptr().cast(),
             FileIdentityLength: identity_bytes.len() as u32,
-            Flags: CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC | CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE,
+            // NOT CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC: these files live only
+            // on Telegram. Marking them IN_SYNC at creation painted a green check
+            // on files that were never downloaded, which is the icon bug the user
+            // sees. The in-sync flag is promoted by CfSetInSyncState after a
+            // hydrate actually lands the bytes locally.
+            Flags: CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE,
             ..Default::default()
         };
         let mut processed = 0u32;
@@ -270,6 +292,196 @@ mod cfapi {
             return Err(format!("CfCreatePlaceholders item failed: {:?}", item.Result));
         }
         Ok(json!({ "created": true, "path": rel, "processed": processed }))
+    }
+
+    /// Builds a CF_OPERATION_INFO for acknowledging a callback.
+    unsafe fn ack_info(info: &CF_CALLBACK_INFO, op_type: CF_OPERATION_TYPE) -> CF_OPERATION_INFO {
+        CF_OPERATION_INFO {
+            StructSize: std::mem::size_of::<CF_OPERATION_INFO>() as u32,
+            Type: op_type,
+            ConnectionKey: info.ConnectionKey,
+            TransferKey: info.TransferKey,
+            CorrelationVector: info.CorrelationVector,
+            SyncStatus: std::ptr::null(),
+            RequestKey: info.RequestKey,
+        }
+    }
+
+    unsafe fn param_size<T>() -> u32 {
+        (std::mem::offset_of!(CF_OPERATION_PARAMETERS, Anonymous) + std::mem::size_of::<T>()) as u32
+    }
+
+    /// "Liberar espaço": Windows asks the provider to free the local copy.
+    /// Without this callback the menu item exists and does nothing.
+    unsafe extern "system" fn notify_dehydrate(info: *const CF_CALLBACK_INFO, _params: *const CF_CALLBACK_PARAMETERS) {
+        let _ = std::panic::catch_unwind(|| unsafe {
+            if info.is_null() { return; }
+            let info = &*info;
+            let mut operation = ack_info(info, CF_OPERATION_TYPE_ACK_DEHYDRATE);
+            // ACK_DEHYDRATE echoes the placeholder identity back to the shell.
+            // The identity is whatever the core library handed us for the file.
+            let identity = if info.FileIdentity.is_null() || info.FileIdentityLength == 0 {
+                None
+            } else {
+                Some(info.FileIdentity)
+            };
+            let mut parameters = CF_OPERATION_PARAMETERS {
+                ParamSize: param_size::<CF_OPERATION_PARAMETERS_0_5>(),
+                Anonymous: CF_OPERATION_PARAMETERS_0 {
+                    AckDehydrate: CF_OPERATION_PARAMETERS_0_5 {
+                        Flags: CF_OPERATION_ACK_DEHYDRATE_FLAG_NONE,
+                        // STATUS_SUCCESS: the provider accepts; the placeholder
+                        // keeps its identity and can be re-hydrated later.
+                        CompletionStatus: NTSTATUS(0),
+                        FileIdentity: identity.unwrap_or(std::ptr::null()),
+                        FileIdentityLength: if identity.is_some() { info.FileIdentityLength } else { 0 },
+                    },
+                },
+            };
+            if let Err(e) = CfExecute(&mut operation, &mut parameters) {
+                eprintln!("CfExecute ACK_DEHYDRATE failed: {e}");
+            }
+        });
+    }
+
+    /// The user deleted a placeholder: acknowledge so the shell can finish.
+    unsafe extern "system" fn notify_delete(info: *const CF_CALLBACK_INFO, _params: *const CF_CALLBACK_PARAMETERS) {
+        let _ = std::panic::catch_unwind(|| unsafe {
+            if info.is_null() { return; }
+            let info = &*info;
+            let mut operation = ack_info(info, CF_OPERATION_TYPE_ACK_DELETE);
+            let mut parameters = CF_OPERATION_PARAMETERS {
+                ParamSize: param_size::<CF_OPERATION_PARAMETERS_0_7>(),
+                Anonymous: CF_OPERATION_PARAMETERS_0 {
+                    AckDelete: CF_OPERATION_PARAMETERS_0_7 {
+                        Flags: CF_OPERATION_ACK_DELETE_FLAG_NONE,
+                        CompletionStatus: NTSTATUS(0),
+                    },
+                },
+            };
+            if let Err(e) = CfExecute(&mut operation, &mut parameters) {
+                eprintln!("CfExecute ACK_DELETE failed: {e}");
+            }
+        });
+    }
+
+    /// The user renamed a placeholder: acknowledge the move.
+    unsafe extern "system" fn notify_rename(info: *const CF_CALLBACK_INFO, _params: *const CF_CALLBACK_PARAMETERS) {
+        let _ = std::panic::catch_unwind(|| unsafe {
+            if info.is_null() { return; }
+            let info = &*info;
+            let mut operation = ack_info(info, CF_OPERATION_TYPE_ACK_RENAME);
+            let mut parameters = CF_OPERATION_PARAMETERS {
+                ParamSize: param_size::<CF_OPERATION_PARAMETERS_0_6>(),
+                Anonymous: CF_OPERATION_PARAMETERS_0 {
+                    AckRename: CF_OPERATION_PARAMETERS_0_6 {
+                        Flags: CF_OPERATION_ACK_RENAME_FLAG_NONE,
+                        CompletionStatus: NTSTATUS(0),
+                    },
+                },
+            };
+            if let Err(e) = CfExecute(&mut operation, &mut parameters) {
+                eprintln!("CfExecute ACK_RENAME failed: {e}");
+            }
+        });
+    }
+
+    /// The shell asks for the directory listing of placeholders. With
+    /// POPULATION_POLICY_PARTIAL the provider owns that listing: without this
+    /// callback the folder shows as empty even though CfCreatePlaceholders
+    /// reported success for every item.
+    ///
+    /// We answer from the registered root by walking one level of the requested
+    /// directory and emitting CF_PLACEHOLDER_CREATE_INFO entries.
+    unsafe extern "system" fn fetch_placeholders(info: *const CF_CALLBACK_INFO, params: *const CF_CALLBACK_PARAMETERS) {
+        let _ = std::panic::catch_unwind(|| unsafe {
+            if info.is_null() || params.is_null() { return; }
+            let info = &*info;
+            let params = &*params;
+            let current = match registered().lock() {
+                Ok(c) => c,
+                Err(_) => return,
+            };
+            let root = match current.as_ref() {
+                Some(r) => r._config.root.clone(),
+                None => return,
+            };
+            drop(current);
+
+            // Which directory is being listed? The pattern is a glob relative to
+            // the requested directory; the directory itself comes from FileIdentity.
+            let dir_rel = if info.FileIdentity.is_null() || info.FileIdentityLength == 0 {
+                String::new()
+            } else {
+                let bytes = std::slice::from_raw_parts(info.FileIdentity.cast::<u8>(), info.FileIdentityLength as usize);
+                String::from_utf8_lossy(bytes).replace('/', "\\")
+            };
+            let dir = if dir_rel.is_empty() { root.clone() } else { root.join(&dir_rel) };
+            let entries = match std::fs::read_dir(&dir) {
+                Ok(e) => e,
+                Err(_) => return,
+            };
+
+            let mut items: Vec<(Vec<u16>, Vec<u8>, u64)> = Vec::new();
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let meta = match entry.metadata() {
+                    Ok(m) => m,
+                    Err(_) => continue,
+                };
+                let rel = if dir_rel.is_empty() { name.to_string_lossy().into_owned() }
+                          else { format!("{}{}{}", dir_rel, "\\", name.to_string_lossy()) };
+                items.push((wide(&name.to_string_lossy()), rel.replace('\\', "/").into_bytes(), meta.len()));
+            }
+            if items.is_empty() { return; }
+
+            // CF_PLACEHOLDER_CREATE_INFO holds non-owning pointers, so the backing
+            // buffers must outlive the call. Keep them in the vectors above.
+            let mut infos: Vec<CF_PLACEHOLDER_CREATE_INFO> = Vec::with_capacity(items.len());
+            for (name_w, identity, size) in &items {
+                let mut item = CF_PLACEHOLDER_CREATE_INFO {
+                    RelativeFileName: PCWSTR::from_raw(name_w.as_ptr()),
+                    FsMetadata: CF_FS_METADATA {
+                        BasicInfo: FILE_BASIC_INFO { FileAttributes: FILE_ATTRIBUTE_NORMAL.0, ..Default::default() },
+                        FileSize: *size as i64,
+                    },
+                    FileIdentity: identity.as_ptr().cast(),
+                    FileIdentityLength: identity.len() as u32,
+                    Flags: CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE,
+                    ..Default::default()
+                };
+                item.Flags = CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE;
+                infos.push(item);
+            }
+
+            let mut operation = ack_info(info, CF_OPERATION_TYPE_TRANSFER_PLACEHOLDERS);
+            let mut parameters = CF_OPERATION_PARAMETERS {
+                ParamSize: param_size::<CF_OPERATION_PARAMETERS_0_4>(),
+                Anonymous: CF_OPERATION_PARAMETERS_0 {
+                    TransferPlaceholders: CF_OPERATION_PARAMETERS_0_4 {
+                        Flags: CF_OPERATION_TRANSFER_PLACEHOLDERS_FLAG_NONE,
+                        CompletionStatus: NTSTATUS(0),
+                        PlaceholderTotalCount: infos.len() as i64,
+                        PlaceholderArray: infos.as_mut_ptr(),
+                        PlaceholderCount: infos.len() as u32,
+                        EntriesProcessed: 0,
+                    },
+                },
+            };
+            if let Err(e) = CfExecute(&mut operation, &mut parameters) {
+                eprintln!("CfExecute TRANSFER_PLACEHOLDERS failed: {e}");
+            }
+        });
+    }
+
+    /// Windows cancelled an in-flight fetch. Nothing to ack: the transfer key is
+    /// dropped, so a later fetch starts clean instead of writing stale bytes.
+    unsafe extern "system" fn cancel_fetch_data(info: *const CF_CALLBACK_INFO, _params: *const CF_CALLBACK_PARAMETERS) {
+        let _ = std::panic::catch_unwind(|| unsafe {
+            if info.is_null() { return; }
+            let info = &*info;
+            eprintln!("FETCH_DATA cancelado (request {:?})", info.RequestKey);
+        });
     }
 
     unsafe extern "system" fn fetch_data(info: *const CF_CALLBACK_INFO, params: *const CF_CALLBACK_PARAMETERS) {
