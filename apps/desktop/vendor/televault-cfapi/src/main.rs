@@ -7,8 +7,55 @@
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::{Mutex, OnceLock};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+
+#[derive(Default)]
+struct RequestCancellationRegistry {
+    requests: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+}
+
+impl RequestCancellationRegistry {
+    fn begin(&self, request_key: i64) -> Arc<AtomicBool> {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if let Ok(mut requests) = self.requests.lock() {
+            requests.insert(request_key, cancelled.clone());
+        }
+        cancelled
+    }
+
+    fn cancel(&self, request_key: i64) -> bool {
+        let cancelled = match self.requests.lock() {
+            Ok(requests) => requests.get(&request_key).cloned(),
+            Err(_) => None,
+        };
+        let cancelled = match cancelled {
+            Some(flag) => flag,
+            None => return false,
+        };
+        cancelled.store(true, Ordering::Release);
+        true
+    }
+
+    fn finish(&self, request_key: i64) {
+        if let Ok(mut requests) = self.requests.lock() {
+            requests.remove(&request_key);
+        }
+    }
+}
+
+struct RequestCancellationGuard<'a> {
+    registry: &'a RequestCancellationRegistry,
+    request_key: i64,
+}
+
+impl Drop for RequestCancellationGuard<'_> {
+    fn drop(&mut self) {
+        self.registry.finish(self.request_key);
+    }
+}
 
 const CF_TRANSFER_ALIGNMENT: u64 = 4096;
 
@@ -176,6 +223,7 @@ mod cfapi {
             CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_FETCH_DATA, Callback: Some(fetch_data) },
             CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_VALIDATE_DATA, Callback: Some(validate_data) },
             CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_FETCH_PLACEHOLDERS, Callback: Some(fetch_placeholders) },
+            CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_CANCEL_FETCH_PLACEHOLDERS, Callback: Some(cancel_fetch_placeholders) },
             CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_CANCEL_FETCH_DATA, Callback: Some(cancel_fetch_data) },
             CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_NOTIFY_DEHYDRATE, Callback: Some(notify_dehydrate) },
             CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_NOTIFY_DELETE, Callback: Some(notify_delete) },
@@ -444,6 +492,24 @@ mod cfapi {
         });
     }
 
+    static ACTIVE_PLACEHOLDER_FETCHES: OnceLock<RequestCancellationRegistry> = OnceLock::new();
+
+    fn active_placeholder_fetches() -> &'static RequestCancellationRegistry {
+        ACTIVE_PLACEHOLDER_FETCHES.get_or_init(RequestCancellationRegistry::default)
+    }
+
+    /// The shell no longer needs this directory listing. No response is expected.
+    unsafe extern "system" fn cancel_fetch_placeholders(
+        info: *const CF_CALLBACK_INFO,
+        _params: *const CF_CALLBACK_PARAMETERS,
+    ) {
+        let _ = std::panic::catch_unwind(|| unsafe {
+            if info.is_null() { return; }
+            let info = &*info;
+            active_placeholder_fetches().cancel(info.RequestKey);
+        });
+    }
+
     /// The shell asks for the directory listing of placeholders. With
     /// POPULATION_POLICY_PARTIAL the provider owns that listing: without this
     /// callback the folder shows as empty even though CfCreatePlaceholders
@@ -456,6 +522,12 @@ mod cfapi {
             if info.is_null() || params.is_null() { return; }
             let info = &*info;
             let params = &*params;
+            let cancellation_registry = active_placeholder_fetches();
+            let cancelled = cancellation_registry.begin(info.RequestKey);
+            let _request = RequestCancellationGuard {
+                registry: cancellation_registry,
+                request_key: info.RequestKey,
+            };
             // The shell may ask for a subset (e.g. "*.jpg"). An empty or "*"
             // pattern means everything; a plain prefix keeps the common
             // "photos*" case cheap.
@@ -490,7 +562,12 @@ mod cfapi {
             };
 
             let mut items: Vec<(Vec<u16>, Vec<u8>, u64)> = Vec::new();
-            for entry in entries.flatten() {
+            for entry in entries {
+                if cancelled.load(Ordering::Acquire) { return; }
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(_) => continue,
+                };
                 let name = entry.file_name();
                 let meta = match entry.metadata() {
                     Ok(m) => m,
@@ -510,6 +587,7 @@ mod cfapi {
             // buffers must outlive the call. Keep them in the vectors above.
             let mut infos: Vec<CF_PLACEHOLDER_CREATE_INFO> = Vec::with_capacity(items.len());
             for (name_w, identity, size) in &items {
+                if cancelled.load(Ordering::Acquire) { return; }
                 let mut item = CF_PLACEHOLDER_CREATE_INFO {
                     RelativeFileName: PCWSTR::from_raw(name_w.as_ptr()),
                     FsMetadata: CF_FS_METADATA {
@@ -525,6 +603,7 @@ mod cfapi {
                 infos.push(item);
             }
 
+            if cancelled.load(Ordering::Acquire) { return; }
             let mut operation = ack_info(info, CF_OPERATION_TYPE_TRANSFER_PLACEHOLDERS);
             let mut parameters = CF_OPERATION_PARAMETERS {
                 ParamSize: param_size::<CF_OPERATION_PARAMETERS_0_4>(),
@@ -1121,5 +1200,17 @@ mod tests {
     fn percent_encodes_each_path_segment_but_preserves_slashes() {
         #[cfg(windows)]
         assert_eq!(cfapi::encode_path("/My folder/á.txt"), "/My%20folder/%C3%A1.txt");
+    }
+
+    #[test]
+    fn cancel_fetch_placeholders_marks_only_the_matching_request() {
+        let requests = RequestCancellationRegistry::default();
+        let first = requests.begin(10);
+        let second = requests.begin(20);
+
+        assert!(requests.cancel(10));
+        assert!(first.load(Ordering::Acquire));
+        assert!(!second.load(Ordering::Acquire));
+        assert!(!requests.cancel(99));
     }
 }
