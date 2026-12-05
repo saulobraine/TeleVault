@@ -214,6 +214,23 @@ function outsideRoot() {
     wrong.length ? wrong.join('; ') : 'paleta oficial confere');
 }
 
+// ---- G15: long lists must scroll inside the card, not push it apart ----
+// The drive index can hold thousands of entries. A list with no height cap
+// pushes its own footer thousands of pixels down and takes the toolbar with it.
+{
+  const longLists = [
+    { id: 'filesList', rule: /#filesList\s*\{[^}]*\}/ },
+    { id: 'activityList', rule: /#activityList\s*\{[^}]*\}/ },
+  ];
+  const bad = longLists.filter(({ rule }) => {
+    const m = CSS.match(rule);
+    if (!m) return false; // not present in this build
+    return !/max-height|overflow-y:\s*(auto|scroll)/.test(m[0]);
+  }).map((l) => l.id);
+  record('G15', bad.length === 0 ? 'PASS' : 'FAIL',
+    bad.length ? `listas sem scroll próprio: ${bad.join(', ')}` : 'listas longas limitadas com scroll próprio');
+}
+
 // ---- geometry-dependent criteria are out of scope here ----
 record('G11', 'N/A', 'alvos de toque: exige layout real; validar com Playwright/emulador');
 record('G12', 'N/A', 'font-scale 1.3x/2.0x: exige renderização real; validar com screenshot diff');

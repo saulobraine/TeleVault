@@ -736,6 +736,29 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 
 .activity-list { display: flex; flex-direction: column; }
 
+/* The drive index can hold thousands of entries; without a viewport cap the
+   card footer is pushed thousands of pixels down and the toolbar scrolls away. */
+#filesList {
+  max-height: 52vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#filesList::-webkit-scrollbar { width: 8px; }
+#filesList::-webkit-scrollbar-track { background: transparent; }
+#filesList::-webkit-scrollbar-thumb { background: var(--highest); border-radius: 999px; }
+#filesList::-webkit-scrollbar-thumb:hover { background: var(--outline-var); }
+
+/* Same reason as #filesList: the active queue can be hundreds of rows. */
+#activityList {
+  max-height: 46vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#activityList::-webkit-scrollbar { width: 8px; }
+#activityList::-webkit-scrollbar-track { background: transparent; }
+#activityList::-webkit-scrollbar-thumb { background: var(--highest); border-radius: 999px; }
+#activityList::-webkit-scrollbar-thumb:hover { background: var(--outline-var); }
+
 /* File browser rows (screenFiles) */
 .file-row {
   display: grid;
