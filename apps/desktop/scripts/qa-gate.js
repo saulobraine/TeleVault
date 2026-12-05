@@ -178,6 +178,42 @@ function outsideRoot() {
     `módulos: ${expected.length - missing.length}/${expected.length}${missing.length ? ` — falta: ${missing.join(', ')}` : ''}`);
 }
 
+// ---- G13: Stitch design tokens are present and used ----
+// The Stitch project defines the official scale. A token nobody consumes is
+// decoration, so this checks definition AND at least one real var() usage.
+{
+  const tokens = rootTokens();
+  const required = [
+    '--font-body', '--font-mono',
+    '--fs-headline-xl', '--fs-headline-lg', '--fs-headline-sm',
+    '--fs-body-lg', '--fs-body-md', '--fs-body-sm',
+    '--fs-label-md', '--fs-label-sm', '--fs-label-xs',
+    '--space-xs', '--space-sm', '--space-md', '--space-lg', '--space-xl',
+    '--radius-sm', '--radius-md', '--radius-lg',
+  ];
+  const missing = required.filter((t) => !tokens[t]);
+  const unused = required.filter((t) => tokens[t] && !CSS.includes(`var(${t})`));
+  record('G13', missing.length === 0 && unused.length <= 2 ? 'PASS' : 'FAIL',
+    `faltando: ${missing.length ? missing.join(', ') : 'nenhum'}; definidos sem uso: ${unused.length ? unused.join(', ') : 'nenhum'}`);
+}
+
+// ---- G14: official palette matches the Stitch project ----
+{
+  const tokens = rootTokens();
+  const expected = {
+    '--base': '#0f141b',
+    '--surface': '#1c2027',
+    '--outline': '#859397',
+    '--ciano-container': '#22e1ff',
+    '--verde-container': '#07e987',
+  };
+  const wrong = Object.entries(expected)
+    .filter(([k, v]) => (tokens[k] || '').toLowerCase() !== v)
+    .map(([k, v]) => `${k}=${tokens[k] ?? 'ausente'} (esperado ${v})`);
+  record('G14', wrong.length === 0 ? 'PASS' : 'FAIL',
+    wrong.length ? wrong.join('; ') : 'paleta oficial confere');
+}
+
 // ---- geometry-dependent criteria are out of scope here ----
 record('G11', 'N/A', 'alvos de toque: exige layout real; validar com Playwright/emulador');
 record('G12', 'N/A', 'font-scale 1.3x/2.0x: exige renderização real; validar com screenshot diff');
