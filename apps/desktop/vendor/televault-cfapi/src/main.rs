@@ -57,16 +57,29 @@ impl Drop for RequestCancellationGuard<'_> {
     }
 }
 
+fn windows_file_time(file_time: u64) -> i64 {
+    file_time as i64
+}
+
+fn placeholder_file_attributes(is_directory: bool, file_attributes: u32, directory_attribute: u32) -> u32 {
+    match is_directory {
+        true => file_attributes | directory_attribute,
+        false => file_attributes & !directory_attribute,
+    }
+}
+
 fn placeholder_metadata(
     is_directory: bool,
     file_size: u64,
-    normal_attribute: u32,
+    file_attributes: u32,
     directory_attribute: u32,
 ) -> (u32, i64) {
-    match is_directory {
-        true => (directory_attribute, 0),
-        false => (normal_attribute, file_size as i64),
-    }
+    let attributes = placeholder_file_attributes(is_directory, file_attributes, directory_attribute);
+    let file_size = match is_directory {
+        true => 0,
+        false => file_size as i64,
+    };
+    (attributes, file_size)
 }
 
 fn matches_windows_file_pattern(name: &str, pattern: &str) -> bool {
@@ -549,6 +562,12 @@ mod cfapi {
         ACTIVE_PLACEHOLDER_FETCHES.get_or_init(RequestCancellationRegistry::default)
     }
 
+    struct PlaceholderEntry {
+        name: Vec<u16>,
+        identity: Vec<u8>,
+        metadata: CF_FS_METADATA,
+    }
+
     /// The shell no longer needs this directory listing. No response is expected.
     unsafe extern "system" fn cancel_fetch_placeholders(
         info: *const CF_CALLBACK_INFO,
@@ -611,7 +630,8 @@ mod cfapi {
                 Err(_) => return,
             };
 
-            let mut items: Vec<(Vec<u16>, Vec<u8>, u64, bool)> = Vec::new();
+            use std::os::windows::fs::MetadataExt;
+            let mut items: Vec<PlaceholderEntry> = Vec::new();
             for entry in entries {
                 if cancelled.load(Ordering::Acquire) { return; }
                 let entry = match entry {
@@ -629,33 +649,40 @@ mod cfapi {
                 }
                 let rel = if dir_rel.is_empty() { name_str.to_string() }
                           else { format!("{}{}{}", dir_rel, "\\", name_str) };
-                items.push((wide(&name_str), rel.replace('\\', "/").into_bytes(), meta.len(), meta.is_dir()));
+                let (attributes, size) = placeholder_metadata(
+                    meta.is_dir(),
+                    meta.len(),
+                    meta.file_attributes(),
+                    FILE_ATTRIBUTE_DIRECTORY.0,
+                );
+                let basic_info = FILE_BASIC_INFO {
+                    CreationTime: windows_file_time(meta.creation_time()),
+                    LastAccessTime: windows_file_time(meta.last_access_time()),
+                    LastWriteTime: windows_file_time(meta.last_write_time()),
+                    FileAttributes: attributes,
+                    ..Default::default()
+                };
+                items.push(PlaceholderEntry {
+                    name: wide(&name_str),
+                    identity: rel.replace('\\', "/").into_bytes(),
+                    metadata: CF_FS_METADATA { BasicInfo: basic_info, FileSize: size },
+                });
             }
             if items.is_empty() { return; }
 
             // CF_PLACEHOLDER_CREATE_INFO holds non-owning pointers, so the backing
             // buffers must outlive the call. Keep them in the vectors above.
             let mut infos: Vec<CF_PLACEHOLDER_CREATE_INFO> = Vec::with_capacity(items.len());
-            for (name_w, identity, size, is_directory) in &items {
+            for entry in &items {
                 if cancelled.load(Ordering::Acquire) { return; }
-                let (file_attributes, file_size) = placeholder_metadata(
-                    *is_directory,
-                    *size,
-                    FILE_ATTRIBUTE_NORMAL.0,
-                    FILE_ATTRIBUTE_DIRECTORY.0,
-                );
-                let mut item = CF_PLACEHOLDER_CREATE_INFO {
-                    RelativeFileName: PCWSTR::from_raw(name_w.as_ptr()),
-                    FsMetadata: CF_FS_METADATA {
-                        BasicInfo: FILE_BASIC_INFO { FileAttributes: file_attributes, ..Default::default() },
-                        FileSize: file_size,
-                    },
-                    FileIdentity: identity.as_ptr().cast(),
-                    FileIdentityLength: identity.len() as u32,
+                let item = CF_PLACEHOLDER_CREATE_INFO {
+                    RelativeFileName: PCWSTR::from_raw(entry.name.as_ptr()),
+                    FsMetadata: entry.metadata,
+                    FileIdentity: entry.identity.as_ptr().cast(),
+                    FileIdentityLength: entry.identity.len() as u32,
                     Flags: CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE,
                     ..Default::default()
                 };
-                item.Flags = CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE;
                 infos.push(item);
             }
 
@@ -1280,7 +1307,15 @@ mod tests {
 
     #[test]
     fn fetch_placeholders_marks_directories_as_directories_with_zero_size() {
-        assert_eq!(placeholder_metadata(true, 4096, 3, 7), (7, 0));
-        assert_eq!(placeholder_metadata(false, 4096, 3, 7), (3, 4096));
+        assert_eq!(placeholder_metadata(true, 4096, 0x02, 0x10), (0x12, 0));
+        assert_eq!(placeholder_metadata(false, 4096, 0x12, 0x10), (0x02, 4096));
+    }
+
+    #[test]
+    fn fetch_placeholders_preserves_metadata_attributes_and_file_times() {
+        let directory_attribute = 0x10;
+        assert_eq!(placeholder_file_attributes(true, 0x02, directory_attribute), 0x12);
+        assert_eq!(placeholder_file_attributes(false, 0x12, directory_attribute), 0x02);
+        assert_eq!(windows_file_time(132_223_104_000_000_000), 132_223_104_000_000_000);
     }
 }
