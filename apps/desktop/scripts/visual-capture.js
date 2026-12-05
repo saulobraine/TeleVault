@@ -67,7 +67,12 @@ function fakeState() {
   };
 }
 
-/** The app shows the login screen only when there is no session. */
+/**
+ * The app shows the login screen when there is no session.
+ * hasApi stays true because that is the real state for anyone who already
+ * saved credentials — and only then does the app show the QR step, which is
+ * the default mode the Stitch design documents.
+ */
 function loggedOutState() {
   const base = fakeState();
   return {
@@ -75,8 +80,8 @@ function loggedOutState() {
     vault: { ...base.vault, status: 'sem-cofre', configured: false, unlocked: false },
     status: 'desconectado',
     user: null,
-    hasApi: false,
-    apiId: '',
+    hasApi: true,
+    apiId: '27483716',
     channel: null,
     mounted: null,
     stats: { files: 0, dirs: 0, bytes: 0 },
@@ -174,7 +179,7 @@ async function main() {
         const r = el.getBoundingClientRect();
         return { x: Math.round(r.x), y: Math.round(r.y + window.scrollY), w: Math.round(r.width), h: Math.round(r.height) };
       };
-      return { hero: box('#driveHero, .drive-card, .card'), kpi: box('.grid-layout'), sidebar: (() => {
+      return { hero: box('#driveHero, .drive-card, #cardLoginFlow, .card'), kpi: box('.grid-layout'), screen: box('#' + id), sidebar: (() => {
         const sb = document.querySelector('.sidebar');
         if (!sb) return null;
         const r = sb.getBoundingClientRect();
