@@ -21,7 +21,14 @@ export const DEFAULT_TUNING = {
   log: console.log,
 };
 
-export const VALID_PART_SIZES_KIB: readonly number[] = [64, 128, 256, 512];
+/**
+ * Agranding beyond 512 KiB is legitimate for big files: Telegram caps an upload
+ * at 4000 parts, so a 2.1 GB file needs ~1 MiB parts and a 2.5 GB file needs
+ * them to stay under the cap. Capping at 512 KiB made those uploads impossible
+ * and produced FILE_PARTS_INVALID storms. The list stays ascending because
+ * normalizePartSizeKib picks the largest value not exceeding the request.
+ */
+export const VALID_PART_SIZES_KIB: readonly number[] = [64, 128, 256, 512, 1024, 2048];
 
 export function normalizePartSizeKib(kib: number): number {
   const n = Number(kib);

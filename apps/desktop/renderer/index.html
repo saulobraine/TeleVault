@@ -1199,11 +1199,11 @@
                     <b>Tamanho da parte</b>
                     <span class="badge-green-sm">Sugerido: 512</span>
                   </div>
-                  <small class="hint">Tamanho de cada bloco enviado. Menor = mais chamadas; maior = menos. Só mude se souber o motivo.</small>
+                  <small class="hint">Tamanho de cada bloco enviado. Menor = mais chamadas; maior = menos. Arquivos acima de 2 GB precisam de 1024 KiB ou mais (o Telegram limita a 4000 partes por arquivo).</small>
                 </div>
                 <div class="stepper-box stepper-pm">
                   <button type="button" class="pm-btn" data-step="-64" data-target="optPartSize" aria-label="Diminuir tamanho da parte">−</button>
-                  <input id="optPartSize" type="number" min="64" max="512" step="64" value="512" aria-label="Tamanho da parte em KiB">
+                  <input id="optPartSize" type="number" min="64" max="2048" step="64" value="512" aria-label="Tamanho da parte em KiB (até 2048)">
                   <span class="calib-unit">KiB</span>
                   <button type="button" class="pm-btn" data-step="64" data-target="optPartSize" aria-label="Aumentar tamanho da parte">+</button>
                 </div>

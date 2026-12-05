@@ -316,7 +316,9 @@ namespace TeleVaultUI {
       }
     }
 
-    private static readonly VALID_PART_SIZES_KIB: readonly number[] = [64, 128, 256, 512];
+    // Mirrors src/tuning.ts: 512 KiB was the ceiling and made files above
+    // ~2 GB unuploadable (Telegram caps at 4000 parts per file).
+    private static readonly VALID_PART_SIZES_KIB: readonly number[] = [64, 128, 256, 512, 1024, 2048];
 
     private _stepTuning(btn: HTMLButtonElement): void {
       const id = btn.dataset.target;

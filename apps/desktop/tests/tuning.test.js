@@ -17,12 +17,16 @@ test('resolveTuning aplica overrides e clampa', () => {
   assert.equal(t.decayFactor, 1);
   assert.equal(t.prewarmWorkers, 0);
   assert.equal(t.msgCacheTtlMs, 1000);
-  assert.equal(t.partSizeKib, 512);
+  assert.equal(t.partSizeKib, 1024);
 });
 
-test('normalizePartSizeKib restringe partSizeKib aos divisores válidos de 512 KiB', () => {
-  assert.deepEqual([...VALID_PART_SIZES_KIB], [64, 128, 256, 512]);
-  assert.equal(normalizePartSizeKib(1024), 512);
+test('normalizePartSizeKib aceita até 2 MiB para arquivos grandes', () => {
+  // 512 KiB era o teto e tornava impossível subir arquivos acima de ~2 GB:
+  // o Telegram limita a 4000 partes, então 2.1 GB exige partes de 1 MiB.
+  assert.deepEqual([...VALID_PART_SIZES_KIB], [64, 128, 256, 512, 1024, 2048]);
+  assert.equal(normalizePartSizeKib(1024), 1024);
+  assert.equal(normalizePartSizeKib(2048), 2048);
+  assert.equal(normalizePartSizeKib(4096), 2048, 'acima do máximo, clampa em 2 MiB');
   assert.equal(normalizePartSizeKib(512), 512);
   assert.equal(normalizePartSizeKib(384), 256);
   assert.equal(normalizePartSizeKib(256), 256);
