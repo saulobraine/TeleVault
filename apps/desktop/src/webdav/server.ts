@@ -52,6 +52,7 @@ export class DriveServer implements DriveContext {
   onTransferComplete: (item: TransferEvent) => void;
   getMasterKey: () => Buffer | null;
   getVaultEpoch: () => number;
+  getPartSizeMib: () => number;
   active: Map<string, TransferTracker>;
   _transferControls: Map<string, TransferControl>;
   _tmpInUse: Set<string>;
@@ -71,6 +72,7 @@ export class DriveServer implements DriveContext {
     hooks,
     getMasterKey,
     getVaultEpoch,
+    getPartSizeMib,
     maxUploads,
   }: DriveServerOptions) {
     this.index = index;
@@ -83,6 +85,7 @@ export class DriveServer implements DriveContext {
     this.onTransferComplete = typeof onTransferComplete === 'function' ? onTransferComplete : () => {};
     this.getMasterKey = typeof getMasterKey === 'function' ? getMasterKey : () => null;
     this.getVaultEpoch = typeof getVaultEpoch === 'function' ? getVaultEpoch : () => 0;
+    this.getPartSizeMib = typeof getPartSizeMib === 'function' ? getPartSizeMib : () => 20;
     this.active = new Map();
     this._transferControls = new Map();
     this._tmpInUse = new Set();

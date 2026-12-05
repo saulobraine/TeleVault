@@ -14,6 +14,15 @@ import type { DriveContext, PutPartMeta, PutState } from './types';
 // New uploads use this smaller cap so a failed upload only requires re-sending 20 MiB.
 const CHUNK_SIZE_KIB_DEFAULT = 20480; // 20 MiB
 
+/** Logical part size in bytes: configurable, defaulting to 20 MiB. */
+function partTargetBytes(ctx: DriveContext): number {
+  const mib = Number(typeof ctx.getPartSizeMib === 'function' ? ctx.getPartSizeMib() : 0) || 20;
+  // Guard: a part below one block would never rotate, and one above 2 GiB
+  // would exceed the per-message ceiling.
+  const clamped = Math.min(2048, Math.max(1, Math.round(mib)));
+  return clamped * 1024 * 1024;
+}
+
 function endStream(stream: fs.WriteStream): Promise<void> {
   return new Promise((resolve, reject) => {
     stream.once('error', reject);
@@ -69,10 +78,10 @@ function finalizePutPart(partObj: PutPartMeta | null, state: PutState): void {
   state.ends.push(endStream(partObj.stream));
 }
 
-function handlePartBoundaryOrDrain(req: IncomingMessage, state: PutState, needDrain: boolean): void {
+function handlePartBoundaryOrDrain(ctx: DriveContext, req: IncomingMessage, state: PutState, needDrain: boolean): void {
   const cur = state.cur;
   if (!cur) return;
-  if (cur.plainSize >= CHUNK_SIZE_KIB_DEFAULT * PLAIN_BLOCK_SIZE) {
+  if (cur.plainSize >= partTargetBytes(ctx)) {
     const donePart = cur;
     state.cur = null;
     finalizePutPart(donePart, state);
@@ -91,14 +100,14 @@ function processIncomingChunk(ctx: DriveContext, req: IncomingMessage, state: Pu
       state.cur!.stream.on('error', onStreamError);
     }
     const cur = state.cur!;
-    const take = Math.min(chunk.length - off, CHUNK_SIZE_KIB_DEFAULT * PLAIN_BLOCK_SIZE - cur.plainSize);
+    const take = Math.min(chunk.length - off, partTargetBytes(ctx) - cur.plainSize);
     const blocks = cur.enc.push(chunk.subarray(off, off + take));
     const needDrain = writeBlocksToStream(cur.stream, blocks);
     cur.plainSize += take;
     state.totalPlain += take;
     off += take;
     state.recvAt.set(state.totalPlain);
-    handlePartBoundaryOrDrain(req, state, needDrain);
+    handlePartBoundaryOrDrain(ctx, req, state, needDrain);
   }
 }
 

@@ -20,6 +20,7 @@ export interface RuntimeOptions {
   miniaturas: boolean;
   transfersSimultaneas: number;
   syncRootPath: string;
+  partSizeMib: number;
 }
 
 interface OptionsManagerDeps {
@@ -91,6 +92,8 @@ export class OptionsManager {
     const letter = cfg.letraPreferida || cfg.letter || 'T';
     const mountMode = cfg.modoMontagem || cfg.mountMode || 'auto';
     const syncRootPath = cfg.syncRootPath || '';
+    const rawMib = Number(cfg.partSizeMib);
+    const partSizeMib = Number.isFinite(rawMib) && rawMib >= 1 ? rawMib : 20;
     return {
       autoMount: cfg.autoMount !== false,
       autoStart: cfg.autoStart === true,
@@ -102,6 +105,7 @@ export class OptionsManager {
       miniaturas: cfg.miniaturas !== false,
       transfersSimultaneas: clampTransfers(cfg.transfersSimultaneas),
       syncRootPath,
+      partSizeMib,
     };
   }
 
@@ -149,6 +153,12 @@ export class OptionsManager {
         cfg.modoMontagem = mode;
         cfg.mountMode = mode;
       }
+    }
+    const rawPartMib = 'partSizeMib' in o ? o.partSizeMib : undefined;
+    if (rawPartMib !== undefined) {
+      // Two sane values, both well under the 2 GiB per-message ceiling.
+      const mib = Math.round(Number(rawPartMib));
+      if (mib === 20 || mib === 100) cfg.partSizeMib = mib;
     }
     const rawSyncRoot = 'syncRootPath' in o ? o.syncRootPath : undefined;
     if (rawSyncRoot !== undefined) {

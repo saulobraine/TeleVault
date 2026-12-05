@@ -29,6 +29,8 @@ export interface EngineConfig {
   vault?: VaultMeta | null;
   masterKey?: unknown;
   syncRootPath?: string;
+  /** Logical part size in MiB (20 or 100). Each part is one Telegram message. */
+  partSizeMib?: number;
   [key: string]: unknown;
 }
 

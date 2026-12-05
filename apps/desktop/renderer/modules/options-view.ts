@@ -58,6 +58,7 @@ namespace TeleVaultUI {
     private _autoSaveTimer: ReturnType<typeof setTimeout> | null;
     private _loaded: boolean;
     private _mountMode = 'rclone';
+    private _partSizeMib = 20;
 
     constructor({ dom, ipc, toast, onLogout }: OptionsViewDeps) {
       this._dom = dom;
@@ -102,6 +103,7 @@ namespace TeleVaultUI {
       this._updateCacheVisual(opts.cacheSizeGB);
       this._dom.byId<HTMLInputElement>('optTransfers')!.value = String(OptionsView.clampTransfers(opts.transfersSimultaneas));
       this._applyMountMode(opts.modoMontagem, opts.syncRootPath);
+      this._applyPartSize(opts.partSizeMib);
       this._applyTuning(opts.tuning);
     }
 
@@ -116,6 +118,23 @@ namespace TeleVaultUI {
         });
       });
       this._dom.byId('btnPickSyncRoot')?.addEventListener('click', () => this._pickSyncRoot());
+      this._dom.byId('optPartMibSeg')?.querySelectorAll<HTMLButtonElement>('[data-part-mib]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this._applyPartSize(Number(btn.dataset.partMib));
+          this.saveCurrent({ silent: true });
+        });
+      });
+    }
+
+    /** 20 MB or 100 MB; each part is one Telegram message. */
+    private _applyPartSize(mib: number | undefined): void {
+      const value = Number(mib) === 100 ? 100 : 20;
+      this._partSizeMib = value;
+      this._dom.byId('optPartMibSeg')?.querySelectorAll<HTMLButtonElement>('[data-part-mib]').forEach((btn) => {
+        const active = Number(btn.dataset.partMib) === value;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
     }
 
     private _applyMountMode(mode: string | undefined, syncRootPath: string | undefined): void {
@@ -393,6 +412,7 @@ namespace TeleVaultUI {
         miniaturas: this._dom.byId<HTMLInputElement>('optThumbnails')!.checked,
         transfersSimultaneas,
         modoMontagem: this._mountMode,
+        partSizeMib: this._partSizeMib,
         syncRootPath: syncRootInput ? syncRootInput.value.trim() : undefined,
         tuning,
       };

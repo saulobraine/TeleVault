@@ -83,6 +83,8 @@ export interface DriveServerOptions {
   hooks?: DriveHooks;
   getMasterKey?: () => Buffer | null;
   getVaultEpoch?: () => number;
+  /** Logical part size in MiB; one part = one Telegram message. */
+  getPartSizeMib?: () => number;
   maxUploads?: unknown;
 }
 
@@ -171,6 +173,13 @@ export interface DriveContext {
   onTransferComplete: (item: TransferEvent) => void;
   getMasterKey: () => Buffer | null;
   getVaultEpoch: () => number;
+  /**
+   * Logical part size for new uploads, in MiB. Each part becomes one Telegram
+   * message, so this decides both the recovery granularity and how large a file
+   * can be before it needs splitting. Reads resolve parts from the index, so
+   * changing this only affects new uploads.
+   */
+  getPartSizeMib: () => number;
   active: Map<string, TransferTracker>;
   _tmpInUse: Set<string>;
   uploads: UploadPool;

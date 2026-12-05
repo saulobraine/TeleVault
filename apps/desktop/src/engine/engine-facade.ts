@@ -520,6 +520,12 @@ export class Engine {
       onTransferComplete: (item) => this._recordTransferComplete(item),
       getMasterKey: () => this._masterKey,
       getVaultEpoch: () => this._vaultEpoch,
+      // Logical part size: each part becomes one Telegram message, so this is
+      // both the recovery granularity and the split size for large files.
+      getPartSizeMib: () => {
+        const mib = Number(this.config.partSizeMib);
+        return Number.isFinite(mib) && mib >= 1 ? mib : 20;
+      },
       maxUploads: clampTransfers(this.config.transfersSimultaneas),
       hooks: {
         channelFor: (p: string) => (pastasOn() ? pa.channelForPath(p) : null),

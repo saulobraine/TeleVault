@@ -317,6 +317,7 @@ interface OptionsPayload {
   autoStartBloqueadoPeloWindows?: boolean;
   modoMontagem?: string;
   syncRootPath?: string;
+  partSizeMib?: number;
 }
 
 interface SaveOptionsResponse {
