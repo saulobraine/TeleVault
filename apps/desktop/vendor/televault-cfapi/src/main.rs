@@ -166,6 +166,7 @@ mod cfapi {
         // never completed because nobody acknowledged them.
         let callbacks = [
             CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_FETCH_DATA, Callback: Some(fetch_data) },
+            CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_VALIDATE_DATA, Callback: Some(validate_data) },
             CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_FETCH_PLACEHOLDERS, Callback: Some(fetch_placeholders) },
             CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_CANCEL_FETCH_DATA, Callback: Some(cancel_fetch_data) },
             CF_CALLBACK_REGISTRATION { Type: CF_CALLBACK_TYPE_NOTIFY_DEHYDRATE, Callback: Some(notify_dehydrate) },
@@ -398,6 +399,15 @@ mod cfapi {
             if info.is_null() || params.is_null() { return; }
             let info = &*info;
             let params = &*params;
+            // The shell may ask for a subset (e.g. "*.jpg"). An empty or "*"
+            // pattern means everything; a plain prefix keeps the common
+            // "photos*" case cheap.
+            let pattern = if params.Anonymous.FetchPlaceholders.Pattern.is_null() {
+                String::new()
+            } else {
+                params.Anonymous.FetchPlaceholders.Pattern.to_string().unwrap_or_default()
+            };
+            let pattern = pattern.trim().trim_end_matches('*').to_ascii_lowercase();
             let current = match registered().lock() {
                 Ok(c) => c,
                 Err(_) => return,
@@ -429,9 +439,13 @@ mod cfapi {
                     Ok(m) => m,
                     Err(_) => continue,
                 };
-                let rel = if dir_rel.is_empty() { name.to_string_lossy().into_owned() }
-                          else { format!("{}{}{}", dir_rel, "\\", name.to_string_lossy()) };
-                items.push((wide(&name.to_string_lossy()), rel.replace('\\', "/").into_bytes(), meta.len()));
+                let name_str = name.to_string_lossy();
+                if !pattern.is_empty() && !name_str.to_ascii_lowercase().starts_with(&pattern) {
+                    continue;
+                }
+                let rel = if dir_rel.is_empty() { name_str.to_string() }
+                          else { format!("{}{}{}", dir_rel, "\\", name_str) };
+                items.push((wide(&name_str), rel.replace('\\', "/").into_bytes(), meta.len()));
             }
             if items.is_empty() { return; }
 
@@ -472,6 +486,125 @@ mod cfapi {
                 eprintln!("CfExecute TRANSFER_PLACEHOLDERS failed: {e}");
             }
         });
+    }
+
+    /// The shell asked whether a placeholder still matches its remote source
+    /// before hydrating it. We answer by checking the remote size through the
+    /// loopback DriveServer: if it changed, hydration restarts with fresh
+    /// metadata instead of writing bytes that belong to an older version.
+    unsafe extern "system" fn validate_data(info: *const CF_CALLBACK_INFO, params: *const CF_CALLBACK_PARAMETERS) {
+        let _ = std::panic::catch_unwind(|| unsafe {
+            if info.is_null() || params.is_null() { return; }
+            let info = &*info;
+            let params = &*params;
+            let validate = params.Anonymous.ValidateData;
+            // Only the explicit "rehydrate now" path needs a decision; an
+            // on-demand read proceeds with what the placeholder already has.
+            if validate.Flags.0 & CF_CALLBACK_VALIDATE_DATA_FLAG_EXPLICIT_HYDRATION.0 == 0 {
+                return;
+            }
+
+            let identity = if info.FileIdentity.is_null() || info.FileIdentityLength == 0 {
+                None
+            } else {
+                let bytes = std::slice::from_raw_parts(info.FileIdentity.cast::<u8>(), info.FileIdentityLength as usize);
+                std::str::from_utf8(bytes).ok().map(str::to_owned)
+            };
+            let remote_path = match identity {
+                Some(p) => p,
+                None => return,
+            };
+
+            let current = match registered().lock() {
+                Ok(c) => c,
+                Err(_) => return,
+            };
+            let (base_url, token) = match current.as_ref() {
+                Some(r) => (r._config.base_url.clone(), r._config.token.clone()),
+                None => return,
+            };
+            drop(current);
+
+            // Ask for a single byte: enough to learn the total size from the
+            // Content-Range header, cheap enough to do on every rehydrate.
+            let remote_size = probe_remote_size(&base_url, &token, &remote_path);
+            let local_size = info.FileSize.max(0) as u64;
+            let changed = matches!(remote_size, Some(size) if size != local_size);
+
+            let mut operation = ack_info(info, if changed {
+                CF_OPERATION_TYPE_RESTART_HYDRATION
+            } else {
+                CF_OPERATION_TYPE_ACK_DATA
+            });
+
+            if changed {
+                // Restart with the remote's current size so the transfer that
+                // follows uses the right boundaries.
+                let metadata = CF_FS_METADATA {
+                    BasicInfo: FILE_BASIC_INFO { FileAttributes: FILE_ATTRIBUTE_NORMAL.0, ..Default::default() },
+                    FileSize: remote_size.unwrap_or(local_size) as i64,
+                };
+                let mut params = CF_OPERATION_PARAMETERS {
+                    ParamSize: param_size::<CF_OPERATION_PARAMETERS_0_3>(),
+                    Anonymous: CF_OPERATION_PARAMETERS_0 {
+                        RestartHydration: CF_OPERATION_PARAMETERS_0_3 {
+                            Flags: CF_OPERATION_RESTART_HYDRATION_FLAG_NONE,
+                            FsMetadata: &metadata,
+                            FileIdentity: info.FileIdentity,
+                            FileIdentityLength: info.FileIdentityLength,
+                        },
+                    },
+                };
+                if let Err(e) = CfExecute(&mut operation, &mut params) {
+                    eprintln!("CfExecute RESTART_HYDRATION failed: {e}");
+                }
+            } else {
+                let length = validate.RequiredLength.max(0);
+                let mut params = CF_OPERATION_PARAMETERS {
+                    ParamSize: param_size::<CF_OPERATION_PARAMETERS_0_2>(),
+                    Anonymous: CF_OPERATION_PARAMETERS_0 {
+                        AckData: CF_OPERATION_PARAMETERS_0_2 {
+                            Flags: CF_OPERATION_ACK_DATA_FLAG_NONE,
+                            CompletionStatus: NTSTATUS(0),
+                            Offset: validate.RequiredFileOffset,
+                            Length: length,
+                        },
+                    },
+                };
+                if let Err(e) = CfExecute(&mut operation, &mut params) {
+                    eprintln!("CfExecute ACK_DATA failed: {e}");
+                }
+            }
+        });
+    }
+
+    /// Reads a file's total size from the DriveServer with a 1-byte Range.
+    fn probe_remote_size(base_url: &str, token: &str, remote_path: &str) -> Option<u64> {
+        let authority = base_url.strip_prefix("http://")?;
+        let (host_port, _) = authority.split_once('/').unwrap_or((authority, ""));
+        let (host, port) = host_port.rsplit_once(':')?;
+        let port: u16 = port.parse().ok()?;
+        let address = (host.trim_matches(['[', ']']), port).to_socket_addrs().ok()?.next()?;
+        let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(5)).ok()?;
+        stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+        let uri = encode_path(remote_path);
+        write!(
+            stream,
+            "GET {uri} HTTP/1.1\r\nHost: {host_port}\r\nAuthorization: Bearer {token}\r\nRange: bytes=0-0\r\nConnection: close\r\n\r\n"
+        ).ok()?;
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).ok()?;
+        let split = response.windows(4).position(|w| w == b"\r\n\r\n")?;
+        let headers = std::str::from_utf8(&response[..split]).ok()?;
+        // 206 carries Content-Range: bytes 0-0/<total>
+        for line in headers.lines() {
+            let lower = line.to_ascii_lowercase();
+            if let Some(rest) = lower.strip_prefix("content-range:") {
+                let total = rest.rsplit('/').next()?.trim();
+                return total.parse::<u64>().ok();
+            }
+        }
+        None
     }
 
     /// Windows cancelled an in-flight fetch. Nothing to ack: the transfer key is
