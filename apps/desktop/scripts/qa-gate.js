@@ -231,6 +231,32 @@ function outsideRoot() {
     bad.length ? `listas sem scroll próprio: ${bad.join(', ')}` : 'listas longas limitadas com scroll próprio');
 }
 
+// ---- G16: wired elements are actually written to ----
+// An element that exists in the markup and is styled but never updated renders
+// permanently empty. driveBar shipped like that: a dead allocation bar.
+{
+  const fs2 = require('node:fs');
+  const modulesDir = path.join(ROOT, 'renderer', 'modules');
+  const sources = ['app.ts', 'app.js']
+    .map((f) => path.join(ROOT, 'renderer', f))
+    .concat(fs2.readdirSync(modulesDir).filter((f) => f.endsWith('.ts') || f.endsWith('.js'))
+      .map((f) => path.join(modulesDir, f)))
+    .filter((f) => fs2.existsSync(f))
+    .map((f) => fs2.readFileSync(f, 'utf8'))
+    .join('\n');
+
+  // Status elements that must be written by a view, not just declared.
+  const mustWrite = ['driveBar', 'subLblCache', 'subLblDc', 'filesList', 'filesCount'];
+  const dead = mustWrite.filter((id) => {
+    const declared = new RegExp(`id="${id}"`).test(HTML);
+    if (!declared) return false;
+    // Either setText/setStyle by id, a byId() handle, or a direct selector.
+    return !new RegExp(`['"\`]${id}['"\`]`).test(sources);
+  });
+  record('G16', dead.length === 0 ? 'PASS' : 'FAIL',
+    dead.length ? `elementos declarados sem escrita: ${dead.join(', ')}` : 'todos os elementos de status são atualizados');
+}
+
 // ---- geometry-dependent criteria are out of scope here ----
 record('G11', 'N/A', 'alvos de toque: exige layout real; validar com Playwright/emulador');
 record('G12', 'N/A', 'font-scale 1.3x/2.0x: exige renderização real; validar com screenshot diff');

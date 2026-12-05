@@ -134,6 +134,26 @@ namespace TeleVaultUI {
       this._dom.setText('channelName', state.channel ? state.channel.title : 'TeleVault Storage');
       this._dom.setText('optChannelUsage', `${Formatters.bytes(state.stats.bytes)} utilizados`);
       this._dom.setText('optPartitionLabel', `PARTIÇÃO ${(mounted && mounted.letter) || state.letter || 'T'}:\\WINFSP`);
+      this._renderAllocationBar(t);
+    }
+
+    /**
+     * Fills the allocation bar. It is a cache-pressure gauge, not a quota:
+     * Telegram storage is unbounded, so the only real limit is how full the
+     * local VFS cache is. The element existed but nothing ever wrote to it.
+     */
+    private _renderAllocationBar(t: TelemetryState): void {
+      const bar = this._dom.byId('driveBar');
+      if (!bar) return;
+      const used = typeof t.cacheUsedBytes === 'number' ? t.cacheUsedBytes : 0;
+      const max = typeof t.cacheMaxBytes === 'number' ? t.cacheMaxBytes : 0;
+      const pct = max > 0 ? Math.min(100, Math.max(0, Math.round((used / max) * 100))) : 0;
+      bar.style.width = `${pct}%`;
+      bar.setAttribute('role', 'progressbar');
+      bar.setAttribute('aria-valuemin', '0');
+      bar.setAttribute('aria-valuemax', '100');
+      bar.setAttribute('aria-valuenow', String(pct));
+      bar.setAttribute('aria-label', `Uso do cache local: ${pct}%`);
     }
 
     private _renderIntegrity(ev: IntegrityResult | null | undefined): void {

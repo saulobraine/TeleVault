@@ -24,6 +24,8 @@ const SLASH_FOCUS_MAP = {
   sync: 'chatFilter',
   registro: 'logFilter',
   auditoria: 'auditFilter',
+  arquivos: 'filesFilter',
+  transferencias: 'transfFilter',
 };
 
 class TeleVaultApp {
@@ -175,6 +177,7 @@ class TeleVaultApp {
       k: screen === 'registro' ? 'btnClearLogs' : null,
       e: screen === 'auditoria' ? 'btnAuditExport' : null,
       s: screen === 'sync' ? 'btnSyncNow' : null,
+      o: screen === 'desbloquear' ? 'btnVaultImportUnlock' : null,
     };
     const btnId = actionMap[key];
     if (!btnId) return false;
@@ -188,9 +191,31 @@ class TeleVaultApp {
       this._focusScreenFilter(e);
       return;
     }
+    if (this._handleDriveShortcut(e)) return;
     if (this._store.screen !== 'registro') return;
     if (e.code === 'Space') this._triggerShortcutClick(e, 'btnPauseLogs');
     if (e.key === 'End') this._triggerShortcutClick(e, 'btnLogEnd');
+  }
+
+  /**
+   * The drive card advertises two bare-key shortcuts (⌥E unmount, Enter open).
+   * Both are no-ops when the target button is hidden, so an unmounted drive
+   * cannot be ejected twice and a locked drive cannot be opened.
+   */
+  private _handleDriveShortcut(e: KeyboardEvent): boolean {
+    if (e.altKey && e.key.toLowerCase() === 'e') {
+      const unmount = this._dom.byId('btnUnmount');
+      if (!unmount || unmount.classList.contains('hidden')) return false;
+      this._triggerShortcutClick(e, 'btnUnmount');
+      return true;
+    }
+    if (e.key === 'Enter' && this._store.screen === 'unidade') {
+      const open = this._dom.byId('btnOpenDrive');
+      if (!open || open.classList.contains('hidden')) return false;
+      this._triggerShortcutClick(e, 'btnOpenDrive');
+      return true;
+    }
+    return false;
   }
 
   private _focusScreenFilter(e: KeyboardEvent): void {
