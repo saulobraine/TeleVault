@@ -13,7 +13,7 @@ import { TelegramStorage } from '../telegram';
 import type { FindIndexResult } from '../telegram';
 import { DriveServer } from '../webdav';
 import type { TransferEvent } from '../webdav';
-import { Mounter, winfspInstalled, freeLetters, driveExists, clampTransfers } from '../mount';
+import { Mounter, winfspInstalled, freeLetters, driveExists, clampTransfers, chooseFreeLetter } from '../mount';
 import { resolveApiCredentials, validateApiCredentials } from '../api-key';
 import { FolderChannelSync } from '../folders/folder-channel-sync';
 import { Miniaturas } from '../thumbnails';
@@ -550,25 +550,52 @@ export class Engine {
     return this._mountPromise;
   }
 
+  /**
+   * Picks the drive letter to mount on. Order of preference:
+   *   1. the letter the user saved, if it is free
+   *   2. T:, the product default, if it is free
+   *   3. the last free letter the OS offers
+   * A saved letter that is now busy must not block startup — the user asked for
+   * the app to open regardless and simply tell them where the drive landed.
+   */
   async _resolveDriveLetter(letter?: string): Promise<void> {
     if (letter) {
       this.config.letter = letter;
       this.saveConfig(this.config);
       return;
     }
-    const pref = String(this.config.letter || 'T').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'T';
-    if (await driveExists(pref)) {
-      const free = await freeLetters();
-      if (free.length) {
-        this.config.letter = free.includes('T') ? 'T' : free[free.length - 1];
+
+    const normalize = (raw: unknown): string =>
+      String(raw || '').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1);
+
+    const saved = normalize(this.config.letter) || 'T';
+    const preferred = await this._pickFreeLetter([saved, 'T']);
+    if (preferred) {
+      if (this.config.letter !== preferred) {
+        this.config.letter = preferred;
         this.saveConfig(this.config);
       }
       return;
     }
-    if (this.config.letter !== pref) {
-      this.config.letter = pref;
+
+    // Everything is taken: keep the saved letter so the error names a real one.
+    if (this.config.letter !== saved) {
+      this.config.letter = saved;
       this.saveConfig(this.config);
     }
+    this.log(`Nenhuma letra livre encontrada; mantendo ${saved}: e informando ao montar.`);
+  }
+
+  /** First candidate that is genuinely free, else any free letter from the OS. */
+  private async _pickFreeLetter(candidates: string[]): Promise<string | null> {
+    // Probe synchronously per candidate, then delegate the ordering rule to the
+    // pure helper so tests can pin it without mounting anything.
+    const busy: Record<string, boolean> = {};
+    for (const candidate of candidates) {
+      if (candidate) busy[candidate] = await driveExists(candidate);
+    }
+    const free = await freeLetters();
+    return chooseFreeLetter(candidates, (l) => busy[l] === true, free);
   }
 
   async _ensureServerForMount(): Promise<void> {
@@ -578,6 +605,38 @@ export class Engine {
       return;
     }
     throw new Error('Conecte ao Telegram primeiro.');
+  }
+
+  /**
+   * Mounts on the configured letter, and if that letter turned out to be taken
+   * between the free-letters scan and the mount itself, retries once on a fresh
+   * letter instead of failing the whole startup. Only a letter conflict triggers
+   * the retry: a vault/network failure would just fail twice.
+   */
+  private async _mountWithFallback(mountPath: string | undefined): Promise<Awaited<ReturnType<Mounter['mount']>>> {
+    const mountOn = (letter: string) => this.mounter.mount({
+      letter,
+      mountPath,
+      port: this.server!.port,
+      token: this.token ?? undefined,
+      label: brand.volumeLabel,
+      cacheSizeGB: this.config.cacheSizeGB,
+      transfers: clampTransfers(this.config.transfersSimultaneas),
+      getLastActivity: () => this.server?.lastRequestAt || 0,
+    });
+
+    const first = String(this.config.letter || 'T');
+    try {
+      return await mountOn(first);
+    } catch (err) {
+      if (!/já está em uso|letra .*em uso/i.test(String((err as Error).message || ''))) throw err;
+      const alt = (await freeLetters()).filter((l) => l !== first).pop();
+      if (!alt) throw err;
+      this.log(`Letra ${first}: ficou ocupada antes de montar; tentando ${alt}:.`);
+      this.config.letter = alt;
+      this.saveConfig(this.config);
+      return mountOn(alt);
+    }
   }
 
   async _mountImpl(letter?: string): Promise<unknown> {
@@ -596,16 +655,7 @@ export class Engine {
     }
 
     const statusBefore = this.status;
-    const res = await this.mounter.mount({
-      letter: this.config.letter || 'T',
-      mountPath,
-      port: this.server!.port,
-      token: this.token ?? undefined,
-      label: brand.volumeLabel,
-      cacheSizeGB: this.config.cacheSizeGB,
-      transfers: clampTransfers(this.config.transfersSimultaneas),
-      getLastActivity: () => this.server?.lastRequestAt || 0,
-    });
+    const res = await this._mountWithFallback(mountPath);
     const invalidated = this.vaultStatus() !== 'desbloqueado' || this._parando || !this.server || (statusBefore !== 'desconectado' && this.status === 'desconectado');
     if (invalidated) {
       await this.mounter.unmount().catch(() => {});

@@ -104,3 +104,19 @@ export function clampTransfers(val: unknown): number {
   if (!Number.isFinite(n)) return 4;
   return Math.max(1, Math.min(10, n));
 }
+
+/**
+ * Chooses the mount letter. Pure so the preference order is testable:
+ * saved letter -> product default -> any free letter -> null.
+ * A busy saved letter must never block startup.
+ */
+export function chooseFreeLetter(
+  candidates: string[],
+  isBusy: (letter: string) => boolean,
+  freeLetters: string[],
+): string | null {
+  for (const candidate of candidates) {
+    if (candidate && !isBusy(candidate)) return candidate;
+  }
+  return freeLetters.length ? freeLetters[freeLetters.length - 1] : null;
+}
