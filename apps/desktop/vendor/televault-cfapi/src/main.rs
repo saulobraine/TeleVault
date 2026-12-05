@@ -607,13 +607,18 @@ mod cfapi {
         None
     }
 
-    /// Windows cancelled an in-flight fetch. Nothing to ack: the transfer key is
-    /// dropped, so a later fetch starts clean instead of writing stale bytes.
+    /// Windows cancelled an in-flight fetch. The worker checks the flag this sets
+    /// while it streams, so a cancel stops the read instead of arriving after
+    /// the whole body has been downloaded and nobody will read it.
     unsafe extern "system" fn cancel_fetch_data(info: *const CF_CALLBACK_INFO, _params: *const CF_CALLBACK_PARAMETERS) {
         let _ = std::panic::catch_unwind(|| unsafe {
             if info.is_null() { return; }
             let info = &*info;
-            eprintln!("FETCH_DATA cancelado (request {:?})", info.RequestKey);
+            if let Ok(map) = active_fetches().lock() {
+                if let Some(flag) = map.get(&info.RequestKey) {
+                    flag.store(true, std::sync::atomic::Ordering::Release);
+                }
+            }
         });
     }
 
@@ -654,9 +659,18 @@ mod cfapi {
         request_key: i64,
         base_url: String,
         token: String,
+        /// Set by CANCEL_FETCH_DATA; the worker checks it while streaming.
+        cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
     }
     // The raw pointers are opaque handles the shell owns for the request's life.
     unsafe impl Send for FetchJob {}
+
+    /// In-flight requests keyed by the shell's RequestKey, so a cancel can find
+    /// the transfer it refers to.
+    static ACTIVE_FETCHES: OnceLock<Mutex<std::collections::HashMap<i64, std::sync::Arc<std::sync::atomic::AtomicBool>>>> = OnceLock::new();
+    fn active_fetches() -> &'static Mutex<std::collections::HashMap<i64, std::sync::Arc<std::sync::atomic::AtomicBool>>> {
+        ACTIVE_FETCHES.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+    }
 
     /// Copies everything the worker needs out of the callback structures.
     unsafe fn build_fetch_job(info: *const CF_CALLBACK_INFO, params: *const CF_CALLBACK_PARAMETERS) -> Option<FetchJob> {
@@ -680,6 +694,13 @@ mod cfapi {
             request_key: info.RequestKey,
             base_url: runtime.base_url.clone(),
             token: runtime.token.clone(),
+            cancelled: {
+                let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                if let Ok(mut map) = active_fetches().lock() {
+                    map.insert(info.RequestKey, flag.clone());
+                }
+                flag
+            },
         })
     }
 
@@ -709,10 +730,16 @@ mod cfapi {
         let result = match (job.path.as_deref(), job.range) {
             (Some(path), Some((start, length))) => {
                 let end = start.saturating_add(length).saturating_sub(1);
-                drive_range_get(&job.base_url, &job.token, path, start, end).map(|bytes| (start, bytes))
+                drive_range_get_cancellable(&job.base_url, &job.token, path, start, end, &job.cancelled)
+                    .map(|bytes| (start, bytes))
             }
             _ => Err("FETCH_DATA range is empty or invalid".to_owned()),
         };
+
+        // Finished one way or the other: a later cancel must not find this entry.
+        if let Ok(mut map) = active_fetches().lock() {
+            map.remove(&job.request_key);
+        }
 
         let (offset, bytes, status, transfer_length) = match result {
             Ok((offset, bytes)) => {
@@ -901,7 +928,19 @@ mod cfapi {
         }
     }
 
-    fn drive_range_get(base_url: &str, token: &str, remote_path: &str, start: u64, end: u64) -> Result<Vec<u8>, String> {
+    /// Range GET that aborts as soon as the shell cancels the request. Reads in
+    /// 64 KiB windows so a cancel lands promptly instead of after the full body.
+    fn drive_range_get_cancellable(
+        base_url: &str,
+        token: &str,
+        remote_path: &str,
+        start: u64,
+        end: u64,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<Vec<u8>, String> {
+        use std::io::Read as _;
+        use std::sync::atomic::Ordering;
+
         let authority = base_url.strip_prefix("http://").ok_or("DriveServer URL must use http on loopback")?;
         let (host_port, _) = authority.split_once('/').unwrap_or((authority, ""));
         let (host, port) = host_port.rsplit_once(':').ok_or("DriveServer URL must include an explicit port")?;
@@ -909,12 +948,30 @@ mod cfapi {
         if !matches!(host, "127.0.0.1" | "localhost" | "[::1]") { return Err("DriveServer must bind to loopback".into()); }
         let address = (host.trim_matches(['[', ']']), port).to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or("DriveServer loopback did not resolve")?;
         let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(10)).map_err(|e| format!("connect DriveServer: {e}"))?;
-        stream.set_read_timeout(Some(Duration::from_secs(60))).map_err(|e| e.to_string())?;
+        stream.set_read_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
         stream.set_write_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
         let uri = encode_path(remote_path);
-        write!(stream, "GET {uri} HTTP/1.1\r\nHost: {host_port}\r\nAuthorization: Bearer {token}\r\nRange: bytes={start}-{end}\r\nConnection: close\r\n\r\n").map_err(|e| e.to_string())?;
+        write!(
+            stream,
+            "GET {uri} HTTP/1.1\r\nHost: {host_port}\r\nAuthorization: Bearer {token}\r\nRange: bytes={start}-{end}\r\nConnection: close\r\n\r\n"
+        )
+        .map_err(|e| e.to_string())?;
+
         let mut response = Vec::new();
-        stream.read_to_end(&mut response).map_err(|e| format!("read DriveServer response: {e}"))?;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            if cancelled.load(Ordering::Acquire) {
+                return Err("FETCH_DATA cancelado".to_owned());
+            }
+            match stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => response.extend_from_slice(&buf[..n]),
+                // A slow server is not a cancel: retry until bytes or the flag.
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => continue,
+                Err(e) => return Err(format!("read DriveServer response: {e}")),
+            }
+        }
+
         let split = response.windows(4).position(|w| w == b"\r\n\r\n").ok_or("invalid HTTP response from DriveServer")?;
         let headers = std::str::from_utf8(&response[..split]).map_err(|e| e.to_string())?;
         let status = headers.lines().next().and_then(|l| l.split_whitespace().nth(1)).and_then(|s| s.parse::<u16>().ok()).ok_or("invalid HTTP status")?;
@@ -924,6 +981,7 @@ mod cfapi {
         if body.len() as u64 != expected { return Err(format!("DriveServer returned {} bytes, expected {expected}", body.len())); }
         Ok(body)
     }
+
 
     pub(super) fn encode_path(path: &str) -> String {
         let mut out = String::new();
