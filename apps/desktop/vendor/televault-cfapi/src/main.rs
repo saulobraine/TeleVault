@@ -109,6 +109,7 @@ mod cfapi {
         let root = PathBuf::from(field_string(cmd, "path")?);
         let base_url = field_string(cmd, "driveServerUrl")?.trim_end_matches('/').to_owned();
         let token = field_string(cmd, "token")?.to_owned();
+        let icon_resource = field_string(cmd, "iconResource")?.to_owned();
         validate_local_url(&base_url)?;
         std::fs::create_dir_all(&root).map_err(|e| format!("create SyncRoot: {e}"))?;
 
@@ -161,6 +162,13 @@ mod cfapi {
                 .map_err(|e| format!("CfRegisterSyncRoot: {e}"))?;
         }
 
+        // CfRegisterSyncRoot alone makes the folder a CFAPI root, but the shell
+        // does not list it in the Explorer sidebar: that listing comes from the
+        // WinRT StorageProviderSyncRootManager, which only installer.nsh touches.
+        // A path with the CFAPI root and no WinRT entry is exactly what the user
+        // saw - the folder exists, the sidebar does not. Register both.
+        register_winrt_sync_root(&root.to_string_lossy(), &icon_resource);
+
         // Every callback the shell can invoke. Registering only FETCH_DATA left
         // the others unhandled: "Liberar espaço" did nothing, and deletes/renames
         // never completed because nobody acknowledged them.
@@ -184,6 +192,55 @@ mod cfapi {
         };
         *current = Some(RegisteredRoot { connection: Some(connection), _config: config });
         Ok(json!({ "registered": true, "path": root }))
+    }
+
+    /// Registers the WinRT entry that puts the folder in the Explorer sidebar.
+    ///
+    /// This is the step the installer performs, and the one the runtime never
+    /// repeated: CfRegisterSyncRoot creates the CFAPI root, while the sidebar
+    /// listing is maintained by StorageProviderSyncRootManager. Doing it from
+    /// the sidecar keeps a repaired or moved SyncRoot working without
+    /// reinstalling. Failure is logged, never fatal: the CFAPI root above is
+    /// already usable for hydration.
+    fn register_winrt_sync_root(root_path: &str, icon_resource: &str) {
+        use std::process::Command;
+
+        let script = String::from(
+            "$ErrorActionPreference='Stop'; \
+             Add-Type -AssemblyName System.Runtime.WindowsRuntime; \
+             $null=[Windows.Storage.StorageFolder,Windows.Storage,ContentType=WindowsRuntime]; \
+             $null=[Windows.Storage.Provider.StorageProviderSyncRootInfo,Windows.Storage.Provider,ContentType=WindowsRuntime]; \
+             $null=[Windows.Storage.Provider.StorageProviderSyncRootManager,Windows.Storage.Provider,ContentType=WindowsRuntime]; \
+             $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; \
+             $id='TeleVault!'+$sid+'!TeleVaultSyncRoot'; \
+             $op=[Windows.Storage.StorageFolder]::GetFolderFromPathAsync('__ROOT__'); \
+             $m=[System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetGenericArguments().Count -eq 1 -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.IsGenericType -and $_.GetParameters()[0].ParameterType.GetGenericTypeDefinition().FullName -eq 'Windows.Foundation.IAsyncOperation`1' } | Select-Object -First 1; \
+             $t=$m.MakeGenericMethod([Windows.Storage.StorageFolder]).Invoke($null,@($op)); $t.Wait(); $folder=$t.Result; \
+             $i=New-Object -TypeName Windows.Storage.Provider.StorageProviderSyncRootInfo; \
+             $i.Id=$id; \
+             $i.ProviderId=[guid]'65a09e19-42fd-4a52-9b56-6e9fbab87c42'; \
+             $i.DisplayNameResource='TeleVault'; \
+             $i.IconResource=$env:TELEVAULT_ICON_RESOURCE; \
+             $i.HydrationPolicy=[Windows.Storage.Provider.StorageProviderHydrationPolicy]::Full; \
+             $i.HydrationPolicyModifier=[Windows.Storage.Provider.StorageProviderHydrationPolicyModifier]::None; \
+             $i.Version='1.0.0'; \
+             $i.Path=$folder; \
+             [Windows.Storage.Provider.StorageProviderSyncRootManager]::Register($i)",
+        )
+        .replace("__ROOT__", &root_path.replace('\\', "\\\\"));
+
+        match Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .env("TELEVAULT_ICON_RESOURCE", icon_resource)
+            .output()
+        {
+            Ok(out) if out.status.success() => {}
+            Ok(out) => eprintln!(
+                "WinRT sync root registration failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+            Err(e) => eprintln!("WinRT sync root registration could not run: {e}"),
+        }
     }
 
     fn disconnect() -> Result<Value, String> {
