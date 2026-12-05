@@ -89,9 +89,7 @@ export class Engine {
   _offline: boolean;
   _tBusca: ReturnType<typeof setInterval> | null;
   _tSync: ReturnType<typeof setInterval> | null;
-  _tSync1: ReturnType<typeof setTimeout> | null;
   _tPastas: ReturnType<typeof setInterval> | null;
-  _tPastas1: ReturnType<typeof setTimeout> | null;
   _tActivity: ReturnType<typeof setInterval> | null;
   _letters: string[];
   token = '';
@@ -141,9 +139,7 @@ export class Engine {
     this._offline = false;
     this._tBusca = null;
     this._tSync = null;
-    this._tSync1 = null;
     this._tPastas = null;
-    this._tPastas1 = null;
     this._tActivity = null;
     this._letters = [];
     this.onLoggedIn = null;
@@ -442,22 +438,23 @@ export class Engine {
       if (this.config.syncAuto !== false && this._syncInfo().marcadas) this.sincronizar().catch(() => {});
     };
     this._tSync = setInterval(auto, 15 * 60 * 1000);
-    this._tSync1 = setTimeout(auto, 20 * 1000);
+    // No immediate sync on startup. It used to fire 20 s after launch and could
+    // push gigabytes through the same process that serves the UI, freezing the
+    // window while the user was still looking at the drive. The periodic timer
+    // above still runs, and the user can press Sincronizar whenever they want.
     if (this.config.pastasCanais !== true) return;
     const folders = (): void => {
       if (!this.syncCoordinator.syncPromise) this.cicloPastas(false).catch((e) => this.log('Pastas:', (e as { errorMessage?: string }).errorMessage || (e as Error).message));
     };
     this._tPastas = setInterval(folders, 2 * 60 * 1000);
-    this._tPastas1 = setTimeout(folders, 10 * 1000);
+    // Same reasoning for the folder cycle: no burst ten seconds after opening.
   }
 
   _pararTimers(): void {
     this._parando = true;
     if (this._tBusca) clearInterval(this._tBusca);
     if (this._tSync) clearInterval(this._tSync);
-    if (this._tSync1) clearTimeout(this._tSync1);
     if (this._tPastas) clearInterval(this._tPastas);
-    if (this._tPastas1) clearTimeout(this._tPastas1);
     if (this._tActivity) clearInterval(this._tActivity);
     this._tActivity = null;
   }
