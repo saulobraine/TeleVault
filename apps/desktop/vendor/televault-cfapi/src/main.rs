@@ -57,6 +57,18 @@ impl Drop for RequestCancellationGuard<'_> {
     }
 }
 
+fn placeholder_metadata(
+    is_directory: bool,
+    file_size: u64,
+    normal_attribute: u32,
+    directory_attribute: u32,
+) -> (u32, i64) {
+    match is_directory {
+        true => (directory_attribute, 0),
+        false => (normal_attribute, file_size as i64),
+    }
+}
+
 fn matches_windows_file_pattern(name: &str, pattern: &str) -> bool {
     if pattern.is_empty() || pattern == "*" { return true; }
     let name_characters = name.to_lowercase().chars().collect::<Vec<_>>();
@@ -137,7 +149,7 @@ mod cfapi {
     use windows::core::{GUID, PCWSTR};
     use windows::Win32::Foundation::{HANDLE, NTSTATUS, STATUS_CLOUD_FILE_UNSUCCESSFUL};
     use windows::Win32::Storage::CloudFilters::*;
-    use windows::Win32::Storage::FileSystem::{FILE_BASIC_INFO, FILE_ATTRIBUTE_NORMAL};
+    use windows::Win32::Storage::FileSystem::{FILE_BASIC_INFO, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 
     struct CallbackConfig {
         root: PathBuf,
@@ -599,7 +611,7 @@ mod cfapi {
                 Err(_) => return,
             };
 
-            let mut items: Vec<(Vec<u16>, Vec<u8>, u64)> = Vec::new();
+            let mut items: Vec<(Vec<u16>, Vec<u8>, u64, bool)> = Vec::new();
             for entry in entries {
                 if cancelled.load(Ordering::Acquire) { return; }
                 let entry = match entry {
@@ -617,20 +629,26 @@ mod cfapi {
                 }
                 let rel = if dir_rel.is_empty() { name_str.to_string() }
                           else { format!("{}{}{}", dir_rel, "\\", name_str) };
-                items.push((wide(&name_str), rel.replace('\\', "/").into_bytes(), meta.len()));
+                items.push((wide(&name_str), rel.replace('\\', "/").into_bytes(), meta.len(), meta.is_dir()));
             }
             if items.is_empty() { return; }
 
             // CF_PLACEHOLDER_CREATE_INFO holds non-owning pointers, so the backing
             // buffers must outlive the call. Keep them in the vectors above.
             let mut infos: Vec<CF_PLACEHOLDER_CREATE_INFO> = Vec::with_capacity(items.len());
-            for (name_w, identity, size) in &items {
+            for (name_w, identity, size, is_directory) in &items {
                 if cancelled.load(Ordering::Acquire) { return; }
+                let (file_attributes, file_size) = placeholder_metadata(
+                    *is_directory,
+                    *size,
+                    FILE_ATTRIBUTE_NORMAL.0,
+                    FILE_ATTRIBUTE_DIRECTORY.0,
+                );
                 let mut item = CF_PLACEHOLDER_CREATE_INFO {
                     RelativeFileName: PCWSTR::from_raw(name_w.as_ptr()),
                     FsMetadata: CF_FS_METADATA {
-                        BasicInfo: FILE_BASIC_INFO { FileAttributes: FILE_ATTRIBUTE_NORMAL.0, ..Default::default() },
-                        FileSize: *size as i64,
+                        BasicInfo: FILE_BASIC_INFO { FileAttributes: file_attributes, ..Default::default() },
+                        FileSize: file_size,
                     },
                     FileIdentity: identity.as_ptr().cast(),
                     FileIdentityLength: identity.len() as u32,
@@ -1258,5 +1276,11 @@ mod tests {
         assert!(matches_windows_file_pattern("report1.txt", "report?.txt"));
         assert!(!matches_windows_file_pattern("report12.txt", "report?.txt"));
         assert!(matches_windows_file_pattern("readme", ""));
+    }
+
+    #[test]
+    fn fetch_placeholders_marks_directories_as_directories_with_zero_size() {
+        assert_eq!(placeholder_metadata(true, 4096, 3, 7), (7, 0));
+        assert_eq!(placeholder_metadata(false, 4096, 3, 7), (3, 4096));
     }
 }
