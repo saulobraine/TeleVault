@@ -4,7 +4,7 @@ namespace TeleVaultUI {
 
   const MAX_HISTORY_ITEMS = 50;
   const RENDER_TICK_MS = 1000;
-  const CHUNK_SIZE_BYTES = 1800 * (1024 * 1024 - 32);
+  const DEFAULT_PART_SIZE_MIB = 20;
 
   interface ActiveModeMeta {
     rowClass: string;
@@ -185,6 +185,7 @@ namespace TeleVaultUI {
     private _renderTimer: ReturnType<typeof setTimeout> | null;
     private _pollTimer: ReturnType<typeof setInterval> | null;
     private _pollInFlight: boolean;
+    private _partSizeMib: number;
 
     constructor({ dom, ipc, toast, store }: RendererViewDeps) {
       this._dom = dom;
@@ -197,6 +198,7 @@ namespace TeleVaultUI {
       this._renderTimer = null;
       this._pollTimer = null;
       this._pollInFlight = false;
+      this._partSizeMib = DEFAULT_PART_SIZE_MIB;
     }
 
     bind(): void {
@@ -212,6 +214,8 @@ namespace TeleVaultUI {
       this._updateSidebarUploadSpeed(state);
       this._syncPolling(state);
       this._scheduleRender(state, changed);
+      // Store the configured part size so transfer rows can show correct chunks
+      this._partSizeMib = state.partSizeMib || DEFAULT_PART_SIZE_MIB;
     }
 
     private _selectFilter(activeBtn: HTMLElement): void {
@@ -494,7 +498,7 @@ namespace TeleVaultUI {
       icoBox.append(this._modeIcon(mode), dot);
       const info = document.createElement('div');
       info.className = 'tr-info';
-      info.append(this._buildActiveTopLine(item, driveLetter, meta), this._buildActiveMeta(item, mode, meta));
+      info.append(this._buildActiveTopLine(item, driveLetter, meta), this._buildActiveMeta(item, mode, meta, this._partSizeMib));
       left.append(icoBox, info);
       return left;
     }
@@ -512,11 +516,14 @@ namespace TeleVaultUI {
       return topLine;
     }
 
-    private _buildActiveMeta(item: TransferActivityItem, mode: string, modeMeta: ActiveModeMeta): HTMLElement {
+    private _buildActiveMeta(item: TransferActivityItem, mode: string, modeMeta: ActiveModeMeta, partSizeMib: number): HTMLElement {
       const speedBps = item.speedBps || 0;
-      const eta = (item.total && speedBps > 0 && item.total > (item.done || 0)) ? Formatters.eta((item.total - (item.done || 0)) / speedBps) : '—';
-      const totalChunks = Math.max(1, Math.ceil((item.total || 1) / CHUNK_SIZE_BYTES));
-      const curChunk = Math.min(totalChunks, Math.max(1, Math.ceil((item.done || 1) / CHUNK_SIZE_BYTES)));
+      const totalBytes = Number(item.total) || 0;
+      const partSizeBytes = partSizeMib * 1024 * 1024;
+      const totalChunks = Math.max(1, Math.ceil(totalBytes / partSizeBytes));
+      const curChunk = Math.min(totalChunks, Math.max(1, Math.ceil((item.done || 1) / partSizeBytes)));
+
+      const eta = (totalBytes && speedBps > 0 && totalBytes > (item.done || 0)) ? Formatters.eta((totalBytes - (item.done || 0)) / speedBps) : '—';
 
       const meta = document.createElement('div');
       meta.className = 'tr-meta';
