@@ -19,6 +19,10 @@ namespace TeleVaultUI {
       this._dom.byId('btnMount')!.onclick = () => this._mount();
       this._dom.byId('btnOpenDrive')!.onclick = () => this._ipc.raw.abrirUnidade();
       this._dom.byId('btnInstallWinfsp')!.onclick = () => this._installWinfsp();
+      this._dom.byId('btnGoTransfers')?.addEventListener('click', () => {
+        const btn = this._dom.query('.nav[data-tela="transferencias"]');
+        if (btn) (btn as HTMLElement).click();
+      });
       this._dom.byId('btnUnmount')!.onclick = () => this._ipc.call(this._dom.byId('btnUnmount'), 'desmontar');
       this._dom.byId('driveLetterSelect')!.addEventListener('focus', () => this._ipc.raw.letras());
       this._dom.byId('btnVerifyIntegrity')!.onclick = () => this._verifyIntegrity();

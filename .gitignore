@@ -21,3 +21,6 @@ apps/android/.gradle/
 apps/android/app/build/
 apps/android/local.properties
 .asar_ref/
+
+# capturas de paridade visual (geradas por npm run visual)
+apps/desktop/.visual/
