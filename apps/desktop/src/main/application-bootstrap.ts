@@ -16,6 +16,20 @@ import { TrayService } from './tray-service';
 import * as brand from '../brand';
 import { loadConfig, saveConfig, getConfigPath, recoverLegacyDataDir, isEncryptionAvailable } from './config-store';
 
+/**
+ * A SyncRoot must be a normal folder deep enough to be a real location. Drive
+ * roots and system directories are rejected: registering one left the sync root
+ * invisible to StorageProviderSyncRootManager.
+ */
+export function isValidSyncRoot(raw: unknown): boolean {
+  if (typeof raw !== 'string' || raw.trim().length === 0) return false;
+  const candidate = path.resolve(raw.trim());
+  const segments = candidate.split(/[\\/]+/).filter(Boolean);
+  // At least two levels below the drive: "C:\TeleVault" has 2 -> rejected.
+  if (segments.length < 3) return false;
+  return !/^[A-Za-z]:[\\/](Windows|Program Files|ProgramData)([\\/]|$)/i.test(candidate);
+}
+
 /** Resolve bundled extraResources in packaged and portable Electron layouts. */
 export function resolveRclonePath(
   baseDir: string,
@@ -178,9 +192,17 @@ export class ApplicationBootstrap {
     engine.onLoggedIn = () => this._handleLoggedIn();
     this._engine = engine;
 
-    const configuredRoot = typeof config.syncRootPath === 'string' && config.syncRootPath
-      ? config.syncRootPath
+    // A bare folder at a drive root is a bad SyncRoot: the installer registers
+    // %APPDATA%\TeleVault, and a root-level folder is not what the shell or the
+    // user expects. Reject it and fall back to the registered default.
+    const configuredRoot = isValidSyncRoot(config.syncRootPath)
+      ? String(config.syncRootPath)
       : defaultSyncRootPath();
+    if (configuredRoot !== config.syncRootPath) {
+      this._log(`syncRootPath inválido (${String(config.syncRootPath)}); usando ${configuredRoot}`);
+      config.syncRootPath = configuredRoot;
+      saveConfigFn(config);
+    }
     this._cfapi = new CfApiRuntime(engine, {
       syncRootPath: configuredRoot,
       log: (...args: unknown[]) => this._log(`[cfapi] ${args.map(String).join(' ')}`),
