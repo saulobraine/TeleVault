@@ -214,6 +214,20 @@ function outsideRoot() {
     wrong.length ? wrong.join('; ') : 'paleta oficial confere');
 }
 
+// ---- G17: computed tokens match the Stitch specification ----
+// Reads the result of scripts/token-conformance.js when it has been run, so the
+// gate reflects measured browser styles rather than source-level assertions.
+{
+  const reportPath = path.join(ROOT, '.visual', 'tokens.json');
+  if (!fs.existsSync(reportPath)) {
+    record('G17', 'N/A', 'rode `npm run tokens` para medir os tokens no navegador');
+  } else {
+    const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+    record('G17', report.failed === 0 ? 'PASS' : 'FAIL',
+      `${report.total - report.failed}/${report.total} tokens conferem${report.failed ? ' — ' + report.failures.slice(0, 3).join('; ') : ''}`);
+  }
+}
+
 // ---- G15: long lists must scroll inside the card, not push it apart ----
 // The drive index can hold thousands of entries. A list with no height cap
 // pushes its own footer thousands of pixels down and takes the toolbar with it.

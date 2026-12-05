@@ -705,7 +705,8 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 }
 .kpi-number {
   background: var(--low);
-  border-radius: 12px;
+  /* Stitch rounded-xl = 8px (ROUND_FOUR: DEFAULT 2, lg 4, xl 8, full 12) */
+  border-radius: var(--radius-md);
   padding: 14px;
   display: flex;
   flex-direction: column;
