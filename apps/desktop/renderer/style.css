@@ -1015,6 +1015,54 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .path-pill { background: rgba(34, 225, 255, 0.12); color: var(--ciano); padding: 2px 8px; border-radius: 5px; font-weight: 600; box-shadow: 0 0 12px rgba(34, 225, 255, 0.15); }
 .path-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 
+/* Breadcrumb da unidade (screenFiles), espelhando o Stitch */
+.files-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  background: var(--surface);
+  border-radius: var(--radius-md);
+  box-shadow: inset 0 0 0 1px var(--outline-var);
+  overflow: hidden;
+}
+.crumb-root { font-family: var(--font-mono); font-size: var(--fs-label-md); font-weight: 700; color: var(--ciano-container); flex: none; }
+.crumb-trail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label-sm);
+  color: var(--suave);
+}
+.crumb-trail::-webkit-scrollbar { display: none; }
+.crumb-sep { color: var(--outline-var); flex: none; }
+.crumb-node { background: none; border: 0; padding: 0; color: var(--suave); cursor: pointer; font: inherit; }
+.crumb-node:hover { color: var(--texto); }
+.crumb-current {
+  color: var(--ciano);
+  background: rgba(34, 225, 255, 0.10);
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+}
+.crumb-actions { display: flex; align-items: center; gap: var(--space-xs); flex: none; }
+.crumb-btn {
+  background: none;
+  border: 0;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  color: var(--suave);
+  cursor: pointer;
+  display: inline-flex;
+  line-height: 0;
+}
+.crumb-btn:hover { background: var(--high); color: var(--ciano-container); }
+
 .grid-categories { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
 .cat-card { background: var(--surface); border-radius: 8px; padding: 7px 9px; display: flex; flex-direction: column; gap: 2px; transition: background var(--transicao); }
 .cat-card:hover { background: var(--high); }

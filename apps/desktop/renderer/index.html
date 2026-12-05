@@ -625,6 +625,26 @@
         <span class="mono-dim">MTPROTO POOL</span>
       </div>
 
+      <!-- KPIs da fila: o Stitch mostra o resumo antes da lista -->
+      <div class="grid-layout">
+        <div class="kpi-number">
+          <div class="kpi-top"><span>ATIVAS AGORA</span></div>
+          <div><b id="kpiTransfActive">0</b><span class="kpi-sub">em andamento</span></div>
+        </div>
+        <div class="kpi-number">
+          <div class="kpi-top"><span>VELOCIDADE</span></div>
+          <div><b id="kpiTransfSpeed">0 B/s</b><span class="kpi-sub">agregada das lanes</span></div>
+        </div>
+        <div class="kpi-number">
+          <div class="kpi-top"><span>CONCLUÍDAS</span></div>
+          <div><b id="kpiTransfDone">0</b><span class="kpi-sub">no histórico</span></div>
+        </div>
+        <div class="kpi-number">
+          <div class="kpi-top"><span>NA FILA</span></div>
+          <div><b id="kpiTransfQueued">0</b><span class="kpi-sub">aguardando envio</span></div>
+        </div>
+      </div>
+
       <!-- Transferências Card (Stitch 01) -->
       <div class="card card-flush" id="cardTransfers">
         <div class="card-header-bar">
@@ -669,6 +689,30 @@
           <p class="hint">Todo o índice da unidade. Abrir um arquivo baixa e decifra sob demanda.</p>
         </div>
         <span class="mono-dim" id="filesPathLabel">/</span>
+      </div>
+
+      <!-- Breadcrumb: caminho completo dentro da unidade, como no Stitch -->
+      <div class="files-breadcrumb" id="filesBreadcrumb" aria-label="Caminho na unidade">
+        <span class="crumb-root" id="filesCrumbRoot">T:\</span>
+        <div class="crumb-trail" id="filesCrumbTrail"></div>
+        <div class="crumb-actions">
+          <button class="crumb-btn" id="btnFilesCopyPath" type="button" title="Copiar caminho" aria-label="Copiar caminho atual">
+            <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+          </button>
+          <button class="crumb-btn" id="btnFilesOpenExplorer" type="button" title="Abrir no Explorer" aria-label="Abrir no Explorador do Windows">
+            <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Categorias automáticas com contagem real (Stitch: grid de 6) -->
+      <div class="grid-categories" id="filesCategories" aria-label="Categorias automáticas">
+        <div class="cat-card"><div class="cat-top"><span aria-hidden="true">📷</span><b>FOTOS</b></div><small>.jpg, .png, .raw, .webp</small><span id="filesCatPhotos">0 itens</span></div>
+        <div class="cat-card"><div class="cat-top"><span aria-hidden="true">🎬</span><b>VÍDEOS</b></div><small>.mp4, .mkv, .mov, .avi</small><span id="filesCatVideos">0 itens</span></div>
+        <div class="cat-card"><div class="cat-top"><span aria-hidden="true">🎵</span><b>ÁUDIO</b></div><small>.flac, .mp3, .ogg, .wav</small><span id="filesCatAudio">0 itens</span></div>
+        <div class="cat-card"><div class="cat-top"><span aria-hidden="true">📄</span><b>DOCS</b></div><small>.pdf, .docx, .xlsx, .md</small><span id="filesCatDocs">0 itens</span></div>
+        <div class="cat-card"><div class="cat-top"><span aria-hidden="true">⚡</span><b>BINÁRIOS</b></div><small>.exe, .msi, .iso, .sh</small><span id="filesCatBinaries">0 itens</span></div>
+        <div class="cat-card"><div class="cat-top"><span aria-hidden="true">📦</span><b>ARQUIVOS</b></div><small>.zip, .tar.gz, .7z, .zst</small><span id="filesCatOthers">0 itens</span></div>
       </div>
 
       <div class="card card-flush">

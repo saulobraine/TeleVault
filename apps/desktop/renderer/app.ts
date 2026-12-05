@@ -91,6 +91,7 @@ class TeleVaultApp {
     this._store.showScreen(screenId);
     this._views.sync.render(state);
     if (this._store.screen === 'auditoria') this._views.audit.renderTelemetry(state);
+    if (this._store.screen === 'arquivos') this._views.files.renderCategories(state);
   }
 
   private _bindAllViews(): void {

@@ -209,7 +209,7 @@ export class FolderChannelSync {
     return entry;
   }
 
-  list(): Array<{ chave: string; path: string; title: string; off: boolean; apagado: boolean; arquivos: number }> {
+  list(): Array<{ chave: string; path: string; title: string; off: boolean; apagado: boolean; arquivos: number; bytes: number }> {
     return Object.entries(this.folderMap())
       .map(([k, e]) => ({
         chave: k,
@@ -218,8 +218,20 @@ export class FolderChannelSync {
         off: !!e.off,
         apagado: !!e.apagado,
         arquivos: e.off ? 0 : this._countFilesUnder(k),
+        // The drive card shows size per folder ("842 arquivos (28.4 GB)");
+        // an off folder reports zero for both so the UI stays truthful.
+        bytes: e.off ? 0 : this._bytesUnder(k),
       }))
       .sort((a, b) => a.path.localeCompare(b.path, 'pt-BR'));
+  }
+
+  _bytesUnder(dirKey: string): number {
+    let bytes = 0;
+    const prefix = dirKey + '/';
+    for (const node of this.index.nodes.values()) {
+      if (node.type === 'file' && keyOf(node.path).startsWith(prefix)) bytes += Number(node.size) || 0;
+    }
+    return bytes;
   }
 
   _countFilesUnder(dirKey: string): number {

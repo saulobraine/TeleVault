@@ -244,7 +244,11 @@ namespace TeleVaultUI {
       idSub.textContent = `ID: ${folder.chave || folder.channelId || 'canal'} · Canal E2EE`;
       const cnt = document.createElement('small');
       cnt.className = 'folder-cnt';
-      cnt.textContent = `${folder.arquivos || 0} arquivo(s)`;
+      // "842 arquivos (28.4 GB)" — only append the size when the index has one.
+      const size = typeof folder.bytes === 'number' && folder.bytes > 0
+        ? ` (${Formatters.bytes(folder.bytes)})`
+        : '';
+      cnt.textContent = `${folder.arquivos || 0} arquivo(s)${size}`;
       info.append(title, idSub, cnt);
       left.append(ico, info);
       return left;

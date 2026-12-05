@@ -36,6 +36,8 @@ namespace TeleVaultUI {
         this._filter = (e.target as HTMLInputElement).value.trim().toLowerCase();
         this._renderList();
       });
+      this._dom.byId('btnFilesCopyPath')?.addEventListener('click', () => this._copyPath());
+      this._dom.byId('btnFilesOpenExplorer')?.addEventListener('click', () => this._openInExplorer());
     }
 
     render(state: RendererState): void {
@@ -55,7 +57,74 @@ namespace TeleVaultUI {
       this._entries = Array.isArray(res.entries) ? res.entries : [];
       this._dom.setText('filesPathLabel', this._currentDir);
       this._dom.setText('filesCount', `${this._entries.length} ${this._entries.length === 1 ? 'item' : 'itens'}`);
+      this._renderBreadcrumb();
       this._renderList();
+    }
+
+    /** Rebuilds the clickable path trail: T:\ then each folder segment. */
+    private _renderBreadcrumb(): void {
+      const trail = this._dom.byId('filesCrumbTrail');
+      if (!trail) return;
+      trail.replaceChildren();
+      const segments = this._currentDir.split('/').filter(Boolean);
+      if (segments.length === 0) {
+        const here = document.createElement('span');
+        here.className = 'crumb-current';
+        here.textContent = 'raiz';
+        trail.append(here);
+        return;
+      }
+      segments.forEach((name, i) => {
+        if (i > 0) {
+          const sep = document.createElement('span');
+          sep.className = 'crumb-sep';
+          sep.textContent = '›';
+          trail.append(sep);
+        }
+        const isLast = i === segments.length - 1;
+        const node = document.createElement(isLast ? 'span' : 'button');
+        node.textContent = name;
+        node.className = isLast ? 'crumb-current' : 'crumb-node';
+        if (!isLast) {
+          (node as HTMLButtonElement).type = 'button';
+          const target = '/' + segments.slice(0, i + 1).join('/');
+          node.addEventListener('click', () => void this.load(target));
+        }
+        trail.append(node);
+      });
+    }
+
+    /** Copies the current index path to the clipboard. */
+    async _copyPath(): Promise<void> {
+      try {
+        await navigator.clipboard.writeText(this._currentDir);
+        this._toast.show('Caminho copiado.');
+      } catch {
+        this._toast.show('Não foi possível copiar o caminho.', true);
+      }
+    }
+
+    /** Opens the mounted drive root in Explorer; no-op when unmounted. */
+    async _openInExplorer(): Promise<void> {
+      const ok = await this._ipc.call<{ ok: boolean }>(null, 'abrirUnidade');
+      if (!ok) this._toast.show('A unidade não está montada.', true);
+    }
+
+    /** Category counts come from telemetry, which already aggregates them. */
+    renderCategories(state: RendererState): void {
+      const cats = state.telemetry && state.telemetry.categories;
+      if (!cats) return;
+      const map: Array<[string, number | undefined]> = [
+        ['filesCatPhotos', cats.fotos],
+        ['filesCatVideos', cats.videos],
+        ['filesCatAudio', cats.audio],
+        ['filesCatDocs', cats.docs],
+        ['filesCatBinaries', cats.binarios],
+        ['filesCatOthers', cats.outros],
+      ];
+      for (const [id, count] of map) {
+        this._dom.setText(id, `${count || 0} itens`);
+      }
     }
 
     private _goUp(): void {

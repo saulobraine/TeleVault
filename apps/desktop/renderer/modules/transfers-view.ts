@@ -320,6 +320,14 @@ namespace TeleVaultUI {
       this._dom.setText('ftUploads', `Uploads (${uploads.length})`);
       this._dom.setText('ftDownloads', `Downloads (${downloads.length})`);
       this._dom.setText('ftCompleted', `Concluídas (${history.length})`);
+
+      // KPI row above the list, mirroring the Stitch summary cards.
+      const speed = Number(state.telemetry && state.telemetry.transferSpeedBps) || 0;
+      const queued = Number(state.telemetry && state.telemetry.queuedUploads) || pending;
+      this._dom.setText('kpiTransfActive', String(active.length));
+      this._dom.setText('kpiTransfSpeed', `${Formatters.bytes(speed)}/s`);
+      this._dom.setText('kpiTransfDone', String(history.length));
+      this._dom.setText('kpiTransfQueued', String(queued));
     }
 
     private _filterItems(active: TransferActivityItem[], history: TransferHistoryEntry[], uploads: TransferActivityItem[], downloads: TransferActivityItem[]): Array<TransferActivityItem | TransferHistoryEntry> {

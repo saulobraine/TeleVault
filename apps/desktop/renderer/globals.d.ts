@@ -160,6 +160,7 @@ interface FolderInfo {
   off?: boolean;
   apagado?: boolean;
   arquivos?: number;
+  bytes?: number;
   channelId?: string | number;
 }
 
