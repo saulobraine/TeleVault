@@ -86,7 +86,7 @@ export class ApplicationBootstrap {
 
     // Diagnostics must exist before anything else can fail.
     const logDir = path.join(this._dataDir, 'logs');
-    this._logger = new FileLogger('main', logDir);
+    this._logger = new FileLogger({ logDir, prefix: 'main', retentionDays: 14 });
     setupCrashGuard(
       (line: string) => { this._logger?.log(line); console.error(line); },
       path.join(this._dataDir, 'crash-reports'),
@@ -227,7 +227,7 @@ export class ApplicationBootstrap {
     if (!this._driveOpener) throw new Error('DriveTargetOpener not initialized');
     if (!this._autoStart) throw new Error('AutoStartService not initialized');
     if (!this._engine) throw new Error('Engine not initialized');
-    setupIpcHandlers(ipcMain, this._engine, this._driveOpener, this._autoStart, this);
+    setupIpcHandlers(ipcMain, this._engine, this._driveOpener, this._autoStart, this, (line) => this._log(line));
   }
 
   private _createWindow(): void {

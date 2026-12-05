@@ -7,6 +7,7 @@ import type { Engine } from '../engine';
 import { CfApiManager } from '../cfapi';
 import { CfApiLifecycle } from '../cfapi/lifecycle';
 import { CfApiRemoteBridge } from '../cfapi/upload-bridge';
+import { createWatchFs } from '../cfapi/watch-fs';
 import * as brand from '../brand';
 
 export interface CfApiRuntimeConfig {
@@ -83,13 +84,14 @@ export class CfApiRuntime {
 
       this._lifecycle = new CfApiLifecycle({
         syncRootPath: this._cfg.syncRootPath,
-        fs: fs as never,
+        fs: createWatchFs() as never,
         uploads: bridge,
         placeholders: bridge,
         log: this._cfg.log,
       });
       this._lifecycle.start();
       this._running = true;
+      this._cfg.log(`CfApi ativo: observando ${this._cfg.syncRootPath}`);
       this._cfg.onStateChange?.();
       return true;
     } catch (err) {

@@ -25,20 +25,54 @@ function err(error: string): { ok: false; error: string } {
   return { ok: false, error };
 }
 
+/** Fields whose values must never reach a log file. */
+const REDACTED_FIELDS = new Set([
+  'password', 'currentPassword', 'newPassword', 'exportPassword', 'payload',
+  'apiHash', 'session', 'masterKey', 'webdavToken', 'token', 'hint',
+]);
+
+/** Masks secrets in logged IPC arguments; keys stay visible for debugging. */
+export function redactArgs(args: unknown[]): string {
+  if (!args.length) return '{}';
+  const seen = new WeakSet<object>();
+  const walk = (value: unknown): unknown => {
+    if (!value || typeof value !== 'object') return value;
+    if (seen.has(value as object)) return '[circular]';
+    seen.add(value as object);
+    if (Array.isArray(value)) return value.map(walk);
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = REDACTED_FIELDS.has(k) ? '[redacted]' : walk(v);
+    }
+    return out;
+  };
+  try {
+    return JSON.stringify(args.map(walk)).slice(0, 400);
+  } catch {
+    return '[unserializable]';
+  }
+}
+
 /** Registers a channel that always answers with the { ok, data } / { ok, error } envelope. */
 export function registerEnveloped<T>(
   ipc: typeof ipcMain,
   channel: string,
   handler: (...args: never[]) => Promise<T>,
+  log: (line: string) => void = (line) => console.log(line),
 ): void {
   const call = handler as (...args: unknown[]) => Promise<T>;
   // Drop the IpcMainInvokeEvent: registered handlers take only business arguments.
   ipc.handle(channel, async (_event: IpcMainInvokeEvent, ...args: unknown[]) => {
+    const startedAt = Date.now();
+    log(`[IPC] → ${channel} ${redactArgs(args)}`);
     try {
       const value = await call(...args);
+      log(`[IPC] ← ${channel} ok ${Date.now() - startedAt}ms`);
       return toEnvelope(value);
     } catch (error) {
-      return err(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      log(`[IPC] ← ${channel} erro ${Date.now() - startedAt}ms: ${message}`);
+      return err(message);
     }
   });
 }
@@ -58,11 +92,12 @@ export function setupIpcHandlers(
   engine: Engine,
   driveOpener: DriveTargetOpener,
   autoStart: AutoStartService,
-  bootstrap: ApplicationBootstrap
+  bootstrap: ApplicationBootstrap,
+  log: (line: string) => void = (line) => console.log(line),
 ): void {
   const ctx: IpcContext = { engine, driveOpener, autoStart, bootstrap };
   const register = (channel: string, handler: (...args: never[]) => Promise<unknown>) =>
-    registerEnveloped(ipc, channel, handler);
+    registerEnveloped(ipc, channel, handler, log);
 
   // State
   register('estado', async () => handleEstado(ctx));

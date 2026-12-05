@@ -5,6 +5,7 @@
 // injected so the bridge can run against fakes in tests.
 
 import type { SyncState, SyncStateTracker } from './sync-state';
+import { toCfInSyncState, decideDuringUpload, conflictCopyPath } from './sync-state';
 
 /** Minimal filesystem surface the watcher needs (injectable for tests). */
 export interface WatchFs {
@@ -27,8 +28,9 @@ export interface UploadBridge {
   uploadFile(path: string): Promise<{ fileId: string; encSize: number; size: number }>;
   deleteFile(path: string): Promise<void>;
   renameFile(from: string, to: string): Promise<void>;
+  /** Uploads a local file as a sibling with the conflict-copy suffix. */
+  conflictCopy(localPath: string, remoteName: string): Promise<{ fileId: string; encSize: number; size: number }>;
 }
-
 /** cldapi state surface used by the bridge (implemented by the Rust sidecar). */
 export interface PlaceholderStateApi {
   setInSyncState(path: string, state: number): Promise<void>;
@@ -67,6 +69,14 @@ interface PendingOp {
 }
 
 /**
+ * Sentinel returned by a forward step that intentionally did not ship anything
+ * yet (file still open for writing). Distinct from `null`, which means the
+ * operation succeeded with no destination (a delete).
+ */
+const DEFERRED = Symbol('cfapi-deferred');
+type ForwardResult = string | null | typeof DEFERRED;
+
+/**
  * Applies a local event: marks not-in-sync, forwards the change, then marks
  * in-sync only after the placeholder write confirms. A failed forward leaves
  * the path not-in-sync with its original operation remembered, so retry replays
@@ -103,10 +113,60 @@ export class CfApiSyncBridge {
   }
 
   private _handleUpload(event: LocalEvent, paths: string[], seq: number): Promise<SyncState> {
-    return this._run(event, paths, seq, event.at || this._now(), async () => {
+    return this._run(event, paths, seq, event.at || this._now(), async (at) => {
+      // A file still open for writing elsewhere must not be shipped half-written.
+      const action = this._uploadAction(event.path, at);
+      if (action === 'requeue') return DEFERRED;
+      if (action === 'keep-remote') return null;
+      if (action === 'conflict-copy') {
+        return this._writeConflictCopy(event.path, at);
+      }
       await this._cfg.uploads.uploadFile(event.path);
       return event.path;
     });
+  }
+
+  /**
+   * Preserves the local version beside the remote one. The original name keeps
+   * the remote content; the local edit lands as `(conflito ...)` sibling, so
+   * neither side is lost.
+   */
+  private async _writeConflictCopy(path: string, at: number): Promise<string> {
+    const copy = conflictCopyPath(path, at);
+    this._cfg.log('CfApi sync: conflito detectado, preservando cópia local:', copy);
+    await this._cfg.uploads.conflictCopy(path, copy);
+    this._cfg.tracker.mark(copy, 'in-sync', this._now());
+    return path;
+  }
+
+  /**
+   * Decides what to do when the file was already dirty when the event fired.
+   * The tracker knows whether this path had an upload in flight; an open handle
+   * or a newer local write forces a requeue rather than a truncated upload.
+   */
+  private _uploadAction(path: string, at: number): 'upload' | 'requeue' | 'conflict-copy' | 'keep-remote' {
+    // Refresh the observation fields from disk before deciding: the tracker's
+    // lastChangeAt is what tells a real edit from a stale in-memory entry.
+    const watchFs = this._cfg.fs as { isOpenForWriting?: (p: string) => boolean };
+    let openHandle = false;
+    try {
+      if (typeof watchFs.isOpenForWriting === 'function') openHandle = watchFs.isOpenForWriting(path);
+      const stat = this._cfg.fs.exists(path) ? this._cfg.fs.stat(path) : null;
+      this._cfg.tracker.observeLocalChange(path, stat ? stat.mtimeMs : null, openHandle);
+    } catch {
+      // A vanished file is handled by the delete path, not here.
+      return 'upload';
+    }
+    const entry = this._cfg.tracker.entryOf(path);
+    if (!entry) return 'upload';
+    const action = decideDuringUpload({
+      localChangedAt: entry.lastChangeAt ?? null,
+      remoteChangedAt: entry.remoteChangeAt ?? null,
+      uploadStartedAt: at,
+      hasOpenHandle: entry.openHandle === true,
+    });
+    // 'noop' means nothing changed under us: ship the file normally.
+    return action === 'noop' ? 'upload' : action;
   }
 
   private _handleDelete(event: LocalEvent, paths: string[], seq: number): Promise<SyncState> {
@@ -137,7 +197,7 @@ export class CfApiSyncBridge {
     paths: string[],
     seq: number,
     at: number,
-    forward: () => Promise<string | null>,
+    forward: (at: number) => Promise<ForwardResult>,
   ): Promise<SyncState> {
     const startPath = event.kind === 'rename' && event.fromPath ? event.fromPath : event.path;
     const op: PendingOp = { kind: event.kind, path: event.path, fromPath: event.fromPath, startPath, at };
@@ -146,7 +206,13 @@ export class CfApiSyncBridge {
       await this._writePlaceholder(startPath, 'not-in-sync');
       this._cfg.tracker.mark(startPath, 'not-in-sync', at);
       this._pendingOps.set(startPath, op);
-      const finalPath = await forward();
+      const finalPath = await forward(at);
+      // DEFERRED keeps the path dirty on purpose: the file is still being
+      // written, so a retry must run once the writer releases it.
+      if (finalPath === DEFERRED) {
+        this._cfg.log('CfApi sync: adiando envio (arquivo em escrita):', event.path);
+        return 'not-in-sync';
+      }
       if (finalPath === null) {
         this._pendingOps.delete(startPath);
         return 'in-sync';
