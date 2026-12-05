@@ -402,6 +402,19 @@ interface KeyImportIds {
   rememberChkId: string;
 }
 
+interface DriveEntry {
+  name: string;
+  path: string;
+  type: string;
+  size: number;
+  mtime: number | null;
+}
+
+interface DriveListing {
+  path: string;
+  entries: DriveEntry[];
+}
+
 interface RendererViewDeps {
   dom: TeleVaultUI.DomHelper;
   ipc: TeleVaultUI.IpcClient;
@@ -433,6 +446,7 @@ interface AppViews {
   updates: TeleVaultUI.UpdatesView;
   logs: TeleVaultUI.LogsView;
   audit: TeleVaultUI.AuditView;
+  files: TeleVaultUI.FilesView;
 }
 
 interface TeleVaultRendererApi {
@@ -449,6 +463,7 @@ interface TeleVaultRendererApi {
   winClose(): void;
   installUpdate(): unknown;
   vaultImportarChave(payload?: KeyImportPayload): Promise<ApiEnvelope<KeyImportResult>>;
+  listarArquivos(dir?: string): Promise<ApiEnvelope<DriveListing>>;
   checkForUpdates(): Promise<ApiEnvelope<UpdateStatusState>>;
   pausarTransferencia(id: string): Promise<ApiEnvelope<{ ok: boolean }>>;
   retomarTransferencia(id: string): Promise<ApiEnvelope<{ ok: boolean }>>;

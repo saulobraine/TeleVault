@@ -707,6 +707,33 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .transf-foot-left { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font: 500 10.5px/14px "JetBrains Mono", Consolas, monospace; color: var(--suave); }
 
 .activity-list { display: flex; flex-direction: column; }
+
+/* File browser rows (screenFiles) */
+.file-row {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--outline-var);
+}
+.file-row:last-child { border-bottom: 0; }
+.file-row:hover { background: var(--low); }
+.file-ico { font-size: 13px; line-height: 1; text-align: center; }
+.file-name {
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  color: var(--texto);
+  font: 500 12.5px/1.4 "Inter", system-ui, sans-serif;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-name:hover { color: var(--ciano-container); text-decoration: underline; }
+.file-row .mono-dim { white-space: nowrap; }
 .activity-list .empty-state { padding: 18px 16px; color: var(--suave); margin: 0; }
 .tr-row {
   display: flex;

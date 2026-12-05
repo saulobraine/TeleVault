@@ -139,7 +139,9 @@ function outsideRoot() {
 
 // ---- G7: no leftover markers ----
 {
-  const hits = HTML.match(/\bTODO\b|\bFIXME\b|\bXXX\b|lorem ipsum/gi) || [];
+  // Case-sensitive on purpose: Portuguese uses "todo/todos" as a normal
+  // word. A real marker is written uppercase inside code, never in prose.
+  const hits = HTML.match(/TODO|FIXME|XXX|lorem ipsum/g) || [];
   record('G7', hits.length === 0 ? 'PASS' : 'FAIL', `marcadores de placeholder: ${hits.length}`);
 }
 

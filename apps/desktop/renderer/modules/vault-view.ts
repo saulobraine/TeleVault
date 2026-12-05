@@ -183,12 +183,13 @@ namespace TeleVaultUI {
 
     private _toggleMainVaultPanels(loggedIn: boolean, status: VaultStatus, lockedOrMissing: boolean, remoteLocked: boolean): void {
       this._dom.toggleHidden('wrapCreateVault', !(loggedIn && status === 'sem-cofre'));
+      // Unlock has its own screen now; only the inner card toggles.
       this._dom.toggleHidden('wrapUnlockVault', !(loggedIn && status === 'bloqueado'));
       this._dom.toggleHidden('vaultGhostPreview', !lockedOrMissing);
       this._dom.toggleHidden('vaultDiagStrip', !lockedOrMissing);
       this._dom.toggleHidden('driveHero', lockedOrMissing);
       this._dom.toggleHidden('driveGrid', lockedOrMissing);
-      this._dom.toggleHidden('cardTransfers', lockedOrMissing);
+      // Transfers moved to its own screen; the drive no longer hosts the card.
       this._dom.toggleHidden('remoteIndexNotice', !remoteLocked);
     }
 

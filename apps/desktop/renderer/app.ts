@@ -3,6 +3,9 @@
 
 const SCREEN_MAP = {
   unidade: 'screenDrive',
+  arquivos: 'screenFiles',
+  desbloquear: 'screenUnlock',
+  transferencias: 'screenTransfers',
   sync: 'screenSync',
   opcoes: 'screenOptions',
   registro: 'screenLog',
@@ -52,6 +55,7 @@ class TeleVaultApp {
       updates: new TeleVaultUI.UpdatesView(deps),
       logs: new TeleVaultUI.LogsView(deps),
       audit: new TeleVaultUI.AuditView(deps),
+      files: new TeleVaultUI.FilesView(deps),
     };
   }
 
@@ -97,6 +101,7 @@ class TeleVaultApp {
     this._views.updates.bind();
     this._views.logs.bind();
     this._views.audit.bind();
+    this._views.files.bind();
   }
 
   private _bindWindowControls(): void {
@@ -127,6 +132,7 @@ class TeleVaultApp {
     if (screen === 'opcoes') this._views.options.load();
     if (screen === 'sync') this._views.sync.ensureChatsLoaded();
     if (screen === 'auditoria') this._views.audit.load();
+    if (screen === 'arquivos') void this._views.files.refresh();
   }
 
   private _bindKeyboardShortcuts(): void {

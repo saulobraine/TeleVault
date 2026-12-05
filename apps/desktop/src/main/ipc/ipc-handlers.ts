@@ -133,6 +133,7 @@ export function setupIpcHandlers(
   register('openDriveFile', async (relPath: string) => handleOpenDriveFile(ctx, relPath));
   register('openDriveFolder', async (relPath: string) => handleOpenDriveFolder(ctx, relPath));
   register('letras', async () => handleLetras(ctx));
+  register('listarArquivos', async (dir?: string) => handleListarArquivos(ctx, dir));
 
   // Backup
   register('backup', async () => handleBackup(ctx));
@@ -300,6 +301,24 @@ async function handleOpenDriveFile(ctx: IpcContext, relPath: string): Promise<Re
 
 async function handleOpenDriveFolder(ctx: IpcContext, relPath: string): Promise<ReturnType<DriveTargetOpener['openDriveFolder']>> {
   return ctx.driveOpener.openDriveFolder(relPath);
+}
+
+/** Lists one directory of the drive index for the file browser. */
+async function handleListarArquivos(ctx: IpcContext, dir?: string): Promise<{
+  path: string;
+  entries: Array<{ name: string; path: string; type: string; size: number; mtime: number | null }>;
+}> {
+  const base = typeof dir === 'string' && dir.startsWith('/') ? dir : '/';
+  const nodes = ctx.engine.index.list(base);
+  const entries = nodes.map((node) => ({
+    name: node.path.split('/').filter(Boolean).pop() || '',
+    path: node.path,
+    type: node.type,
+    size: typeof node.size === 'number' ? node.size : 0,
+    mtime: typeof node.mtime === 'number' ? node.mtime : null,
+  }));
+  entries.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, 'pt-BR') : a.type === 'dir' ? -1 : 1));
+  return { path: base, entries };
 }
 
 async function handleLetras(ctx: IpcContext): Promise<ReturnType<Engine['refreshLetters']>> {

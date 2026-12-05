@@ -29,6 +29,7 @@ const INVOKE_CHANNELS = Object.freeze([
   'openDriveFile',
   'openDriveFolder',
   'letras',
+  'listarArquivos',
   'backup',
   'conversas',
   'salvarSync',
