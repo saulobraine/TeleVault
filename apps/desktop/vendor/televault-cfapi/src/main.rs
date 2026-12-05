@@ -57,6 +57,45 @@ impl Drop for RequestCancellationGuard<'_> {
     }
 }
 
+fn matches_windows_file_pattern(name: &str, pattern: &str) -> bool {
+    if pattern.is_empty() || pattern == "*" { return true; }
+    let name_characters = name.to_lowercase().chars().collect::<Vec<_>>();
+    let pattern_characters = pattern.to_lowercase().chars().collect::<Vec<_>>();
+    let mut name_index = 0;
+    let mut pattern_index = 0;
+    let mut last_star = None;
+    let mut retry_name_index = 0;
+
+    while name_index < name_characters.len() {
+        let matches_character = pattern_index < pattern_characters.len()
+            && (pattern_characters[pattern_index] == '?'
+                || pattern_characters[pattern_index] == name_characters[name_index]);
+        if matches_character {
+            name_index += 1;
+            pattern_index += 1;
+            continue;
+        }
+        if pattern_index < pattern_characters.len() && pattern_characters[pattern_index] == '*' {
+            last_star = Some(pattern_index);
+            pattern_index += 1;
+            retry_name_index = name_index;
+            continue;
+        }
+        let star_index = match last_star {
+            Some(star_index) => star_index,
+            None => return false,
+        };
+        retry_name_index += 1;
+        name_index = retry_name_index;
+        pattern_index = star_index + 1;
+    }
+
+    while pattern_index < pattern_characters.len() && pattern_characters[pattern_index] == '*' {
+        pattern_index += 1;
+    }
+    pattern_index == pattern_characters.len()
+}
+
 const CF_TRANSFER_ALIGNMENT: u64 = 4096;
 
 /// Expand a requested Cloud Files range to the 4-KiB transfer alignment.
@@ -528,15 +567,14 @@ mod cfapi {
                 registry: cancellation_registry,
                 request_key: info.RequestKey,
             };
-            // The shell may ask for a subset (e.g. "*.jpg"). An empty or "*"
-            // pattern means everything; a plain prefix keeps the common
-            // "photos*" case cheap.
+            // The shell may request a Windows wildcard pattern such as "*.jpg"
+            // or "report?.txt"; null and empty patterns mean everything.
             let pattern = if params.Anonymous.FetchPlaceholders.Pattern.is_null() {
                 String::new()
             } else {
                 params.Anonymous.FetchPlaceholders.Pattern.to_string().unwrap_or_default()
             };
-            let pattern = pattern.trim().trim_end_matches('*').to_ascii_lowercase();
+            let pattern = pattern.trim();
             let current = match registered().lock() {
                 Ok(c) => c,
                 Err(_) => return,
@@ -574,7 +612,7 @@ mod cfapi {
                     Err(_) => continue,
                 };
                 let name_str = name.to_string_lossy();
-                if !pattern.is_empty() && !name_str.to_ascii_lowercase().starts_with(&pattern) {
+                if !matches_windows_file_pattern(&name_str, pattern) {
                     continue;
                 }
                 let rel = if dir_rel.is_empty() { name_str.to_string() }
@@ -1212,5 +1250,13 @@ mod tests {
         assert!(first.load(Ordering::Acquire));
         assert!(!second.load(Ordering::Acquire));
         assert!(!requests.cancel(99));
+    }
+
+    #[test]
+    fn fetch_placeholders_matches_standard_windows_wildcards_case_insensitively() {
+        assert!(matches_windows_file_pattern("photo.JPG", "*.jpg"));
+        assert!(matches_windows_file_pattern("report1.txt", "report?.txt"));
+        assert!(!matches_windows_file_pattern("report12.txt", "report?.txt"));
+        assert!(matches_windows_file_pattern("readme", ""));
     }
 }
