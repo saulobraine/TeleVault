@@ -140,7 +140,14 @@ export class ApplicationBootstrap {
   }
 
   private _log(line: string): void {
-    console.log(line);
+    // A packaged Windows GUI app has no attached console: writing to stdout
+    // raises EPIPE and, unguarded, takes the whole process down. The file
+    // logger is the only output that can be relied on.
+    try {
+      console.log(line);
+    } catch {
+      // no console: the file log below is the record
+    }
     if (!this._logger) return;
     this._logger.log(line);
     // Startup/crash diagnosis is worthless buffered: a dying process never flushes.

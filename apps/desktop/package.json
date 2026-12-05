@@ -36,6 +36,7 @@
       "renderer/**/*",
       "!renderer/**/*.ts",
       "assets/**/*",
+      "scripts/flood-probe.js",
       "package.json",
       "node_modules/**/*",
       "!**/*.map",
