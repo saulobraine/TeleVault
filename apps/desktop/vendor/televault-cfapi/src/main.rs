@@ -618,64 +618,143 @@ mod cfapi {
     }
 
     unsafe extern "system" fn fetch_data(info: *const CF_CALLBACK_INFO, params: *const CF_CALLBACK_PARAMETERS) {
-        let result = std::panic::catch_unwind(|| unsafe { do_fetch_data(info, params) });
-        if let Err(payload) = result {
-            eprintln!("FETCH_DATA callback panic: {}", panic_text(payload));
+        // The shell calls this on its own thread and expects a prompt return.
+        // Fetching the range inline blocked that thread for the whole download,
+        // which froze Explorer on large files. Hand the request to a worker and
+        // return immediately; the worker answers the shell when bytes arrive.
+        if info.is_null() || params.is_null() { return; }
+        match unsafe { build_fetch_job(info, params) } {
+            Some(job) => {
+                if queue_fetch(job).is_err() {
+                    // No worker: answer with a failure the shell understands
+                    // instead of leaving the read hanging forever.
+                    let result = std::panic::catch_unwind(|| unsafe { complete_fetch_fallback(&*info) });
+                    if let Err(payload) = result {
+                        eprintln!("FETCH_DATA fallback panic: {}", panic_text(payload));
+                    }
+                }
+            }
+            None => {
+                let result = std::panic::catch_unwind(|| unsafe { complete_fetch_fallback(&*info) });
+                if let Err(payload) = result {
+                    eprintln!("FETCH_DATA fallback panic: {}", panic_text(payload));
+                }
+            }
         }
     }
 
-    fn panic_text(value: Box<dyn std::any::Any + Send>) -> String {
-        value.downcast_ref::<&str>().map(|s| s.to_string())
-            .or_else(|| value.downcast_ref::<String>().cloned()).unwrap_or_else(|| "unknown panic".into())
+    /// One fetch request, detached from the callback memory lifetime.
+    struct FetchJob {
+        path: Option<String>,
+        range: Option<(u64, u64)>,
+        file_size: i64,
+        connection_key: CF_CONNECTION_KEY,
+        transfer_key: i64,
+        correlation_vector: *const windows::Win32::System::CorrelationVector::CORRELATION_VECTOR,
+        request_key: i64,
+        base_url: String,
+        token: String,
     }
+    // The raw pointers are opaque handles the shell owns for the request's life.
+    unsafe impl Send for FetchJob {}
 
-    unsafe fn do_fetch_data(info: *const CF_CALLBACK_INFO, params: *const CF_CALLBACK_PARAMETERS) {
-        if info.is_null() || params.is_null() { return; }
+    /// Copies everything the worker needs out of the callback structures.
+    unsafe fn build_fetch_job(info: *const CF_CALLBACK_INFO, params: *const CF_CALLBACK_PARAMETERS) -> Option<FetchJob> {
         let info = unsafe { &*info };
         let params = unsafe { &*params };
         let fetch = unsafe { params.Anonymous.FetchData };
-        let identity = if info.FileIdentity.is_null() || info.FileIdentityLength == 0 {
-            Err("placeholder file identity is missing".to_owned())
+        let path = if info.FileIdentity.is_null() || info.FileIdentityLength == 0 {
+            None
         } else {
             let bytes = unsafe { std::slice::from_raw_parts(info.FileIdentity.cast::<u8>(), info.FileIdentityLength as usize) };
-            std::str::from_utf8(bytes).map(str::to_owned).map_err(|e| e.to_string())
+            std::str::from_utf8(bytes).ok().map(str::to_owned)
         };
-        let aligned = aligned_transfer_range(fetch.RequiredFileOffset, fetch.RequiredLength, info.FileSize);
-        // Even an error completion must carry a structurally valid, aligned range.
-        let fallback = aligned.as_ref().copied().unwrap_or((
-            0,
-            (info.FileSize.max(0) as u64).min(CF_TRANSFER_ALIGNMENT),
-        ));
-        let data = identity.and_then(|path| {
-            let (start, length) = aligned?;
-            let runtime = unsafe { &*(info.CallbackContext.cast::<CallbackConfig>()) };
-            let end = start.saturating_add(length).saturating_sub(1);
-            drive_range_get(&runtime.base_url, &runtime.token, &path, start, end).map(|bytes| (start, bytes))
-        });
+        let runtime = unsafe { &*(info.CallbackContext.cast::<CallbackConfig>()) };
+        Some(FetchJob {
+            path,
+            range: aligned_transfer_range(fetch.RequiredFileOffset, fetch.RequiredLength, info.FileSize).ok(),
+            file_size: info.FileSize,
+            connection_key: info.ConnectionKey,
+            transfer_key: info.TransferKey,
+            correlation_vector: info.CorrelationVector,
+            request_key: info.RequestKey,
+            base_url: runtime.base_url.clone(),
+            token: runtime.token.clone(),
+        })
+    }
 
-        let (offset, bytes, status, transfer_length) = match data {
+    static FETCH_TX: OnceLock<Mutex<std::sync::mpsc::Sender<FetchJob>>> = OnceLock::new();
+
+    fn queue_fetch(job: FetchJob) -> Result<(), ()> {
+        let tx = FETCH_TX.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<FetchJob>();
+            std::thread::spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    let result = std::panic::catch_unwind(|| unsafe { run_fetch_job(job) });
+                    if let Err(payload) = result {
+                        eprintln!("FETCH_DATA worker panic: {}", panic_text(payload));
+                    }
+                }
+            });
+            Mutex::new(tx)
+        });
+        match tx.lock() {
+            Ok(guard) => guard.send(job).map_err(|_| ()),
+            Err(_) => Err(()),
+        }
+    }
+
+    /// Performs the range GET and answers the shell from the worker thread.
+    unsafe fn run_fetch_job(job: FetchJob) {
+        let result = match (job.path.as_deref(), job.range) {
+            (Some(path), Some((start, length))) => {
+                let end = start.saturating_add(length).saturating_sub(1);
+                drive_range_get(&job.base_url, &job.token, path, start, end).map(|bytes| (start, bytes))
+            }
+            _ => Err("FETCH_DATA range is empty or invalid".to_owned()),
+        };
+
+        let (offset, bytes, status, transfer_length) = match result {
             Ok((offset, bytes)) => {
                 let length = bytes.len() as i64;
                 (offset, bytes, NTSTATUS(0), length)
             }
             Err(error) => {
                 eprintln!("FETCH_DATA failed: {error}");
-                (
-                    fallback.0,
-                    Vec::new(),
-                    STATUS_CLOUD_FILE_UNSUCCESSFUL,
-                    fallback.1 as i64,
-                )
+                let fallback = aligned_transfer_range(0, 1, job.file_size)
+                    .unwrap_or((0, (job.file_size.max(0) as u64).min(CF_TRANSFER_ALIGNMENT)));
+                (fallback.0, Vec::new(), STATUS_CLOUD_FILE_UNSUCCESSFUL, fallback.1 as i64)
             }
         };
+        unsafe { execute_transfer(job.connection_key, job.transfer_key, job.correlation_vector, job.request_key, offset, &bytes, status, transfer_length) };
+    }
+
+    /// Immediate failure answer when the worker queue is unavailable.
+    unsafe fn complete_fetch_fallback(info: &CF_CALLBACK_INFO) {
+        let fallback = aligned_transfer_range(0, 1, info.FileSize)
+            .unwrap_or((0, (info.FileSize.max(0) as u64).min(CF_TRANSFER_ALIGNMENT)));
+        unsafe { execute_transfer(info.ConnectionKey, info.TransferKey, info.CorrelationVector, info.RequestKey, fallback.0, &[], STATUS_CLOUD_FILE_UNSUCCESSFUL, fallback.1 as i64) };
+    }
+
+    /// Single place that answers the shell with a data transfer result.
+    unsafe fn execute_transfer(
+        connection_key: CF_CONNECTION_KEY,
+        transfer_key: i64,
+        correlation_vector: *const windows::Win32::System::CorrelationVector::CORRELATION_VECTOR,
+        request_key: i64,
+        offset: u64,
+        bytes: &[u8],
+        status: NTSTATUS,
+        transfer_length: i64,
+    ) {
         let mut operation = CF_OPERATION_INFO {
             StructSize: std::mem::size_of::<CF_OPERATION_INFO>() as u32,
             Type: CF_OPERATION_TYPE_TRANSFER_DATA,
-            ConnectionKey: info.ConnectionKey,
-            TransferKey: info.TransferKey,
-            CorrelationVector: info.CorrelationVector,
+            ConnectionKey: connection_key,
+            TransferKey: transfer_key,
+            CorrelationVector: correlation_vector,
             SyncStatus: ptr::null(),
-            RequestKey: info.RequestKey,
+            RequestKey: request_key,
         };
         let transfer = CF_OPERATION_PARAMETERS_0_0 {
             Flags: CF_OPERATION_TRANSFER_DATA_FLAG_NONE,
@@ -685,9 +764,6 @@ mod cfapi {
             Length: transfer_length,
         };
         let mut parameters = CF_OPERATION_PARAMETERS {
-            // CF_OPERATION_PARAMETERS includes ParamSize (4 bytes) and alignment
-            // padding before the union; the SDK contract requires the offset plus
-            // the active union member size, not just the member size.
             ParamSize: (std::mem::offset_of!(CF_OPERATION_PARAMETERS, Anonymous)
                 + std::mem::size_of::<CF_OPERATION_PARAMETERS_0_0>()) as u32,
             Anonymous: CF_OPERATION_PARAMETERS_0 { TransferData: transfer },
@@ -695,6 +771,11 @@ mod cfapi {
         if let Err(error) = unsafe { CfExecute(&mut operation, &mut parameters) } {
             eprintln!("CfExecute TRANSFER_DATA failed: {error}");
         }
+    }
+
+    fn panic_text(value: Box<dyn std::any::Any + Send>) -> String {
+        value.downcast_ref::<&str>().map(|s| s.to_string())
+            .or_else(|| value.downcast_ref::<String>().cloned()).unwrap_or_else(|| "unknown panic".into())
     }
 
     /// Open a placeholder by SyncRoot-relative path. Everything that mutates a
