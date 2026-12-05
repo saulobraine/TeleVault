@@ -132,7 +132,11 @@ function installFakeApi(state) {
 async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
+  // The Stitch designs are 2560px wide. Capturing at the same width is the only
+  // way a pixel comparison measures the design instead of the viewport.
+  const width = Number(process.env.CAPTURE_WIDTH) || 2560;
+  const height = Number(process.env.CAPTURE_HEIGHT) || 1440;
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
 
   const manifest = [];
   for (const screen of SCREENS) {
@@ -159,7 +163,26 @@ async function main() {
 
     const file = path.join(OUT_DIR, `${screen.name}.png`);
     await page.screenshot({ path: file, fullPage: true });
-    manifest.push({ screen: screen.id, name: screen.name, visible, file: path.basename(file) });
+
+    // Geometry of the blocks a comparison cares about, measured from the DOM.
+    const geometry = await page.evaluate((id) => {
+      const root = document.getElementById(id);
+      if (!root) return null;
+      const box = (sel) => {
+        const el = root.querySelector(sel);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { x: Math.round(r.x), y: Math.round(r.y + window.scrollY), w: Math.round(r.width), h: Math.round(r.height) };
+      };
+      return { hero: box('#driveHero, .drive-card, .card'), kpi: box('.grid-layout'), sidebar: (() => {
+        const sb = document.querySelector('.sidebar');
+        if (!sb) return null;
+        const r = sb.getBoundingClientRect();
+        return { x: Math.round(r.x), y: Math.round(r.y + window.scrollY), w: Math.round(r.width), h: Math.round(r.height) };
+      })() };
+    }, screen.id);
+
+    manifest.push({ screen: screen.id, name: screen.name, visible, file: path.basename(file), geometry });
     console.log(`${visible ? 'OK  ' : 'HIDE'} ${screen.name}`);
   }
 

@@ -399,18 +399,20 @@ main {
   min-height: 0;
   overflow-y: auto;
   scroll-behavior: smooth;
-  padding: 12px 20px 16px;
+  padding: var(--space-lg);
   background: var(--lowest);
   position: relative;
 }
 
+/* Screens fill the content area, matching the Stitch layout. The 1220px cap
+   used to centre everything with wide empty margins on large windows; the
+   design uses the full width with a readable inner measure on long text. */
 .screen {
   width: 100%;
-  max-width: 1220px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-md);
 }
 
 h1 { margin: 0; font-size: var(--fs-headline-lg); line-height: var(--lh-headline-lg); font-weight: 600; letter-spacing: -0.02em; color: var(--texto); }
@@ -693,7 +695,14 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .drive-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 /* 4 KPIs */
-.grid-layout { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.grid-layout {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-md);
+  /* Stitch keeps cards near 300px; the row does not stretch past that on a
+     wide window, which is what keeps the four KPIs from looking empty. */
+  max-width: 1400px;
+}
 .kpi-number {
   background: var(--low);
   border-radius: 12px;
@@ -866,7 +875,7 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .text-encrypting { color: var(--purple-text); }
 
 /* TELA 2: Login */
-.screen-login { max-width: 920px; align-items: center; }
+.screen-login { max-width: 920px; margin-inline: auto; align-items: center; }
 .screen-login > * { width: 100%; }
 .login-hero { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding-top: 4px; }
 .login-glow { position: absolute; top: -40px; width: 380px; height: 110px; background: rgba(34, 225, 255, 0.12); filter: blur(65px); border-radius: 50%; pointer-events: none; }
