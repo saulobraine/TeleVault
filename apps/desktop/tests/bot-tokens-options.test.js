@@ -125,8 +125,8 @@ function createOptionsViewHarness() {
     'optPartMibValue', 'optTransfers', 'optTransfersFloodNotice', 'btnTransfMinus',
     'btnTransfPlus', 'btnCacheUp', 'btnCacheDown', 'btnSaveOptions', 'btnBackup',
     'btnOpenDataDir', 'btnClearPreviews', 'btnClearSyncCache', 'btnLogout',
-    'optBotTokens', 'optBotTokensBadge', 'optBotTokensStatus',
-    'btnSaveBotTokens', 'btnClearBotTokens',
+    'optBotTokensBadge', 'optBotTokensStatus',
+    'btnAddBotRow', 'btnSaveBotTokens', 'btnClearBotTokens',
   ]) {
     makeEl(id);
   }
@@ -135,12 +135,36 @@ function createOptionsViewHarness() {
 
   const sandbox = {
     TeleVaultUI: { Formatters: { bytes: (n) => `${n} B` } },
+    document: {
+      activeElement: null,
+      createElement: (tag) => {
+        const listeners = new Map();
+        const attrs = new Map();
+        const node = {
+          tagName: tag.toUpperCase(), type: '', className: '', value: '', placeholder: '', textContent: '', dataset: {}, children: [],
+          setAttribute(k, v) { attrs.set(k, String(v)); },
+          getAttribute(k) { return attrs.get(k); },
+          addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+          emit(type, ev = {}) { for (const fn of listeners.get(type) || []) fn({ target: node, ...ev }); },
+          append(...items) { node.children.push(...items); },
+        };
+        return node;
+      },
+      createDocumentFragment: () => ({
+        tagName: '#FRAGMENT',
+        children: [],
+        append(...items) { this.children.push(...items); },
+        appendChild(item) { this.children.push(item); return item; },
+      }),
+    },
     setTimeout,
     clearTimeout,
   };
   const optionsTuningSrc = fs.readFileSync(path.join(ROOT, 'renderer', 'modules', 'options-tuning.js'), 'utf8');
+  const optionsBotsSrc = fs.readFileSync(path.join(ROOT, 'renderer', 'modules', 'options-bots.js'), 'utf8');
   vm.createContext(sandbox);
   vm.runInContext(optionsTuningSrc, sandbox);
+  vm.runInContext(optionsBotsSrc, sandbox);
   vm.runInContext(optionsSrc, sandbox);
 
   let currentOpts = { transfersSimultaneas: 4, partSizeMib: 20, botTokenCount: 0, botTokensMasked: [] };
@@ -161,18 +185,25 @@ function createOptionsViewHarness() {
       if (method === 'opcoes') return currentOpts;
       if (method === 'salvarOpcoes') {
         savedPayloads.push(payload);
-        if (Array.isArray(payload.botTokens)) {
-          const masked = payload.botTokens.map((t) => `${t.slice(0, 4)}...${t.slice(-4)}`);
+        if (Array.isArray(payload.bots)) {
+          const maskedBots = payload.bots.map((b, idx) => ({
+            id: b.id || `bot-${idx + 1}`,
+            name: b.name || `Bot ${idx + 1}`,
+            tokenMasked: b.token ? `${b.token.slice(0, 4)}...${b.token.slice(-4)}` : '1111...9999',
+            hasToken: true,
+          }));
           currentOpts = {
             ...currentOpts,
-            botTokenCount: payload.botTokens.length,
-            botTokensMasked: masked,
+            botTokenCount: maskedBots.length,
+            botTokensMasked: maskedBots.map((b) => b.tokenMasked),
+            bots: maskedBots,
           };
         }
         return {
           tuning: payload.tuning,
           botTokenCount: currentOpts.botTokenCount,
           botTokensMasked: currentOpts.botTokensMasked,
+          bots: currentOpts.bots,
         };
       }
       return null;
@@ -258,8 +289,21 @@ test('OptionsManager expoe apenas botTokenCount/botTokensMasked e propaga botTok
   assert.deepEqual(propagatedTokens.at(-1), []);
 });
 
-test('OptionsView configura, mascara apos salvo e limpa tokens de bots aceleradores', async () => {
+test('OptionsView configura repetidor de bots, preserva existentes ao adicionar e limpa todos', async () => {
   const { OptionsView, view, elements, texts, savedPayloads, setOpts } = createOptionsViewHarness();
+  const repeaterChildren = [];
+
+  const host = {
+    id: 'optBotRepeaterList',
+    replaceChildren(...items) {
+      repeaterChildren.length = 0;
+      for (const item of items) {
+        if (item && item.children && item.tagName === '#FRAGMENT') repeaterChildren.push(...item.children);
+        else repeaterChildren.push(item);
+      }
+    },
+  };
+  elements.set('optBotRepeaterList', host);
 
   assert.deepEqual(
     Array.from(OptionsView.parseBotTokens('111:AAA, 222:BBB\n111:AAA\n  333:CCC  ')),
@@ -271,32 +315,42 @@ test('OptionsView configura, mascara apos salvo e limpa tokens de bots acelerado
     partSizeMib: 20,
     botTokenCount: 1,
     botTokensMasked: ['1111...9999'],
+    bots: [{ id: 'bot-1', name: 'Bot Alpha', tokenMasked: '1111...9999', hasToken: true }],
   });
   await view.load();
   assert.equal(texts.get('optBotTokensBadge'), '1 bot');
-  assert.match(texts.get('optBotTokensStatus') || '', /1111\.\.\.9999/);
-  assert.equal(elements.get('optBotTokens').value, '');
+  assert.match(texts.get('optBotTokensStatus') || '', /Bot Alpha/);
+  assert.equal(repeaterChildren.length, 1);
 
-  elements.get('optBotTokens').value = '444444:TOKEN_ONE\n555555:TOKEN_TWO, 444444:TOKEN_ONE';
-  elements.get('btnSaveBotTokens').click();
+  // Add second bot row without wiping Bot Alpha
+  elements.get('btnAddBotRow').emit('click');
+  assert.equal(repeaterChildren.length, 2);
+  repeaterChildren[1].children[0].value = 'Bot Beta';
+  repeaterChildren[1].children[0].emit('input');
+  repeaterChildren[1].children[1].value = '555555:TOKEN_TWO';
+  repeaterChildren[1].children[1].emit('input');
+
+  elements.get('btnSaveBotTokens').emit('click');
   await new Promise((r) => setImmediate(r));
 
-  assert.deepEqual(Array.from(savedPayloads.at(-1).botTokens), ['444444:TOKEN_ONE', '555555:TOKEN_TWO']);
-  assert.equal(elements.get('optBotTokens').value, '', 'campo limpa apos salvo para manter tokens mascarados');
+  assert.equal(savedPayloads.at(-1).bots.length, 2);
+  assert.equal(savedPayloads.at(-1).bots[0].id, 'bot-1');
+  assert.equal(savedPayloads.at(-1).bots[0].token, '');
+  assert.equal(savedPayloads.at(-1).bots[1].token, '555555:TOKEN_TWO');
   assert.equal(texts.get('optBotTokensBadge'), '2 bots');
 
-  elements.get('btnClearBotTokens').click();
+  elements.get('btnClearBotTokens').emit('click');
   await new Promise((r) => setImmediate(r));
 
-  assert.deepEqual(Array.from(savedPayloads.at(-1).botTokens), []);
+  assert.deepEqual(Array.from(savedPayloads.at(-1).bots), []);
   assert.equal(texts.get('optBotTokensBadge'), '0 bots');
   assert.match(texts.get('optBotTokensStatus') || '', /Nenhum bot configurado/);
 });
 
-test('index.html contem campo acessivel para botTokens e nota sobre administradores do canal', () => {
+test('index.html contem repetidor acessivel para bots e nota sobre administradores do canal', () => {
   const html = fs.readFileSync(path.join(ROOT, 'renderer', 'index.html'), 'utf8');
-  assert.match(html, /<label[^>]*for="optBotTokens"/);
-  assert.match(html, /<textarea[^>]*id="optBotTokens"/);
+  assert.match(html, /id="optBotRepeaterList"/);
+  assert.match(html, /id="btnAddBotRow"/);
   assert.match(html, /id="btnSaveBotTokens"/);
   assert.match(html, /id="btnClearBotTokens"/);
   assert.match(html, /administradores do canal privado/i);

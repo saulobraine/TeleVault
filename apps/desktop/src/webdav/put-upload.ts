@@ -318,7 +318,8 @@ async function sendPartsSequentially(
         pt.filePath,
         partName,
         '',
-        (frac) => {
+        (frac, botName) => {
+          if (botName) tracker.botName = botName;
           if (partEntry) {
             partEntry.doneBytes = Math.min(pt.plainSize, Math.round(frac * pt.plainSize));
           }

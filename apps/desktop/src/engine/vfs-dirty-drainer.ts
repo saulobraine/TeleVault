@@ -16,7 +16,8 @@ export interface DirtyVfsEntry {
 export interface VfsDirtyDrainerOptions {
   getCacheDir: () => string;
   uploadFile: (entry: DirtyVfsEntry) => Promise<void>;
-  scanEntries?: (cacheDir: string) => Promise<DirtyVfsEntry[]>;
+  scanEntries?: (cacheDir: string, maxEntries?: number) => Promise<DirtyVfsEntry[]>;
+  batchSize?: number;
   getMaxConcurrent?: () => number;
   maxConcurrent?: number;
   log?: (...args: unknown[]) => void;
@@ -43,16 +44,17 @@ function tryReadDirtyFlag(metaPath: string): boolean {
 
 /**
  * Scans `cache/vfsMeta` using literal `fs.readdirSync` calls (safe with `[...]`
- * in filenames) and returns all `Dirty: true` entries whose local data file exists.
+ * in filenames) and returns up to `maxEntries` `Dirty: true` entries whose local data file exists.
  */
-export function scanDirtyVfsEntries(cacheDir: string): DirtyVfsEntry[] {
+export function scanDirtyVfsEntries(cacheDir: string, maxEntries = 200): DirtyVfsEntry[] {
   const vfsMetaRoot = path.join(cacheDir, 'vfsMeta');
   const vfsDataRoot = path.join(cacheDir, 'vfs');
   if (!fs.existsSync(vfsMetaRoot)) return [];
 
+  const limit = Number.isFinite(maxEntries) && maxEntries > 0 ? Math.floor(maxEntries) : Number.POSITIVE_INFINITY;
   const results: DirtyVfsEntry[] = [];
   const stack = [vfsMetaRoot];
-  while (stack.length > 0) {
+  while (stack.length > 0 && results.length < limit) {
     const dir = stack.pop()!;
     let entries: fs.Dirent[];
     try {
@@ -61,6 +63,7 @@ export function scanDirtyVfsEntries(cacheDir: string): DirtyVfsEntry[] {
       continue;
     }
     for (const ent of entries) {
+      if (results.length >= limit) break;
       const fullMetaPath = path.join(dir, ent.name);
       if (ent.isDirectory()) {
         stack.push(fullMetaPath);
@@ -85,10 +88,10 @@ export function scanDirtyVfsEntries(cacheDir: string): DirtyVfsEntry[] {
 }
 
 /** Runs `scanDirtyVfsEntries` inside an isolated worker thread so large caches never block Electron's main thread. */
-export function spawnVfsScanWorker(cacheDir: string): Promise<DirtyVfsEntry[]> {
+export function spawnVfsScanWorker(cacheDir: string, maxEntries = 200): Promise<DirtyVfsEntry[]> {
   return new Promise((resolve, reject) => {
     const workerPath = path.join(__dirname, 'vfs-scan-worker.js');
-    const worker = new Worker(workerPath, { workerData: { cacheDir } });
+    const worker = new Worker(workerPath, { workerData: { cacheDir, maxEntries } });
     let settled = false;
 
     const finish = (fn: () => void): void => {
@@ -147,16 +150,28 @@ export class VfsDirtyDrainer {
   private readonly _opts: VfsDirtyDrainerOptions;
   private _runningPromise: Promise<void> | null = null;
   private _stopped = false;
+  private _draining = false;
+  private _remainingCount: number | null = null;
   private _spawnMore: (() => void) | null = null;
 
   constructor(opts: VfsDirtyDrainerOptions) {
     this._opts = opts;
   }
 
+  get isDraining(): boolean {
+    return this._draining;
+  }
+
+  getRemainingCount(): number | null {
+    return this._remainingCount;
+  }
+
   trigger(): Promise<void> {
     if (this._stopped) return Promise.resolve();
     if (this._runningPromise) return this._runningPromise;
+    this._draining = true;
     this._runningPromise = this._drain().finally(() => {
+      this._draining = false;
       this._runningPromise = null;
       this._spawnMore = null;
     });
@@ -179,14 +194,32 @@ export class VfsDirtyDrainer {
   private async _drain(): Promise<void> {
     const cacheDir = this._opts.getCacheDir();
     const scan = this._opts.scanEntries ?? spawnVfsScanWorker;
-    const queue = await scan(cacheDir);
-    if (queue.length === 0) return;
+    const batchSize = Math.max(1, Math.floor(Number(this._opts.batchSize) || 200));
+    const attempted = new Set<string>();
 
-    this._opts.log?.(`[vfs-drain] ${queue.length} arquivo(s) pendente(s) em vfsMeta; iniciando envio.`);
+    while (!this._stopped) {
+      const rawQueue = await scan(cacheDir, batchSize);
+      const queue = rawQueue.filter((entry) => !attempted.has(entry.metaPath));
+      if (queue.length === 0) {
+        this._remainingCount = 0;
+        return;
+      }
+      for (const entry of queue) attempted.add(entry.metaPath);
+      this._remainingCount = queue.length;
+      this._opts.log?.(`[vfs-drain] lote de ${queue.length} arquivo(s) pendente(s) em vfsMeta; iniciando envio.`);
+      await this._drainBatch(queue);
+      if (rawQueue.length < batchSize) {
+        this._remainingCount = 0;
+        return;
+      }
+    }
+  }
+
+  private _drainBatch(queue: DirtyVfsEntry[]): Promise<void> {
     let cursor = 0;
     let activeWorkers = 0;
 
-    await new Promise<void>((resolve) => {
+    return new Promise<void>((resolve) => {
       const checkDone = (): void => {
         if (activeWorkers === 0 && (this._stopped || cursor >= queue.length)) resolve();
       };
@@ -201,6 +234,7 @@ export class VfsDirtyDrainer {
             try {
               await this._opts.uploadFile(entry);
               await markVfsEntryCleanAsync(entry.metaPath);
+              if (this._remainingCount !== null) this._remainingCount = Math.max(0, this._remainingCount - 1);
               this._opts.onProgress?.();
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err);

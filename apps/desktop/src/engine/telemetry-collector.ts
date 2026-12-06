@@ -117,6 +117,7 @@ interface ActiveItem {
   manualPaused?: boolean;
   id?: string;
   path?: string;
+  botName?: string;
   partsState?: PartProgressState[];
 }
 
@@ -146,6 +147,7 @@ export interface VisibleActivityItem {
   total: number;
   started: number;
   speedBps: number;
+  botName?: string;
   partsState?: PartProgressState[];
 }
 
@@ -168,6 +170,7 @@ export function projectVisibleActivity(
         started: a.started as number || 0,
         speedBps: a.speedBps as number || 0,
       };
+      if (a.botName) projected.botName = a.botName;
       if (Array.isArray(a.partsState)) {
         projected.partsState = a.partsState.map((part) => ({ ...part }));
       }
@@ -208,6 +211,8 @@ export interface TelemetryCollectorOptions {
   onChange: () => void;
   isNativeMode?: boolean;
   nativePendingOps?: number;
+  isVfsDraining?: boolean;
+  vfsDrainingCount?: number | null;
 }
 
 export class TelemetryCollector {
@@ -242,9 +247,20 @@ export class TelemetryCollector {
       .finally(() => { this._cacheDirScanning = false; });
   }
 
-  private _refreshPendingSyncCount(cacheDir: string, isStopping: () => boolean, onChange: () => void): void {
+  private _refreshPendingSyncCount(
+    cacheDir: string,
+    isStopping: () => boolean,
+    onChange: () => void,
+    isVfsDraining?: boolean,
+    vfsDrainingCount?: number | null,
+  ): void {
+    if (isVfsDraining && typeof vfsDrainingCount === 'number') {
+      this._pendingVfsCount = Math.max(0, vfsDrainingCount);
+      this._pendingVfsScanAt = Date.now();
+      return;
+    }
     const now = Date.now();
-    if (this._pendingVfsScanning || isStopping() || now - this._pendingVfsScanAt < 3000) return;
+    if (this._pendingVfsScanning || isStopping() || now - this._pendingVfsScanAt < 30_000) return;
     this._pendingVfsScanning = true;
     this._pendingVfsScanAt = now;
     const vfsMetaDir = path.join(cacheDir, 'vfsMeta');
@@ -271,11 +287,13 @@ export class TelemetryCollector {
       isStopping,
       onChange,
       nativePendingOps,
+      isVfsDraining,
+      vfsDrainingCount,
     } = options;
     const mem = process.memoryUsage();
     const { cacheFreeBytes, cacheTotalBytes } = readDiskStats(cacheDir, dataDir);
     this._refreshCacheDirSize(cacheDir);
-    this._refreshPendingSyncCount(cacheDir, isStopping, onChange);
+    this._refreshPendingSyncCount(cacheDir, isStopping, onChange, isVfsDraining, vfsDrainingCount);
 
     const { categories, maxFolderDepth, indexItemsCount } = summarizeIndex(index);
     const connected = status === 'conectado' || status === 'montado';

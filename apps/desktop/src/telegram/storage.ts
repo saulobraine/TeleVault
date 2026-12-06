@@ -9,6 +9,7 @@ import type { Tuning } from '../tuning';
 import { DEFAULT_TUNING } from '../tuning';
 import type { MediaDcConnectionPool } from './media-dc-pool';
 import type { BotPool } from './bot-pool';
+import type { BotSessionManager } from './bot-sessions';
 import { PersistentDcSession, patchGramJsRequestState } from './session-store';
 import { instrumentRpc, type RpcInstrumentable } from './rpc-logger';
 
@@ -51,7 +52,9 @@ export class TelegramStorage {
   onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
   _partCheckpointStore: UploadPartCheckpointStore | null;
   _botTokens?: string[];
+  _bots?: Array<{ id: string; name: string; token: string }>;
   _botPool?: BotPool | null;
+  _botSessionManager?: BotSessionManager | null;
 
   constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, onAutoDeleteWarning }: TelegramStorageOptions) {
     this.apiId = Number(apiId);
@@ -104,7 +107,22 @@ export class TelegramStorage {
       clean.push(trimmed);
     }
     this._botTokens = clean;
+    this._bots = clean.map((token, idx) => ({ id: `bot-${idx + 1}`, name: `Bot ${idx + 1}`, token }));
     this._botPool = null;
+    void this._botSessionManager?.disposeAll();
+  }
+
+  /** Configures structured accelerator bots (id, name, token) and resets the BotPool. */
+  setBots(bots: readonly { id: string; name: string; token: string }[]): void {
+    const clean = (bots || []).filter((b) => b && typeof b.token === 'string' && b.token.trim().length > 0);
+    this._bots = clean.map((b, idx) => ({
+      id: b.id || `bot-${idx + 1}`,
+      name: b.name?.trim() || `Bot ${idx + 1}`,
+      token: b.token.trim(),
+    }));
+    this._botTokens = this._bots.map((b) => b.token);
+    this._botPool = null;
+    void this._botSessionManager?.disposeAll();
   }
 
   /** Configures the directory for intra-message upload part checkpoints (>= 10 MiB). */
@@ -368,8 +386,7 @@ export class TelegramStorage {
   }
 
   async disconnect(): Promise<void> {
-    try {
-      await this.client.disconnect();
-    } catch {}
+    await this._botSessionManager?.disposeAll().catch(() => {});
+    try { await this.client.disconnect(); } catch {}
   }
 }

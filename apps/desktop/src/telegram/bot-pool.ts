@@ -4,16 +4,27 @@
 
 import { MediaDcConnectionPool } from './media-dc-pool';
 import type { PoolLane, SenderProvider } from './media-dc-pool';
-import type { TgSender } from './protocol';
+import type { TgClient, TgSender } from './protocol';
+import type { BotSessionManager, BotTgClient } from './bot-sessions';
 
 export interface BotPoolEntry {
   readonly id: string;
+  readonly name: string;
   readonly token: string | null;
   readonly isPrimary: boolean;
-  readonly pool: MediaDcConnectionPool;
+  pool: MediaDcConnectionPool;
+  client?: BotTgClient;
   rateLimitedUntil: number;
   inFlight: number;
   floods: number;
+  isDisabled?: boolean;
+  disabledReason?: string;
+}
+
+export interface BotPoolInputEntry {
+  id?: string;
+  name?: string;
+  token: string;
 }
 
 export interface BotLease {
@@ -23,7 +34,10 @@ export interface BotLease {
 
 export interface BotPoolOptions {
   primaryPool: MediaDcConnectionPool;
+  primaryClient?: BotTgClient;
   tokens?: readonly string[];
+  bots?: readonly BotPoolInputEntry[];
+  sessionManager?: BotSessionManager;
   createBotPool?: (token: string, index: number) => MediaDcConnectionPool;
   createBotClient?: (token: string, index: number) => SenderProvider;
   lanesPerBot?: number;
@@ -31,15 +45,27 @@ export interface BotPoolOptions {
   log?: (...args: unknown[]) => void;
 }
 
-function normalizeTokens(tokens?: readonly string[]): string[] {
-  if (!Array.isArray(tokens)) return [];
+function normalizeBotInputs(bots?: readonly BotPoolInputEntry[], tokens?: readonly string[]): Array<{ id: string; name: string; token: string }> {
   const seen = new Set<string>();
-  const clean: string[] = [];
+  const clean: Array<{ id: string; name: string; token: string }> = [];
+  if (Array.isArray(bots) && bots.length > 0) {
+    for (let i = 0; i < bots.length; i++) {
+      const raw = bots[i];
+      const token = typeof raw?.token === 'string' ? raw.token.trim() : '';
+      if (!token || seen.has(token)) continue;
+      seen.add(token);
+      const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `bot-${clean.length + 1}`;
+      const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : `Bot ${clean.length + 1}`;
+      clean.push({ id, name, token });
+    }
+    return clean;
+  }
+  if (!Array.isArray(tokens)) return clean;
   for (const raw of tokens) {
     const trimmed = typeof raw === 'string' ? raw.trim() : '';
     if (!trimmed || seen.has(trimmed)) continue;
     seen.add(trimmed);
-    clean.push(trimmed);
+    clean.push({ id: `bot-${clean.length + 1}`, name: `Bot ${clean.length + 1}`, token: trimmed });
   }
   return clean;
 }
@@ -73,36 +99,42 @@ export class BotPool {
   private readonly _primary: BotPoolEntry;
   private readonly _now: () => number;
   private readonly _log: (...args: unknown[]) => void;
+  private readonly _sessionManager?: BotSessionManager;
 
   constructor(options: BotPoolOptions) {
     this._now = options.now ?? Date.now;
     this._log = options.log ?? (() => {});
+    this._sessionManager = options.sessionManager;
     this._primary = {
       id: 'primary',
+      name: 'Principal',
       token: null,
       isPrimary: true,
       pool: options.primaryPool,
+      client: options.primaryClient,
       rateLimitedUntil: 0,
       inFlight: 0,
       floods: 0,
     };
-    const tokens = normalizeTokens(options.tokens);
-    const botEntries = tokens.map((token, index) => this._buildBotEntry(token, index, options));
+    const botInputs = normalizeBotInputs(options.bots, options.tokens);
+    const botEntries = botInputs.map((bot, index) => this._buildBotEntry(bot, index, options));
     this._entries = [...botEntries, this._primary];
   }
 
-  private _buildBotEntry(token: string, index: number, options: BotPoolOptions): BotPoolEntry {
+  private _buildBotEntry(bot: { id: string; name: string; token: string }, index: number, options: BotPoolOptions): BotPoolEntry {
     const pool = options.createBotPool
-      ? options.createBotPool(token, index)
-      : this._defaultPoolForBot(token, index, options);
+      ? options.createBotPool(bot.token, index)
+      : (this._sessionManager ? options.primaryPool : this._defaultPoolForBot(bot.token, index, options));
     return {
-      id: `bot-${index + 1}`,
-      token,
+      id: bot.id,
+      name: bot.name,
+      token: bot.token,
       isPrimary: false,
       pool,
       rateLimitedUntil: 0,
       inFlight: 0,
       floods: 0,
+      isDisabled: this._sessionManager?.isBotDisabled(bot.id) ?? false,
     };
   }
 
@@ -134,13 +166,45 @@ export class BotPool {
     return this._entries;
   }
 
-  /** Selects a free bot first, then free primary, then the entry recovering soonest. */
+  primaryEntry(): BotPoolEntry {
+    return this._primary;
+  }
+
+  disableBot(botId: string, reason: string): void {
+    const entry = this._entries.find((item) => item.id === botId);
+    if (!entry || entry.isPrimary) return;
+    entry.isDisabled = true;
+    entry.disabledReason = reason;
+    this._sessionManager?.disableBot(entry.id, entry.name, reason);
+  }
+
+  /** Selects a free healthy bot first, then free primary, then the entry recovering soonest. */
   selectBot(): BotPoolEntry {
     const now = this._now();
-    const freeBots = this._entries.filter((entry) => !entry.isPrimary && entry.rateLimitedUntil <= now);
+    const enabled = this._entries.filter((entry) => !entry.isDisabled);
+    const freeBots = enabled.filter((entry) => !entry.isPrimary && entry.rateLimitedUntil <= now);
     if (freeBots.length > 0) return pickLeastBusy(freeBots);
     if (this._primary.rateLimitedUntil <= now) return this._primary;
-    return pickSoonestRecovery(this._entries);
+    return pickSoonestRecovery(enabled.length > 0 ? enabled : [this._primary]);
+  }
+
+  async acquireEntry(): Promise<BotPoolEntry> {
+    const selected = this.selectBot();
+    if (selected.isPrimary || !selected.token || !this._sessionManager) return selected;
+    try {
+      const session = await this._sessionManager.getOrCreateSession({
+        id: selected.id,
+        name: selected.name,
+        token: selected.token,
+      });
+      selected.client = session.client;
+      selected.pool = session.pool;
+      return selected;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.disableBot(selected.id, msg);
+      return this._primary;
+    }
   }
 
   async acquire(): Promise<BotLease> {
@@ -177,6 +241,6 @@ export class BotPool {
     entry.floods += 1;
     entry.rateLimitedUntil = this._now() + waitSeconds * 1000;
     entry.pool.notifyFlood(seconds);
-    this._log(`BotPool: ${entry.id} em FLOOD_WAIT (${waitSeconds}s), rotacionando para próximo worker livre.`);
+    this._log(`BotPool: ${entry.name} (${entry.id}) em FLOOD_WAIT (${waitSeconds}s), rotacionando para próximo worker livre.`);
   }
 }

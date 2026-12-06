@@ -169,22 +169,6 @@ namespace TeleVaultUI {
     return `${mi.feitos.toLocaleString('pt-BR')} de ${mi.total.toLocaleString('pt-BR')} prontos${suffix}`;
   }
 
-  export function applyBotTokensStatusToDom(dom: DomHelper, count: number | undefined, masked: string[] | undefined): void {
-    const safeCount = Math.max(0, Number(count) || 0);
-    const list = Array.isArray(masked) ? masked : [];
-    dom.setText('optBotTokensBadge', safeCount === 1 ? '1 bot' : `${safeCount} bots`);
-    const statusText = safeCount === 0
-      ? 'Nenhum bot configurado'
-      : `${safeCount} configurado(s): ${list.join(', ')}`;
-    dom.setText('optBotTokensStatus', statusText);
-    const input = dom.byId<HTMLTextAreaElement>('optBotTokens');
-    if (!input) return;
-    input.value = '';
-    input.placeholder = safeCount > 0
-      ? 'Tokens salvos e protegidos (cole novos para substituir)'
-      : '123456789:ABC... (um por linha ou separados por vírgula)';
-  }
-
   export function applyPartSizeToDom(dom: DomHelper, mib: number | undefined): number {
     const value = clampOptionsPartSizeMib(mib);
     const slider = dom.byId<HTMLInputElement>('optPartMib');

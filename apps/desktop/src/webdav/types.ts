@@ -40,7 +40,7 @@ export interface WebdavStorage {
     localPath: string,
     displayName?: string,
     caption?: string,
-    onProgress?: (p: number) => void,
+    onProgress?: (p: number, botName?: string) => void,
     ref?: ChatRef | null,
     isCancelled?: () => boolean,
     waitIfPaused?: () => Promise<void>
@@ -115,6 +115,7 @@ export interface TransferTracker {
   paused?: boolean;
   manualPaused?: boolean;
   warning?: number;
+  botName?: string;
   partsState?: PartProgressState[];
   _sampleAt: number;
   _sampleDone: number;

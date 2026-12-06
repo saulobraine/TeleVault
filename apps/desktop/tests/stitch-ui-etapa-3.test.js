@@ -579,7 +579,7 @@ test('Auth (01), Cofre (02), Unidade (03) e Opcoes (07): tabs QR/Tel, sanfona #s
   assert.equal(specs.classList.contains('hidden'), false);
 
   // Controles de Opcoes preservados
-  for (const id of ['optPartMib', 'optTransfers', 'optTransfersFloodNotice', 'optBotTokens']) {
+  for (const id of ['optPartMib', 'optTransfers', 'optTransfersFloodNotice', 'optBotRepeaterList', 'btnAddBotRow']) {
     assert.ok(harness.byId.get(id), `Opcoes deve preservar #${id}`);
   }
 });

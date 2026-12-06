@@ -114,6 +114,7 @@ export function createTelegramClient(engine: Engine, session?: string): void {
   });
   engine.tg.tuning = resolveTuning(engine.config.tuning);
   engine.tg._botTokens = Array.isArray(engine.config.botTokens) ? [...engine.config.botTokens] : [];
+  engine.tg._bots = Array.isArray(engine.config.bots) ? engine.config.bots.map((b) => ({ ...b })) : undefined;
 }
 
 export async function afterLoginFlow(engine: Engine): Promise<void> {

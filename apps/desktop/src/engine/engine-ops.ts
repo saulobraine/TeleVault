@@ -146,6 +146,8 @@ export function collectEngineTelemetry(engine: Engine): TelemetrySnapshot {
     onChange: () => engine._emit(),
     isNativeMode: Boolean(engine._nativeMount || engine.config?.mountMode === 'cfapi' || engine.config?.modoMontagem === 'cfapi'),
     nativePendingOps: engine._nativeMount?.status?.().pendingOps ?? 0,
+    isVfsDraining: engine.vfsDrainer.isDraining,
+    vfsDrainingCount: engine.vfsDrainer.getRemainingCount(),
   });
 }
 

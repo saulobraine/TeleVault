@@ -32,7 +32,7 @@ import { OptionsManager } from './options-manager';
 import type { RuntimeOptions } from './options-manager';
 import { createLogger, createVaultManager, createSyncCoordinator, createOptionsManager } from './engine-wiring';
 import { normalizePhone } from './engine-helpers';
-import type { EngineConfig, EngineOptions, EngineUser, NativeMountController, QrPayload, QrCancel, UpdateStatus } from './engine-types';
+import type { BotConfigEntry, EngineConfig, EngineOptions, EngineUser, NativeMountController, QrPayload, QrCancel, UpdateStatus } from './engine-types';
 import {
   afterLoginFlow,
   applyInitialRemoteIndex,
@@ -362,6 +362,12 @@ export class Engine {
     const next = Array.isArray(tokens) ? [...tokens] : [];
     this.config.botTokens = next;
     if (this.tg) { this.tg._botTokens = next; this.tg._botPool = null; }
+  }
+  setBots(bots: BotConfigEntry[]): void {
+    const next = Array.isArray(bots) ? bots.map((b) => ({ ...b })) : [];
+    this.config.bots = next;
+    this.config.botTokens = next.map((b) => b.token);
+    if (this.tg) { this.tg._bots = next; this.tg._botTokens = [...this.config.botTokens]; this.tg._botPool = null; }
   }
   setCacheSize(gb: unknown): void { this.config.cacheSizeGB = Math.max(1, Math.min(500, Number(gb) || 10)); this.saveConfig(this.config); this._emit(); }
   setTransfersSimultaneas(n: unknown): number { return setSimultaneousTransfers(this, n); }
