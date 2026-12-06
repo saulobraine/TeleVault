@@ -133,13 +133,33 @@ async function runThreeWayWalk(opts: BootDiscoveryOptions): Promise<void> {
   }
 }
 
+async function safeQueryUsn(usnSource: UsnSource): Promise<{ journalId: string; nextUsn: number } | null> {
+  try {
+    return await usnSource.queryUsnJournal();
+  } catch {
+    return null;
+  }
+}
+
+async function safeReadUsn(
+  usnSource: UsnSource,
+  journalId: string,
+  lastUsn: number,
+): Promise<{ wrapped: boolean; nextUsn: number; changes: UsnChange[] } | null> {
+  try {
+    return await usnSource.readUsnChanges(journalId, lastUsn);
+  } catch {
+    return null;
+  }
+}
+
 async function tryUsnDiscovery(opts: BootDiscoveryOptions): Promise<boolean> {
   const journalId = opts.journal.journalId;
   if (!opts.usnSource || !journalId) return false;
-  const info = await opts.usnSource.queryUsnJournal();
+  const info = await safeQueryUsn(opts.usnSource);
   if (!info || info.journalId !== journalId) return false;
-  const result = await opts.usnSource.readUsnChanges(journalId, opts.journal.lastUsn);
-  if (result.wrapped) return false;
+  const result = await safeReadUsn(opts.usnSource, journalId, opts.journal.lastUsn);
+  if (!result || result.wrapped) return false;
   await applyUsnChanges(result.changes, opts);
   opts.journal.setJournalMeta(journalId, result.nextUsn);
   opts.journal.save();
@@ -150,7 +170,7 @@ export async function runBootDiscovery(opts: BootDiscoveryOptions): Promise<void
   if (await tryUsnDiscovery(opts)) return;
   await runThreeWayWalk(opts);
   if (opts.usnSource) {
-    const info = await opts.usnSource.queryUsnJournal();
+    const info = await safeQueryUsn(opts.usnSource);
     if (info) opts.journal.setJournalMeta(info.journalId, info.nextUsn);
   }
   opts.journal.save();

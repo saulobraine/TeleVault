@@ -17,6 +17,9 @@ namespace TeleVaultUI {
     sizeLabel: string;
     itemCount?: string;
     category: string;
+    localPath?: string;
+    relativePath?: string;
+    files?: Array<{ localPath: string; relativePath: string }>;
   }
 
   interface TreeFolderNode {
@@ -156,7 +159,7 @@ namespace TeleVaultUI {
       });
       this._dom.byId('btn-close-upload-modal')?.addEventListener('click', () => this._closeUploadModal());
       this._dom.byId('btn-cancel-upload-modal')?.addEventListener('click', () => this._closeUploadModal());
-      this._dom.byId('btn-start-upload')?.addEventListener('click', () => this._commitQueuedUploads());
+      this._dom.byId('btn-start-upload')?.addEventListener('click', () => void this._commitQueuedUploads());
       this._dom.byId('btn-pick-upload-files')?.addEventListener('click', () => this._dom.byId('upload-input-files')?.click());
       this._dom.byId('btn-pick-upload-folders')?.addEventListener('click', () => this._dom.byId('upload-input-folders')?.click());
       this._dom.byId('upload-input-files')?.addEventListener('change', (event) => this._onFilesPicked(event.target as HTMLInputElement));
@@ -707,10 +710,50 @@ namespace TeleVaultUI {
       for (const el of this._dom.queryAll('[data-drop-dest]')) el.textContent = dest;
     }
 
+    private _resolveLocalPath(file: File): string {
+      const api = this._ipc.raw as TeleVaultRendererApi | undefined;
+      if (api && typeof api.getPathForFile === 'function') {
+        const resolved = api.getPathForFile(file);
+        if (resolved) return resolved;
+      }
+      return (file as File & { path?: string }).path || '';
+    }
+
+    private _buildRemoteTarget(relativePath: string): string {
+      const base = this._currentDir === '/' ? '' : this._currentDir.replace(/\/+$/, '');
+      const cleanRel = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+      return `${base}/${cleanRel}`;
+    }
+
+    private _flattenPendingUploads(): UploadQueueInputItem[] {
+      const items: UploadQueueInputItem[] = [];
+      for (const entry of this._pendingUploads) {
+        if (entry.isFolder && entry.files?.length) {
+          for (const sub of entry.files) {
+            if (!sub.localPath) continue;
+            items.push({ localPath: sub.localPath, remotePath: this._buildRemoteTarget(sub.relativePath) });
+          }
+          continue;
+        }
+        if (!entry.localPath) continue;
+        items.push({ localPath: entry.localPath, remotePath: this._buildRemoteTarget(entry.relativePath || entry.name) });
+      }
+      return items;
+    }
+
     private _queueDropItems(transfer: DataTransfer | null): void {
       if (!transfer?.files) return;
       for (const file of Array.from(transfer.files)) {
-        this._pendingUploads.push({ name: file.name, isFolder: false, sizeLabel: Formatters.bytes(file.size), category: 'Arquivo' });
+        const localPath = this._resolveLocalPath(file);
+        const relativePath = file.webkitRelativePath || file.name;
+        this._pendingUploads.push({
+          name: file.name,
+          isFolder: false,
+          sizeLabel: Formatters.bytes(file.size),
+          category: 'Arquivo',
+          localPath,
+          relativePath,
+        });
       }
       this._renderUploadQueue();
       this._openUploadModal();
@@ -718,7 +761,16 @@ namespace TeleVaultUI {
 
     private _onFilesPicked(input: HTMLInputElement): void {
       for (const file of Array.from(input.files || [])) {
-        this._pendingUploads.push({ name: file.name, isFolder: false, sizeLabel: Formatters.bytes(file.size), category: 'Arquivo' });
+        const localPath = this._resolveLocalPath(file);
+        const relativePath = file.webkitRelativePath || file.name;
+        this._pendingUploads.push({
+          name: file.name,
+          isFolder: false,
+          sizeLabel: Formatters.bytes(file.size),
+          category: 'Arquivo',
+          localPath,
+          relativePath,
+        });
       }
       input.value = '';
       this._renderUploadQueue();
@@ -729,7 +781,20 @@ namespace TeleVaultUI {
       if (files.length === 0) return;
       const folderName = (files[0].webkitRelativePath || files[0].name).split('/')[0] || 'Nova_Pasta';
       const totalBytes = files.reduce((acc, file) => acc + (file.size || 0), 0);
-      this._pendingUploads.push({ name: folderName, isFolder: true, sizeLabel: Formatters.bytes(totalBytes), itemCount: `${files.length} itens`, category: 'Pastas' });
+      const mapped = files
+        .map((file) => ({
+          localPath: this._resolveLocalPath(file),
+          relativePath: file.webkitRelativePath || `${folderName}/${file.name}`,
+        }))
+        .filter((entry) => Boolean(entry.localPath));
+      this._pendingUploads.push({
+        name: folderName,
+        isFolder: true,
+        sizeLabel: Formatters.bytes(totalBytes),
+        itemCount: `${files.length} itens`,
+        category: 'Pastas',
+        files: mapped,
+      });
       input.value = '';
       this._renderUploadQueue();
     }
@@ -759,12 +824,22 @@ namespace TeleVaultUI {
       return row;
     }
 
-    private _commitQueuedUploads(): void {
+    private async _commitQueuedUploads(): Promise<void> {
       if (this._pendingUploads.length === 0) return;
-      const count = this._pendingUploads.length;
+      const items = this._flattenPendingUploads();
+      if (items.length === 0) {
+        this._toast.show('Não foi possível localizar os arquivos selecionados no disco.', true);
+        return;
+      }
+      const startBtn = this._dom.byId<HTMLButtonElement>('btn-start-upload');
+      const result = await this._ipc.call<UploadQueueResult>(startBtn, 'uploadArquivos', items);
+      if (!result) return;
       this._pendingUploads = [];
+      this._renderUploadQueue();
       this._closeUploadModal();
-      this._showFileToast(`${count} ${count === 1 ? 'item enfileirado' : 'itens enfileirados'} para envio cifrado.`);
+      const uploaded = Number(result.uploaded) || items.length;
+      this._showFileToast(`${uploaded} ${uploaded === 1 ? 'arquivo enviado' : 'arquivos enviados'} com criptografia.`);
+      await this.load(this._currentDir);
     }
 
     private _showFileToast(message: string): void {

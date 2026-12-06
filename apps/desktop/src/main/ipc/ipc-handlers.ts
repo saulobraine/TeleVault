@@ -14,6 +14,7 @@ import {
   handleNvmeCacheClear,
   handleNvmeCacheStats,
 } from './drive-actions';
+import { handleUploadArquivos } from './upload-actions';
 
 interface IpcContext {
   engine: Engine;
@@ -200,6 +201,8 @@ export function setupIpcHandlers(
   register('nvmeCacheClear', async () => handleNvmeCacheClear(ctx));
   register('fileContextAction', async (payload: { action?: unknown; path?: unknown }) =>
     handleFileContextAction(ctx, payload));
+  register('uploadArquivos', async (items: unknown) =>
+    handleUploadArquivos({ engine: ctx.engine }, items));
 }
 
 async function handleEstado(ctx: IpcContext): Promise<ReturnType<Engine['state']>> {

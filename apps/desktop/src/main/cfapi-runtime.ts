@@ -70,16 +70,13 @@ export async function registerExplorerIntegration(deps: ExplorerIntegrationDeps)
     deps.log?.('ensureRootDesktopIni falhou:', err instanceof Error ? err.message : String(err));
   }
   try {
+    // WinRT StorageProviderSyncRootManager already owns the Explorer Navigation Pane entry;
+    // unregister any legacy custom CLSID to prevent duplicate sidebar entries.
     const helper = deps.navPane ?? new NavigationPaneHelper();
     const clsid = deriveNamespaceClsid(deps.syncRootPath);
-    await helper.register({
-      clsid,
-      name: brand.rootDisplayName,
-      syncRootPath: deps.syncRootPath,
-      iconPath: deps.iconPath,
-    });
+    await helper.unregister(clsid);
   } catch (err) {
-    deps.log?.('NavigationPaneHelper.register falhou:', err instanceof Error ? err.message : String(err));
+    deps.log?.('NavigationPaneHelper.unregister falhou:', err instanceof Error ? err.message : String(err));
   }
 }
 
