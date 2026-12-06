@@ -624,8 +624,12 @@ test('transfersSimultaneas é clampada entre 1 e 10 (padrão 4) em Engine e repa
   assert.equal(engine.state().transfersSimultaneas, 4);
 
   engine.saveOptions({ transfersSimultaneas: 99 });
-  assert.equal(engine.config.transfersSimultaneas, 10);
-  assert.equal(engine.readOptions().transfersSimultaneas, 10);
+  assert.equal(engine.config.transfersSimultaneas, 99);
+  assert.equal(engine.readOptions().transfersSimultaneas, 99);
+
+  engine.saveOptions({ transfersSimultaneas: 150 });
+  assert.equal(engine.config.transfersSimultaneas, 100);
+  assert.equal(engine.readOptions().transfersSimultaneas, 100);
 
   engine.saveOptions({ transfersSimultaneas: 0 });
   assert.equal(engine.config.transfersSimultaneas, 1);

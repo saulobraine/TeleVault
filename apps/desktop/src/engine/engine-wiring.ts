@@ -92,6 +92,7 @@ export function createOptionsManager(engine: Engine): OptionsManager {
     getVaultStatus: () => engine.vaultStatus(),
     hasApi: () => Boolean(engine._api()),
     setMiniaturas: (enabled) => engine.setMiniaturas(enabled),
+    setTuning: (tuning) => { if (engine.tg) engine.tg.tuning = tuning; },
     mount: (letter) => engine.mount(letter),
     unmount: () => engine.unmount(),
     startServer: () => engine._startServer(),

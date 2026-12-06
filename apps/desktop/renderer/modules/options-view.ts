@@ -76,6 +76,7 @@ namespace TeleVaultUI {
       this._bindTransferControls();
       this._bindTuningControls();
       this._bindMountModeControls();
+      this._bindPartSizeControls();
       this._bindActionButtons();
     }
 
@@ -101,7 +102,9 @@ namespace TeleVaultUI {
       this._updateAutoStartNotice(opts.autoStartBloqueadoPeloWindows === true);
       this._dom.byId<HTMLInputElement>('optThumbnails')!.checked = !!opts.miniaturas;
       this._updateCacheVisual(opts.cacheSizeGB);
-      this._dom.byId<HTMLInputElement>('optTransfers')!.value = String(OptionsView.clampTransfers(opts.transfersSimultaneas));
+      const transfers = OptionsView.clampTransfers(opts.transfersSimultaneas);
+      this._dom.byId<HTMLInputElement>('optTransfers')!.value = String(transfers);
+      this._updateTransfersFloodNotice(transfers);
       this._applyMountMode(opts.modoMontagem, opts.syncRootPath);
       this._applyPartSize(opts.partSizeMib);
       this._applyTuning(opts.tuning);
@@ -118,6 +121,20 @@ namespace TeleVaultUI {
         });
       });
       this._dom.byId('btnPickSyncRoot')?.addEventListener('click', () => this._pickSyncRoot());
+    }
+
+    private _bindPartSizeControls(): void {
+      const partSlider = this._dom.byId<HTMLInputElement>('optPartMib');
+      if (partSlider) {
+        partSlider.addEventListener('input', () => {
+          this._applyPartSize(Number(partSlider.value));
+          this.scheduleAutoSave(300);
+        });
+        partSlider.addEventListener('change', () => {
+          this._applyPartSize(Number(partSlider.value));
+          this.saveCurrent({ silent: true });
+        });
+      }
       this._dom.byId('optPartMibSeg')?.querySelectorAll<HTMLButtonElement>('[data-part-mib]').forEach((btn) => {
         btn.addEventListener('click', () => {
           this._applyPartSize(Number(btn.dataset.partMib));
@@ -126,10 +143,13 @@ namespace TeleVaultUI {
       });
     }
 
-    /** 20 MB or 100 MB; each part is one Telegram message. */
+    /** 1 MB to 2048 MB; each logical part maps to one Telegram message. */
     private _applyPartSize(mib: number | undefined): void {
-      const value = Number(mib) === 100 ? 100 : 20;
+      const value = OptionsView.clampPartSizeMib(mib);
       this._partSizeMib = value;
+      const slider = this._dom.byId<HTMLInputElement>('optPartMib');
+      if (slider) slider.value = String(value);
+      this._dom.setText('optPartMibValue', OptionsView.formatPartSizeMib(value));
       this._dom.byId('optPartMibSeg')?.querySelectorAll<HTMLButtonElement>('[data-part-mib]').forEach((btn) => {
         const active = Number(btn.dataset.partMib) === value;
         btn.classList.toggle('active', active);
@@ -225,9 +245,15 @@ namespace TeleVaultUI {
     private _bindTransferControls(): void {
       this._dom.byId('btnTransfMinus')!.onclick = () => this._stepTransfers(-1);
       this._dom.byId('btnTransfPlus')!.onclick = () => this._stepTransfers(1);
-      this._dom.byId('optTransfers')!.addEventListener('change', () => {
-        const inp = this._dom.byId<HTMLInputElement>('optTransfers')!;
-        inp.value = String(OptionsView.clampTransfers(inp.value));
+      const inp = this._dom.byId<HTMLInputElement>('optTransfers')!;
+      inp.addEventListener('input', () => {
+        const raw = Number(inp.value);
+        this._updateTransfersFloodNotice(Number.isFinite(raw) ? raw : 0);
+      });
+      inp.addEventListener('change', () => {
+        const transfers = OptionsView.clampTransfers(inp.value);
+        inp.value = String(transfers);
+        this._updateTransfersFloodNotice(transfers);
         this.saveCurrent({ silent: true });
       });
     }
@@ -235,7 +261,9 @@ namespace TeleVaultUI {
     private _stepTransfers(delta: number): void {
       const inp = this._dom.byId<HTMLInputElement>('optTransfers')!;
       const current = Number(inp.value) || 4;
-      inp.value = String(OptionsView.clampTransfers(current + delta));
+      const next = OptionsView.clampTransfers(current + delta);
+      inp.value = String(next);
+      this._updateTransfersFloodNotice(next);
       this.saveCurrent({ silent: true });
     }
 
@@ -288,6 +316,7 @@ namespace TeleVaultUI {
       const seq = ++this._reqSeq;
       const transfersSimultaneas = OptionsView.clampTransfers(this._dom.byId<HTMLInputElement>('optTransfers')!.value);
       this._dom.byId<HTMLInputElement>('optTransfers')!.value = String(transfersSimultaneas);
+      this._updateTransfersFloodNotice(transfersSimultaneas);
       const btn = silent ? null : this._dom.byId('btnSaveOptions');
       const res = await this._ipc.call<SaveOptionsResponse>(btn, 'salvarOpcoes', this._readFormPayload(transfersSimultaneas, this._readTuning()));
       this._applySaveResponse(res, seq);
@@ -295,14 +324,17 @@ namespace TeleVaultUI {
       return res;
     }
 
-    /** Preenche os campos de calibragem a partir de `opts.tuning` (defaults da spec quando ausente). */
+    /** Preenche os campos de calibragem a partir de `opts.tuning` sem resetar valores ausentes. */
     private _applyTuning(tuning: Record<string, unknown> | undefined): void {
-      const t = tuning || {};
+      if (!tuning || typeof tuning !== 'object') return;
       for (const field of OptionsView.TUNING_FIELDS) {
         const el = this._dom.byId<HTMLInputElement>(field.id);
         if (!el) continue;
-        const raw = Number(t[field.key]);
-        const value = Number.isFinite(raw) ? (field.scale ? raw / field.scale : raw) : field.def;
+        const rawValue = tuning[field.key];
+        if (rawValue === undefined || rawValue === null || rawValue === '') continue;
+        const raw = Number(rawValue);
+        if (!Number.isFinite(raw)) continue;
+        const value = field.scale ? raw / field.scale : raw;
         el.value = OptionsView._formatNum(value);
       }
     }
@@ -446,8 +478,28 @@ namespace TeleVaultUI {
       el.classList.toggle('hidden', !blocked);
     }
 
+    private _updateTransfersFloodNotice(transfers: number): void {
+      const el = this._dom.byId('optTransfersFloodNotice');
+      if (!el) return;
+      el.classList.toggle('hidden', transfers <= 10);
+    }
+
     static clampTransfers(value: number | string | undefined | null): number {
-      return Math.max(1, Math.min(10, Math.round(Number(value) || 4)));
+      const parsed = Number(value);
+      const base = Number.isFinite(parsed) && parsed !== 0 ? parsed : 4;
+      return Math.max(1, Math.min(100, Math.round(base)));
+    }
+
+    static clampPartSizeMib(value: number | string | undefined | null): number {
+      const parsed = Number(value);
+      if (!Number.isFinite(parsed) || parsed < 1) return 20;
+      return Math.min(2048, Math.round(parsed));
+    }
+
+    static formatPartSizeMib(mib: number): string {
+      if (mib < 1024) return `${mib} MB`;
+      const decimals = mib % 1024 === 0 ? 1 : 2;
+      return `${mib} MB (${(mib / 1024).toFixed(decimals)} GB)`;
     }
   }
 }

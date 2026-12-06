@@ -1131,7 +1131,7 @@
             </div>
           </div>
 
-          <!-- Transferências simultâneas (ligado a opcoes.transfersSimultaneas) -->
+          <!-- Tamanho da parte lógica (ligado a opcoes.partSizeMib) -->
           <div class="subcard-cache">
             <div class="subcard-cache-top">
               <div>
@@ -1139,11 +1139,18 @@
                   <b>Tamanho da parte do arquivo</b>
                   <span class="badge-green-sm">1 PARTE = 1 MENSAGEM</span>
                 </div>
-                <small class="hint">Em quantos pedaços cada arquivo é dividido no Telegram. Pedaços menores recuperam mais rápido após falha; pedaços maiores geram menos mensagens. Acima de 2 GB o Telegram só aceita arquivos divididos.</small>
+                <small class="hint">Em quantos pedaços cada arquivo é dividido no Telegram (1 MB a 2048 MB). Pedaços menores recuperam mais rápido após falha; pedaços maiores geram menos mensagens. Acima de 2 GB o Telegram só aceita arquivos divididos.</small>
               </div>
-              <div class="calib-profile-seg" id="optPartMibSeg" role="group" aria-label="Tamanho da parte do arquivo">
+              <span class="mono-val part-size-readout" id="optPartMibValue">20 MB</span>
+            </div>
+            <div class="part-size-slider-row">
+              <label for="optPartMib" class="sr-only">Tamanho da parte do arquivo em MB</label>
+              <input id="optPartMib" type="range" min="1" max="2048" step="1" value="20" class="part-size-slider" aria-label="Tamanho da parte do arquivo em MB">
+              <div class="calib-profile-seg" id="optPartMibSeg" role="group" aria-label="Atalhos de tamanho da parte do arquivo">
                 <button type="button" class="calib-profile-btn active" data-part-mib="20" aria-pressed="true">20 MB</button>
                 <button type="button" class="calib-profile-btn" data-part-mib="100" aria-pressed="false">100 MB</button>
+                <button type="button" class="calib-profile-btn" data-part-mib="512" aria-pressed="false">512 MB</button>
+                <button type="button" class="calib-profile-btn" data-part-mib="2048" aria-pressed="false">2 GB</button>
               </div>
             </div>
           </div>
@@ -1155,14 +1162,18 @@
                   <b>Transferências simultâneas</b>
                   <span class="badge-green-sm">Recomendado: 4-6</span>
                 </div>
-                <small class="hint">Define o paralelismo de uploads/downloads no driver. Valores acima de 6 podem acionar <code>FLOOD_WAIT</code> no Telegram.</small>
+                <small class="hint">Define o paralelismo de uploads/downloads no driver (1 a 100). Valores acima de 10 aumentam o risco de <code>FLOOD_WAIT</code> no Telegram.</small>
               </div>
               <div class="stepper-box stepper-pm">
                 <button type="button" class="pm-btn" id="btnTransfMinus" aria-label="Diminuir transferências simultâneas">−</button>
-                <input id="optTransfers" type="number" min="1" max="10" value="4" aria-label="Transferências simultâneas">
+                <label for="optTransfers" class="sr-only">Transferências simultâneas</label>
+                <input id="optTransfers" type="number" min="1" max="100" value="4" aria-label="Transferências simultâneas">
                 <button type="button" class="pm-btn" id="btnTransfPlus" aria-label="Aumentar transferências simultâneas">+</button>
               </div>
             </div>
+            <p class="notice-banner hidden" id="optTransfersFloodNotice" role="alert" aria-live="polite">
+              <span>Atenção: usar mais de 10 transferências simultâneas aumenta o risco de <code>FLOOD_WAIT</code> e rate-limit no Telegram.</span>
+            </p>
           </div>
 
           <!-- Calibragem avançada (config.tuning) — Preset de perfil -->

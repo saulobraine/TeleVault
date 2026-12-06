@@ -2,7 +2,16 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { DEFAULT_TUNING, VALID_PART_SIZES_KIB, normalizePartSizeKib, resolveTuning } = require('../src/tuning');
+const {
+  DEFAULT_TUNING,
+  VALID_PART_SIZES_KIB,
+  TELEGRAM_MAX_PARTS,
+  clampTransfers,
+  clampLogicalPartMib,
+  minPartSizeKibForLogicalPart,
+  normalizePartSizeKib,
+  resolveTuning,
+} = require('../src/tuning');
 
 test('resolveTuning devolve os padrões quando vazio/inválido', () => {
   assert.deepEqual(resolveTuning(undefined), DEFAULT_TUNING);
@@ -42,4 +51,37 @@ test('resolveTuning mantém invariantes do gate', () => {
   assert.ok(t.startIntervalMs >= t.minIntervalMs);
   assert.ok(t.floodIntervalMs >= t.minIntervalMs);
   assert.ok(t.maxIntervalMs >= t.floodIntervalMs);
+});
+
+test('clampTransfers aceita 1..100 com default 4', () => {
+  assert.equal(clampTransfers(undefined), 4);
+  assert.equal(clampTransfers(null), 4);
+  assert.equal(clampTransfers(''), 4);
+  assert.equal(clampTransfers('abc'), 4);
+  assert.equal(clampTransfers(0), 1);
+  assert.equal(clampTransfers(-10), 1);
+  assert.equal(clampTransfers(1), 1);
+  assert.equal(clampTransfers(42), 42);
+  assert.equal(clampTransfers(100), 100);
+  assert.equal(clampTransfers(250), 100);
+});
+
+test('clampLogicalPartMib aceita 1..2048 MB e resolveTuning respeita teto de 4000 partes do Telegram', () => {
+  assert.equal(clampLogicalPartMib(undefined), 20);
+  assert.equal(clampLogicalPartMib(0), 20);
+  assert.equal(clampLogicalPartMib(-5), 20);
+  assert.equal(clampLogicalPartMib(1), 1);
+  assert.equal(clampLogicalPartMib(512), 512);
+  assert.equal(clampLogicalPartMib(2048), 2048);
+  assert.equal(clampLogicalPartMib(4096), 2048);
+
+  const minKibFor2048 = minPartSizeKibForLogicalPart(2048);
+  assert.equal(minKibFor2048, 1024);
+  assert.ok((2048 * 1024) / minKibFor2048 <= TELEGRAM_MAX_PARTS);
+
+  const resolved = resolveTuning({ logicalPartMib: 2048, partSizeKib: 512, transfers: 100 });
+  assert.equal(resolved.logicalPartMib, 2048);
+  assert.equal(resolved.partSizeKib, 1024);
+  assert.equal(resolved.transfers, 100);
+  assert.ok((resolved.logicalPartMib * 1024) / resolved.partSizeKib <= TELEGRAM_MAX_PARTS);
 });
