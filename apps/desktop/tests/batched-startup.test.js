@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { scanDirtyVfsEntries, VfsDirtyDrainer } = require('../src/engine/vfs-dirty-drainer');
+const { scanDirtyVfsEntries, VfsDirtyDrainer, DEFAULT_VFS_DRAIN_BATCH_SIZE } = require('../src/engine/vfs-dirty-drainer');
 const { TelemetryCollector } = require('../src/engine/telemetry-collector');
 const { walkDiskRawEntries } = require('../src/main/cfapi-disk-scan-worker');
 
@@ -147,4 +147,33 @@ test('walkDiskRawEntries nao faz recursao em diretorios ReparsePoint desidratado
   assert.equal(readdirCalls.includes(path.join(root, 'HydratedFolder')), true);
   assert.ok(entries.some((e) => e.path === 'CloudOnlyFolder' && e.type === 'dir'));
   assert.ok(entries.some((e) => e.path === 'HydratedFolder/inside.txt' && e.type === 'file'));
+});
+
+test('DEFAULT_VFS_DRAIN_BATCH_SIZE e 20 quando batchSize e maxEntries nao sao informados', async (t) => {
+  assert.equal(DEFAULT_VFS_DRAIN_BATCH_SIZE, 20);
+
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-default20-'));
+  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+
+  for (let i = 0; i < 25; i++) {
+    createVfsFixture(cacheDir, ['：webdav{60LBI}', `file-${i}.bin`], `d-${i}`, { Dirty: true });
+  }
+
+  const defaultScanned = scanDirtyVfsEntries(cacheDir);
+  assert.equal(defaultScanned.length, 20);
+
+  const observedLimits = [];
+  const drainer = new VfsDirtyDrainer({
+    getCacheDir: () => cacheDir,
+    scanEntries: async (dir, maxEntries) => {
+      observedLimits.push(maxEntries);
+      return scanDirtyVfsEntries(dir, maxEntries);
+    },
+    getMaxConcurrent: () => 2,
+    uploadFile: async () => {},
+    log: () => {},
+  });
+
+  await drainer.trigger();
+  assert.deepEqual(observedLimits, [20, 20]);
 });
