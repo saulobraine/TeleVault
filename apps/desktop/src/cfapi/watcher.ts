@@ -7,6 +7,7 @@
 import fs = require('node:fs');
 import path = require('node:path');
 import type { LocalEvent } from './sync-bridge';
+import { isExcludedPath } from './sync-exclude';
 
 export interface SyncRootWatcherOptions {
   syncRootPath: string;
@@ -14,6 +15,7 @@ export interface SyncRootWatcherOptions {
   log?: (...args: unknown[]) => void;
   /** Directory-depth cap so a runaway tree cannot spawn unlimited handles. */
   maxDepth?: number;
+  suppressed?: { isSuppressed(relPath: string): boolean };
   debounceMs?: number;
   now?: () => number;
 }
@@ -219,6 +221,8 @@ export class SyncRootWatcher {
     const now = this._now();
     for (const entry of entries) {
       const full = path.posix.join(dir, entry.name);
+      const rel = this._rel(full);
+      if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) continue;
       if (entry.isDirectory()) {
         this._watchDir(full, depth + 1, emitExisting);
         continue;
@@ -228,9 +232,15 @@ export class SyncRootWatcher {
     }
   }
 
+  private _rel(full: string): string {
+    return path.posix.relative(norm(this._opts.syncRootPath), full);
+  }
+
   private _onRaw(dir: string, name: string | null): void {
     if (!name) return;
     const full = norm(path.posix.join(dir, String(name)));
+    const rel = this._rel(full);
+    if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) return;
     const existing = this._debounceTimers.get(full);
     if (existing) clearTimeout(existing);
     this._debounceTimers.set(full, setTimeout(() => {

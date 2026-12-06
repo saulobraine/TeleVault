@@ -6,6 +6,7 @@
 
 import type { SyncState, SyncStateTracker } from './sync-state';
 import { toCfInSyncState, decideDuringUpload, conflictCopyPath } from './sync-state';
+import { isExcludedPath } from './sync-exclude';
 
 /** Minimal filesystem surface the watcher needs (injectable for tests). */
 export interface WatchFs {
@@ -99,6 +100,7 @@ export class CfApiSyncBridge {
   }
 
   async handle(event: LocalEvent): Promise<SyncState> {
+    if (isExcludedPath(event.path)) return 'in-sync';
     const paths = touchedPaths(event);
     const seq = ++this._seq;
     for (const p of paths) this._pathSeq.set(p, seq);

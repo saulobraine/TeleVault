@@ -73,6 +73,9 @@ export class FolderChannelSync {
       existing.at = Date.now();
       existing.lastId = 0;
       this.index.changed();
+      if (this.tg.ensureChannelNoAutoDelete) {
+        await this.tg.ensureChannelNoAutoDelete(existing.ref);
+      }
       this.log(`Pasta "${baseOf(top)}" ligada de novo ao canal "${existing.title}".`);
       return existing;
     }

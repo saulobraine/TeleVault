@@ -17,12 +17,14 @@ import type {
   TelegramStorageOptions,
   SavedChannel,
   EnsuredChannel,
+  AutoDeleteWarning,
   QrCancel,
   QrState,
   QrToken,
   PrewarmItem,
 } from './protocol';
 import { bigIntOf, CHANNEL_TITLE, CHANNEL_MARK, SESSION_REVOKED_RE } from './protocol';
+import { ensureNoAutoDelete } from './channel-ttl';
 
 interface PatchedRequestPromise extends Promise<unknown> {
   reject?: (reason?: unknown) => void;
@@ -161,8 +163,9 @@ export class TelegramStorage {
   _mediaPool: MediaDcConnectionPool | null;
   /** Knobs de calibragem em vigor (ver src/tuning.ts). */
   tuning: Tuning;
+  onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
 
-  constructor({ apiId, apiHash, session, log, cacheDir }: TelegramStorageOptions) {
+  constructor({ apiId, apiHash, session, log, cacheDir, onAutoDeleteWarning }: TelegramStorageOptions) {
     this.apiId = Number(apiId);
     this.apiHash = String(apiHash);
     this.log = log || (() => {});
@@ -185,6 +188,7 @@ export class TelegramStorage {
     this.lastPingMs = null;
     this._mediaPool = null;
     this.tuning = DEFAULT_TUNING;
+    this.onAutoDeleteWarning = onAutoDeleteWarning;
     this._instrumentRpc();
   }
 
@@ -393,10 +397,14 @@ export class TelegramStorage {
 
   async ensureChannel(saved: SavedChannel | null | undefined): Promise<EnsuredChannel> {
     const restored = await this._trySavedChannel(saved);
-    if (restored) return restored;
-    const found = await this._findExistingDriveChannel();
-    if (found) return found;
-    return this._createDriveChannel();
+    const ensured = restored ?? (await this._findExistingDriveChannel()) ?? (await this._createDriveChannel());
+    if (this.peer) {
+      await ensureNoAutoDelete(this.client, this.peer, (...args) => this.log(...args), {
+        isNew: ensured.created,
+        onAutoDeleteWarning: this.onAutoDeleteWarning,
+      });
+    }
+    return ensured;
   }
 
   async disconnect(): Promise<void> {

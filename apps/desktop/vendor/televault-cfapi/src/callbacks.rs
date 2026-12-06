@@ -18,10 +18,13 @@ use crate::hydration_pool::{
 use crate::ipc::global_rpc;
 #[cfg(windows)]
 use crate::placeholders::{
-    create_placeholder, dehydrate_placeholder, dehydrate_recursive, hydrate_placeholder,
-    hydrate_recursive, placeholder_metadata, set_in_sync_state, set_pin_state,
+    create_placeholder, dehydrate_placeholder, dehydrate_recursive, delete_placeholder,
+    get_placeholder_info, hydrate_placeholder, hydrate_recursive, placeholder_metadata,
+    rename_placeholder, set_in_sync_state, set_pin_state, update_placeholder,
     update_placeholder_identity, wide, windows_file_time,
 };
+#[cfg(windows)]
+use crate::usn_journal::{query_usn_journal, read_usn_changes};
 #[cfg(windows)]
 use crate::winrt_sync_root::{
     register_winrt_sync_root, unregister_winrt_sync_root, PROVIDER_GUID, WinrtSyncRootConfig,
@@ -596,6 +599,24 @@ pub fn execute_command(cmd: &Value) -> Result<Value, String> {
         }
         "hydrateRecursive" => with_registered_root(|root| hydrate_recursive(root, cmd)),
         "dehydrateRecursive" => with_registered_root(|root| dehydrate_recursive(root, cmd)),
+        "getPlaceholderInfo" => with_registered_root(|root| get_placeholder_info(root, cmd)),
+        "updatePlaceholder" => with_registered_root(|root| update_placeholder(root, cmd)),
+        "deletePlaceholder" => with_registered_root(|root| delete_placeholder(root, cmd)),
+        "renamePlaceholder" => with_registered_root(|root| rename_placeholder(root, cmd)),
+        "queryUsnJournal" => {
+            let fallback_root = registered()
+                .lock()
+                .ok()
+                .and_then(|guard| guard.as_ref().map(|root| root._config.root.clone()));
+            query_usn_journal(cmd, fallback_root.as_deref())
+        }
+        "readUsnChanges" => {
+            let fallback_root = registered()
+                .lock()
+                .ok()
+                .and_then(|guard| guard.as_ref().map(|root| root._config.root.clone()));
+            read_usn_changes(cmd, fallback_root.as_deref())
+        }
         _ => Err("unsupported sidecar action".into()),
     }
 }

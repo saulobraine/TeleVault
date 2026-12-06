@@ -8,6 +8,7 @@ mod callbacks;
 mod hydration_pool;
 mod ipc;
 mod placeholders;
+mod usn_journal;
 mod winrt_sync_root;
 
 use ipc::{global_rpc, global_sink, parse_inbound_line, send_command_response, InboundMessage};

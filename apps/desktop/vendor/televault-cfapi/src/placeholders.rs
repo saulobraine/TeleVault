@@ -1,8 +1,9 @@
 //! Cloud Files placeholder creation, conversion, metadata helpers, and recursive pinning.
 
 use serde_json::{json, Value};
+use std::path::{Component, Path};
 #[cfg(windows)]
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[cfg(windows)]
 use windows::core::PCWSTR;
@@ -11,21 +12,24 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE};
 #[cfg(windows)]
 use windows::Win32::Storage::CloudFilters::{
     CfCloseHandle, CfConvertToPlaceholder, CfCreatePlaceholders, CfDehydratePlaceholder,
-    CfGetPlaceholderStateFromAttributeTag, CfHydratePlaceholder, CfOpenFileWithOplock,
-    CfSetInSyncState, CfSetPinState, CfUpdatePlaceholder, CF_CONVERT_FLAG_MARK_IN_SYNC,
-    CF_CREATE_FLAG_NONE, CF_DEHYDRATE_FLAG_NONE, CF_FS_METADATA, CF_HYDRATE_FLAG_NONE,
-    CF_IN_SYNC_STATE_IN_SYNC, CF_IN_SYNC_STATE_NOT_IN_SYNC, CF_OPEN_FILE_FLAG_NONE,
-    CF_PIN_STATE_EXCLUDED, CF_PIN_STATE_INHERIT, CF_PIN_STATE_PINNED, CF_PIN_STATE_UNPINNED,
-    CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC, CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE,
-    CF_PLACEHOLDER_CREATE_INFO, CF_PLACEHOLDER_STATE_PLACEHOLDER, CF_SET_IN_SYNC_FLAG_NONE,
-    CF_SET_PIN_FLAG_NONE, CF_UPDATE_FLAG_NONE,
+    CfGetPlaceholderInfo, CfGetPlaceholderStateFromAttributeTag, CfHydratePlaceholder,
+    CfOpenFileWithOplock, CfSetInSyncState, CfSetPinState, CfUpdatePlaceholder,
+    CF_CONVERT_FLAG_MARK_IN_SYNC, CF_CREATE_FLAG_NONE, CF_DEHYDRATE_FLAG_NONE, CF_FS_METADATA,
+    CF_HYDRATE_FLAG_NONE, CF_IN_SYNC_STATE_IN_SYNC, CF_IN_SYNC_STATE_NOT_IN_SYNC,
+    CF_OPEN_FILE_FLAG_NONE, CF_PIN_STATE_EXCLUDED, CF_PIN_STATE_INHERIT, CF_PIN_STATE_PINNED,
+    CF_PIN_STATE_UNPINNED, CF_PLACEHOLDER_BASIC_INFO, CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC,
+    CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE, CF_PLACEHOLDER_CREATE_INFO, CF_PLACEHOLDER_INFO_BASIC,
+    CF_PLACEHOLDER_STATE_PARTIAL, CF_PLACEHOLDER_STATE_PLACEHOLDER, CF_SET_IN_SYNC_FLAG_NONE,
+    CF_SET_PIN_FLAG_NONE, CF_UPDATE_FLAGS, CF_UPDATE_FLAG_DEHYDRATE,
+    CF_UPDATE_FLAG_MARK_IN_SYNC, CF_UPDATE_FLAG_NONE,
 };
 #[cfg(windows)]
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FindClose, FindFirstFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
-    FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, OPEN_EXISTING, SYNCHRONIZE,
-    WIN32_FIND_DATAW,
+    CreateFileW, FindClose, FindFirstFileW, GetFileInformationByHandle,
+    BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
+    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_BASIC_INFO,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, OPEN_EXISTING, SYNCHRONIZE, WIN32_FIND_DATAW,
 };
 
 /// Converts a u64 Windows FILETIME into the signed i64 expected by `FILE_BASIC_INFO`.
@@ -120,16 +124,40 @@ pub fn canonical_identity(rel_path: &str) -> String {
 }
 
 fn validate_relative_segments(rel_path: &str) -> Result<Vec<String>, String> {
+    if rel_path.contains('\0')
+        || rel_path.contains(':')
+        || rel_path.starts_with(r"\\")
+        || rel_path.starts_with("//")
+    {
+        return Err("placeholder path must be a safe relative path".into());
+    }
     let trimmed = rel_path.trim_matches(['/', '\\']);
     if trimmed.is_empty() {
         return Err("placeholder path must be a non-empty relative path without dot segments".into());
     }
+    let candidate = Path::new(trimmed);
+    if candidate.is_absolute() {
+        return Err("placeholder path must be relative".into());
+    }
     let mut segments = Vec::new();
-    for part in trimmed.split(['/', '\\']) {
-        if part.is_empty() || part == "." || part == ".." {
-            return Err("placeholder path must be a non-empty relative path without dot segments".into());
+    for component in candidate.components() {
+        match component {
+            Component::Normal(part) => {
+                let text = part
+                    .to_str()
+                    .ok_or_else(|| "placeholder path contains invalid UTF-8".to_string())?;
+                if text.is_empty() || text == "." || text == ".." || text.contains(':') || text.contains('\0') {
+                    return Err("placeholder path must be a non-empty relative path without dot segments".into());
+                }
+                segments.push(text.to_string());
+            }
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir | Component::CurDir => {
+                return Err("placeholder path must not contain prefixes, root, or dot segments".into());
+            }
         }
-        segments.push(part.to_string());
+    }
+    if segments.is_empty() {
+        return Err("placeholder path must be a non-empty relative path without dot segments".into());
     }
     Ok(segments)
 }
@@ -307,6 +335,9 @@ fn field_string<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
 
 #[cfg(windows)]
 fn resolve_item_path(root: &Path, rel: &str, allow_root: bool) -> Result<(PathBuf, String), String> {
+    if rel.contains('\0') || rel.contains(':') || rel.starts_with(r"\\") || rel.starts_with("//") {
+        return Err("placeholder path must be a safe relative path".into());
+    }
     let trimmed = rel.trim_matches(['/', '\\']);
     if trimmed.is_empty() {
         if allow_root {
@@ -317,6 +348,9 @@ fn resolve_item_path(root: &Path, rel: &str, allow_root: bool) -> Result<(PathBu
     let segments = validate_relative_segments(trimmed)?;
     let canonical = segments.join("/");
     let full = root.join(canonical.replace('/', "\\"));
+    if !full.starts_with(root) {
+        return Err("resolved placeholder path escapes SyncRoot".into());
+    }
     Ok((full, canonical))
 }
 
@@ -617,6 +651,304 @@ pub fn update_placeholder_identity(full_path: &Path, new_identity: &str) -> Resu
     }
 }
 
+/// Converts Windows FILETIME (100-ns intervals since 1601-01-01) into Unix epoch milliseconds.
+pub fn windows_file_time_to_unix_ms(file_time: i64) -> u64 {
+    if file_time <= 0 {
+        return 0;
+    }
+    const EPOCH_DIFF_100NS: u64 = 116_444_736_000_000_000;
+    let ft = file_time as u64;
+    if ft <= EPOCH_DIFF_100NS {
+        return 0;
+    }
+    (ft - EPOCH_DIFF_100NS) / 10_000
+}
+
+/// Builds `CF_UPDATE_FLAGS` from `dehydrate` and `mark_in_sync` booleans.
+#[cfg(windows)]
+pub fn build_update_flags(dehydrate: bool, mark_in_sync: bool) -> CF_UPDATE_FLAGS {
+    let mut flags = CF_UPDATE_FLAG_NONE;
+    if dehydrate {
+        flags |= CF_UPDATE_FLAG_DEHYDRATE;
+    }
+    if mark_in_sync {
+        flags |= CF_UPDATE_FLAG_MARK_IN_SYNC;
+    }
+    flags
+}
+
+#[cfg(windows)]
+fn pin_state_label(pin_state: windows::Win32::Storage::CloudFilters::CF_PIN_STATE) -> &'static str {
+    if pin_state == CF_PIN_STATE_PINNED {
+        return "pinned";
+    }
+    if pin_state == CF_PIN_STATE_UNPINNED {
+        return "unpinned";
+    }
+    if pin_state == CF_PIN_STATE_EXCLUDED {
+        return "excluded";
+    }
+    "inherit"
+}
+
+#[cfg(windows)]
+fn read_find_data(full_path: &Path) -> Result<WIN32_FIND_DATAW, String> {
+    let wide_path = wide(&full_path.to_string_lossy());
+    let mut find_data = WIN32_FIND_DATAW::default();
+    let find_handle = unsafe { FindFirstFileW(PCWSTR::from_raw(wide_path.as_ptr()), &mut find_data) }
+        .map_err(|error| format!("FindFirstFileW {}: {error}", full_path.display()))?;
+    unsafe {
+        let _ = FindClose(find_handle);
+    }
+    Ok(find_data)
+}
+
+#[cfg(windows)]
+fn file_id_from_handle(handle: HANDLE) -> u64 {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    let ok = unsafe { GetFileInformationByHandle(handle, &mut info) }.is_ok();
+    if !ok {
+        return 0;
+    }
+    ((info.nFileIndexHigh as u64) << 32) | (info.nFileIndexLow as u64)
+}
+
+#[cfg(windows)]
+fn read_basic_placeholder_info(handle: HANDLE) -> Option<CF_PLACEHOLDER_BASIC_INFO> {
+    let mut buf = vec![0u8; std::mem::size_of::<CF_PLACEHOLDER_BASIC_INFO>() + 512];
+    let mut returned = 0u32;
+    let status = unsafe {
+        CfGetPlaceholderInfo(
+            handle,
+            CF_PLACEHOLDER_INFO_BASIC,
+            buf.as_mut_ptr().cast(),
+            buf.len() as u32,
+            Some(&mut returned),
+        )
+    };
+    if status.is_err() || (returned as usize) < std::mem::size_of::<CF_PLACEHOLDER_BASIC_INFO>() {
+        return None;
+    }
+    Some(unsafe { std::ptr::read_unaligned(buf.as_ptr().cast::<CF_PLACEHOLDER_BASIC_INFO>()) })
+}
+
+/// Returns placeholder metadata and hydration/sync state for a SyncRoot-relative path.
+#[cfg(windows)]
+pub fn get_placeholder_info(root: &Path, cmd: &Value) -> Result<Value, String> {
+    let rel = field_string(cmd, "path")?;
+    let (full, _) = resolve_item_path(root, rel, true)?;
+    if std::fs::symlink_metadata(&full).is_err() {
+        return Ok(json!({
+            "exists": false,
+            "isPlaceholder": false,
+            "isDir": false,
+            "size": 0,
+            "mtimeMs": 0,
+            "fileId": "",
+            "pinState": "inherit",
+            "hydrated": false,
+            "inSync": false,
+        }));
+    }
+
+    let find_data = read_find_data(&full)?;
+    let attrs = find_data.dwFileAttributes;
+    let is_dir = (attrs & FILE_ATTRIBUTE_DIRECTORY.0) != 0;
+    let size = if is_dir {
+        0u64
+    } else {
+        ((find_data.nFileSizeHigh as u64) << 32) | (find_data.nFileSizeLow as u64)
+    };
+    let ft_write = ((find_data.ftLastWriteTime.dwHighDateTime as i64) << 32)
+        | (find_data.ftLastWriteTime.dwLowDateTime as i64);
+    let mtime_ms = windows_file_time_to_unix_ms(ft_write);
+
+    let state = unsafe { CfGetPlaceholderStateFromAttributeTag(attrs, find_data.dwReserved0) };
+    let is_placeholder = state.contains(CF_PLACEHOLDER_STATE_PLACEHOLDER);
+
+    let handle = open_metadata_handle(&full)?;
+    let file_id = file_id_from_handle(handle.0);
+
+    let mut pin_state = "inherit";
+    let mut in_sync = false;
+    if is_placeholder {
+        if let Some(basic) = read_basic_placeholder_info(handle.0) {
+            pin_state = pin_state_label(basic.PinState);
+            in_sync = basic.InSyncState == CF_IN_SYNC_STATE_IN_SYNC;
+        }
+    }
+
+    let recall_on_access = (attrs & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0) != 0;
+    let offline = (attrs & FILE_ATTRIBUTE_OFFLINE.0) != 0;
+    let hydrated = if is_dir {
+        true
+    } else if is_placeholder {
+        !state.contains(CF_PLACEHOLDER_STATE_PARTIAL) && !recall_on_access && !offline
+    } else {
+        true
+    };
+
+    Ok(json!({
+        "exists": true,
+        "isPlaceholder": is_placeholder,
+        "isDir": is_dir,
+        "size": size,
+        "mtimeMs": mtime_ms,
+        "fileId": format!("{file_id:016x}"),
+        "pinState": pin_state,
+        "hydrated": hydrated,
+        "inSync": in_sync,
+    }))
+}
+
+/// Updates an existing placeholder's metadata, identity, hydration, and in-sync state.
+#[cfg(windows)]
+pub fn update_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
+    let rel = field_string(cmd, "path")?;
+    let (full, canonical) = resolve_item_path(root, rel, false)?;
+    let wide_path = wide(&full.to_string_lossy());
+    let raw_handle = unsafe { CfOpenFileWithOplock(PCWSTR::from_raw(wide_path.as_ptr()), CF_OPEN_FILE_FLAG_NONE) }
+        .map_err(|error| format!("CfOpenFileWithOplock {}: {error}", full.display()))?;
+    let handle = ProtectedCfHandle(raw_handle);
+
+    let dehydrate = cmd.get("dehydrate").and_then(Value::as_bool).unwrap_or(false);
+    let mark_in_sync = cmd.get("markInSync").and_then(Value::as_bool).unwrap_or(false);
+    let flags = build_update_flags(dehydrate, mark_in_sync);
+
+    let has_fs_metadata = cmd.get("size").is_some()
+        || cmd.get("mtimeMs").is_some()
+        || cmd.get("creationTimeMs").is_some();
+    let existing_meta = if has_fs_metadata {
+        Some(
+            std::fs::symlink_metadata(&full)
+                .map_err(|error| format!("stat {}: {error}", full.display()))?,
+        )
+    } else {
+        None
+    };
+
+    let fs_metadata = existing_meta.map(|meta| {
+        let is_dir = meta.is_dir();
+        let size = cmd.get("size").and_then(Value::as_u64).unwrap_or_else(|| meta.len());
+        let mtime_ms = cmd.get("mtimeMs").and_then(Value::as_u64).unwrap_or(0);
+        let creation_ms = cmd
+            .get("creationTimeMs")
+            .and_then(Value::as_u64)
+            .unwrap_or(mtime_ms);
+        let creation_ft = unix_ms_to_windows_file_time(creation_ms);
+        let write_ft = unix_ms_to_windows_file_time(mtime_ms);
+        let attrs = if is_dir {
+            FILE_ATTRIBUTE_DIRECTORY.0
+        } else {
+            FILE_ATTRIBUTE_NORMAL.0
+        };
+        CF_FS_METADATA {
+            BasicInfo: FILE_BASIC_INFO {
+                CreationTime: creation_ft,
+                LastAccessTime: write_ft,
+                LastWriteTime: write_ft,
+                FileAttributes: attrs,
+                ..Default::default()
+            },
+            FileSize: if is_dir { 0 } else { size as i64 },
+        }
+    });
+
+    let identity_string = cmd
+        .get("fileIdentity")
+        .and_then(Value::as_str)
+        .map(canonical_identity)
+        .unwrap_or(canonical);
+    let identity_bytes = identity_string.as_bytes();
+    let pass_identity = cmd.get("fileIdentity").is_some();
+
+    unsafe {
+        CfUpdatePlaceholder(
+            handle.0,
+            fs_metadata.as_ref().map(|meta| meta as *const CF_FS_METADATA),
+            if pass_identity {
+                Some(identity_bytes.as_ptr().cast())
+            } else {
+                None
+            },
+            if pass_identity {
+                identity_bytes.len() as u32
+            } else {
+                0
+            },
+            None,
+            flags,
+            None,
+            None,
+        )
+        .map_err(|error| format!("CfUpdatePlaceholder {}: {error}", full.display()))?;
+    }
+
+    Ok(json!({
+        "updated": true,
+        "path": rel,
+        "dehydrated": dehydrate,
+        "inSync": mark_in_sync,
+    }))
+}
+
+/// Deletes a file or directory placeholder safely during remote->local reconciliation.
+#[cfg(windows)]
+pub fn delete_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
+    let rel = field_string(cmd, "path")?;
+    let (full, _) = resolve_item_path(root, rel, false)?;
+    let Ok(meta) = std::fs::symlink_metadata(&full) else {
+        return Ok(json!({
+            "deleted": false,
+            "path": rel,
+            "alreadyMissing": true,
+        }));
+    };
+    if meta.is_dir() {
+        std::fs::remove_dir_all(&full)
+            .map_err(|error| format!("remove_dir_all {}: {error}", full.display()))?;
+    } else {
+        std::fs::remove_file(&full)
+            .map_err(|error| format!("remove_file {}: {error}", full.display()))?;
+    }
+    Ok(json!({
+        "deleted": true,
+        "path": rel,
+    }))
+}
+
+/// Renames or moves a placeholder and updates its `FileIdentity`.
+#[cfg(windows)]
+pub fn rename_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
+    let from_rel = field_string(cmd, "from")?;
+    let to_rel = field_string(cmd, "to")?;
+    let (from_full, _) = resolve_item_path(root, from_rel, false)?;
+    let (to_full, to_canonical) = resolve_item_path(root, to_rel, false)?;
+
+    let parents = parent_directory_chain(to_rel)?;
+    if let Some(immediate_parent) = parents.last() {
+        ensure_directory_placeholder_chain(root, immediate_parent)?;
+    }
+
+    std::fs::rename(&from_full, &to_full).map_err(|error| {
+        format!(
+            "rename {} -> {}: {error}",
+            from_full.display(),
+            to_full.display()
+        )
+    })?;
+
+    if is_cfapi_placeholder(&to_full).unwrap_or(false) {
+        update_placeholder_identity(&to_full, &to_canonical)?;
+    }
+
+    Ok(json!({
+        "renamed": true,
+        "from": from_rel,
+        "to": to_rel,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,5 +994,41 @@ mod tests {
         );
         assert!(parent_directory_chain("../secret.txt").is_err());
         assert!(directory_chain("").is_err());
+    }
+
+    #[test]
+    fn rejects_drive_prefixes_colons_nul_and_absolute_paths() {
+        assert!(directory_chain(r"C:\Windows\System32").is_err());
+        assert!(directory_chain("C:foo").is_err());
+        assert!(directory_chain("a\0b").is_err());
+        assert!(parent_directory_chain(r"C:\Windows\System32\cmd.exe").is_err());
+        #[cfg(windows)]
+        {
+            let root = Path::new(r"C:\Users\admin\TeleVault");
+            assert!(resolve_item_path(root, r"C:\Windows\System32", false).is_err());
+            assert!(resolve_item_path(root, "C:foo", false).is_err());
+            assert!(resolve_item_path(root, r"\\server\share\file", false).is_err());
+            assert!(resolve_item_path(root, "docs\0evil", false).is_err());
+        }
+    }
+
+    #[test]
+    fn windows_file_time_round_trips_unix_ms() {
+        let unix_ms = 1_700_000_000_000u64;
+        let ft = unix_ms_to_windows_file_time(unix_ms);
+        assert_eq!(windows_file_time_to_unix_ms(ft), unix_ms);
+        assert_eq!(windows_file_time_to_unix_ms(0), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn build_update_flags_combines_dehydrate_and_mark_in_sync() {
+        assert_eq!(build_update_flags(false, false), CF_UPDATE_FLAG_NONE);
+        assert_eq!(build_update_flags(true, false), CF_UPDATE_FLAG_DEHYDRATE);
+        assert_eq!(build_update_flags(false, true), CF_UPDATE_FLAG_MARK_IN_SYNC);
+        assert_eq!(
+            build_update_flags(true, true),
+            CF_UPDATE_FLAG_DEHYDRATE | CF_UPDATE_FLAG_MARK_IN_SYNC
+        );
     }
 }
