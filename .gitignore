@@ -14,6 +14,7 @@ apps/desktop/vendor/televault-cfapi/target/
 apps/desktop/main.js
 apps/desktop/preload.js
 apps/desktop/src/**/*.js
+apps/desktop/scripts/*.js
 apps/desktop/build/*.js
 apps/desktop/renderer/**/*.js
 

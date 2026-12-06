@@ -10,6 +10,8 @@ const {
   createSidecarPlaceholderOps,
   createSidecarUsnSource,
   scanDiskEntries,
+  createFolderStatusCallbacks,
+  collectEvictableEntries,
 } = require('../src/main/cfapi-runtime');
 const { SyncRootWatcher } = require('../src/cfapi/watcher');
 const { SuppressedPaths } = require('../src/cfapi/reconciler');
@@ -104,6 +106,75 @@ test('createSidecarUsnSource and scanDiskEntries feed runBootDiscovery', async (
 
   assert.deepEqual(edits, ['doc.txt']);
   assert.equal(journal.lastUsn, 12);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('createFolderStatusCallbacks sends setInSyncState (1/2) and notifyShellItem with isDir', async () => {
+  const sent = [];
+  const cbs = createFolderStatusCallbacks(async (cmd) => {
+    sent.push(cmd);
+    return {};
+  });
+
+  await cbs.setInSyncState('docs', true);
+  await cbs.setInSyncState('docs', false);
+  await cbs.notifyShellItem('docs');
+
+  assert.deepEqual(sent[0], { action: 'setInSyncState', path: 'docs', state: 1 });
+  assert.deepEqual(sent[1], { action: 'setInSyncState', path: 'docs', state: 2 });
+  assert.deepEqual(sent[2], { action: 'notifyShellItem', path: 'docs', isDir: true });
+});
+
+test('collectEvictableEntries queries getDiskAllocationStats and merges journal pinState/inSync', async () => {
+  const dir = makeTempDir();
+  const journal = new SyncJournalStore(path.join(dir, '.sync_journal.db'));
+  journal.upsert({
+    path: 'a.bin',
+    type: 'file',
+    remoteFileId: 'r1',
+    size: 100,
+    remoteMtimeMs: 10,
+    localFileId: 'l1',
+    lastUsn: 1,
+    localMtimeMs: 10,
+    pinState: 'pinned',
+    hydrated: true,
+    inSync: false,
+    lastError: null,
+    conflictOrigin: null,
+  });
+
+  const sent = [];
+  const entries = await collectEvictableEntries(dir, journal, async (cmd) => {
+    sent.push(cmd);
+    return {
+      totalAllocatedBytes: 12288,
+      hydratedFiles: [
+        { path: 'a.bin', allocatedBytes: 4096, lastAccessMs: 999, pinState: 'pinned', inSync: false },
+        { path: 'b.bin', allocatedBytes: 8192, lastAccessMs: 500 },
+      ],
+    };
+  });
+
+  assert.deepEqual(sent[0], { action: 'getDiskAllocationStats', path: dir });
+  assert.equal(entries.length, 2);
+  assert.deepEqual(entries[0], {
+    path: 'a.bin',
+    size: 4096,
+    hydrated: true,
+    inSync: false,
+    pinState: 'pinned',
+    lastAccessMs: 999,
+  });
+  assert.deepEqual(entries[1], {
+    path: 'b.bin',
+    size: 8192,
+    hydrated: true,
+    inSync: true,
+    pinState: 'unspecified',
+    lastAccessMs: 500,
+  });
 
   fs.rmSync(dir, { recursive: true, force: true });
 });
