@@ -17,6 +17,7 @@ export interface CliOptions {
   deleteOld: boolean;
   batchSize: number;
   dataDir: string;
+  hasCustomDataDir: boolean;
   configPath: string;
   indexPath: string;
 }
@@ -94,6 +95,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
   let deleteOld = false;
   let batchSize = 100;
   let dataDir = defaultDataDir();
+  let hasCustomDataDir = false;
   let configPath = '';
   let indexPath = '';
 
@@ -104,7 +106,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
     if (arg === '--confirm-app-closed') { confirmAppClosed = true; continue; }
     if (arg === '--delete-old') { deleteOld = true; continue; }
     if (arg === '--batch-size') { batchSize = Math.max(1, Math.min(100, Number(readNextArg(argv, ++i - 1, arg)) || 100)); continue; }
-    if (arg === '--data-dir') { dataDir = path.resolve(readNextArg(argv, ++i - 1, arg)); continue; }
+    if (arg === '--data-dir') { dataDir = path.resolve(readNextArg(argv, ++i - 1, arg)); hasCustomDataDir = true; continue; }
     if (arg === '--config') { configPath = path.resolve(readNextArg(argv, ++i - 1, arg)); continue; }
     if (arg === '--index') { indexPath = path.resolve(readNextArg(argv, ++i - 1, arg)); continue; }
   }
@@ -120,6 +122,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
     deleteOld,
     batchSize,
     dataDir,
+    hasCustomDataDir,
     configPath: configPath || path.join(dataDir, 'config.json'),
     indexPath: indexPath || path.join(dataDir, 'indice.json'),
   };
@@ -384,8 +387,18 @@ export interface LoadedMigrationConfig {
   masterKey: Buffer | null;
 }
 
+export interface ElectronAppLike {
+  getPath(name: 'appData' | 'userData'): string;
+  setName(name: string): void;
+  setPath(name: 'userData', value: string): void;
+  whenReady(): Promise<void>;
+  exit(exitCode?: number): void;
+}
+
 export interface LoadConfigDeps {
   isElectron?: boolean;
+  userDataDir?: string;
+  electronApp?: ElectronAppLike;
   whenReady?: () => Promise<void>;
   loadElectronConfig?: (configPath: string) => { data: Record<string, unknown> };
   readPlainFile?: (configPath: string) => Record<string, unknown>;
@@ -409,12 +422,19 @@ function readPlainConfig(configPath: string): Record<string, unknown> {
 }
 
 async function awaitElectronReady(deps: LoadConfigDeps): Promise<void> {
+  const electronApp = deps.electronApp ?? (
+    deps.whenReady ? null : (require('electron') as { app: ElectronAppLike }).app
+  );
+  if (electronApp) {
+    electronApp.setName('TeleVault');
+    const userData = deps.userDataDir || path.join(electronApp.getPath('appData'), 'TeleVault');
+    electronApp.setPath('userData', userData);
+  }
   if (deps.whenReady) {
     await deps.whenReady();
     return;
   }
-  const { app } = require('electron') as { app: { whenReady: () => Promise<void> } };
-  await app.whenReady();
+  await electronApp!.whenReady();
 }
 
 async function resolveRawConfig(configPath: string, deps: LoadConfigDeps): Promise<Record<string, unknown>> {
@@ -447,11 +467,16 @@ export async function loadMigrationConfig(
   };
 }
 
-function quitElectronIfActive(): void {
-  if (!process.versions.electron) return;
+/** Exits Electron immediately when running under Electron so piped CLI runs never hang. */
+export function exitElectronIfActive(
+  exitCode = typeof process.exitCode === 'number' ? process.exitCode : 0,
+  deps: { isElectron?: boolean; electronApp?: Pick<ElectronAppLike, 'exit'> } = {}
+): void {
+  const isElectron = deps.isElectron ?? Boolean(process.versions.electron);
+  if (!isElectron) return;
   try {
-    const { app } = require('electron') as { app: { quit: () => void } };
-    app.quit();
+    const electronApp = deps.electronApp ?? (require('electron') as { app: Pick<ElectronAppLike, 'exit'> }).app;
+    electronApp.exit(exitCode);
   } catch {}
 }
 
@@ -459,7 +484,9 @@ function quitElectronIfActive(): void {
 export async function runCli(argv: string[] = process.argv.slice(2)): Promise<void> {
   try {
     const opts = parseCliArgs(argv);
-    const loaded = await loadMigrationConfig(opts.configPath);
+    const loaded = await loadMigrationConfig(opts.configPath, {
+      userDataDir: opts.hasCustomDataDir ? opts.dataDir : undefined,
+    });
 
     if (!loaded.apiId || !loaded.apiHash || !loaded.session || !loaded.channel?.id) {
       throw new Error('Configuração incompleta (apiId/apiHash/session/channel).');
@@ -491,7 +518,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<vo
       await tg.disconnect();
     }
   } finally {
-    quitElectronIfActive();
+    exitElectronIfActive(typeof process.exitCode === 'number' ? process.exitCode : 0);
   }
 }
 
