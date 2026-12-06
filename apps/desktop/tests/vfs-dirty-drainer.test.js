@@ -195,3 +195,52 @@ test('VfsDirtyDrainer escaneia via worker_threads sem bloquear timer de 10ms na 
   await markVfsEntryCleanAsync(direct.metaPath);
   assert.equal(JSON.parse(fs.readFileSync(direct.metaPath, 'utf8')).Dirty, false);
 });
+
+test('VfsDirtyDrainer respeita getMaxConcurrent > 4 (ex.: 8) e escala dinamicamente via notifyConcurrencyChange', async (t) => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-dyn-'));
+  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+
+  const items = [];
+  for (let i = 0; i < 10; i++) {
+    items.push(createVfsFixture(cacheDir, ['：webdav{60LBI}', `file-${i}.bin`], `data-${i}`, { Dirty: true }));
+  }
+
+  let limit = 1;
+  let inFlight = 0;
+  let peakInFlight = 0;
+  const gates = [];
+
+  const drainer = new VfsDirtyDrainer({
+    getCacheDir: () => cacheDir,
+    scanEntries: async () => items.map((x, idx) => ({ metaPath: x.metaPath, dataPath: x.dataPath, remotePath: `/file-${idx}.bin` })),
+    getMaxConcurrent: () => limit,
+    uploadFile: () => new Promise((resolve) => {
+      inFlight++;
+      if (inFlight > peakInFlight) peakInFlight = inFlight;
+      gates.push(() => {
+        inFlight--;
+        resolve();
+      });
+    }),
+    log: () => {},
+  });
+
+  const drainPromise = drainer.trigger();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(inFlight, 1);
+
+  limit = 8;
+  drainer.notifyConcurrencyChange();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(inFlight, 8);
+  assert.equal(peakInFlight, 8);
+
+  while (gates.length > 0 || inFlight > 0) {
+    while (gates.length > 0) gates.shift()();
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  await drainPromise;
+  for (const item of items) {
+    assert.equal(JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty, false);
+  }
+});

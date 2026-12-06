@@ -46,6 +46,7 @@ interface OptionsManagerDeps {
   setMiniaturas: (enabled: boolean) => void;
   setTuning?: (tuning: Tuning) => void;
   setBotTokens?: (tokens: string[]) => void;
+  onTransfersChange?: () => void;
   mount: (letter?: string) => Promise<unknown>;
   unmount: () => Promise<void>;
   startServer: () => Promise<void>;
@@ -239,6 +240,7 @@ export class OptionsManager {
       server.setMaxUploads(nextTuning.transfers);
     }
     this.deps.setTuning?.(nextTuning);
+    this.deps.onTransfersChange?.();
   }
 
   private _applyMountModeField(cfg: EngineConfig, rawMode: unknown): void {

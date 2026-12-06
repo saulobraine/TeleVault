@@ -11,7 +11,6 @@ import { BotPool } from './bot-pool';
 import type { BotLease } from './bot-pool';
 import { computePrefixSha256 } from './upload-part-checkpoint';
 import type { PartCheckpointTracker } from './upload-part-checkpoint';
-import crypto = require('node:crypto');
 import type { TgMessage, UploadStats, UploadState, UploadCtx, ChatRef } from './protocol';
 import {
   UPLOAD_PART_SIZE,
@@ -23,27 +22,17 @@ import {
   sleepCancelable,
   partCacheScope,
 } from './protocol';
+import {
+  SLOW_PART_MS,
+  PART_SEND_TIMEOUT_MS,
+  partLabel,
+  deriveDeterministicFileId,
+  sendPartWithTimeout,
+} from './upload-helpers';
 import { normalizePartSizeKib } from '../tuning';
-
-/** Acima disso a parte é considerada lenta (gargalo) e vai para o log. */
-const SLOW_PART_MS = 1000;
-
-/** Rótulo curto de uma parte (`12/400`) a partir da requisição de upload. */
-function partLabel(req: unknown): string {
-  const r = req as { filePart?: unknown; fileTotalParts?: unknown } | null;
-  const part = r && typeof r.filePart === 'number' ? String(r.filePart) : '?';
-  const total = r && typeof r.fileTotalParts === 'number' ? `/${r.fileTotalParts}` : '';
-  return `${part}${total}`;
-}
 
 const PREFETCH_BUFFERS = new WeakMap<UploadCtx, Map<number, Promise<Buffer>>>();
 const PART_RESUME_STATE = new WeakMap<UploadCtx, { completed: Set<number>; tracker: PartCheckpointTracker | null }>();
-
-function deriveDeterministicFileId(prefixSha256: string, name: string, size: number, partSize: number): UploadCtx['fileId'] {
-  const digest = crypto.createHash('sha256').update(`${prefixSha256}|${name}|${size}|${partSize}`, 'utf8').digest().subarray(0, 8);
-  digest[7] = digest[7] & 0x7f;
-  return readBigIntFromBuffer(digest, true, true);
-}
 
 function getPrefetchMap(ctx: UploadCtx): Map<number, Promise<Buffer>> {
   let map = PREFETCH_BUFFERS.get(ctx);
@@ -58,6 +47,7 @@ declare module './storage' {
   interface TelegramStorage {
     _botPool?: BotPool | null;
     _botTokens?: string[];
+    _partSendTimeoutMs?: number;
     _mediaPoolFor(): MediaDcConnectionPool;
     _botPoolFor(): BotPool;
     _readFileSlice(fh: fs.promises.FileHandle, localPath: string, begin: number, len: number): Promise<Buffer>;
@@ -139,13 +129,14 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
       if (isCancelled && isCancelled()) throw abortUploadError();
       const sender = await botPool.senderFor(lease);
       const tSend = Date.now();
-      await sender.send(partReq);
+      const timeoutMs = Math.max(10, Number(this._partSendTimeoutMs) || PART_SEND_TIMEOUT_MS);
+      await sendPartWithTimeout(sender, partReq, timeoutMs);
       const sendMs = Date.now() - tSend;
       botPool.reportSuccess(lease.bot.id);
       if (sendMs >= SLOW_PART_MS) this.log(`Parte ${partLabel(partReq)} lenta: ${sendMs}ms (${lease.bot.id} lane ${lease.lane.index})`);
       return;
     } catch (e) {
-      const err = e as { code?: string; seconds?: number; errorMessage?: string };
+      const err = e as { code?: string; seconds?: number; errorMessage?: string; isPartTimeout?: boolean };
       if (err && err.code === 'ECONNABORTED') throw e;
       if (isCancelled && isCancelled()) throw abortUploadError();
       if (err.seconds || err.code === '420') {
@@ -158,8 +149,11 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
         continue;
       }
       const connected = lease ? lease.bot.pool.isConnected() : true;
-      const transient = !connected || TRANSIENT_NET_RE.test(err.errorMessage || '');
+      const transient = Boolean(err.isPartTimeout) || !connected || TRANSIENT_NET_RE.test(err.errorMessage || '');
       if (transient && ++retries < 8) {
+        if (err.isPartTimeout) {
+          this.log(`Timeout na parte ${partLabel(partReq)}, retentando (${retries}/8)...`);
+        }
         state.retries++;
         await sleepCancelable(500, isCancelled);
         continue;

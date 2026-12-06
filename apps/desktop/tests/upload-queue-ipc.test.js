@@ -93,3 +93,55 @@ test('preload e files-view conectam uploadArquivos e getPathForFile', () => {
   assert.match(filesViewSrc, /'uploadArquivos'/);
   assert.match(filesViewSrc, /getPathForFile/);
 });
+
+test('uploadArquivos respeita transfersSimultaneas em paralelo sem duplicar MKCOL para pasta compartilhada', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-upload-conc-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const items = [];
+  for (let i = 0; i < 6; i++) {
+    const localPath = path.join(dir, `f-${i}.txt`);
+    fs.writeFileSync(localPath, `payload-${i}`);
+    items.push({ localPath, remotePath: `/Shared/f-${i}.txt` });
+  }
+
+  let mkcolCount = 0;
+  let activePuts = 0;
+  let peakPuts = 0;
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      if (req.method === 'MKCOL') {
+        mkcolCount++;
+        setTimeout(() => { res.writeHead(201); res.end(); }, 10);
+        return;
+      }
+      activePuts++;
+      if (activePuts > peakPuts) peakPuts = activePuts;
+      setTimeout(() => {
+        activePuts--;
+        res.writeHead(201);
+        res.end();
+      }, 35);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+
+  const port = server.address().port;
+  const result = await handleUploadArquivos(
+    {
+      engine: {
+        vaultStatus: () => 'desbloqueado',
+        server: { port, token: 'tok-conc' },
+        config: { transfersSimultaneas: 6 },
+      },
+    },
+    items,
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(result.uploaded, 6);
+  assert.equal(mkcolCount, 1, 'MKCOL for /Shared must execute only once across concurrent workers');
+  assert.ok(peakPuts >= 4, `expected concurrent PUTs >= 4 with transfersSimultaneas=6, got ${peakPuts}`);
+});

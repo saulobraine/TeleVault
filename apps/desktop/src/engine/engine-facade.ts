@@ -11,6 +11,7 @@ import type { FindIndexResult } from '../telegram';
 import { DriveServer } from '../webdav';
 import type { TransferEvent } from '../webdav';
 import { Mounter, freeLetters } from '../mount';
+import { clampTransfers } from '../tuning';
 import { resolveApiCredentials, validateApiCredentials } from '../api-key';
 import { FolderChannelSync } from '../folders/folder-channel-sync';
 import { Miniaturas } from '../thumbnails';
@@ -192,7 +193,7 @@ export class Engine {
         }
         await uploadFileToDriveServer({ port: this.server.port, token: this.token || '' }, entry.dataPath, entry.remotePath);
       },
-      maxConcurrent: Math.min(4, Number(this.config.transfersSimultaneas) || 4),
+      getMaxConcurrent: () => clampTransfers(this.config.transfersSimultaneas),
       log: this.log,
       onProgress: () => this._emit(),
     });
