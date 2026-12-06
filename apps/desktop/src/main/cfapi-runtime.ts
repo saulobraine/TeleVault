@@ -6,7 +6,9 @@ import * as os from 'os';
 import * as path from 'path';
 import type { Engine } from '../engine';
 import { CfApiManager } from '../cfapi';
+import type { CfApiSidecarEvent } from '../cfapi';
 import { CfApiLifecycle } from '../cfapi/lifecycle';
+import type { SidecarLifecycleEvent } from '../cfapi/lifecycle';
 import { CfApiRemoteBridge } from '../cfapi/upload-bridge';
 import { createWatchFs } from '../cfapi/watch-fs';
 import * as brand from '../brand';
@@ -16,6 +18,8 @@ export interface CfApiRuntimeConfig {
   syncRootPath: string;
   log: (...args: unknown[]) => void;
   onStateChange?: () => void;
+  onHydrationProgress?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationProgress' }>) => void;
+  onHydrationError?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationError' }>) => void;
 }
 
 export interface DefaultSyncRootDeps {
@@ -107,6 +111,10 @@ export class CfApiRuntime {
     return true;
   }
 
+  private _forwardLifecycleEvent(event: SidecarLifecycleEvent): void {
+    void this._lifecycle?.handleSidecarEvent(event);
+  }
+
   private async _bootRuntime(server: NonNullable<Engine['server']>): Promise<boolean> {
     fs.mkdirSync(this._cfg.syncRootPath, { recursive: true });
     const manager = new CfApiManager({
@@ -115,6 +123,15 @@ export class CfApiRuntime {
       telegramStorage: this._engine.tg as never,
       indexStore: this._engine.index as never,
       log: this._cfg.log,
+      onFileClosed: (event) => this._forwardLifecycleEvent(event),
+      onDeleteCompleted: (event) => this._forwardLifecycleEvent(event),
+      onRenameCompleted: (event) => this._forwardLifecycleEvent(event),
+      onDehydrateCompleted: (event) => this._cfg.log(`Desidratação concluída: ${event.path}`),
+      onHydrationProgress: (event) => this._cfg.onHydrationProgress?.(event),
+      onHydrationError: (event) => {
+        this._cfg.log(`Erro de hidratação (${event.path}): ${event.error}`);
+        this._cfg.onHydrationError?.(event);
+      },
     });
     await manager.start();
     this._manager = manager;

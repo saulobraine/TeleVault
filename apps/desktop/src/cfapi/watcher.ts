@@ -162,6 +162,37 @@ export class SyncRootWatcher {
     return this._watchers.size;
   }
 
+  /** Cancels pending local watcher timers when a kernel callback already settled the path. */
+  acknowledgeExternalEvent(kind: 'change' | 'rename' | 'delete', targetPath: string, fromPath?: string): void {
+    const target = norm(targetPath);
+    this._clearTimersFor(target);
+    if (fromPath) this._clearTimersFor(norm(fromPath));
+    if (kind === 'delete') {
+      this._pairer.consumeRemoval(target);
+      this._pairer.forget(target);
+      return;
+    }
+    if (kind === 'rename' && fromPath) {
+      const oldPath = norm(fromPath);
+      this._pairer.consumeRemoval(oldPath);
+      this._pairer.forget(oldPath);
+    }
+    this._pairer.seed([target]);
+  }
+
+  private _clearTimersFor(normalizedPath: string): void {
+    const debounce = this._debounceTimers.get(normalizedPath);
+    if (debounce) {
+      clearTimeout(debounce);
+      this._debounceTimers.delete(normalizedPath);
+    }
+    const removal = this._removalTimers.get(normalizedPath);
+    if (removal) {
+      clearTimeout(removal);
+      this._removalTimers.delete(normalizedPath);
+    }
+  }
+
   /**
    * Attaches a watcher to `dir`. When `emitExisting` is true (a directory that
    * appeared at runtime), files already inside it are emitted as creates —

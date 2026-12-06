@@ -180,3 +180,65 @@ test('lifecycle: double start does not duplicate the watcher or the timer', asyn
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('lifecycle: handleSidecarEvent processa fileClosed/renameCompleted/deleteCompleted sem duplicar com watcher', async () => {
+  const root = tmpRoot();
+  const fakes = makeFakes();
+  let clock = 1000;
+  let mtime = 100;
+  const life = makeLifecycle(root, fakes, {
+    now: () => clock,
+    fs: {
+      stat: () => ({ isDirectory: () => false, mtimeMs: mtime, size: 12 }),
+      exists: () => true,
+    },
+  });
+  life.start();
+  try {
+    fs.writeFileSync(path.join(root, 'doc.txt'), 'v1');
+    // Sidecar fileClosed fires first; watcher event right after within dedup window must not duplicate.
+    await life.handleSidecarEvent({ event: 'fileClosed', path: 'doc.txt', modified: true });
+    clock += 120;
+    await sleep(60);
+    assert.equal(fakes.calls.upload.length, 1, 'fileClosed + watcher nao deve disparar upload duplicado');
+
+    // Unmodified fileClosed must be ignored.
+    clock += 1000;
+    await life.handleSidecarEvent({ event: 'fileClosed', path: 'doc.txt', modified: false });
+    assert.equal(fakes.calls.upload.length, 1);
+
+    // Rename completed from sidecar must execute once and avoid spurious delete.
+    clock += 1000;
+    fs.renameSync(path.join(root, 'doc.txt'), path.join(root, 'doc-renamed.txt'));
+    await life.handleSidecarEvent({ event: 'renameCompleted', fromPath: 'doc.txt', path: 'doc-renamed.txt' });
+    await sleep(360);
+    assert.equal(fakes.calls.rename.length, 1);
+    assert.equal(fakes.calls.remove.length, 0);
+
+    // Delete completed from sidecar must execute once.
+    clock += 1000;
+    fs.rmSync(path.join(root, 'doc-renamed.txt'));
+    await life.handleSidecarEvent({ event: 'deleteCompleted', path: 'doc-renamed.txt' });
+    await sleep(360);
+    assert.equal(fakes.calls.remove.length, 1);
+
+    // Reverse order: watcher fires first, then sidecar fileClosed arrives with same mtime -> deduped;
+    // when mtime advances, sidecar fileClosed uploads again.
+    clock += 1000;
+    mtime = 200;
+    fs.writeFileSync(path.join(root, 'editado.txt'), 'a');
+    assert.ok(await waitFor(() => fakes.calls.upload.some((p) => p.endsWith('editado.txt'))));
+    const countAfterWatcher = fakes.calls.upload.length;
+    clock += 100;
+    await life.handleSidecarEvent({ event: 'fileClosed', path: 'editado.txt', modified: true });
+    assert.equal(fakes.calls.upload.length, countAfterWatcher);
+
+    mtime = 300;
+    clock += 50;
+    await life.handleSidecarEvent({ event: 'fileClosed', path: 'editado.txt', modified: true });
+    assert.equal(fakes.calls.upload.length, countAfterWatcher + 1);
+  } finally {
+    await life.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
