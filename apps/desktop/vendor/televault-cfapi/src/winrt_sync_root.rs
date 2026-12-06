@@ -139,15 +139,30 @@ fn build_context_buffer(identity: &[u8]) -> Result<IBuffer, String> {
 }
 
 #[cfg(windows)]
+fn normalize_windows_path(raw: &str) -> String {
+    let replaced = raw.trim().replace('/', "\\");
+    if replaced.len() > 3 && replaced.ends_with('\\') {
+        replaced.trim_end_matches('\\').to_string()
+    } else {
+        replaced
+    }
+}
+
+#[cfg(windows)]
+fn normalize_icon_resource(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return r"%SystemRoot%\System32\shell32.dll,0".to_string();
+    }
+    trimmed.replace('/', "\\")
+}
+
+#[cfg(windows)]
 fn apply_policies(info: &StorageProviderSyncRootInfo) -> Result<(), String> {
     info.SetHydrationPolicy(StorageProviderHydrationPolicy::Full)
         .map_err(|e| format!("SetHydrationPolicy: {e}"))?;
-    info.SetHydrationPolicyModifier(
-        StorageProviderHydrationPolicyModifier::AutoDehydrationAllowed
-            | StorageProviderHydrationPolicyModifier::StreamingAllowed
-            | StorageProviderHydrationPolicyModifier::ValidationRequired,
-    )
-    .map_err(|e| format!("SetHydrationPolicyModifier: {e}"))?;
+    info.SetHydrationPolicyModifier(StorageProviderHydrationPolicyModifier::AutoDehydrationAllowed)
+        .map_err(|e| format!("SetHydrationPolicyModifier: {e}"))?;
     // WinRT StorageProviderPopulationPolicy only defines Full (1) and AlwaysFull (2);
     // partial on-demand directory listing is governed by CfRegisterSyncRoot(CF_POPULATION_POLICY_PARTIAL).
     info.SetPopulationPolicy(StorageProviderPopulationPolicy::Full)
@@ -193,21 +208,29 @@ pub fn register_winrt_sync_root(config: &WinrtSyncRootConfig) -> Result<(), Stri
     let sid = current_user_sid()?;
     let sync_root_id = build_sync_root_id(&sid)?;
 
-    let folder = StorageFolder::GetFolderFromPathAsync(&HSTRING::from(&config.root_path))
+    let normalized_root = normalize_windows_path(&config.root_path);
+    let normalized_icon = normalize_icon_resource(&config.icon_resource);
+    let identity_bytes: &[u8] = if config.identity.is_empty() {
+        b"TeleVaultSyncRoot"
+    } else {
+        &config.identity
+    };
+
+    let folder = StorageFolder::GetFolderFromPathAsync(&HSTRING::from(&normalized_root))
         .map_err(|e| format!("GetFolderFromPathAsync: {e}"))?
         .join()
         .map_err(|e| format!("GetFolderFromPathAsync::join: {e}"))?;
 
-    let context_buffer = build_context_buffer(&config.identity)?;
+    let context_buffer = build_context_buffer(identity_bytes)?;
     let info = StorageProviderSyncRootInfo::new()
         .map_err(|e| format!("StorageProviderSyncRootInfo::new: {e}"))?;
-    info.SetId(&HSTRING::from(sync_root_id))
+    info.SetId(&HSTRING::from(&sync_root_id))
         .map_err(|e| format!("SetId: {e}"))?;
     info.SetProviderId(PROVIDER_GUID)
         .map_err(|e| format!("SetProviderId: {e}"))?;
     info.SetDisplayNameResource(&HSTRING::from(&config.display_name))
         .map_err(|e| format!("SetDisplayNameResource: {e}"))?;
-    info.SetIconResource(&HSTRING::from(&config.icon_resource))
+    info.SetIconResource(&HSTRING::from(&normalized_icon))
         .map_err(|e| format!("SetIconResource: {e}"))?;
     info.SetVersion(&HSTRING::from(&config.version))
         .map_err(|e| format!("SetVersion: {e}"))?;
@@ -219,6 +242,7 @@ pub fn register_winrt_sync_root(config: &WinrtSyncRootConfig) -> Result<(), Stri
     apply_policies(&info)?;
     append_property_definitions(&info)?;
 
+    let _ = StorageProviderSyncRootManager::Unregister(&HSTRING::from(&sync_root_id));
     StorageProviderSyncRootManager::Register(&info)
         .map_err(|e| format!("StorageProviderSyncRootManager::Register: {e}"))
 }

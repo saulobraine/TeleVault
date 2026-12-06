@@ -515,9 +515,12 @@ export class CfApiRuntime {
       suppressed: suppressedPaths,
       log: this._cfg.log,
     });
-    this._lifecycle.start();
     this._running = true;
     this._cfg.log(`CfApi ativo: observando ${this._cfg.syncRootPath}`);
+    setImmediate(() => {
+      if (!this._running || this._stopRequested) return;
+      this._lifecycle?.start();
+    });
 
     // Run placeholder population, boot discovery, and Explorer integration asynchronously so start() and IPC estado never block.
     void manager.createPlaceholdersFromIndex().catch((err) => {

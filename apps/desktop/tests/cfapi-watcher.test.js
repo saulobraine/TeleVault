@@ -120,7 +120,7 @@ test('watcher: a directory created with files inside is attached immediately and
 test('watcher: maxDepth caps dynamic directory descent', async () => {
   const root = tmpRoot();
   const { events, onEvent } = collect();
-  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, maxDepth: 1, now: () => Date.now() });
+  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, maxDepth: 1, recursive: false, now: () => Date.now() });
   watcher.start();
   try {
     // Created level by level with a pause, so each directory is attached
@@ -365,4 +365,46 @@ test('bridge: retryPending reports retried only for ops actually attempted', asy
   // A path that recovered on its own is no longer dirty and must not be counted.
   await bridge.handle({ kind: 'create', path: '/root/ok.txt', at: 1000 });
   assert.deepEqual(await bridge.retryPending(), { retried: 0, recovered: 0 });
+});
+
+test('watcher win32: abre apenas 1 watch recursivo na raiz e faz zero readdirSync em subpastas placeholder', (t) => {
+  const root = tmpRoot();
+  fs.mkdirSync(path.join(root, 'ConservasBraine'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'Cursos', 'Modulo1'), { recursive: true });
+
+  const watchCalls = [];
+  const readdirCalls = [];
+  const fakeFs = {
+    watch(dir, opts, cb) {
+      watchCalls.push({ dir, opts, cb });
+      return { close() {} };
+    },
+    readdirSync(dir) {
+      readdirCalls.push(dir);
+      return [];
+    },
+    statSync(p) {
+      return fs.statSync(p);
+    },
+  };
+
+  const { onEvent } = collect();
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent,
+    recursive: true,
+    fsOps: fakeFs,
+  });
+
+  t.after(() => {
+    watcher.stop();
+    rmrf(root);
+  });
+
+  watcher.start();
+
+  assert.equal(watcher.watching, 1);
+  assert.equal(watchCalls.length, 1);
+  assert.equal(watchCalls[0].opts.recursive, true);
+  assert.equal(readdirCalls.length, 0);
 });
