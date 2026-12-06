@@ -429,3 +429,94 @@ test('UI renderiza botões de abrir arquivo e abrir pasta em itens concluídos e
   assert.equal(apiCalls.openDriveFile[0], '/Contratos/contrato.pdf');
   assert.equal(apiCalls.openDriveFolder[0], '/Contratos/contrato.pdf');
 });
+
+test('DriveTargetOpener resolve caminhos no modo cfapi usando mountPath sem exigir letra', async () => {
+  const openerPath = path.join(ROOT, 'src/main/drive-target-opener.js');
+  const shellCalls = { openPath: [], showItemInFolder: [] };
+  const mockElectron = {
+    shell: {
+      openPath(target) {
+        shellCalls.openPath.push(target);
+        return Promise.resolve('');
+      },
+      showItemInFolder(target) {
+        shellCalls.showItemInFolder.push(target);
+      },
+    },
+  };
+
+  const origLoad = Module._load;
+  delete require.cache[openerPath];
+  Module._load = function patchedLoad(request) {
+    if (request === 'electron') return mockElectron;
+    return origLoad.apply(this, arguments);
+  };
+  let DriveTargetOpener;
+  try {
+    ({ DriveTargetOpener } = require(openerPath));
+  } finally {
+    Module._load = origLoad;
+    delete require.cache[openerPath];
+  }
+
+  const syncRoot = 'C:\\Users\\admin\\TeleVault';
+  const opener = new DriveTargetOpener({
+    state: () => ({
+      mounted: { letter: '', mode: 'cfapi', mountPath: syncRoot },
+    }),
+  });
+
+  const openRoot = await opener.openMountPoint();
+  assert.equal(openRoot.ok, true);
+  assert.equal(shellCalls.openPath[0], syncRoot);
+
+  const openFile = await opener.openDriveFile('/Contratos/2026/contrato.pdf');
+  assert.equal(openFile.ok, true);
+  assert.equal(shellCalls.openPath[1], path.win32.join(syncRoot, '/Contratos/2026/contrato.pdf'));
+
+  const openFolder = await opener.openDriveFolder('/Contratos/2026/contrato.pdf');
+  assert.equal(openFolder.ok, true);
+  assert.equal(shellCalls.showItemInFolder[0], path.win32.join(syncRoot, '/Contratos/2026/contrato.pdf'));
+
+  const traversal = await opener.openDriveFile('../segredo.txt');
+  assert.equal(traversal.ok, false);
+});
+
+test('DriveTargetOpener resolve caminhos quando mountPath esta presente sem letter mesmo fora de mode=cfapi', async () => {
+  const openerPath = path.join(ROOT, 'src/main/drive-target-opener.js');
+  const shellCalls = { openPath: [] };
+  const mockElectron = {
+    shell: {
+      openPath(target) {
+        shellCalls.openPath.push(target);
+        return Promise.resolve('');
+      },
+      showItemInFolder() {},
+    },
+  };
+
+  const origLoad = Module._load;
+  delete require.cache[openerPath];
+  Module._load = function patchedLoad(request) {
+    if (request === 'electron') return mockElectron;
+    return origLoad.apply(this, arguments);
+  };
+  let DriveTargetOpener;
+  try {
+    ({ DriveTargetOpener } = require(openerPath));
+  } finally {
+    Module._load = origLoad;
+    delete require.cache[openerPath];
+  }
+
+  const syncRoot = 'D:\\Nuvem\\TeleVault';
+  const opener = new DriveTargetOpener({
+    state: () => ({
+      mounted: { letter: '', mode: 'native', mountPath: syncRoot },
+    }),
+  });
+
+  const res = await opener.openDriveFile('Notas/lista.txt');
+  assert.equal(res.ok, true);
+  assert.equal(shellCalls.openPath[0], path.win32.join(syncRoot, 'Notas/lista.txt'));
+});

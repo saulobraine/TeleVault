@@ -87,6 +87,7 @@ interface UpdateStatusState {
 interface MountedInfo {
   letter: string;
   mode?: string;
+  mountPath?: string;
 }
 
 interface ChannelInfo {
@@ -257,6 +258,8 @@ interface RendererState {
   channel?: ChannelInfo | null;
   mounted?: MountedInfo | null;
   mounting?: boolean;
+  mountMode?: string;
+  syncRootPath?: string;
   letter?: string;
   cacheSizeGB?: number;
   transfersSimultaneas?: number;
