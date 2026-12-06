@@ -376,48 +376,122 @@ export async function migrateTtlMessages(params: MigrateParams): Promise<Migrate
   };
 }
 
+export interface LoadedMigrationConfig {
+  apiId: number;
+  apiHash: string;
+  session: string;
+  channel: { id?: string; hash?: string } | undefined;
+  masterKey: Buffer | null;
+}
+
+export interface LoadConfigDeps {
+  isElectron?: boolean;
+  whenReady?: () => Promise<void>;
+  loadElectronConfig?: (configPath: string) => { data: Record<string, unknown> };
+  readPlainFile?: (configPath: string) => Record<string, unknown>;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** Converts a decrypted `masterKey` (Buffer, 64-char hex, or base64) into a 32-byte Buffer. */
+export function parseMasterKey(raw: unknown): Buffer | null {
+  if (Buffer.isBuffer(raw)) return raw.length === 32 ? raw : null;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^[0-9a-fA-F]{64}$/.test(trimmed)) return Buffer.from(trimmed, 'hex');
+  const decoded = Buffer.from(trimmed, 'base64');
+  return decoded.length === 32 ? decoded : null;
+}
+
 function readPlainConfig(configPath: string): Record<string, unknown> {
   if (!fs.existsSync(configPath)) throw new Error(`Arquivo de configuração não encontrado: ${configPath}`);
   return JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>;
 }
 
+async function awaitElectronReady(deps: LoadConfigDeps): Promise<void> {
+  if (deps.whenReady) {
+    await deps.whenReady();
+    return;
+  }
+  const { app } = require('electron') as { app: { whenReady: () => Promise<void> } };
+  await app.whenReady();
+}
+
+async function resolveRawConfig(configPath: string, deps: LoadConfigDeps): Promise<Record<string, unknown>> {
+  const isElectron = deps.isElectron ?? Boolean(process.versions.electron);
+  if (!isElectron) {
+    return deps.readPlainFile ? deps.readPlainFile(configPath) : readPlainConfig(configPath);
+  }
+  await awaitElectronReady(deps);
+  if (deps.loadElectronConfig) return deps.loadElectronConfig(configPath).data;
+  const { loadConfig } = require('../src/main/config-store') as typeof import('../src/main/config-store');
+  return loadConfig(configPath).data;
+}
+
+/**
+ * Loads TeleVault config, using Electron `safeStorage` (`loadConfig` after `app.whenReady()`)
+ * when running under Electron, or plain JSON + env vars when running under plain Node.js.
+ */
+export async function loadMigrationConfig(
+  configPath: string,
+  deps: LoadConfigDeps = {}
+): Promise<LoadedMigrationConfig> {
+  const raw = await resolveRawConfig(configPath, deps);
+  const env = deps.env ?? process.env;
+  return {
+    apiId: Number(raw.apiId || env.TELEVAULT_API_ID || 0),
+    apiHash: String(raw.apiHash || env.TELEVAULT_API_HASH || ''),
+    session: String(raw.session || env.TELEVAULT_SESSION || ''),
+    channel: raw.channel as { id?: string; hash?: string } | undefined,
+    masterKey: parseMasterKey(raw.masterKey ?? env.TELEVAULT_MASTER_KEY),
+  };
+}
+
+function quitElectronIfActive(): void {
+  if (!process.versions.electron) return;
+  try {
+    const { app } = require('electron') as { app: { quit: () => void } };
+    app.quit();
+  } catch {}
+}
+
 /** CLI entry point for standalone execution. */
 export async function runCli(argv: string[] = process.argv.slice(2)): Promise<void> {
-  const opts = parseCliArgs(argv);
-  const cfg = readPlainConfig(opts.configPath);
-  const apiId = Number(cfg.apiId || process.env.TELEVAULT_API_ID || 0);
-  const apiHash = String(cfg.apiHash || process.env.TELEVAULT_API_HASH || '');
-  const session = String(cfg.session || '');
-  const channel = cfg.channel as { id?: string; hash?: string } | undefined;
-
-  if (!apiId || !apiHash || !session || !channel?.id) {
-    throw new Error('Configuração incompleta (apiId/apiHash/session/channel).');
-  }
-
-  const index = new IndexStore(opts.indexPath);
-  if (!index.load()) throw new Error(`Índice não encontrado ou inválido: ${opts.indexPath}`);
-
-  const tg = new TelegramStorage({ apiId, apiHash, session, log: console.log });
-  await tg.connect();
   try {
-    await tg.ensureChannel(channel);
-    if (opts.apply && tg.peer) {
-      await ensureNoAutoDelete(tg.client, tg.peer, console.log);
+    const opts = parseCliArgs(argv);
+    const loaded = await loadMigrationConfig(opts.configPath);
+
+    if (!loaded.apiId || !loaded.apiHash || !loaded.session || !loaded.channel?.id) {
+      throw new Error('Configuração incompleta (apiId/apiHash/session/channel).');
     }
-    const report = await migrateTtlMessages({
-      client: tg.client,
-      index,
-      mainChannel: { type: 'channel', id: channel.id, hash: channel.hash },
-      apply: opts.apply,
-      confirmAppClosed: opts.confirmAppClosed,
-      deleteOld: opts.deleteOld,
-      batchSize: opts.batchSize,
-      backupIndexFn: (json) => tg.backupIndex(json, os.tmpdir(), null),
-      log: console.log,
-    });
-    console.log('Relatório de migração TTL:', JSON.stringify(report));
+
+    const index = new IndexStore(opts.indexPath);
+    if (!index.load()) throw new Error(`Índice não encontrado ou inválido: ${opts.indexPath}`);
+
+    const tg = new TelegramStorage({ apiId: loaded.apiId, apiHash: loaded.apiHash, session: loaded.session, log: console.log });
+    await tg.connect();
+    try {
+      await tg.ensureChannel(loaded.channel);
+      if (opts.apply && tg.peer) {
+        await ensureNoAutoDelete(tg.client, tg.peer, console.log);
+      }
+      const report = await migrateTtlMessages({
+        client: tg.client,
+        index,
+        mainChannel: { type: 'channel', id: loaded.channel.id, hash: loaded.channel.hash },
+        apply: opts.apply,
+        confirmAppClosed: opts.confirmAppClosed,
+        deleteOld: opts.deleteOld,
+        batchSize: opts.batchSize,
+        backupIndexFn: (json) => tg.backupIndex(json, os.tmpdir(), loaded.masterKey),
+        log: console.log,
+      });
+      console.log('Relatório de migração TTL:', JSON.stringify(report));
+    } finally {
+      await tg.disconnect();
+    }
   } finally {
-    await tg.disconnect();
+    quitElectronIfActive();
   }
 }
 

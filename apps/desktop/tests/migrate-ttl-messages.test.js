@@ -10,6 +10,8 @@ const { Api } = require('telegram');
 const { IndexStore } = require('../src/index-store');
 const {
   parseCliArgs,
+  parseMasterKey,
+  loadMigrationConfig,
   migrateTtlMessages,
 } = require('../scripts/migrate-ttl-messages');
 
@@ -271,4 +273,55 @@ test('migrateTtlMessages em --apply sem confirmAppClosed lanca erro de seguranca
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('loadMigrationConfig usa app.whenReady + loadConfig no Electron e converte masterKey base64/hex para Buffer', async () => {
+  const events = [];
+  const rawKey = Buffer.alloc(32, 0xab);
+  const loadedB64 = await loadMigrationConfig('C:\\fake\\config.json', {
+    isElectron: true,
+    whenReady: async () => { events.push('whenReady'); },
+    loadElectronConfig: (cfgPath) => {
+      events.push(`loadConfig:${cfgPath}`);
+      return {
+        file: cfgPath,
+        data: {
+          apiId: 98765,
+          apiHash: 'dec-api-hash',
+          session: 'dec-session-str',
+          masterKey: rawKey.toString('base64'),
+          channel: { id: '111', hash: '222' },
+        },
+      };
+    },
+    env: {},
+  });
+
+  assert.deepEqual(events, ['whenReady', 'loadConfig:C:\\fake\\config.json']);
+  assert.equal(loadedB64.apiId, 98765);
+  assert.equal(loadedB64.apiHash, 'dec-api-hash');
+  assert.equal(loadedB64.session, 'dec-session-str');
+  assert.deepEqual(loadedB64.channel, { id: '111', hash: '222' });
+  assert.ok(Buffer.isBuffer(loadedB64.masterKey));
+  assert.equal(loadedB64.masterKey.compare(rawKey), 0);
+
+  const hexBuf = parseMasterKey(rawKey.toString('hex'));
+  assert.ok(Buffer.isBuffer(hexBuf));
+  assert.equal(hexBuf.compare(rawKey), 0);
+
+  const loadedNode = await loadMigrationConfig('C:\\fake\\plain.json', {
+    isElectron: false,
+    readPlainFile: () => ({
+      apiId: 123,
+      channel: { id: '333', hash: '444' },
+    }),
+    env: {
+      TELEVAULT_API_HASH: 'env-hash',
+      TELEVAULT_SESSION: 'env-session',
+    },
+  });
+  assert.equal(loadedNode.apiId, 123);
+  assert.equal(loadedNode.apiHash, 'env-hash');
+  assert.equal(loadedNode.session, 'env-session');
+  assert.equal(loadedNode.masterKey, null);
 });
