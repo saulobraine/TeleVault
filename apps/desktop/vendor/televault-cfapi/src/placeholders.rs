@@ -25,11 +25,16 @@ use windows::Win32::Storage::CloudFilters::{
 };
 #[cfg(windows)]
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FindClose, FindFirstFileW, GetFileInformationByHandle,
-    BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
-    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_BASIC_INFO,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, OPEN_EXISTING, SYNCHRONIZE, WIN32_FIND_DATAW,
+    CreateFileW, FileStandardInfo, FindClose, FindFirstFileW, GetFileInformationByHandle,
+    GetFileInformationByHandleEx, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY,
+    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+    FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_WRITE_ATTRIBUTES, OPEN_EXISTING,
+    SYNCHRONIZE, WIN32_FIND_DATAW,
+};
+#[cfg(windows)]
+use windows::Win32::UI::Shell::{
+    SHChangeNotify, SHCNE_ID, SHCNE_UPDATEDIR, SHCNE_UPDATEITEM, SHCNF_PATHW,
 };
 
 /// Converts a u64 Windows FILETIME into the signed i64 expected by `FILE_BASIC_INFO`.
@@ -383,12 +388,18 @@ pub fn create_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
     let mtime_ms = cmd.get("mtimeMs").and_then(Value::as_u64).unwrap_or(creation_ms);
     let creation_ft = unix_ms_to_windows_file_time(creation_ms);
     let write_ft = unix_ms_to_windows_file_time(mtime_ms);
+    let file_attrs = online_only_placeholder_attributes(
+        false,
+        FILE_ATTRIBUTE_NORMAL.0,
+        FILE_ATTRIBUTE_DIRECTORY.0,
+        FILE_ATTRIBUTE_OFFLINE.0,
+    );
     let metadata = CF_FS_METADATA {
         BasicInfo: FILE_BASIC_INFO {
             CreationTime: creation_ft,
             LastAccessTime: write_ft,
             LastWriteTime: write_ft,
-            FileAttributes: FILE_ATTRIBUTE_NORMAL.0,
+            FileAttributes: file_attrs,
             ..Default::default()
         },
         FileSize: size as i64,
@@ -649,6 +660,19 @@ pub fn update_placeholder_identity(full_path: &Path, new_identity: &str) -> Resu
         )
         .map_err(|e| format!("CfUpdatePlaceholder {}: {e}", full_path.display()))
     }
+}
+
+/// Computes file attributes for online-only placeholders (`FILE_ATTRIBUTE_OFFLINE` on files, `FILE_ATTRIBUTE_DIRECTORY` on dirs).
+pub fn online_only_placeholder_attributes(
+    is_directory: bool,
+    file_attributes: u32,
+    directory_attribute: u32,
+    offline_attribute: u32,
+) -> u32 {
+    if is_directory {
+        return (file_attributes | directory_attribute) & !offline_attribute;
+    }
+    (file_attributes & !directory_attribute) | offline_attribute
 }
 
 /// Converts Windows FILETIME (100-ns intervals since 1601-01-01) into Unix epoch milliseconds.
@@ -949,6 +973,138 @@ pub fn rename_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
     }))
 }
 
+#[cfg(windows)]
+pub fn shell_notify_event_id(is_dir: bool) -> SHCNE_ID {
+    if is_dir {
+        return SHCNE_UPDATEDIR;
+    }
+    SHCNE_UPDATEITEM
+}
+
+/// Notifies Windows Explorer to refresh the icon/overlay of a SyncRoot item without flicker.
+#[cfg(windows)]
+pub fn notify_shell_item(root: &Path, cmd: &Value) -> Result<Value, String> {
+    let rel = cmd.get("path").and_then(Value::as_str).unwrap_or("");
+    let (full, _) = resolve_item_path(root, rel, true)?;
+    let is_dir = cmd
+        .get("isDir")
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| full.is_dir());
+    let wide_path = wide(&full.to_string_lossy());
+    unsafe {
+        SHChangeNotify(
+            shell_notify_event_id(is_dir),
+            SHCNF_PATHW,
+            Some(wide_path.as_ptr().cast()),
+            None,
+        );
+    }
+    Ok(json!({
+        "notified": true,
+        "path": rel,
+        "isDir": is_dir,
+    }))
+}
+
+#[cfg(windows)]
+fn file_allocation_size(handle: HANDLE) -> u64 {
+    let mut std_info = FILE_STANDARD_INFO::default();
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            FileStandardInfo,
+            (&mut std_info as *mut FILE_STANDARD_INFO).cast(),
+            std::mem::size_of::<FILE_STANDARD_INFO>() as u32,
+        )
+    }
+    .is_ok();
+    if !ok || std_info.AllocationSize <= 0 {
+        return 0;
+    }
+    std_info.AllocationSize as u64
+}
+
+#[cfg(windows)]
+fn relative_path_from_root(root: &Path, full_path: &Path) -> String {
+    full_path
+        .strip_prefix(root)
+        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| full_path.to_string_lossy().replace('\\', "/"))
+}
+
+#[cfg(windows)]
+fn collect_file_allocation_stat(root: &Path, file_path: &Path) -> Result<(u64, Option<Value>), String> {
+    let find_data = read_find_data(file_path)?;
+    let attrs = find_data.dwFileAttributes;
+    let state = unsafe { CfGetPlaceholderStateFromAttributeTag(attrs, find_data.dwReserved0) };
+    let is_placeholder = state.contains(CF_PLACEHOLDER_STATE_PLACEHOLDER);
+
+    let handle = open_metadata_handle(file_path)?;
+    let allocated_bytes = file_allocation_size(handle.0);
+
+    let mut pin_state = "inherit";
+    let mut in_sync = false;
+    if is_placeholder {
+        if let Some(basic) = read_basic_placeholder_info(handle.0) {
+            pin_state = pin_state_label(basic.PinState);
+            in_sync = basic.InSyncState == CF_IN_SYNC_STATE_IN_SYNC;
+        }
+    }
+
+    let recall_on_access = (attrs & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0) != 0;
+    let offline = (attrs & FILE_ATTRIBUTE_OFFLINE.0) != 0;
+    let is_hydrated = if is_placeholder {
+        !state.contains(CF_PLACEHOLDER_STATE_PARTIAL) && !recall_on_access && !offline
+    } else {
+        true
+    };
+
+    if !is_hydrated && allocated_bytes == 0 {
+        return Ok((0, None));
+    }
+
+    let ft_access = ((find_data.ftLastAccessTime.dwHighDateTime as i64) << 32)
+        | (find_data.ftLastAccessTime.dwLowDateTime as i64);
+    let last_access_ms = windows_file_time_to_unix_ms(ft_access);
+    let rel_path = relative_path_from_root(root, file_path);
+
+    Ok((
+        allocated_bytes,
+        Some(json!({
+            "path": rel_path,
+            "allocatedBytes": allocated_bytes,
+            "lastAccessMs": last_access_ms,
+            "pinState": pin_state,
+            "inSync": in_sync,
+        })),
+    ))
+}
+
+/// Walks the SyncRoot subtree, summing real NTFS `AllocationSize` and listing hydrated files.
+#[cfg(windows)]
+pub fn get_disk_allocation_stats(root: &Path, cmd: &Value) -> Result<Value, String> {
+    let rel = cmd.get("path").and_then(Value::as_str).unwrap_or("");
+    let (target, _) = resolve_item_path(root, rel, true)?;
+    let (_, files) = collect_subtree(&target)?;
+
+    let mut total_allocated_bytes = 0u64;
+    let mut hydrated_files = Vec::new();
+    for file_path in files {
+        let Ok((allocated, maybe_entry)) = collect_file_allocation_stat(root, &file_path) else {
+            continue;
+        };
+        total_allocated_bytes = total_allocated_bytes.saturating_add(allocated);
+        if let Some(entry) = maybe_entry {
+            hydrated_files.push(entry);
+        }
+    }
+
+    Ok(json!({
+        "totalAllocatedBytes": total_allocated_bytes,
+        "hydratedFiles": hydrated_files,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1030,5 +1186,59 @@ mod tests {
             build_update_flags(true, true),
             CF_UPDATE_FLAG_DEHYDRATE | CF_UPDATE_FLAG_MARK_IN_SYNC
         );
+    }
+
+    #[test]
+    fn online_only_attributes_mark_files_offline_and_keep_directories_without_offline() {
+        const DIR: u32 = 0x10;
+        const OFFLINE: u32 = 0x1000;
+        const NORMAL: u32 = 0x80;
+        assert_eq!(
+            online_only_placeholder_attributes(false, NORMAL, DIR, OFFLINE),
+            NORMAL | OFFLINE
+        );
+        assert_eq!(
+            online_only_placeholder_attributes(false, DIR | NORMAL, DIR, OFFLINE),
+            NORMAL | OFFLINE
+        );
+        assert_eq!(
+            online_only_placeholder_attributes(true, NORMAL | OFFLINE, DIR, OFFLINE),
+            NORMAL | DIR
+        );
+    }
+
+    #[test]
+    fn disk_allocation_stats_collects_real_allocation_size_for_temp_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "televault_alloc_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file_path = dir.join("sample.bin");
+        std::fs::write(&file_path, vec![0xABu8; 8192]).unwrap();
+
+        #[cfg(windows)]
+        {
+            let stats = get_disk_allocation_stats(&dir, &json!({})).expect("get_disk_allocation_stats");
+            let total = stats["totalAllocatedBytes"].as_u64().unwrap();
+            assert!(total >= 8192, "expected >= 8192 allocated bytes, got {total}");
+            let files = stats["hydratedFiles"].as_array().unwrap();
+            assert_eq!(files.len(), 1);
+            assert_eq!(files[0]["path"], "sample.bin");
+            assert!(files[0]["allocatedBytes"].as_u64().unwrap() >= 8192);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shell_notify_selects_dir_or_item_event_without_ambiguity() {
+        assert_eq!(shell_notify_event_id(true), SHCNE_UPDATEDIR);
+        assert_eq!(shell_notify_event_id(false), SHCNE_UPDATEITEM);
     }
 }

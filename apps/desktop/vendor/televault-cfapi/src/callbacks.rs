@@ -19,7 +19,8 @@ use crate::ipc::global_rpc;
 #[cfg(windows)]
 use crate::placeholders::{
     create_placeholder, dehydrate_placeholder, dehydrate_recursive, delete_placeholder,
-    get_placeholder_info, hydrate_placeholder, hydrate_recursive, placeholder_metadata,
+    get_disk_allocation_stats, get_placeholder_info, hydrate_placeholder, hydrate_recursive,
+    notify_shell_item, online_only_placeholder_attributes, placeholder_metadata,
     rename_placeholder, set_in_sync_state, set_pin_state, update_placeholder,
     update_placeholder_identity, wide, windows_file_time,
 };
@@ -51,7 +52,7 @@ use windows::Win32::Foundation::{NTSTATUS, STATUS_CLOUD_FILE_UNSUCCESSFUL};
 use windows::Win32::Storage::CloudFilters::*;
 #[cfg(windows)]
 use windows::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_BASIC_INFO,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_OFFLINE, FILE_BASIC_INFO,
 };
 
 /// Tracks active callback requests by `RequestKey` so cancellation aborts them promptly.
@@ -603,6 +604,9 @@ pub fn execute_command(cmd: &Value) -> Result<Value, String> {
         "updatePlaceholder" => with_registered_root(|root| update_placeholder(root, cmd)),
         "deletePlaceholder" => with_registered_root(|root| delete_placeholder(root, cmd)),
         "renamePlaceholder" => with_registered_root(|root| rename_placeholder(root, cmd)),
+        "notifyShellItem" => with_registered_root(|root| notify_shell_item(root, cmd)),
+        "reportSyncStatus" => report_sync_status(cmd),
+        "getDiskAllocationStats" => dispatch_disk_allocation_stats(cmd),
         "queryUsnJournal" => {
             let fallback_root = registered()
                 .lock()
@@ -1063,11 +1067,17 @@ unsafe extern "system" fn fetch_placeholders(
             } else {
                 format!("{}/{}", dir_rel, item.name)
             };
-            let (attributes, size) = placeholder_metadata(
+            let (raw_attributes, size) = placeholder_metadata(
                 item.is_dir,
                 item.size,
                 item.attributes,
                 FILE_ATTRIBUTE_DIRECTORY.0,
+            );
+            let attributes = online_only_placeholder_attributes(
+                item.is_dir,
+                raw_attributes,
+                FILE_ATTRIBUTE_DIRECTORY.0,
+                FILE_ATTRIBUTE_OFFLINE.0,
             );
             let basic_info = FILE_BASIC_INFO {
                 CreationTime: windows_file_time(item.creation_time),
@@ -1283,6 +1293,85 @@ unsafe fn build_fetch_job(
     })
 }
 
+#[cfg(windows)]
+fn dispatch_disk_allocation_stats(cmd: &Value) -> Result<Value, String> {
+    let registered_root = registered()
+        .lock()
+        .map_err(|_| "registration lock poisoned")?
+        .as_ref()
+        .map(|root| root._config.root.clone());
+
+    if let Some(root) = registered_root {
+        let requested = cmd.get("path").and_then(Value::as_str).unwrap_or("");
+        let root_str = root.to_string_lossy().replace('/', "\\");
+        let req_str = requested.replace('/', "\\");
+        if !requested.is_empty() && req_str.eq_ignore_ascii_case(root_str.trim_end_matches('\\')) {
+            return get_disk_allocation_stats(&root, &json!({}));
+        }
+        return get_disk_allocation_stats(&root, cmd);
+    }
+
+    let path_str = field_string(cmd, "path")?;
+    let target = PathBuf::from(path_str);
+    get_disk_allocation_stats(&target, &json!({}))
+}
+
+#[cfg(windows)]
+fn build_sync_status_buffer(message: &str, code: u32) -> Vec<u8> {
+    let header_size = std::mem::size_of::<CF_SYNC_STATUS>();
+    let utf16: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+    let desc_bytes = utf16.len() * 2;
+    let status = CF_SYNC_STATUS {
+        StructSize: header_size as u32,
+        Code: code,
+        DescriptionOffset: header_size as u32,
+        DescriptionLength: desc_bytes as u32,
+        ..Default::default()
+    };
+    let mut buf = vec![0u8; header_size + desc_bytes];
+    unsafe {
+        std::ptr::write_unaligned(buf.as_mut_ptr().cast::<CF_SYNC_STATUS>(), status);
+    }
+    for (idx, unit) in utf16.iter().enumerate() {
+        let pos = header_size + idx * 2;
+        buf[pos..pos + 2].copy_from_slice(&unit.to_le_bytes());
+    }
+    buf
+}
+
+#[cfg(windows)]
+fn report_sync_status(cmd: &Value) -> Result<Value, String> {
+    let message = cmd.get("message").and_then(Value::as_str).unwrap_or("");
+    let code = cmd.get("code").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let sync_root_path = {
+        let current = registered().lock().map_err(|_| "registration lock poisoned")?;
+        let root = current.as_ref().ok_or("SyncRoot is not registered")?;
+        if root.connection.is_none() {
+            return Err("SyncRoot connection is not active".into());
+        }
+        root._config.root.clone()
+    };
+    let root_wide = wide(&sync_root_path.to_string_lossy());
+
+    if message.is_empty() && code == 0 {
+        unsafe {
+            CfReportSyncStatus(PCWSTR::from_raw(root_wide.as_ptr()), None)
+                .map_err(|error| format!("CfReportSyncStatus clear: {error}"))?;
+        }
+        return Ok(json!({ "reported": true, "code": 0, "message": "" }));
+    }
+
+    let buf = build_sync_status_buffer(message, code);
+    unsafe {
+        CfReportSyncStatus(
+            PCWSTR::from_raw(root_wide.as_ptr()),
+            Some(buf.as_ptr().cast::<CF_SYNC_STATUS>()),
+        )
+        .map_err(|error| format!("CfReportSyncStatus: {error}"))?;
+    }
+    Ok(json!({ "reported": true, "code": code, "message": message }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1404,5 +1493,19 @@ mod tests {
             relative_path_from_callback(root, "C:", r"\Other\Outside.txt"),
             None
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn builds_cf_sync_status_buffer_with_utf16_description() {
+        let buf = build_sync_status_buffer("Sincronizando 3 arquivos", 42);
+        let header_size = std::mem::size_of::<CF_SYNC_STATUS>();
+        assert!(buf.len() > header_size);
+        let status = unsafe { std::ptr::read_unaligned(buf.as_ptr().cast::<CF_SYNC_STATUS>()) };
+        assert_eq!(status.StructSize as usize, header_size);
+        assert_eq!(status.Code, 42);
+        assert_eq!(status.DescriptionOffset as usize, header_size);
+        let expected_utf16: Vec<u16> = "Sincronizando 3 arquivos\0".encode_utf16().collect();
+        assert_eq!(status.DescriptionLength as usize, expected_utf16.len() * 2);
     }
 }

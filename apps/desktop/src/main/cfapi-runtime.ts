@@ -18,9 +18,57 @@ import type { PlaceholderOps } from '../cfapi/reconciler';
 import { runBootDiscovery } from '../cfapi/discovery';
 import type { DiskEntry, UsnChange, UsnSource } from '../cfapi/discovery';
 import { isExcludedPath } from '../cfapi/sync-exclude';
+import { FolderStatusAggregator } from '../cfapi/folder-status';
+import type { FolderStatusOptions } from '../cfapi/folder-status';
+import { CacheQuotaEvictor } from '../cfapi/cache-evictor';
+import type { EvictableEntry } from '../cfapi/cache-evictor';
 import * as brand from '../brand';
 
 export type SidecarSender = (cmd: Record<string, unknown>) => Promise<unknown>;
+
+export function createFolderStatusCallbacks(
+  send: SidecarSender,
+): Pick<FolderStatusOptions, 'setInSyncState' | 'notifyShellItem'> {
+  return {
+    setInSyncState: async (folderPath, inSync) => {
+      await send({ action: 'setInSyncState', path: folderPath, state: inSync ? 1 : 2 });
+    },
+    notifyShellItem: async (folderPath) => {
+      await send({ action: 'notifyShellItem', path: folderPath, isDir: true });
+    },
+  };
+}
+
+interface DiskAllocationStat {
+  path: string;
+  allocatedBytes: number;
+  lastAccessMs: number;
+  pinState?: PinState;
+  inSync?: boolean;
+}
+
+export async function collectEvictableEntries(
+  syncRootPath: string,
+  journal: SyncJournalStore,
+  send: SidecarSender,
+): Promise<EvictableEntry[]> {
+  const res = await send({ action: 'getDiskAllocationStats', path: syncRootPath }).catch(() => null) as {
+    totalAllocatedBytes?: number;
+    hydratedFiles?: DiskAllocationStat[];
+  } | null;
+  const stats = Array.isArray(res?.hydratedFiles) ? res.hydratedFiles : [];
+  return stats.map((stat) => {
+    const entry = journal.get(stat.path);
+    return {
+      path: stat.path,
+      size: stat.allocatedBytes,
+      hydrated: true,
+      inSync: stat.inSync ?? entry?.inSync ?? true,
+      pinState: stat.pinState ?? entry?.pinState ?? 'unspecified',
+      lastAccessMs: stat.lastAccessMs,
+    };
+  });
+}
 
 export function createSidecarPlaceholderOps(syncRootPath: string, send: SidecarSender): PlaceholderOps {
   return {
@@ -191,6 +239,8 @@ export class CfApiRuntime {
   private _journal: SyncJournalStore | null = null;
   private _suppressedPaths: SuppressedPaths | null = null;
   private _reconciler: CfApiReconciler | null = null;
+  private _folderStatus: FolderStatusAggregator | null = null;
+  private _cacheEvictor: CacheQuotaEvictor | null = null;
   private _running = false;
   private _starting = false;
   private _stopRequested = false;
@@ -265,29 +315,22 @@ export class CfApiRuntime {
     const send: SidecarSender = (cmd) => manager.sendCommand(cmd);
     const journal = new SyncJournalStore(path.join(this._cfg.syncRootPath, '.sync_journal.db'));
     const suppressedPaths = new SuppressedPaths(3000);
+    const folderStatus = new FolderStatusAggregator(createFolderStatusCallbacks(send));
+    const cacheSizeGB = Number((this._engine as { config?: { cacheSizeGB?: number } }).config?.cacheSizeGB ?? 10);
+    const cacheEvictor = new CacheQuotaEvictor({
+      cacheSizeGB,
+      dehydratePlaceholder: async (relPath) => {
+        await send({ action: 'dehydratePlaceholder', path: relPath });
+      },
+    });
     this._journal = journal;
     this._suppressedPaths = suppressedPaths;
+    this._folderStatus = folderStatus;
+    this._cacheEvictor = cacheEvictor;
     this._reconciler = new CfApiReconciler({
       journal,
       suppressedPaths,
       placeholderOps: createSidecarPlaceholderOps(this._cfg.syncRootPath, send),
-    });
-
-    const usnSource = createSidecarUsnSource(this._cfg.syncRootPath, send);
-    const diskEntries = await scanDiskEntries(this._cfg.syncRootPath, send);
-    await runBootDiscovery({
-      journal,
-      remoteEntries: [],
-      diskEntries,
-      usnSource,
-      onLocalCreate: async (relPath) => this._forwardLifecycleEvent({ event: 'fileClosed', path: relPath }),
-      onLocalEdit: async (relPath) => this._forwardLifecycleEvent({ event: 'fileClosed', path: relPath }),
-      onLocalRename: async (fromPath, toPath) => this._forwardLifecycleEvent({ event: 'renameCompleted', fromPath, path: toPath }),
-      onLocalDelete: async (relPath) => this._forwardLifecycleEvent({ event: 'deleteCompleted', path: relPath }),
-      onPinChange: async (relPath, pinState) => {
-        const action = pinState === 'pinned' ? 'hydratePlaceholder' : 'dehydratePlaceholder';
-        await send({ action, path: relPath });
-      },
     });
 
     // The bridge speaks plain WebDAV to the loopback server and forwards
@@ -311,7 +354,53 @@ export class CfApiRuntime {
     this._lifecycle.start();
     this._running = true;
     this._cfg.log(`CfApi ativo: observando ${this._cfg.syncRootPath}`);
+
+    // Run boot discovery asynchronously so start() and IPC estado never block.
+    void this._runBackgroundBootDiscovery(journal, send, cacheEvictor);
     return true;
+  }
+
+  private async _runBackgroundBootDiscovery(
+    journal: SyncJournalStore,
+    send: SidecarSender,
+    cacheEvictor: CacheQuotaEvictor,
+  ): Promise<void> {
+    try {
+      const usnSource = createSidecarUsnSource(this._cfg.syncRootPath, send);
+      const diskEntries = await scanDiskEntries(this._cfg.syncRootPath, send);
+      await runBootDiscovery({
+        journal,
+        remoteEntries: [],
+        diskEntries,
+        usnSource,
+        onLocalCreate: async (relPath) => {
+          this._folderStatus?.setFileState(relPath, 'pending');
+          this._forwardLifecycleEvent({ event: 'fileClosed', path: relPath });
+        },
+        onLocalEdit: async (relPath) => {
+          this._folderStatus?.setFileState(relPath, 'pending');
+          this._forwardLifecycleEvent({ event: 'fileClosed', path: relPath });
+        },
+        onLocalRename: async (fromPath, toPath) => {
+          this._folderStatus?.removeFile(fromPath);
+          this._folderStatus?.setFileState(toPath, 'pending');
+          this._forwardLifecycleEvent({ event: 'renameCompleted', fromPath, path: toPath });
+        },
+        onLocalDelete: async (relPath) => {
+          this._folderStatus?.removeFile(relPath);
+          this._forwardLifecycleEvent({ event: 'deleteCompleted', path: relPath });
+        },
+        onPinChange: async (relPath, pinState) => {
+          const action = pinState === 'pinned' ? 'hydratePlaceholder' : 'dehydratePlaceholder';
+          await send({ action, path: relPath });
+          this._folderStatus?.setFileState(relPath, pinState === 'pinned' ? 'pinned' : 'online-only');
+        },
+      });
+      const evictable = await collectEvictableEntries(this._cfg.syncRootPath, journal, send);
+      await cacheEvictor.evictIfNeeded(evictable);
+    } catch (err) {
+      this._cfg.log('CfApi boot discovery falhou:', err instanceof Error ? err.message : String(err));
+    }
   }
 
   private async _startImpl(): Promise<boolean> {
@@ -337,6 +426,8 @@ export class CfApiRuntime {
 
   private async _cleanup(): Promise<void> {
     this._running = false;
+    this._folderStatus?.dispose();
+    this._folderStatus = null;
     try {
       this._lifecycle?.stop();
     } catch {
