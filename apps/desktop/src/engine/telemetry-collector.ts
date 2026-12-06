@@ -118,6 +118,7 @@ interface ActiveItem {
   id?: string;
   path?: string;
   botName?: string;
+  error?: string;
   partsState?: PartProgressState[];
 }
 
@@ -148,6 +149,7 @@ export interface VisibleActivityItem {
   started: number;
   speedBps: number;
   botName?: string;
+  error?: string;
   partsState?: PartProgressState[];
 }
 
@@ -171,6 +173,7 @@ export function projectVisibleActivity(
         speedBps: a.speedBps as number || 0,
       };
       if (a.botName) projected.botName = a.botName;
+      if (a.error) projected.error = a.error;
       if (Array.isArray(a.partsState)) {
         projected.partsState = a.partsState.map((part) => ({ ...part }));
       }

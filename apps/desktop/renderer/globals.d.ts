@@ -141,6 +141,8 @@ interface TransferSnapshot {
   total: number;
   hash: string;
   started: number | null;
+  error?: string;
+  partsState?: TransferPartState[];
 }
 
 interface TransferHistoryEntry extends TransferSnapshot {
