@@ -4,7 +4,13 @@
 import fs = require('node:fs');
 import fsp = require('node:fs/promises');
 import path = require('node:path');
-import { clampTransfers } from '../mount';
+import {
+  clampTransfers,
+  clampLogicalPartMib,
+  resolveTuning,
+  toSerializableTuning,
+} from '../tuning';
+import type { SerializableTuning, Tuning } from '../tuning';
 import type { Mounter } from '../mount';
 import type { DriveServer } from '../webdav';
 import type { EngineConfig } from './engine-types';
@@ -21,6 +27,7 @@ export interface RuntimeOptions {
   transfersSimultaneas: number;
   syncRootPath: string;
   partSizeMib: number;
+  tuning: SerializableTuning;
 }
 
 interface OptionsManagerDeps {
@@ -35,6 +42,7 @@ interface OptionsManagerDeps {
   getVaultStatus: () => string;
   hasApi: () => boolean;
   setMiniaturas: (enabled: boolean) => void;
+  setTuning?: (tuning: Tuning) => void;
   mount: (letter?: string) => Promise<unknown>;
   unmount: () => Promise<void>;
   startServer: () => Promise<void>;
@@ -87,6 +95,14 @@ export class OptionsManager {
     return path.join(this.deps.dataDir, 'cache');
   }
 
+  _resolveConfigTuning(cfg: EngineConfig): Tuning {
+    const base = cfg.tuning && typeof cfg.tuning === 'object' ? cfg.tuning : {};
+    const merged: Record<string, unknown> = { ...base };
+    if (cfg.partSizeMib !== undefined) merged.logicalPartMib = cfg.partSizeMib;
+    if (cfg.transfersSimultaneas !== undefined) merged.transfers = cfg.transfersSimultaneas;
+    return resolveTuning(merged);
+  }
+
   read(): RuntimeOptions {
     const cfg = this.deps.getConfig();
     const cacheGb = cfg.cacheSizeGB || 10;
@@ -94,8 +110,7 @@ export class OptionsManager {
     const letter = cfg.letraPreferida || cfg.letter || 'T';
     const mountMode = cfg.modoMontagem || cfg.mountMode || 'auto';
     const syncRootPath = cfg.syncRootPath || '';
-    const rawMib = Number(cfg.partSizeMib);
-    const partSizeMib = Number.isFinite(rawMib) && rawMib >= 1 ? rawMib : 20;
+    const resolvedTuning = this._resolveConfigTuning(cfg);
     return {
       autoMount: cfg.autoMount !== false,
       autoStart: cfg.autoStart === true,
@@ -105,9 +120,10 @@ export class OptionsManager {
       letraPreferida: letter,
       modoMontagem: mountMode,
       miniaturas: cfg.miniaturas !== false,
-      transfersSimultaneas: clampTransfers(cfg.transfersSimultaneas),
+      transfersSimultaneas: resolvedTuning.transfers,
       syncRootPath,
-      partSizeMib,
+      partSizeMib: resolvedTuning.logicalPartMib,
+      tuning: toSerializableTuning(resolvedTuning),
     };
   }
 
@@ -129,12 +145,11 @@ export class OptionsManager {
     if ('autoMount' in o) cfg.autoMount = !!o.autoMount;
     if ('autoStart' in o) cfg.autoStart = !!o.autoStart;
     if ('miniaturas' in o) this.deps.setMiniaturas(!!o.miniaturas);
-    if ('transfersSimultaneas' in o) {
-      cfg.transfersSimultaneas = clampTransfers(o.transfersSimultaneas);
-      const server = this.deps.getServer();
-      if (server && typeof server.setMaxUploads === 'function') {
-        server.setMaxUploads(cfg.transfersSimultaneas);
-      }
+    const rawTransfers = 'transfersSimultaneas' in o
+      ? o.transfersSimultaneas
+      : ('transfers' in o ? o.transfers : undefined);
+    if (rawTransfers !== undefined) {
+      cfg.transfersSimultaneas = clampTransfers(rawTransfers);
     }
   }
 
@@ -157,12 +172,13 @@ export class OptionsManager {
         cfg.mountMode = mode;
       }
     }
-    const rawPartMib = 'partSizeMib' in o ? o.partSizeMib : undefined;
+    const rawPartMib = 'partSizeMib' in o
+      ? o.partSizeMib
+      : ('logicalPartMib' in o ? o.logicalPartMib : undefined);
     if (rawPartMib !== undefined) {
-      // Two sane values, both well under the 2 GiB per-message ceiling.
-      const mib = Math.round(Number(rawPartMib));
-      if (mib === 20 || mib === 100) cfg.partSizeMib = mib;
+      cfg.partSizeMib = clampLogicalPartMib(rawPartMib);
     }
+    this._applyTuningFields(o, cfg);
     this._applySyncRootOption(o, cfg);
     const rawCacheDir = 'pastaCache' in o ? o.pastaCache : ('cacheDir' in o ? o.cacheDir : undefined);
     if (rawCacheDir !== undefined) {
@@ -170,6 +186,40 @@ export class OptionsManager {
       cfg.pastaCache = trimmed || this.defaultCacheDir();
       cfg.cacheDir = cfg.pastaCache;
     }
+  }
+
+  _applyTuningFields(o: Record<string, unknown>, cfg: EngineConfig): void {
+    const existing = cfg.tuning && typeof cfg.tuning === 'object' ? cfg.tuning : {};
+    const incoming = o.tuning && typeof o.tuning === 'object' && !Array.isArray(o.tuning)
+      ? (o.tuning as Record<string, unknown>)
+      : {};
+    const merged: Record<string, unknown> = { ...existing, ...incoming };
+    if ('partSizeKib' in o && o.partSizeKib !== undefined) merged.partSizeKib = o.partSizeKib;
+    if ('partSizeMib' in o || 'logicalPartMib' in o) {
+      merged.logicalPartMib = cfg.partSizeMib;
+    } else if (incoming.logicalPartMib !== undefined || incoming.partSizeMib !== undefined) {
+      merged.logicalPartMib = clampLogicalPartMib(incoming.logicalPartMib ?? incoming.partSizeMib);
+    } else if (cfg.partSizeMib !== undefined) {
+      merged.logicalPartMib = cfg.partSizeMib;
+    }
+    if ('transfersSimultaneas' in o || 'transfers' in o) {
+      merged.transfers = cfg.transfersSimultaneas;
+    } else if (incoming.transfers !== undefined) {
+      merged.transfers = clampTransfers(incoming.transfers);
+    } else if (cfg.transfersSimultaneas !== undefined) {
+      merged.transfers = cfg.transfersSimultaneas;
+    }
+
+    const nextTuning = resolveTuning(merged);
+    cfg.tuning = toSerializableTuning(nextTuning);
+    cfg.partSizeMib = nextTuning.logicalPartMib;
+    cfg.transfersSimultaneas = nextTuning.transfers;
+
+    const server = this.deps.getServer();
+    if (server && typeof server.setMaxUploads === 'function') {
+      server.setMaxUploads(nextTuning.transfers);
+    }
+    this.deps.setTuning?.(nextTuning);
   }
 
   _applySyncRootOption(o: Record<string, unknown>, cfg: EngineConfig): void {
