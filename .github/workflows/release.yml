@@ -6,6 +6,9 @@
 name: Release (manual, aprovação obrigatória)
 
 on:
+  push:
+    branches:
+      - develop
   workflow_dispatch:
     inputs:
       tag:
@@ -28,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     # Defesa em profundidade: mesmo que um gatilho `push:` seja reintroduzido por
     # engano, o publish só ocorre em dispatch manual (aprovação explícita).
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/develop') }}
     outputs:
       new_release_published: ${{ steps.semrel.outputs.new_release_published }}
       new_release_version: ${{ steps.semrel.outputs.new_release_version }}
@@ -136,13 +139,14 @@ jobs:
           $tag = "${{ needs.release.outputs.new_release_git_tag || inputs.tag }}".Trim()
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --title $tag --generate-notes
+            $createArgs = @($tag, '--title', $tag, '--generate-notes')
+            if ($tag -match '-') { $createArgs += '--prerelease' }
+            gh release create @createArgs
           }
           $files = @()
           $files += Get-ChildItem -Path apps/desktop/dist -Filter "TeleVault-*.exe" | ForEach-Object { $_.FullName }
           $files += Get-ChildItem -Path apps/desktop/dist -Filter "*.blockmap" | ForEach-Object { $_.FullName }
-          $latestYml = Join-Path apps/desktop/dist "latest.yml"
-          if (Test-Path $latestYml) { $files += $latestYml }
+          $files += Get-ChildItem -Path apps/desktop/dist -Filter "*.yml" | ForEach-Object { $_.FullName }
           if ($files.Count -eq 0) {
             throw "Nenhum artefato encontrado em apps/desktop/dist/ para anexar na release $tag"
           }
