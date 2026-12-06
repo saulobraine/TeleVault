@@ -65,6 +65,7 @@ export interface NativeMountController {
   getCacheStats?(): Promise<NvmeCacheStats>;
   clearCache?(): Promise<{ evictedCount: number; freedBytes: number; mode?: string }>;
   performFileAction?(action: 'pin' | 'dehydrate' | 'syncFolder', relPath: string): Promise<{ ok: boolean; action: string; path: string }>;
+  status?(): { running?: boolean; pendingOps?: number };
 }
 
 /** Constructor options for {@link Engine}. */
