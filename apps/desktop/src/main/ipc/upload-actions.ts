@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as http from 'node:http';
 import { encodeRemotePath } from '../../cfapi/upload-bridge';
 import type { Engine } from '../../engine';
+import { clampTransfers } from '../../tuning';
 import { normalizeSafeRelativePath } from './drive-actions';
 
 export interface UploadFileRequestItem {
@@ -18,7 +19,9 @@ export interface ValidatedUploadItem {
 }
 
 export interface UploadActionsContext {
-  engine: Pick<Engine, 'vaultStatus' | 'server'>;
+  engine: Pick<Engine, 'vaultStatus' | 'server'> & {
+    config?: { transfersSimultaneas?: unknown };
+  };
 }
 
 export interface DriveServerEndpoint {
@@ -80,19 +83,37 @@ function sendMkcol(endpoint: DriveServerEndpoint, dirPath: string): Promise<void
   });
 }
 
+async function ensureSingleDirLocked(
+  endpoint: DriveServerEndpoint,
+  dirPath: string,
+  ensured: Set<string>,
+  dirLocks: Map<string, Promise<void>>,
+): Promise<void> {
+  if (ensured.has(dirPath)) return;
+  const inflight = dirLocks.get(dirPath);
+  if (inflight) {
+    await inflight;
+    return;
+  }
+  const op = sendMkcol(endpoint, dirPath)
+    .then(() => { ensured.add(dirPath); })
+    .finally(() => { dirLocks.delete(dirPath); });
+  dirLocks.set(dirPath, op);
+  await op;
+}
+
 async function ensureParentDirs(
   endpoint: DriveServerEndpoint,
   remotePath: string,
   ensured: Set<string>,
+  dirLocks: Map<string, Promise<void>> = new Map<string, Promise<void>>(),
 ): Promise<void> {
   const parts = remotePath.split('/').filter(Boolean);
   parts.pop();
   let current = '';
   for (const seg of parts) {
     current += `/${seg}`;
-    if (ensured.has(current)) continue;
-    await sendMkcol(endpoint, current);
-    ensured.add(current);
+    await ensureSingleDirLocked(endpoint, current, ensured, dirLocks);
   }
 }
 
@@ -158,9 +179,20 @@ export async function handleUploadArquivos(
   const endpoint = requireActiveDriveEndpoint(ctx);
   const items = rawItems.map((raw) => validateUploadItem((raw || {}) as UploadFileRequestItem));
   const ensuredDirs = new Set<string>();
-  for (const item of items) {
-    await ensureParentDirs(endpoint, item.remotePath, ensuredDirs);
-    await streamPutFile(endpoint, item);
-  }
+  const dirLocks = new Map<string, Promise<void>>();
+  const concurrency = Math.min(items.length, clampTransfers(ctx.engine.config?.transfersSimultaneas));
+  let cursor = 0;
+
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const idx = cursor++;
+      if (idx >= items.length) return;
+      const item = items[idx];
+      await ensureParentDirs(endpoint, item.remotePath, ensuredDirs, dirLocks);
+      await streamPutFile(endpoint, item);
+    }
+  };
+
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
   return { ok: true, uploaded: items.length };
 }

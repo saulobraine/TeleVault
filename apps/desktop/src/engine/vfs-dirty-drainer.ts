@@ -5,6 +5,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { WEBDAV_CACHE_DIR_RE } from '../mount/constants';
+import { clampTransfers } from '../tuning';
 
 export interface DirtyVfsEntry {
   metaPath: string;
@@ -16,6 +17,7 @@ export interface VfsDirtyDrainerOptions {
   getCacheDir: () => string;
   uploadFile: (entry: DirtyVfsEntry) => Promise<void>;
   scanEntries?: (cacheDir: string) => Promise<DirtyVfsEntry[]>;
+  getMaxConcurrent?: () => number;
   maxConcurrent?: number;
   log?: (...args: unknown[]) => void;
   onProgress?: () => void;
@@ -140,11 +142,12 @@ export async function markVfsEntryCleanAsync(metaPath: string): Promise<void> {
   }
 }
 
-/** Drains pending `cache/vfsMeta` dirty uploads through DriveServer with bounded concurrency. */
+/** Drains pending `cache/vfsMeta` dirty uploads through DriveServer with dynamic concurrency. */
 export class VfsDirtyDrainer {
   private readonly _opts: VfsDirtyDrainerOptions;
   private _runningPromise: Promise<void> | null = null;
   private _stopped = false;
+  private _spawnMore: (() => void) | null = null;
 
   constructor(opts: VfsDirtyDrainerOptions) {
     this._opts = opts;
@@ -155,12 +158,22 @@ export class VfsDirtyDrainer {
     if (this._runningPromise) return this._runningPromise;
     this._runningPromise = this._drain().finally(() => {
       this._runningPromise = null;
+      this._spawnMore = null;
     });
     return this._runningPromise;
   }
 
+  notifyConcurrencyChange(): void {
+    this._spawnMore?.();
+  }
+
   stop(): void {
     this._stopped = true;
+  }
+
+  private _targetConcurrency(): number {
+    const raw = this._opts.getMaxConcurrent ? this._opts.getMaxConcurrent() : this._opts.maxConcurrent;
+    return clampTransfers(raw);
   }
 
   private async _drain(): Promise<void> {
@@ -170,26 +183,47 @@ export class VfsDirtyDrainer {
     if (queue.length === 0) return;
 
     this._opts.log?.(`[vfs-drain] ${queue.length} arquivo(s) pendente(s) em vfsMeta; iniciando envio.`);
-    const concurrency = Math.max(1, Math.min(4, Number(this._opts.maxConcurrent) || 4));
     let cursor = 0;
+    let activeWorkers = 0;
 
-    const worker = async (): Promise<void> => {
-      while (!this._stopped) {
-        const idx = cursor++;
-        if (idx >= queue.length) return;
-        const entry = queue[idx];
+    await new Promise<void>((resolve) => {
+      const checkDone = (): void => {
+        if (activeWorkers === 0 && (this._stopped || cursor >= queue.length)) resolve();
+      };
+
+      const runWorker = async (): Promise<void> => {
         try {
-          await this._opts.uploadFile(entry);
-          await markVfsEntryCleanAsync(entry.metaPath);
-          this._opts.onProgress?.();
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          this._opts.log?.(`[vfs-drain] falha ao enviar ${entry.remotePath}: ${msg}`);
+          while (!this._stopped) {
+            if (activeWorkers > this._targetConcurrency()) return;
+            const idx = cursor++;
+            if (idx >= queue.length) return;
+            const entry = queue[idx];
+            try {
+              await this._opts.uploadFile(entry);
+              await markVfsEntryCleanAsync(entry.metaPath);
+              this._opts.onProgress?.();
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              this._opts.log?.(`[vfs-drain] falha ao enviar ${entry.remotePath}: ${msg}`);
+            }
+          }
+        } finally {
+          activeWorkers--;
+          checkDone();
         }
-      }
-    };
+      };
 
-    const workers = Array.from({ length: Math.min(concurrency, queue.length) }, () => worker());
-    await Promise.all(workers);
+      const spawnMore = (): void => {
+        const target = Math.min(this._targetConcurrency(), queue.length - cursor + activeWorkers);
+        while (!this._stopped && cursor < queue.length && activeWorkers < target) {
+          activeWorkers++;
+          void runWorker();
+        }
+        checkDone();
+      };
+
+      this._spawnMore = spawnMore;
+      spawnMore();
+    });
   }
 }
