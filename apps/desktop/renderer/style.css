@@ -460,11 +460,13 @@ nav { display: flex; flex-direction: column; gap: 4px; }
 .footer-seal footer { font: 500 10px/12px "JetBrains Mono", Consolas, monospace; color: var(--suave); }
 .footer-ico { width: 12px; height: 12px; color: var(--ciano); }
 
-/* Main Scrollable Area */
+/* Layout de Transferencias em 100% da altura */
 main {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
   scroll-behavior: smooth;
   padding: var(--space-lg);
   background: var(--lowest);
@@ -477,10 +479,13 @@ main {
 .screen {
   width: 100%;
   margin: 0 auto;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
 }
+#screenTransfers:not(.hidden) { flex: 1; min-height: 0; overflow: hidden; }
+#cardTransfers { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 h1 { margin: 0; font-size: var(--fs-headline-lg); line-height: var(--lh-headline-lg); font-weight: 600; letter-spacing: -0.02em; color: var(--texto); }
 h2 { margin: 0; font-size: var(--fs-headline-sm); line-height: var(--lh-headline-sm); font-weight: 600; color: var(--texto); }
@@ -825,9 +830,11 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 #filesList::-webkit-scrollbar-thumb { background: var(--highest); border-radius: 999px; }
 #filesList::-webkit-scrollbar-thumb:hover { background: var(--outline-var); }
 
-/* Same reason as #filesList: the active queue can be hundreds of rows. */
+/* Same reason as #filesList: the active queue fills remaining height and scrolls internally. */
 #activityList {
-  max-height: 46vh;
+  flex: 1;
+  min-height: 0;
+  max-height: none;
   overflow-y: auto;
   overscroll-behavior: contain;
 }

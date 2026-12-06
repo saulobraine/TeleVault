@@ -1,0 +1,188 @@
+'use strict';
+// Real per-bot MTProto sessions so each accelerator bot owns its own auth_key,
+// TCP connection, and FLOOD_WAIT bucket independent of the primary user account.
+
+import { TelegramClient, Api } from 'telegram';
+import { StringSession } from 'telegram/sessions';
+import type { Tuning } from '../tuning';
+import type { TgClient, TgMessage, TgUser } from './protocol';
+import { MediaDcConnectionPool } from './media-dc-pool';
+import brand = require('../brand');
+
+export type BotTgClient = Pick<TgClient, 'disconnect' | 'getSender' | 'sendFile' | 'invoke'> & {
+  session?: { dcId?: number; save?: () => string };
+  getInputEntity?: (entity: unknown) => Promise<unknown>;
+};
+
+export interface BotSessionClient {
+  readonly client: BotTgClient;
+  readonly pool: MediaDcConnectionPool;
+  readonly peerCache: Map<string, unknown>;
+}
+
+export type BotSessionFactory = (
+  token: string,
+  opts: { apiId: number; apiHash: string; tuning: Tuning; log: (...args: unknown[]) => void },
+) => Promise<{ client: BotTgClient; pool: MediaDcConnectionPool }>;
+
+export interface BotSessionManagerOptions {
+  apiId: number;
+  apiHash: string;
+  getTuning: () => Tuning;
+  log?: (...args: unknown[]) => void;
+  createSession?: BotSessionFactory;
+}
+
+export const BOT_ADMIN_ERR_RE = /CHAT_ADMIN_REQUIRED|CHANNEL_PRIVATE|PEER_ID_INVALID/i;
+
+function peerCacheKey(peer: unknown): string {
+  const rec = peer as { channelId?: unknown; accessHash?: unknown; chatId?: unknown } | null;
+  if (!rec || typeof rec !== 'object') return String(peer ?? 'default');
+  if (rec.channelId !== undefined) return `ch:${String(rec.channelId)}:${String(rec.accessHash ?? '')}`;
+  if (rec.chatId !== undefined) return `chat:${String(rec.chatId)}`;
+  return 'default';
+}
+
+function adaptBotClient(raw: TelegramClient): BotTgClient {
+  const toTgMessage = (msg: Api.Message): TgMessage => ({
+    ...Object.fromEntries(Object.entries(msg)),
+    id: Number(msg.id),
+    date: msg.date,
+    message: msg.message,
+  });
+  return {
+    session: { dcId: raw.session?.dcId, save: () => String(raw.session?.save() ?? '') },
+    disconnect: () => raw.disconnect(),
+    getInputEntity: (e: unknown) => raw.getInputEntity(e as never),
+    invoke: (req: unknown) => raw.invoke(req as Parameters<TelegramClient['invoke']>[0]),
+    sendFile: async (peer: unknown, opts: Record<string, unknown>) => toTgMessage(await raw.sendFile(peer as never, opts as never)),
+    getSender: (dcId?: number) => raw.getSender(dcId as number) as Promise<ReturnType<TgClient['getSender']> extends Promise<infer R> ? R : never>,
+  };
+}
+
+async function defaultCreateBotSession(
+  token: string,
+  opts: { apiId: number; apiHash: string; tuning: Tuning; log: (...args: unknown[]) => void },
+): Promise<{ client: BotTgClient; pool: MediaDcConnectionPool }> {
+  const raw = new TelegramClient(new StringSession(''), opts.apiId, opts.apiHash, {
+    connectionRetries: 5,
+    autoReconnect: true,
+    deviceModel: brand.deviceModel,
+    appVersion: brand.appVersion,
+    systemVersion: 'Windows',
+  });
+  raw.setLogLevel('error' as Parameters<TelegramClient['setLogLevel']>[0]);
+  await raw.start({ botAuthToken: token });
+  const client = adaptBotClient(raw);
+  const dcId = Number(raw.session?.dcId || 1);
+  const t = opts.tuning;
+  const pool = new MediaDcConnectionPool({
+    client,
+    dcId,
+    mainDcId: dcId,
+    lanes: t.uploadLanes,
+    minIntervalMs: t.minIntervalMs,
+    startIntervalMs: t.startIntervalMs,
+    maxIntervalMs: t.maxIntervalMs,
+    floodIntervalMs: t.floodIntervalMs,
+    floodMarginMs: t.floodMarginMs,
+    jitterMs: t.jitterMs,
+    cooldownMs: t.cooldownMs,
+    increaseFactor: t.increaseFactor,
+    decayFactor: t.decayFactor,
+    decayEvery: t.decayEvery,
+    log: opts.log,
+  });
+  return { client, pool };
+}
+
+/** Manages lazily-authenticated MTProto bot sessions and per-bot InputPeer caches. */
+export class BotSessionManager {
+  private readonly _opts: BotSessionManagerOptions;
+  private readonly _sessions = new Map<string, Promise<BotSessionClient>>();
+  private readonly _resolved = new Map<string, BotSessionClient>();
+  private readonly _disabled = new Map<string, string>();
+  private readonly _log: (...args: unknown[]) => void;
+
+  constructor(opts: BotSessionManagerOptions) {
+    this._opts = opts;
+    this._log = opts.log ?? (() => {});
+  }
+
+  isBotDisabled(id: string): boolean {
+    return this._disabled.has(id);
+  }
+
+  disableBot(id: string, name: string, reason: string): void {
+    if (this._disabled.has(id)) return;
+    this._disabled.set(id, reason);
+    this._log(`Bot ${name} precisa ser administrador do canal privado (${reason}). Desabilitado nesta sessão.`);
+  }
+
+  async getOrCreateSession(bot: { id: string; name: string; token: string }): Promise<BotSessionClient> {
+    const existing = this._sessions.get(bot.token);
+    if (existing) return existing;
+
+    const factory = this._opts.createSession ?? defaultCreateBotSession;
+    const pending = factory(bot.token, {
+      apiId: this._opts.apiId,
+      apiHash: this._opts.apiHash,
+      tuning: this._opts.getTuning(),
+      log: this._log,
+    }).then((res) => {
+      const entry: BotSessionClient = { client: res.client, pool: res.pool, peerCache: new Map() };
+      this._resolved.set(bot.token, entry);
+      return entry;
+    }).catch((err) => {
+      this._sessions.delete(bot.token);
+      const reason = (err as { errorMessage?: string; message?: string })?.errorMessage
+        || (err instanceof Error ? err.message : String(err));
+      this.disableBot(bot.id, bot.name, reason);
+      throw err;
+    });
+
+    this._sessions.set(bot.token, pending);
+    return pending;
+  }
+
+  async resolvePeerForBot(session: BotSessionClient, primaryPeer: unknown): Promise<unknown> {
+    if (!primaryPeer) return primaryPeer;
+    const key = peerCacheKey(primaryPeer);
+    const cached = session.peerCache.get(key);
+    if (cached) return cached;
+
+    const client = session.client as TgClient & {
+      getInputEntity?: (entity: unknown) => Promise<unknown>;
+      invoke?: (req: unknown) => Promise<{ chats?: unknown[] }>;
+    };
+    if (typeof client.getInputEntity === 'function') {
+      try {
+        const entity = await client.getInputEntity(primaryPeer);
+        session.peerCache.set(key, entity);
+        return entity;
+      } catch {
+        // Fallback to channels.GetChannels below
+      }
+    }
+    if (typeof client.invoke === 'function') {
+      const res = (await client.invoke(new Api.channels.GetChannels({ id: [primaryPeer as Api.TypeInputChannel] }))) as { chats?: unknown[] } | null;
+      const chat = Array.isArray(res?.chats) ? res.chats[0] : null;
+      if (chat) {
+        session.peerCache.set(key, chat);
+        return chat;
+      }
+    }
+    session.peerCache.set(key, primaryPeer);
+    return primaryPeer;
+  }
+
+  async disposeAll(): Promise<void> {
+    const sessions = [...this._resolved.values()];
+    this._sessions.clear();
+    this._resolved.clear();
+    this._disabled.clear();
+    for (const s of sessions) {
+      try { await s.client.disconnect(); } catch {}
+    }
+  }
+}

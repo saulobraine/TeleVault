@@ -4,17 +4,21 @@
 
 import { MediaDcConnectionPool } from './media-dc-pool';
 import type { PoolLane, SenderProvider } from './media-dc-pool';
-import type { TgSender } from './protocol';
+import type { TgClient, TgSender } from './protocol';
+import type { BotSessionManager, BotTgClient } from './bot-sessions';
 
 export interface BotPoolEntry {
   readonly id: string;
   readonly name: string;
   readonly token: string | null;
   readonly isPrimary: boolean;
-  readonly pool: MediaDcConnectionPool;
+  pool: MediaDcConnectionPool;
+  client?: BotTgClient;
   rateLimitedUntil: number;
   inFlight: number;
   floods: number;
+  isDisabled?: boolean;
+  disabledReason?: string;
 }
 
 export interface BotPoolInputEntry {
@@ -30,8 +34,10 @@ export interface BotLease {
 
 export interface BotPoolOptions {
   primaryPool: MediaDcConnectionPool;
+  primaryClient?: BotTgClient;
   tokens?: readonly string[];
   bots?: readonly BotPoolInputEntry[];
+  sessionManager?: BotSessionManager;
   createBotPool?: (token: string, index: number) => MediaDcConnectionPool;
   createBotClient?: (token: string, index: number) => SenderProvider;
   lanesPerBot?: number;
@@ -93,16 +99,19 @@ export class BotPool {
   private readonly _primary: BotPoolEntry;
   private readonly _now: () => number;
   private readonly _log: (...args: unknown[]) => void;
+  private readonly _sessionManager?: BotSessionManager;
 
   constructor(options: BotPoolOptions) {
     this._now = options.now ?? Date.now;
     this._log = options.log ?? (() => {});
+    this._sessionManager = options.sessionManager;
     this._primary = {
       id: 'primary',
       name: 'Principal',
       token: null,
       isPrimary: true,
       pool: options.primaryPool,
+      client: options.primaryClient,
       rateLimitedUntil: 0,
       inFlight: 0,
       floods: 0,
@@ -115,7 +124,7 @@ export class BotPool {
   private _buildBotEntry(bot: { id: string; name: string; token: string }, index: number, options: BotPoolOptions): BotPoolEntry {
     const pool = options.createBotPool
       ? options.createBotPool(bot.token, index)
-      : this._defaultPoolForBot(bot.token, index, options);
+      : (this._sessionManager ? options.primaryPool : this._defaultPoolForBot(bot.token, index, options));
     return {
       id: bot.id,
       name: bot.name,
@@ -125,6 +134,7 @@ export class BotPool {
       rateLimitedUntil: 0,
       inFlight: 0,
       floods: 0,
+      isDisabled: this._sessionManager?.isBotDisabled(bot.id) ?? false,
     };
   }
 
@@ -156,13 +166,45 @@ export class BotPool {
     return this._entries;
   }
 
-  /** Selects a free bot first, then free primary, then the entry recovering soonest. */
+  primaryEntry(): BotPoolEntry {
+    return this._primary;
+  }
+
+  disableBot(botId: string, reason: string): void {
+    const entry = this._entries.find((item) => item.id === botId);
+    if (!entry || entry.isPrimary) return;
+    entry.isDisabled = true;
+    entry.disabledReason = reason;
+    this._sessionManager?.disableBot(entry.id, entry.name, reason);
+  }
+
+  /** Selects a free healthy bot first, then free primary, then the entry recovering soonest. */
   selectBot(): BotPoolEntry {
     const now = this._now();
-    const freeBots = this._entries.filter((entry) => !entry.isPrimary && entry.rateLimitedUntil <= now);
+    const enabled = this._entries.filter((entry) => !entry.isDisabled);
+    const freeBots = enabled.filter((entry) => !entry.isPrimary && entry.rateLimitedUntil <= now);
     if (freeBots.length > 0) return pickLeastBusy(freeBots);
     if (this._primary.rateLimitedUntil <= now) return this._primary;
-    return pickSoonestRecovery(this._entries);
+    return pickSoonestRecovery(enabled.length > 0 ? enabled : [this._primary]);
+  }
+
+  async acquireEntry(): Promise<BotPoolEntry> {
+    const selected = this.selectBot();
+    if (selected.isPrimary || !selected.token || !this._sessionManager) return selected;
+    try {
+      const session = await this._sessionManager.getOrCreateSession({
+        id: selected.id,
+        name: selected.name,
+        token: selected.token,
+      });
+      selected.client = session.client;
+      selected.pool = session.pool;
+      return selected;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.disableBot(selected.id, msg);
+      return this._primary;
+    }
   }
 
   async acquire(): Promise<BotLease> {
