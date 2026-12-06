@@ -2,7 +2,7 @@
 import type { IncomingMessage } from 'node:http';
 import type { WriteStream } from 'node:fs';
 import type { IndexStore, IndexNode, IndexPart, ChatRef } from '../index-store';
-import type { BlockChunkEncryptor } from '../crypto';
+import type { BlockChunkEncryptor, EncryptedEnvelope } from '../crypto';
 import type { UploadPool } from './upload-pool';
 
 /** Error-like shape read from caught values and thrown objects. */
@@ -86,6 +86,7 @@ export interface DriveServerOptions {
   /** Logical part size in MiB; one part = one Telegram message. */
   getPartSizeMib?: () => number;
   maxUploads?: unknown;
+  checkpointDir?: string;
 }
 
 /** Live transfer tracker shown in the UI. */
@@ -133,6 +134,10 @@ export interface PutPartMeta {
 export interface PutState {
   fileId: string;
   fileKey: Buffer;
+  wrappedKey: EncryptedEnvelope | null;
+  startEpoch: number;
+  partSizeMib: number;
+  contentSha256: string;
   tmpId: string;
   partsMeta: PutPartMeta[];
   uploadedParts: IndexPart[];
@@ -167,6 +172,7 @@ export interface DriveContext {
   storage: WebdavStorage | null;
   hooks: DriveHooks;
   tmpDir: string;
+  checkpointDir?: string;
   token: string | null;
   log: (...args: unknown[]) => void;
   onActivity: () => void;

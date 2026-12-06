@@ -1,6 +1,7 @@
 // Loopback WebDAV server lifecycle and request entry point.
 import http = require('node:http');
 import fs = require('node:fs');
+import path = require('node:path');
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { IndexStore, IndexPart } from '../index-store';
@@ -46,6 +47,7 @@ export class DriveServer implements DriveContext {
   hooks: DriveHooks;
   storage: WebdavStorage | null;
   tmpDir: string;
+  checkpointDir: string;
   token: string | null;
   log: (...args: unknown[]) => void;
   onActivity: () => void;
@@ -74,11 +76,13 @@ export class DriveServer implements DriveContext {
     getVaultEpoch,
     getPartSizeMib,
     maxUploads,
+    checkpointDir,
   }: DriveServerOptions) {
     this.index = index;
     this.hooks = hooks || {};
     this.storage = storage || null;
     this.tmpDir = tmpDir;
+    this.checkpointDir = checkpointDir || path.join(tmpDir, 'checkpoints');
     this.token = token || null;
     this.log = log || (() => {});
     this.onActivity = onActivity || (() => {});
