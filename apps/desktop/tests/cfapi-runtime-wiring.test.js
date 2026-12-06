@@ -12,7 +12,9 @@ const {
   scanDiskEntries,
   createFolderStatusCallbacks,
   collectEvictableEntries,
+  registerExplorerIntegration,
 } = require('../src/main/cfapi-runtime');
+const { NavigationPaneHelper } = require('../src/cfapi/navigation-pane');
 const { SyncRootWatcher } = require('../src/cfapi/watcher');
 const { SuppressedPaths } = require('../src/cfapi/reconciler');
 const { SyncJournalStore } = require('../src/cfapi/sync-journal');
@@ -177,4 +179,50 @@ test('collectEvictableEntries queries getDiskAllocationStats and merges journal 
   });
 
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('registerExplorerIntegration calls ensureRootDesktopIni and NavigationPaneHelper without throwing', async () => {
+  const sent = [];
+  const regCalls = [];
+  const fakeNav = new NavigationPaneHelper({
+    setString: async (k, n, v) => { regCalls.push(['str', k, n, v]); },
+    setDword: async (k, n, v) => { regCalls.push(['dword', k, n, v]); },
+    deleteTree: async () => {},
+  });
+
+  await registerExplorerIntegration({
+    syncRootPath: 'C:\\Users\\admin\\TeleVault',
+    iconPath: 'C:\\Program Files\\TeleVault\\icon.ico',
+    send: async (cmd) => { sent.push(cmd); return {}; },
+    navPane: fakeNav,
+    log: () => {},
+  });
+
+  assert.equal(sent[0].action, 'ensureRootDesktopIni');
+  assert.equal(sent[0].iconPath, 'C:\\Program Files\\TeleVault\\icon.ico');
+  assert.ok(regCalls.length > 0);
+});
+
+test('registerExplorerIntegration calls ensureRootDesktopIni with path (not syncRootPath) and NavigationPaneHelper', async () => {
+  const sent = [];
+  const regCalls = [];
+  const fakeNav = new NavigationPaneHelper({
+    setString: async (k, n, v) => { regCalls.push(['str', k, n, v]); },
+    setDword: async (k, n, v) => { regCalls.push(['dword', k, n, v]); },
+    deleteTree: async () => {},
+  });
+
+  await registerExplorerIntegration({
+    syncRootPath: 'C:\\Users\\admin\\TeleVault',
+    iconPath: 'C:\\Program Files\\TeleVault\\icon.ico',
+    send: async (cmd) => { sent.push(cmd); return {}; },
+    navPane: fakeNav,
+    log: () => {},
+  });
+
+  assert.equal(sent[0].action, 'ensureRootDesktopIni');
+  assert.equal(sent[0].path, 'C:\\Users\\admin\\TeleVault');
+  assert.equal(sent[0].syncRootPath, undefined);
+  assert.equal(sent[0].iconPath, 'C:\\Program Files\\TeleVault\\icon.ico');
+  assert.ok(regCalls.length > 0);
 });
