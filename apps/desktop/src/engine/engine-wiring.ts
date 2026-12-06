@@ -42,8 +42,14 @@ export function createVaultManager(engine: Engine): VaultManager {
       if (engine.status === 'conectado' && engine.onLoggedIn) engine.onLoggedIn();
     },
     onLockUnmount: async () => {
-      if (engine._mountPromise) await engine._mountPromise.catch(() => {});
-      if (engine.mounter.letter) await engine.unmount().catch(() => {});
+      if (engine._isNativeMounted() || engine._isNativeStarting()) {
+        await engine._nativeMount?.stop().catch(() => {});
+        engine._resetMountedStatus();
+        engine._emit();
+      }
+      if (engine.mounter.letter) {
+        await engine.unmount().catch(() => {});
+      }
     },
   });
 }
@@ -80,6 +86,8 @@ export function createOptionsManager(engine: Engine): OptionsManager {
     saveConfig: (cfg) => engine.saveConfig(cfg),
     getServer: () => engine.server,
     getMounter: () => engine.mounter,
+    isNativeMounted: () => engine._isNativeMounted(),
+    setNativeSyncRootPath: (syncRootPath: string) => engine._nativeMount?.setSyncRootPath?.(syncRootPath),
     getStatus: () => engine.status,
     getVaultStatus: () => engine.vaultStatus(),
     hasApi: () => Boolean(engine._api()),

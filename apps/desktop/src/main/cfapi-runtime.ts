@@ -2,6 +2,7 @@
 // CfApi runtime wiring: builds the sidecar manager, the WebDAV bridge and the watcher.
 
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import type { Engine } from '../engine';
 import { CfApiManager } from '../cfapi';
@@ -17,20 +18,43 @@ export interface CfApiRuntimeConfig {
   onStateChange?: () => void;
 }
 
+export interface DefaultSyncRootDeps {
+  homedir?: () => string;
+  appData?: string;
+  existsSync?: (targetPath: string) => boolean;
+  readdirSync?: (targetPath: string) => string[];
+}
+
+function hasDirectoryContent(
+  directoryPath: string,
+  existsSync: (targetPath: string) => boolean,
+  readdirSync: (targetPath: string) => string[],
+): boolean {
+  if (!existsSync(directoryPath)) return false;
+  try {
+    return readdirSync(directoryPath).length > 0;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Single source of truth for the SyncRoot folder. Must match build/installer.nsh,
- * which registers `$APPDATA\TeleVault`. Callers must not pass their own base:
- * a second spelling of this path is what made the installer and the runtime
- * disagree before.
+ * Single source of truth for the SyncRoot folder. New installs use
+ * `%USERPROFILE%\TeleVault`, while existing `%APPDATA%\TeleVault\SyncRoot`
+ * folders that already contain data are preserved to avoid orphaning user data.
  */
-export function defaultSyncRootPath(): string {
-  const appData = process.env.APPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Roaming');
-  // Must NOT be brand.rootDisplayName ("TeleVault"): on NTFS that is the SAME
-  // folder as the app's own APPDATA/televault directory, which holds dados/,
-  // logs/ and config. Registering it as a SyncRoot made the watcher observe the
-  // app's own log file and loop on "placeholder path must be relative".
-  // A nested folder keeps the sync folder and the app data apart.
-  return path.join(appData, brand.rootDisplayName, 'SyncRoot');
+export function defaultSyncRootPath(deps: DefaultSyncRootDeps = {}): string {
+  const resolveHome = deps.homedir ?? os.homedir;
+  const homeDir = resolveHome();
+  const appData = deps.appData
+    ?? (process.env.APPDATA || path.join(process.env.USERPROFILE || homeDir, 'AppData', 'Roaming'));
+  const existsSync = deps.existsSync ?? fs.existsSync;
+  const readdirSync = deps.readdirSync ?? ((targetPath: string) => fs.readdirSync(targetPath));
+
+  const legacyPath = path.join(appData, brand.rootDisplayName, 'SyncRoot');
+  if (hasDirectoryContent(legacyPath, existsSync, readdirSync)) return legacyPath;
+
+  return path.join(homeDir, brand.rootDisplayName);
 }
 
 /**
@@ -43,6 +67,9 @@ export class CfApiRuntime {
   private _manager: CfApiManager | null = null;
   private _lifecycle: CfApiLifecycle | null = null;
   private _running = false;
+  private _starting = false;
+  private _stopRequested = false;
+  private _startPromise: Promise<boolean> | null = null;
 
   constructor(engine: Engine, cfg: CfApiRuntimeConfig) {
     this._engine = engine;
@@ -53,60 +80,94 @@ export class CfApiRuntime {
     return this._running;
   }
 
+  get starting(): boolean {
+    return this._starting;
+  }
+
   get syncRootPath(): string {
     return this._cfg.syncRootPath;
   }
 
+  setSyncRootPath(syncRootPath: string): void {
+    this._cfg.syncRootPath = syncRootPath;
+  }
+
   async start(): Promise<boolean> {
     if (this._running) return true;
+    if (this._startPromise) return this._startPromise;
+    this._startPromise = this._startImpl().finally(() => {
+      this._startPromise = null;
+    });
+    return this._startPromise;
+  }
+
+  private async _abortIfStopped(): Promise<boolean> {
+    if (!this._stopRequested) return false;
+    await this._cleanup();
+    return true;
+  }
+
+  private async _bootRuntime(server: NonNullable<Engine['server']>): Promise<boolean> {
+    fs.mkdirSync(this._cfg.syncRootPath, { recursive: true });
+    const manager = new CfApiManager({
+      syncRootPath: this._cfg.syncRootPath,
+      driveServer: server,
+      telegramStorage: this._engine.tg as never,
+      indexStore: this._engine.index as never,
+      log: this._cfg.log,
+    });
+    await manager.start();
+    this._manager = manager;
+    if (await this._abortIfStopped()) return false;
+
+    await manager.createPlaceholdersFromIndex();
+    if (await this._abortIfStopped()) return false;
+
+    // The bridge speaks plain WebDAV to the loopback server and forwards
+    // in-sync state to the sidecar through the manager's own command channel.
+    const bridge = new CfApiRemoteBridge({
+      syncRootPath: this._cfg.syncRootPath,
+      baseUrl: `http://127.0.0.1:${server.port}`,
+      token: server.token ?? '',
+      send: (cmd) => manager.sendCommand(cmd),
+      log: this._cfg.log,
+    });
+
+    this._lifecycle = new CfApiLifecycle({
+      syncRootPath: this._cfg.syncRootPath,
+      fs: createWatchFs() as never,
+      uploads: bridge,
+      placeholders: bridge,
+      log: this._cfg.log,
+    });
+    this._lifecycle.start();
+    this._running = true;
+    this._cfg.log(`CfApi ativo: observando ${this._cfg.syncRootPath}`);
+    return true;
+  }
+
+  private async _startImpl(): Promise<boolean> {
     if (process.platform !== 'win32') return false;
     const server = this._engine.server;
     if (!server) return false;
 
+    this._stopRequested = false;
+    this._starting = true;
+    this._cfg.onStateChange?.();
+
     try {
-      fs.mkdirSync(this._cfg.syncRootPath, { recursive: true });
-
-      const manager = new CfApiManager({
-        syncRootPath: this._cfg.syncRootPath,
-        driveServer: server,
-        telegramStorage: this._engine.tg as never,
-        indexStore: this._engine.index as never,
-        log: this._cfg.log,
-      });
-      await manager.start();
-      await manager.createPlaceholdersFromIndex();
-      this._manager = manager;
-
-      // The bridge speaks plain WebDAV to the loopback server and forwards
-      // in-sync state to the sidecar through the manager's own command channel.
-      const bridge = new CfApiRemoteBridge({
-        syncRootPath: this._cfg.syncRootPath,
-        baseUrl: `http://127.0.0.1:${server.port}`,
-        token: server.token ?? '',
-        send: (cmd) => manager.sendCommand(cmd),
-        log: this._cfg.log,
-      });
-
-      this._lifecycle = new CfApiLifecycle({
-        syncRootPath: this._cfg.syncRootPath,
-        fs: createWatchFs() as never,
-        uploads: bridge,
-        placeholders: bridge,
-        log: this._cfg.log,
-      });
-      this._lifecycle.start();
-      this._running = true;
-      this._cfg.log(`CfApi ativo: observando ${this._cfg.syncRootPath}`);
-      this._cfg.onStateChange?.();
-      return true;
+      return await this._bootRuntime(server);
     } catch (err) {
       this._cfg.log('CfApi indisponível, mantendo o modo rclone:', err instanceof Error ? err.message : String(err));
-      await this.stop();
+      await this._cleanup();
       return false;
+    } finally {
+      this._starting = false;
+      this._cfg.onStateChange?.();
     }
   }
 
-  async stop(): Promise<void> {
+  private async _cleanup(): Promise<void> {
     this._running = false;
     try {
       this._lifecycle?.stop();
@@ -120,6 +181,12 @@ export class CfApiRuntime {
       // The sidecar may already be gone.
     }
     this._manager = null;
+  }
+
+  async stop(): Promise<void> {
+    this._stopRequested = true;
+    this._running = false;
+    await this._cleanup();
     this._cfg.onStateChange?.();
   }
 }

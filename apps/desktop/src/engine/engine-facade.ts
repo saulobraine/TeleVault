@@ -35,7 +35,7 @@ import { createVaultManager } from './engine-wiring';
 import { createSyncCoordinator } from './engine-wiring';
 import { createOptionsManager } from './engine-wiring';
 import { normalizePhone, withTimeout, isDecryptError } from './engine-helpers';
-import type { EngineConfig, EngineOptions, EngineUser, QrPayload, QrCancel, UpdateStatus } from './engine-types';
+import type { EngineConfig, EngineOptions, EngineUser, NativeMountController, QrPayload, QrCancel, UpdateStatus } from './engine-types';
 
 /** Core application facade. */
 export class Engine {
@@ -56,6 +56,7 @@ export class Engine {
   server: InstanceType<typeof DriveServer> | null;
   index: IndexStore;
   mounter: Mounter;
+  _nativeMount: NativeMountController | null;
   miniaturas: MiniaturasType;
   pastas: FolderChannelSync;
 
@@ -148,6 +149,7 @@ export class Engine {
     this.index = new IndexStore(path.join(this.dataDir, brand.localIndexFileName));
     const initialCacheDir = this.config.pastaCache || this.config.cacheDir || path.join(this.dataDir, 'cache');
     this.mounter = new Mounter({ rclonePath: options.rclonePath, cacheDir: initialCacheDir, log: this.log });
+    this._nativeMount = options.nativeMount ?? null;
     this.mounter.onUnexpectedExit = () => { this.miniaturas.parar(); this.log('A unidade foi desmontada inesperadamente.'); this._emit(); };
     this.miniaturas = new Miniaturas({
       dir: this.dataDir,
@@ -180,6 +182,40 @@ export class Engine {
 
   _api(): { apiId: string; apiHash: string; source: string } | null {
     return resolveApiCredentials(this.config);
+  }
+
+  setNativeMount(controller: NativeMountController | null): void {
+    this._nativeMount = controller;
+  }
+
+  _configuredMountMode(): string {
+    return String(this.config.modoMontagem || this.config.mountMode || 'auto');
+  }
+
+  _isNativeMounted(): boolean {
+    return Boolean(this._nativeMount && this._nativeMount.running);
+  }
+
+  _isNativeStarting(): boolean {
+    return Boolean(this._nativeMount && this._nativeMount.starting);
+  }
+
+  _resolveMountedState(): { letter: string; mode: string; mountPath: string } | null {
+    if (this.mounter.letter) {
+      return {
+        letter: this.mounter.letter,
+        mode: this.mounter.mode || 'rclone',
+        mountPath: this.mounter.mountPath || '',
+      };
+    }
+    if (this._isNativeMounted()) {
+      return {
+        letter: '',
+        mode: 'cfapi',
+        mountPath: this._nativeMount!.syncRootPath,
+      };
+    }
+    return null;
   }
 
   // ---- Public API: Vault ----
@@ -486,7 +522,7 @@ export class Engine {
   }
 
   async _triggerAutoMount(): Promise<void> {
-    if (!this.onLoggedIn || this.vaultStatus() !== 'desbloqueado' || this.mounter.letter) return;
+    if (!this.onLoggedIn || this.vaultStatus() !== 'desbloqueado' || this.mounter.letter || this._isNativeMounted()) return;
     if (this.status === 'conectado' || (this.status === 'reconectando' && this.config.session && this._api())) {
       await this._startServer();
       await this.onLoggedIn();
@@ -642,12 +678,43 @@ export class Engine {
     }
   }
 
+  private async _startNativeMount(): Promise<boolean> {
+    if (!this._nativeMount) return false;
+    if (this.config.syncRootPath && this._nativeMount.setSyncRootPath) {
+      this._nativeMount.setSyncRootPath(String(this.config.syncRootPath));
+    }
+    return this._nativeMount.start();
+  }
+
+  private _isMountInvalidated(statusBefore: string): boolean {
+    return this.vaultStatus() !== 'desbloqueado'
+      || this._parando
+      || !this.server
+      || (statusBefore !== 'desconectado' && this.status === 'desconectado');
+  }
+
   async _mountImpl(letter?: string): Promise<unknown> {
     await this._ensureServerForMount();
     if (this.vaultStatus() !== 'desbloqueado') {
       throw new Error(this.vaultStatus() === 'sem-cofre' ? 'Crie a senha mestra do cofre antes de montar a unidade.' : 'Desbloqueie o cofre antes de montar a unidade.');
     }
-    if (this.mounter.letter) return this.state();
+    if (this.mounter.letter || this._isNativeMounted()) return this.state();
+
+    const statusBefore = this.status;
+    if (this._configuredMountMode() === 'cfapi' && this._nativeMount) {
+      const started = await this._startNativeMount();
+      if (this._isMountInvalidated(statusBefore)) {
+        await this._nativeMount.stop().catch(() => {});
+        throw new Error('Montagem cancelada: cofre bloqueado ou sessão desconectada durante a montagem.');
+      }
+      if (started) {
+        this.status = 'montado';
+        this.log(`Pasta sincronizada montada em ${this._nativeMount.syncRootPath} (modo nativo).`);
+        this._emit();
+        return this.state();
+      }
+    }
+
     await this._resolveDriveLetter(letter);
 
     const isLinux = process.platform !== 'win32';
@@ -657,10 +724,8 @@ export class Engine {
       mountPath = typeof cfgMount === 'string' && cfgMount ? cfgMount : path.join(require('os').homedir(), brand.volumeLabel);
     }
 
-    const statusBefore = this.status;
     const res = await this._mountWithFallback(mountPath);
-    const invalidated = this.vaultStatus() !== 'desbloqueado' || this._parando || !this.server || (statusBefore !== 'desconectado' && this.status === 'desconectado');
-    if (invalidated) {
+    if (this._isMountInvalidated(statusBefore)) {
       await this.mounter.unmount().catch(() => {});
       throw new Error('Montagem cancelada: cofre bloqueado ou sessão desconectada durante a montagem.');
     }
@@ -674,10 +739,17 @@ export class Engine {
   async unmount(): Promise<void> {
     this.miniaturas.parar();
     if (this._mountPromise) await this._mountPromise.catch(() => {});
+    await this._nativeMount?.stop().catch(() => {});
     await this.mounter.unmount();
-    if (this.status === 'montado') this.status = this.user ? 'conectado' : (this.config.session && this._api() ? 'reconectando' : 'desconectado');
+    this._resetMountedStatus();
     this.log('Unidade desmontada.');
     this._emit();
+  }
+
+  _resetMountedStatus(): void {
+    if (this.status === 'montado') {
+      this.status = this.user ? 'conectado' : (this.config.session && this._api() ? 'reconectando' : 'desconectado');
+    }
   }
 
   async limparPrevias(): Promise<void> {
@@ -825,6 +897,7 @@ export class Engine {
     this._pararTimers();
     this.miniaturas.parar();
     if (this._mountPromise) await this._mountPromise.catch(() => {});
+    await this._nativeMount?.stop().catch(() => {});
     await this.mounter.unmount().catch(() => {});
     if (this.index.rev && this._backupTimer) {
       clearTimeout(this._backupTimer);
@@ -900,8 +973,10 @@ export class Engine {
       phone: this._phone || '',
       qr: this.qr,
       channel: this.config.channel ? { title: this.config.channel.title } : null,
-      mounted: this.mounter.letter ? { letter: this.mounter.letter, mode: this.mounter.mode, mountPath: this.mounter.mountPath } : null,
-      mounting: Boolean(this._mountPromise),
+      mounted: this._resolveMountedState(),
+      mounting: Boolean(this._mountPromise) || this._isNativeStarting(),
+      mountMode: this._configuredMountMode(),
+      syncRootPath: String(this.config.syncRootPath || this._nativeMount?.syncRootPath || ''),
       letter: this.config.letter || 'T',
       cacheSizeGB: this.config.cacheSizeGB || 10,
       transfersSimultaneas: clampTransfers(this.config.transfersSimultaneas),

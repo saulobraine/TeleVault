@@ -29,6 +29,8 @@ interface OptionsManagerDeps {
   saveConfig: (cfg: EngineConfig) => void;
   getServer: () => DriveServer | null;
   getMounter: () => Mounter;
+  isNativeMounted?: () => boolean;
+  setNativeSyncRootPath?: (syncRootPath: string) => void;
   getStatus: () => string;
   getVaultStatus: () => string;
   hasApi: () => boolean;
@@ -113,12 +115,13 @@ export class OptionsManager {
     const cfg = this.deps.getConfig();
     const mounter = this.deps.getMounter();
     return {
-      wasMounted: Boolean(mounter.letter) || this.deps.getStatus() === 'montado',
+      wasMounted: Boolean(mounter.letter) || Boolean(this.deps.isNativeMounted?.()) || this.deps.getStatus() === 'montado',
       prevAutoMount: cfg.autoMount !== false,
       prevCacheGb: cfg.cacheSizeGB || 10,
       prevCacheDir: mounter.cacheDir || cfg.pastaCache || cfg.cacheDir || this.defaultCacheDir(),
       prevLetter: cfg.letraPreferida || cfg.letter || 'T',
       prevMode: cfg.modoMontagem || cfg.mountMode || 'auto',
+      prevSyncRoot: cfg.syncRootPath || '',
     };
   }
 
@@ -160,11 +163,7 @@ export class OptionsManager {
       const mib = Math.round(Number(rawPartMib));
       if (mib === 20 || mib === 100) cfg.partSizeMib = mib;
     }
-    const rawSyncRoot = 'syncRootPath' in o ? o.syncRootPath : undefined;
-    if (rawSyncRoot !== undefined) {
-      const trimmed = String(rawSyncRoot || '').trim();
-      if (trimmed) cfg.syncRootPath = trimmed;
-    }
+    this._applySyncRootOption(o, cfg);
     const rawCacheDir = 'pastaCache' in o ? o.pastaCache : ('cacheDir' in o ? o.cacheDir : undefined);
     if (rawCacheDir !== undefined) {
       const trimmed = String(rawCacheDir || '').trim();
@@ -173,12 +172,24 @@ export class OptionsManager {
     }
   }
 
-  _hasMountConfigChanged(snap: { prevCacheGb: number; prevLetter: string; prevMode: string }, cfg: EngineConfig): boolean {
+  _applySyncRootOption(o: Record<string, unknown>, cfg: EngineConfig): void {
+    if (!('syncRootPath' in o) || o.syncRootPath === undefined) return;
+    if (typeof o.syncRootPath !== 'string') {
+      throw new Error('Pasta SyncRoot inválida: informe um caminho de pasta válido.');
+    }
+    const trimmed = o.syncRootPath.trim();
+    if (trimmed) cfg.syncRootPath = trimmed;
+  }
+
+  _hasMountConfigChanged(snap: { prevCacheGb: number; prevLetter: string; prevMode: string; prevSyncRoot: string }, cfg: EngineConfig): boolean {
     const nextMode = cfg.modoMontagem || cfg.mountMode || 'auto';
     const nextLetter = cfg.letraPreferida || cfg.letter || 'T';
+    const nextSyncRoot = cfg.syncRootPath || '';
+    const syncRootChanged = (nextMode === 'cfapi' || snap.prevMode === 'cfapi') && nextSyncRoot !== snap.prevSyncRoot;
     return (cfg.cacheSizeGB || 10) !== snap.prevCacheGb
       || nextLetter !== snap.prevLetter
-      || nextMode !== snap.prevMode;
+      || nextMode !== snap.prevMode
+      || syncRootChanged;
   }
 
   async _applyCacheMigration(prevDir: string, nextDir: string): Promise<void> {
@@ -190,7 +201,7 @@ export class OptionsManager {
     const cfg = this.deps.getConfig();
     const status = this.deps.getStatus();
     if (this.deps.getVaultStatus() !== 'desbloqueado') return false;
-    if (this.deps.getMounter().letter) return false;
+    if (this.deps.getMounter().letter || this.deps.isNativeMounted?.()) return false;
     if (status === 'conectado') return true;
     return status === 'reconectando' && Boolean(cfg.session) && this.deps.hasApi();
   }
@@ -210,10 +221,12 @@ export class OptionsManager {
     if (snap.wasMounted && mountChanged) {
       await this.deps.unmount();
       if (cacheDirChanged) await this._applyCacheMigration(snap.prevCacheDir, nextCacheDir);
+      if (cfg.syncRootPath) this.deps.setNativeSyncRootPath?.(cfg.syncRootPath);
       await this.deps.mount(cfg.letter);
       return this.read();
     }
 
+    if (cfg.syncRootPath) this.deps.setNativeSyncRootPath?.(cfg.syncRootPath);
     if (cacheDirChanged) await this._applyCacheMigration(snap.prevCacheDir, nextCacheDir);
 
     if (!snap.prevAutoMount && cfg.autoMount === true && this._canAutoMountNow()) {

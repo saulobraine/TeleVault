@@ -28,7 +28,7 @@ export function isValidSyncRoot(raw: unknown): boolean {
   const segments = candidate.split(/[\\/]+/).filter(Boolean);
   // At least two levels below the drive: "C:\TeleVault" has 2 -> rejected.
   if (segments.length < 3) return false;
-  if (/^[A-Za-z]:[\\/](Windows|Program Files|ProgramData)([\\/]|$)/i.test(candidate)) return false;
+  if (/^[A-Za-z]:[\\/](Windows|Program Files( \(x86\))?|ProgramData)([\\/]|$)/i.test(candidate)) return false;
   // Never the app's own data folder. On NTFS "%APPDATA%\TeleVault" IS
   // "%APPDATA%\televault", which holds dados/ and logs/ — registering it made
   // the watcher observe the app's own log and loop forever.
@@ -156,11 +156,14 @@ export class ApplicationBootstrap {
     const engine = this._engine;
     if (!this._tray || !engine) return;
     const mounted = Boolean(engine.mounter.letter) || Boolean(this._cfapi?.running);
-    const mode = engine.mounter.letter ? engine.mounter.mode : (this._cfapi?.running ? 'cfapi' : null);
+    const configuredNative = (engine.config?.mountMode || engine.config?.modoMontagem) === 'cfapi';
+    const mode = engine.mounter.letter
+      ? engine.mounter.mode
+      : (this._cfapi?.running || configuredNative ? 'cfapi' : null);
     this._tray.setStatus({
       mounted,
       mode,
-      syncRootPath: mode === 'cfapi' ? this._cfapi?.syncRootPath : null,
+      syncRootPath: mode === 'cfapi' ? (this._cfapi?.syncRootPath ?? null) : null,
     });
   }
 
@@ -231,7 +234,11 @@ export class ApplicationBootstrap {
       ? String(config.syncRootPath)
       : defaultSyncRootPath();
     if (configuredRoot !== config.syncRootPath) {
-      this._log(`syncRootPath inválido (${String(config.syncRootPath)}); usando ${configuredRoot}`);
+      this._log(
+        config.syncRootPath
+          ? `syncRootPath inválido (${String(config.syncRootPath)}); usando ${configuredRoot}`
+          : `syncRootPath inicializado: ${configuredRoot}`,
+      );
       config.syncRootPath = configuredRoot;
       saveConfigFn(config);
     }
@@ -240,6 +247,7 @@ export class ApplicationBootstrap {
       log: (...args: unknown[]) => this._log(`[cfapi] ${args.map(String).join(' ')}`),
       onStateChange: () => this._sendState(engine.state()),
     });
+    engine.setNativeMount?.(this._cfapi);
 
     this._driveOpener = new DriveTargetOpener(engine);
     this._autoStart = new AutoStartService();
@@ -323,6 +331,10 @@ export class ApplicationBootstrap {
     this._syncTrayStatus();
   }
 
+  getCfApiRuntime(): CfApiRuntime | null {
+    return this._cfapi;
+  }
+
   private async _handleLoggedIn(): Promise<void> {
     const engine = this._engine;
     if (!engine) return;
@@ -330,17 +342,9 @@ export class ApplicationBootstrap {
     // Never run twice: CfApi and the letter mount are alternatives.
     if (this._cfapi?.running || engine.mounter.letter) return;
 
-    // Native mode is opt-in, chosen in Options. 'auto' and legacy configs stay
-    // on the rclone letter mount so an upgrade never changes mount behaviour
-    // underneath the user.
-    if (engine.config.mountMode === 'cfapi' && this._cfapi) {
-      const started = await this._cfapi.start();
-      if (started) {
-        this._sendState(engine.state());
-        return;
-      }
-    }
-    engine.mount().then(() => engine.refreshLetters()).catch((err: unknown) => {
+    engine.mount().then(() => {
+      if (engine.mounter.letter) return engine.refreshLetters();
+    }).catch((err: unknown) => {
       console.error('Falha ao montar:', err instanceof Error ? err.message : String(err));
     });
   }

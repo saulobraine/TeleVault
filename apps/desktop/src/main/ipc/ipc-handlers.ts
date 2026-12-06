@@ -7,7 +7,7 @@ import * as path from 'path';
 import { Engine } from '../../engine';
 import { DriveTargetOpener } from '../drive-target-opener';
 import { AutoStartService } from '../auto-start-service';
-import { ApplicationBootstrap } from '../application-bootstrap';
+import { ApplicationBootstrap, isValidSyncRoot } from '../application-bootstrap';
 import { runCommand } from '../../mount/win-process';
 
 interface IpcContext {
@@ -376,7 +376,19 @@ async function handleOpcoes(ctx: IpcContext): Promise<ReturnType<Engine['opcoes'
   return ctx.engine.opcoes();
 }
 
+function validateSyncRootOption(options: Record<string, unknown>): void {
+  if (!options || !('syncRootPath' in options) || options.syncRootPath === undefined) return;
+  const raw = options.syncRootPath;
+  if (typeof raw !== 'string') {
+    throw new Error('Pasta SyncRoot inválida: informe um caminho de pasta válido.');
+  }
+  if (raw.length > 0 && !isValidSyncRoot(raw)) {
+    throw new Error('Pasta SyncRoot inválida: escolha uma pasta com pelo menos dois níveis abaixo da unidade e fora da pasta do aplicativo.');
+  }
+}
+
 async function handleSalvarOpcoes(ctx: IpcContext, o: Record<string, unknown>): Promise<ReturnType<Engine['saveOptions']>> {
+  validateSyncRootOption(o);
   return ctx.engine.saveOptions(o);
 }
 

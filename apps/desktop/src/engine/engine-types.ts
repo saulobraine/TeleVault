@@ -34,6 +34,16 @@ export interface EngineConfig {
   [key: string]: unknown;
 }
 
+/** Native Cloud Files runtime controller injected by the main process. */
+export interface NativeMountController {
+  readonly running: boolean;
+  readonly starting?: boolean;
+  readonly syncRootPath: string;
+  start(): Promise<boolean>;
+  stop(): Promise<void>;
+  setSyncRootPath?(syncRootPath: string): void;
+}
+
 /** Constructor options for {@link Engine}. */
 export interface EngineOptions {
   dataDir: string;
@@ -46,6 +56,7 @@ export interface EngineOptions {
   getWindowMaximized?: () => boolean;
   onIntegrityEvent?: ((result: IntegrityResult) => void) | null;
   appVersion?: string;
+  nativeMount?: NativeMountController | null;
 }
 
 /** UI-facing update status. */
