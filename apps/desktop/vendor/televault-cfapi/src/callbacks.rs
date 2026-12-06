@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[cfg(windows)]
+use crate::desktop_ini::ensure_root_desktop_ini;
+#[cfg(windows)]
 use crate::hydration_pool::{
     aligned_transfer_range, complete_fetch_fallback, copy_correlation_vector, encode_path,
     enqueue_fetch_job, FetchJob,
@@ -605,6 +607,13 @@ pub fn execute_command(cmd: &Value) -> Result<Value, String> {
         "deletePlaceholder" => with_registered_root(|root| delete_placeholder(root, cmd)),
         "renamePlaceholder" => with_registered_root(|root| rename_placeholder(root, cmd)),
         "notifyShellItem" => with_registered_root(|root| notify_shell_item(root, cmd)),
+        "ensureRootDesktopIni" => {
+            let fallback_root = registered()
+                .lock()
+                .ok()
+                .and_then(|guard| guard.as_ref().map(|root| root._config.root.clone()));
+            ensure_root_desktop_ini(cmd, fallback_root.as_deref())
+        }
         "reportSyncStatus" => report_sync_status(cmd),
         "getDiskAllocationStats" => dispatch_disk_allocation_stats(cmd),
         "queryUsnJournal" => {

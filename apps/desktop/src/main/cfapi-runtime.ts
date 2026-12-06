@@ -22,6 +22,7 @@ import { FolderStatusAggregator } from '../cfapi/folder-status';
 import type { FolderStatusOptions } from '../cfapi/folder-status';
 import { CacheQuotaEvictor } from '../cfapi/cache-evictor';
 import type { EvictableEntry } from '../cfapi/cache-evictor';
+import { NavigationPaneHelper, deriveNamespaceClsid } from '../cfapi/navigation-pane';
 import * as brand from '../brand';
 
 export type SidecarSender = (cmd: Record<string, unknown>) => Promise<unknown>;
@@ -45,6 +46,39 @@ interface DiskAllocationStat {
   lastAccessMs: number;
   pinState?: PinState;
   inSync?: boolean;
+}
+
+export interface ExplorerIntegrationDeps {
+  syncRootPath: string;
+  iconPath: string;
+  send: SidecarSender;
+  navPane?: NavigationPaneHelper;
+  log?: (...args: unknown[]) => void;
+}
+
+export async function registerExplorerIntegration(deps: ExplorerIntegrationDeps): Promise<void> {
+  try {
+    await deps.send({
+      action: 'ensureRootDesktopIni',
+      path: deps.syncRootPath,
+      iconPath: deps.iconPath,
+      infoTip: `${brand.rootDisplayName} — Cofre Criptografado no Telegram`,
+    });
+  } catch (err) {
+    deps.log?.('ensureRootDesktopIni falhou:', err instanceof Error ? err.message : String(err));
+  }
+  try {
+    const helper = deps.navPane ?? new NavigationPaneHelper();
+    const clsid = deriveNamespaceClsid(deps.syncRootPath);
+    await helper.register({
+      clsid,
+      name: brand.rootDisplayName,
+      syncRootPath: deps.syncRootPath,
+      iconPath: deps.iconPath,
+    });
+  } catch (err) {
+    deps.log?.('NavigationPaneHelper.register falhou:', err instanceof Error ? err.message : String(err));
+  }
 }
 
 export async function collectEvictableEntries(
@@ -355,9 +389,21 @@ export class CfApiRuntime {
     this._running = true;
     this._cfg.log(`CfApi ativo: observando ${this._cfg.syncRootPath}`);
 
-    // Run boot discovery asynchronously so start() and IPC estado never block.
+    // Run boot discovery and Explorer integration asynchronously so start() and IPC estado never block.
+    const iconPath = path.join(path.dirname(process.execPath), 'resources', 'icon.ico');
+    void registerExplorerIntegration({
+      syncRootPath: this._cfg.syncRootPath,
+      iconPath,
+      send,
+      log: this._cfg.log,
+    });
     void this._runBackgroundBootDiscovery(journal, send, cacheEvictor);
     return true;
+  }
+
+  async unregisterNavigationPane(): Promise<void> {
+    const clsid = deriveNamespaceClsid(this._cfg.syncRootPath);
+    await new NavigationPaneHelper().unregister(clsid);
   }
 
   private async _runBackgroundBootDiscovery(

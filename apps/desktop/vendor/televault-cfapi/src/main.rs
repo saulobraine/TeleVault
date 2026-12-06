@@ -5,6 +5,7 @@
 //! WinRT SyncRoot registration, real directory placeholders, and full lifecycle callbacks.
 
 mod callbacks;
+mod desktop_ini;
 mod hydration_pool;
 mod ipc;
 mod placeholders;
