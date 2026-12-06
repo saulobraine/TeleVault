@@ -99,6 +99,16 @@ interface QrPayload {
   expires?: number;
 }
 
+interface TransferPartState {
+  partIndex: number;
+  totalParts?: number;
+  plainSize?: number;
+  doneBytes?: number;
+  status: 'pending' | 'uploading' | 'downloading' | 'done' | 'error';
+  msgId?: number;
+  error?: string;
+}
+
 interface TransferActivityItem {
   id?: string | number;
   type?: string;
@@ -116,6 +126,9 @@ interface TransferActivityItem {
   ts?: number | null;
   finishedAt?: number | null;
   doneFlag?: boolean;
+  status?: string;
+  error?: string;
+  partsState?: TransferPartState[];
 }
 
 interface TransferSnapshot {
@@ -414,6 +427,11 @@ interface DriveEntry {
   type: string;
   size: number;
   mtime: number | null;
+  itemCount?: number;
+  cached?: boolean;
+  sha256?: string;
+  cipher?: string;
+  category?: string;
 }
 
 interface DriveListing {
@@ -463,6 +481,11 @@ interface TeleVaultRendererApi {
   qrCancelar(): unknown;
   stopReconnect(): unknown;
   abrirUnidade(): void;
+  openDriveFile?(path: string): Promise<ApiEnvelope<{ ok: boolean }>>;
+  openDriveFolder?(path: string): Promise<ApiEnvelope<{ ok: boolean }>>;
+  limparPrevias?(): Promise<ApiEnvelope<unknown>>;
+  sincronizar?(): Promise<ApiEnvelope<unknown>>;
+  verificarIntegridade?(): Promise<ApiEnvelope<IntegrityResult>>;
   abrirDados(): void;
   winMinimize(): void;
   winMaximize(): void;
@@ -474,8 +497,19 @@ interface TeleVaultRendererApi {
   pausarTransferencia(id: string): Promise<ApiEnvelope<{ ok: boolean }>>;
   retomarTransferencia(id: string): Promise<ApiEnvelope<{ ok: boolean }>>;
   cancelarTransferencia(id: string): Promise<ApiEnvelope<{ ok: boolean }>>;
+  fileContextAction?(payload: Record<string, unknown>): Promise<ApiEnvelope<{ ok?: boolean; message?: string }>>;
+  nvmeCacheStats?(): Promise<ApiEnvelope<{ mode?: string; totalAllocatedBytes?: number; maxCacheBytes?: number; hydratedCount?: number }>>;
+  nvmeCacheClear?(): Promise<ApiEnvelope<{ evictedCount?: number; freedBytes?: number; mode?: string }>>;
+  clearNvmeCache?(): Promise<ApiEnvelope<unknown>>;
+  retentarParteTransferencia?(id: string, partIndex: number): Promise<ApiEnvelope<{ ok?: boolean }>>;
+}
+
+interface TeleVaultExtraBridge {
+  fileContextAction?: (payload: Record<string, unknown>) => Promise<{ ok?: boolean; message?: string }>;
+  clearNvmeCache?: () => Promise<unknown>;
 }
 
 interface Window {
   api: TeleVaultRendererApi;
+  televault?: TeleVaultExtraBridge;
 }

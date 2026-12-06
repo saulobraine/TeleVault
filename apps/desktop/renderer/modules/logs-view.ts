@@ -117,8 +117,8 @@ namespace TeleVaultUI {
       this._dom.setText('txtPauseLogs', this._paused ? 'Retomar fluxo' : 'Pausar fluxo');
       const oldIcon = this._dom.byId('icoPauseLogs');
       const nextIcon = this._paused
-        ? Icons.play('ico-16 texto-ciano-bright')
-        : Icons.pause('ico-16 texto-verde');
+        ? Icons.play('ico-16 text-cyan-bright')
+        : Icons.pause('ico-16 text-green');
       nextIcon.id = 'icoPauseLogs';
       if (oldIcon) oldIcon.replaceWith(nextIcon);
       if (!this._paused) this.render(this._rawLines);

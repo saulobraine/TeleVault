@@ -9,6 +9,11 @@ import { DriveTargetOpener } from '../drive-target-opener';
 import { AutoStartService } from '../auto-start-service';
 import { ApplicationBootstrap, isValidSyncRoot } from '../application-bootstrap';
 import { runCommand } from '../../mount/win-process';
+import {
+  handleFileContextAction,
+  handleNvmeCacheClear,
+  handleNvmeCacheStats,
+} from './drive-actions';
 
 interface IpcContext {
   engine: Engine;
@@ -189,6 +194,12 @@ export function setupIpcHandlers(
   // Auto-start
   register('autoStartState', async () => handleAutoStartState(ctx));
   register('autoStartApply', async (enabled: boolean) => handleAutoStartApply(ctx, enabled));
+
+  // Drive context menu & NVMe cache
+  register('nvmeCacheStats', async () => handleNvmeCacheStats(ctx));
+  register('nvmeCacheClear', async () => handleNvmeCacheClear(ctx));
+  register('fileContextAction', async (payload: { action?: unknown; path?: unknown }) =>
+    handleFileContextAction(ctx, payload));
 }
 
 async function handleEstado(ctx: IpcContext): Promise<ReturnType<Engine['state']>> {

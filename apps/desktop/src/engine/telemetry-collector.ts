@@ -9,7 +9,7 @@ import brand = require('../brand');
 import * as cryptoMod from '../crypto';
 import { countVfsMetaDirtyAsync } from '../mount';
 import type { IndexStore, IndexNode } from '../index-store';
-import type { DriveServer, TransferTracker } from '../webdav';
+import type { DriveServer, PartProgressState, TransferTracker } from '../webdav';
 import type { TelegramStorage, Tuning } from '../telegram';
 import type { ThumbnailGenerator } from '../thumbnails';
 
@@ -117,6 +117,7 @@ interface ActiveItem {
   manualPaused?: boolean;
   id?: string;
   path?: string;
+  partsState?: PartProgressState[];
 }
 
 function summarizeTransfers(webdavServer: { active?: Map<string, ActiveItem>; activity?: ActiveItem[]; _uploadQueue?: unknown[] } | null | undefined): { transferSpeedBps: number; activeUploads: number; queuedUploads: number } {
@@ -145,6 +146,7 @@ export interface VisibleActivityItem {
   total: number;
   started: number;
   speedBps: number;
+  partsState?: PartProgressState[];
 }
 
 export function projectVisibleActivity(
@@ -155,16 +157,22 @@ export function projectVisibleActivity(
   const currentThumb = miniaturas?.atual ? String(miniaturas.atual).split('/').pop() : null;
   return [...(server.active?.values() || [])]
     .filter((a) => a.type !== 'baixando' || (a.name !== currentThumb && (a.done as number || 0) >= 8 * 1024 * 1024))
-    .map((a) => ({
-      id: a.id || '',
-      type: a.type || '',
-      name: a.name || '',
-      path: a.path || '',
-      done: a.done as number || 0,
-      total: a.total as number || 0,
-      started: a.started as number || 0,
-      speedBps: a.speedBps as number || 0,
-    }));
+    .map((a) => {
+      const projected: VisibleActivityItem = {
+        id: a.id || '',
+        type: a.type || '',
+        name: a.name || '',
+        path: a.path || '',
+        done: a.done as number || 0,
+        total: a.total as number || 0,
+        started: a.started as number || 0,
+        speedBps: a.speedBps as number || 0,
+      };
+      if (Array.isArray(a.partsState)) {
+        projected.partsState = a.partsState.map((part) => ({ ...part }));
+      }
+      return projected;
+    });
 }
 
 export interface TelemetrySnapshot {

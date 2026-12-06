@@ -27,17 +27,40 @@
       <span id="titlebarUpdateLabel">Reiniciar para atualizar</span>
     </button>
   </div>
-  <div class="titlebar-controls">
-    <button class="win-btn" id="btnWinMin" title="Minimizar" aria-label="Minimizar">
-      <svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.3"/></svg>
-    </button>
-    <button class="win-btn" id="btnWinMax" title="Maximizar" aria-label="Maximizar">
-      <svg class="ico-max" viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
-      <svg class="ico-restore" viewBox="0 0 12 12"><rect x="3.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.1"/><rect x="1.5" y="3.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
-    </button>
-    <button class="win-btn win-close" id="btnWinClose" title="Fechar" aria-label="Fechar">
-      <svg viewBox="0 0 12 12"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5" stroke="currentColor" stroke-width="1.3"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5" stroke="currentColor" stroke-width="1.3"/></svg>
-    </button>
+  <div class="titlebar-right">
+    <div class="update-wrap" data-update-wrap>
+      <button type="button" class="titlebar-update-trigger" data-update-trigger aria-expanded="false" aria-haspopup="dialog" title="Atualizações do TeleVault">
+        <span class="dot-cyan-sm pulse" aria-hidden="true"></span>
+        <span id="titlebarUpdateTriggerLabel">Atualizações</span>
+      </button>
+      <div class="popover-panel update-popover hidden" data-update-popover role="dialog" aria-label="Atualizações do TeleVault">
+        <div class="popover-head">
+          <div>
+            <b id="updPopVersion">TeleVault</b>
+            <small id="updPopCurrent" class="mono-xs text-muted">Atual: —</small>
+          </div>
+          <span class="sec-chip">RELEASE</span>
+        </div>
+        <p class="hint" id="updPopStatus">Clique em verificar para consultar novas versões.</p>
+        <div class="actions-row">
+          <button type="button" class="prim" data-update-start>Verificar</button>
+          <button type="button" class="prim hidden" data-update-install>Reiniciar agora</button>
+          <button type="button" class="sec" data-update-close>Depois</button>
+        </div>
+      </div>
+    </div>
+    <div class="titlebar-controls">
+      <button class="win-btn" id="btnWinMin" title="Minimizar" aria-label="Minimizar">
+        <svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.3"/></svg>
+      </button>
+      <button class="win-btn" id="btnWinMax" title="Maximizar" aria-label="Maximizar">
+        <svg class="ico-max" viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+        <svg class="ico-restore" viewBox="0 0 12 12"><rect x="3.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.1"/><rect x="1.5" y="3.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+      </button>
+      <button class="win-btn win-close" id="btnWinClose" title="Fechar" aria-label="Fechar">
+        <svg viewBox="0 0 12 12"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5" stroke="currentColor" stroke-width="1.3"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5" stroke="currentColor" stroke-width="1.3"/></svg>
+      </button>
+    </div>
   </div>
 </header>
 
@@ -142,15 +165,29 @@
         </div>
         <span class="upload-sidebar-speed" id="sidebarUploadSpeed">0 MB/s</span>
       </div>
-      <div class="user-card" id="userCard">
-        <div class="user-left">
-          <div class="user-avatar" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg>
-            <span class="user-dot" id="userDot"></span>
+      <div class="profile-wrap" data-profile-wrap>
+        <div class="popover-panel profile-popover hidden" data-profile-popover role="menu" aria-label="Opções do perfil">
+          <div class="popover-head-col">
+            <b id="profilePopName">Desconectado</b>
+            <small id="profilePopMeta" class="mono-xs text-muted">ID: — · DataCenter: —</small>
           </div>
-          <div class="user-info" id="userInfo"><span>Desconectado</span></div>
+          <button type="button" class="ctx-menu-item" role="menuitem" data-profile-action="options">Opções da conta</button>
+          <button type="button" class="ctx-menu-item" role="menuitem" data-profile-action="lock">Bloquear cofre agora</button>
+          <div class="ctx-divider"></div>
+          <button type="button" class="ctx-menu-item danger" role="menuitem" data-profile-action="logout">Sair da conta</button>
         </div>
-        <svg class="user-more" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
+        <div class="user-card" id="userCard">
+          <div class="user-left">
+            <div class="user-avatar" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg>
+              <span class="user-dot" id="userDot"></span>
+            </div>
+            <div class="user-info" id="userInfo"><span>Desconectado</span></div>
+          </div>
+          <button type="button" class="user-more-btn" data-profile-trigger aria-expanded="false" aria-haspopup="menu" aria-label="Opções do perfil" title="Opções do perfil">
+            <svg class="user-more" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
+          </button>
+        </div>
       </div>
       <div class="footer-seal">
         <footer id="footerBrand">Armazenamento cifrado local</footer>
@@ -308,7 +345,7 @@
 
       <!-- Collapsible API Credentials Card (Always visible on Login) -->
       <div class="card card-api-sec" id="cardApiSec">
-        <div class="card-top api-header" id="btnToggleApiSec">
+        <div class="card-top api-header" id="btnToggleApiSec" role="button" tabindex="0" aria-expanded="true" aria-controls="security-specs-content">
           <div class="api-header-left">
             <div class="ico-box-sm" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
@@ -335,7 +372,7 @@
             <div class="actions-row"><button class="prim" id="btnSaveApi">Salvar credenciais</button></div>
           </div>
 
-          <div class="api-3cols">
+          <div class="api-3cols" id="security-specs-content">
             <div class="subcard">
               <span class="subcard-lbl flex-ico">
                 <svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M13 10h5M13 14h3M6 16c.5-1.5 2-2 3-2s2.5.5 3 2"/></svg>
@@ -526,16 +563,16 @@
               </span>
             </div>
             <div class="drive-actions">
-              <button class="sec" id="btnVerifyIntegrity">
+              <button class="sec" id="btnVerifyIntegrity" data-stitch-id="btn-verify">
                 <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg>
                 <span>Verificar integridade</span>
               </button>
-              <button class="sec" id="btnGoTransfers" type="button">
+              <button class="sec" id="btnGoTransfers" data-stitch-id="btn-transfers" type="button">
                 <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="17 11 12 6 7 11"/><line x1="12" y1="6" x2="12" y2="18"/><polyline points="7 13 12 18 17 13"/></svg>
                 <span>Transferências</span>
                 <span class="kbd-inline">⌘3</span>
               </button>
-              <button class="sec-danger hidden" id="btnUnmount">
+              <button class="sec-danger hidden" id="btnUnmount" data-stitch-id="btn-unmount">
                 <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 5 5 14 19 14"/><line x1="5" y1="18" x2="19" y2="18"/></svg>
                 <span>Desmontar</span>
                 <span class="kbd-inline">⌥E</span>
@@ -544,7 +581,7 @@
                 <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 14h18"/></svg>
                 <span>Montar unidade</span>
               </button>
-              <button class="prim hidden" id="btnOpenDrive">
+              <button class="prim hidden" id="btnOpenDrive" data-stitch-id="btn-explorer">
                 <svg class="ico-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
                 <span>Abrir no Explorador</span>
                 <span class="kbd-prim">↵</span>
@@ -621,17 +658,30 @@
       </div>
     </section>
 
-    <!-- TELA: Transferências (Stitch "TeleVault — Transferências") -->
+    <!-- TELA: Transferências (Stitch "05-transferencias.html") -->
     <section id="screenTransfers" class="screen hidden">
       <div class="screen-header-row">
         <div>
-          <h1>Transferências</h1>
-          <p class="hint">Fila ativa, histórico concluído e controle de pausa por transferência.</p>
+          <div class="sync-title-row">
+            <h1>Transferências</h1>
+            <span class="pill-active" id="activeTransfersPill"><span class="dot-cyan-sm pulse"></span> <span id="nActiveTransfers">0 ativas</span></span>
+            <span class="pill-pending hidden" id="pendingSyncPill"><span class="dot-amber-sm" aria-hidden="true"></span> <span id="nPendingSync">0 para sincronizar</span></span>
+          </div>
+          <p class="hint">Fila de envio e download cifrado entre o cache local e os canais do Telegram.</p>
         </div>
-        <span class="mono-dim">MTPROTO POOL</span>
+        <div class="actions-row">
+          <span class="sec-chip" id="transfConcurrencyLabel">4 simultâneas</span>
+          <button type="button" class="sec" id="pauseAllBtn">
+            <svg class="ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            <span id="pauseAllLabel">Pausar tudo</span>
+          </button>
+          <button type="button" class="prim" id="clearCompletedBtn">
+            <svg class="ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="5" y1="8" x2="19" y2="8"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="9" y1="16" x2="15" y2="16"/></svg>
+            <span>Limpar concluídas</span>
+          </button>
+        </div>
       </div>
 
-      <!-- KPIs da fila: o Stitch mostra o resumo antes da lista -->
       <div class="grid-layout">
         <div class="kpi-number">
           <div class="kpi-top"><span>ATIVAS AGORA</span></div>
@@ -651,27 +701,19 @@
         </div>
       </div>
 
-      <!-- Transferências Card (Stitch 01) -->
       <div class="card card-flush" id="cardTransfers">
         <div class="card-header-bar">
-          <div class="transf-title">
-            <svg class="ico-20 text-cyan-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="17 11 12 6 7 11"/><line x1="12" y1="6" x2="12" y2="18"/><polyline points="7 13 12 18 17 13"/></svg>
-            <h2>Transferências</h2>
-            <span class="pill-active" id="activeTransfersPill"><span class="dot-cyan-sm pulse"></span> <span id="nActiveTransfers">0 ativas</span></span>
-            <span class="pill-pending hidden" id="pendingSyncPill"><span class="dot-amber-sm" aria-hidden="true"></span> <span id="nPendingSync">0 para sincronizar</span></span>
+          <div class="transf-filters" id="filterTabs" role="tablist" aria-label="Filtros da fila de transferências">
+            <button type="button" class="filter-btn filter-tab active" data-filter="all" id="ftAll">Todas (0)</button>
+            <button type="button" class="filter-btn filter-tab" data-filter="upload" id="ftUploads">Uploads (0)</button>
+            <button type="button" class="filter-btn filter-tab" data-filter="download" id="ftDownloads">Downloads (0)</button>
+            <button type="button" class="filter-btn filter-tab" data-filter="completed" id="ftCompleted">Concluídas (0)</button>
+            <button type="button" class="filter-btn filter-tab" data-filter="error" id="ftErrors">Erros (0)</button>
           </div>
-          <div class="transf-toolbar">
-            <div class="transf-filters" id="transfFilters">
-              <button class="filter-btn active" data-filtro="todas" id="ftAll">Todas (0)</button>
-              <button class="filter-btn" data-filtro="upload" id="ftUploads">Uploads (0)</button>
-              <button class="filter-btn" data-filtro="download" id="ftDownloads">Downloads (0)</button>
-              <button class="filter-btn" data-filtro="concluida" id="ftCompleted">Concluídas (0)</button>
-            </div>
-            <div class="v-div" aria-hidden="true"></div>
-            <div class="search-mini">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input id="transfFilter" placeholder="Filtrar fila..." spellcheck="false" aria-label="Filtrar transferências">
-            </div>
+          <div class="search-mini">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <label for="queueSearch" class="sr-only">Filtrar arquivos na fila</label>
+            <input id="queueSearch" placeholder="Filtrar arquivos na fila..." spellcheck="false" aria-label="Filtrar arquivos na fila">
           </div>
         </div>
         <div id="activityList" class="activity-list"><p class="empty-state">Nenhuma transferência agora.</p></div>
@@ -679,74 +721,171 @@
           <div class="transf-foot-left">
             <span class="flex-ico"><span class="dot-green-sm"></span> MTProto Socket: Ativo (pool de conexões)</span>
           </div>
-          <button class="link-cyan flex-ico" id="btnClearHistory">
-            <span>Limpar histórico concluído</span>
-            <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="8" x2="19" y2="8"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="9" y1="16" x2="15" y2="16"/></svg>
-          </button>
+          <span class="mono-dim">AES-256-GCM · SHA-256</span>
         </div>
       </div>
     </section>
 
-    <!-- TELA: Arquivos no Drive (Stitch "TeleVault — Arquivos no Drive") -->
+    <!-- TELA: Arquivos no Drive (Stitch "04-arquivos-drive.html") -->
     <section id="screenFiles" class="screen hidden">
-      <div class="screen-header-row">
-        <div>
-          <h1>Arquivos no Drive</h1>
-          <p class="hint">Todo o índice da unidade. Abrir um arquivo baixa e decifra sob demanda.</p>
-        </div>
-        <span class="mono-dim" id="filesPathLabel">/</span>
-      </div>
-
-      <!-- Breadcrumb: caminho completo dentro da unidade, como no Stitch -->
-      <div class="files-breadcrumb" id="filesBreadcrumb" aria-label="Caminho na unidade">
-        <span class="crumb-root" id="filesCrumbRoot">T:\</span>
-        <div class="crumb-trail" id="filesCrumbTrail"></div>
-        <div class="crumb-actions">
-          <button class="crumb-btn" id="btnFilesCopyPath" type="button" title="Copiar caminho" aria-label="Copiar caminho atual">
-            <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
-          </button>
-          <button class="crumb-btn" id="btnFilesOpenExplorer" type="button" title="Abrir no Explorer" aria-label="Abrir no Explorador do Windows">
-            <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-          </button>
-        </div>
-      </div>
-
-      <!-- Categorias automáticas com contagem real (Stitch: grid de 6) -->
-      <div class="grid-categories" id="filesCategories" aria-label="Categorias automáticas">
-        <div class="cat-card"><div class="cat-top"><span aria-hidden="true">📷</span><b>FOTOS</b></div><small>.jpg, .png, .raw, .webp</small><span id="filesCatPhotos">0 itens</span></div>
-        <div class="cat-card"><div class="cat-top"><span aria-hidden="true">🎬</span><b>VÍDEOS</b></div><small>.mp4, .mkv, .mov, .avi</small><span id="filesCatVideos">0 itens</span></div>
-        <div class="cat-card"><div class="cat-top"><span aria-hidden="true">🎵</span><b>ÁUDIO</b></div><small>.flac, .mp3, .ogg, .wav</small><span id="filesCatAudio">0 itens</span></div>
-        <div class="cat-card"><div class="cat-top"><span aria-hidden="true">📄</span><b>DOCS</b></div><small>.pdf, .docx, .xlsx, .md</small><span id="filesCatDocs">0 itens</span></div>
-        <div class="cat-card"><div class="cat-top"><span aria-hidden="true">⚡</span><b>BINÁRIOS</b></div><small>.exe, .msi, .iso, .sh</small><span id="filesCatBinaries">0 itens</span></div>
-        <div class="cat-card"><div class="cat-top"><span aria-hidden="true">📦</span><b>ARQUIVOS</b></div><small>.zip, .tar.gz, .7z, .zst</small><span id="filesCatOthers">0 itens</span></div>
-      </div>
-
-      <div class="card card-flush">
-        <div class="card-header-bar">
-          <div class="transf-title">
-            <svg class="ico-20 text-cyan-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
-            </svg>
-            <h2>Índice da unidade</h2>
-            <span class="pill-active" id="filesCountPill"><span class="dot-cyan-sm"></span> <span id="filesCount">0 itens</span></span>
+      <div class="files-header-wrap">
+        <div class="screen-header-row">
+          <div class="sync-title-row">
+            <h1>Arquivos no Drive</h1>
+            <span class="badge-green-sm" id="filesMountBadge">UNIDADE T:\ MONTADA</span>
           </div>
-          <div class="transf-toolbar">
-            <button class="filter-btn" id="btnFilesUp" type="button">↑ Subir um nível</button>
-            <div class="search-mini">
+          <div class="actions-row">
+            <button type="button" class="sec" id="btnFilesOpenExplorer">
+              <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+              <span>Abrir no Explorador</span>
+            </button>
+            <button type="button" class="prim" id="btn-open-upload">
+              <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>Enviar arquivos ou pastas</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="files-toolbar-row">
+          <nav aria-label="Breadcrumb" class="files-breadcrumb" id="drive-breadcrumb"></nav>
+          <div class="files-toolbar-controls">
+            <div class="search-mini files-search-box">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input id="filesFilter" placeholder="Filtrar arquivos..." spellcheck="false" aria-label="Filtrar arquivos">
+              <label for="file-search" class="sr-only">Filtrar arquivos e pastas</label>
+              <input id="file-search" placeholder="Filtrar arquivos e pastas..." spellcheck="false" aria-label="Filtrar arquivos e pastas">
+              <span class="search-slash">⌘K</span>
+            </div>
+            <div class="view-toggle-group" role="group" aria-label="Modo de visualização">
+              <button type="button" class="view-toggle-btn active" id="btn-view-list" title="Visualização em Lista" aria-label="Visualização em Lista" aria-pressed="true">
+                <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+              </button>
+              <button type="button" class="view-toggle-btn" id="btn-view-grid" title="Visualização em Grade" aria-label="Visualização em Grade" aria-pressed="false">
+                <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+              </button>
             </div>
           </div>
         </div>
-        <div id="filesList" class="activity-list" role="list">
-          <p class="empty-state">Carregando índice…</p>
-        </div>
-        <div class="card-footer-bar">
-          <div class="transf-foot-left">
-            <span class="flex-ico"><span class="dot-green-sm"></span> Leitura sob demanda via Range cifrado</span>
+      </div>
+
+      <div class="files-split">
+        <aside class="files-sidebar">
+          <div class="files-sidebar-section">
+            <div class="files-sidebar-head">
+              <span class="lbl-upper">CANAIS PRIVADOS MAPEADOS</span>
+              <svg class="ico-13 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+            </div>
+            <div class="folder-tree" id="folder-tree"></div>
           </div>
-          <span class="mono-dim">AES-256-GCM</span>
+
+          <div class="files-sidebar-section">
+            <span class="lbl-upper">FILTROS RÁPIDOS</span>
+            <div class="category-filters" id="category-filters">
+              <button type="button" class="cat-btn active" data-cat="Todos">Todos</button>
+              <button type="button" class="cat-btn" data-cat="Pastas">Pastas</button>
+              <button type="button" class="cat-btn" data-cat="Docs">Docs</button>
+              <button type="button" class="cat-btn" data-cat="Vídeos">Vídeos</button>
+              <button type="button" class="cat-btn" data-cat="Imagens">Imagens</button>
+              <button type="button" class="cat-btn" data-cat="Binários">Binários</button>
+            </div>
+          </div>
+
+          <div class="nvme-cache-card">
+            <div class="nvme-cache-top">
+              <span class="lbl-upper">CACHE LOCAL NVME</span>
+              <span class="mono-xs text-cyan" id="nvme-cache-usage">0,0 / 10 GB</span>
+            </div>
+            <div class="bar-track"><i id="nvme-cache-bar"></i></div>
+            <small class="hint">Política: LRU Automático</small>
+            <button type="button" class="sec full-w bg-high-btn" id="btn-clear-nvme-cache">
+              <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+              <span>Limpar cachê</span>
+            </button>
+          </div>
+        </aside>
+
+        <div class="files-main-pane" id="drive-drop-zone">
+          <div class="files-selection-bar hidden" id="files-selection-bar">
+            <span class="mono-xs text-cyan" id="files-selection-count">0 selecionados</span>
+            <div class="actions-row">
+              <button type="button" class="sec" id="btn-bulk-pin">Manter offline</button>
+              <button type="button" class="sec" id="btn-bulk-copy">Copiar caminhos</button>
+              <button type="button" class="sec" id="btn-bulk-clear">Limpar seleção</button>
+            </div>
+          </div>
+
+          <div id="filesList" class="files-scroll-host">
+            <div id="list-view-container" class="files-list-view">
+              <table class="files-table">
+                <thead>
+                  <tr>
+                    <th>Nome</th>
+                    <th>Tamanho</th>
+                    <th>Modificado</th>
+                    <th>Cifra / Integridade</th>
+                    <th>Estado</th>
+                    <th class="text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody id="file-table-body"></tbody>
+              </table>
+            </div>
+            <div id="grid-view-container" class="files-grid-view hidden">
+              <div id="file-grid-body" class="files-grid"></div>
+            </div>
+          </div>
+
+          <div id="drive-drop-overlay" class="drive-drop-overlay hidden">
+            <svg class="ico-20 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <b>Solte arquivos ou pastas aqui</b>
+            <p class="hint">Envio cifrado em AES-256-GCM para <span class="text-cyan" data-drop-dest>T:\</span></p>
+          </div>
+
+          <div class="card-footer-bar">
+            <div class="transf-foot-left">
+              <span class="flex-ico"><span class="dot-green-sm"></span> <span id="filesCount">0 itens</span></span>
+              <span class="mono-dim" id="filesPathLabel">/</span>
+            </div>
+            <span class="mono-dim">AES-256-GCM · SHA-256</span>
+          </div>
         </div>
+      </div>
+
+      <div id="upload-drop-modal" class="upload-modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Enviar arquivos ou pastas">
+        <div class="upload-modal-card">
+          <div class="card-top">
+            <div>
+              <h2>Enviar arquivos ou pastas</h2>
+              <small class="mono-xs text-muted">Destino: <span class="text-cyan" data-drop-dest>T:\</span></small>
+            </div>
+            <button type="button" class="ico-btn-sm" id="btn-close-upload-modal" title="Fechar" aria-label="Fechar modal de envio">
+              <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+          <div class="upload-dropzone-area" id="upload-dropzone-area">
+            <p class="hint">Arraste arquivos ou selecione do computador para criptografia local AES-256-GCM.</p>
+            <div class="actions-row">
+              <button type="button" class="sec" id="btn-pick-upload-files">Selecionar arquivos</button>
+              <button type="button" class="sec" id="btn-pick-upload-folders">Selecionar pasta</button>
+            </div>
+            <input type="file" id="upload-input-files" class="hidden" multiple aria-label="Selecionar arquivos para envio">
+            <input type="file" id="upload-input-folders" class="hidden" multiple webkitdirectory aria-label="Selecionar pasta para envio">
+          </div>
+          <div id="upload-queue-empty" class="hint">Nenhum arquivo ou pasta na fila de envio.</div>
+          <div id="upload-queue-list" class="upload-queue-list hidden"></div>
+          <div class="card-footer">
+            <span class="mono-xs text-muted">Zero-Knowledge · SHA-256</span>
+            <div class="actions-row">
+              <button type="button" class="sec" id="btn-cancel-upload-modal">Cancelar</button>
+              <button type="button" class="prim" id="btn-start-upload" disabled>Iniciar envio cifrado</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="file-context-menu" class="file-context-menu hidden" role="menu"></div>
+      <div id="file-action-toast" class="file-action-toast hidden" role="status" aria-live="polite">
+        <span class="dot-green-sm"></span>
+        <span data-toast-text></span>
       </div>
     </section>
 
@@ -811,7 +950,7 @@
         </div>
 
         <div class="dpapi-row">
-          <label class="switch-row-base switch-toggle-row"><input type="checkbox" id="chkVaultUnlockRemember"><span><b>Lembrar neste computador (Windows DPAPI)</b><small>Criptografado pelo TPM 2.0 / Windows Hello</small></span></label>
+          <label class="switch-row-base switch-toggle-row"><input type="checkbox" id="dpapi-switch"><span><b>Lembrar neste computador (Windows DPAPI)</b><small>Criptografado pelo TPM 2.0 / Windows Hello</small></span></label>
           <svg class="ico-finger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>
         </div>
         <p class="hint hidden" id="vaultUnlockDpapiHint">Armazenamento seguro (DPAPI) indisponível neste computador.</p>
@@ -905,12 +1044,12 @@
         </div>
         <p class="hint">Os arquivos recebidos ou enviados em cada chat são desmembrados em blocos cifrados e dispostos em subpastas inteligentes em tempo real:</p>
         <div class="grid-categories" aria-label="Categorias automáticas">
-          <div class="cat-card"><div class="cat-top"><span>📷</span><b>FOTOS</b></div><small>.jpg, .png, .raw, .webp</small><span id="catPhotos">0 itens</span></div>
-          <div class="cat-card"><div class="cat-top"><span>🎬</span><b>VÍDEOS</b></div><small>.mp4, .mkv, .mov, .avi</small><span id="catVideos">0 itens</span></div>
-          <div class="cat-card"><div class="cat-top"><span>🎵</span><b>ÁUDIO</b></div><small>.flac, .mp3, .ogg, .wav</small><span id="catAudio">0 itens</span></div>
-          <div class="cat-card"><div class="cat-top"><span>📄</span><b>DOCS</b></div><small>.pdf, .docx, .xlsx, .md</small><span id="catDocs">0 itens</span></div>
-          <div class="cat-card"><div class="cat-top"><span>⚡</span><b>BINÁRIOS</b></div><small>.exe, .msi, .iso, .sh</small><span id="catBinaries">0 itens</span></div>
-          <div class="cat-card"><div class="cat-top"><span>📦</span><b>ARQUIVOS</b></div><small>.zip, .tar.gz, .7z, .zst</small><span id="catOthers">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg><b>FOTOS</b></div><small>.jpg, .png, .raw, .webp</small><span id="catPhotos">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><svg class="ico-14 text-lav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="5" width="15" height="14" rx="2"/><polygon points="23 7 17 12 23 17 23 7"/></svg><b>VÍDEOS</b></div><small>.mp4, .mkv, .mov, .avi</small><span id="catVideos">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><svg class="ico-14 text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><b>ÁUDIO</b></div><small>.flac, .mp3, .ogg, .wav</small><span id="catAudio">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg><b>DOCS</b></div><small>.pdf, .docx, .xlsx, .md</small><span id="catDocs">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg><b>BINÁRIOS</b></div><small>.exe, .msi, .iso, .sh</small><span id="catBinaries">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><svg class="ico-14 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/></svg><b>ARQUIVOS</b></div><small>.zip, .tar.gz, .7z, .zst</small><span id="catOthers">0 itens</span></div>
         </div>
         <div class="sync-bar-actions">
           <div class="sync-status-wrap">
@@ -1943,11 +2082,21 @@
             <div><b class="text-green">Zero-Knowledge</b><small>E2EE Telegram Cloud</small></div>
           </div>
           <div class="v-div-24" aria-hidden="true"></div>
-          <button class="sec bg-high-btn" id="btnAuditExport">
-            <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span>Exportar</span>
-            <span class="kbd-inline">⌘E</span>
-          </button>
+          <div class="audit-export-wrap">
+            <button class="sec bg-high-btn" id="btnAuditExport" type="button">
+              <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Exportar</span>
+              <span class="kbd-inline">⌘E</span>
+            </button>
+            <button class="sec bg-high-btn audit-export-caret" id="btnAuditExportMenu" type="button" aria-label="Escolher formato de exportação" aria-haspopup="menu" aria-expanded="false" title="Formatos de exportação">
+              <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div class="popover-panel audit-export-menu hidden" id="auditExportMenu" role="menu" aria-label="Formatos de exportação">
+              <button type="button" class="ctx-menu-item" role="menuitem" data-export-format="raw"><span>Arquivo RAW (.log)</span><span class="mono-xs text-muted">UTF-8</span></button>
+              <button type="button" class="ctx-menu-item" role="menuitem" data-export-format="merkle"><span>JSON Criptográfico</span><span class="mono-xs text-muted">Merkle Tree</span></button>
+              <button type="button" class="ctx-menu-item" role="menuitem" data-export-format="csv"><span>Auditoria CSV</span><span class="mono-xs text-muted">SIEM Sync</span></button>
+            </div>
+          </div>
         </div>
       </div>
 

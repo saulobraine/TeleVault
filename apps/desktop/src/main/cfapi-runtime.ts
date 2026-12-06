@@ -323,6 +323,81 @@ export class CfApiRuntime {
     this._cfg.syncRootPath = syncRootPath;
   }
 
+  async getCacheStats(): Promise<{
+    mode: 'cfapi';
+    totalAllocatedBytes: number;
+    maxCacheBytes: number;
+    hydratedCount: number;
+    hydratedFiles: Array<{ path: string; allocatedBytes: number; lastAccessMs: number; pinState: string; inSync: boolean }>;
+  }> {
+    const maxCacheBytes = Math.max(1, Number(this._engine.config?.cacheSizeGB) || 10) * 1024 * 1024 * 1024;
+    if (!this._manager) {
+      return { mode: 'cfapi', totalAllocatedBytes: 0, maxCacheBytes, hydratedCount: 0, hydratedFiles: [] };
+    }
+    const res = await this._manager.sendCommand({
+      action: 'getDiskAllocationStats',
+      path: this._cfg.syncRootPath,
+    }).catch(() => null) as {
+      totalAllocatedBytes?: number;
+      hydratedFiles?: Array<{ path: string; allocatedBytes: number; lastAccessMs: number; pinState: string; inSync: boolean }>;
+    } | null;
+    const hydratedFiles = Array.isArray(res?.hydratedFiles) ? res.hydratedFiles : [];
+    const totalAllocatedBytes = Number(res?.totalAllocatedBytes) || 0;
+    return {
+      mode: 'cfapi',
+      totalAllocatedBytes,
+      maxCacheBytes,
+      hydratedCount: hydratedFiles.length,
+      hydratedFiles,
+    };
+  }
+
+  async clearCache(): Promise<{ evictedCount: number; freedBytes: number }> {
+    if (!this._manager || !this._journal) {
+      return { evictedCount: 0, freedBytes: 0 };
+    }
+    const send = (cmd: Record<string, unknown>) => this._manager!.sendCommand(cmd);
+    const entries = await collectEvictableEntries(this._cfg.syncRootPath, this._journal, send);
+    const sizeByPath = new Map(entries.map((entry) => [entry.path, entry.size]));
+    const evictor = new CacheQuotaEvictor({
+      cacheSizeGB: 1e-9,
+      dehydratePlaceholder: async (relPath: string) => {
+        await send({ action: 'dehydratePlaceholder', path: relPath });
+        this._folderStatus?.setFileState(relPath, 'online-only');
+      },
+    });
+    const evicted = await evictor.evictIfNeeded(entries);
+    const freedBytes = evicted.reduce((sum, rel) => sum + (sizeByPath.get(rel) || 0), 0);
+    return { evictedCount: evicted.length, freedBytes };
+  }
+
+  async performFileAction(
+    action: 'pin' | 'dehydrate' | 'syncFolder',
+    relPath: string,
+  ): Promise<{ ok: boolean; action: string; path: string }> {
+    if (!this._manager) {
+      throw new Error('Sidecar CFAPI não está ativo.');
+    }
+    if (action === 'pin') {
+      await this._manager.sendCommand({ action: 'hydratePlaceholder', path: relPath });
+      this._folderStatus?.setFileState(relPath, 'pinned');
+      return { ok: true, action, path: relPath };
+    }
+    if (action === 'dehydrate') {
+      await this._manager.sendCommand({ action: 'dehydratePlaceholder', path: relPath });
+      this._folderStatus?.setFileState(relPath, 'online-only');
+      return { ok: true, action, path: relPath };
+    }
+    if (this._journal && this._cacheEvictor) {
+      await this._runBackgroundBootDiscovery(
+        this._journal,
+        (cmd: Record<string, unknown>) => this._manager!.sendCommand(cmd),
+        this._cacheEvictor,
+      );
+    }
+    return { ok: true, action, path: relPath };
+  }
+
   async start(): Promise<boolean> {
     if (this._running) return true;
     if (this._startPromise) return this._startPromise;

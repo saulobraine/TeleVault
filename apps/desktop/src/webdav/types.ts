@@ -89,6 +89,19 @@ export interface DriveServerOptions {
   checkpointDir?: string;
 }
 
+/** Per-part upload progress state for the Transferências accordion. */
+export type PartProgressStatus = 'pending' | 'uploading' | 'done' | 'error';
+
+export interface PartProgressState {
+  partIndex: number;
+  totalParts: number;
+  plainSize: number;
+  doneBytes: number;
+  status: PartProgressStatus;
+  msgId?: number;
+  error?: string;
+}
+
 /** Live transfer tracker shown in the UI. */
 export interface TransferTracker {
   id: string;
@@ -102,6 +115,7 @@ export interface TransferTracker {
   paused?: boolean;
   manualPaused?: boolean;
   warning?: number;
+  partsState?: PartProgressState[];
   _sampleAt: number;
   _sampleDone: number;
   _changedAt: number;

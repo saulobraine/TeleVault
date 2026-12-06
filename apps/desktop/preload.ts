@@ -56,6 +56,9 @@ const INVOKE_CHANNELS = Object.freeze([
   'auditoriaExportar',
   'checkForUpdates',
   'installUpdate',
+  'nvmeCacheStats',
+  'nvmeCacheClear',
+  'fileContextAction',
 ]);
 
 const EVENT_BINDINGS = Object.freeze({
