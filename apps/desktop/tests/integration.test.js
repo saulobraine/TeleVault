@@ -639,14 +639,24 @@ test('transfersSimultaneas é clampada entre 1 e 10 (padrão 4) em Engine e repa
   assert.equal(engine.config.transfersSimultaneas, 6);
   assert.equal(engine.state().transfersSimultaneas, 6);
 
-  engine.server = { port: 12345, active: new Map(), close: async () => {} };
-  let receivedMountOpts = null;
-  engine.mounter.mount = async (opts) => {
-    receivedMountOpts = opts;
-    return { mode: 'rclone', letter: 'T' };
+  let maxUploadsSeen = null;
+  engine.server = {
+    port: 12345,
+    active: new Map(),
+    setMaxUploads: (n) => { maxUploadsSeen = n; return n; },
+    close: async () => {},
   };
+  let nativeStarted = false;
+  engine.setNativeMount({
+    get running() { return nativeStarted; },
+    syncRootPath: path.join(engine.dataDir, 'TeleVault'),
+    async start() { nativeStarted = true; return true; },
+    async stop() { nativeStarted = false; },
+  });
   await engine.mount('T');
-  assert.equal(receivedMountOpts.transfers, 6);
+  assert.equal(nativeStarted, true);
+  engine.saveOptions({ transfersSimultaneas: 8 });
+  assert.equal(maxUploadsSeen, 8);
 });
 
 test('listMissingMedia e Engine.verifyMissingSync identificam mídias novas e ignoram já indexadas', async (t) => {
