@@ -147,10 +147,11 @@ export class VaultManager {
     const vm = this.deps.index.meta.vault;
     if (vm && vm.keyCheck && cryptoMod.verifyMasterKey(this.pendingRememberedKey, vm.keyCheck)) {
       this.masterKey = this.pendingRememberedKey;
-    } else {
-      this.pendingRememberedKey.fill(0);
-      delete cfg.masterKey;
+      this.pendingRememberedKey = null;
+      return;
     }
+    this.pendingRememberedKey.fill(0);
+    delete cfg.masterKey;
     this.pendingRememberedKey = null;
   }
 

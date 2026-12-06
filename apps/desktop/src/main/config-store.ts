@@ -83,8 +83,11 @@ export function loadConfig(file: string): ConfigStore {
   for (const [key, value] of Object.entries(raw)) {
     if (key === 'botTokensEnc') {
       const decrypted = decryptIfAvailable(String(value));
-      if (decrypted !== undefined) data.botTokens = parseBotTokensJson(decrypted);
-      else data.botTokensEnc = value;
+      if (decrypted !== undefined) {
+        data.botTokens = parseBotTokensJson(decrypted);
+        continue;
+      }
+      data.botTokensEnc = value;
       continue;
     }
     if (key === 'botTokens') {
@@ -94,8 +97,7 @@ export function loadConfig(file: string): ConfigStore {
     if (key.endsWith('Enc') && SECRET_KEYS.includes(key.slice(0, -3))) {
       const decrypted = decryptIfAvailable(String(value));
       // Keep the encrypted blob when decryption is unavailable so a later run can retry.
-      if (decrypted !== undefined) data[key.slice(0, -3)] = decrypted;
-      else data[key] = value;
+      data[decrypted !== undefined ? key.slice(0, -3) : key] = decrypted !== undefined ? decrypted : value;
       continue;
     }
     data[key] = value;

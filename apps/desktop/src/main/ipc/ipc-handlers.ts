@@ -64,7 +64,7 @@ export function registerEnveloped<T>(
   ipc: typeof ipcMain,
   channel: string,
   handler: (...args: never[]) => Promise<T>,
-  log: (line: string) => void = (line) => console.log(line),
+  log: (line: string) => void = () => undefined,
 ): void {
   const call = handler as (...args: unknown[]) => Promise<T>;
   // Drop the IpcMainInvokeEvent: registered handlers take only business arguments.
@@ -99,7 +99,7 @@ export function setupIpcHandlers(
   driveOpener: DriveTargetOpener,
   autoStart: AutoStartService,
   bootstrap: ApplicationBootstrap,
-  log: (line: string) => void = (line) => console.log(line),
+  log: (line: string) => void = () => undefined,
 ): void {
   const ctx: IpcContext = { engine, driveOpener, autoStart, bootstrap };
   const register = (channel: string, handler: (...args: never[]) => Promise<unknown>) =>
@@ -414,8 +414,11 @@ async function handleWinMinimize(ctx: IpcContext): Promise<{ ok: boolean }> {
 async function handleWinMaximize(ctx: IpcContext): Promise<{ ok: boolean }> {
   const win = ctx.bootstrap._mainWindow;
   if (win) {
-    if (win.isMaximized()) win.unmaximize();
-    else win.maximize();
+    if (win.isMaximized()) {
+      win.unmaximize();
+      return { ok: true };
+    }
+    win.maximize();
   }
   return { ok: true };
 }

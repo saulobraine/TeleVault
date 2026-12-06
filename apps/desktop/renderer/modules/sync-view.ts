@@ -197,13 +197,12 @@ namespace TeleVaultUI {
       const size = document.createElement('span');
       size.className = 'pending-size';
       size.textContent = Formatters.bytes(item.size || 0);
+      right.append(size);
       if (rateBps > 0) {
         const eta = document.createElement('span');
         eta.className = 'pending-eta';
         eta.textContent = `~${Formatters.eta((item.size || 0) / rateBps)}`;
-        right.append(size, eta);
-      } else {
-        right.append(size);
+        right.append(eta);
       }
       const status = document.createElement('span');
       status.className = 'pending-status';

@@ -180,12 +180,12 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         },
       );
       req.on('error', (e) => fail(e instanceof Error ? e : new Error(String(e))));
-      if (opts.stream) {
-        opts.stream.on('error', (e) => req.destroy(e));
-        opts.stream.pipe(req);
-      } else {
+      if (!opts.stream) {
         req.end();
+        return;
       }
+      opts.stream.on('error', (e) => req.destroy(e));
+      opts.stream.pipe(req);
     });
   }
 }

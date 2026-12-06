@@ -655,7 +655,7 @@ namespace TeleVaultUI {
     private _toggleAccordion(key: string, btn: HTMLButtonElement): void {
       const nextExpanded = !this._expandedIds.has(key);
       if (nextExpanded) this._expandedIds.add(key);
-      else this._expandedIds.delete(key);
+      if (!nextExpanded) this._expandedIds.delete(key);
       btn.setAttribute('aria-expanded', String(nextExpanded));
       btn.replaceChildren(nextExpanded ? Icons.chevronDown('ico-15') : Icons.chevronRight('ico-15'));
       const row = btn.closest('.transfer-row');
