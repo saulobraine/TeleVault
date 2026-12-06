@@ -42,11 +42,13 @@ function tryReadDirtyFlag(metaPath: string): boolean {
   }
 }
 
+export const DEFAULT_VFS_DRAIN_BATCH_SIZE = 20;
+
 /**
  * Scans `cache/vfsMeta` using literal `fs.readdirSync` calls (safe with `[...]`
  * in filenames) and returns up to `maxEntries` `Dirty: true` entries whose local data file exists.
  */
-export function scanDirtyVfsEntries(cacheDir: string, maxEntries = 200): DirtyVfsEntry[] {
+export function scanDirtyVfsEntries(cacheDir: string, maxEntries = DEFAULT_VFS_DRAIN_BATCH_SIZE): DirtyVfsEntry[] {
   const vfsMetaRoot = path.join(cacheDir, 'vfsMeta');
   const vfsDataRoot = path.join(cacheDir, 'vfs');
   if (!fs.existsSync(vfsMetaRoot)) return [];
@@ -88,7 +90,7 @@ export function scanDirtyVfsEntries(cacheDir: string, maxEntries = 200): DirtyVf
 }
 
 /** Runs `scanDirtyVfsEntries` inside an isolated worker thread so large caches never block Electron's main thread. */
-export function spawnVfsScanWorker(cacheDir: string, maxEntries = 200): Promise<DirtyVfsEntry[]> {
+export function spawnVfsScanWorker(cacheDir: string, maxEntries = DEFAULT_VFS_DRAIN_BATCH_SIZE): Promise<DirtyVfsEntry[]> {
   return new Promise((resolve, reject) => {
     const workerPath = path.join(__dirname, 'vfs-scan-worker.js');
     const worker = new Worker(workerPath, { workerData: { cacheDir, maxEntries } });
@@ -199,7 +201,7 @@ export class VfsDirtyDrainer {
   private async _drain(): Promise<void> {
     const cacheDir = this._opts.getCacheDir();
     const scan = this._opts.scanEntries ?? spawnVfsScanWorker;
-    const batchSize = Math.max(1, Math.floor(Number(this._opts.batchSize) || 200));
+    const batchSize = Math.max(1, Math.floor(Number(this._opts.batchSize) || DEFAULT_VFS_DRAIN_BATCH_SIZE));
     const attempted = new Set<string>();
 
     while (!this._stopped) {
