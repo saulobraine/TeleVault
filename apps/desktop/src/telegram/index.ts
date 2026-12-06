@@ -11,6 +11,14 @@ import './index-backup';
 import { findPeIconRegion, extractMediaInfo } from './media-info';
 
 export { TelegramStorage } from './storage';
+export { ensureNoAutoDelete } from './channel-ttl';
+export type {
+  TtlClient,
+  TtlLogger,
+  AutoDeleteWarning,
+  EnsureNoAutoDeleteOptions,
+  EnsureNoAutoDeleteResult,
+} from './channel-ttl';
 export { MediaDcConnectionPool } from './media-dc-pool';
 export type { PoolLane, MediaDcPoolStats, MediaDcPoolOptions } from './media-dc-pool';
 export { SmallFilePacker, crc32Of, SMALL_FILE_THRESHOLD, PACK_MAX_BYTES, PACK_WINDOW_MS } from './small-file-packer';

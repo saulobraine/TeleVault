@@ -5,8 +5,9 @@ import bigInt = require('big-integer');
 import brand = require('../brand');
 import * as cryptoMod from '../crypto';
 import type { IndexPart, IndexJson, ChatRef } from '../index-store';
+import type { AutoDeleteWarning } from './channel-ttl';
 
-export type { ChatRef };
+export type { ChatRef, AutoDeleteWarning };
 
 export const CHANNEL_TITLE = brand.channelTitle;
 export const CHANNEL_MARK = brand.channelMark;
@@ -183,6 +184,7 @@ export interface TelegramStorageOptions {
   session?: string | null;
   log?: (...args: unknown[]) => void;
   cacheDir?: string | null;
+  onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
 }
 
 /** Persisted main channel reference. */

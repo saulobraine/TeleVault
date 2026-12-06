@@ -5,12 +5,23 @@ import { TelegramStorage } from './storage';
 import type { TgMessage, ExtractedMediaInfo, ChatRef } from './protocol';
 import { bigIntOf, CHANNEL_MISSING_RE, FOLDER_CHANNEL_MARK } from './protocol';
 import { extractMediaInfo } from './media-info';
+import { ensureNoAutoDelete } from './channel-ttl';
 import brand = require('../brand');
+
+export { ensureNoAutoDelete } from './channel-ttl';
+export type {
+  TtlClient,
+  TtlLogger,
+  AutoDeleteWarning,
+  EnsureNoAutoDeleteOptions,
+  EnsureNoAutoDeleteResult,
+} from './channel-ttl';
 
 declare module './storage' {
   interface TelegramStorage {
     deleteMessages(ids: number[], ref?: ChatRef | null): Promise<void>;
     createChannel(title: string): Promise<{ type: string; id: string; hash: string }>;
+    ensureChannelNoAutoDelete(ref: ChatRef): Promise<void>;
     renameChannel(ref: ChatRef, title: string): Promise<void>;
     forwardMessages(fromRef: ChatRef | null, ids: number[], toRef: ChatRef): Promise<Array<number | null>>;
     messagesExist(ref: ChatRef, ids: number[]): Promise<boolean[]>;
@@ -40,7 +51,19 @@ TelegramStorage.prototype.createChannel = async function (this: TelegramStorage,
     broadcast: true,
   })) as { chats: unknown[] };
   const ch = res.chats.find((c) => c instanceof Api.Channel) as Api.Channel | undefined;
+  const peer = new Api.InputPeerChannel({ channelId: ch!.id, accessHash: ch!.accessHash! });
+  await ensureNoAutoDelete(this.client, peer, (...args) => this.log(...args), {
+    isNew: true,
+    onAutoDeleteWarning: this.onAutoDeleteWarning,
+  });
   return { type: 'channel', id: ch!.id.toString(), hash: ch!.accessHash!.toString() };
+};
+
+TelegramStorage.prototype.ensureChannelNoAutoDelete = async function (this: TelegramStorage, ref: ChatRef): Promise<void> {
+  if (ref.type !== 'channel') return;
+  await ensureNoAutoDelete(this.client, this._peerFor(ref), (...args) => this.log(...args), {
+    onAutoDeleteWarning: this.onAutoDeleteWarning,
+  });
 };
 
 TelegramStorage.prototype.renameChannel = async function (this: TelegramStorage, ref: ChatRef, title: string): Promise<void> {
