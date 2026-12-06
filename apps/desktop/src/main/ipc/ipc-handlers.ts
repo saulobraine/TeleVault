@@ -7,7 +7,7 @@ import * as path from 'path';
 import { Engine } from '../../engine';
 import { DriveTargetOpener } from '../drive-target-opener';
 import { AutoStartService } from '../auto-start-service';
-import { ApplicationBootstrap, isValidSyncRoot } from '../application-bootstrap';
+import { ApplicationBootstrap } from '../application-bootstrap';
 import { runCommand } from '../../mount/win-process';
 import {
   handleFileContextAction,
@@ -15,13 +15,29 @@ import {
   handleNvmeCacheStats,
 } from './drive-actions';
 import { handleUploadArquivos } from './upload-actions';
-
-interface IpcContext {
-  engine: Engine;
-  driveOpener: DriveTargetOpener;
-  autoStart: AutoStartService;
-  bootstrap: ApplicationBootstrap;
-}
+import {
+  type IpcContext,
+  handleWinMinimize,
+  handleWinMaximize,
+  handleWinClose,
+  handleVerificarIntegridade,
+  handleLimparHistoricoTransferencias,
+  handlePausarTransferencia,
+  handleRetomarTransferencia,
+  handleCancelarTransferencia,
+  handleExportarLogs,
+  handleAuditoriaEventos,
+  handleAuditoriaVerificar,
+  handleAuditoriaExportar,
+  handleCheckForUpdates,
+  handleInstallUpdate,
+  handleEscolherSyncRoot,
+  handleAutoStartState,
+  handleAutoStartApply,
+  handleListarArquivos,
+  handleAbrirDados,
+  handleSalvarOpcoes,
+} from './system-actions';
 
 function ok<T>(data: T): { ok: true; data: T } {
   return { ok: true, data };
@@ -186,8 +202,8 @@ export function setupIpcHandlers(
   register('auditoriaExportar', async (opts?: Record<string, unknown>) => handleAuditoriaExportar(ctx, opts));
 
   // Updates
-  register('checkForUpdates', async () => handleCheckForUpdates(ctx));
-  register('installUpdate', async () => handleInstallUpdate(ctx));
+  register('checkForUpdates', async () => handleCheckForUpdates());
+  register('installUpdate', async () => handleInstallUpdate());
 
   // SyncRoot folder picker (native CfApi mode)
   register('escolherSyncRoot', async () => handleEscolherSyncRoot(ctx));
@@ -317,24 +333,6 @@ async function handleOpenDriveFolder(ctx: IpcContext, relPath: string): Promise<
   return ctx.driveOpener.openDriveFolder(relPath);
 }
 
-/** Lists one directory of the drive index for the file browser. */
-async function handleListarArquivos(ctx: IpcContext, dir?: string): Promise<{
-  path: string;
-  entries: Array<{ name: string; path: string; type: string; size: number; mtime: number | null }>;
-}> {
-  const base = typeof dir === 'string' && dir.startsWith('/') ? dir : '/';
-  const nodes = ctx.engine.index.list(base);
-  const entries = nodes.map((node) => ({
-    name: node.path.split('/').filter(Boolean).pop() || '',
-    path: node.path,
-    type: node.type,
-    size: typeof node.size === 'number' ? node.size : 0,
-    mtime: typeof node.mtime === 'number' ? node.mtime : null,
-  }));
-  entries.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, 'pt-BR') : a.type === 'dir' ? -1 : 1));
-  return { path: base, entries };
-}
-
 async function handleLetras(ctx: IpcContext): Promise<ReturnType<Engine['refreshLetters']>> {
   return ctx.engine.refreshLetters();
 }
@@ -376,155 +374,6 @@ async function handleSair(ctx: IpcContext): Promise<ReturnType<Engine['logout']>
   return result;
 }
 
-async function handleAbrirDados(ctx: IpcContext): Promise<{ ok: boolean; error?: string }> {
-  try {
-    const dataDir = String(ctx.engine.state().dataDir ?? '');
-    await shell.openPath(dataDir);
-    return { ok: true };
-  } catch (err: unknown) {
-    return { ok: false, error: String(err) };
-  }
-}
-
 async function handleOpcoes(ctx: IpcContext): Promise<ReturnType<Engine['opcoes']>> {
   return ctx.engine.opcoes();
-}
-
-function validateSyncRootOption(options: Record<string, unknown>): void {
-  if (!options || !('syncRootPath' in options) || options.syncRootPath === undefined) return;
-  const raw = options.syncRootPath;
-  if (typeof raw !== 'string') {
-    throw new Error('Pasta SyncRoot inválida: informe um caminho de pasta válido.');
-  }
-  if (raw.length > 0 && !isValidSyncRoot(raw)) {
-    throw new Error('Pasta SyncRoot inválida: escolha uma pasta com pelo menos dois níveis abaixo da unidade e fora da pasta do aplicativo.');
-  }
-}
-
-async function handleSalvarOpcoes(ctx: IpcContext, o: Record<string, unknown>): Promise<ReturnType<Engine['saveOptions']>> {
-  validateSyncRootOption(o);
-  return ctx.engine.saveOptions(o);
-}
-
-async function handleWinMinimize(ctx: IpcContext): Promise<{ ok: boolean }> {
-  ctx.bootstrap._mainWindow?.minimize();
-  return { ok: true };
-}
-
-async function handleWinMaximize(ctx: IpcContext): Promise<{ ok: boolean }> {
-  const win = ctx.bootstrap._mainWindow;
-  if (win) {
-    if (win.isMaximized()) {
-      win.unmaximize();
-      return { ok: true };
-    }
-    win.maximize();
-  }
-  return { ok: true };
-}
-
-async function handleWinClose(ctx: IpcContext): Promise<{ ok: boolean }> {
-  ctx.bootstrap._mainWindow?.close();
-  return { ok: true };
-}
-
-async function handleVerificarIntegridade(ctx: IpcContext, opts?: { verificarRemoto?: boolean }): Promise<ReturnType<Engine['verificarIntegridade']>> {
-  return ctx.engine.verificarIntegridade(opts);
-}
-
-async function handleLimparHistoricoTransferencias(ctx: IpcContext): Promise<ReturnType<Engine['limparHistoricoTransferencias']>> {
-  return ctx.engine.limparHistoricoTransferencias();
-}
-
-async function handlePausarTransferencia(ctx: IpcContext, id: string): Promise<{ ok: boolean; error?: string }> {
-  const server = ctx.engine.server;
-  if (server && typeof server.pauseTransfer === 'function') {
-    return { ok: server.pauseTransfer(id) };
-  }
-  return { ok: false, error: 'Servidor não disponível ou não suporta pausa.' };
-}
-
-async function handleRetomarTransferencia(ctx: IpcContext, id: string): Promise<{ ok: boolean; error?: string }> {
-  const server = ctx.engine.server;
-  if (server && typeof server.resumeTransfer === 'function') {
-    return { ok: server.resumeTransfer(id) };
-  }
-  return { ok: false, error: 'Servidor não disponível ou não suporta retomada.' };
-}
-
-async function handleCancelarTransferencia(ctx: IpcContext, id: string): Promise<{ ok: boolean; error?: string }> {
-  const server = ctx.engine.server;
-  if (server && typeof server.cancelTransfer === 'function') {
-    return { ok: server.cancelTransfer(id) };
-  }
-  return { ok: false, error: 'Servidor não disponível ou não suporta cancelamento.' };
-}
-
-async function handleExportarLogs(ctx: IpcContext): Promise<{ ok: boolean; path?: string; error?: string }> {
-  try {
-    const { filePath } = await dialog.showSaveDialog(ctx.bootstrap._mainWindow!, {
-      title: 'Exportar logs',
-      defaultPath: path.join(app.getPath('downloads'), 'televault-logs.txt'),
-      filters: [{ name: 'Text Files', extensions: ['txt'] }],
-    });
-    if (!filePath) return { ok: false, error: 'Cancelado pelo usuário.' };
-    const logs = (ctx.engine.state().log as string[] | undefined) || [];
-    await fs.promises.writeFile(filePath, logs.join('\n'), 'utf8');
-    return { ok: true, path: filePath };
-  } catch (err: unknown) {
-    return { ok: false, error: String(err) };
-  }
-}
-
-async function handleAuditoriaEventos(ctx: IpcContext, opts?: Record<string, unknown>): Promise<ReturnType<Engine['auditoriaEventos']>> {
-  return ctx.engine.auditoriaEventos(opts);
-}
-
-async function handleAuditoriaVerificar(ctx: IpcContext, id: string): Promise<ReturnType<Engine['auditoriaVerificar']>> {
-  return ctx.engine.auditoriaVerificar(id);
-}
-
-async function handleAuditoriaExportar(ctx: IpcContext, opts?: Record<string, unknown>): Promise<{ ok: boolean; path?: string; error?: string }> {
-  try {
-    const { filePath } = await dialog.showSaveDialog(ctx.bootstrap._mainWindow!, {
-      title: 'Exportar auditoria',
-      defaultPath: path.join(app.getPath('downloads'), 'televault-auditoria.json'),
-      filters: [{ name: 'JSON Files', extensions: ['json'] }],
-    });
-    if (!filePath) return { ok: false, error: 'Cancelado pelo usuário.' };
-    const events = ctx.engine.auditoriaEventos(opts);
-    await fs.promises.writeFile(filePath, JSON.stringify(events, null, 2), 'utf8');
-    return { ok: true, path: filePath };
-  } catch (err: unknown) {
-    return { ok: false, error: String(err) };
-  }
-}
-
-async function handleCheckForUpdates(ctx: IpcContext): Promise<{ state: string; version: string | null; error: string | null }> {
-  const { checkForUpdates } = await import('../../updater');
-  return checkForUpdates();
-}
-
-async function handleInstallUpdate(ctx: IpcContext): Promise<{ ok: boolean }> {
-  const { installUpdate } = await import('../../updater');
-  installUpdate();
-  return { ok: true };
-}
-
-async function handleEscolherSyncRoot(ctx: IpcContext): Promise<{ cancelled: boolean; path?: string }> {
-  const current = String(ctx.engine.config.syncRootPath || '');
-  const res = await dialog.showOpenDialog(ctx.bootstrap._mainWindow!, {
-    title: 'Escolher pasta sincronizada do TeleVault',
-    properties: ['openDirectory', 'createDirectory'],
-    defaultPath: current || app.getPath('home'),
-  });
-  if (res.canceled || !res.filePaths.length) return { cancelled: true };
-  return { cancelled: false, path: res.filePaths[0] };
-}
-
-async function handleAutoStartState(ctx: IpcContext): Promise<ReturnType<AutoStartService['getState']>> {  return ctx.autoStart.getState();
-}
-
-async function handleAutoStartApply(ctx: IpcContext, enabled: boolean): Promise<ReturnType<AutoStartService['apply']>> {
-  return ctx.autoStart.apply(enabled);
 }
