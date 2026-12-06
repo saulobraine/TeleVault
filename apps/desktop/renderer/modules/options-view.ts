@@ -11,6 +11,17 @@ namespace TeleVaultUI {
     scale?: number;
   }
 
+  interface BotPoolOptionsPayload extends OptionsPayload {
+    botTokenCount?: number;
+    botTokensMasked?: string[];
+    botTokens?: string[];
+  }
+
+  interface BotPoolSaveResponse extends SaveOptionsResponse {
+    botTokenCount?: number;
+    botTokensMasked?: string[];
+  }
+
   export class OptionsView {
     private static readonly TUNING_FIELDS: TuningFieldSpec[] = [
       { id: 'optLanes', key: 'uploadLanes', def: 2 },
@@ -77,6 +88,7 @@ namespace TeleVaultUI {
       this._bindTuningControls();
       this._bindMountModeControls();
       this._bindPartSizeControls();
+      this._bindBotTokenControls();
       this._bindActionButtons();
     }
 
@@ -96,7 +108,7 @@ namespace TeleVaultUI {
       this._applyLoadedOptions(opts);
     }
 
-    private _applyLoadedOptions(opts: OptionsPayload): void {
+    private _applyLoadedOptions(opts: BotPoolOptionsPayload): void {
       this._dom.byId<HTMLInputElement>('optAutoMount')!.checked = !!opts.autoMount;
       this._dom.byId<HTMLInputElement>('optAutoStart')!.checked = !!opts.autoStart;
       this._updateAutoStartNotice(opts.autoStartBloqueadoPeloWindows === true);
@@ -108,6 +120,7 @@ namespace TeleVaultUI {
       this._applyMountMode(opts.modoMontagem, opts.syncRootPath);
       this._applyPartSize(opts.partSizeMib);
       this._applyTuning(opts.tuning);
+      this._applyBotTokensStatus(opts.botTokenCount, opts.botTokensMasked);
     }
 
     /** Native CfApi mode is Windows-only; hide the selector elsewhere. */
@@ -450,7 +463,58 @@ namespace TeleVaultUI {
       };
     }
 
-    private _applySaveResponse(res: SaveOptionsResponse | null, seq: number): void {
+    private _bindBotTokenControls(): void {
+      const saveBtn = this._dom.byId<HTMLElement>('btnSaveBotTokens');
+      const clearBtn = this._dom.byId<HTMLElement>('btnClearBotTokens');
+      if (saveBtn) {
+        saveBtn.addEventListener('click', () => {
+          const input = this._dom.byId<HTMLTextAreaElement>('optBotTokens');
+          const tokens = OptionsView.parseBotTokens(input ? input.value : '');
+          if (tokens.length === 0) {
+            this._toast.show('Informe ao menos um token ou use Limpar tokens.');
+            return;
+          }
+          this._saveBotTokens(saveBtn, tokens, 'Tokens de bots salvos.');
+        });
+      }
+      if (clearBtn) {
+        clearBtn.addEventListener('click', () => this._saveBotTokens(clearBtn, [], 'Tokens de bots removidos.'));
+      }
+    }
+
+    private async _saveBotTokens(btn: HTMLElement, tokens: string[], message: string): Promise<void> {
+      this._clearAutoSaveTimer();
+      const seq = ++this._reqSeq;
+      const transfers = OptionsView.clampTransfers(this._dom.byId<HTMLInputElement>('optTransfers')!.value);
+      const payload: BotPoolOptionsPayload = {
+        ...this._readFormPayload(transfers, this._readTuning()),
+        botTokens: tokens,
+      };
+      const res = await this._ipc.call<BotPoolSaveResponse>(btn, 'salvarOpcoes', payload);
+      this._applySaveResponse(res, seq);
+      if (!res) return;
+      const input = this._dom.byId<HTMLTextAreaElement>('optBotTokens');
+      if (input) input.value = '';
+      this._toast.show(message);
+    }
+
+    private _applyBotTokensStatus(count: number | undefined, masked: string[] | undefined): void {
+      const safeCount = Math.max(0, Number(count) || 0);
+      const list = Array.isArray(masked) ? masked : [];
+      this._dom.setText('optBotTokensBadge', safeCount === 1 ? '1 bot' : `${safeCount} bots`);
+      const statusText = safeCount === 0
+        ? 'Nenhum bot configurado'
+        : `${safeCount} configurado(s): ${list.join(', ')}`;
+      this._dom.setText('optBotTokensStatus', statusText);
+      const input = this._dom.byId<HTMLTextAreaElement>('optBotTokens');
+      if (!input) return;
+      input.value = '';
+      input.placeholder = safeCount > 0
+        ? 'Tokens salvos e protegidos (cole novos para substituir)'
+        : '123456789:ABC... (um por linha ou separados por vírgula)';
+    }
+
+    private _applySaveResponse(res: BotPoolSaveResponse | null, seq: number): void {
       if (!res || typeof res !== 'object' || seq !== this._reqSeq) return;
       if (typeof res.autoStart === 'boolean') this._dom.byId<HTMLInputElement>('optAutoStart')!.checked = res.autoStart;
       if ('autoStartBloqueadoPeloWindows' in res) {
@@ -458,6 +522,9 @@ namespace TeleVaultUI {
       }
       if (res.tuning && typeof res.tuning === 'object') {
         this._applyTuning(res.tuning);
+      }
+      if ('botTokenCount' in res || 'botTokensMasked' in res) {
+        this._applyBotTokensStatus(res.botTokenCount, res.botTokensMasked);
       }
     }
 
@@ -500,6 +567,19 @@ namespace TeleVaultUI {
       if (mib < 1024) return `${mib} MB`;
       const decimals = mib % 1024 === 0 ? 1 : 2;
       return `${mib} MB (${(mib / 1024).toFixed(decimals)} GB)`;
+    }
+
+    static parseBotTokens(raw: string | undefined | null): string[] {
+      if (typeof raw !== 'string') return [];
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const part of raw.split(/[\r\n,]+/)) {
+        const token = part.trim();
+        if (!token || seen.has(token)) continue;
+        seen.add(token);
+        out.push(token);
+      }
+      return out;
     }
   }
 }

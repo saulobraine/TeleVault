@@ -1,8 +1,10 @@
 'use strict';
 // Core TelegramStorage class: MTProto client lifecycle, login and channel discovery.
 // Feature areas are attached to the prototype from sibling modules in this folder.
+import crypto = require('node:crypto');
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions';
+import { AuthKey } from 'telegram/crypto/AuthKey';
 import { computeCheck } from 'telegram/Password';
 import { RequestState } from 'telegram/network/RequestState';
 import { PreviewCache } from '../previews';
@@ -25,6 +27,7 @@ import type {
 } from './protocol';
 import { bigIntOf, CHANNEL_TITLE, CHANNEL_MARK, SESSION_REVOKED_RE } from './protocol';
 import { ensureNoAutoDelete } from './channel-ttl';
+import { UploadPartCheckpointStore } from './upload-part-checkpoint';
 
 interface PatchedRequestPromise extends Promise<unknown> {
   reject?: (reason?: unknown) => void;
@@ -145,6 +148,139 @@ export function instrumentRpc(
   };
 }
 
+const DC_KEYS_DELIMITER = '::dckeys:';
+const AUTH_KEY_BYTES = 256;
+
+interface DcKeysEnvelope {
+  v: 1;
+  keys: Record<string, string>;
+  sha256: string;
+}
+
+function splitSessionString(raw: string): { base: string; suffix: string } {
+  const idx = raw.indexOf(DC_KEYS_DELIMITER);
+  if (idx < 0) return { base: raw, suffix: '' };
+  return { base: raw.slice(0, idx), suffix: raw.slice(idx + DC_KEYS_DELIMITER.length) };
+}
+
+function hashDcKeysMap(keys: Record<string, string>): string {
+  const canonical = Object.keys(keys)
+    .sort((a, b) => Number(a) - Number(b))
+    .map((dc) => `${dc}:${keys[dc]}`)
+    .join('|');
+  return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+function decodeDcKeysEnvelope(suffix: string): Map<number, Buffer> {
+  const result = new Map<number, Buffer>();
+  if (!suffix) return result;
+  try {
+    const parsed = JSON.parse(Buffer.from(suffix, 'base64url').toString('utf8')) as Partial<DcKeysEnvelope>;
+    if (!parsed || parsed.v !== 1 || !parsed.keys || typeof parsed.keys !== 'object') return result;
+    if (typeof parsed.sha256 !== 'string' || parsed.sha256 !== hashDcKeysMap(parsed.keys)) return result;
+    for (const [dcStr, b64] of Object.entries(parsed.keys)) {
+      const dcId = Number(dcStr);
+      if (!Number.isInteger(dcId) || dcId <= 0 || typeof b64 !== 'string') return new Map();
+      const buf = Buffer.from(b64, 'base64');
+      if (buf.length !== AUTH_KEY_BYTES) return new Map();
+      result.set(dcId, buf);
+    }
+    return result;
+  } catch {
+    return new Map();
+  }
+}
+
+function encodeDcKeysEnvelope(entries: Map<number, Buffer>): string {
+  const keys: Record<string, string> = {};
+  for (const [dcId, buf] of entries) {
+    if (buf.length !== AUTH_KEY_BYTES) continue;
+    keys[String(dcId)] = buf.toString('base64');
+  }
+  const envelope: DcKeysEnvelope = { v: 1, keys, sha256: hashDcKeysMap(keys) };
+  return Buffer.from(JSON.stringify(envelope), 'utf8').toString('base64url');
+}
+
+/**
+ * GramJS StringSession extension that persists secondary DC AuthKeys (`_dcKeys`)
+ * alongside the primary session, validating 256-byte key length and SHA-256 integrity
+ * to avoid DH renegotiation and `AUTH_KEY_DUPLICATED` on secondary media DCs.
+ */
+export class PersistentDcSession extends StringSession {
+  _dcKeys: Map<number, AuthKey>;
+  private _pendingRawDcKeys: Map<number, Buffer>;
+
+  constructor(session?: string) {
+    const { base, suffix } = splitSessionString(session || '');
+    super(base);
+    this._dcKeys = new Map();
+    this._pendingRawDcKeys = decodeDcKeysEnvelope(suffix);
+  }
+
+  override async load(): Promise<void> {
+    await super.load();
+    if (this.dcId && this.authKey) {
+      this._dcKeys.set(this.dcId, this.authKey);
+    }
+    for (const [dcId, buf] of this._pendingRawDcKeys) {
+      const ak = new AuthKey();
+      await ak.setKey(buf);
+      this._dcKeys.set(dcId, ak);
+    }
+    this._pendingRawDcKeys.clear();
+  }
+
+  override getAuthKey(dcId?: number): AuthKey | undefined {
+    if (!dcId || dcId === this.dcId) return this.authKey;
+    return this._dcKeys.get(dcId);
+  }
+
+  override setAuthKey(authKey?: AuthKey, dcId?: number): undefined {
+    const raw = authKey?.getKey();
+    if (authKey && (!raw || raw.length !== AUTH_KEY_BYTES)) return undefined;
+    if (!dcId || dcId === this.dcId) {
+      this.authKey = authKey;
+      if (this.dcId && authKey) this._dcKeys.set(this.dcId, authKey);
+      return undefined;
+    }
+    if (!authKey) {
+      this._dcKeys.delete(dcId);
+      return undefined;
+    }
+    this._dcKeys.set(dcId, authKey);
+    return undefined;
+  }
+
+  /** Selectively invalidates a cached DC authKey (e.g. after `AUTH_KEY_DUPLICATED`). */
+  invalidateDc(dcId: number): boolean {
+    const hadDc = this._dcKeys.delete(dcId);
+    const hadPending = this._pendingRawDcKeys.delete(dcId);
+    if (dcId === this.dcId) {
+      this.authKey = undefined;
+      return true;
+    }
+    return hadDc || hadPending;
+  }
+
+  override save(): string {
+    const base = super.save();
+    if (!base) return '';
+    const secondary = new Map<number, Buffer>();
+    for (const [dcId, ak] of this._dcKeys) {
+      if (dcId === this.dcId) continue;
+      const raw = ak.getKey();
+      if (raw && raw.length === AUTH_KEY_BYTES) secondary.set(dcId, raw);
+    }
+    for (const [dcId, buf] of this._pendingRawDcKeys) {
+      if (dcId !== this.dcId && !secondary.has(dcId) && buf.length === AUTH_KEY_BYTES) {
+        secondary.set(dcId, buf);
+      }
+    }
+    if (secondary.size === 0) return base;
+    return `${base}${DC_KEYS_DELIMITER}${encodeDcKeysEnvelope(secondary)}`;
+  }
+}
+
 export class TelegramStorage {
   apiId: number;
   apiHash: string;
@@ -164,12 +300,13 @@ export class TelegramStorage {
   /** Knobs de calibragem em vigor (ver src/tuning.ts). */
   tuning: Tuning;
   onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
+  _partCheckpointStore: UploadPartCheckpointStore | null;
 
-  constructor({ apiId, apiHash, session, log, cacheDir, onAutoDeleteWarning }: TelegramStorageOptions) {
+  constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, onAutoDeleteWarning }: TelegramStorageOptions) {
     this.apiId = Number(apiId);
     this.apiHash = String(apiHash);
     this.log = log || (() => {});
-    this.client = new TelegramClient(new StringSession(session || ''), this.apiId, this.apiHash, {
+    this.client = new TelegramClient(new PersistentDcSession(session || ''), this.apiId, this.apiHash, {
       connectionRetries: 10,
       autoReconnect: true,
       deviceModel: brand.deviceModel,
@@ -189,11 +326,37 @@ export class TelegramStorage {
     this._mediaPool = null;
     this.tuning = DEFAULT_TUNING;
     this.onAutoDeleteWarning = onAutoDeleteWarning;
+    this._partCheckpointStore = partCheckpointDir ? new UploadPartCheckpointStore(partCheckpointDir) : null;
     this._instrumentRpc();
   }
 
   getDcId(): number | null {
     return this.client?.session?.dcId || null;
+  }
+
+  /** Selectively invalidates a cached DC authKey in the active PersistentDcSession. */
+  invalidateDcSession(dcId: number): boolean {
+    const sess = this.client?.session as unknown as { invalidateDc?: (id: number) => boolean };
+    return typeof sess?.invalidateDc === 'function' ? sess.invalidateDc(dcId) : false;
+  }
+
+  /** Configures accelerator bot tokens and resets the BotPool for rotation. */
+  setBotTokens(tokens: readonly string[]): void {
+    const clean: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of tokens || []) {
+      const trimmed = typeof raw === 'string' ? raw.trim() : '';
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      clean.push(trimmed);
+    }
+    (this as unknown as { _botTokens?: string[]; _botPool?: unknown })._botTokens = clean;
+    (this as unknown as { _botPool?: unknown })._botPool = null;
+  }
+
+  /** Configures the directory for intra-message upload part checkpoints (>= 10 MiB). */
+  setPartCheckpointDir(dir: string | null): void {
+    this._partCheckpointStore = dir ? new UploadPartCheckpointStore(dir) : null;
   }
 
   /** Instrumenta `client.invoke` (ver {@link instrumentRpc}). */

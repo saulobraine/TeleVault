@@ -1,0 +1,205 @@
+'use strict';
+// Intra-message upload part checkpoint store for large Telegram uploads (>= 10 MiB).
+import crypto = require('node:crypto');
+import fs = require('node:fs');
+import path = require('node:path');
+
+export const LARGE_MESSAGE_THRESHOLD_BYTES = 10 * 1024 * 1024;
+export const DEFAULT_FLUSH_PART_INTERVAL = 16;
+export const DEFAULT_FLUSH_TIME_MS = 1000;
+export const PREFIX_HASH_BYTES = 1024 * 1024;
+
+/** Persisted intra-message checkpoint payload. */
+export interface UploadPartCheckpoint {
+  v: 1;
+  fileId: string;
+  totalParts: number;
+  partBytes: number;
+  completedParts: number[];
+  prefixSha256: string;
+  updatedAt: number;
+}
+
+/** Target metadata validated before resuming an intra-message upload. */
+export interface PartCheckpointTarget {
+  fileId: string;
+  totalParts: number;
+  partBytes: number;
+  prefixSha256: string;
+}
+
+/** Options for {@link UploadPartCheckpointStore}. */
+export interface UploadPartCheckpointOptions {
+  flushPartInterval?: number;
+  flushTimeMs?: number;
+  now?: () => number;
+}
+
+/** Stateful batching tracker for completed parts during a single large upload. */
+export interface PartCheckpointTracker {
+  markCompleted(partIndex: number): Promise<void>;
+  flush(): Promise<void>;
+  finish(): Promise<void>;
+}
+
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseCompletedParts(raw: unknown, totalParts: number): number[] | null {
+  if (!Array.isArray(raw)) return null;
+  const result: number[] = [];
+  for (const item of raw) {
+    if (!Number.isSafeInteger(item)) return null;
+    const idx = item as number;
+    if (idx < 0 || idx >= totalParts) return null;
+    result.push(idx);
+  }
+  return result;
+}
+
+function parsePartCheckpoint(raw: unknown): UploadPartCheckpoint | null {
+  if (!isPlainRecord(raw) || raw.v !== 1) return null;
+  if (typeof raw.fileId !== 'string' || !raw.fileId) return null;
+  if (!Number.isSafeInteger(raw.totalParts) || (raw.totalParts as number) < 1) return null;
+  if (!Number.isSafeInteger(raw.partBytes) || (raw.partBytes as number) < 1) return null;
+  if (typeof raw.prefixSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(raw.prefixSha256)) return null;
+  const completedParts = parseCompletedParts(raw.completedParts, raw.totalParts as number);
+  if (!completedParts) return null;
+  return {
+    v: 1,
+    fileId: raw.fileId,
+    totalParts: raw.totalParts as number,
+    partBytes: raw.partBytes as number,
+    completedParts,
+    prefixSha256: raw.prefixSha256,
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,
+  };
+}
+
+/** Computes a streaming SHA-256 of the local file prefix (up to 1 MiB) for resume validation. */
+export async function computePrefixSha256(filePath: string, maxBytes = PREFIX_HASH_BYTES): Promise<string> {
+  const stat = await fs.promises.stat(filePath);
+  const hash = crypto.createHash('sha256');
+  if (stat.size <= 0 || maxBytes <= 0) return hash.digest('hex');
+  const end = Math.min(stat.size, maxBytes) - 1;
+  for await (const chunk of fs.createReadStream(filePath, { start: 0, end })) {
+    hash.update(chunk as Buffer);
+  }
+  return hash.digest('hex');
+}
+
+/**
+ * Atomic JSON store for intra-message upload part progress (`>= 10 MiB`),
+ * flushing every 16 parts or 1 second and invalidating on `prefixSha256` drift.
+ */
+export class UploadPartCheckpointStore {
+  readonly checkpointDir: string;
+  readonly flushPartInterval: number;
+  readonly flushTimeMs: number;
+  readonly now: () => number;
+
+  constructor(checkpointDir: string, options: UploadPartCheckpointOptions = {}) {
+    this.checkpointDir = checkpointDir;
+    this.flushPartInterval = Math.max(1, options.flushPartInterval ?? DEFAULT_FLUSH_PART_INTERVAL);
+    this.flushTimeMs = Math.max(1, options.flushTimeMs ?? DEFAULT_FLUSH_TIME_MS);
+    this.now = options.now ?? Date.now;
+  }
+
+  shouldTrack(totalBytes: number): boolean {
+    return totalBytes >= LARGE_MESSAGE_THRESHOLD_BYTES;
+  }
+
+  filePathFor(fileId: string): string {
+    return path.join(this.checkpointDir, `${sha256Hex(fileId)}.part-cp.json`);
+  }
+
+  async load(fileId: string): Promise<UploadPartCheckpoint | null> {
+    try {
+      const raw = await fs.promises.readFile(this.filePathFor(fileId), 'utf8');
+      return parsePartCheckpoint(JSON.parse(raw) as unknown);
+    } catch {
+      return null;
+    }
+  }
+
+  async save(checkpoint: UploadPartCheckpoint): Promise<void> {
+    const targetPath = this.filePathFor(checkpoint.fileId);
+    await fs.promises.mkdir(this.checkpointDir, { recursive: true });
+    const tmpPath = `${targetPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    const payload = JSON.stringify({
+      v: 1,
+      fileId: checkpoint.fileId,
+      totalParts: checkpoint.totalParts,
+      partBytes: checkpoint.partBytes,
+      completedParts: [...new Set(checkpoint.completedParts)].sort((a, b) => a - b),
+      prefixSha256: checkpoint.prefixSha256,
+      updatedAt: checkpoint.updatedAt,
+    });
+    try {
+      await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+      await fs.promises.rename(tmpPath, targetPath);
+    } catch (err) {
+      await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
+      throw err;
+    }
+  }
+
+  async remove(fileId: string): Promise<void> {
+    await fs.promises.rm(this.filePathFor(fileId), { force: true });
+  }
+
+  async prepareResume(target: PartCheckpointTarget): Promise<Set<number>> {
+    const existing = await this.load(target.fileId);
+    if (!existing) return new Set<number>();
+    const matches =
+      existing.fileId === target.fileId &&
+      existing.totalParts === target.totalParts &&
+      existing.partBytes === target.partBytes &&
+      existing.prefixSha256 === target.prefixSha256;
+    if (matches) return new Set<number>(existing.completedParts);
+    await this.remove(target.fileId);
+    return new Set<number>();
+  }
+
+  createTracker(initial: PartCheckpointTarget & { completedParts?: Iterable<number> }): PartCheckpointTracker {
+    const completed = new Set<number>(initial.completedParts ?? []);
+    let pendingSinceFlush = 0;
+    let lastFlushAt = this.now();
+
+    const flush = async (): Promise<void> => {
+      if (pendingSinceFlush === 0) return;
+      await this.save({
+        v: 1,
+        fileId: initial.fileId,
+        totalParts: initial.totalParts,
+        partBytes: initial.partBytes,
+        completedParts: [...completed],
+        prefixSha256: initial.prefixSha256,
+        updatedAt: this.now(),
+      });
+      pendingSinceFlush = 0;
+      lastFlushAt = this.now();
+    };
+
+    const markCompleted = async (partIndex: number): Promise<void> => {
+      completed.add(partIndex);
+      pendingSinceFlush++;
+      const elapsed = this.now() - lastFlushAt;
+      if (pendingSinceFlush >= this.flushPartInterval || elapsed >= this.flushTimeMs) {
+        await flush();
+      }
+    };
+
+    const finish = async (): Promise<void> => {
+      pendingSinceFlush = 0;
+      await this.remove(initial.fileId);
+    };
+
+    return { markCompleted, flush, finish };
+  }
+}

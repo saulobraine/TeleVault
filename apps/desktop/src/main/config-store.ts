@@ -50,6 +50,27 @@ function decryptIfAvailable(base64Value: string): string | undefined {
   }
 }
 
+function normalizeBotTokens(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const token = typeof item === 'string' ? item.trim() : '';
+    if (!token || seen.has(token)) continue;
+    seen.add(token);
+    out.push(token);
+  }
+  return out;
+}
+
+function parseBotTokensJson(raw: string): string[] {
+  try {
+    return normalizeBotTokens(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
 export function loadConfig(file: string): ConfigStore {
   let raw: Record<string, unknown>;
   try {
@@ -60,6 +81,16 @@ export function loadConfig(file: string): ConfigStore {
 
   const data: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(raw)) {
+    if (key === 'botTokensEnc') {
+      const decrypted = decryptIfAvailable(String(value));
+      if (decrypted !== undefined) data.botTokens = parseBotTokensJson(decrypted);
+      else data.botTokensEnc = value;
+      continue;
+    }
+    if (key === 'botTokens') {
+      data.botTokens = normalizeBotTokens(value);
+      continue;
+    }
     if (key.endsWith('Enc') && SECRET_KEYS.includes(key.slice(0, -3))) {
       const decrypted = decryptIfAvailable(String(value));
       // Keep the encrypted blob when decryption is unavailable so a later run can retry.
@@ -77,6 +108,17 @@ export function saveConfig(store: ConfigStore): void {
   const output: Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(store.data)) {
+    if (key === 'botTokens') {
+      const tokens = normalizeBotTokens(value);
+      if (tokens.length === 0) continue;
+      const encrypted = encryptIfAvailable(JSON.stringify(tokens));
+      if (encrypted !== undefined) {
+        output.botTokensEnc = encrypted;
+        continue;
+      }
+      output.botTokens = tokens;
+      continue;
+    }
     if (!SECRET_KEYS.includes(key) || value === undefined || value === null || value === '') {
       output[key] = value;
       continue;
