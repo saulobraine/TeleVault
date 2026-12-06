@@ -120,7 +120,7 @@ async function loadMainIpcHandlers({ mountedLetter = 'T' } = {}) {
       on() {}
       destroy() {}
     },
-    Menu: { buildFromTemplate: () => ({}) },
+    Menu: { buildFromTemplate: () => ({}), setApplicationMenu() {} },
     Notification: class MockNotification {
       static isSupported() { return false; }
       show() {}

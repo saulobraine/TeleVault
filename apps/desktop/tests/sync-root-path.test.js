@@ -19,9 +19,17 @@ test('rejects a folder directly under a drive root', () => {
   assert.equal(isValidSyncRoot(join('D:', 'QualquerCoisa')), false);
 });
 
-test('accepts the path the installer registers', () => {
-  const appdata = join('C:', 'Users', 'admin', 'AppData', 'Roaming', 'TeleVault');
+test('accepts the nested path the installer registers', () => {
+  const appdata = join('C:', 'Users', 'admin', 'AppData', 'Roaming', 'TeleVault', 'SyncRoot');
   assert.equal(isValidSyncRoot(appdata), true);
+});
+
+test('rejects the app data folder itself', () => {
+  // On NTFS this is the same directory as the lowercase APPDATA\televault,
+  // which holds dados/ and logs/. Registering it made the watcher tail the
+  // app's own log.
+  const appFolder = join(process.env.APPDATA || join('C:', 'Users', 'admin', 'AppData', 'Roaming'), 'televault');
+  assert.equal(isValidSyncRoot(appFolder), false);
 });
 
 test('rejects system directories', () => {

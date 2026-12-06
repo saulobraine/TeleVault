@@ -25,7 +25,12 @@ export interface CfApiRuntimeConfig {
  */
 export function defaultSyncRootPath(): string {
   const appData = process.env.APPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Roaming');
-  return path.join(appData, brand.rootDisplayName);
+  // Must NOT be brand.rootDisplayName ("TeleVault"): on NTFS that is the SAME
+  // folder as the app's own APPDATA/televault directory, which holds dados/,
+  // logs/ and config. Registering it as a SyncRoot made the watcher observe the
+  // app's own log file and loop on "placeholder path must be relative".
+  // A nested folder keeps the sync folder and the app data apart.
+  return path.join(appData, brand.rootDisplayName, 'SyncRoot');
 }
 
 /**

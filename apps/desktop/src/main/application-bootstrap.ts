@@ -1,7 +1,7 @@
 'use strict';
 // Application bootstrap: single-instance enforcement, config directory, Engine wiring, IPC registration.
 
-import { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, Menu } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import { Engine } from '../engine';
@@ -15,6 +15,7 @@ import { setupCrashGuard } from './crash-guard';
 import { TrayService } from './tray-service';
 import * as brand from '../brand';
 import { loadConfig, saveConfig, getConfigPath, recoverLegacyDataDir, isEncryptionAvailable } from './config-store';
+import { buildWindowOptions } from './window-options';
 
 /**
  * A SyncRoot must be a normal folder deep enough to be a real location. Drive
@@ -27,7 +28,16 @@ export function isValidSyncRoot(raw: unknown): boolean {
   const segments = candidate.split(/[\\/]+/).filter(Boolean);
   // At least two levels below the drive: "C:\TeleVault" has 2 -> rejected.
   if (segments.length < 3) return false;
-  return !/^[A-Za-z]:[\\/](Windows|Program Files|ProgramData)([\\/]|$)/i.test(candidate);
+  if (/^[A-Za-z]:[\\/](Windows|Program Files|ProgramData)([\\/]|$)/i.test(candidate)) return false;
+  // Never the app's own data folder. On NTFS "%APPDATA%\TeleVault" IS
+  // "%APPDATA%\televault", which holds dados/ and logs/ — registering it made
+  // the watcher observe the app's own log and loop forever.
+  const appData = process.env.APPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Roaming');
+  const appDataRoot = path.resolve(appData);
+  if (candidate.toLowerCase() === appDataRoot.toLowerCase()) return false;
+  const appFolder = path.join(appDataRoot, 'televault');
+  if (candidate.toLowerCase() === appFolder.toLowerCase()) return false;
+  return true;
 }
 
 /** Resolve bundled extraResources in packaged and portable Electron layouts. */
@@ -114,6 +124,7 @@ export class ApplicationBootstrap {
 
     this._createEngine();
     if (!this._mainWindow) this._createWindow();
+    this._warnAboutLegacyUserData();
     this._createTray();
     this._engine?.resume().catch((err: unknown) => {
       this._log(`Falha ao retomar sessão: ${err instanceof Error ? err.message : String(err)}`);
@@ -166,6 +177,27 @@ export class ApplicationBootstrap {
     this._logger.log(line);
     // Startup/crash diagnosis is worthless buffered: a dying process never flushes.
     this._logger.flush();
+  }
+
+  private _warnAboutLegacyUserData(): void {
+    const originalPath = process.env.TELEVAULT_LEGACY_USER_DATA_DIR;
+    if (!originalPath) return;
+
+    const window = this._mainWindow;
+    if (!window) return;
+
+    const message = 'O perfil antigo do TeleVault está marcado como uma pasta de provedor Cloud Files e não pode ser usado com segurança para iniciar o aplicativo.';
+    const detail = `O app abriu um perfil local separado. Os dados antigos continuam preservados em:\n${originalPath}\n\nA sessão talvez precise ser iniciada novamente. Não apague a pasta antiga; ela ainda precisa ser recuperada.`;
+    this._log(`[startup] Perfil Cloud Files preservado em ${originalPath}; usando perfil local ${app.getPath('userData')}.`);
+    window.once('ready-to-show', () => {
+      void dialog.showMessageBox(window, {
+        type: 'warning',
+        title: `${brand.appName} — perfil antigo inacessível`,
+        message,
+        detail,
+        buttons: ['Continuar'],
+      });
+    });
   }
 
   private _createEngine(): void {
@@ -260,22 +292,12 @@ export class ApplicationBootstrap {
   }
 
   private _createWindow(): void {
-    this._mainWindow = new BrowserWindow({
-      width: 1200,
-      height: 800,
-      minWidth: 900,
-      minHeight: 600,
+    // The renderer draws its own titlebar, so the native menu bar must not exist.
+    Menu.setApplicationMenu(null);
+    this._mainWindow = new BrowserWindow(buildWindowOptions({
       icon: this._iconPath,
-      show: false,
-      titleBarStyle: process.platform === 'linux' ? 'hiddenInset' : 'default',
-      webPreferences: {
-        preload: path.join(__dirname, '..', '..', 'preload.js'),
-        contextIsolation: true,
-        sandbox: true,
-        nodeIntegration: false,
-        spellcheck: false,
-      },
-    });
+      preload: path.join(__dirname, '..', '..', 'preload.js'),
+    }));
 
     this._mainWindow.once('ready-to-show', () => {
       this._mainWindow?.show();

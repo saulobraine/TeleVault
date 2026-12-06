@@ -252,6 +252,12 @@ code {
 .win-btn:hover { background: var(--high); color: var(--texto); }
 .win-btn.win-close:hover { background: var(--error-red); color: #ffffff; }
 
+/* Restore glyph is shown only while the window is maximized, so the control
+   matches what the click will do instead of always drawing a maximize box. */
+.win-btn .ico-restore { display: none; }
+body.win-maximized #btnWinMax .ico-max { display: none; }
+body.win-maximized #btnWinMax .ico-restore { display: block; }
+
 /* 2. Workspace */
 .workspace {
   flex: 1;
@@ -1229,6 +1235,8 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .calib-row-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 240px; }
 .calib-row-main b { font-size: 12.5px; color: var(--texto); }
 .calib-row .stepper-box { flex: none; }
+/* Was an inline style="min-width:280px", which CSP style-src 'self' rejects. */
+.calib-row .mono-val { min-width: 280px; }
 .calib-row .stepper-box input { width: 68px; }
 .calib-unit { color: var(--outline); font: 600 10px/14px "JetBrains Mono", Consolas, monospace; padding-right: 2px; }
 

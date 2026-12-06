@@ -74,6 +74,7 @@ class TeleVaultApp {
 
   render(state: RendererState): void {
     this._store.setState(state);
+    this._applyWindowChrome(state);
     this._views.brand.render(state);
     this._views.auth.render(state);
     this._renderAuthenticatedScreen(state);
@@ -83,6 +84,13 @@ class TeleVaultApp {
     this._views.updates.render(state);
     this._views.transfers.onStateChange(state);
     this._views.logs.render(state.log || []);
+  }
+
+  /** Swaps the maximize/restore glyphs; the frame itself is drawn by the OS. */
+  private _applyWindowChrome(state: RendererState): void {
+    if (document.body) {
+      document.body.classList.toggle('win-maximized', state.winMaximized === true);
+    }
   }
 
   private _renderAuthenticatedScreen(state: RendererState): void {

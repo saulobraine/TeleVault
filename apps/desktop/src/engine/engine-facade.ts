@@ -916,6 +916,7 @@ export class Engine {
       transferHistory: this._transferHistory.slice(-50),
       log: this.logLines.slice(-80),
       dataDir: this.dataDir,
+      partSizeMib: this.config.partSizeMib,
       sync: this._syncInfo(),
       previas: this.tg?.previews ? this.tg.previews.info() : null,
       miniaturas: { ...this.miniaturas.info(), ligado: this.config.miniaturas !== false },

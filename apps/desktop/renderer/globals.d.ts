@@ -263,6 +263,7 @@ interface RendererState {
   freeLetters?: string[];
   winfsp?: boolean;
   rclone?: boolean;
+  partSizeMib?: number;
   stats: StatsState;
   telemetry: TelemetryState;
   audit?: AuditMetrics;
