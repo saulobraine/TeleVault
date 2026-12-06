@@ -23,6 +23,8 @@ import type { FolderStatusOptions } from '../cfapi/folder-status';
 import { CacheQuotaEvictor } from '../cfapi/cache-evictor';
 import type { EvictableEntry } from '../cfapi/cache-evictor';
 import { NavigationPaneHelper, deriveNamespaceClsid } from '../cfapi/navigation-pane';
+import { ShellSocketServer } from '../cfapi/shell-socket-server';
+import { ShellExtRegistrar } from '../cfapi/shell-ext-registrar';
 import * as brand from '../brand';
 
 export type SidecarSender = (cmd: Record<string, unknown>) => Promise<unknown>;
@@ -78,6 +80,25 @@ export async function registerExplorerIntegration(deps: ExplorerIntegrationDeps)
     });
   } catch (err) {
     deps.log?.('NavigationPaneHelper.register falhou:', err instanceof Error ? err.message : String(err));
+  }
+}
+
+export async function registerShellExtensionIfPresent(opts: {
+  dllPath: string;
+  syncRootId: string;
+  registrar?: ShellExtRegistrar;
+  existsSync?: (p: string) => boolean;
+  log?: (...args: unknown[]) => void;
+}): Promise<boolean> {
+  const exists = opts.existsSync ?? fs.existsSync;
+  if (!exists(opts.dllPath)) return false;
+  try {
+    const registrar = opts.registrar ?? new ShellExtRegistrar();
+    await registrar.register({ dllPath: opts.dllPath, syncRootId: opts.syncRootId });
+    return true;
+  } catch (err) {
+    opts.log?.('ShellExtRegistrar.register falhou:', err instanceof Error ? err.message : String(err));
+    return false;
   }
 }
 
@@ -275,6 +296,7 @@ export class CfApiRuntime {
   private _reconciler: CfApiReconciler | null = null;
   private _folderStatus: FolderStatusAggregator | null = null;
   private _cacheEvictor: CacheQuotaEvictor | null = null;
+  private _shellSocket: ShellSocketServer | null = null;
   private _running = false;
   private _starting = false;
   private _stopRequested = false;
@@ -391,6 +413,32 @@ export class CfApiRuntime {
 
     // Run boot discovery and Explorer integration asynchronously so start() and IPC estado never block.
     const iconPath = path.join(path.dirname(process.execPath), 'resources', 'icon.ico');
+    const dllPath = path.join(path.dirname(process.execPath), 'resources', 'televault_shellext.dll');
+    const shellSocket = new ShellSocketServer({
+      syncRootPath: this._cfg.syncRootPath,
+      getState: async (relPath) => {
+        const entry = journal.get(relPath);
+        return {
+          status: entry?.inSync ? 'synced' : 'pending',
+          inSync: entry?.inSync ?? true,
+        };
+      },
+      getThumbnail: async () => ({ ok: false, reason: 'not-cached' }),
+      invokeCommand: async (command, relPath) => {
+        if (command === 'pin') await send({ action: 'hydratePlaceholder', path: relPath });
+        if (command === 'unpin') await send({ action: 'dehydratePlaceholder', path: relPath });
+        if (command === 'sync') this._forwardLifecycleEvent({ event: 'fileClosed', path: relPath });
+      },
+    });
+    this._shellSocket = shellSocket;
+    void shellSocket.start().catch((err) => {
+      this._cfg.log('ShellSocketServer.start falhou:', err instanceof Error ? err.message : String(err));
+    });
+    void registerShellExtensionIfPresent({
+      dllPath,
+      syncRootId: `${brand.rootDisplayName}!default`,
+      log: this._cfg.log,
+    });
     void registerExplorerIntegration({
       syncRootPath: this._cfg.syncRootPath,
       iconPath,
@@ -399,6 +447,14 @@ export class CfApiRuntime {
     });
     void this._runBackgroundBootDiscovery(journal, send, cacheEvictor);
     return true;
+  }
+
+  setVaultLocked(locked: boolean): void {
+    this._shellSocket?.setVaultLocked(locked);
+  }
+
+  async unregisterShellExtension(): Promise<void> {
+    await new ShellExtRegistrar().unregister({ syncRootId: `${brand.rootDisplayName}!default` });
   }
 
   async unregisterNavigationPane(): Promise<void> {
@@ -474,6 +530,12 @@ export class CfApiRuntime {
     this._running = false;
     this._folderStatus?.dispose();
     this._folderStatus = null;
+    try {
+      await this._shellSocket?.stop();
+    } catch {
+      // Shutdown is best-effort.
+    }
+    this._shellSocket = null;
     try {
       this._lifecycle?.stop();
     } catch {
