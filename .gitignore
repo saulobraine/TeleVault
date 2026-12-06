@@ -9,6 +9,7 @@ Thumbs.db
 apps/desktop/dist/
 apps/desktop/node_modules/
 apps/desktop/vendor/televault-cfapi/target/
+apps/desktop/vendor/televault-shellext/target/
 
 # tsc output (electron-builder packs after `npm run compile`; sources are the .ts files)
 apps/desktop/main.js

@@ -13,8 +13,10 @@ const {
   createFolderStatusCallbacks,
   collectEvictableEntries,
   registerExplorerIntegration,
+  registerShellExtensionIfPresent,
 } = require('../src/main/cfapi-runtime');
 const { NavigationPaneHelper } = require('../src/cfapi/navigation-pane');
+const { ShellExtRegistrar } = require('../src/cfapi/shell-ext-registrar');
 const { SyncRootWatcher } = require('../src/cfapi/watcher');
 const { SuppressedPaths } = require('../src/cfapi/reconciler');
 const { SyncJournalStore } = require('../src/cfapi/sync-journal');
@@ -224,5 +226,32 @@ test('registerExplorerIntegration calls ensureRootDesktopIni with path (not sync
   assert.equal(sent[0].path, 'C:\\Users\\admin\\TeleVault');
   assert.equal(sent[0].syncRootPath, undefined);
   assert.equal(sent[0].iconPath, 'C:\\Program Files\\TeleVault\\icon.ico');
+  assert.ok(regCalls.length > 0);
+});
+
+test('registerShellExtensionIfPresent skips when DLL is missing and registers when present', async () => {
+  const regCalls = [];
+  const fakeRegistrar = new ShellExtRegistrar({
+    setString: async (k, n, v) => { regCalls.push([k, n, v]); },
+    setDword: async () => {},
+    deleteTree: async () => {},
+  });
+
+  const skipped = await registerShellExtensionIfPresent({
+    dllPath: 'C:\\missing\\televault_shellext.dll',
+    syncRootId: 'TeleVault!default',
+    registrar: fakeRegistrar,
+    existsSync: () => false,
+  });
+  assert.equal(skipped, false);
+  assert.equal(regCalls.length, 0);
+
+  const registered = await registerShellExtensionIfPresent({
+    dllPath: 'C:\\present\\televault_shellext.dll',
+    syncRootId: 'TeleVault!default',
+    registrar: fakeRegistrar,
+    existsSync: () => true,
+  });
+  assert.equal(registered, true);
   assert.ok(regCalls.length > 0);
 });
