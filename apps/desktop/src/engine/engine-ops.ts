@@ -148,6 +148,7 @@ export function collectEngineTelemetry(engine: Engine): TelemetrySnapshot {
     nativePendingOps: engine._nativeMount?.status?.().pendingOps ?? 0,
     isVfsDraining: engine.vfsDrainer.isDraining,
     vfsDrainingCount: engine.vfsDrainer.getRemainingCount(),
+    vfsDrainingCleaned: engine.vfsDrainer.getCleanedCount(),
   });
 }
 
