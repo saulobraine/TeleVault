@@ -1,0 +1,157 @@
+'use strict';
+
+import { isExcludedPath } from './sync-exclude';
+import type { JournalEntryType, PinState, SyncJournalEntry, SyncJournalStore } from './sync-journal';
+
+export interface RemoteEntry {
+  path: string;
+  type: JournalEntryType;
+  id: string;
+  size: number;
+  mtimeMs: number;
+}
+
+export interface DiskEntry {
+  path: string;
+  type: JournalEntryType;
+  size: number;
+  mtimeMs: number;
+  localFileId: string | null;
+  pinState: PinState;
+  hydrated: boolean;
+}
+
+export interface UsnChange {
+  usn: number;
+  path: string;
+  oldPath?: string;
+  reason: 'create' | 'edit' | 'rename' | 'delete' | 'pin';
+  pinState?: PinState;
+}
+
+export interface UsnSource {
+  queryUsnJournal(): Promise<{ journalId: string; nextUsn: number } | null>;
+  readUsnChanges(journalId: string, sinceUsn: number): Promise<{ wrapped: boolean; nextUsn: number; changes: UsnChange[] }>;
+}
+
+export interface BootDiscoveryOptions {
+  journal: SyncJournalStore;
+  remoteEntries: RemoteEntry[];
+  diskEntries: DiskEntry[];
+  usnSource?: UsnSource;
+  onLocalCreate: (relPath: string) => Promise<void>;
+  onLocalEdit: (relPath: string) => Promise<void>;
+  onLocalRename: (fromPath: string, toPath: string) => Promise<void>;
+  onLocalDelete: (relPath: string) => Promise<void>;
+  onPinChange: (relPath: string, pinState: PinState) => Promise<void>;
+}
+
+async function processPinChange(
+  disk: DiskEntry,
+  prev: SyncJournalEntry | undefined,
+  onPinChange: (relPath: string, pinState: PinState) => Promise<void>,
+): Promise<void> {
+  if (disk.pinState === 'pinned' && !disk.hydrated) {
+    await onPinChange(disk.path, 'pinned');
+    return;
+  }
+  if (disk.pinState === 'unpinned' && disk.hydrated) {
+    await onPinChange(disk.path, 'unpinned');
+    return;
+  }
+  if (prev && prev.pinState !== disk.pinState && (disk.pinState === 'pinned' || disk.pinState === 'unpinned')) {
+    await onPinChange(disk.path, disk.pinState);
+  }
+}
+
+async function applyUsnChanges(
+  changes: UsnChange[],
+  opts: BootDiscoveryOptions,
+): Promise<void> {
+  for (const change of changes) {
+    if (isExcludedPath(change.path)) continue;
+    if (change.reason === 'create') await opts.onLocalCreate(change.path);
+    if (change.reason === 'edit') await opts.onLocalEdit(change.path);
+    if (change.reason === 'rename' && change.oldPath) await opts.onLocalRename(change.oldPath, change.path);
+    if (change.reason === 'delete') await opts.onLocalDelete(change.path);
+    if (change.reason === 'pin' && change.pinState) await opts.onPinChange(change.path, change.pinState);
+  }
+}
+
+function indexDiskEntries(diskEntries: DiskEntry[]): {
+  diskByPath: Map<string, DiskEntry>;
+  diskById: Map<string, DiskEntry>;
+} {
+  const diskByPath = new Map<string, DiskEntry>();
+  const diskById = new Map<string, DiskEntry>();
+  for (const entry of diskEntries) {
+    if (isExcludedPath(entry.path)) continue;
+    diskByPath.set(entry.path, entry);
+    if (entry.localFileId) diskById.set(entry.localFileId, entry);
+  }
+  return { diskByPath, diskById };
+}
+
+async function reconcileDiskEntry(
+  entry: DiskEntry,
+  diskByPath: Map<string, DiskEntry>,
+  renamedFrom: Set<string>,
+  opts: BootDiscoveryOptions,
+): Promise<void> {
+  const prev = opts.journal.get(entry.path);
+  const movedFrom = !prev && entry.localFileId ? opts.journal.findByLocalFileId(entry.localFileId) : undefined;
+  if (movedFrom && !diskByPath.has(movedFrom.path)) {
+    renamedFrom.add(movedFrom.path);
+    await opts.onLocalRename(movedFrom.path, entry.path);
+    await processPinChange(entry, movedFrom, opts.onPinChange);
+    return;
+  }
+  if (!prev) {
+    await opts.onLocalCreate(entry.path);
+    await processPinChange(entry, undefined, opts.onPinChange);
+    return;
+  }
+  if (entry.mtimeMs !== prev.localMtimeMs || entry.size !== prev.size) {
+    await opts.onLocalEdit(entry.path);
+  }
+  await processPinChange(entry, prev, opts.onPinChange);
+}
+
+async function runThreeWayWalk(opts: BootDiscoveryOptions): Promise<void> {
+  const { diskByPath, diskById } = indexDiskEntries(opts.diskEntries);
+  const renamedFrom = new Set<string>();
+
+  for (const entry of diskByPath.values()) {
+    await reconcileDiskEntry(entry, diskByPath, renamedFrom, opts);
+  }
+
+  for (const entry of opts.journal.list()) {
+    if (renamedFrom.has(entry.path)) continue;
+    if (diskByPath.has(entry.path)) continue;
+    if (entry.localFileId && diskById.has(entry.localFileId)) continue;
+    await opts.onLocalDelete(entry.path);
+  }
+}
+
+async function tryUsnDiscovery(opts: BootDiscoveryOptions): Promise<boolean> {
+  const journalId = opts.journal.journalId;
+  if (!opts.usnSource || !journalId) return false;
+  const info = await opts.usnSource.queryUsnJournal();
+  if (!info || info.journalId !== journalId) return false;
+  const result = await opts.usnSource.readUsnChanges(journalId, opts.journal.lastUsn);
+  if (result.wrapped) return false;
+  await applyUsnChanges(result.changes, opts);
+  opts.journal.setJournalMeta(journalId, result.nextUsn);
+  opts.journal.save();
+  return true;
+}
+
+export async function runBootDiscovery(opts: BootDiscoveryOptions): Promise<void> {
+  if (await tryUsnDiscovery(opts)) return;
+  await runThreeWayWalk(opts);
+  if (opts.usnSource) {
+    const info = await opts.usnSource.queryUsnJournal();
+    if (info) opts.journal.setJournalMeta(info.journalId, info.nextUsn);
+  }
+  opts.journal.save();
+}

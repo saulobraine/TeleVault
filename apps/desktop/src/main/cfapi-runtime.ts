@@ -11,7 +11,125 @@ import { CfApiLifecycle } from '../cfapi/lifecycle';
 import type { SidecarLifecycleEvent } from '../cfapi/lifecycle';
 import { CfApiRemoteBridge } from '../cfapi/upload-bridge';
 import { createWatchFs } from '../cfapi/watch-fs';
+import { SyncJournalStore } from '../cfapi/sync-journal';
+import type { PinState } from '../cfapi/sync-journal';
+import { SuppressedPaths, CfApiReconciler } from '../cfapi/reconciler';
+import type { PlaceholderOps } from '../cfapi/reconciler';
+import { runBootDiscovery } from '../cfapi/discovery';
+import type { DiskEntry, UsnChange, UsnSource } from '../cfapi/discovery';
+import { isExcludedPath } from '../cfapi/sync-exclude';
 import * as brand from '../brand';
+
+export type SidecarSender = (cmd: Record<string, unknown>) => Promise<unknown>;
+
+export function createSidecarPlaceholderOps(syncRootPath: string, send: SidecarSender): PlaceholderOps {
+  return {
+    createPlaceholder: async (relPath, entry) => {
+      await send({ action: 'createPlaceholder', path: relPath, size: entry.size, isDir: entry.type === 'dir', mtimeMs: entry.mtimeMs });
+    },
+    updatePlaceholder: async (relPath, opts) => {
+      await send({ action: 'updatePlaceholder', path: relPath, size: opts.entry.size, mtimeMs: opts.entry.mtimeMs, dehydrate: opts.dehydrate });
+    },
+    deletePlaceholder: async (relPath) => {
+      await send({ action: 'deletePlaceholder', path: relPath });
+    },
+    renamePlaceholder: async (fromPath, toPath) => {
+      await send({ action: 'renamePlaceholder', from: fromPath, to: toPath });
+    },
+    copyToConflict: async (relPath, conflictPath) => {
+      const src = path.join(syncRootPath, relPath);
+      const dst = path.join(syncRootPath, conflictPath);
+      if (fs.existsSync(src)) fs.copyFileSync(src, dst);
+    },
+  };
+}
+
+interface RawUsnChange {
+  usn: number;
+  path: string;
+  oldPath?: string;
+  reason?: UsnChange['reason'];
+  reasonFlags?: number;
+  pinState?: PinState;
+}
+
+export function mapUsnReasonFlags(flags: number): UsnChange['reason'] {
+  if ((flags & 0x00000200) !== 0) return 'delete';
+  if ((flags & 0x00002000) !== 0) return 'rename';
+  if ((flags & 0x00000100) !== 0) return 'create';
+  if ((flags & 0x00100000) !== 0) return 'pin';
+  return 'edit';
+}
+
+export function createSidecarUsnSource(syncRootPath: string, send: SidecarSender): UsnSource {
+  return {
+    queryUsnJournal: async () => {
+      const res = await send({ action: 'queryUsnJournal', syncRootPath }) as { journalId?: string; nextUsn?: number } | null;
+      if (!res || typeof res.journalId !== 'string' || typeof res.nextUsn !== 'number') return null;
+      return { journalId: res.journalId, nextUsn: res.nextUsn };
+    },
+    readUsnChanges: async (journalId, sinceUsn) => {
+      const res = await send({ action: 'readUsnChanges', syncRootPath, journalId, startUsn: sinceUsn }) as {
+        wrapped?: boolean;
+        nextUsn?: number;
+        changes?: RawUsnChange[];
+      } | null;
+      const rawChanges = Array.isArray(res?.changes) ? res.changes : [];
+      const changes: UsnChange[] = rawChanges.map((item) => ({
+        usn: item.usn,
+        path: item.path,
+        oldPath: item.oldPath,
+        reason: item.reason ?? mapUsnReasonFlags(item.reasonFlags ?? 0),
+        pinState: item.pinState,
+      }));
+      return {
+        wrapped: Boolean(res?.wrapped),
+        nextUsn: typeof res?.nextUsn === 'number' ? res.nextUsn : sinceUsn,
+        changes,
+      };
+    },
+  };
+}
+
+export async function scanDiskEntries(syncRootPath: string, send: SidecarSender): Promise<DiskEntry[]> {
+  const entries: DiskEntry[] = [];
+  const walk = async (dir: string): Promise<void> => {
+    let items: fs.Dirent[];
+    try {
+      items = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const item of items) {
+      const full = path.join(dir, item.name);
+      const relPath = path.relative(syncRootPath, full).replace(/\\/g, '/');
+      if (isExcludedPath(relPath)) continue;
+      if (item.isDirectory()) {
+        entries.push({ path: relPath, type: 'dir', size: 0, mtimeMs: 0, localFileId: null, pinState: 'unspecified', hydrated: true });
+        await walk(full);
+        continue;
+      }
+      const stat = fs.statSync(full);
+      const info = await send({ action: 'getPlaceholderInfo', path: relPath }).catch(() => null) as {
+        fileId?: string | null;
+        localFileId?: string | null;
+        pinState?: PinState;
+        hydrated?: boolean;
+      } | null;
+      entries.push({
+        path: relPath,
+        type: 'file',
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        localFileId: info?.fileId ?? info?.localFileId ?? null,
+        pinState: info?.pinState ?? 'unspecified',
+        hydrated: info?.hydrated ?? true,
+      });
+    }
+  };
+  await walk(syncRootPath);
+  return entries;
+}
 
 export interface CfApiRuntimeConfig {
   /** Absolute NTFS folder Windows shows as the synced folder. */
@@ -70,6 +188,9 @@ export class CfApiRuntime {
   private readonly _cfg: CfApiRuntimeConfig;
   private _manager: CfApiManager | null = null;
   private _lifecycle: CfApiLifecycle | null = null;
+  private _journal: SyncJournalStore | null = null;
+  private _suppressedPaths: SuppressedPaths | null = null;
+  private _reconciler: CfApiReconciler | null = null;
   private _running = false;
   private _starting = false;
   private _stopRequested = false;
@@ -117,11 +238,12 @@ export class CfApiRuntime {
 
   private async _bootRuntime(server: NonNullable<Engine['server']>): Promise<boolean> {
     fs.mkdirSync(this._cfg.syncRootPath, { recursive: true });
+    type ManagerCfg = ConstructorParameters<typeof CfApiManager>[0];
     const manager = new CfApiManager({
       syncRootPath: this._cfg.syncRootPath,
       driveServer: server,
-      telegramStorage: this._engine.tg as never,
-      indexStore: this._engine.index as never,
+      telegramStorage: this._engine.tg as unknown as ManagerCfg['telegramStorage'],
+      indexStore: this._engine.index as unknown as ManagerCfg['indexStore'],
       log: this._cfg.log,
       onFileClosed: (event) => this._forwardLifecycleEvent(event),
       onDeleteCompleted: (event) => this._forwardLifecycleEvent(event),
@@ -140,6 +262,34 @@ export class CfApiRuntime {
     await manager.createPlaceholdersFromIndex();
     if (await this._abortIfStopped()) return false;
 
+    const send: SidecarSender = (cmd) => manager.sendCommand(cmd);
+    const journal = new SyncJournalStore(path.join(this._cfg.syncRootPath, '.sync_journal.db'));
+    const suppressedPaths = new SuppressedPaths(3000);
+    this._journal = journal;
+    this._suppressedPaths = suppressedPaths;
+    this._reconciler = new CfApiReconciler({
+      journal,
+      suppressedPaths,
+      placeholderOps: createSidecarPlaceholderOps(this._cfg.syncRootPath, send),
+    });
+
+    const usnSource = createSidecarUsnSource(this._cfg.syncRootPath, send);
+    const diskEntries = await scanDiskEntries(this._cfg.syncRootPath, send);
+    await runBootDiscovery({
+      journal,
+      remoteEntries: [],
+      diskEntries,
+      usnSource,
+      onLocalCreate: async (relPath) => this._forwardLifecycleEvent({ event: 'fileClosed', path: relPath }),
+      onLocalEdit: async (relPath) => this._forwardLifecycleEvent({ event: 'fileClosed', path: relPath }),
+      onLocalRename: async (fromPath, toPath) => this._forwardLifecycleEvent({ event: 'renameCompleted', fromPath, path: toPath }),
+      onLocalDelete: async (relPath) => this._forwardLifecycleEvent({ event: 'deleteCompleted', path: relPath }),
+      onPinChange: async (relPath, pinState) => {
+        const action = pinState === 'pinned' ? 'hydratePlaceholder' : 'dehydratePlaceholder';
+        await send({ action, path: relPath });
+      },
+    });
+
     // The bridge speaks plain WebDAV to the loopback server and forwards
     // in-sync state to the sidecar through the manager's own command channel.
     const bridge = new CfApiRemoteBridge({
@@ -152,9 +302,10 @@ export class CfApiRuntime {
 
     this._lifecycle = new CfApiLifecycle({
       syncRootPath: this._cfg.syncRootPath,
-      fs: createWatchFs() as never,
+      fs: createWatchFs() as unknown as ConstructorParameters<typeof CfApiLifecycle>[0]['fs'],
       uploads: bridge,
       placeholders: bridge,
+      suppressed: suppressedPaths,
       log: this._cfg.log,
     });
     this._lifecycle.start();

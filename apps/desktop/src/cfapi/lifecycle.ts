@@ -26,6 +26,7 @@ export interface CfApiLifecycleConfig {
   dedupWindowMs?: number;
   maxDepth?: number;
   debounceMs?: number;
+  suppressed?: { isSuppressed(relPath: string): boolean };
 }
 
 function resolveSyncPath(syncRootPath: string, candidatePath: string): string {
@@ -92,6 +93,7 @@ export class CfApiLifecycle {
       maxDepth: cfg.maxDepth,
       debounceMs: cfg.debounceMs,
       now: cfg.now,
+      suppressed: cfg.suppressed,
     });
   }
 
