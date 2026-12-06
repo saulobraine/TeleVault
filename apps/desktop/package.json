@@ -54,7 +54,11 @@
           "!televault-cfapi/target/**",
           "!televault-cfapi/src/**",
           "!televault-cfapi/Cargo.toml",
-          "!televault-cfapi/Cargo.lock"
+          "!televault-cfapi/Cargo.lock",
+          "!televault-shellext/target/**",
+          "!televault-shellext/src/**",
+          "!televault-shellext/Cargo.toml",
+          "!televault-shellext/Cargo.lock"
         ]
       },
       {
@@ -90,6 +94,7 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
+      "include": "build/installer.nsh",
       "artifactName": "TeleVault-${version}.${ext}"
     },
     "portable": {
