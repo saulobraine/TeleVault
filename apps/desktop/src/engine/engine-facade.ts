@@ -13,7 +13,8 @@ import { TelegramStorage } from '../telegram';
 import type { FindIndexResult } from '../telegram';
 import { DriveServer } from '../webdav';
 import type { TransferEvent } from '../webdav';
-import { Mounter, winfspInstalled, freeLetters, driveExists, clampTransfers, chooseFreeLetter } from '../mount';
+import { Mounter, winfspInstalled, freeLetters, driveExists, chooseFreeLetter } from '../mount';
+import { clampTransfers, clampLogicalPartMib, resolveTuning, toSerializableTuning } from '../tuning';
 import { resolveApiCredentials, validateApiCredentials } from '../api-key';
 import { FolderChannelSync } from '../folders/folder-channel-sync';
 import { Miniaturas } from '../thumbnails';
@@ -381,6 +382,7 @@ export class Engine {
       log: this.log,
       cacheDir: path.join(this.dataDir, 'previas'),
     });
+    this.tg.tuning = resolveTuning(this.config.tuning);
   }
 
   async _afterLogin(): Promise<void> {
@@ -556,10 +558,10 @@ export class Engine {
       // Logical part size: each part becomes one Telegram message, so this is
       // both the recovery granularity and the split size for large files.
       getPartSizeMib: () => {
-        const mib = Number(this.config.partSizeMib);
-        return Number.isFinite(mib) && mib >= 1 ? mib : 20;
+        const raw = this.config.partSizeMib ?? (this.config.tuning as Record<string, unknown> | undefined)?.logicalPartMib;
+        return clampLogicalPartMib(raw);
       },
-      maxUploads: clampTransfers(this.config.transfersSimultaneas),
+      maxUploads: clampTransfers(this.config.transfersSimultaneas ?? (this.config.tuning as Record<string, unknown> | undefined)?.transfers),
       hooks: {
         channelFor: (p: string) => (pastasOn() ? pa.channelForPath(p) : null),
         onFolderCreated: (p: string) => { if (pastasOn()) pa.onFolderCreated(p); },
@@ -805,13 +807,18 @@ export class Engine {
   }
 
   setTransfersSimultaneas(n: unknown): number {
-    this.config.transfersSimultaneas = clampTransfers(n);
+    const next = clampTransfers(n);
+    this.config.transfersSimultaneas = next;
+    const baseTuning = this.config.tuning && typeof this.config.tuning === 'object' ? this.config.tuning : {};
+    const resolved = resolveTuning({ ...baseTuning, transfers: next });
+    this.config.tuning = toSerializableTuning(resolved);
+    if (this.tg) this.tg.tuning = resolved;
     if (this.server && typeof this.server.setMaxUploads === 'function') {
-      this.server.setMaxUploads(this.config.transfersSimultaneas);
+      this.server.setMaxUploads(next);
     }
     this.saveConfig(this.config);
     this._emit();
-    return this.config.transfersSimultaneas as number;
+    return next;
   }
 
   opcoes(): RuntimeOptions { return this.optionsManager.read(); }
@@ -991,7 +998,8 @@ export class Engine {
       transferHistory: this._transferHistory.slice(-50),
       log: this.logLines.slice(-80),
       dataDir: this.dataDir,
-      partSizeMib: this.config.partSizeMib,
+      partSizeMib: this.optionsManager._resolveConfigTuning(this.config).logicalPartMib,
+      tuning: toSerializableTuning(this.optionsManager._resolveConfigTuning(this.config)),
       sync: this._syncInfo(),
       previas: this.tg?.previews ? this.tg.previews.info() : null,
       miniaturas: { ...this.miniaturas.info(), ligado: this.config.miniaturas !== false },

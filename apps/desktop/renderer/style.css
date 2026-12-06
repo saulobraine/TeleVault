@@ -1489,3 +1489,8 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .tv-toast--success .tv-toast__ico { color: var(--toast-success); }
 .tv-toast--error .tv-toast__ico { color: var(--toast-error); }
 .tv-toast__msg { flex: 1 1 auto; word-break: break-word; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.part-size-readout { font-size: 13px; font-weight: 700; color: var(--ciano); white-space: nowrap; }
+.part-size-slider-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 8px; }
+.part-size-slider { flex: 1 1 220px; accent-color: var(--ciano); cursor: pointer; }
