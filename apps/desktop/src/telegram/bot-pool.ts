@@ -70,12 +70,21 @@ function normalizeBotInputs(bots?: readonly BotPoolInputEntry[], tokens?: readon
   return clean;
 }
 
-function pickLeastBusy(entries: readonly BotPoolEntry[]): BotPoolEntry {
-  let best = entries[0];
-  for (let i = 1; i < entries.length; i++) {
-    if (entries[i].inFlight < best.inFlight) best = entries[i];
+function pickLeastBusyRoundRobin(entries: readonly BotPoolEntry[], freeSet: Set<BotPoolEntry>, cursor: number): { entry: BotPoolEntry; nextCursor: number } {
+  let minInFlight = Infinity;
+  for (const entry of freeSet) {
+    if (entry.inFlight < minInFlight) minInFlight = entry.inFlight;
   }
-  return best;
+  const len = entries.length;
+  for (let offset = 0; offset < len; offset++) {
+    const idx = (cursor + offset) % len;
+    const candidate = entries[idx];
+    if (freeSet.has(candidate) && candidate.inFlight === minInFlight) {
+      return { entry: candidate, nextCursor: (idx + 1) % len };
+    }
+  }
+  const fallback = freeSet.values().next().value as BotPoolEntry;
+  return { entry: fallback, nextCursor: (cursor + 1) % len };
 }
 
 function pickSoonestRecovery(entries: readonly BotPoolEntry[]): BotPoolEntry {
@@ -100,6 +109,7 @@ export class BotPool {
   private readonly _now: () => number;
   private readonly _log: (...args: unknown[]) => void;
   private readonly _sessionManager?: BotSessionManager;
+  private _rrCursor = 0;
 
   constructor(options: BotPoolOptions) {
     this._now = options.now ?? Date.now;
@@ -178,18 +188,23 @@ export class BotPool {
     this._sessionManager?.disableBot(entry.id, entry.name, reason);
   }
 
-  /** Selects a free healthy bot first, then free primary, then the entry recovering soonest. */
+  /** Selects least-busy healthy worker (bots + primary) with round-robin tie-break, or soonest recovery. */
   selectBot(): BotPoolEntry {
     const now = this._now();
     const enabled = this._entries.filter((entry) => !entry.isDisabled);
-    const freeBots = enabled.filter((entry) => !entry.isPrimary && entry.rateLimitedUntil <= now);
-    if (freeBots.length > 0) return pickLeastBusy(freeBots);
-    if (this._primary.rateLimitedUntil <= now) return this._primary;
+    const free = enabled.filter((entry) => entry.rateLimitedUntil <= now);
+    if (free.length > 0) {
+      const { entry, nextCursor } = pickLeastBusyRoundRobin(this._entries, new Set(free), this._rrCursor);
+      this._rrCursor = nextCursor;
+      return entry;
+    }
     return pickSoonestRecovery(enabled.length > 0 ? enabled : [this._primary]);
   }
 
+  /** Acquires a worker entry, increments inFlight, and ensures bot session is ready. */
   async acquireEntry(): Promise<BotPoolEntry> {
     const selected = this.selectBot();
+    selected.inFlight += 1;
     if (selected.isPrimary || !selected.token || !this._sessionManager) return selected;
     try {
       const session = await this._sessionManager.getOrCreateSession({
@@ -201,10 +216,23 @@ export class BotPool {
       selected.pool = session.pool;
       return selected;
     } catch (err) {
+      selected.inFlight = Math.max(0, selected.inFlight - 1);
       const msg = err instanceof Error ? err.message : String(err);
       this.disableBot(selected.id, msg);
+      this._primary.inFlight += 1;
       return this._primary;
     }
+  }
+
+  /** Decrements inFlight on a previously acquired worker entry. */
+  releaseEntry(entry: BotPoolEntry): void {
+    entry.inFlight = Math.max(0, entry.inFlight - 1);
+  }
+
+  /** Acquires primary entry directly (e.g., on fallback) and increments its inFlight. */
+  acquirePrimaryEntry(): BotPoolEntry {
+    this._primary.inFlight += 1;
+    return this._primary;
   }
 
   async acquire(): Promise<BotLease> {

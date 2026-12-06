@@ -363,25 +363,31 @@ TelegramStorage.prototype.uploadFile = async function (
     const handle = await this._tryParallelUpload(localPath, size, name, onProgress, stats, isCancelled, waitIfPaused, entry);
     if (waitIfPaused) await waitIfPaused();
     if (isCancelled && isCancelled()) throw abortUploadError();
+    const targetPeer = await resolveOwnerPeer(entry, this._botSessionManagerFor(), peer);
     if (!handle) {
-      return (entry.client ?? this.client).sendFile(peer, {
+      return (entry.client ?? this.client).sendFile(targetPeer, {
         file: new CustomFile(name, size, localPath), caption: cap, forceDocument: true, workers: this.tuning.uploadLanes,
         progressCallback: onProgress ? (p: number) => onProgress(Number(p), entry.name) : undefined,
       });
     }
-    const targetPeer = await resolveOwnerPeer(entry, this._botSessionManagerFor(), peer);
     return this._sendMedia(targetPeer, handle, cap, isCancelled, waitIfPaused, entry);
   };
 
   const tMedia = Date.now();
   let msg: TgMessage;
+  let ownerReleased = false;
   try {
     msg = await uploadViaOwner(owner);
   } catch (err) {
+    botPool.releaseEntry(owner);
+    ownerReleased = true;
     const errText = extractTelegramErrorText(err);
     if (owner.isPrimary || !BOT_ADMIN_ERR_RE.test(errText)) throw err;
     botPool.disableBot(owner.id, errText);
-    msg = await uploadViaOwner(botPool.primaryEntry());
+    const primary = botPool.acquirePrimaryEntry();
+    try { msg = await uploadViaOwner(primary); } finally { botPool.releaseEntry(primary); }
+  } finally {
+    if (!ownerReleased) botPool.releaseEntry(owner);
   }
   const mediaMs = Date.now() - tMedia;
   const totalMs = Date.now() - t0;
