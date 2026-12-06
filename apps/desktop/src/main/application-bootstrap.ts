@@ -16,6 +16,12 @@ import { TrayService } from './tray-service';
 import * as brand from '../brand';
 import { loadConfig, saveConfig, getConfigPath, recoverLegacyDataDir, isEncryptionAvailable } from './config-store';
 import { buildWindowOptions } from './window-options';
+import {
+  attachWindowShowHandlers,
+  revealWindow,
+  runBoundedQuit,
+  type QuitLifecycleState,
+} from './window-reveal';
 
 /**
  * A SyncRoot must be a normal folder deep enough to be a real location. Drive
@@ -87,6 +93,7 @@ export class ApplicationBootstrap {
   private _cfapi: CfApiRuntime | null = null;
   private _logger: FileLogger | null = null;
   private _tray: TrayService | null = null;
+  private readonly _quitState: QuitLifecycleState = { isQuitting: false, cleanupDone: false };
 
   constructor(baseDir: string, engineCtor: typeof Engine) {
     this._baseDir = baseDir;
@@ -136,9 +143,9 @@ export class ApplicationBootstrap {
   private _createTray(): void {
     try {
       this._tray = new TrayService(
-        () => this._mainWindow?.show(),
+        () => this._showMainWindow(),
         () => {
-          this._mainWindow?.show();
+          this._showMainWindow();
           void this._handleLoggedIn();
         },
         () => { void this._engine?.unmount().catch(() => {}); },
@@ -276,9 +283,18 @@ export class ApplicationBootstrap {
       if (process.platform !== 'darwin') app.quit();
     });
 
-    app.on('before-quit', async () => {
-      await this._cfapi?.stop();
-      if (this._engine) await this._engine.shutdown();
+    app.on('before-quit', (event) => {
+      void runBoundedQuit(
+        event,
+        this._quitState,
+        async () => {
+          await this._cfapi?.stop();
+          if (this._engine) await this._engine.shutdown();
+          this._logger?.flush();
+        },
+        () => app.quit(),
+        2500,
+      );
     });
 
     app.on('activate', () => {
@@ -286,11 +302,18 @@ export class ApplicationBootstrap {
     });
 
     app.on('second-instance', () => {
-      if (this._mainWindow) {
-        if (this._mainWindow.isMinimized()) this._mainWindow.restore();
-        this._mainWindow.focus();
-      }
+      this._showMainWindow();
     });
+  }
+
+  private _showMainWindow(): void {
+    revealWindow(
+      () => this._mainWindow,
+      () => {
+        this._createWindow();
+        return this._mainWindow;
+      },
+    );
   }
 
   private _registerIpc(): void {
@@ -308,8 +331,7 @@ export class ApplicationBootstrap {
       preload: path.join(__dirname, '..', '..', 'preload.js'),
     }));
 
-    this._mainWindow.once('ready-to-show', () => {
-      this._mainWindow?.show();
+    attachWindowShowHandlers(this._mainWindow, 1500, () => {
       if (process.env.NODE_ENV === 'development') {
         this._mainWindow?.webContents.openDevTools({ mode: 'detach' });
       }

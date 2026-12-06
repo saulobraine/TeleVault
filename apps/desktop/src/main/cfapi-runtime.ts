@@ -4,6 +4,8 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { Worker } from 'node:worker_threads';
+import type { RawDiskEntry } from './cfapi-disk-scan-worker';
 import type { Engine } from '../engine';
 import { CfApiManager } from '../cfapi';
 import type { CfApiSidecarEvent } from '../cfapi';
@@ -191,43 +193,76 @@ export function createSidecarUsnSource(syncRootPath: string, send: SidecarSender
   };
 }
 
-export async function scanDiskEntries(syncRootPath: string, send: SidecarSender): Promise<DiskEntry[]> {
-  const entries: DiskEntry[] = [];
-  const walk = async (dir: string): Promise<void> => {
-    let items: fs.Dirent[];
-    try {
-      items = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const item of items) {
-      const full = path.join(dir, item.name);
-      const relPath = path.relative(syncRootPath, full).replace(/\\/g, '/');
-      if (isExcludedPath(relPath)) continue;
-      if (item.isDirectory()) {
-        entries.push({ path: relPath, type: 'dir', size: 0, mtimeMs: 0, localFileId: null, pinState: 'unspecified', hydrated: true });
-        await walk(full);
-        continue;
+const PLACEHOLDER_INFO_BATCH = 8;
+
+/** Runs SyncRoot disk traversal in an isolated worker thread so readdir/stat never block Electron's main thread. */
+export function spawnDiskScanWorker(syncRootPath: string): Promise<RawDiskEntry[]> {
+  return new Promise((resolve, reject) => {
+    const workerPath = path.join(__dirname, 'cfapi-disk-scan-worker.js');
+    const worker = new Worker(workerPath, { workerData: { syncRootPath } });
+    let settled = false;
+
+    const finish = (fn: () => void): void => {
+      if (settled) return;
+      settled = true;
+      fn();
+    };
+
+    worker.once('message', (msg: { ok?: boolean; entries?: RawDiskEntry[]; error?: string }) => {
+      if (msg?.ok) {
+        finish(() => resolve(Array.isArray(msg.entries) ? msg.entries : []));
+        return;
       }
-      const stat = fs.statSync(full);
-      const info = await send({ action: 'getPlaceholderInfo', path: relPath }).catch(() => null) as {
-        fileId?: string | null;
-        localFileId?: string | null;
-        pinState?: PinState;
-        hydrated?: boolean;
-      } | null;
-      entries.push({
-        path: relPath,
-        type: 'file',
-        size: stat.size,
-        mtimeMs: stat.mtimeMs,
-        localFileId: info?.fileId ?? info?.localFileId ?? null,
-        pinState: info?.pinState ?? 'unspecified',
-        hydrated: info?.hydrated ?? true,
-      });
-    }
+      finish(() => reject(new Error(msg?.error || 'Disk scan worker failed')));
+    });
+
+    worker.once('error', (err) => finish(() => reject(err)));
+    worker.once('exit', (code) => {
+      if (code !== 0) finish(() => reject(new Error(`Disk scan worker exited with code ${code}`)));
+    });
+  });
+}
+
+async function queryFilePlaceholderEntry(raw: RawDiskEntry, send: SidecarSender): Promise<DiskEntry> {
+  const info = await send({ action: 'getPlaceholderInfo', path: raw.path }).catch(() => null) as {
+    fileId?: string | null;
+    localFileId?: string | null;
+    pinState?: PinState;
+    hydrated?: boolean;
+  } | null;
+  return {
+    path: raw.path,
+    type: 'file',
+    size: raw.size,
+    mtimeMs: raw.mtimeMs,
+    localFileId: info?.fileId ?? info?.localFileId ?? null,
+    pinState: info?.pinState ?? 'unspecified',
+    hydrated: info?.hydrated ?? true,
   };
-  await walk(syncRootPath);
+}
+
+export async function scanDiskEntries(
+  syncRootPath: string,
+  send: SidecarSender,
+  scanWorker: (root: string) => Promise<RawDiskEntry[]> = spawnDiskScanWorker,
+): Promise<DiskEntry[]> {
+  const rawEntries = await scanWorker(syncRootPath);
+  const entries: DiskEntry[] = [];
+  const fileQueue: RawDiskEntry[] = [];
+
+  for (const raw of rawEntries) {
+    if (raw.type === 'dir') {
+      entries.push({ path: raw.path, type: 'dir', size: 0, mtimeMs: 0, localFileId: null, pinState: 'unspecified', hydrated: true });
+      continue;
+    }
+    fileQueue.push(raw);
+  }
+
+  for (let i = 0; i < fileQueue.length; i += PLACEHOLDER_INFO_BATCH) {
+    const batch = fileQueue.slice(i, i + PLACEHOLDER_INFO_BATCH);
+    const resolved = await Promise.all(batch.map((item) => queryFilePlaceholderEntry(item, send)));
+    entries.push(...resolved);
+  }
   return entries;
 }
 
