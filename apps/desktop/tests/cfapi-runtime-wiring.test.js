@@ -183,35 +183,14 @@ test('collectEvictableEntries queries getDiskAllocationStats and merges journal 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('registerExplorerIntegration calls ensureRootDesktopIni and NavigationPaneHelper without throwing', async () => {
+test('registerExplorerIntegration chama ensureRootDesktopIni e remove CLSID legado sem duplicar NavigationPane', async () => {
   const sent = [];
   const regCalls = [];
+  const deleteCalls = [];
   const fakeNav = new NavigationPaneHelper({
     setString: async (k, n, v) => { regCalls.push(['str', k, n, v]); },
     setDword: async (k, n, v) => { regCalls.push(['dword', k, n, v]); },
-    deleteTree: async () => {},
-  });
-
-  await registerExplorerIntegration({
-    syncRootPath: 'C:\\Users\\admin\\TeleVault',
-    iconPath: 'C:\\Program Files\\TeleVault\\icon.ico',
-    send: async (cmd) => { sent.push(cmd); return {}; },
-    navPane: fakeNav,
-    log: () => {},
-  });
-
-  assert.equal(sent[0].action, 'ensureRootDesktopIni');
-  assert.equal(sent[0].iconPath, 'C:\\Program Files\\TeleVault\\icon.ico');
-  assert.ok(regCalls.length > 0);
-});
-
-test('registerExplorerIntegration calls ensureRootDesktopIni with path (not syncRootPath) and NavigationPaneHelper', async () => {
-  const sent = [];
-  const regCalls = [];
-  const fakeNav = new NavigationPaneHelper({
-    setString: async (k, n, v) => { regCalls.push(['str', k, n, v]); },
-    setDword: async (k, n, v) => { regCalls.push(['dword', k, n, v]); },
-    deleteTree: async () => {},
+    deleteTree: async (k) => { deleteCalls.push(k); },
   });
 
   await registerExplorerIntegration({
@@ -226,7 +205,9 @@ test('registerExplorerIntegration calls ensureRootDesktopIni with path (not sync
   assert.equal(sent[0].path, 'C:\\Users\\admin\\TeleVault');
   assert.equal(sent[0].syncRootPath, undefined);
   assert.equal(sent[0].iconPath, 'C:\\Program Files\\TeleVault\\icon.ico');
-  assert.ok(regCalls.length > 0);
+  assert.equal(regCalls.length, 0, 'Nao deve chamar NavigationPaneHelper.register para nao duplicar com WinRT');
+  assert.equal(deleteCalls.length, 3);
+  assert.ok(deleteCalls.some((k) => k.includes('Desktop\\NameSpace\\')));
 });
 
 test('registerShellExtensionIfPresent skips when DLL is missing and registers when present', async () => {

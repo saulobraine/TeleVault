@@ -1,6 +1,6 @@
 'use strict';
 
-import { contextBridge, ipcRenderer, type ContextBridge, type IpcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils, type ContextBridge, type IpcRenderer } from 'electron';
 
 const INVOKE_CHANNELS = Object.freeze([
   'estado',
@@ -59,6 +59,7 @@ const INVOKE_CHANNELS = Object.freeze([
   'nvmeCacheStats',
   'nvmeCacheClear',
   'fileContextAction',
+  'uploadArquivos',
 ]);
 
 const EVENT_BINDINGS = Object.freeze({
@@ -98,6 +99,17 @@ class PreloadBridge {
     for (const [methodName, channel] of Object.entries(EVENT_BINDINGS)) {
       api[methodName] = this.createListener(channel);
     }
+    api.getPathForFile = (file: File): string => {
+      if (webUtils && typeof webUtils.getPathForFile === 'function') {
+        try {
+          const resolved = webUtils.getPathForFile(file);
+          if (resolved) return resolved;
+        } catch {
+          // Fall back to legacy File.path when webUtils rejects synthetic/non-native File objects.
+        }
+      }
+      return (file as File & { path?: string })?.path || '';
+    };
     return api;
   }
 

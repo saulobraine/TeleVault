@@ -473,6 +473,16 @@ interface AppViews {
   files: TeleVaultUI.FilesView;
 }
 
+interface UploadQueueInputItem {
+  localPath: string;
+  remotePath: string;
+}
+
+interface UploadQueueResult {
+  ok?: boolean;
+  uploaded: number;
+}
+
 interface TeleVaultRendererApi {
   aoMudarEstado(callback: (state: RendererState) => void): void;
   estado(): Promise<ApiEnvelope<RendererState>>;
@@ -502,6 +512,8 @@ interface TeleVaultRendererApi {
   nvmeCacheClear?(): Promise<ApiEnvelope<{ evictedCount?: number; freedBytes?: number; mode?: string }>>;
   clearNvmeCache?(): Promise<ApiEnvelope<unknown>>;
   retentarParteTransferencia?(id: string, partIndex: number): Promise<ApiEnvelope<{ ok?: boolean }>>;
+  uploadArquivos?(items: UploadQueueInputItem[]): Promise<ApiEnvelope<UploadQueueResult>>;
+  getPathForFile?(file: File): string;
 }
 
 interface TeleVaultExtraBridge {
