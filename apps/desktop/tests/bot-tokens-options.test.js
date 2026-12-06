@@ -138,7 +138,9 @@ function createOptionsViewHarness() {
     setTimeout,
     clearTimeout,
   };
+  const optionsTuningSrc = fs.readFileSync(path.join(ROOT, 'renderer', 'modules', 'options-tuning.js'), 'utf8');
   vm.createContext(sandbox);
+  vm.runInContext(optionsTuningSrc, sandbox);
   vm.runInContext(optionsSrc, sandbox);
 
   let currentOpts = { transfersSimultaneas: 4, partSizeMib: 20, botTokenCount: 0, botTokensMasked: [] };

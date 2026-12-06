@@ -382,24 +382,17 @@ namespace TeleVaultUI {
     static normalizeEvent(ev: AuditEventRaw | null | undefined): NormalizedAuditEvent | null {
       if (!ev) return null;
       return {
-        id: String(ev.id),
-        ts: ev.timestamp || ev.ts || Date.now(),
-        level: AuditView.inferLevel(ev),
-        category: ev.category || ev.type || 'CRYPTO',
-        detail: ev.message || ev.detail || '—',
-        hash: ev.eventHash || ev.hash || '—',
-        prevHash: ev.prevHash || 'GENESIS',
-        hmac: ev.hmac || '',
-        meta: ev.metadata || ev.meta || {},
-        verified: ev.verified !== false,
+        id: String(ev.id), ts: ev.timestamp || ev.ts || Date.now(), level: AuditView.inferLevel(ev),
+        category: ev.category || ev.type || 'CRYPTO', detail: ev.message || ev.detail || '—',
+        hash: ev.eventHash || ev.hash || '—', prevHash: ev.prevHash || 'GENESIS',
+        hmac: ev.hmac || '', meta: ev.metadata || ev.meta || {}, verified: ev.verified !== false,
       };
     }
 
     static inferLevel(ev: AuditEventRaw): string {
       if (ev.level) return ev.level;
       if (ev.verified === false || /FAIL|ERRO/i.test(ev.type || '')) return 'ERR';
-      if (/WARN/i.test(ev.type || '')) return 'WARN';
-      return 'OK';
+      return /WARN/i.test(ev.type || '') ? 'WARN' : 'OK';
     }
   }
 }

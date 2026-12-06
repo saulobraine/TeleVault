@@ -76,7 +76,9 @@ test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning re
     setTimeout,
     clearTimeout,
   };
+  const optionsTuningSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'options-tuning.js'), 'utf8');
   vm.createContext(sandbox);
+  vm.runInContext(optionsTuningSrc, sandbox);
   vm.runInContext(optionsSrc, sandbox);
 
   const savedPayloads = [];
@@ -289,8 +291,12 @@ test('TransfersView conecta botões de pausar/retomar/cancelar e não inclui ite
     clearInterval: () => {},
   };
   sandbox.window = sandbox;
+  const transfersTrackerSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'transfers-tracker.js'), 'utf8');
+  const transfersRenderersSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'transfers-renderers.js'), 'utf8');
   vm.createContext(sandbox);
   vm.runInContext(domSrc, sandbox);
+  vm.runInContext(transfersTrackerSrc, sandbox);
+  vm.runInContext(transfersRenderersSrc, sandbox);
   vm.runInContext(transfersSrc, sandbox);
 
   const ipcCalls = [];
