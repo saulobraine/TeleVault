@@ -1,0 +1,220 @@
+import path = require('path');
+import brand = require('../brand');
+import type { TransferEvent } from '../webdav';
+import { winfspInstalled } from '../mount';
+import { clampTransfers, resolveTuning, toSerializableTuning } from '../tuning';
+import { isDecryptError } from './engine-helpers';
+import type { TelemetrySnapshot } from './telemetry-collector';
+import type { AuditEvent } from './audit-service';
+import type { Engine } from './engine-facade';
+
+export function startEngineTimers(engine: Engine): void {
+  engine._pararTimers();
+  engine._parando = false;
+  engine._tBusca = setInterval(() => {
+    if (!engine.syncCoordinator.syncPromise) engine.buscarMudancas().catch((e) => engine.log('Busca de mudanças falhou:', (e as Error).message));
+  }, 60 * 1000);
+  const auto = (): void => {
+    if (engine.config.syncAuto !== false && engine._syncInfo().marcadas) engine.sincronizar().catch(() => {});
+  };
+  engine._tSync = setInterval(auto, 15 * 60 * 1000);
+  if (engine.config.pastasCanais !== true) return;
+  const folders = (): void => {
+    if (!engine.syncCoordinator.syncPromise) engine.cicloPastas(false).catch((e) => engine.log('Pastas:', (e as { errorMessage?: string }).errorMessage || (e as Error).message));
+  };
+  engine._tPastas = setInterval(folders, 2 * 60 * 1000);
+}
+
+export function stopEngineTimers(engine: Engine): void {
+  engine._parando = true;
+  if (engine._tBusca) clearInterval(engine._tBusca);
+  if (engine._tSync) clearInterval(engine._tSync);
+  if (engine._tPastas) clearInterval(engine._tPastas);
+  if (engine._tActivity) clearInterval(engine._tActivity);
+  engine._tActivity = null;
+}
+
+export function manageActivityTicker(engine: Engine): void {
+  const active = !!(engine.server && engine.server.active && engine.server.active.size > 0);
+  if (active && !engine._tActivity && !engine._parando) {
+    engine._tActivity = setInterval(() => engine._tickActivity(), 1000);
+    if (typeof engine._tActivity.unref === 'function') engine._tActivity.unref();
+    return;
+  }
+  if (!active && engine._tActivity) {
+    clearInterval(engine._tActivity);
+    engine._tActivity = null;
+  }
+}
+
+export function tickActivity(engine: Engine): void {
+  if (!engine.server || !engine.server.active || engine.server.active.size === 0 || engine._parando) {
+    if (engine._tActivity) clearInterval(engine._tActivity);
+    engine._tActivity = null;
+    return;
+  }
+  const now = Date.now();
+  for (const item of engine.server.active.values()) {
+    if (item && item._changedAt && now - (item._changedAt as number) > 3000) item.speedBps = 0;
+  }
+  engine._emit();
+}
+
+export function recordTransferComplete(engine: Engine, item: TransferEvent | null): void {
+  if (!item) return;
+  const thumb = engine.miniaturas?.atual ? String(engine.miniaturas.atual).split('/').pop() : null;
+  if (item.direction === 'download' && item.name === thumb && (item.total || 0) < 8 * 1024 * 1024) return;
+  engine._transferHistory.push(item);
+  if (engine._transferHistory.length > 200) engine._transferHistory.splice(0, engine._transferHistory.length - 200);
+  engine._emit();
+}
+
+export function setSimultaneousTransfers(engine: Engine, n: unknown): number {
+  const next = clampTransfers(n);
+  engine.config.transfersSimultaneas = next;
+  const baseTuning = engine.config.tuning && typeof engine.config.tuning === 'object' ? engine.config.tuning : {};
+  const resolved = resolveTuning({ ...baseTuning, transfers: next });
+  engine.config.tuning = toSerializableTuning(resolved);
+  if (engine.tg) engine.tg.tuning = resolved;
+  if (engine.server && typeof engine.server.setMaxUploads === 'function') {
+    engine.server.setMaxUploads(next);
+  }
+  engine.saveConfig(engine.config);
+  engine._emit();
+  return next;
+}
+
+export async function syncBeforeBackup(engine: Engine, key: Buffer): Promise<boolean> {
+  try {
+    const remote = await engine.tg!.findLatestIndex(engine.config.lastBackupMsgId, key);
+    if (remote && remote.locked) {
+      engine.log('Backup abortado: o índice remoto está bloqueado e não pôde ser conferido.');
+      return false;
+    }
+    if (remote && !remote.same) engine.syncCoordinator.applyRemote(remote);
+    return true;
+  } catch (e) {
+    if (isDecryptError(e)) {
+      engine.log('Backup abortado: erro ao decifrar o índice remoto (chave incompatível):', (e as Error).message);
+      return false;
+    }
+    engine.log('Não consegui conferir o índice do canal:', (e as Error).message);
+    return true;
+  }
+}
+
+export function runBackupNow(engine: Engine): Promise<void> {
+  return engine._serial(async () => {
+    if (engine._backupTimer) clearTimeout(engine._backupTimer);
+    engine._backupTimer = null;
+    if (!engine.tg?.peer || !engine._masterKey) return;
+    engine._backingUp = true;
+    try {
+      const epoch = engine._vaultEpoch;
+      const key = engine._masterKey;
+      if (!(await engine._syncBeforeBackup(key))) return;
+      if (epoch !== engine._vaultEpoch || engine._masterKey !== key || !engine._masterKey) {
+        engine.log('Backup abortado: estado do cofre mudou durante a operação.');
+        return;
+      }
+      const oldMsgId = engine.config.lastBackupMsgId;
+      const json = engine.index.toJSON();
+      const newMsgId = await engine.tg!.backupIndex(json, path.join(engine.dataDir, 'temp'), key);
+      engine.config.lastBackupMsgId = newMsgId;
+      engine.saveConfig(engine.config);
+      engine.syncCoordinator.writeBase(json);
+      if (oldMsgId && oldMsgId !== newMsgId) await engine.tg!.deleteMessages([oldMsgId]).catch(() => {});
+      engine.log('Índice salvo no Telegram (rev', `${engine.index.rev}).`);
+    } finally {
+      engine._backingUp = false;
+    }
+  });
+}
+
+export function collectEngineTelemetry(engine: Engine): TelemetrySnapshot {
+  const cacheDir = engine.mounter?.cacheDir || path.join(engine.dataDir, 'cache');
+  return engine.telemetryCollector.collect({
+    dataDir: engine.dataDir,
+    cacheDir,
+    cacheSizeGB: engine.config.cacheSizeGB,
+    index: engine.index,
+    status: engine.status,
+    tg: engine.tg,
+    webdavServer: engine.server,
+    isStopping: () => engine._parando,
+    onChange: () => engine._emit(),
+    isNativeMode: Boolean(engine._nativeMount || engine.config?.mountMode === 'cfapi' || engine.config?.modoMontagem === 'cfapi'),
+    nativePendingOps: engine._nativeMount?.status?.().pendingOps ?? 0,
+  });
+}
+
+export function buildEngineState(engine: Engine): Record<string, unknown> {
+  const api = engine._api();
+  const vs = engine.vaultStatus();
+  const isLinux = process.platform !== 'win32';
+  return {
+    brand: {
+      appName: brand.appName,
+      tagline: brand.tagline,
+      channelTitle: brand.channelTitle,
+      volumeLabel: brand.volumeLabel,
+    },
+    vault: {
+      status: vs,
+      configured: vs !== 'sem-cofre',
+      unlocked: vs === 'desbloqueado',
+      remembered: !!engine.config.masterKey,
+      canRemember: engine.canRememberKey,
+      remoteLocked: !!engine._remoteLockedIndex,
+    },
+    winMaximized: !!engine.getWindowMaximized(),
+    appVersion: engine.appVersion,
+    updateStatus: engine._updateStatus,
+    status: engine.status,
+    semRede: !!engine._offline,
+    user: engine.user,
+    hasApi: !!api,
+    apiId: api ? api.apiId : '',
+    apiSource: api ? api.source : null,
+    phone: engine._phone || '',
+    qr: engine.qr,
+    channel: engine.config.channel ? { title: engine.config.channel.title } : null,
+    mounted: engine._resolveMountedState(),
+    mounting: Boolean(engine._mountPromise) || engine._isNativeStarting(),
+    mountMode: engine._configuredMountMode(),
+    syncRootPath: String(engine.config.syncRootPath || engine._nativeMount?.syncRootPath || ''),
+    letter: engine.config.letter || 'T',
+    cacheSizeGB: engine.config.cacheSizeGB || 10,
+    transfersSimultaneas: clampTransfers(engine.config.transfersSimultaneas),
+    freeLetters: engine._letters || [],
+    winfsp: isLinux ? true : winfspInstalled(),
+    rclone: engine.mounter.hasRclone(),
+    stats: engine.index.stats(),
+    telemetry: engine._collectTelemetry(),
+    audit: engine._auditMetrics(),
+    integrity: engine._lastIntegrityResult,
+    activity: engine._atividadeVisivel(),
+    transferHistory: engine._transferHistory.slice(-50),
+    log: engine.logLines.slice(-80),
+    dataDir: engine.dataDir,
+    partSizeMib: engine.optionsManager._resolveConfigTuning(engine.config).logicalPartMib,
+    tuning: toSerializableTuning(engine.optionsManager._resolveConfigTuning(engine.config)),
+    sync: engine._syncInfo(),
+    previas: engine.tg?.previews ? engine.tg.previews.info() : null,
+    miniaturas: { ...engine.miniaturas.info(), ligado: engine.config.miniaturas !== false },
+  };
+}
+
+export function listAuditEvents(
+  engine: Engine,
+  opts: Record<string, unknown> = {},
+): { events: AuditEvent[]; metrics: Record<string, unknown> } {
+  return engine.auditService.listEvents({
+    limit: typeof opts.limit === 'number' ? opts.limit : undefined,
+    type: typeof opts.type === 'string' ? opts.type : undefined,
+    query: typeof opts.query === 'string' ? opts.query : undefined,
+    level: typeof opts.level === 'string' ? opts.level : undefined,
+    category: typeof opts.category === 'string' ? opts.category : undefined,
+    search: typeof opts.search === 'string' ? opts.search : undefined,
+  });
+}

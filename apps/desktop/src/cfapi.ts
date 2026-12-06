@@ -3,177 +3,38 @@
 
 import fs = require('fs');
 import path = require('path');
-import http = require('node:http');
 import { spawn, ChildProcess } from 'child_process';
-import type { IndexStore as TypedIndexStore, IndexNode, IndexPart } from './index-store/index-store';
-import type { TelegramStorage } from './telegram';
-import type { DriveServer } from './webdav/server';
+import {
+  buildPlaceholdersFromIndex,
+  matchesWildcardPattern,
+  normalizeIndexDir,
+  parseSidecarEvent,
+  resolvePackagedResourcePath,
+  toCreatePlaceholderCommand,
+  toFetchPlaceholderEntry,
+} from './cfapi/protocol';
+import type {
+  CfApiConfig,
+  CfApiProgressEvent,
+  CfApiSidecarEvent,
+  CfApiStatusEvent,
+  FetchPlaceholderEntry,
+  PlaceholderInfo,
+} from './cfapi/protocol';
+import { hydrateRangeFromDriveServer } from './cfapi/hydrate-range';
 
-const PIPE_NAME = '\\\\.\\pipe\\televault-cfapi';
+export { matchesWildcardPattern };
+export type {
+  CfApiConfig,
+  CfApiProgressEvent,
+  CfApiSidecarEvent,
+  CfApiStatusEvent,
+  FetchPlaceholderEntry,
+  PlaceholderInfo,
+};
+
 const SYNC_ROOT_ID = 'TeleVaultSyncRoot';
 const SYNC_ROOT_DISPLAY = 'TeleVault';
-
-export interface FetchPlaceholderEntry {
-  name: string;
-  isDir: boolean;
-  size: number;
-  mtimeMs: number;
-  creationTimeMs: number;
-}
-
-export type CfApiSidecarEvent =
-  | { event: 'fileClosed'; path: string; modified?: boolean; deleted?: boolean }
-  | { event: 'dehydrateCompleted'; path: string }
-  | { event: 'deleteCompleted'; path: string; isDir?: boolean }
-  | { event: 'renameCompleted'; fromPath: string; path: string; isDir?: boolean }
-  | { event: 'hydrationProgress'; path: string; bytesDone: number; bytesTotal: number }
-  | { event: 'hydrationError'; path: string; error: string; code?: string };
-
-export interface CfApiConfig {
-  syncRootPath: string;
-  driveServer: DriveServer;
-  telegramStorage: TelegramStorage;
-  indexStore: TypedIndexStore;
-  log: (...args: unknown[]) => void;
-  onProgress?: (event: CfApiProgressEvent) => void;
-  onStatus?: (event: CfApiStatusEvent) => void;
-  onEvent?: (event: CfApiSidecarEvent) => void;
-  onFileClosed?: (event: Extract<CfApiSidecarEvent, { event: 'fileClosed' }>) => void;
-  onDehydrateCompleted?: (event: Extract<CfApiSidecarEvent, { event: 'dehydrateCompleted' }>) => void;
-  onDeleteCompleted?: (event: Extract<CfApiSidecarEvent, { event: 'deleteCompleted' }>) => void;
-  onRenameCompleted?: (event: Extract<CfApiSidecarEvent, { event: 'renameCompleted' }>) => void;
-  onHydrationProgress?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationProgress' }>) => void;
-  onHydrationError?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationError' }>) => void;
-}
-
-export interface CfApiProgressEvent {
-  type: 'hydrate' | 'dehydrate' | 'pin' | 'unpin';
-  path: string;
-  bytesDone: number;
-  bytesTotal: number;
-}
-
-export interface CfApiStatusEvent {
-  path: string;
-  state: 'pinned' | 'hydrated' | 'dehydrated' | 'error';
-  message?: string;
-}
-
-export interface PlaceholderInfo {
-  path: string;
-  isDir?: boolean;
-  size: number;
-  encSize: number;
-  fileId: string;
-  partIndex: number;
-  chunkSize: number; // 20 MiB / 100 MiB / legacy 1.8 GB
-  isPartial: boolean;
-  blockIndex: number;
-  mtimeMs?: number;
-  creationTimeMs?: number;
-}
-
-function normalizeIndexDir(rawDir: unknown): string {
-  const cleaned = typeof rawDir === 'string'
-    ? rawDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-    : '';
-  return cleaned ? `/${cleaned}` : '/';
-}
-
-/** Case-insensitive Windows wildcard matcher supporting `*` and `?`. */
-export function matchesWildcardPattern(name: string, pattern: unknown): boolean {
-  const trimmed = typeof pattern === 'string' ? pattern.trim() : '';
-  if (!trimmed || trimmed === '*') return true;
-  const escaped = trimmed.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  const regexSource = `^${escaped.replace(/\*/g, '.*').replace(/\?/g, '.')}$`;
-  return new RegExp(regexSource, 'i').test(name);
-}
-
-function resolveNodeSize(node: IndexNode): number {
-  if (node.type === 'dir') return 0;
-  if (typeof node.size === 'number' && Number.isFinite(node.size)) return node.size;
-  return (node.parts ?? []).reduce((sum, part) => sum + (part.size ?? 0), 0);
-}
-
-function toFetchPlaceholderEntry(node: IndexNode): FetchPlaceholderEntry {
-  const name = node.path.split('/').filter(Boolean).pop() ?? '';
-  const mtimeMs = typeof node.mtime === 'number' && Number.isFinite(node.mtime) ? node.mtime : 0;
-  const creationTimeMs = typeof node.ctime === 'number' && Number.isFinite(node.ctime) ? node.ctime : mtimeMs;
-  return {
-    name,
-    isDir: node.type === 'dir',
-    size: resolveNodeSize(node),
-    mtimeMs,
-    creationTimeMs,
-  };
-}
-
-function readStringField(record: Record<string, unknown>, keys: string[]): string {
-  for (const key of keys) {
-    const value = record[key];
-    if (typeof value === 'string') return value;
-  }
-  return '';
-}
-
-function readNumberField(record: Record<string, unknown>, keys: string[]): number {
-  for (const key of keys) {
-    const value = record[key];
-    if (typeof value === 'number' && Number.isFinite(value)) return value;
-  }
-  return 0;
-}
-
-function parseSidecarEvent(raw: Record<string, unknown>): CfApiSidecarEvent | null {
-  const kind = typeof raw.event === 'string' ? raw.event : (typeof raw.type === 'string' ? raw.type : '');
-  if (!kind) return null;
-  if (kind === 'fileClosed') {
-    return {
-      event: 'fileClosed',
-      path: readStringField(raw, ['path']),
-      modified: raw.modified !== false,
-      deleted: raw.deleted === true,
-    };
-  }
-  if (kind === 'dehydrateCompleted') {
-    return { event: 'dehydrateCompleted', path: readStringField(raw, ['path']) };
-  }
-  if (kind === 'deleteCompleted') {
-    const base: Extract<CfApiSidecarEvent, { event: 'deleteCompleted' }> = {
-      event: 'deleteCompleted',
-      path: readStringField(raw, ['path']),
-    };
-    if (typeof raw.isDir === 'boolean') base.isDir = raw.isDir;
-    return base;
-  }
-  if (kind === 'renameCompleted') {
-    const base: Extract<CfApiSidecarEvent, { event: 'renameCompleted' }> = {
-      event: 'renameCompleted',
-      fromPath: readStringField(raw, ['fromPath', 'oldPath', 'from']),
-      path: readStringField(raw, ['path', 'newPath', 'to']),
-    };
-    if (typeof raw.isDir === 'boolean') base.isDir = raw.isDir;
-    return base;
-  }
-  if (kind === 'hydrationProgress') {
-    return {
-      event: 'hydrationProgress',
-      path: readStringField(raw, ['path']),
-      bytesDone: readNumberField(raw, ['bytesDone', 'completedBytes']),
-      bytesTotal: readNumberField(raw, ['bytesTotal', 'totalBytes']),
-    };
-  }
-  if (kind === 'hydrationError') {
-    const base: Extract<CfApiSidecarEvent, { event: 'hydrationError' }> = {
-      event: 'hydrationError',
-      path: readStringField(raw, ['path']),
-      error: readStringField(raw, ['error', 'message']) || 'Erro de hidratação',
-    };
-    if (typeof raw.code === 'string') base.code = raw.code;
-    return base;
-  }
-  return null;
-}
 
 /** Manages Cloud Files API synchronization root and placeholders. */
 export class CfApiManager {
@@ -260,39 +121,17 @@ export class CfApiManager {
     return Boolean(stdin && stdin.writable && !stdin.destroyed);
   }
 
-  /**
-   * Packaged Electron runs from inside app.asar, but extraResources are copied
-   * to <resources>/vendor. Prefer the unpacked install layout, fall back to the
-   * repo layout used in development.
-   */
   private resolveSidecarPath(): string {
     const rel = path.join('vendor', 'televault-cfapi', 'bin', 'televault-cfapi.exe');
+    const found = resolvePackagedResourcePath(rel, __dirname);
+    if (found) return found;
     const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-    const packaged = resourcesPath ? path.join(resourcesPath, rel) : null;
-    // ponytail: resourcesPath exists for packaged builds; dev keeps __dirname/../vendor.
-    const candidates = [packaged, path.join(__dirname, '..', rel)];
-    for (const candidate of candidates) {
-      if (candidate && fs.existsSync(candidate)) return candidate;
-    }
-    return packaged ?? path.join(__dirname, '..', rel);
+    return resourcesPath ? path.join(resourcesPath, rel) : path.join(__dirname, '..', rel);
   }
 
-  /**
-   * Icon the shell shows for the sync root. The product icon ships as an
-   * extraResource; fall back to shell32 only when it is missing, so a broken
-   * install still registers instead of failing outright.
-   */
   private resolveIconResource(): string {
-    const rel = path.join('assets', 'icon.ico');
-    const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-    const candidates = [
-      resourcesPath ? path.join(resourcesPath, rel) : null,
-      path.join(__dirname, '..', rel),
-    ];
-    for (const candidate of candidates) {
-      if (candidate && fs.existsSync(candidate)) return `${candidate},0`;
-    }
-    return '%SystemRoot%\\System32\\shell32.dll,0';
+    const found = resolvePackagedResourcePath(path.join('assets', 'icon.ico'), __dirname);
+    return found ? `${found},0` : '%SystemRoot%\\System32\\shell32.dll,0';
   }
 
   /** Handle JSON messages from sidecar. */
@@ -471,7 +310,7 @@ export class CfApiManager {
    * what actually landed.
    */
   async createPlaceholdersFromIndex(): Promise<void> {
-    const placeholders = this.buildPlaceholdersFromIndex();
+    const placeholders = buildPlaceholdersFromIndex(this.config.indexStore);
     let created = 0;
     const failures: string[] = [];
     for (const ph of placeholders) {
@@ -488,88 +327,8 @@ export class CfApiManager {
     if (failures.length) this.config.log(`Falhas: ${failures.join(' | ')}`);
   }
 
-  /**
-   * Build level-1 placeholders only; deep subdirectories are populated on demand
-   * via the reverse `fetchPlaceholders` RPC when the shell expands a folder.
-   */
-  private buildPlaceholdersFromIndex(): PlaceholderInfo[] {
-    const result: PlaceholderInfo[] = [];
-    for (const node of this.config.indexStore.list('/')) {
-      const placeholder = this.toTopLevelPlaceholder(node);
-      if (placeholder) result.push(placeholder);
-    }
-    return result;
-  }
-
-  private toTopLevelPlaceholder(node: IndexNode): PlaceholderInfo | null {
-    const relativePath = node.path.replace(/^[\\/]+/, '');
-    if (!relativePath) return null;
-    const mtimeMs = typeof node.mtime === 'number' && Number.isFinite(node.mtime) ? node.mtime : 0;
-    const creationTimeMs = typeof node.ctime === 'number' && Number.isFinite(node.ctime) ? node.ctime : mtimeMs;
-    if (node.type === 'dir') {
-      return {
-        path: relativePath,
-        isDir: true,
-        size: 0,
-        encSize: 0,
-        fileId: node.path,
-        partIndex: 0,
-        chunkSize: 0,
-        isPartial: false,
-        blockIndex: 0,
-        mtimeMs,
-        creationTimeMs,
-      };
-    }
-    if (!node.parts?.length) return null;
-    const size = node.size || node.parts.reduce((sum, part) => sum + (part.size || 0), 0);
-    const encSize = node.parts.reduce((sum, part) => sum + (part.encSize || part.size || 0), 0);
-    const policy = this.determineChunkSizes(size);
-    return {
-      path: relativePath,
-      isDir: false,
-      size,
-      encSize,
-      fileId: node.fileId ?? node.path,
-      partIndex: 0,
-      chunkSize: policy.bodyChunk || size,
-      isPartial: size > policy.legacyThreshold,
-      blockIndex: 0,
-      mtimeMs,
-      creationTimeMs,
-    };
-  }
-
-  private determineChunkSizes(fileSize: number): { headChunk: number; bodyChunk: number; tailChunk: number; legacyThreshold: number } {
-    // Legacy threshold: 1.8 GB (old format used single message up to this size)
-    const legacyThreshold = 1800 * 1024 * 1024;
-    if (fileSize <= legacyThreshold) {
-      return { headChunk: fileSize, bodyChunk: 0, tailChunk: 0, legacyThreshold };
-    }
-    // Modern chunking: 20 MiB head/tail, 100 MiB body
-    return {
-      headChunk: 20 * 1024 * 1024,
-      bodyChunk: 100 * 1024 * 1024,
-      tailChunk: 20 * 1024 * 1024,
-      legacyThreshold,
-    };
-  }
-
-  /** Create a single placeholder via sidecar. */
   private async createPlaceholder(ph: PlaceholderInfo): Promise<void> {
-    await this.sendCommand({
-      action: 'createPlaceholder',
-      path: ph.path,
-      isDir: Boolean(ph.isDir),
-      fileId: ph.fileId,
-      partIndex: ph.partIndex,
-      blockIndex: ph.blockIndex,
-      size: ph.size,
-      encSize: ph.encSize,
-      chunkSize: ph.chunkSize,
-      mtimeMs: ph.mtimeMs ?? 0,
-      creationTimeMs: ph.creationTimeMs ?? 0,
-    });
+    await this.sendCommand(toCreatePlaceholderCommand(ph));
   }
 
   /**
@@ -577,43 +336,7 @@ export class CfApiManager {
    * part stitching and decryption; the sidecar uses the same loopback Range API.
    */
   async hydrateRange(fileId: string, _partIndex: number, _blockIndex: number, offset: number, length: number): Promise<Buffer> {
-    const node = [...this.config.indexStore.nodes.values()].find(
-      (candidate) => candidate.type === 'file' && candidate.fileId === fileId,
-    );
-    if (!node) throw new Error(`File not found in IndexStore: ${fileId}`);
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0) {
-      throw new Error('Invalid Fetch Data range');
-    }
-    if (length === 0) return Buffer.alloc(0);
-    if (!this.config.driveServer.port) throw new Error('DriveServer is not listening');
-
-    const remotePath = node.path.split('/').map(encodeURIComponent).join('/');
-    const url = new URL(remotePath.startsWith('/') ? remotePath : `/${remotePath}`, `http://127.0.0.1:${this.config.driveServer.port}`);
-    const headers: http.OutgoingHttpHeaders = { Range: `bytes=${offset}-${offset + length - 1}` };
-    const token = this.config.driveServer.token;
-    if (token) headers.Authorization = `Bearer ${token}`;
-
-    return new Promise<Buffer>((resolve, reject) => {
-      const request = http.get(url, { headers, timeout: 60_000 }, (response) => {
-        const chunks: Buffer[] = [];
-        response.on('data', (chunk: Buffer | Uint8Array) => chunks.push(Buffer.from(chunk)));
-        response.on('error', reject);
-        response.on('end', () => {
-          const body = Buffer.concat(chunks);
-          if (response.statusCode !== 206) {
-            reject(new Error(`DriveServer Range request failed: HTTP ${response.statusCode ?? 0}`));
-            return;
-          }
-          if (body.length !== length) {
-            reject(new Error(`DriveServer returned ${body.length} bytes for ${length}-byte range`));
-            return;
-          }
-          resolve(body);
-        });
-      });
-      request.on('timeout', () => request.destroy(new Error('DriveServer Range request timed out')));
-      request.on('error', reject);
-    });
+    return hydrateRangeFromDriveServer(this.config.indexStore, this.config.driveServer, fileId, offset, length);
   }
 
   /** Dehydrate (free space) a placeholder range. */
