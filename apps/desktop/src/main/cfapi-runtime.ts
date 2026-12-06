@@ -2,6 +2,7 @@
 // CfApi runtime wiring: builds the sidecar manager, the WebDAV bridge and the watcher.
 
 import * as fs from 'fs';
+import * as fsp from 'node:fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { Worker } from 'node:worker_threads';
@@ -279,6 +280,88 @@ export function normalizeRelPath(rawPath: string): string {
   return rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
 }
 
+export interface MaterializeIndexNode {
+  path: string;
+  type: string;
+  fileId?: string;
+  size?: number;
+  mtime?: number;
+  ctime?: number;
+  parts?: Array<{ msgId?: number; size?: number; encSize?: number }>;
+}
+
+export interface MaterializeIndexStore {
+  get(indexPath: string): MaterializeIndexNode | null | undefined;
+}
+
+function buildTargetPlaceholderPayload(relPath: string, node: MaterializeIndexNode): Record<string, unknown> {
+  const isDir = node.type === 'dir';
+  const parts = Array.isArray(node.parts) ? node.parts : [];
+  const size = isDir ? 0 : (Number(node.size) || parts.reduce((sum, part) => sum + (part.size || 0), 0));
+  const encSize = isDir ? 0 : parts.reduce((sum, part) => sum + (part.encSize || part.size || 0), 0);
+  const firstPart = parts[0];
+  const fileId = node.fileId || (firstPart?.msgId ? String(firstPart.msgId) : `/${relPath}`);
+  const mtimeMs = Number(node.mtime) || 0;
+  const creationTimeMs = Number(node.ctime ?? node.mtime) || 0;
+  return {
+    action: 'createPlaceholder',
+    path: relPath,
+    isDir,
+    fileId,
+    partIndex: 0,
+    blockIndex: 0,
+    size,
+    encSize,
+    chunkSize: size,
+    mtimeMs,
+    creationTimeMs,
+  };
+}
+
+function defaultExistsAsync(targetPath: string): Promise<boolean> {
+  return fsp.access(targetPath).then(() => true, () => false);
+}
+
+/**
+ * Ensures parent directories and the target placeholder exist on disk before
+ * `hydratePlaceholder` or `dehydratePlaceholder` runs on an unexpanded subfolder item.
+ */
+export async function ensurePlaceholderMaterialized(
+  syncRootPath: string,
+  rawRelPath: string,
+  indexStore: MaterializeIndexStore | null | undefined,
+  sendCommand: SidecarSender,
+  existsAsync: (targetPath: string) => Promise<boolean> = defaultExistsAsync,
+): Promise<void> {
+  const relPath = normalizeRelPath(rawRelPath);
+  if (!relPath) return;
+  if (await existsAsync(path.join(syncRootPath, relPath))) return;
+
+  const segments = relPath.split('/').filter(Boolean);
+  for (let i = 0; i < segments.length - 1; i++) {
+    const segPath = segments.slice(0, i + 1).join('/');
+    if (await existsAsync(path.join(syncRootPath, segPath))) continue;
+    const dirNode = indexStore?.get(`/${segPath}`);
+    await sendCommand({
+      action: 'createPlaceholder',
+      path: segPath,
+      isDir: true,
+      size: 0,
+      encSize: 0,
+      fileId: `/${segPath}`,
+      partIndex: 0,
+      blockIndex: 0,
+      chunkSize: 0,
+      mtimeMs: Number(dirNode?.mtime) || 0,
+      creationTimeMs: Number(dirNode?.ctime ?? dirNode?.mtime) || 0,
+    });
+  }
+
+  const targetNode = indexStore?.get(`/${relPath}`);
+  if (!targetNode) return;
+  await sendCommand(buildTargetPlaceholderPayload(relPath, targetNode));
+}
+
 /** Projects IndexStore nodes into RemoteEntry records for boot discovery reconciliation. */
 export function buildRemoteEntriesFromIndex(
   indexStore: { nodes?: Map<string, { path: string; type: string; fileId?: string; size?: number; mtime?: number }> } | null | undefined,
@@ -468,15 +551,19 @@ export class CfApiRuntime {
     if (!this._manager) {
       throw new Error('Sidecar CFAPI não está ativo.');
     }
+    const cleanPath = normalizeRelPath(relPath);
+    const send = (cmd: Record<string, unknown>) => this._manager!.sendCommand(cmd);
     if (action === 'pin') {
-      await this._manager.sendCommand({ action: 'hydratePlaceholder', path: relPath });
-      this._folderStatus?.setFileState(relPath, 'pinned');
-      return { ok: true, action, path: relPath };
+      await ensurePlaceholderMaterialized(this._cfg.syncRootPath, cleanPath, this._engine.index, send);
+      await send({ action: 'hydratePlaceholder', path: cleanPath });
+      this._folderStatus?.setFileState(cleanPath, 'pinned');
+      return { ok: true, action, path: cleanPath };
     }
     if (action === 'dehydrate') {
-      await this._manager.sendCommand({ action: 'dehydratePlaceholder', path: relPath });
-      this._folderStatus?.setFileState(relPath, 'online-only');
-      return { ok: true, action, path: relPath };
+      await ensurePlaceholderMaterialized(this._cfg.syncRootPath, cleanPath, this._engine.index, send);
+      await send({ action: 'dehydratePlaceholder', path: cleanPath });
+      this._folderStatus?.setFileState(cleanPath, 'online-only');
+      return { ok: true, action, path: cleanPath };
     }
     if (this._journal && this._cacheEvictor) {
       await this._runBackgroundBootDiscovery(

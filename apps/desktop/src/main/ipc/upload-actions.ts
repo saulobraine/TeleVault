@@ -21,7 +21,7 @@ export interface UploadActionsContext {
   engine: Pick<Engine, 'vaultStatus' | 'server'>;
 }
 
-interface DriveServerEndpoint {
+export interface DriveServerEndpoint {
   port: number;
   token: string;
 }
@@ -133,6 +133,18 @@ function streamPutFile(endpoint: DriveServerEndpoint, item: ValidatedUploadItem)
     });
     stream.pipe(req);
   });
+}
+
+/** Validates, creates missing parent folders via MKCOL, and streams one local file via PUT to DriveServer. */
+export async function uploadFileToDriveServer(
+  endpoint: DriveServerEndpoint,
+  localPath: string,
+  remotePath: string,
+  ensuredDirs: Set<string> = new Set<string>(),
+): Promise<void> {
+  const item = validateUploadItem({ localPath, remotePath });
+  await ensureParentDirs(endpoint, item.remotePath, ensuredDirs);
+  await streamPutFile(endpoint, item);
 }
 
 /** Validates and uploads queued local files through the loopback DriveServer PUT pipeline. */

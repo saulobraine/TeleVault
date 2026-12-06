@@ -24,6 +24,8 @@ import type { AuditEvent } from './audit-service';
 import { VaultManager } from './vault-manager';
 import type { RemoteLockedIndex } from './vault-manager';
 import { TelemetryCollector, projectVisibleActivity } from './telemetry-collector';
+import { VfsDirtyDrainer } from './vfs-dirty-drainer';
+import { uploadFileToDriveServer } from '../main/ipc/upload-actions';
 import type { TelemetrySnapshot, VisibleActivityItem } from './telemetry-collector';
 import { IndexSyncCoordinator } from './index-sync-coordinator';
 import type { SyncDialogEntry } from './index-sync-coordinator';
@@ -64,6 +66,7 @@ export class Engine {
   // Engine subsystems
   auditService: AuditService;
   telemetryCollector: TelemetryCollector;
+  vfsDrainer: VfsDirtyDrainer;
   integrityChecker: IntegrityChecker;
   vaultManager: VaultManager;
   syncCoordinator: IndexSyncCoordinator;
@@ -163,6 +166,22 @@ export class Engine {
 
     this.auditService = new AuditService();
     this.telemetryCollector = new TelemetryCollector();
+    this.vfsDrainer = new VfsDirtyDrainer({
+      getCacheDir: () => this.mounter?.cacheDir || path.join(this.dataDir, 'cache'),
+      uploadFile: async (entry) => {
+        if (!this._isConnectedAndUnlocked() || !this.server?.port) {
+          throw new Error('Sessão ou DriveServer indisponível para drenar vfsMeta.');
+        }
+        await uploadFileToDriveServer(
+          { port: this.server.port, token: this.token || '' },
+          entry.dataPath,
+          entry.remotePath,
+        );
+      },
+      maxConcurrent: Math.min(4, Number(this.config.transfersSimultaneas) || 4),
+      log: this.log,
+      onProgress: () => this._emit(),
+    });
     this.integrityChecker = new IntegrityChecker();
     this.vaultManager = createVaultManager(this);
     this.syncCoordinator = createSyncCoordinator(this);
@@ -402,7 +421,18 @@ export class Engine {
     await this._startServer();
     this._iniciarTimers();
     this._emit();
+    this._triggerVfsDrain();
     await this._triggerAutoMount();
+  }
+
+  private _isConnectedAndUnlocked(): boolean {
+    const connected = this.status === 'conectado' || this.status === 'montado';
+    return Boolean(this.tg && connected && this.vaultStatus() === 'desbloqueado');
+  }
+
+  private _triggerVfsDrain(): void {
+    if (!this._isConnectedAndUnlocked() || !this.server?.port) return;
+    void this.vfsDrainer.trigger();
   }
 
   async _loadIndex(fresh: boolean): Promise<void> {
@@ -720,6 +750,7 @@ export class Engine {
       this.status = 'montado';
       this.log(`Pasta sincronizada montada em ${this._nativeMount.syncRootPath} (modo nativo).`);
       this._emit();
+      this._triggerVfsDrain();
       return this.state();
     }
 
@@ -928,6 +959,7 @@ export class Engine {
   }
 
   async shutdown(): Promise<void> {
+    this.vfsDrainer.stop();
     this._pararTimers();
     this.miniaturas.parar();
     if (this._mountPromise) await this._mountPromise.catch(() => {});
@@ -956,6 +988,8 @@ export class Engine {
       webdavServer: this.server,
       isStopping: () => this._parando,
       onChange: () => this._emit(),
+      isNativeMode: Boolean(this._nativeMount || this.config?.mountMode === 'cfapi' || this.config?.modoMontagem === 'cfapi'),
+      nativePendingOps: this._nativeMount?.status?.().pendingOps ?? 0,
     });
   }
 

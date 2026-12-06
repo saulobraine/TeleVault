@@ -206,6 +206,8 @@ export interface TelemetryCollectorOptions {
   webdavServer: { active?: Map<string, ActiveItem>; activity?: ActiveItem[]; _uploadQueue?: unknown[] } | null;
   isStopping: () => boolean;
   onChange: () => void;
+  isNativeMode?: boolean;
+  nativePendingOps?: number;
 }
 
 export class TelemetryCollector {
@@ -258,7 +260,18 @@ export class TelemetryCollector {
   }
 
   collect(options: TelemetryCollectorOptions): TelemetrySnapshot {
-    const { dataDir, cacheDir, cacheSizeGB, index, status, tg, webdavServer, isStopping, onChange } = options;
+    const {
+      dataDir,
+      cacheDir,
+      cacheSizeGB,
+      index,
+      status,
+      tg,
+      webdavServer,
+      isStopping,
+      onChange,
+      nativePendingOps,
+    } = options;
     const mem = process.memoryUsage();
     const { cacheFreeBytes, cacheTotalBytes } = readDiskStats(cacheDir, dataDir);
     this._refreshCacheDirSize(cacheDir);
@@ -272,7 +285,7 @@ export class TelemetryCollector {
     const pingMs = connected && typeof tg?.lastPingMs === 'number' ? tg.lastPingMs : null;
 
     const { transferSpeedBps, activeUploads, queuedUploads } = summarizeTransfers(webdavServer);
-    const pendingSyncCount = Math.max(this._pendingVfsCount || 0, activeUploads + queuedUploads);
+    const pendingSyncCount = Math.max(this._pendingVfsCount || 0, nativePendingOps ?? 0, activeUploads + queuedUploads);
     const previewsBytes = tg?.previews ? (tg.previews.info().bytes || 0) : 0;
     const dcLabel = formatDcLabel(dcId ?? 0);
 
