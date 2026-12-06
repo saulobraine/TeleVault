@@ -1,16 +1,6 @@
 // TypeScript (Browser), renderer/modules/sync-view.ts, TeleVault Renderer
 namespace TeleVaultUI {
-  const { Formatters, Icons } = TeleVaultUI;
-
-  const KIND_LABELS: Record<string, string> = { salvas: 'Mensagens Salvas', canal: 'Canal', grupo: 'Grupo' };
-
-  function resolveCategoryIcon(category?: string): SVGElement {
-    const key = String(category || '').toLowerCase();
-    if (key.includes('foto')) return Icons.image('ico-15 text-cyan');
-    if (key.includes('video') || key.includes('vídeo')) return Icons.video('ico-15 text-lav');
-    if (key.includes('compact')) return Icons.archive('ico-15 text-muted');
-    return Icons.file('ico-15 text-cyan');
-  }
+  const { Formatters } = TeleVaultUI;
 
   export class SyncView {
     private _dom: DomHelper;
@@ -161,54 +151,8 @@ namespace TeleVaultUI {
         return;
       }
       const frag = document.createDocumentFragment();
-      for (const item of items) frag.appendChild(this._buildPendingRow(item, rateBps));
+      for (const item of items) frag.appendChild(buildPendingRow(item, rateBps));
       list.replaceChildren(frag);
-    }
-
-    private _buildPendingRow(item: PendingFileItem, rateBps = 0): HTMLElement {
-      const row = document.createElement('div');
-      row.className = 'pending-row';
-      row.append(this._buildPendingLeft(item), this._buildPendingRight(item, rateBps));
-      return row;
-    }
-
-    private _buildPendingLeft(item: PendingFileItem): HTMLElement {
-      const left = document.createElement('div');
-      left.className = 'pending-left';
-      const ico = document.createElement('div');
-      ico.className = 'pending-ico';
-      ico.appendChild(resolveCategoryIcon(item.category));
-      const info = document.createElement('div');
-      info.className = 'pending-info';
-      const name = document.createElement('span');
-      name.className = 'pending-name';
-      name.textContent = item.name || item.title || `msg_${item.msgId || item.id}`;
-      const source = document.createElement('span');
-      source.className = 'pending-source';
-      source.textContent = `${item.conversa || item.title || 'Conversa'} · ${item.category || 'Outros'}`;
-      info.append(name, source);
-      left.append(ico, info);
-      return left;
-    }
-
-    private _buildPendingRight(item: PendingFileItem, rateBps = 0): HTMLElement {
-      const right = document.createElement('div');
-      right.className = 'pending-right';
-      const size = document.createElement('span');
-      size.className = 'pending-size';
-      size.textContent = Formatters.bytes(item.size || 0);
-      right.append(size);
-      if (rateBps > 0) {
-        const eta = document.createElement('span');
-        eta.className = 'pending-eta';
-        eta.textContent = `~${Formatters.eta((item.size || 0) / rateBps)}`;
-        right.append(eta);
-      }
-      const status = document.createElement('span');
-      status.className = 'pending-status';
-      status.textContent = 'Pendente de índice';
-      right.append(status);
-      return right;
     }
 
     private _renderFolders(folders: FolderInfo[]): void {
@@ -223,79 +167,10 @@ namespace TeleVaultUI {
         return;
       }
       const frag = document.createDocumentFragment();
-      for (const folder of folders) frag.appendChild(this._buildFolderCard(folder));
+      for (const folder of folders) {
+        frag.appendChild(buildFolderCard(folder, () => this._ipc.raw.abrirUnidade(), (btn, key) => this._reactivateFolder(btn, key)));
+      }
       el.replaceChildren(frag);
-    }
-
-    private _buildFolderCard(folder: FolderInfo): HTMLElement {
-      const card = document.createElement('div');
-      card.className = 'folder-card';
-      card.append(this._buildFolderLeft(folder), this._buildFolderRight(folder));
-      return card;
-    }
-
-    private _buildFolderLeft(folder: FolderInfo): HTMLElement {
-      const left = document.createElement('div');
-      left.className = 'folder-card-left';
-      const ico = document.createElement('div');
-      ico.className = 'folder-ico';
-      ico.appendChild(Icons.shieldLock());
-      const info = document.createElement('div');
-      info.className = 'folder-info';
-      const title = document.createElement('b');
-      title.textContent = folder.path.slice(1) + (folder.title && folder.title !== folder.path.slice(1) ? ` (${folder.title})` : '');
-      const idSub = document.createElement('small');
-      idSub.textContent = `ID: ${folder.chave || folder.channelId || 'canal'} · Canal E2EE`;
-      const cnt = document.createElement('small');
-      cnt.className = 'folder-cnt';
-      // "842 arquivos (28.4 GB)" — only append the size when the index has one.
-      const size = typeof folder.bytes === 'number' && folder.bytes > 0
-        ? ` (${Formatters.bytes(folder.bytes)})`
-        : '';
-      cnt.textContent = `${folder.arquivos || 0} arquivo(s)${size}`;
-      info.append(title, idSub, cnt);
-      left.append(ico, info);
-      return left;
-    }
-
-    private _buildFolderRight(folder: FolderInfo): HTMLElement {
-      const right = document.createElement('div');
-      right.className = 'folder-card-right';
-      right.append(this._buildFolderStatusPill(folder), this._buildFolderActions(folder));
-      return right;
-    }
-
-    private _buildFolderStatusPill(folder: FolderInfo): HTMLElement {
-      const pill = document.createElement('span');
-      pill.className = folder.apagado ? 'badge-err-sm' : 'badge-green-sm';
-      if (!folder.apagado && !folder.off) {
-        const dot = document.createElement('span');
-        dot.className = 'dot-green-sm';
-        pill.appendChild(dot);
-      }
-      const txt = document.createElement('span');
-      txt.textContent = folder.apagado ? 'Canal apagado' : (folder.off ? 'Fora da unidade' : 'Sincronizado');
-      pill.appendChild(txt);
-      return pill;
-    }
-
-    private _buildFolderActions(folder: FolderInfo): HTMLElement {
-      const acts = document.createElement('div');
-      acts.className = 'folder-actions';
-      if (folder.off && !folder.apagado) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'sec';
-        btn.textContent = 'Trazer de volta';
-        btn.onclick = () => this._reactivateFolder(btn, folder.chave);
-        acts.appendChild(btn);
-        return acts;
-      }
-      acts.append(
-        this._buildSmallIconBtn('Abrir pasta no Windows', Icons.folder('ico-15'), () => this._ipc.raw.abrirUnidade()),
-        this._buildSmallIconBtn('Detalhes do canal', Icons.moreVert('ico-15')),
-      );
-      return acts;
     }
 
     private async _reactivateFolder(btn: HTMLElement, key: string): Promise<void> {
@@ -314,72 +189,17 @@ namespace TeleVaultUI {
         return;
       }
       const frag = document.createDocumentFragment();
-      for (const chat of visible) frag.appendChild(this._buildChatRow(chat));
+      for (const chat of visible) {
+        frag.appendChild(buildChatRow(chat, (c, row, checked) => this._toggleChat(c, row, checked), SyncView.initials));
+      }
       listEl.replaceChildren(frag);
       this._refreshChatCounts();
-    }
-
-    private _buildChatRow(chat: ChatInfo): HTMLElement {
-      const label = document.createElement('label');
-      label.className = 'chat-item' + (chat.on ? '' : ' unselected');
-      const dirLbl = document.createElement('span');
-      dirLbl.className = 'chat-right-lbl';
-      dirLbl.textContent = chat.kind === 'salvas' ? 'E2EE' : (chat.on ? 'Ativo' : 'Pausado');
-      label.append(this._buildChatLeft(chat, label), dirLbl);
-      return label;
-    }
-
-    private _buildChatLeft(chat: ChatInfo, rowLabel: HTMLElement): HTMLElement {
-      const left = document.createElement('div');
-      left.className = 'chat-left';
-      const chk = document.createElement('input');
-      chk.type = 'checkbox';
-      chk.checked = !!chat.on;
-      chk.onchange = (e) => this._toggleChat(chat, rowLabel, (e.target as HTMLInputElement).checked);
-      left.append(chk, this._buildChatAvatar(chat), this._buildChatInfo(chat));
-      return left;
     }
 
     private _toggleChat(chat: ChatInfo, rowLabel: HTMLElement, checked: boolean): void {
       chat.on = checked;
       rowLabel.classList.toggle('unselected', !chat.on);
       this._refreshChatCounts();
-    }
-
-    private _buildChatAvatar(chat: ChatInfo): HTMLElement {
-      const av = document.createElement('div');
-      const suffix = chat.kind === 'grupo' ? ' group' : (chat.kind === 'canal' ? ' channel' : '');
-      av.className = `chat-avatar${suffix}`;
-      if (chat.kind === 'grupo') {
-        av.appendChild(Icons.groups());
-        return av;
-      }
-      if (chat.kind === 'canal') {
-        av.appendChild(Icons.lan());
-        return av;
-      }
-      av.textContent = SyncView.initials(chat.title);
-      return av;
-    }
-
-    private _buildChatInfo(chat: ChatInfo): HTMLElement {
-      const info = document.createElement('div');
-      info.className = 'chat-info';
-      const topRow = document.createElement('div');
-      topRow.className = 'chat-top-row';
-      const titleEl = document.createElement('span');
-      titleEl.className = 't';
-      titleEl.textContent = chat.title;
-      const badge = document.createElement('span');
-      badge.className = 'chat-badge' + (chat.kind === 'salvas' ? ' prio' : '');
-      badge.textContent = chat.kind === 'salvas' ? 'Prioritário' : (KIND_LABELS[chat.kind] || 'Chat');
-      topRow.append(titleEl, badge);
-      const sub = document.createElement('span');
-      sub.className = 'chat-sub';
-      const parts = [KIND_LABELS[chat.kind] || 'Chat', chat.kind !== 'salvas' && chat.criador ? 'seu' : '', chat.jaSincronizada ? 'sincronizada' : 'pronta para sync'].filter(Boolean);
-      sub.textContent = parts.join(' · ');
-      info.append(topRow, sub);
-      return info;
     }
 
     private _refreshChatCounts(): void {
@@ -456,21 +276,8 @@ namespace TeleVaultUI {
       }
     }
 
-    private _buildSmallIconBtn(title: string, icon: SVGElement, onClick?: () => void): HTMLButtonElement {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'ico-btn-sm';
-      btn.title = title;
-      btn.appendChild(icon);
-      if (onClick) btn.onclick = onClick;
-      return btn;
-    }
-
     private _emptyParagraph(text: string): HTMLElement {
-      const p = document.createElement('p');
-      p.className = 'empty-state';
-      p.textContent = text;
-      return p;
+      return syncEmptyParagraph(text);
     }
 
     static initials(title?: string): string {

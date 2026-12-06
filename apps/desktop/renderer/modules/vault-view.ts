@@ -382,22 +382,12 @@ namespace TeleVaultUI {
     }
 
     private _bindEnterShortcuts(): void {
-      const pairs = [
-        ['inpVaultCreateConfirm', 'btnVaultSetup'],
-        ['inpVaultUnlockPassword', 'btnVaultUnlock'],
-        ['inpVaultChangeConfirm', 'btnVaultChangePassword'],
-      ];
+      const pairs = [['inpVaultCreateConfirm', 'btnVaultSetup'], ['inpVaultUnlockPassword', 'btnVaultUnlock'], ['inpVaultChangeConfirm', 'btnVaultChangePassword']];
       for (const [inputId, btnId] of pairs) {
-        this._bindEnter(inputId, btnId);
+        this._dom.byId<HTMLInputElement>(inputId)?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') this._dom.byId(btnId)!.click();
+        });
       }
-    }
-
-    private _bindEnter(inputId: string, btnId: string): void {
-      const el = this._dom.byId<HTMLInputElement>(inputId);
-      if (!el) return;
-      el.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') this._dom.byId(btnId)!.click();
-      });
     }
   }
 }
