@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 #![cfg_attr(not(windows), allow(dead_code))]
 
 //! Minimal, real Windows Cloud Files provider sidecar.

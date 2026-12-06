@@ -243,6 +243,40 @@ export interface CfApiRuntimeConfig {
   onHydrationError?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationError' }>) => void;
 }
 
+export interface PackagedResourceDeps {
+  resourcesPath?: string;
+  existsSync?: (targetPath: string) => boolean;
+}
+
+function resolvePackagedResource(relativeSegments: string[], deps: PackagedResourceDeps = {}): string {
+  const rel = path.join(...relativeSegments);
+  const resourcesPath = deps.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const existsSync = deps.existsSync ?? fs.existsSync;
+  const candidates = [
+    resourcesPath ? path.join(resourcesPath, rel) : null,
+    path.join(__dirname, '..', '..', rel),
+    path.join(path.dirname(process.execPath), 'resources', rel),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && existsSync(candidate)) return candidate;
+  }
+  return candidates.find((candidate): candidate is string => Boolean(candidate)) ?? path.join(__dirname, '..', '..', rel);
+}
+
+export function resolveIconPath(deps: PackagedResourceDeps = {}): string {
+  return resolvePackagedResource(['assets', 'icon.ico'], deps);
+}
+
+export function resolveShellExtDllPath(deps: PackagedResourceDeps = {}): string {
+  return resolvePackagedResource(['vendor', 'televault-shellext', 'bin', 'televault_shellext.dll'], deps);
+}
+
+export function resolveSyncJournalPath(dataDir: string | undefined, syncRootPath: string): string {
+  const trimmed = typeof dataDir === 'string' ? dataDir.trim() : '';
+  if (trimmed) return path.join(trimmed, 'cfapi-sync-journal.db');
+  return path.join(syncRootPath, '.sync_journal.db');
+}
+
 export interface DefaultSyncRootDeps {
   homedir?: () => string;
   appData?: string;
@@ -440,11 +474,10 @@ export class CfApiRuntime {
     this._manager = manager;
     if (await this._abortIfStopped()) return false;
 
-    await manager.createPlaceholdersFromIndex();
-    if (await this._abortIfStopped()) return false;
-
     const send: SidecarSender = (cmd) => manager.sendCommand(cmd);
-    const journal = new SyncJournalStore(path.join(this._cfg.syncRootPath, '.sync_journal.db'));
+    const journalPath = resolveSyncJournalPath(this._engine.dataDir, this._cfg.syncRootPath);
+    fs.mkdirSync(path.dirname(journalPath), { recursive: true });
+    const journal = new SyncJournalStore(journalPath);
     const suppressedPaths = new SuppressedPaths(3000);
     const folderStatus = new FolderStatusAggregator(createFolderStatusCallbacks(send));
     const cacheSizeGB = Number((this._engine as { config?: { cacheSizeGB?: number } }).config?.cacheSizeGB ?? 10);
@@ -486,9 +519,12 @@ export class CfApiRuntime {
     this._running = true;
     this._cfg.log(`CfApi ativo: observando ${this._cfg.syncRootPath}`);
 
-    // Run boot discovery and Explorer integration asynchronously so start() and IPC estado never block.
-    const iconPath = path.join(path.dirname(process.execPath), 'resources', 'icon.ico');
-    const dllPath = path.join(path.dirname(process.execPath), 'resources', 'televault_shellext.dll');
+    // Run placeholder population, boot discovery, and Explorer integration asynchronously so start() and IPC estado never block.
+    void manager.createPlaceholdersFromIndex().catch((err) => {
+      this._cfg.log('createPlaceholdersFromIndex falhou:', err instanceof Error ? err.message : String(err));
+    });
+    const iconPath = resolveIconPath();
+    const dllPath = resolveShellExtDllPath();
     const shellSocket = new ShellSocketServer({
       syncRootPath: this._cfg.syncRootPath,
       getState: async (relPath) => {

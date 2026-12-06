@@ -179,7 +179,11 @@ function parseSidecarEvent(raw: Record<string, unknown>): CfApiSidecarEvent | nu
 export class CfApiManager {
   private readonly config: CfApiConfig;
   private sidecar: ChildProcess | null = null;
-  private readonly pendingRequests = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  private readonly pendingRequests = new Map<number, {
+    resolve: (v: unknown) => void;
+    reject: (e: Error) => void;
+    timer?: NodeJS.Timeout;
+  }>();
   private requestId = 0;
   private isReady = false;
   private stdoutBuffer = '';
@@ -202,15 +206,58 @@ export class CfApiManager {
     if (!fs.existsSync(exePath)) {
       throw new Error(`Sidecar not found: ${exePath}`);
     }
-    this.sidecar = spawn(exePath, [], { stdio: ['pipe', 'pipe', 'inherit'] });
-    this.sidecar.stdout?.on('data', (data: Buffer) => this.handleSidecarMessage(data));
-    this.sidecar.on('exit', (code) => {
-      this.config.log(`CfApi sidecar exited with code ${code}`);
-      this.isReady = false;
+    const proc = spawn(exePath, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    this.attachSidecarListeners(proc);
+  }
+
+  /** Attach stdout, stderr, stdin error, and lifecycle listeners to a sidecar process. */
+  attachSidecarListeners(proc: ChildProcess): void {
+    this.sidecar = proc;
+    proc.stdout?.on('data', (data: Buffer) => this.handleSidecarMessage(data));
+    proc.stderr?.on('data', (data: Buffer) => this.handleSidecarStderr(data));
+    proc.stdin?.on('error', (err: NodeJS.ErrnoException) => {
+      const code = err.code ?? 'UNKNOWN';
+      this.config.log(`CfApi sidecar stdin error (${code}): ${err.message}`);
+      this.rejectAllPending(`Sidecar stdin error (${code}): ${err.message}`);
     });
-    this.sidecar.on('error', (err) => {
+    proc.on('exit', (code, signal) => {
+      this.config.log(`CfApi sidecar exited with code ${code}${signal ? ` (signal ${signal})` : ''}`);
+      this.rejectAllPending(`Sidecar exited with code ${code ?? 'null'}`);
+    });
+    proc.on('close', (code) => {
+      this.rejectAllPending(`Sidecar closed with code ${code ?? 'null'}`);
+    });
+    proc.on('error', (err) => {
       this.config.log(`CfApi sidecar error: ${err.message}`);
+      this.rejectAllPending(`Sidecar error: ${err.message}`);
     });
+  }
+
+  private handleSidecarStderr(data: Buffer): void {
+    const text = data.toString().trim();
+    if (!text) return;
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed) this.config.log('[cfapi-stderr]', trimmed);
+    }
+  }
+
+  private rejectAllPending(reason: string): void {
+    this.isReady = false;
+    if (this.pendingRequests.size === 0) return;
+    const entries = [...this.pendingRequests.values()];
+    this.pendingRequests.clear();
+    for (const pending of entries) {
+      if (pending.timer) clearTimeout(pending.timer);
+      pending.reject(new Error(reason));
+    }
+  }
+
+  private canWriteToSidecar(): boolean {
+    const proc = this.sidecar;
+    const stdin = proc?.stdin;
+    if (!proc || proc.killed || proc.exitCode != null) return false;
+    return Boolean(stdin && stdin.writable && !stdin.destroyed);
   }
 
   /**
@@ -301,6 +348,7 @@ export class CfApiManager {
     const pending = this.pendingRequests.get(id);
     if (!pending) return;
     this.pendingRequests.delete(id);
+    if (pending.timer) clearTimeout(pending.timer);
     if (msg.ok) {
       pending.resolve(msg.result);
       return;
@@ -327,8 +375,19 @@ export class CfApiManager {
   }
 
   private writeSidecarMessage(payload: Record<string, unknown>): void {
-    if (!this.sidecar?.stdin?.writable) return;
-    this.sidecar.stdin.write(`${JSON.stringify(payload)}\n`);
+    if (!this.canWriteToSidecar()) return;
+    const line = `${JSON.stringify(payload)}\n`;
+    try {
+      this.sidecar!.stdin!.write(line, (err) => {
+        if (!err) return;
+        this.config.log(`CfApi sidecar write failed: ${err.message}`);
+        this.rejectAllPending(`Sidecar write failed: ${err.message}`);
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.config.log(`CfApi sidecar write threw: ${msg}`);
+      this.rejectAllPending(`Sidecar write threw: ${msg}`);
+    }
   }
 
   private dispatchSidecarEvent(event: CfApiSidecarEvent): void {
@@ -344,21 +403,27 @@ export class CfApiManager {
   /** Send command to sidecar and wait for response. Public so the runtime can forward in-sync state. */
   sendCommand(cmd: Record<string, unknown>): Promise<unknown> {
     return new Promise((resolve, reject) => {
-      if (!this.sidecar?.stdin?.writable) {
+      if (!this.canWriteToSidecar()) {
         reject(new Error('Sidecar not connected'));
         return;
       }
       const id = ++this.requestId;
       const payload = JSON.stringify({ id, ...cmd }) + '\n';
-      this.pendingRequests.set(id, { resolve, reject });
-      this.sidecar.stdin.write(payload);
-      // Timeout after 30s
-      setTimeout(() => {
-        if (this.pendingRequests.has(id)) {
-          this.pendingRequests.delete(id);
-          reject(new Error('Sidecar command timeout'));
-        }
+      const timer = setTimeout(() => {
+        if (!this.pendingRequests.has(id)) return;
+        this.pendingRequests.delete(id);
+        reject(new Error('Sidecar command timeout'));
       }, 30000);
+      this.pendingRequests.set(id, { resolve, reject, timer });
+      try {
+        this.sidecar!.stdin!.write(payload, (err) => {
+          if (!err) return;
+          this.rejectAllPending(`Sidecar write failed: ${err.message}`);
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.rejectAllPending(`Sidecar write threw: ${msg}`);
+      }
     });
   }
 
