@@ -12,6 +12,7 @@ import brand = require('../brand');
 import type { Tuning } from '../tuning';
 import { DEFAULT_TUNING } from '../tuning';
 import type { MediaDcConnectionPool } from './media-dc-pool';
+import type { BotPool } from './bot-pool';
 import type {
   TgClient,
   TgMessage,
@@ -49,7 +50,7 @@ interface RequestStatePrototype {
  * `TypeError: state.promise.reject is not a function` em payloads acima de MAXIMUM_SIZE.
  */
 export function patchGramJsRequestState(): void {
-  const proto = RequestState.prototype as unknown as RequestStatePrototype;
+  const proto: RequestStatePrototype = Object.assign(RequestState.prototype);
   if (!proto || proto.__tvRejectPatched || typeof proto.resetPromise !== 'function') return;
   const origReset = proto.resetPromise;
   proto.resetPromise = function (this: RequestStateInstance): void {
@@ -301,18 +302,22 @@ export class TelegramStorage {
   tuning: Tuning;
   onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
   _partCheckpointStore: UploadPartCheckpointStore | null;
+  _botTokens?: string[];
+  _botPool?: BotPool | null;
 
   constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, onAutoDeleteWarning }: TelegramStorageOptions) {
     this.apiId = Number(apiId);
     this.apiHash = String(apiHash);
     this.log = log || (() => {});
-    this.client = new TelegramClient(new PersistentDcSession(session || ''), this.apiId, this.apiHash, {
+    const dcSession = new PersistentDcSession(session || '');
+    const rawClient = new TelegramClient(dcSession, this.apiId, this.apiHash, {
       connectionRetries: 10,
       autoReconnect: true,
       deviceModel: brand.deviceModel,
       appVersion: brand.appVersion,
       systemVersion: 'Windows',
-    }) as unknown as TgClient;
+    });
+    this.client = this._adaptClient(rawClient, dcSession);
     this.client.setLogLevel('error');
     this.peer = null;
     this._msgCache = new Map();
@@ -336,7 +341,7 @@ export class TelegramStorage {
 
   /** Selectively invalidates a cached DC authKey in the active PersistentDcSession. */
   invalidateDcSession(dcId: number): boolean {
-    const sess = this.client?.session as unknown as { invalidateDc?: (id: number) => boolean };
+    const sess = this.client?.session;
     return typeof sess?.invalidateDc === 'function' ? sess.invalidateDc(dcId) : false;
   }
 
@@ -350,8 +355,8 @@ export class TelegramStorage {
       seen.add(trimmed);
       clean.push(trimmed);
     }
-    (this as unknown as { _botTokens?: string[]; _botPool?: unknown })._botTokens = clean;
-    (this as unknown as { _botPool?: unknown })._botPool = null;
+    this._botTokens = clean;
+    this._botPool = null;
   }
 
   /** Configures the directory for intra-message upload part checkpoints (>= 10 MiB). */
@@ -362,7 +367,51 @@ export class TelegramStorage {
   /** Instrumenta `client.invoke` (ver {@link instrumentRpc}). */
   private _instrumentRpc(): void {
     const self = this;
-    instrumentRpc(this.client as unknown as RpcInstrumentable, (line) => self.log(line));
+    instrumentRpc(this.client, (line) => self.log(line));
+  }
+
+  private _adaptClient(raw: TelegramClient, session: PersistentDcSession): TgClient {
+    const toTgMessage = (msg: Api.Message): TgMessage => {
+      const record: Record<string, unknown> = Object.fromEntries(Object.entries(msg));
+      return {
+        ...record,
+        id: Number(msg.id),
+        date: msg.date,
+        message: msg.message,
+      };
+    };
+
+    return {
+      session,
+      setLogLevel: (level: string) => raw.setLogLevel(level as Parameters<TelegramClient['setLogLevel']>[0]),
+      connect: async () => { await raw.connect(); },
+      disconnect: () => raw.disconnect(),
+      invoke: (req: unknown) => raw.invoke(req as Parameters<TelegramClient['invoke']>[0]),
+      invokeWithSender: (req: unknown, sender: unknown) =>
+        raw.invokeWithSender(
+          req as Parameters<TelegramClient['invokeWithSender']>[0],
+          sender as Parameters<TelegramClient['invokeWithSender']>[1],
+        ),
+      getMe: () => raw.getMe() as Promise<TgUser>,
+      checkAuthorization: () => raw.checkAuthorization(),
+      sendCode: (api: { apiId: number; apiHash: string }, phone: string) => raw.sendCode(api, phone),
+      sendFile: async (peer: unknown, opts: Record<string, unknown>) =>
+        toTgMessage(await raw.sendFile(peer as never, opts as never)),
+      getMessages: async (peer: unknown, opts: Record<string, unknown>) =>
+        (await raw.getMessages(peer as never, opts as never)).map(toTgMessage),
+      forwardMessages: async (peer: unknown, opts: Record<string, unknown>) =>
+        (await raw.forwardMessages(peer as never, opts as never)).map(toTgMessage),
+      downloadMedia: (msg: unknown, opts: Record<string, unknown>) =>
+        raw.downloadMedia(msg as never, opts) as Promise<Buffer>,
+      getSender: (dcId?: number) => raw.getSender(dcId as number) as Promise<TgClient['getSender'] extends (...a: never[]) => Promise<infer R> ? R : never>,
+      iterDialogs: (opts?: Record<string, unknown>) => raw.iterDialogs(opts) as AsyncIterable<{ entity: unknown }>,
+      iterMessages: (peer: unknown, opts?: Record<string, unknown>) =>
+        raw.iterMessages(peer as never, opts) as AsyncIterable<TgMessage>,
+      addEventHandler: (handler: (u: unknown) => void) => raw.addEventHandler(handler),
+      removeEventHandler: (handler: (u: unknown) => void) =>
+        raw.removeEventHandler(handler, undefined as never),
+      _switchDC: async (dcId: number) => { await raw._switchDC(dcId); },
+    };
   }
 
   async _measureRtt<T>(fn: () => Promise<T>): Promise<T> {

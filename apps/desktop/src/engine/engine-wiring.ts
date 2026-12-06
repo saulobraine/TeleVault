@@ -63,7 +63,7 @@ export function createSyncCoordinator(engine: Engine): IndexSyncCoordinator {
     getConfig: () => engine.config,
     saveConfig: (cfg) => engine.saveConfig(cfg),
     getTg: () => engine.tg,
-    getServer: () => engine.server as unknown as CoordinatorServer | null,
+    getServer: () => engine.server,
     getMasterKey: () => engine._masterKey,
     setRemoteLockedIndex: (remote) => {
       engine._remoteLockedIndex = remote && remote.rawBuf

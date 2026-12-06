@@ -243,7 +243,7 @@ namespace TeleVaultUI {
         this._applyCacheClearedUi();
         return;
       }
-      const rawApi = this._ipc.raw as unknown as Record<string, (() => Promise<unknown>) | undefined>;
+      const rawApi = this._ipc.raw;
       const method = rawApi.nvmeCacheClear ? 'nvmeCacheClear' : (rawApi.clearNvmeCache ? 'clearNvmeCache' : 'limparPrevias');
       const res = await this._ipc.call(btn, method);
       if (res !== null) this._applyCacheClearedUi();

@@ -278,8 +278,12 @@ namespace TeleVaultUI {
     }
 
     private async _invoke(card: Element | null, method: string, args: unknown[]): Promise<unknown> {
-      const api = this._api as unknown as Record<string, (...a: unknown[]) => unknown>;
-      const res = (await api[method](...args)) as ApiEnvelope<unknown> | null | undefined;
+      const fn = Reflect.get(this._api, method) as ((...a: unknown[]) => unknown) | undefined;
+      if (typeof fn !== 'function') {
+        this._reportError(card, `Método IPC inválido: ${method}`);
+        return null;
+      }
+      const res = (await fn.apply(this._api, args)) as ApiEnvelope<unknown> | null | undefined;
       if (!res || !res.ok) {
         this._reportError(card, (res && res.error) || 'Operação falhou.');
         return null;
