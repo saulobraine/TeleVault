@@ -1656,18 +1656,12 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .account-2cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .subcard-account-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 12px; }
 .import-key-box { display: flex; flex-direction: column; gap: 8px; background: var(--lowest); border-radius: 8px; padding: 10px; }
-#optBotTokens {
-  width: 100%;
-  background: var(--lowest);
-  color: var(--texto);
-  border: 1px solid var(--outline-variant);
-  border-radius: var(--radius-md);
-  padding: 10px 12px;
-  font-size: 12px;
-  line-height: 1.45;
-  resize: vertical;
-}
-#optBotTokens:focus { outline: none; border-color: var(--ciano); }
+.bot-repeater-list { display: flex; flex-direction: column; gap: 8px; }
+.bot-repeater-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(220px, 2fr) auto; gap: 8px; align-items: center; }
+.bot-repeater-row input { width: 100%; background: var(--lowest); color: var(--texto); border: 1px solid var(--outline-variant); border-radius: var(--radius-md); padding: 8px 10px; font-size: 12px; }
+.bot-repeater-row input:focus { outline: none; border-color: var(--ciano); }
+.bot-repeater-empty { margin: 2px 0; }
+.tr-badge.bot { background: rgba(59, 130, 246, 0.14); color: #93c5fd; border-color: rgba(59, 130, 246, 0.35); }
 .options-footer-meta { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font: 500 10.5px/14px "JetBrains Mono", Consolas, monospace; color: var(--suave); padding: 2px 4px 12px; }
 
 /* TELA 6: Registro */

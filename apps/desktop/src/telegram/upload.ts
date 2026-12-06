@@ -47,16 +47,17 @@ declare module './storage' {
   interface TelegramStorage {
     _botPool?: BotPool | null;
     _botTokens?: string[];
+    _bots?: Array<{ id: string; name: string; token: string }>;
     _partSendTimeoutMs?: number;
     _mediaPoolFor(): MediaDcConnectionPool;
     _botPoolFor(): BotPool;
     _readFileSlice(fh: fs.promises.FileHandle, localPath: string, begin: number, len: number): Promise<Buffer>;
     _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<void>;
     _runUploadWorker(ctx: UploadCtx): Promise<void>;
-    _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<unknown>;
+    _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<unknown>;
     _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<TgMessage>;
-    _tryParallelUpload(localPath: string, size: number, name: string, onProgress?: (p: number) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<unknown>;
-    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<{ msgId: number; size: number }>;
+    _tryParallelUpload(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<unknown>;
+    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<{ msgId: number; size: number }>;
   }
 }
 
@@ -92,6 +93,7 @@ TelegramStorage.prototype._botPoolFor = function (this: TelegramStorage): BotPoo
   this._botPool = new BotPool({
     primaryPool,
     tokens: this._botTokens,
+    bots: this._bots,
     createBotPool: (_token, _index) => primaryPool.createSibling(this.client),
     log: this.log,
   });
@@ -131,8 +133,9 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
       const timeoutMs = Math.max(10, Number(this._partSendTimeoutMs) || PART_SEND_TIMEOUT_MS);
       await sendPartWithTimeout(sender, partReq, timeoutMs);
       const sendMs = Date.now() - tSend;
+      state.lastBotName = lease.bot.name;
       botPool.reportSuccess(lease.bot.id);
-      if (sendMs >= SLOW_PART_MS) this.log(`Parte ${partLabel(partReq)} lenta: ${sendMs}ms (${lease.bot.id} lane ${lease.lane.index})`);
+      if (sendMs >= SLOW_PART_MS) this.log(`Parte ${partLabel(partReq)} lenta: ${sendMs}ms (${lease.bot.name} [${lease.bot.id}] lane ${lease.lane.index})`);
       return;
     } catch (e) {
       const err = e as { code?: string; seconds?: number; errorMessage?: string; isPartTimeout?: boolean };
@@ -142,8 +145,9 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
         state.floods++;
         state.floodMs += Math.max(1, err.seconds || 5) * 1000;
         const botId = lease ? lease.bot.id : 'primary';
+        const botName = lease ? lease.bot.name : 'Principal';
         const laneIdx = lease ? lease.lane.index : '?';
-        this.log(`FLOOD na parte ${partLabel(partReq)} (${botId} lane ${laneIdx}): retry_after=${Math.max(1, err.seconds || 5)}s`);
+        this.log(`FLOOD na parte ${partLabel(partReq)} (${botName} [${botId}] lane ${laneIdx}): retry_after=${Math.max(1, err.seconds || 5)}s`);
         botPool.reportFlood(botId, err.seconds || 0);
         continue;
       }
@@ -151,7 +155,8 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
       const transient = Boolean(err.isPartTimeout) || !connected || TRANSIENT_NET_RE.test(err.errorMessage || '');
       if (transient && ++retries < 8) {
         if (err.isPartTimeout) {
-          this.log(`Timeout na parte ${partLabel(partReq)}, retentando (${retries}/8)...`);
+          const botLabel = lease ? `${lease.bot.name} (${lease.bot.id})` : 'Principal';
+          this.log(`Timeout na parte ${partLabel(partReq)} em ${botLabel}, retentando (${retries}/8)...`);
         }
         state.retries++;
         await sleepCancelable(500, isCancelled);
@@ -228,7 +233,7 @@ TelegramStorage.prototype._runUploadWorker = async function (this: TelegramStora
       await this._sendPartWithRetry(req, ctx.state, ctx.isCancelled, ctx.waitIfPaused);
       if (resumeState && resumeState.tracker) await resumeState.tracker.markCompleted(partIdx);
       ctx.state.uploaded += bytes.length;
-      if (ctx.onProgress) ctx.onProgress(Math.min(1, ctx.state.uploaded / ctx.size));
+      if (ctx.onProgress) ctx.onProgress(Math.min(1, ctx.state.uploaded / ctx.size), ctx.state.lastBotName);
     } catch (e) {
       ctx.state.error = e;
     }

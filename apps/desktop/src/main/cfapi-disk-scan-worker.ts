@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { isExcludedPath } from '../cfapi/sync-exclude';
+import { hasCloudFilesReparsePoint } from './electron-user-data';
 
 export interface RawDiskEntry {
   path: string;
@@ -15,20 +16,28 @@ export interface RawDiskEntry {
 export interface DiskScanFsOps {
   readdirSync: (dir: string, opts: { withFileTypes: true }) => fs.Dirent[];
   statSync: (targetPath: string) => fs.Stats;
+  isReparseDir?: (targetPath: string, item: fs.Dirent) => boolean;
+}
+
+function defaultIsReparseDir(targetPath: string, item: fs.Dirent): boolean {
+  if (typeof item.isSymbolicLink === 'function' && item.isSymbolicLink()) return true;
+  return process.platform === 'win32' && hasCloudFilesReparsePoint(targetPath);
 }
 
 /**
  * Walks `syncRootPath` synchronously inside a worker thread, catching per-directory
- * and per-entry errors (e.g. `UNKNOWN` on Cloud Files placeholders) so a single
- * unreadable entry never aborts boot discovery.
+ * and per-entry errors (e.g. `UNKNOWN` on Cloud Files placeholders) and skipping
+ * recursion into dehydrated/offline ReparsePoint directories.
  */
 export function walkDiskRawEntries(
   syncRootPath: string,
   fsOps: DiskScanFsOps = {
     readdirSync: (dir, opts) => fs.readdirSync(dir, opts),
     statSync: (targetPath) => fs.statSync(targetPath),
+    isReparseDir: defaultIsReparseDir,
   },
 ): RawDiskEntry[] {
+  const isReparseDir = fsOps.isReparseDir ?? defaultIsReparseDir;
   const entries: RawDiskEntry[] = [];
   const walk = (dir: string): void => {
     let items: fs.Dirent[];
@@ -43,7 +52,7 @@ export function walkDiskRawEntries(
       if (isExcludedPath(relPath)) continue;
       if (item.isDirectory()) {
         entries.push({ path: relPath, type: 'dir', size: 0, mtimeMs: 0 });
-        walk(full);
+        if (!isReparseDir(full, item)) walk(full);
         continue;
       }
       try {

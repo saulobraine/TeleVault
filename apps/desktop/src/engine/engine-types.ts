@@ -4,6 +4,13 @@ import type { VaultMeta } from '../crypto';
 import type { SavedChannel } from '../telegram';
 import type { IntegrityResult } from './integrity-checker';
 
+/** Structured multi-bot accelerator entry. */
+export interface BotConfigEntry {
+  id: string;
+  name: string;
+  token: string;
+}
+
 /** Persisted application configuration. */
 export interface EngineConfig {
   apiId?: string;
@@ -33,6 +40,10 @@ export interface EngineConfig {
   partSizeMib?: number;
   /** Persisted Telegram & upload tuning overrides. */
   tuning?: Record<string, unknown>;
+  /** Legacy list of accelerator bot tokens. */
+  botTokens?: string[];
+  /** Structured accelerator bot entries with id, name, and token. */
+  bots?: BotConfigEntry[];
   [key: string]: unknown;
 }
 

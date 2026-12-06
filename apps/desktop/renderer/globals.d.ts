@@ -128,6 +128,7 @@ interface TransferActivityItem {
   doneFlag?: boolean;
   status?: string;
   error?: string;
+  botName?: string;
   partsState?: TransferPartState[];
 }
 
@@ -324,6 +325,19 @@ interface LogsExportResult {
   fileName?: string;
 }
 
+interface MaskedBotEntry {
+  id: string;
+  name: string;
+  tokenMasked: string;
+  hasToken: boolean;
+}
+
+interface BotSubmitEntry {
+  id: string;
+  name: string;
+  token: string;
+}
+
 interface OptionsPayload {
   autoMount?: boolean;
   autoStart?: boolean;
@@ -335,10 +349,16 @@ interface OptionsPayload {
   modoMontagem?: string;
   syncRootPath?: string;
   partSizeMib?: number;
+  botTokenCount?: number;
+  botTokensMasked?: string[];
+  bots?: MaskedBotEntry[] | BotSubmitEntry[];
 }
 
 interface SaveOptionsResponse {
   autoStart?: boolean;
   autoStartBloqueadoPeloWindows?: boolean;
   tuning?: Record<string, unknown>;
+  botTokenCount?: number;
+  botTokensMasked?: string[];
+  bots?: MaskedBotEntry[];
 }

@@ -8,12 +8,19 @@ import type { TgSender } from './protocol';
 
 export interface BotPoolEntry {
   readonly id: string;
+  readonly name: string;
   readonly token: string | null;
   readonly isPrimary: boolean;
   readonly pool: MediaDcConnectionPool;
   rateLimitedUntil: number;
   inFlight: number;
   floods: number;
+}
+
+export interface BotPoolInputEntry {
+  id?: string;
+  name?: string;
+  token: string;
 }
 
 export interface BotLease {
@@ -24,6 +31,7 @@ export interface BotLease {
 export interface BotPoolOptions {
   primaryPool: MediaDcConnectionPool;
   tokens?: readonly string[];
+  bots?: readonly BotPoolInputEntry[];
   createBotPool?: (token: string, index: number) => MediaDcConnectionPool;
   createBotClient?: (token: string, index: number) => SenderProvider;
   lanesPerBot?: number;
@@ -31,15 +39,27 @@ export interface BotPoolOptions {
   log?: (...args: unknown[]) => void;
 }
 
-function normalizeTokens(tokens?: readonly string[]): string[] {
-  if (!Array.isArray(tokens)) return [];
+function normalizeBotInputs(bots?: readonly BotPoolInputEntry[], tokens?: readonly string[]): Array<{ id: string; name: string; token: string }> {
   const seen = new Set<string>();
-  const clean: string[] = [];
+  const clean: Array<{ id: string; name: string; token: string }> = [];
+  if (Array.isArray(bots) && bots.length > 0) {
+    for (let i = 0; i < bots.length; i++) {
+      const raw = bots[i];
+      const token = typeof raw?.token === 'string' ? raw.token.trim() : '';
+      if (!token || seen.has(token)) continue;
+      seen.add(token);
+      const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `bot-${clean.length + 1}`;
+      const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : `Bot ${clean.length + 1}`;
+      clean.push({ id, name, token });
+    }
+    return clean;
+  }
+  if (!Array.isArray(tokens)) return clean;
   for (const raw of tokens) {
     const trimmed = typeof raw === 'string' ? raw.trim() : '';
     if (!trimmed || seen.has(trimmed)) continue;
     seen.add(trimmed);
-    clean.push(trimmed);
+    clean.push({ id: `bot-${clean.length + 1}`, name: `Bot ${clean.length + 1}`, token: trimmed });
   }
   return clean;
 }
@@ -79,6 +99,7 @@ export class BotPool {
     this._log = options.log ?? (() => {});
     this._primary = {
       id: 'primary',
+      name: 'Principal',
       token: null,
       isPrimary: true,
       pool: options.primaryPool,
@@ -86,18 +107,19 @@ export class BotPool {
       inFlight: 0,
       floods: 0,
     };
-    const tokens = normalizeTokens(options.tokens);
-    const botEntries = tokens.map((token, index) => this._buildBotEntry(token, index, options));
+    const botInputs = normalizeBotInputs(options.bots, options.tokens);
+    const botEntries = botInputs.map((bot, index) => this._buildBotEntry(bot, index, options));
     this._entries = [...botEntries, this._primary];
   }
 
-  private _buildBotEntry(token: string, index: number, options: BotPoolOptions): BotPoolEntry {
+  private _buildBotEntry(bot: { id: string; name: string; token: string }, index: number, options: BotPoolOptions): BotPoolEntry {
     const pool = options.createBotPool
-      ? options.createBotPool(token, index)
-      : this._defaultPoolForBot(token, index, options);
+      ? options.createBotPool(bot.token, index)
+      : this._defaultPoolForBot(bot.token, index, options);
     return {
-      id: `bot-${index + 1}`,
-      token,
+      id: bot.id,
+      name: bot.name,
+      token: bot.token,
       isPrimary: false,
       pool,
       rateLimitedUntil: 0,
@@ -177,6 +199,6 @@ export class BotPool {
     entry.floods += 1;
     entry.rateLimitedUntil = this._now() + waitSeconds * 1000;
     entry.pool.notifyFlood(seconds);
-    this._log(`BotPool: ${entry.id} em FLOOD_WAIT (${waitSeconds}s), rotacionando para próximo worker livre.`);
+    this._log(`BotPool: ${entry.name} (${entry.id}) em FLOOD_WAIT (${waitSeconds}s), rotacionando para próximo worker livre.`);
   }
 }

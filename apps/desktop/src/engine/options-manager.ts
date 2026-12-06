@@ -13,23 +13,20 @@ import {
 import type { SerializableTuning, Tuning } from '../tuning';
 import type { Mounter } from '../mount';
 import type { DriveServer } from '../webdav';
-import type { EngineConfig } from './engine-types';
+import type { BotConfigEntry, EngineConfig } from './engine-types';
+
+export interface MaskedBotEntry {
+  id: string;
+  name: string;
+  tokenMasked: string;
+  hasToken: boolean;
+}
 
 export interface RuntimeOptions {
-  autoMount: boolean;
-  autoStart: boolean;
-  cacheSizeGB: number;
-  cacheMaxGb: number;
-  pastaCache: string;
-  letraPreferida: string;
-  modoMontagem: string;
-  miniaturas: boolean;
-  transfersSimultaneas: number;
-  syncRootPath: string;
-  partSizeMib: number;
-  tuning: SerializableTuning;
-  botTokenCount: number;
-  botTokensMasked: string[];
+  autoMount: boolean; autoStart: boolean; cacheSizeGB: number; cacheMaxGb: number;
+  pastaCache: string; letraPreferida: string; modoMontagem: string; miniaturas: boolean;
+  transfersSimultaneas: number; syncRootPath: string; partSizeMib: number; tuning: SerializableTuning;
+  botTokenCount: number; botTokensMasked: string[]; bots: MaskedBotEntry[];
 }
 
 interface OptionsManagerDeps {
@@ -46,6 +43,7 @@ interface OptionsManagerDeps {
   setMiniaturas: (enabled: boolean) => void;
   setTuning?: (tuning: Tuning) => void;
   setBotTokens?: (tokens: string[]) => void;
+  setBots?: (bots: BotConfigEntry[]) => void;
   onTransfersChange?: () => void;
   mount: (letter?: string) => Promise<unknown>;
   unmount: () => Promise<void>;
@@ -83,6 +81,39 @@ function maskBotToken(token: string): string {
   const colonIdx = token.indexOf(':');
   const prefixLen = colonIdx > 0 ? Math.min(colonIdx, 6) : 4;
   return `${token.slice(0, prefixLen)}...${token.slice(-4)}`;
+}
+
+function resolveStoredBots(cfg: EngineConfig): BotConfigEntry[] {
+  if (Array.isArray(cfg.bots) && cfg.bots.length > 0) {
+    return cfg.bots
+      .filter((b) => b && typeof b.token === 'string' && b.token.trim().length > 0)
+      .map((b, idx) => ({
+        id: typeof b.id === 'string' && b.id.trim() ? b.id.trim() : `bot-${idx + 1}`,
+        name: typeof b.name === 'string' && b.name.trim() ? b.name.trim() : `Bot ${idx + 1}`,
+        token: b.token.trim(),
+      }));
+  }
+  return normalizeBotTokens(cfg.botTokens).map((token, idx) => ({ id: `bot-${idx + 1}`, name: `Bot ${idx + 1}`, token }));
+}
+
+function mergeSubmittedBots(existing: BotConfigEntry[], raw: unknown): BotConfigEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const byId = new Map(existing.map((b) => [b.id, b]));
+  const seenTokens = new Set<string>();
+  const out: BotConfigEntry[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i] as { id?: unknown; name?: unknown; token?: unknown } | null;
+    if (!item || typeof item !== 'object') continue;
+    const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `bot-${i + 1}`;
+    const prev = byId.get(id);
+    const rawToken = typeof item.token === 'string' ? item.token.trim() : '';
+    const token = rawToken || prev?.token || '';
+    if (!token || seenTokens.has(token)) continue;
+    seenTokens.add(token);
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : (prev?.name || `Bot ${out.length + 1}`);
+    out.push({ id, name, token });
+  }
+  return out;
 }
 
 async function moveEntry(src: string, dst: string): Promise<void> {
@@ -139,7 +170,8 @@ export class OptionsManager {
       : (cfg.modoMontagem || cfg.mountMode || 'auto');
     const syncRootPath = cfg.syncRootPath || '';
     const resolvedTuning = this._resolveConfigTuning(cfg);
-    const botTokens = normalizeBotTokens(cfg.botTokens);
+    const bots = resolveStoredBots(cfg);
+    const botTokens = bots.map((b) => b.token);
     return {
       autoMount: cfg.autoMount !== false,
       autoStart: cfg.autoStart === true,
@@ -155,6 +187,7 @@ export class OptionsManager {
       tuning: toSerializableTuning(resolvedTuning),
       botTokenCount: botTokens.length,
       botTokensMasked: botTokens.map(maskBotToken),
+      bots: bots.map((b) => ({ id: b.id, name: b.name, tokenMasked: maskBotToken(b.token), hasToken: true })),
     };
   }
 
@@ -182,9 +215,19 @@ export class OptionsManager {
     if (rawTransfers !== undefined) {
       cfg.transfersSimultaneas = clampTransfers(rawTransfers);
     }
+    if ('bots' in o && Array.isArray(o.bots)) {
+      const merged = mergeSubmittedBots(resolveStoredBots(cfg), o.bots);
+      cfg.bots = merged;
+      cfg.botTokens = merged.map((b) => b.token);
+      this.deps.setBots?.(merged);
+      this.deps.setBotTokens?.(cfg.botTokens);
+      return;
+    }
     if ('botTokens' in o && o.botTokens !== undefined) {
       const tokens = normalizeBotTokens(o.botTokens);
       cfg.botTokens = tokens;
+      cfg.bots = tokens.map((token, idx) => ({ id: `bot-${idx + 1}`, name: `Bot ${idx + 1}`, token }));
+      this.deps.setBots?.(cfg.bots);
       this.deps.setBotTokens?.(tokens);
     }
   }

@@ -16,6 +16,7 @@ namespace TeleVaultUI {
     private _loaded: boolean;
     private _mountMode = 'rclone';
     private _partSizeMib = 20;
+    private _botRows: BotRepeaterRowState[] = [];
 
     constructor({ dom, ipc, toast, onLogout }: OptionsViewDeps) {
       this._dom = dom;
@@ -54,7 +55,7 @@ namespace TeleVaultUI {
       this._applyLoadedOptions(opts);
     }
 
-    private _applyLoadedOptions(opts: OptionsPayload & { botTokenCount?: number; botTokensMasked?: string[] }): void {
+    private _applyLoadedOptions(opts: OptionsPayload): void {
       this._dom.byId<HTMLInputElement>('optAutoMount')!.checked = !!opts.autoMount;
       this._dom.byId<HTMLInputElement>('optAutoStart')!.checked = !!opts.autoStart;
       this._updateAutoStartNotice(opts.autoStartBloqueadoPeloWindows === true);
@@ -66,7 +67,7 @@ namespace TeleVaultUI {
       this._applyMountMode(opts.modoMontagem, opts.syncRootPath);
       this._applyPartSize(opts.partSizeMib);
       this._applyTuning(opts.tuning);
-      this._applyBotTokensStatus(opts.botTokenCount, opts.botTokensMasked);
+      this._applyBotTokensStatus(opts.botTokenCount, opts.botTokensMasked, opts.bots as MaskedBotEntry[] | undefined);
     }
 
     /** Native CfApi mode is Windows-only; hide the selector elsewhere. */
@@ -312,52 +313,53 @@ namespace TeleVaultUI {
     }
 
     private _bindBotTokenControls(): void {
+      this._dom.byId<HTMLElement>('btnAddBotRow')?.addEventListener('click', () => {
+        this._botRows.push(createEmptyBotRow(this._botRows.length));
+        this._renderBotRows();
+      });
       const saveBtn = this._dom.byId<HTMLElement>('btnSaveBotTokens');
       const clearBtn = this._dom.byId<HTMLElement>('btnClearBotTokens');
-      if (saveBtn) {
-        saveBtn.addEventListener('click', () => {
-          const input = this._dom.byId<HTMLTextAreaElement>('optBotTokens');
-          const tokens = OptionsView.parseBotTokens(input ? input.value : '');
-          if (tokens.length === 0) {
-            this._toast.show('Informe ao menos um token ou use Limpar tokens.');
-            return;
-          }
-          this._saveBotTokens(saveBtn, tokens, 'Tokens de bots salvos.');
-        });
-      }
-      if (clearBtn) {
-        clearBtn.addEventListener('click', () => this._saveBotTokens(clearBtn, [], 'Tokens de bots removidos.'));
-      }
+      saveBtn?.addEventListener('click', () => void this._saveBotRepeater(saveBtn, 'Bots salvos.'));
+      clearBtn?.addEventListener('click', () => {
+        this._botRows = [];
+        this._renderBotRows();
+        void this._saveBotRepeater(clearBtn, 'Todos os bots removidos.');
+      });
     }
 
-    private async _saveBotTokens(btn: HTMLElement, tokens: string[], message: string): Promise<void> {
+    private _renderBotRows(): void {
+      renderBotRepeaterList(this._dom, this._botRows, (idx) => {
+        this._botRows.splice(idx, 1);
+        this._renderBotRows();
+      });
+    }
+
+    private async _saveBotRepeater(btn: HTMLElement, message: string): Promise<void> {
       this._clearAutoSaveTimer();
       const seq = ++this._reqSeq;
       const transfers = OptionsView.clampTransfers(this._dom.byId<HTMLInputElement>('optTransfers')!.value);
-      const payload = { ...this._readFormPayload(transfers, this._readTuning()), botTokens: tokens };
-      const res = await this._ipc.call<SaveOptionsResponse & { botTokenCount?: number; botTokensMasked?: string[] }>(btn, 'salvarOpcoes', payload);
+      const bots: BotSubmitEntry[] = this._botRows
+        .filter((r) => r.hasToken || r.token.trim().length > 0)
+        .map((r) => ({ id: r.id, name: r.name.trim() || 'Bot', token: r.token.trim() }));
+      const payload: OptionsPayload = { ...this._readFormPayload(transfers, this._readTuning()), bots };
+      const res = await this._ipc.call<SaveOptionsResponse>(btn, 'salvarOpcoes', payload);
       this._applySaveResponse(res, seq);
-      if (!res) return;
-      const input = this._dom.byId<HTMLTextAreaElement>('optBotTokens');
-      if (input) input.value = '';
-      this._toast.show(message);
+      if (res) this._toast.show(message);
     }
 
-    private _applyBotTokensStatus(count: number | undefined, masked: string[] | undefined): void {
-      applyBotTokensStatusToDom(this._dom, count, masked);
+    private _applyBotTokensStatus(count: number | undefined, masked: string[] | undefined, bots?: MaskedBotEntry[]): void {
+      this._botRows = hydrateBotRepeaterRows(bots, masked);
+      this._renderBotRows();
+      applyBotRepeaterSummary(this._dom, count, masked, bots);
     }
 
-    private _applySaveResponse(res: (SaveOptionsResponse & { botTokenCount?: number; botTokensMasked?: string[] }) | null, seq: number): void {
+    private _applySaveResponse(res: SaveOptionsResponse | null, seq: number): void {
       if (!res || typeof res !== 'object' || seq !== this._reqSeq) return;
       if (typeof res.autoStart === 'boolean') this._dom.byId<HTMLInputElement>('optAutoStart')!.checked = res.autoStart;
-      if ('autoStartBloqueadoPeloWindows' in res) {
-        this._updateAutoStartNotice(res.autoStartBloqueadoPeloWindows === true);
-      }
-      if (res.tuning && typeof res.tuning === 'object') {
-        this._applyTuning(res.tuning);
-      }
-      if ('botTokenCount' in res || 'botTokensMasked' in res) {
-        this._applyBotTokensStatus(res.botTokenCount, res.botTokensMasked);
+      if ('autoStartBloqueadoPeloWindows' in res) this._updateAutoStartNotice(res.autoStartBloqueadoPeloWindows === true);
+      if (res.tuning && typeof res.tuning === 'object') this._applyTuning(res.tuning);
+      if ('botTokenCount' in res || 'botTokensMasked' in res || 'bots' in res) {
+        this._applyBotTokensStatus(res.botTokenCount, res.botTokensMasked, res.bots);
       }
     }
 

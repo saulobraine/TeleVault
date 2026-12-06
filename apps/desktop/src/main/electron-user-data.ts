@@ -73,7 +73,7 @@ function hasCloudFilesAncestor(targetPath: string): boolean {
   return hasCloudFilesAncestor(parent);
 }
 
-function hasCloudFilesReparsePoint(targetPath: string): boolean {
+export function hasCloudFilesReparsePoint(targetPath: string): boolean {
   const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
   const fsutilPath = path.join(systemRoot, 'System32', 'fsutil.exe');
   const result = spawnSync(fsutilPath, ['reparsepoint', 'query', targetPath], {

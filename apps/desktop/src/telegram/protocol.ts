@@ -228,6 +228,7 @@ export interface UploadState {
   floods: number;
   floodMs: number;
   retries: number;
+  lastBotName?: string;
 }
 
 /** Context for a single parallel upload. */
@@ -240,7 +241,7 @@ export interface UploadCtx {
   fileId: BigIntLike;
   isLarge: boolean;
   state: UploadState;
-  onProgress?: (p: number) => void;
+  onProgress?: (p: number, botName?: string) => void;
   isCancelled?: () => boolean;
   waitIfPaused?: () => Promise<void>;
 }

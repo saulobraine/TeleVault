@@ -1326,11 +1326,11 @@
               </div>
             </div>
             <div class="calib-rows">
-              <label for="optBotTokens" class="sr-only">Tokens de bots aceleradores</label>
-              <textarea id="optBotTokens" class="mono-val" rows="3" placeholder="123456789:ABC... (um por linha ou separados por vírgula)" aria-label="Tokens de bots aceleradores"></textarea>
+              <div id="optBotRepeaterList" class="bot-repeater-list" aria-label="Lista de bots aceleradores"></div>
               <div class="actions-row">
-                <button type="button" class="prim" id="btnSaveBotTokens">Salvar tokens</button>
-                <button type="button" class="sec" id="btnClearBotTokens">Limpar tokens</button>
+                <button type="button" class="sec" id="btnAddBotRow">+ Adicionar Bot</button>
+                <button type="button" class="prim" id="btnSaveBotTokens">Salvar bots</button>
+                <button type="button" class="sec" id="btnClearBotTokens">Limpar todos</button>
                 <span class="hint mono-val" id="optBotTokensStatus">Nenhum bot configurado</span>
               </div>
             </div>
@@ -2327,6 +2327,7 @@
 <script src="modules/sync-renderers.js"></script>
 <script src="modules/sync-view.js"></script>
 <script src="modules/options-tuning.js"></script>
+<script src="modules/options-bots.js"></script>
 <script src="modules/options-view.js"></script>
 <script src="modules/updates-view.js"></script>
 <script src="modules/logs-view.js"></script>

@@ -111,8 +111,10 @@ function createOptionsHarness({ initialOpts = null } = {}) {
     clearTimeout,
   };
   const optionsTuningSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'options-tuning.js'), 'utf8');
+  const optionsBotsSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'options-bots.js'), 'utf8');
   vm.createContext(sandbox);
   vm.runInContext(optionsTuningSrc, sandbox);
+  vm.runInContext(optionsBotsSrc, sandbox);
   vm.runInContext(optionsSrc, sandbox);
 
   const savedPayloads = [];

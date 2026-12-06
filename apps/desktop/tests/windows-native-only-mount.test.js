@@ -146,6 +146,6 @@ test('renderer drive-view oculta seletor de letra em modo nativo e style.css apl
   assert.match(htmlSrc, /Cloud Files API \(Nativo\)/);
   assert.match(htmlSrc, /id="driveLetterLabel"/);
   assert.match(htmlSrc, /id="driveLetterSelectWrap"/);
-  assert.match(cssSrc, /#optBotTokens\s*\{[^}]*background:\s*var\(--lowest\)/i);
+  assert.match(cssSrc, /\.bot-repeater-row input\s*\{[^}]*background:\s*var\(--lowest\)/i);
   assert.match(cssSrc, /\.kpi-sub\s*\{[^}]*margin-top:\s*([6-9]|\d{2})px/i);
 });

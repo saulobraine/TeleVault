@@ -94,6 +94,7 @@ export function createOptionsManager(engine: Engine): OptionsManager {
     setMiniaturas: (enabled) => engine.setMiniaturas(enabled),
     setTuning: (tuning) => { if (engine.tg) engine.tg.tuning = tuning; },
     setBotTokens: (tokens) => engine.setBotTokens(tokens),
+    setBots: (bots) => engine.setBots(bots),
     onTransfersChange: () => engine.vfsDrainer.notifyConcurrencyChange(),
     mount: (letter) => engine.mount(letter),
     unmount: () => engine.unmount(),

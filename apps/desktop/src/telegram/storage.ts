@@ -51,6 +51,7 @@ export class TelegramStorage {
   onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
   _partCheckpointStore: UploadPartCheckpointStore | null;
   _botTokens?: string[];
+  _bots?: Array<{ id: string; name: string; token: string }>;
   _botPool?: BotPool | null;
 
   constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, onAutoDeleteWarning }: TelegramStorageOptions) {
@@ -104,6 +105,19 @@ export class TelegramStorage {
       clean.push(trimmed);
     }
     this._botTokens = clean;
+    this._bots = clean.map((token, idx) => ({ id: `bot-${idx + 1}`, name: `Bot ${idx + 1}`, token }));
+    this._botPool = null;
+  }
+
+  /** Configures structured accelerator bots (id, name, token) and resets the BotPool. */
+  setBots(bots: readonly { id: string; name: string; token: string }[]): void {
+    const clean = (bots || []).filter((b) => b && typeof b.token === 'string' && b.token.trim().length > 0);
+    this._bots = clean.map((b, idx) => ({
+      id: b.id || `bot-${idx + 1}`,
+      name: b.name?.trim() || `Bot ${idx + 1}`,
+      token: b.token.trim(),
+    }));
+    this._botTokens = this._bots.map((b) => b.token);
     this._botPool = null;
   }
 

@@ -1,0 +1,117 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { scanDirtyVfsEntries, VfsDirtyDrainer } = require('../src/engine/vfs-dirty-drainer');
+const { TelemetryCollector } = require('../src/engine/telemetry-collector');
+const { walkDiskRawEntries } = require('../src/main/cfapi-disk-scan-worker');
+
+function createVfsFixture(rootDir, relSegments, content, metaObj) {
+  const metaPath = path.join(rootDir, 'vfsMeta', ...relSegments);
+  const dataPath = path.join(rootDir, 'vfs', ...relSegments);
+  fs.mkdirSync(path.dirname(metaPath), { recursive: true });
+  fs.mkdirSync(path.dirname(dataPath), { recursive: true });
+  fs.writeFileSync(metaPath, JSON.stringify(metaObj));
+  if (content !== null) fs.writeFileSync(dataPath, content);
+  return { metaPath, dataPath };
+}
+
+test('scanDirtyVfsEntries respeita maxEntries e VfsDirtyDrainer drena em lotes atualizando getRemainingCount', async (t) => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-batch-'));
+  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+
+  const items = [];
+  for (let i = 0; i < 5; i++) {
+    items.push(createVfsFixture(cacheDir, ['：webdav{60LBI}', `item-${i}.bin`], `d-${i}`, { Dirty: true }));
+  }
+
+  const twoOnly = scanDirtyVfsEntries(cacheDir, 2);
+  assert.equal(twoOnly.length, 2);
+
+  let scanCalls = 0;
+  const remainingSnapshots = [];
+  const drainer = new VfsDirtyDrainer({
+    getCacheDir: () => cacheDir,
+    scanEntries: async (dir, maxEntries) => {
+      scanCalls++;
+      return scanDirtyVfsEntries(dir, maxEntries ?? 2);
+    },
+    batchSize: 2,
+    getMaxConcurrent: () => 2,
+    uploadFile: async () => {
+      remainingSnapshots.push(drainer.getRemainingCount());
+      await new Promise((r) => setTimeout(r, 5));
+    },
+    log: () => {},
+  });
+
+  await drainer.trigger();
+  assert.equal(scanCalls, 3); // 2 + 2 + 1 (stops when batch < batchSize)
+  assert.equal(drainer.getRemainingCount(), 0);
+  assert.ok(remainingSnapshots.some((n) => n === 2 || n === 1));
+  for (const item of items) {
+    assert.equal(JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty, false);
+  }
+});
+
+test('TelemetryCollector usa contagem em memoria do VfsDirtyDrainer e respeita throttle >= 30s no disco', () => {
+  const collector = new TelemetryCollector();
+  const baseOpts = {
+    dataDir: os.tmpdir(),
+    cacheDir: path.join(os.tmpdir(), 'nonexistent-tv-cache'),
+    index: { nodes: new Map() },
+    status: 'montado',
+    tg: null,
+    webdavServer: { active: new Map(), _uploadQueue: [] },
+    isStopping: () => false,
+    onChange: () => {},
+    isVfsDraining: true,
+    vfsDrainingCount: 42,
+  };
+
+  const duringDrain = collector.collect(baseOpts);
+  assert.equal(duringDrain.pendingSyncCount, 42);
+  assert.equal(collector._pendingVfsScanning, false);
+
+  collector._pendingVfsScanAt = Date.now() - 10_000; // 10s < 30s
+  collector.collect({ ...baseOpts, isVfsDraining: false, vfsDrainingCount: null });
+  assert.equal(collector._pendingVfsScanning, false, 'nao deve varrer disco antes de 30s');
+});
+
+test('walkDiskRawEntries nao faz recursao em diretorios ReparsePoint desidratados no boot', () => {
+  const root = 'C:\\FakeSyncRoot';
+  const readdirCalls = [];
+  const makeDirent = (name, isDir, isSymlink = false) => ({
+    name,
+    isDirectory: () => isDir,
+    isSymbolicLink: () => isSymlink,
+  });
+
+  const entries = walkDiskRawEntries(root, {
+    readdirSync: (dir) => {
+      readdirCalls.push(dir);
+      if (dir === root) {
+        return [
+          makeDirent('CloudOnlyFolder', true, false),
+          makeDirent('HydratedFolder', true, false),
+          makeDirent('root.txt', false, false),
+        ];
+      }
+      if (dir === path.join(root, 'HydratedFolder')) {
+        return [makeDirent('inside.txt', false, false)];
+      }
+      throw new Error(`Unexpected recursion into dehydrated dir: ${dir}`);
+    },
+    statSync: () => ({ size: 123, mtimeMs: 1000 }),
+    isReparseDir: (fullPath) => fullPath.endsWith('CloudOnlyFolder'),
+  });
+
+  assert.equal(readdirCalls.includes(path.join(root, 'CloudOnlyFolder')), false);
+  assert.equal(readdirCalls.includes(path.join(root, 'HydratedFolder')), true);
+  assert.ok(entries.some((e) => e.path === 'CloudOnlyFolder' && e.type === 'dir'));
+  assert.ok(entries.some((e) => e.path === 'HydratedFolder/inside.txt' && e.type === 'file'));
+});

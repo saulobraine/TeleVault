@@ -187,7 +187,9 @@ namespace TeleVaultUI {
     info.className = 'tr-info';
     const topLine = document.createElement('div');
     topLine.className = 'tr-top-line';
-    topLine.append(makeSpan(item.name || '', 'tr-name'), makeSpan(meta.badgeText, `tr-badge${meta.badgeClass}`), buildPathSpan(item, cb.driveLetter));
+    topLine.append(makeSpan(item.name || '', 'tr-name'), makeSpan(meta.badgeText, `tr-badge${meta.badgeClass}`));
+    if (item.botName) topLine.append(makeSpan(`Bot: ${item.botName}`, 'tr-badge bot'));
+    topLine.append(buildPathSpan(item, cb.driveLetter));
 
     const speedBps = item.speedBps || 0;
     const totalBytes = Number(item.total) || 0;
