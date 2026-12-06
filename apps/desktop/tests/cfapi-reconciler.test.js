@@ -103,9 +103,11 @@ test('runBootDiscovery detects offline create, edit, delete, and pinState change
     journal,
     remoteEntries: [
       { path: 'deleted.txt', type: 'file', id: 'r1', size: 5, mtimeMs: 10 },
+      { path: 'pin-me.txt', type: 'file', id: 'r-pin', size: 12, mtimeMs: 50 },
     ],
     diskEntries: [
-      { path: 'new.txt', type: 'file', size: 12, mtimeMs: 50, localFileId: 'loc-new', pinState: 'pinned', hydrated: false },
+      { path: 'new.txt', type: 'file', size: 12, mtimeMs: 50, localFileId: 'loc-new', pinState: 'unspecified', hydrated: true },
+      { path: 'pin-me.txt', type: 'file', size: 12, mtimeMs: 50, localFileId: 'r-pin', pinState: 'pinned', hydrated: false },
     ],
     onLocalCreate: async (p) => { actions.push(['create', p]); },
     onLocalEdit: async (p) => { actions.push(['edit', p]); },
@@ -116,7 +118,7 @@ test('runBootDiscovery detects offline create, edit, delete, and pinState change
 
   assert.ok(actions.some((a) => a[0] === 'create' && a[1] === 'new.txt'));
   assert.ok(actions.some((a) => a[0] === 'delete' && a[1] === 'deleted.txt'));
-  assert.ok(actions.some((a) => a[0] === 'pin' && a[1] === 'new.txt' && a[2] === 'pinned'));
+  assert.ok(actions.some((a) => a[0] === 'pin' && a[1] === 'pin-me.txt' && a[2] === 'pinned'));
 
   fs.rmSync(dir, { recursive: true, force: true });
 });

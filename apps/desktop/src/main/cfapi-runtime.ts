@@ -18,7 +18,7 @@ import type { PinState } from '../cfapi/sync-journal';
 import { SuppressedPaths, CfApiReconciler } from '../cfapi/reconciler';
 import type { PlaceholderOps } from '../cfapi/reconciler';
 import { runBootDiscovery } from '../cfapi/discovery';
-import type { DiskEntry, UsnChange, UsnSource } from '../cfapi/discovery';
+import type { DiskEntry, RemoteEntry, UsnChange, UsnSource } from '../cfapi/discovery';
 import { isExcludedPath } from '../cfapi/sync-exclude';
 import { FolderStatusAggregator } from '../cfapi/folder-status';
 import type { FolderStatusOptions } from '../cfapi/folder-status';
@@ -275,6 +275,30 @@ export interface CfApiRuntimeConfig {
   onHydrationError?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationError' }>) => void;
 }
 
+export function normalizeRelPath(rawPath: string): string {
+  return rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
+}
+
+/** Projects IndexStore nodes into RemoteEntry records for boot discovery reconciliation. */
+export function buildRemoteEntriesFromIndex(
+  indexStore: { nodes?: Map<string, { path: string; type: string; fileId?: string; size?: number; mtime?: number }> } | null | undefined,
+): RemoteEntry[] {
+  if (!indexStore?.nodes) return [];
+  const entries: RemoteEntry[] = [];
+  for (const node of indexStore.nodes.values()) {
+    const relPath = normalizeRelPath(node.path || '');
+    if (!relPath) continue;
+    entries.push({
+      path: relPath,
+      type: node.type === 'dir' ? 'dir' : 'file',
+      id: node.fileId || node.path,
+      size: Number(node.size) || 0,
+      mtimeMs: Number(node.mtime) || 0,
+    });
+  }
+  return entries;
+}
+
 export interface PackagedResourceDeps {
   resourcesPath?: string;
   existsSync?: (targetPath: string) => boolean;
@@ -479,8 +503,11 @@ export class CfApiRuntime {
     return true;
   }
 
-  private _forwardLifecycleEvent(event: SidecarLifecycleEvent): void {
-    void this._lifecycle?.handleSidecarEvent(event);
+  private _forwardLifecycleEvent(event: SidecarLifecycleEvent): Promise<void> {
+    if (!this._lifecycle) return Promise.resolve();
+    return Promise.resolve(this._lifecycle.handleSidecarEvent(event)).catch((err) => {
+      this._cfg.log('CfApi lifecycle event falhou:', err instanceof Error ? err.message : String(err));
+    });
   }
 
   private async _bootRuntime(server: NonNullable<Engine['server']>): Promise<boolean> {
@@ -616,27 +643,37 @@ export class CfApiRuntime {
     try {
       const usnSource = createSidecarUsnSource(this._cfg.syncRootPath, send);
       const diskEntries = await scanDiskEntries(this._cfg.syncRootPath, send);
+      const remoteEntries = buildRemoteEntriesFromIndex(this._engine.index);
       await runBootDiscovery({
         journal,
-        remoteEntries: [],
+        remoteEntries,
         diskEntries,
         usnSource,
-        onLocalCreate: async (relPath) => {
+        onLocalCreate: async (rawRel) => {
+          const relPath = normalizeRelPath(rawRel);
+          if (!relPath) return;
           this._folderStatus?.setFileState(relPath, 'pending');
-          this._forwardLifecycleEvent({ event: 'fileClosed', path: relPath });
+          await this._forwardLifecycleEvent({ event: 'fileClosed', path: relPath });
         },
-        onLocalEdit: async (relPath) => {
+        onLocalEdit: async (rawRel) => {
+          const relPath = normalizeRelPath(rawRel);
+          if (!relPath) return;
           this._folderStatus?.setFileState(relPath, 'pending');
-          this._forwardLifecycleEvent({ event: 'fileClosed', path: relPath });
+          await this._forwardLifecycleEvent({ event: 'fileClosed', path: relPath });
         },
-        onLocalRename: async (fromPath, toPath) => {
+        onLocalRename: async (rawFrom, rawTo) => {
+          const fromPath = normalizeRelPath(rawFrom);
+          const toPath = normalizeRelPath(rawTo);
+          if (!fromPath || !toPath) return;
           this._folderStatus?.removeFile(fromPath);
           this._folderStatus?.setFileState(toPath, 'pending');
-          this._forwardLifecycleEvent({ event: 'renameCompleted', fromPath, path: toPath });
+          await this._forwardLifecycleEvent({ event: 'renameCompleted', fromPath, path: toPath });
         },
-        onLocalDelete: async (relPath) => {
+        onLocalDelete: async (rawRel) => {
+          const relPath = normalizeRelPath(rawRel);
+          if (!relPath) return;
           this._folderStatus?.removeFile(relPath);
-          this._forwardLifecycleEvent({ event: 'deleteCompleted', path: relPath });
+          await this._forwardLifecycleEvent({ event: 'deleteCompleted', path: relPath });
         },
         onPinChange: async (relPath, pinState) => {
           const action = pinState === 'pinned' ? 'hydratePlaceholder' : 'dehydratePlaceholder';

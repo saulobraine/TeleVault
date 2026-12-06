@@ -45,7 +45,7 @@ export function revealWindow<T extends RevealableWindow>(
  */
 export function attachWindowShowHandlers(
   win: RevealableWindow,
-  fallbackMs = 1500,
+  fallbackMs = 300,
   onReady?: () => void,
 ): void {
   let revealed = false;
@@ -61,7 +61,7 @@ export function attachWindowShowHandlers(
     clearFallback();
     if (revealed || win.isDestroyed()) return;
     revealed = true;
-    if (!win.isVisible()) win.show();
+    win.show();
     win.focus();
   };
 
