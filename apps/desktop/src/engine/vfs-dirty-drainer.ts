@@ -152,6 +152,7 @@ export class VfsDirtyDrainer {
   private _stopped = false;
   private _draining = false;
   private _remainingCount: number | null = null;
+  private _cleanedTotal = 0;
   private _spawnMore: (() => void) | null = null;
 
   constructor(opts: VfsDirtyDrainerOptions) {
@@ -164,6 +165,10 @@ export class VfsDirtyDrainer {
 
   getRemainingCount(): number | null {
     return this._remainingCount;
+  }
+
+  getCleanedCount(): number {
+    return this._cleanedTotal;
   }
 
   trigger(): Promise<void> {
@@ -234,6 +239,7 @@ export class VfsDirtyDrainer {
             try {
               await this._opts.uploadFile(entry);
               await markVfsEntryCleanAsync(entry.metaPath);
+              this._cleanedTotal += 1;
               if (this._remainingCount !== null) this._remainingCount = Math.max(0, this._remainingCount - 1);
               this._opts.onProgress?.();
             } catch (err) {

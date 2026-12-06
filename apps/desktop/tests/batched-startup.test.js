@@ -60,6 +60,8 @@ test('scanDirtyVfsEntries respeita maxEntries e VfsDirtyDrainer drena em lotes a
 
 test('TelemetryCollector usa contagem em memoria do VfsDirtyDrainer e respeita throttle >= 30s no disco', () => {
   const collector = new TelemetryCollector();
+  collector._pendingVfsCount = 42;
+  collector._pendingVfsScanAt = Date.now();
   const baseOpts = {
     dataDir: os.tmpdir(),
     cacheDir: path.join(os.tmpdir(), 'nonexistent-tv-cache'),
@@ -71,6 +73,7 @@ test('TelemetryCollector usa contagem em memoria do VfsDirtyDrainer e respeita t
     onChange: () => {},
     isVfsDraining: true,
     vfsDrainingCount: 42,
+    vfsDrainingCleaned: 0,
   };
 
   const duringDrain = collector.collect(baseOpts);
@@ -80,6 +83,36 @@ test('TelemetryCollector usa contagem em memoria do VfsDirtyDrainer e respeita t
   collector._pendingVfsScanAt = Date.now() - 10_000; // 10s < 30s
   collector.collect({ ...baseOpts, isVfsDraining: false, vfsDrainingCount: null });
   assert.equal(collector._pendingVfsScanning, false, 'nao deve varrer disco antes de 30s');
+});
+
+test('TelemetryCollector preserva total real (1000 -> 997) sem cair para tamanho parcial do lote (197)', () => {
+  const collector = new TelemetryCollector();
+  collector._pendingVfsCount = 1000;
+  collector._pendingVfsScanAt = Date.now();
+
+  const baseOpts = {
+    dataDir: os.tmpdir(),
+    cacheDir: path.join(os.tmpdir(), 'nonexistent-tv-cache'),
+    index: { nodes: new Map() },
+    status: 'montado',
+    tg: null,
+    webdavServer: { active: new Map(), _uploadQueue: [] },
+    isStopping: () => false,
+    onChange: () => {},
+    isVfsDraining: true,
+    vfsDrainingCount: 197,
+    vfsDrainingCleaned: 0,
+  };
+
+  const initialSnap = collector.collect(baseOpts);
+  assert.equal(initialSnap.pendingSyncCount, 1000, 'nao pode sobrescrever total real 1000 com lote parcial 197');
+
+  const afterThreeCleaned = collector.collect({
+    ...baseOpts,
+    vfsDrainingCount: 194,
+    vfsDrainingCleaned: 3,
+  });
+  assert.equal(afterThreeCleaned.pendingSyncCount, 997, 'deve decrementar 3 itens limpos em tempo real');
 });
 
 test('walkDiskRawEntries nao faz recursao em diretorios ReparsePoint desidratados no boot', () => {

@@ -4,6 +4,7 @@
 
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions';
+import bigInt = require('big-integer');
 import type { Tuning } from '../tuning';
 import type { TgClient, TgMessage, TgUser } from './protocol';
 import { MediaDcConnectionPool } from './media-dc-pool';
@@ -33,7 +34,36 @@ export interface BotSessionManagerOptions {
   createSession?: BotSessionFactory;
 }
 
-export const BOT_ADMIN_ERR_RE = /CHAT_ADMIN_REQUIRED|CHANNEL_PRIVATE|PEER_ID_INVALID/i;
+export const BOT_ADMIN_ERR_RE = /CHAT_ADMIN_REQUIRED|CHANNEL_PRIVATE|CHANNEL_INVALID|PEER_ID_INVALID/i;
+
+function extractChannelId(peer: unknown): string | null {
+  if (!peer || typeof peer !== 'object') return null;
+  const rec = peer as { channelId?: unknown };
+  if (rec.channelId === undefined || rec.channelId === null) return null;
+  const raw = String(rec.channelId).trim();
+  return raw || null;
+}
+
+function buildBotInputPeer(chat: unknown, expectedChannelId: string): Api.InputPeerChannel | null {
+  if (!chat || typeof chat !== 'object') return null;
+  const rec = chat as { id?: unknown; channelId?: unknown; accessHash?: unknown };
+  const idVal = rec.channelId ?? rec.id;
+  if (idVal === undefined || rec.accessHash === undefined || rec.accessHash === null) return null;
+  if (String(idVal) !== expectedChannelId) return null;
+  return new Api.InputPeerChannel({
+    channelId: bigInt(expectedChannelId),
+    accessHash: bigInt(String(rec.accessHash)),
+  });
+}
+
+function findMatchingBotPeer(chats: unknown, channelId: string): Api.InputPeerChannel | null {
+  if (!Array.isArray(chats)) return null;
+  for (const chat of chats) {
+    const built = buildBotInputPeer(chat, channelId);
+    if (built) return built;
+  }
+  return null;
+}
 
 function peerCacheKey(peer: unknown): string {
   const rec = peer as { channelId?: unknown; accessHash?: unknown; chatId?: unknown } | null;
@@ -151,28 +181,52 @@ export class BotSessionManager {
     const cached = session.peerCache.get(key);
     if (cached) return cached;
 
+    const channelId = extractChannelId(primaryPeer);
+    if (!channelId) return primaryPeer;
+
     const client = session.client as TgClient & {
       getInputEntity?: (entity: unknown) => Promise<unknown>;
       invoke?: (req: unknown) => Promise<{ chats?: unknown[] }>;
     };
     if (typeof client.getInputEntity === 'function') {
-      try {
-        const entity = await client.getInputEntity(primaryPeer);
-        session.peerCache.set(key, entity);
-        return entity;
-      } catch {
-        // Fallback to channels.GetChannels below
+      const targets: unknown[] = [`-100${channelId}`, new Api.PeerChannel({ channelId: bigInt(channelId) })];
+      for (const target of targets) {
+        try {
+          const entity = await client.getInputEntity(target);
+          const built = buildBotInputPeer(entity, channelId);
+          if (built) {
+            session.peerCache.set(key, built);
+            return built;
+          }
+        } catch {
+          // Try next lookup path
+        }
       }
     }
     if (typeof client.invoke === 'function') {
-      const res = (await client.invoke(new Api.channels.GetChannels({ id: [primaryPeer as Api.TypeInputChannel] }))) as { chats?: unknown[] } | null;
-      const chat = Array.isArray(res?.chats) ? res.chats[0] : null;
-      if (chat) {
-        session.peerCache.set(key, chat);
-        return chat;
+      try {
+        const diff = (await client.invoke(new Api.updates.GetDifference({ pts: 1, date: 1, qts: 0 }))) as { chats?: unknown[] } | null;
+        const fromDiff = findMatchingBotPeer(diff?.chats, channelId);
+        if (fromDiff) {
+          session.peerCache.set(key, fromDiff);
+          return fromDiff;
+        }
+      } catch {
+        // Fallback to channels.GetChannels below
+      }
+      try {
+        const res = (await client.invoke(new Api.channels.GetChannels({
+          id: [new Api.InputChannel({ channelId: bigInt(channelId), accessHash: bigInt(0) })],
+        }))) as { chats?: unknown[] } | null;
+        const fromChannels = findMatchingBotPeer(res?.chats, channelId);
+        if (fromChannels) {
+          session.peerCache.set(key, fromChannels);
+          return fromChannels;
+        }
+      } catch {
+        // Fallback to primaryPeer below
       }
     }
-    session.peerCache.set(key, primaryPeer);
     return primaryPeer;
   }
 

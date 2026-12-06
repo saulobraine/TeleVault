@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const { BotPool } = require('../src/telegram/bot-pool');
 const { OptionsManager } = require('../src/engine/options-manager');
@@ -78,4 +79,24 @@ test('OptionsManager migra botTokens legado, preserva tokens por id ao renomear/
   assert.equal(cfg.bots[1].token, '222222:SECRET_TWO_8888');
   assert.equal(propagated.at(-1).length, 2);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('TransfersRenderers exibe Conta Principal sem prefixo Bot para Principal e Bot: <nome> para bots reais', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'transfers-renderers.js'), 'utf8');
+  const sandbox = {
+    TeleVaultUI: {
+      Formatters: { bytes: (n) => `${n} B`, speed: (n) => `${n} B/s`, eta: () => '1s' },
+      Icons: { play: () => '', pause: () => '', stop: () => '', upload: () => '', download: () => '', folder: () => '', file: () => '' },
+    },
+  };
+  vm.runInNewContext(src, sandbox);
+
+  const { formatWorkerBadgeLabel } = sandbox.TeleVaultUI;
+  assert.equal(typeof formatWorkerBadgeLabel, 'function');
+  assert.equal(formatWorkerBadgeLabel('Principal'), 'Conta Principal');
+  assert.equal(formatWorkerBadgeLabel('principal'), 'Conta Principal');
+  assert.equal(formatWorkerBadgeLabel('  PRINCIPAL  '), 'Conta Principal');
+  assert.equal(formatWorkerBadgeLabel('Acelerador Alpha'), 'Bot: Acelerador Alpha');
+  assert.equal(formatWorkerBadgeLabel(''), '');
+  assert.equal(formatWorkerBadgeLabel(null), '');
 });

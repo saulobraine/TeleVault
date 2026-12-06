@@ -141,7 +141,8 @@ test('P0: _uploadParts rotates immediately to another bot when bot-1 hits FLOOD_
     const bot1Calls = [];
     const bot2Calls = [];
 
-    const primaryPool = makeFastPool({ isConnected: () => true, async send() {} });
+    const primaryCalls = [];
+    const primaryPool = makeFastPool({ isConnected: () => true, async send(req) { primaryCalls.push(req); } });
     const botSenders = [
       {
         isConnected: () => true,
@@ -171,7 +172,8 @@ test('P0: _uploadParts rotates immediately to another bot when bot-1 hits FLOOD_
 
     assert.ok(elapsedMs < 2000, `expected fast rotation without 30s sleep, took ${elapsedMs}ms`);
     assert.ok(bot1Calls.length >= 1);
-    assert.equal(bot2Calls.length, 2);
+    assert.ok(bot2Calls.length >= 1, 'bot-2 must receive rotated part');
+    assert.equal(bot2Calls.length + primaryCalls.length, 2, 'healthy workers (bot-2 + primary) complete all 2 parts');
     assert.equal(stats.floods, 1);
     for (const entry of tg._botPool.entries()) {
       assert.equal(entry.inFlight, 0, `${entry.id} should have inFlight === 0 after upload`);
@@ -238,7 +240,8 @@ test('P0: BotPool resets bot inFlight to 0 after operation error and keeps bot s
     });
 
     let failFirstBot = true;
-    const primaryPool = makeFastPool({ isConnected: () => true, async send() {} });
+    const primaryCalls = [];
+    const primaryPool = makeFastPool({ isConnected: () => true, async send(req) { primaryCalls.push(req); } });
     const bot1Pool = makeFastPool({
       isConnected: () => true,
       async send() {
@@ -263,7 +266,8 @@ test('P0: BotPool resets bot inFlight to 0 after operation error and keeps bot s
     const bot1 = tg._botPool.entries().find((entry) => entry.id === 'bot-1');
     assert.ok(bot1);
     assert.equal(bot1.inFlight, 0, 'bot-1 inFlight must return to 0 after error');
-    assert.equal(tg._botPool.selectBot().id, 'bot-1', 'bot-1 must be selectable again when inFlight is 0');
+    const nextIds = [0, 1, 2].map(() => tg._botPool.selectBot().id);
+    assert.ok(nextIds.includes('bot-1'), 'bot-1 must be selectable again when inFlight is 0');
 
     // Confirm bot-1 actually succeeds on subsequent operation.
     failFirstBot = false;

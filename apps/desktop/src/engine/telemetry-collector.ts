@@ -213,6 +213,7 @@ export interface TelemetryCollectorOptions {
   nativePendingOps?: number;
   isVfsDraining?: boolean;
   vfsDrainingCount?: number | null;
+  vfsDrainingCleaned?: number;
 }
 
 export class TelemetryCollector {
@@ -224,6 +225,8 @@ export class TelemetryCollector {
   private _pendingVfsCount: number;
   private _pendingVfsScanAt: number;
   private _pendingVfsScanning: boolean;
+  private _lastDrainerCleaned: number;
+  private _pendingVfsRevalidatedAfterDrain: boolean;
 
   constructor() {
     this.sessionStartedAt = Date.now();
@@ -234,6 +237,8 @@ export class TelemetryCollector {
     this._pendingVfsCount = 0;
     this._pendingVfsScanAt = 0;
     this._pendingVfsScanning = false;
+    this._lastDrainerCleaned = 0;
+    this._pendingVfsRevalidatedAfterDrain = false;
   }
 
   private _refreshCacheDirSize(cacheDir: string): void {
@@ -247,29 +252,51 @@ export class TelemetryCollector {
       .finally(() => { this._cacheDirScanning = false; });
   }
 
+  private _applyDrainerCleanedDelta(vfsDrainingCleaned?: number): void {
+    if (typeof vfsDrainingCleaned !== 'number') return;
+    if (vfsDrainingCleaned > this._lastDrainerCleaned) {
+      const delta = vfsDrainingCleaned - this._lastDrainerCleaned;
+      this._pendingVfsCount = Math.max(0, this._pendingVfsCount - delta);
+      this._lastDrainerCleaned = vfsDrainingCleaned;
+      return;
+    }
+    if (vfsDrainingCleaned < this._lastDrainerCleaned) {
+      this._lastDrainerCleaned = vfsDrainingCleaned;
+    }
+  }
+
   private _refreshPendingSyncCount(
     cacheDir: string,
     isStopping: () => boolean,
     onChange: () => void,
     isVfsDraining?: boolean,
     vfsDrainingCount?: number | null,
+    vfsDrainingCleaned?: number,
   ): void {
-    if (isVfsDraining && typeof vfsDrainingCount === 'number') {
-      this._pendingVfsCount = Math.max(0, vfsDrainingCount);
-      this._pendingVfsScanAt = Date.now();
-      return;
-    }
+    this._applyDrainerCleanedDelta(vfsDrainingCleaned);
+    if (isVfsDraining) this._pendingVfsRevalidatedAfterDrain = false;
+
+    const forcePostDrainRevalidate = !isVfsDraining
+      && vfsDrainingCount === 0
+      && this._lastDrainerCleaned > 0
+      && !this._pendingVfsRevalidatedAfterDrain;
     const now = Date.now();
-    if (this._pendingVfsScanning || isStopping() || now - this._pendingVfsScanAt < 30_000) return;
+    if (this._pendingVfsScanning || isStopping()) return;
+    if (!forcePostDrainRevalidate && now - this._pendingVfsScanAt < 30_000) return;
+
+    if (forcePostDrainRevalidate) this._pendingVfsRevalidatedAfterDrain = true;
     this._pendingVfsScanning = true;
     this._pendingVfsScanAt = now;
+    const cleanedAtStart = this._lastDrainerCleaned;
     const vfsMetaDir = path.join(cacheDir, 'vfsMeta');
     countVfsMetaDirtyAsync(vfsMetaDir, { isCancelled: isStopping })
       .then((count) => {
+        const cleanedDuringScan = Math.max(0, this._lastDrainerCleaned - cleanedAtStart);
+        const adjusted = Math.max(0, count - cleanedDuringScan);
         const prev = this._pendingVfsCount;
-        this._pendingVfsCount = count;
+        this._pendingVfsCount = adjusted;
         this._pendingVfsScanAt = Date.now();
-        if (count !== prev && !isStopping()) onChange();
+        if (adjusted !== prev && !isStopping()) onChange();
       })
       .catch(() => {})
       .finally(() => { this._pendingVfsScanning = false; });
@@ -289,11 +316,12 @@ export class TelemetryCollector {
       nativePendingOps,
       isVfsDraining,
       vfsDrainingCount,
+      vfsDrainingCleaned,
     } = options;
     const mem = process.memoryUsage();
     const { cacheFreeBytes, cacheTotalBytes } = readDiskStats(cacheDir, dataDir);
     this._refreshCacheDirSize(cacheDir);
-    this._refreshPendingSyncCount(cacheDir, isStopping, onChange, isVfsDraining, vfsDrainingCount);
+    this._refreshPendingSyncCount(cacheDir, isStopping, onChange, isVfsDraining, vfsDrainingCount, vfsDrainingCleaned);
 
     const { categories, maxFolderDepth, indexItemsCount } = summarizeIndex(index);
     const connected = status === 'conectado' || status === 'montado';
