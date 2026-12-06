@@ -14,6 +14,13 @@ namespace TeleVaultUI {
     onRetryPart: (item: TransferActivityItem, part: ResolvedPartItem) => void;
   }
 
+  export function formatWorkerBadgeLabel(botName?: string | null): string {
+    const clean = String(botName || '').trim();
+    if (!clean) return '';
+    if (clean.toLowerCase() === 'principal') return 'Conta Principal';
+    return `Bot: ${clean}`;
+  }
+
   export function transferStableKey(item: TransferActivityItem | TransferHistoryEntry): string {
     if (item.id != null) return String(item.id);
     return `${item.name || ''}:${item.path || ''}:${item.started || ''}`;
@@ -188,7 +195,8 @@ namespace TeleVaultUI {
     const topLine = document.createElement('div');
     topLine.className = 'tr-top-line';
     topLine.append(makeSpan(item.name || '', 'tr-name'), makeSpan(meta.badgeText, `tr-badge${meta.badgeClass}`));
-    if (item.botName) topLine.append(makeSpan(`Bot: ${item.botName}`, 'tr-badge bot'));
+    const workerLabel = formatWorkerBadgeLabel(item.botName);
+    if (workerLabel) topLine.append(makeSpan(workerLabel, 'tr-badge bot'));
     topLine.append(buildPathSpan(item, cb.driveLetter));
 
     const speedBps = item.speedBps || 0;
