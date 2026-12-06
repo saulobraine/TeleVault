@@ -173,6 +173,102 @@ test('P0: _uploadParts rotates immediately to another bot when bot-1 hits FLOOD_
     assert.ok(bot1Calls.length >= 1);
     assert.equal(bot2Calls.length, 2);
     assert.equal(stats.floods, 1);
+    for (const entry of tg._botPool.entries()) {
+      assert.equal(entry.inFlight, 0, `${entry.id} should have inFlight === 0 after upload`);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('P0: double-buffering prefetch disk read failure produces zero unhandledRejection and propagates error cleanly', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'tv-p0-prefetch-err-'));
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const size = 2 * 512 * 1024;
+    const filePath = path.join(dir, 'fail.bin');
+    await writeFile(filePath, crypto.randomBytes(size));
+
+    const tg = new TelegramStorage({
+      apiId: 1,
+      apiHash: 'x',
+      log() {},
+      tuning: { uploadLanes: 1, minIntervalMs: 0, startIntervalMs: 0, jitterMs: 0 },
+    });
+    const origRead = tg._readFileSlice.bind(tg);
+    tg._readFileSlice = async (fh, p, begin, len) => {
+      if (begin > 0) {
+        throw new Error('EIO: disk read failed on prefetch');
+      }
+      return origRead(fh, p, begin, len);
+    };
+    tg._mediaPool = makeFastPool({
+      isConnected: () => true,
+      async send() {
+        await sleep(25);
+      },
+    });
+
+    await assert.rejects(
+      () => tg._uploadParts(filePath, size, 'fail.bin'),
+      /EIO: disk read failed on prefetch/,
+    );
+    await sleep(20);
+    assert.equal(unhandled.length, 0, `expected zero unhandledRejection, got: ${unhandled.map(String).join('; ')}`);
+  } finally {
+    process.removeListener('unhandledRejection', onUnhandled);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('P0: BotPool resets bot inFlight to 0 after operation error and keeps bot selectable', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'tv-p0-boterr-'));
+  try {
+    const size = 512 * 1024;
+    const filePath = path.join(dir, 'err.bin');
+    await writeFile(filePath, crypto.randomBytes(size));
+
+    const tg = new TelegramStorage({
+      apiId: 1,
+      apiHash: 'x',
+      log() {},
+      tuning: { uploadLanes: 1, minIntervalMs: 0, startIntervalMs: 0, jitterMs: 0 },
+    });
+
+    let failFirstBot = true;
+    const primaryPool = makeFastPool({ isConnected: () => true, async send() {} });
+    const bot1Pool = makeFastPool({
+      isConnected: () => true,
+      async send() {
+        if (failFirstBot) {
+          throw new Error('FATAL_BOT_ERROR');
+        }
+      },
+    });
+    const bot2Pool = makeFastPool({ isConnected: () => true, async send() {} });
+
+    tg._botPool = new BotPool({
+      primaryPool,
+      tokens: ['tok-1', 'tok-2'],
+      createBotPool: (_token, idx) => (idx === 0 ? bot1Pool : bot2Pool),
+    });
+
+    await assert.rejects(
+      () => tg._uploadParts(filePath, size, 'err.bin'),
+      /FATAL_BOT_ERROR/,
+    );
+
+    const bot1 = tg._botPool.entries().find((entry) => entry.id === 'bot-1');
+    assert.ok(bot1);
+    assert.equal(bot1.inFlight, 0, 'bot-1 inFlight must return to 0 after error');
+    assert.equal(tg._botPool.selectBot().id, 'bot-1', 'bot-1 must be selectable again when inFlight is 0');
+
+    // Confirm bot-1 actually succeeds on subsequent operation.
+    failFirstBot = false;
+    await tg._uploadParts(filePath, size, 'err.bin');
+    assert.equal(bot1.inFlight, 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
