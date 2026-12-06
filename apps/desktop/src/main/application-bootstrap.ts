@@ -46,6 +46,24 @@ export function isValidSyncRoot(raw: unknown): boolean {
   return true;
 }
 
+/** Resolve product icon in dev layout (`baseDir/assets`) or packaged `resourcesPath/assets`. */
+export function resolveAppIconPath(
+  baseDir: string,
+  resourcesPath: string | undefined = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath,
+  platform: NodeJS.Platform = process.platform,
+  existsSync: (filePath: string) => boolean = fs.existsSync,
+): string {
+  const fileName = platform === 'linux' ? 'icon.png' : 'icon.ico';
+  const candidates = [
+    path.join(baseDir, 'assets', fileName),
+    resourcesPath ? path.join(resourcesPath, 'assets', fileName) : null,
+  ];
+  for (const candidate of candidates) {
+    if (candidate && existsSync(candidate)) return candidate;
+  }
+  return path.join(baseDir, 'assets', 'icon.ico');
+}
+
 /** Resolve bundled extraResources in packaged and portable Electron layouts. */
 export function resolveRclonePath(
   baseDir: string,
@@ -267,11 +285,7 @@ export class ApplicationBootstrap {
   }
 
   private _resolveIconPath(baseDir: string): string {
-    if (process.platform === 'linux') {
-      const pngPath = path.join(baseDir, 'assets', 'icon.png');
-      if (fs.existsSync(pngPath)) return pngPath;
-    }
-    return path.join(baseDir, 'assets', 'icon.ico');
+    return resolveAppIconPath(baseDir);
   }
 
   private _canUseSafeStorage(): boolean {
@@ -331,7 +345,7 @@ export class ApplicationBootstrap {
       preload: path.join(__dirname, '..', '..', 'preload.js'),
     }));
 
-    attachWindowShowHandlers(this._mainWindow, 1500, () => {
+    attachWindowShowHandlers(this._mainWindow, 300, () => {
       if (process.env.NODE_ENV === 'development') {
         this._mainWindow?.webContents.openDevTools({ mode: 'detach' });
       }

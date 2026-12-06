@@ -12,8 +12,9 @@ const {
   attachWindowShowHandlers,
   runBoundedQuit,
 } = require('../src/main/window-reveal');
-const { scanDiskEntries, spawnDiskScanWorker } = require('../src/main/cfapi-runtime');
+const { scanDiskEntries, spawnDiskScanWorker, buildRemoteEntriesFromIndex, CfApiRuntime } = require('../src/main/cfapi-runtime');
 const { walkDiskRawEntries } = require('../src/main/cfapi-disk-scan-worker');
+const { resolveAppIconPath } = require('../src/main/application-bootstrap');
 
 function createFakeWindow({ minimized = false, visible = false, destroyed = false } = {}) {
   const win = new EventEmitter();
@@ -129,4 +130,48 @@ test('scanDiskEntries roda em worker_threads sem chamar readdirSync/statSync na 
   assert.equal(mainThreadFsCalls, 0);
   assert.equal(entries.some((e) => e.path === 'Sub' && e.type === 'dir'), true);
   assert.equal(entries.some((e) => e.path === 'Sub/doc.txt' && e.type === 'file' && e.size === 3), true);
+});
+
+test('resolveAppIconPath faz fallback para resourcesPath/assets quando app.asar/assets nao existe', () => {
+  const baseDir = 'C:\\Program Files\\TeleVault\\resources\\app.asar\\src\\main';
+  const resourcesPath = 'C:\\Program Files\\TeleVault\\resources';
+  const expected = path.join(resourcesPath, 'assets', 'icon.ico');
+
+  const resolved = resolveAppIconPath(baseDir, resourcesPath, 'win32', (p) => p === expected);
+  assert.equal(resolved, expected);
+});
+
+test('attachWindowShowHandlers chama win.show() e focus() incondicionalmente e usa fallback padrao de 300ms', async () => {
+  const win = createFakeWindow({ visible: true });
+  attachWindowShowHandlers(win);
+  win.webContents.emit('did-finish-load');
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  assert.deepEqual(win.calls, ['show', 'focus']);
+});
+
+test('CfApiRuntime._forwardLifecycleEvent captura rejeicao sem gerar unhandledRejection', async () => {
+  const logs = [];
+  const runtime = new CfApiRuntime({ index: { nodes: new Map() } }, {
+    syncRootPath: 'C:\\Users\\Test\\TeleVault',
+    log: (...args) => logs.push(args.join(' ')),
+  });
+  runtime._lifecycle = {
+    async handleSidecarEvent() {
+      throw new Error('CfSetInSyncState: O arquivo nao e um arquivo de nuvem.');
+    },
+  };
+
+  let unhandled = 0;
+  const onUnhandled = () => { unhandled += 1; };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    await runtime._forwardLifecycleEvent({ event: 'fileClosed', path: 'Docs/a.txt' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  } finally {
+    process.removeListener('unhandledRejection', onUnhandled);
+  }
+
+  assert.equal(unhandled, 0);
+  assert.ok(logs.some((line) => /CfSetInSyncState|lifecycle/i.test(line)));
+  assert.equal(typeof buildRemoteEntriesFromIndex, 'function');
 });

@@ -53,3 +53,33 @@ test('runBootDiscovery faz fallback para runThreeWayWalk e salva journal quando 
   assert.deepEqual(created, ['Docs/pendente.pdf']);
   assert.equal(fs.existsSync(journalPath), true);
 });
+
+test('runBootDiscovery ignora pastas (dir), placeholders desidratados e arquivos ja presentes em remoteEntries', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-reconcile-skip-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const journal = new SyncJournalStore(path.join(dir, 'cfapi-sync-journal.db'));
+  const created = [];
+  const edited = [];
+
+  await runBootDiscovery({
+    journal,
+    remoteEntries: [
+      { path: 'Docs/nuvem.pdf', type: 'file', id: 'fid-cloud', size: 500, mtimeMs: 1000 },
+    ],
+    diskEntries: [
+      { path: 'Docs', type: 'dir', size: 0, mtimeMs: 0, localFileId: null, pinState: 'unspecified', hydrated: true },
+      { path: 'Docs/desidratado.pdf', type: 'file', size: 2048, mtimeMs: 1000, localFileId: null, pinState: 'unspecified', hydrated: false },
+      { path: 'Docs/nuvem.pdf', type: 'file', size: 500, mtimeMs: 1000, localFileId: 'fid-cloud', pinState: 'unspecified', hydrated: true },
+      { path: 'Docs/local-novo.txt', type: 'file', size: 42, mtimeMs: 2000, localFileId: null, pinState: 'unspecified', hydrated: true },
+    ],
+    onLocalCreate: async (relPath) => { created.push(relPath); },
+    onLocalEdit: async (relPath) => { edited.push(relPath); },
+    onLocalRename: async () => {},
+    onLocalDelete: async () => {},
+    onPinChange: async () => {},
+  });
+
+  assert.deepEqual(created, ['Docs/local-novo.txt']);
+  assert.deepEqual(edited, []);
+});

@@ -92,13 +92,35 @@ function indexDiskEntries(diskEntries: DiskEntry[]): {
   return { diskByPath, diskById };
 }
 
+function indexRemoteEntries(remoteEntries: RemoteEntry[]): {
+  remoteByPath: Map<string, RemoteEntry>;
+  remoteById: Map<string, RemoteEntry>;
+} {
+  const remoteByPath = new Map<string, RemoteEntry>();
+  const remoteById = new Map<string, RemoteEntry>();
+  for (const entry of remoteEntries) {
+    const cleanPath = entry.path.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!cleanPath || isExcludedPath(cleanPath)) continue;
+    remoteByPath.set(cleanPath, entry);
+    if (entry.id) remoteById.set(entry.id, entry);
+  }
+  return { remoteByPath, remoteById };
+}
+
 async function reconcileDiskEntry(
   entry: DiskEntry,
   diskByPath: Map<string, DiskEntry>,
+  remoteByPath: Map<string, RemoteEntry>,
+  remoteById: Map<string, RemoteEntry>,
   renamedFrom: Set<string>,
   opts: BootDiscoveryOptions,
 ): Promise<void> {
+  if (entry.type === 'dir') return;
   const prev = opts.journal.get(entry.path);
+  if (entry.hydrated === false) {
+    await processPinChange(entry, prev, opts.onPinChange);
+    return;
+  }
   const movedFrom = !prev && entry.localFileId ? opts.journal.findByLocalFileId(entry.localFileId) : undefined;
   if (movedFrom && !diskByPath.has(movedFrom.path)) {
     renamedFrom.add(movedFrom.path);
@@ -107,6 +129,12 @@ async function reconcileDiskEntry(
     return;
   }
   if (!prev) {
+    const matchedRemote = remoteByPath.get(entry.path)
+      ?? (entry.localFileId ? remoteById.get(entry.localFileId) : undefined);
+    if (matchedRemote) {
+      await processPinChange(entry, undefined, opts.onPinChange);
+      return;
+    }
     await opts.onLocalCreate(entry.path);
     await processPinChange(entry, undefined, opts.onPinChange);
     return;
@@ -119,10 +147,11 @@ async function reconcileDiskEntry(
 
 async function runThreeWayWalk(opts: BootDiscoveryOptions): Promise<void> {
   const { diskByPath, diskById } = indexDiskEntries(opts.diskEntries);
+  const { remoteByPath, remoteById } = indexRemoteEntries(opts.remoteEntries);
   const renamedFrom = new Set<string>();
 
   for (const entry of diskByPath.values()) {
-    await reconcileDiskEntry(entry, diskByPath, renamedFrom, opts);
+    await reconcileDiskEntry(entry, diskByPath, remoteByPath, remoteById, renamedFrom, opts);
   }
 
   for (const entry of opts.journal.list()) {
