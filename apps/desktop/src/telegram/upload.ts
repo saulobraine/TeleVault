@@ -7,10 +7,13 @@ import { CustomFile } from 'telegram/client/uploads';
 import { readBigIntFromBuffer, generateRandomBytes } from 'telegram/Helpers';
 import { TelegramStorage } from './storage';
 import { MediaDcConnectionPool } from './media-dc-pool';
-import type { PoolLane } from './media-dc-pool';
+import { BotPool } from './bot-pool';
+import type { BotLease } from './bot-pool';
+import { computePrefixSha256 } from './upload-part-checkpoint';
+import type { PartCheckpointTracker } from './upload-part-checkpoint';
+import crypto = require('node:crypto');
 import type { TgMessage, UploadStats, UploadState, UploadCtx, ChatRef } from './protocol';
 import {
-  UPLOAD_MAX_PARTS,
   UPLOAD_PART_SIZE,
   LARGE_FILE_THRESHOLD,
   KB,
@@ -20,7 +23,7 @@ import {
   sleepCancelable,
   partCacheScope,
 } from './protocol';
-import { VALID_PART_SIZES_KIB, normalizePartSizeKib } from '../tuning';
+import { normalizePartSizeKib } from '../tuning';
 
 /** Acima disso a parte é considerada lenta (gargalo) e vai para o log. */
 const SLOW_PART_MS = 1000;
@@ -33,9 +36,30 @@ function partLabel(req: unknown): string {
   return `${part}${total}`;
 }
 
+const PREFETCH_BUFFERS = new WeakMap<UploadCtx, Map<number, Promise<Buffer>>>();
+const PART_RESUME_STATE = new WeakMap<UploadCtx, { completed: Set<number>; tracker: PartCheckpointTracker | null }>();
+
+function deriveDeterministicFileId(prefixSha256: string, name: string, size: number, partSize: number): UploadCtx['fileId'] {
+  const digest = crypto.createHash('sha256').update(`${prefixSha256}|${name}|${size}|${partSize}`, 'utf8').digest().subarray(0, 8);
+  digest[7] = digest[7] & 0x7f;
+  return readBigIntFromBuffer(digest, true, true);
+}
+
+function getPrefetchMap(ctx: UploadCtx): Map<number, Promise<Buffer>> {
+  let map = PREFETCH_BUFFERS.get(ctx);
+  if (!map) {
+    map = new Map();
+    PREFETCH_BUFFERS.set(ctx, map);
+  }
+  return map;
+}
+
 declare module './storage' {
   interface TelegramStorage {
+    _botPool?: BotPool | null;
+    _botTokens?: string[];
     _mediaPoolFor(): MediaDcConnectionPool;
+    _botPoolFor(): BotPool;
     _readFileSlice(fh: fs.promises.FileHandle, localPath: string, begin: number, len: number): Promise<Buffer>;
     _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<void>;
     _runUploadWorker(ctx: UploadCtx): Promise<void>;
@@ -71,6 +95,19 @@ TelegramStorage.prototype._mediaPoolFor = function (this: TelegramStorage): Medi
   return this._mediaPool;
 };
 
+/** Lazily builds the multi-bot rotation pool backed by the primary upload pool. */
+TelegramStorage.prototype._botPoolFor = function (this: TelegramStorage): BotPool {
+  if (this._botPool) return this._botPool;
+  const primaryPool = this._mediaPoolFor();
+  this._botPool = new BotPool({
+    primaryPool,
+    tokens: this._botTokens,
+    createBotPool: (_token, _index) => primaryPool.createSibling(this.client),
+    log: this.log,
+  });
+  return this._botPool;
+};
+
 TelegramStorage.prototype._readFileSlice = async function (this: TelegramStorage, fh: fs.promises.FileHandle, localPath: string, begin: number, len: number): Promise<Buffer> {
   const buf = Buffer.allocUnsafe(len);
   let offset = 0;
@@ -90,22 +127,22 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
   isCancelled?: () => boolean,
   waitIfPaused?: () => Promise<void>
 ): Promise<void> {
-  const pool = this._mediaPoolFor();
+  const botPool = this._botPoolFor();
   let retries = 0;
   for (;;) {
     if (waitIfPaused) await waitIfPaused();
     if (isCancelled && isCancelled()) throw abortUploadError();
-    let lane: PoolLane | undefined;
+    let lease: BotLease | undefined;
     try {
-      lane = await pool.acquire();
+      lease = await botPool.acquire();
       if (waitIfPaused) await waitIfPaused();
       if (isCancelled && isCancelled()) throw abortUploadError();
-      const sender = await pool.sender();
+      const sender = await botPool.senderFor(lease);
       const tSend = Date.now();
       await sender.send(partReq);
       const sendMs = Date.now() - tSend;
-      pool.notifySuccess();
-      if (sendMs >= SLOW_PART_MS) this.log(`Parte ${partLabel(partReq)} lenta: ${sendMs}ms (lane ${lane.index})`);
+      botPool.reportSuccess(lease.bot.id);
+      if (sendMs >= SLOW_PART_MS) this.log(`Parte ${partLabel(partReq)} lenta: ${sendMs}ms (${lease.bot.id} lane ${lease.lane.index})`);
       return;
     } catch (e) {
       const err = e as { code?: string; seconds?: number; errorMessage?: string };
@@ -114,12 +151,14 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
       if (err.seconds || err.code === '420') {
         state.floods++;
         state.floodMs += Math.max(1, err.seconds || 5) * 1000;
-        this.log(`FLOOD na parte ${partLabel(partReq)} (lane ${lane ? lane.index : '?'}): retry_after=${Math.max(1, err.seconds || 5)}s`);
-        // Flood é por conta/DC: pausa o gate INTEIRO e reduz a taxa (AIMD).
-        pool.notifyFlood(err.seconds || 0);
+        const botId = lease ? lease.bot.id : 'primary';
+        const laneIdx = lease ? lease.lane.index : '?';
+        this.log(`FLOOD na parte ${partLabel(partReq)} (${botId} lane ${laneIdx}): retry_after=${Math.max(1, err.seconds || 5)}s`);
+        botPool.reportFlood(botId, err.seconds || 0);
         continue;
       }
-      const transient = !pool.isConnected() || TRANSIENT_NET_RE.test(err.errorMessage || '');
+      const connected = lease ? lease.bot.pool.isConnected() : true;
+      const transient = !connected || TRANSIENT_NET_RE.test(err.errorMessage || '');
       if (transient && ++retries < 8) {
         state.retries++;
         await sleepCancelable(500, isCancelled);
@@ -127,12 +166,50 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
       }
       throw e;
     } finally {
-      if (lane) pool.release(lane);
+      if (lease) botPool.release(lease);
     }
   }
 };
 
+function startSliceRead(
+  storage: TelegramStorage,
+  ctx: UploadCtx,
+  partIdx: number,
+): Promise<Buffer> {
+  const begin = partIdx * ctx.partSize;
+  const len = Math.min(ctx.partSize, ctx.size - begin);
+  return storage._readFileSlice(ctx.fh, ctx.localPath, begin, len);
+}
+
+function prefetchNextSlice(
+  storage: TelegramStorage,
+  ctx: UploadCtx,
+  prefetched: Map<number, Promise<Buffer>>,
+  partIdx: number,
+): void {
+  if (partIdx >= ctx.partCount || prefetched.has(partIdx) || ctx.state.error) return;
+  const promise = startSliceRead(storage, ctx, partIdx);
+  promise.catch(() => {});
+  prefetched.set(partIdx, promise);
+}
+
+function takeSlice(
+  storage: TelegramStorage,
+  ctx: UploadCtx,
+  prefetched: Map<number, Promise<Buffer>>,
+  partIdx: number,
+): Promise<Buffer> {
+  const existing = prefetched.get(partIdx);
+  if (existing) {
+    prefetched.delete(partIdx);
+    return existing;
+  }
+  return startSliceRead(storage, ctx, partIdx);
+}
+
 TelegramStorage.prototype._runUploadWorker = async function (this: TelegramStorage, ctx: UploadCtx): Promise<void> {
+  const prefetched = getPrefetchMap(ctx);
+  const resumeState = PART_RESUME_STATE.get(ctx);
   while (!ctx.state.error) {
     if (ctx.waitIfPaused) await ctx.waitIfPaused();
     if (ctx.isCancelled && ctx.isCancelled()) {
@@ -141,16 +218,22 @@ TelegramStorage.prototype._runUploadWorker = async function (this: TelegramStora
     }
     const partIdx = ctx.state.next++;
     if (partIdx >= ctx.partCount) return;
+    if (resumeState && resumeState.completed.has(partIdx)) {
+      ctx.state.uploaded += Math.min(ctx.partSize, ctx.size - partIdx * ctx.partSize);
+      if (ctx.onProgress) ctx.onProgress(Math.min(1, ctx.state.uploaded / ctx.size));
+      continue;
+    }
     try {
-      const begin = partIdx * ctx.partSize;
-      const len = Math.min(ctx.partSize, ctx.size - begin);
-      const bytes = await this._readFileSlice(ctx.fh, ctx.localPath, begin, len);
+      const currentRead = takeSlice(this, ctx, prefetched, partIdx);
+      prefetchNextSlice(this, ctx, prefetched, partIdx + 1);
+      const bytes = await currentRead;
       if (ctx.waitIfPaused) await ctx.waitIfPaused();
       if (ctx.isCancelled && ctx.isCancelled()) throw abortUploadError();
       const req = ctx.isLarge
         ? new Api.upload.SaveBigFilePart({ fileId: ctx.fileId, filePart: partIdx, fileTotalParts: ctx.partCount, bytes })
         : new Api.upload.SaveFilePart({ fileId: ctx.fileId, filePart: partIdx, bytes });
       await this._sendPartWithRetry(req, ctx.state, ctx.isCancelled, ctx.waitIfPaused);
+      if (resumeState && resumeState.tracker) await resumeState.tracker.markCompleted(partIdx);
       ctx.state.uploaded += bytes.length;
       if (ctx.onProgress) ctx.onProgress(Math.min(1, ctx.state.uploaded / ctx.size));
     } catch (e) {
@@ -170,26 +253,42 @@ TelegramStorage.prototype._uploadParts = async function (
   waitIfPaused?: () => Promise<void>
 ): Promise<unknown> {
   const t0 = Date.now();
-  const pool = this._mediaPoolFor();
+  const botPool = this._botPoolFor();
   const isLarge = size > LARGE_FILE_THRESHOLD;
-  let partSize = normalizePartSizeKib(this.tuning.partSizeKib) * KB;
-  if (Math.ceil(size / partSize) > UPLOAD_MAX_PARTS) {
-    const upgraded = VALID_PART_SIZES_KIB.find((kib) => Math.ceil(size / (kib * KB)) <= UPLOAD_MAX_PARTS);
-    partSize = (upgraded ?? (UPLOAD_PART_SIZE / KB)) * KB;
-  }
+  const partSize = Math.min(UPLOAD_PART_SIZE, normalizePartSizeKib(this.tuning.partSizeKib) * KB);
   const partCount = Math.max(1, Math.ceil(size / partSize));
-  this.log(`Upload iniciado: ${name} (${(size / KB).toFixed(0)} KiB, ${partCount} parte(s) de ${(partSize / KB).toFixed(0)} KiB, ${Math.min(partCount, pool.laneCount)} worker(s))`);
-  const fileId = readBigIntFromBuffer(generateRandomBytes(8), true, true);
+  const workerCount = Math.min(partCount, botPool.laneCount);
+  this.log(`Upload iniciado: ${name} (${(size / KB).toFixed(0)} KiB, ${partCount} parte(s) de ${(partSize / KB).toFixed(0)} KiB, ${workerCount} worker(s))`);
+
+  const cpStore = this._partCheckpointStore;
+  const trackParts = Boolean(cpStore && cpStore.shouldTrack(size));
+  const prefixSha256 = trackParts ? await computePrefixSha256(localPath) : '';
+  const fileId = trackParts
+    ? deriveDeterministicFileId(prefixSha256, name, size, partSize)
+    : readBigIntFromBuffer(generateRandomBytes(8), true, true);
+  const completed = trackParts
+    ? await cpStore!.prepareResume({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, prefixSha256 })
+    : new Set<number>();
+  const tracker = trackParts
+    ? cpStore!.createTracker({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, prefixSha256, completedParts: completed })
+    : null;
+
   const fh = await fs.promises.open(localPath, 'r');
   const state: UploadState = { uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0 };
   const ctx: UploadCtx = { fh, localPath, size, partSize, partCount, fileId, isLarge, state, onProgress, isCancelled, waitIfPaused };
+  if (tracker) PART_RESUME_STATE.set(ctx, { completed, tracker });
   try {
-    const workers = Math.min(partCount, pool.laneCount);
-    await Promise.allSettled(Array.from({ length: workers }, () => this._runUploadWorker(ctx)));
+    await Promise.allSettled(Array.from({ length: workerCount }, () => this._runUploadWorker(ctx)));
   } finally {
+    PREFETCH_BUFFERS.delete(ctx);
+    PART_RESUME_STATE.delete(ctx);
     await fh.close().catch(() => {});
   }
-  if (state.error) throw state.error;
+  if (state.error) {
+    if (tracker) await tracker.flush().catch(() => {});
+    throw state.error;
+  }
+  if (tracker) await tracker.finish();
   if (stats) {
     Object.assign(stats, {
       partSize,

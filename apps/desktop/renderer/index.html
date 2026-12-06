@@ -1176,6 +1176,27 @@
             </p>
           </div>
 
+          <div class="subcard-cache">
+            <div class="subcard-cache-top">
+              <div>
+                <div class="flex-ico-gap8">
+                  <b>Pool Multi-Bot (aceleração de upload)</b>
+                  <span class="badge-green-sm" id="optBotTokensBadge">0 bots</span>
+                </div>
+                <small class="hint">Opcional. Cole tokens de bots do Telegram (um por linha ou separados por vírgula) para acelerar envios em paralelo. <strong>Importante: os bots devem ser administradores do canal privado do cofre.</strong></small>
+              </div>
+            </div>
+            <div class="calib-rows">
+              <label for="optBotTokens" class="sr-only">Tokens de bots aceleradores</label>
+              <textarea id="optBotTokens" class="mono-val" rows="3" placeholder="123456789:ABC... (um por linha ou separados por vírgula)" aria-label="Tokens de bots aceleradores"></textarea>
+              <div class="actions-row">
+                <button type="button" class="prim" id="btnSaveBotTokens">Salvar tokens</button>
+                <button type="button" class="sec" id="btnClearBotTokens">Limpar tokens</button>
+                <span class="hint mono-val" id="optBotTokensStatus">Nenhum bot configurado</span>
+              </div>
+            </div>
+          </div>
+
           <!-- Calibragem avançada (config.tuning) — Preset de perfil -->
           <div class="subcard-cache">
             <div class="subcard-cache-top">

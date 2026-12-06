@@ -93,6 +93,7 @@ export function createOptionsManager(engine: Engine): OptionsManager {
     hasApi: () => Boolean(engine._api()),
     setMiniaturas: (enabled) => engine.setMiniaturas(enabled),
     setTuning: (tuning) => { if (engine.tg) engine.tg.tuning = tuning; },
+    setBotTokens: (tokens) => engine.setBotTokens(tokens),
     mount: (letter) => engine.mount(letter),
     unmount: () => engine.unmount(),
     startServer: () => engine._startServer(),

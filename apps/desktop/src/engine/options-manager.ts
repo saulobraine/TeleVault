@@ -28,6 +28,8 @@ export interface RuntimeOptions {
   syncRootPath: string;
   partSizeMib: number;
   tuning: SerializableTuning;
+  botTokenCount: number;
+  botTokensMasked: string[];
 }
 
 interface OptionsManagerDeps {
@@ -43,6 +45,7 @@ interface OptionsManagerDeps {
   hasApi: () => boolean;
   setMiniaturas: (enabled: boolean) => void;
   setTuning?: (tuning: Tuning) => void;
+  setBotTokens?: (tokens: string[]) => void;
   mount: (letter?: string) => Promise<unknown>;
   unmount: () => Promise<void>;
   startServer: () => Promise<void>;
@@ -57,6 +60,28 @@ function sanitizeDriveLetter(raw: unknown): string | null {
 
 function clampCacheGb(raw: unknown): number {
   return Math.max(1, Math.min(500, Number(raw) || 10));
+}
+
+function normalizeBotTokens(raw: unknown): string[] {
+  const items = Array.isArray(raw)
+    ? raw
+    : (typeof raw === 'string' ? raw.split(/[\r\n,]+/) : []);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    const token = typeof item === 'string' ? item.trim() : '';
+    if (!token || seen.has(token)) continue;
+    seen.add(token);
+    out.push(token);
+  }
+  return out;
+}
+
+function maskBotToken(token: string): string {
+  if (token.length <= 10) return '****';
+  const colonIdx = token.indexOf(':');
+  const prefixLen = colonIdx > 0 ? Math.min(colonIdx, 6) : 4;
+  return `${token.slice(0, prefixLen)}...${token.slice(-4)}`;
 }
 
 async function moveEntry(src: string, dst: string): Promise<void> {
@@ -111,6 +136,7 @@ export class OptionsManager {
     const mountMode = cfg.modoMontagem || cfg.mountMode || 'auto';
     const syncRootPath = cfg.syncRootPath || '';
     const resolvedTuning = this._resolveConfigTuning(cfg);
+    const botTokens = normalizeBotTokens(cfg.botTokens);
     return {
       autoMount: cfg.autoMount !== false,
       autoStart: cfg.autoStart === true,
@@ -124,6 +150,8 @@ export class OptionsManager {
       syncRootPath,
       partSizeMib: resolvedTuning.logicalPartMib,
       tuning: toSerializableTuning(resolvedTuning),
+      botTokenCount: botTokens.length,
+      botTokensMasked: botTokens.map(maskBotToken),
     };
   }
 
@@ -150,6 +178,11 @@ export class OptionsManager {
       : ('transfers' in o ? o.transfers : undefined);
     if (rawTransfers !== undefined) {
       cfg.transfersSimultaneas = clampTransfers(rawTransfers);
+    }
+    if ('botTokens' in o && o.botTokens !== undefined) {
+      const tokens = normalizeBotTokens(o.botTokens);
+      cfg.botTokens = tokens;
+      this.deps.setBotTokens?.(tokens);
     }
   }
 

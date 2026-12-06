@@ -162,9 +162,7 @@ test('uploadFile re-tenta a mídia com o MESMO handle e não re-sobe o arquivo',
   }
 });
 
-test('_uploadParts honra partSize de 1024 KiB quando o tuning pede', async () => {
-  // O teto de 512 KiB fazia arquivos acima de ~2 GB estourarem o limite de
-  // 4000 partes do Telegram (FILE_PARTS_INVALID). 1 MiB agora é aceito.
+test('_uploadParts blinda partSize MTProto em no maximo 512 KiB mesmo com tuning 1024/2048', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tdc-up-'));
   try {
     const size = 2 * 1024 * 1024 + 17;
@@ -176,9 +174,9 @@ test('_uploadParts honra partSize de 1024 KiB quando o tuning pede', async () =>
     installPool(tg, { isConnected: () => true, async send(req) { recebidas.push(req); } });
     const stats = {};
     await tg._uploadParts(p, size, 'cap.bin', null, stats);
-    assert.equal(stats.partSize, 1024 * 1024);
-    assert.equal(recebidas.length, 3);
-    assert.ok(recebidas.every((r) => r.bytes.length <= 1024 * 1024));
+    assert.equal(stats.partSize, 512 * 1024);
+    assert.equal(recebidas.length, 5);
+    assert.ok(recebidas.every((r) => r.bytes.length <= 512 * 1024));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

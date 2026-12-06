@@ -383,6 +383,7 @@ export class Engine {
       cacheDir: path.join(this.dataDir, 'previas'),
     });
     this.tg.tuning = resolveTuning(this.config.tuning);
+    this.tg._botTokens = Array.isArray(this.config.botTokens) ? [...this.config.botTokens] : [];
   }
 
   async _afterLogin(): Promise<void> {
@@ -798,6 +799,15 @@ export class Engine {
     if (!ligado) this.miniaturas.parar();
     if (ligado && this.mounter.mode === 'rclone') this.miniaturas.iniciar(2000);
     this._emit();
+  }
+
+  setBotTokens(tokens: string[]): void {
+    const next = Array.isArray(tokens) ? [...tokens] : [];
+    this.config.botTokens = next;
+    if (this.tg) {
+      this.tg._botTokens = next;
+      this.tg._botPool = null;
+    }
   }
 
   setCacheSize(gb: unknown): void {

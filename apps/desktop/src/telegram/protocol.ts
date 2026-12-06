@@ -184,6 +184,7 @@ export interface TelegramStorageOptions {
   session?: string | null;
   log?: (...args: unknown[]) => void;
   cacheDir?: string | null;
+  partCheckpointDir?: string | null;
   onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
 }
 
