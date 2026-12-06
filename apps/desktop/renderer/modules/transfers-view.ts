@@ -520,10 +520,9 @@ namespace TeleVaultUI {
       return actions;
     }
 
-    private _openTarget(method: string, targetPath: string): void {
-      const raw = this._ipc.raw as unknown as Record<string, ((p: string) => void) | undefined>;
-      const fn = raw[method];
-      if (fn) fn(targetPath);
+    private _openTarget(method: 'openDriveFile' | 'openDriveFolder', targetPath: string): void {
+      const fn = this._ipc.raw[method];
+      if (fn) void fn(targetPath);
     }
 
     private _resolveActiveMode(item: TransferActivityItem): string {

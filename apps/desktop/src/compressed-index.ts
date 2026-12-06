@@ -4,8 +4,14 @@
 
 import * as zlib from 'node:zlib';
 
+interface ZstdCapableZlib {
+  zstdCompressSync?: (buf: Uint8Array) => Buffer;
+  zstdDecompressSync?: (buf: Uint8Array) => Buffer;
+}
+
+const zstdZlib: ZstdCapableZlib = zlib;
 // zstd landed in node:zlib in recent Node versions; probe the function itself.
-const ZSTD_AVAILABLE = typeof (zlib as unknown as Record<string, unknown>).zstdCompressSync === 'function';
+const ZSTD_AVAILABLE = typeof zstdZlib.zstdCompressSync === 'function';
 
 export const COMPRESSED_INDEX_MAGIC = Buffer.from('TVLZ1', 'ascii');
 export const COMPRESSED_INDEX_VERSION = 1;

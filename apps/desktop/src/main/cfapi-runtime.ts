@@ -598,13 +598,14 @@ export class CfApiRuntime {
   }
 
   private async _bootRuntime(server: NonNullable<Engine['server']>): Promise<boolean> {
+    const tg = this._engine.tg;
+    if (!tg) return false;
     fs.mkdirSync(this._cfg.syncRootPath, { recursive: true });
-    type ManagerCfg = ConstructorParameters<typeof CfApiManager>[0];
     const manager = new CfApiManager({
       syncRootPath: this._cfg.syncRootPath,
       driveServer: server,
-      telegramStorage: this._engine.tg as unknown as ManagerCfg['telegramStorage'],
-      indexStore: this._engine.index as unknown as ManagerCfg['indexStore'],
+      telegramStorage: tg,
+      indexStore: this._engine.index,
       log: this._cfg.log,
       onFileClosed: (event) => this._forwardLifecycleEvent(event),
       onDeleteCompleted: (event) => this._forwardLifecycleEvent(event),
@@ -655,7 +656,7 @@ export class CfApiRuntime {
 
     this._lifecycle = new CfApiLifecycle({
       syncRootPath: this._cfg.syncRootPath,
-      fs: createWatchFs() as unknown as ConstructorParameters<typeof CfApiLifecycle>[0]['fs'],
+      fs: createWatchFs(),
       uploads: bridge,
       placeholders: bridge,
       suppressed: suppressedPaths,

@@ -156,7 +156,7 @@ export interface IterMessagesOptions {
 
 /** Client surface used by this module (wraps GramJS). */
 export interface TgClient {
-  session: { dcId?: number; save(): string };
+  session: { dcId?: number; save(): string; invalidateDc?(dcId: number): boolean };
   setLogLevel(level: string): void;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
