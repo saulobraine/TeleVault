@@ -1,7 +1,9 @@
 'use strict';
 
 import * as fs from 'node:fs';
+import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { WEBDAV_CACHE_DIR_RE } from '../mount/constants';
 
 export interface DirtyVfsEntry {
@@ -13,6 +15,7 @@ export interface DirtyVfsEntry {
 export interface VfsDirtyDrainerOptions {
   getCacheDir: () => string;
   uploadFile: (entry: DirtyVfsEntry) => Promise<void>;
+  scanEntries?: (cacheDir: string) => Promise<DirtyVfsEntry[]>;
   maxConcurrent?: number;
   log?: (...args: unknown[]) => void;
   onProgress?: () => void;
@@ -79,6 +82,34 @@ export function scanDirtyVfsEntries(cacheDir: string): DirtyVfsEntry[] {
   return results;
 }
 
+/** Runs `scanDirtyVfsEntries` inside an isolated worker thread so large caches never block Electron's main thread. */
+export function spawnVfsScanWorker(cacheDir: string): Promise<DirtyVfsEntry[]> {
+  return new Promise((resolve, reject) => {
+    const workerPath = path.join(__dirname, 'vfs-scan-worker.js');
+    const worker = new Worker(workerPath, { workerData: { cacheDir } });
+    let settled = false;
+
+    const finish = (fn: () => void): void => {
+      if (settled) return;
+      settled = true;
+      fn();
+    };
+
+    worker.once('message', (msg: { ok?: boolean; entries?: DirtyVfsEntry[]; error?: string }) => {
+      if (msg?.ok) {
+        finish(() => resolve(Array.isArray(msg.entries) ? msg.entries : []));
+        return;
+      }
+      finish(() => reject(new Error(msg?.error || 'VFS scan worker failed')));
+    });
+
+    worker.once('error', (err) => finish(() => reject(err)));
+    worker.once('exit', (code) => {
+      if (code !== 0) finish(() => reject(new Error(`VFS scan worker exited with code ${code}`)));
+    });
+  });
+}
+
 /** Marks a `vfsMeta` JSON file as `Dirty: false` atomically (with direct fallback). */
 export function markVfsEntryClean(metaPath: string): void {
   const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as Record<string, unknown>;
@@ -91,6 +122,21 @@ export function markVfsEntryClean(metaPath: string): void {
   } catch {
     try { fs.rmSync(tmpPath, { force: true }); } catch {}
     fs.writeFileSync(metaPath, serialized, 'utf8');
+  }
+}
+
+/** Asynchronously marks a `vfsMeta` JSON file as `Dirty: false` without blocking the main thread. */
+export async function markVfsEntryCleanAsync(metaPath: string): Promise<void> {
+  const parsed = JSON.parse(await fsp.readFile(metaPath, 'utf8')) as Record<string, unknown>;
+  parsed.Dirty = false;
+  const serialized = JSON.stringify(parsed);
+  const tmpPath = `${metaPath}.tmp.${process.pid}.${Date.now()}`;
+  try {
+    await fsp.writeFile(tmpPath, serialized, 'utf8');
+    await fsp.rename(tmpPath, metaPath);
+  } catch {
+    await fsp.rm(tmpPath, { force: true }).catch(() => {});
+    await fsp.writeFile(metaPath, serialized, 'utf8');
   }
 }
 
@@ -119,7 +165,8 @@ export class VfsDirtyDrainer {
 
   private async _drain(): Promise<void> {
     const cacheDir = this._opts.getCacheDir();
-    const queue = scanDirtyVfsEntries(cacheDir);
+    const scan = this._opts.scanEntries ?? spawnVfsScanWorker;
+    const queue = await scan(cacheDir);
     if (queue.length === 0) return;
 
     this._opts.log?.(`[vfs-drain] ${queue.length} arquivo(s) pendente(s) em vfsMeta; iniciando envio.`);
@@ -133,7 +180,7 @@ export class VfsDirtyDrainer {
         const entry = queue[idx];
         try {
           await this._opts.uploadFile(entry);
-          markVfsEntryClean(entry.metaPath);
+          await markVfsEntryCleanAsync(entry.metaPath);
           this._opts.onProgress?.();
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);

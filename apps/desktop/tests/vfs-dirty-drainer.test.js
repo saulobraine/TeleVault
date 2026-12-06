@@ -9,7 +9,9 @@ const path = require('node:path');
 
 const {
   scanDirtyVfsEntries,
+  spawnVfsScanWorker,
   markVfsEntryClean,
+  markVfsEntryCleanAsync,
   VfsDirtyDrainer,
 } = require('../src/engine/vfs-dirty-drainer');
 const { uploadFileToDriveServer } = require('../src/main/ipc/upload-actions');
@@ -149,4 +151,47 @@ test('TelemetryCollector reflete queda de pendingSyncCount ao marcar Dirty:false
   await new Promise((r) => setTimeout(r, 100));
   const after = collector.collect(opts);
   assert.equal(after.pendingSyncCount, 0);
+});
+
+test('VfsDirtyDrainer escaneia via worker_threads sem bloquear timer de 10ms na thread principal e limpa via markVfsEntryCleanAsync', async (t) => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-worker-'));
+  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+
+  const entries = [];
+  for (let i = 0; i < 60; i++) {
+    entries.push(createVfsFixture(
+      cacheDir,
+      ['：webdav{60LBI}', `Sub [${i % 5}]`, `file-${i}.bin`],
+      `payload-${i}`,
+      { Dirty: true },
+    ));
+  }
+
+  let timerTicks = 0;
+  const interval = setInterval(() => { timerTicks++; }, 10);
+  t.after(() => clearInterval(interval));
+
+  const uploaded = [];
+  const drainer = new VfsDirtyDrainer({
+    getCacheDir: () => cacheDir,
+    scanEntries: (dir) => spawnVfsScanWorker(dir),
+    uploadFile: async (entry) => {
+      uploaded.push(entry.remotePath);
+      await new Promise((r) => setTimeout(r, 2));
+    },
+    maxConcurrent: 4,
+    log: () => {},
+  });
+
+  await drainer.trigger();
+  assert.equal(uploaded.length, 60);
+  assert.ok(timerTicks >= 1, `expected main-thread 10ms timer to tick while worker scanned/drained, got ${timerTicks}`);
+
+  for (const item of entries) {
+    assert.equal(JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty, false);
+  }
+
+  const direct = createVfsFixture(cacheDir, ['：webdav{60LBI}', 'direct.bin'], 'x', { Dirty: true });
+  await markVfsEntryCleanAsync(direct.metaPath);
+  assert.equal(JSON.parse(fs.readFileSync(direct.metaPath, 'utf8')).Dirty, false);
 });
