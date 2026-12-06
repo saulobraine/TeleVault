@@ -235,6 +235,9 @@ async function runUploadWithSlot(
   try {
     await sendPartsSequentially(ctx, reqPath, state, store, tracker, isCancelled, waitIfPaused);
     return { id: tracker.id, started: tracker.started };
+  } catch (err) {
+    tracker.error = err instanceof Error ? err.message : String(err);
+    throw err;
   } finally {
     slot.tracker = null;
     ctx._untrack(tracker);

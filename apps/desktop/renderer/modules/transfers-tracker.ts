@@ -90,19 +90,28 @@ namespace TeleVaultUI {
     return { text: 'Pendente', cls: 'part-badge pending' };
   }
 
+  function hasSnapshotError(item: TransferActivityItem | TransferSnapshot): boolean {
+    if ('status' in item && item.status === 'error') return true;
+    if (item.error) return true;
+    return Array.isArray(item.partsState) && item.partsState.some((part) => part.status === 'error' || Boolean(part.error));
+  }
+
   export class TransferHistoryTracker {
     private _previousActive: Map<string, TransferSnapshot>;
     private _localHistory: LocalHistoryEntry[];
+    private _localErrors: LocalHistoryEntry[];
     private _cancelledKeys: Set<string>;
 
     constructor() {
       this._previousActive = new Map();
       this._localHistory = [];
+      this._localErrors = [];
       this._cancelledKeys = new Set();
     }
 
     clearLocal(): void {
       this._localHistory = [];
+      this._localErrors = [];
       this._cancelledKeys.clear();
     }
 
@@ -123,9 +132,18 @@ namespace TeleVaultUI {
     mergedHistory(serverHistory?: TransferActivityItem[]): TransferHistoryEntry[] {
       const merged = new Map<string, TransferHistoryEntry>();
       for (const item of [...(serverHistory || []), ...this._localHistory]) {
+        if (hasSnapshotError(item)) continue;
         merged.set(this._historyKey(item), this._normalizeHistoryItem(item));
       }
       return [...merged.values()].slice(-MAX_HISTORY_ITEMS);
+    }
+
+    errorHistory(): TransferActivityItem[] {
+      return this._localErrors.map((entry) => ({
+        ...entry,
+        status: 'error',
+        error: entry.error || entry.partsState?.find((p) => p.error)?.error || 'Falha na transferência',
+      }));
     }
 
     private _historyKey(item: TransferActivityItem | TransferSnapshot): string {
@@ -146,7 +164,7 @@ namespace TeleVaultUI {
     }
 
     private _snapshotItem(item: TransferActivityItem): TransferSnapshot {
-      return {
+      const snap: TransferSnapshot = {
         id: item.id,
         type: item.type || '',
         name: item.name || item.path || 'arquivo',
@@ -156,6 +174,9 @@ namespace TeleVaultUI {
         hash: item.hash || item.sha256 || '',
         started: item.started || null,
       };
+      if (item.error) snap.error = item.error;
+      if (Array.isArray(item.partsState)) snap.partsState = item.partsState.map((part) => ({ ...part }));
+      return snap;
     }
 
     private _hasMembershipChanged(currentMap: Map<string, TransferSnapshot>): boolean {
@@ -170,10 +191,20 @@ namespace TeleVaultUI {
       }
     }
 
+    private _appendError(key: string, prev: TransferSnapshot): void {
+      if (prev.id != null && this._localErrors.some((h) => h.id === prev.id)) return;
+      this._localErrors.push({ ...prev, id: prev.id ?? key, ts: Date.now() });
+      if (this._localErrors.length > MAX_HISTORY_ITEMS) this._localErrors = this._localErrors.slice(-MAX_HISTORY_ITEMS);
+    }
+
     private _appendCompleted(key: string, prev: TransferSnapshot): void {
       if (this._cancelledKeys.has(key) || (prev.id != null && this._cancelledKeys.has(String(prev.id)))) {
         this._cancelledKeys.delete(key);
         if (prev.id != null) this._cancelledKeys.delete(String(prev.id));
+        return;
+      }
+      if (hasSnapshotError(prev)) {
+        this._appendError(key, prev);
         return;
       }
       if (prev.id != null && this._localHistory.some((h) => h.id === prev.id)) return;

@@ -148,7 +148,10 @@ namespace TeleVaultUI {
       const history = this._tracker.mergedHistory(state.transferHistory);
       const uploads = active.filter((a) => /envi|up/i.test(a.type || ''));
       const downloads = active.filter((a) => /baix|down/i.test(a.type || ''));
-      const errors = active.filter((a) => this._isTransferError(a));
+      const activeErrors = active.filter((a) => this._isTransferError(a));
+      const localErrors = typeof this._tracker.errorHistory === 'function' ? this._tracker.errorHistory() : [];
+      const seenErrorIds = new Set(activeErrors.map((e) => String(e.id ?? e.name ?? '')));
+      const errors = [...activeErrors, ...localErrors.filter((e) => !seenErrorIds.has(String(e.id ?? e.name ?? '')))];
 
       this._renderHeaderCounts(state, active, history, uploads, downloads, errors);
       const filtered = this._filterItems(active, history, uploads, downloads, errors);

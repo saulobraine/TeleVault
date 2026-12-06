@@ -112,6 +112,7 @@ export interface TransferTracker {
   total: number;
   started: number;
   speedBps: number;
+  error?: string;
   paused?: boolean;
   manualPaused?: boolean;
   warning?: number;
