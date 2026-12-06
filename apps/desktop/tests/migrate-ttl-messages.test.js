@@ -13,6 +13,7 @@ const {
   parseMasterKey,
   loadMigrationConfig,
   migrateTtlMessages,
+  exitElectronIfActive,
 } = require('../scripts/migrate-ttl-messages');
 
 function createTempIndex(nodesInit) {
@@ -324,4 +325,57 @@ test('loadMigrationConfig usa app.whenReady + loadConfig no Electron e converte 
   assert.equal(loadedNode.apiHash, 'env-hash');
   assert.equal(loadedNode.session, 'env-session');
   assert.equal(loadedNode.masterKey, null);
+});
+
+test('loadMigrationConfig define app.setName(TeleVault) e app.setPath(userData) antes de whenReady e exitElectronIfActive usa app.exit', async () => {
+  const order = [];
+  const electronApp = {
+    getPath: (name) => (name === 'appData' ? 'C:\\Users\\test\\AppData\\Roaming' : ''),
+    setName: (name) => { order.push(`setName:${name}`); },
+    setPath: (name, value) => { order.push(`setPath:${name}:${value}`); },
+    whenReady: async () => { order.push('whenReady'); },
+    exit: (code) => { order.push(`exit:${code}`); },
+  };
+
+  await loadMigrationConfig('C:\\fake\\config.json', {
+    isElectron: true,
+    electronApp,
+    loadElectronConfig: (cfgPath) => {
+      order.push(`loadConfig:${cfgPath}`);
+      return {
+        file: cfgPath,
+        data: { apiId: 1, apiHash: 'h', session: 's', channel: { id: '1' } },
+      };
+    },
+  });
+
+  assert.deepEqual(order, [
+    'setName:TeleVault',
+    `setPath:userData:${path.join('C:\\Users\\test\\AppData\\Roaming', 'TeleVault')}`,
+    'whenReady',
+    'loadConfig:C:\\fake\\config.json',
+  ]);
+
+  const customOrder = [];
+  await loadMigrationConfig('C:\\custom\\config.json', {
+    isElectron: true,
+    userDataDir: 'C:\\custom\\TeleVaultData',
+    electronApp: {
+      ...electronApp,
+      setName: (name) => { customOrder.push(`setName:${name}`); },
+      setPath: (name, value) => { customOrder.push(`setPath:${name}:${value}`); },
+      whenReady: async () => { customOrder.push('whenReady'); },
+    },
+    loadElectronConfig: () => ({ file: 'x', data: { apiId: 1, apiHash: 'h', session: 's', channel: { id: '1' } } }),
+  });
+  assert.deepEqual(customOrder, [
+    'setName:TeleVault',
+    'setPath:userData:C:\\custom\\TeleVaultData',
+    'whenReady',
+  ]);
+
+  exitElectronIfActive(0, { isElectron: true, electronApp });
+  exitElectronIfActive(1, { isElectron: true, electronApp });
+  assert.ok(order.includes('exit:0'));
+  assert.ok(order.includes('exit:1'));
 });
