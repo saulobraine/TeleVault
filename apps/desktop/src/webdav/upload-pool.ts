@@ -120,7 +120,7 @@ export class UploadPool {
       const shouldPause = i >= this.maxUploads;
       const wasPaused = slot.paused;
       if (shouldPause) slot.pause();
-      else slot.resume();
+      if (!shouldPause) slot.resume();
       if (slot.paused !== wasPaused) changed = true;
     }
     if (changed) this._onActivity();

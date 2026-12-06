@@ -158,7 +158,7 @@ namespace TeleVaultUI {
     private _onRowClick(rawEv: AuditEventRaw, id: string, wrap: HTMLElement, btn: HTMLButtonElement): void {
       const nextExpanded = !this._expandedIds.has(id);
       if (nextExpanded) this._expandedIds.add(id);
-      else this._expandedIds.delete(id);
+      if (!nextExpanded) this._expandedIds.delete(id);
       btn.setAttribute('aria-expanded', String(nextExpanded));
       const panel = wrap.querySelector('.aud-row-accordion');
       if (panel) panel.classList.toggle('hidden', !nextExpanded);

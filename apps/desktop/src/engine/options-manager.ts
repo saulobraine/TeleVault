@@ -200,16 +200,7 @@ export class OptionsManager {
       }
     }
     const rawMode = 'modoMontagem' in o ? o.modoMontagem : ('mountMode' in o ? o.mountMode : undefined);
-    if (process.platform === 'win32') {
-      cfg.modoMontagem = 'cfapi';
-      cfg.mountMode = 'cfapi';
-    } else if (rawMode !== undefined) {
-      const mode = String(rawMode || 'auto');
-      if (mode === 'auto' || mode === 'rclone' || mode === 'cfapi') {
-        cfg.modoMontagem = mode;
-        cfg.mountMode = mode;
-      }
-    }
+    this._applyMountModeField(cfg, rawMode);
     const rawPartMib = 'partSizeMib' in o
       ? o.partSizeMib
       : ('logicalPartMib' in o ? o.logicalPartMib : undefined);
@@ -233,20 +224,10 @@ export class OptionsManager {
       : {};
     const merged: Record<string, unknown> = { ...existing, ...incoming };
     if ('partSizeKib' in o && o.partSizeKib !== undefined) merged.partSizeKib = o.partSizeKib;
-    if ('partSizeMib' in o || 'logicalPartMib' in o) {
-      merged.logicalPartMib = cfg.partSizeMib;
-    } else if (incoming.logicalPartMib !== undefined || incoming.partSizeMib !== undefined) {
-      merged.logicalPartMib = clampLogicalPartMib(incoming.logicalPartMib ?? incoming.partSizeMib);
-    } else if (cfg.partSizeMib !== undefined) {
-      merged.logicalPartMib = cfg.partSizeMib;
-    }
-    if ('transfersSimultaneas' in o || 'transfers' in o) {
-      merged.transfers = cfg.transfersSimultaneas;
-    } else if (incoming.transfers !== undefined) {
-      merged.transfers = clampTransfers(incoming.transfers);
-    } else if (cfg.transfersSimultaneas !== undefined) {
-      merged.transfers = cfg.transfersSimultaneas;
-    }
+    const nextLogical = this._resolveLogicalPartMibField(o, incoming, cfg);
+    if (nextLogical !== undefined) merged.logicalPartMib = nextLogical;
+    const nextTransfers = this._resolveTransfersField(o, incoming, cfg);
+    if (nextTransfers !== undefined) merged.transfers = nextTransfers;
 
     const nextTuning = resolveTuning(merged);
     cfg.tuning = toSerializableTuning(nextTuning);
@@ -258,6 +239,42 @@ export class OptionsManager {
       server.setMaxUploads(nextTuning.transfers);
     }
     this.deps.setTuning?.(nextTuning);
+  }
+
+  private _applyMountModeField(cfg: EngineConfig, rawMode: unknown): void {
+    if (process.platform === 'win32') {
+      cfg.modoMontagem = 'cfapi';
+      cfg.mountMode = 'cfapi';
+      return;
+    }
+    if (rawMode === undefined) return;
+    const mode = String(rawMode || 'auto');
+    if (mode === 'auto' || mode === 'rclone' || mode === 'cfapi') {
+      cfg.modoMontagem = mode;
+      cfg.mountMode = mode;
+    }
+  }
+
+  private _resolveLogicalPartMibField(
+    o: Record<string, unknown>,
+    incoming: Record<string, unknown>,
+    cfg: EngineConfig,
+  ): unknown {
+    if ('partSizeMib' in o || 'logicalPartMib' in o) return cfg.partSizeMib;
+    if (incoming.logicalPartMib !== undefined || incoming.partSizeMib !== undefined) {
+      return clampLogicalPartMib(incoming.logicalPartMib ?? incoming.partSizeMib);
+    }
+    return cfg.partSizeMib;
+  }
+
+  private _resolveTransfersField(
+    o: Record<string, unknown>,
+    incoming: Record<string, unknown>,
+    cfg: EngineConfig,
+  ): unknown {
+    if ('transfersSimultaneas' in o || 'transfers' in o) return cfg.transfersSimultaneas;
+    if (incoming.transfers !== undefined) return clampTransfers(incoming.transfers);
+    return cfg.transfersSimultaneas;
   }
 
   _applySyncRootOption(o: Record<string, unknown>, cfg: EngineConfig): void {

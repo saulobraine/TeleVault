@@ -338,8 +338,12 @@ namespace TeleVaultUI {
       btn.append(isExpanded ? Icons.chevronDown('ico-13') : Icons.chevronRight('ico-13'));
       btn.addEventListener('click', (event) => {
         event.stopPropagation();
-        if (this._expandedFolders.has(folderPath)) this._expandedFolders.delete(folderPath);
-        else this._expandedFolders.add(folderPath);
+        if (this._expandedFolders.has(folderPath)) {
+          this._expandedFolders.delete(folderPath);
+          this._renderFolderTree();
+          return;
+        }
+        this._expandedFolders.add(folderPath);
         this._renderFolderTree();
       });
       return btn;
@@ -537,7 +541,7 @@ namespace TeleVaultUI {
 
     private _toggleSelect(entryPath: string, checked: boolean): void {
       if (checked) this._selectedPaths.add(entryPath);
-      else this._selectedPaths.delete(entryPath);
+      if (!checked) this._selectedPaths.delete(entryPath);
       this._syncSelectionBar();
     }
 

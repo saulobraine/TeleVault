@@ -393,23 +393,29 @@ namespace TeleVaultUI {
       const field = OptionsView.TUNING_FIELDS.find((f) => f.id === id);
       const current = Number(inp.value);
       const base = Number.isFinite(current) ? current : (field ? field.def : 0);
-      let next: number;
-      if (id === 'optPartSize') {
-        const sizes = OptionsView.VALID_PART_SIZES_KIB;
-        let idx = sizes.findIndex((s) => s >= base);
-        if (idx === -1) idx = sizes.length - 1;
-        else if (sizes[idx] > base && step < 0) idx = Math.max(0, idx - 1);
-        const targetIdx = Math.max(0, Math.min(sizes.length - 1, idx + (step > 0 ? 1 : -1)));
-        next = sizes[targetIdx];
-      } else {
-        const min = Number(inp.min);
-        const max = Number(inp.max);
-        next = base + step;
-        if (Number.isFinite(min)) next = Math.max(min, next);
-        if (Number.isFinite(max)) next = Math.min(max, next);
-      }
+      const next = id === 'optPartSize'
+        ? this._stepPartSizeValue(base, step)
+        : this._stepClampedNumericValue(inp, base, step);
       inp.value = OptionsView._formatNum(next);
       this.saveCurrent({ silent: true });
+    }
+
+    private _stepPartSizeValue(base: number, step: number): number {
+      const sizes = OptionsView.VALID_PART_SIZES_KIB;
+      let idx = sizes.findIndex((s) => s >= base);
+      if (idx === -1) idx = sizes.length - 1;
+      if (sizes[idx] > base && step < 0) idx = Math.max(0, idx - 1);
+      const targetIdx = Math.max(0, Math.min(sizes.length - 1, idx + (step > 0 ? 1 : -1)));
+      return sizes[targetIdx];
+    }
+
+    private _stepClampedNumericValue(inp: HTMLInputElement, base: number, step: number): number {
+      const min = Number(inp.min);
+      const max = Number(inp.max);
+      let next = base + step;
+      if (Number.isFinite(min)) next = Math.max(min, next);
+      if (Number.isFinite(max)) next = Math.min(max, next);
+      return next;
     }
 
     private _applyProfile(name: string): void {

@@ -137,7 +137,7 @@ export class ApplicationBootstrap {
     const logDir = path.join(this._dataDir, 'logs');
     this._logger = new FileLogger({ logDir, prefix: 'main', retentionDays: 14 });
     setupCrashGuard(
-      (line: string) => { this._logger?.log(line); console.error(line); },
+      (line: string) => { this._logger?.log(line); this._logger?.flush(); },
       path.join(this._dataDir, 'crash-reports'),
     );
     app.on('before-quit', () => this._logger?.flush());
@@ -197,11 +197,6 @@ export class ApplicationBootstrap {
     // A packaged Windows GUI app has no attached console: writing to stdout
     // raises EPIPE and, unguarded, takes the whole process down. The file
     // logger is the only output that can be relied on.
-    try {
-      console.log(line);
-    } catch {
-      // no console: the file log below is the record
-    }
     if (!this._logger) return;
     this._logger.log(line);
     // Startup/crash diagnosis is worthless buffered: a dying process never flushes.
@@ -382,7 +377,7 @@ export class ApplicationBootstrap {
     engine.mount().then(() => {
       if (process.platform !== 'win32' && engine.mounter.letter) return engine.refreshLetters();
     }).catch((err: unknown) => {
-      console.error('Falha ao montar:', err instanceof Error ? err.message : String(err));
+      this._log(`Falha ao montar: ${err instanceof Error ? err.message : String(err)}`);
     });
   }
 

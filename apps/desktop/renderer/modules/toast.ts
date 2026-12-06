@@ -44,10 +44,12 @@ namespace TeleVaultUI {
       const id = this._nextId++;
       const element = this._createToast(message, variant);
       root.appendChild(element);
+      const show = (): void => { element.classList.add('tv-toast-in'); };
       if (typeof window.requestAnimationFrame === 'function') {
-        window.requestAnimationFrame(() => element.classList.add('tv-toast-in'));
-      } else {
-        element.classList.add('tv-toast-in');
+        window.requestAnimationFrame(show);
+      }
+      if (typeof window.requestAnimationFrame !== 'function') {
+        show();
       }
       const ms = duration ?? (variant === 'error' ? 7000 : 3500);
       const timer = setTimeout(() => this._dismiss(id), ms);
