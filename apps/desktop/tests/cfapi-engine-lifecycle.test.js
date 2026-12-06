@@ -200,13 +200,7 @@ test('saveOptions aplica ciclo de vida limpo ao trocar modoMontagem e syncRootPa
   const rcloneCalls = attachMounterSpy(engine);
 
   await engine.mount('T');
-  assert.equal(engine.state().mounted.mode, 'rclone');
-
-  // rclone -> cfapi
-  await engine.saveOptions({ modoMontagem: 'cfapi', syncRootPath: initialRoot });
-  assert.equal(rcloneCalls.some((c) => c.op === 'rclone_unmount'), true);
-  assert.equal(controller.running, true);
-  assert.deepEqual(engine.state().mounted, { letter: '', mode: 'cfapi', mountPath: initialRoot });
+  assert.equal(engine.state().mounted.mode, 'cfapi');
 
   // cfapi syncRootPath change while mounted
   await engine.saveOptions({ modoMontagem: 'cfapi', syncRootPath: nextRoot });
@@ -218,10 +212,11 @@ test('saveOptions aplica ciclo de vida limpo ao trocar modoMontagem e syncRootPa
   assert.ok(restartIdx > setPathIdx, 'Deve reiniciar CfApi no novo syncRootPath');
   assert.deepEqual(engine.state().mounted, { letter: '', mode: 'cfapi', mountPath: nextRoot });
 
-  // cfapi -> rclone
+  // win32 ignores rclone and stays in cfapi
   await engine.saveOptions({ modoMontagem: 'rclone' });
-  assert.equal(controller.running, false);
-  assert.equal(engine.state().mounted.mode, 'rclone');
+  assert.equal(rcloneCalls.length, 0);
+  assert.equal(controller.running, true);
+  assert.equal(engine.state().mounted.mode, 'cfapi');
 });
 
 test('ipc-handlers: montar, desmontar, vaultBloquear, sair e salvarOpcoes respeitam cfapi e validam syncRootPath', async (t) => {

@@ -190,6 +190,7 @@ export class Engine {
   }
 
   _configuredMountMode(): string {
+    if (process.platform === 'win32') return 'cfapi';
     return String(this.config.modoMontagem || this.config.mountMode || 'auto');
   }
 
@@ -704,6 +705,24 @@ export class Engine {
     if (this.mounter.letter || this._isNativeMounted()) return this.state();
 
     const statusBefore = this.status;
+    if (process.platform === 'win32') {
+      if (!this._nativeMount) {
+        throw new Error('Controlador nativo Cloud Files (CfApi) indisponível no Windows.');
+      }
+      const started = await this._startNativeMount();
+      if (this._isMountInvalidated(statusBefore)) {
+        await this._nativeMount.stop().catch(() => {});
+        throw new Error('Montagem cancelada: cofre bloqueado ou sessão desconectada durante a montagem.');
+      }
+      if (!started) {
+        throw new Error('Falha ao iniciar a pasta sincronizada via Cloud Files API (CfApi) no Windows.');
+      }
+      this.status = 'montado';
+      this.log(`Pasta sincronizada montada em ${this._nativeMount.syncRootPath} (modo nativo).`);
+      this._emit();
+      return this.state();
+    }
+
     if (this._configuredMountMode() === 'cfapi' && this._nativeMount) {
       const started = await this._startNativeMount();
       if (this._isMountInvalidated(statusBefore)) {
@@ -720,12 +739,8 @@ export class Engine {
 
     await this._resolveDriveLetter(letter);
 
-    const isLinux = process.platform !== 'win32';
-    let mountPath: string | undefined;
-    if (isLinux) {
-      const cfgMount = this.config.mountPath;
-      mountPath = typeof cfgMount === 'string' && cfgMount ? cfgMount : path.join(require('os').homedir(), brand.volumeLabel);
-    }
+    const cfgMount = this.config.mountPath;
+    const mountPath = typeof cfgMount === 'string' && cfgMount ? cfgMount : path.join(require('os').homedir(), brand.volumeLabel);
 
     const res = await this._mountWithFallback(mountPath);
     if (this._isMountInvalidated(statusBefore)) {
@@ -743,7 +758,9 @@ export class Engine {
     this.miniaturas.parar();
     if (this._mountPromise) await this._mountPromise.catch(() => {});
     await this._nativeMount?.stop().catch(() => {});
-    await this.mounter.unmount();
+    if (process.platform !== 'win32' || this.mounter.letter) {
+      await this.mounter.unmount();
+    }
     this._resetMountedStatus();
     this.log('Unidade desmontada.');
     this._emit();

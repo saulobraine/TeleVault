@@ -133,7 +133,9 @@ export class OptionsManager {
     const cacheGb = cfg.cacheSizeGB || 10;
     const cacheDir = cfg.pastaCache || cfg.cacheDir || this.deps.getMounter().cacheDir || this.defaultCacheDir();
     const letter = cfg.letraPreferida || cfg.letter || 'T';
-    const mountMode = cfg.modoMontagem || cfg.mountMode || 'auto';
+    const mountMode = process.platform === 'win32'
+      ? 'cfapi'
+      : (cfg.modoMontagem || cfg.mountMode || 'auto');
     const syncRootPath = cfg.syncRootPath || '';
     const resolvedTuning = this._resolveConfigTuning(cfg);
     const botTokens = normalizeBotTokens(cfg.botTokens);
@@ -198,7 +200,10 @@ export class OptionsManager {
       }
     }
     const rawMode = 'modoMontagem' in o ? o.modoMontagem : ('mountMode' in o ? o.mountMode : undefined);
-    if (rawMode !== undefined) {
+    if (process.platform === 'win32') {
+      cfg.modoMontagem = 'cfapi';
+      cfg.mountMode = 'cfapi';
+    } else if (rawMode !== undefined) {
       const mode = String(rawMode || 'auto');
       if (mode === 'auto' || mode === 'rclone' || mode === 'cfapi') {
         cfg.modoMontagem = mode;

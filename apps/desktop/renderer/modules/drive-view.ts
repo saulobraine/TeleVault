@@ -114,6 +114,8 @@ namespace TeleVaultUI {
       this._dom.setText('pillReadyIo', this._resolveReadyIoLabel(mounted, mounting, nativeMode));
       const select = this._dom.byId<HTMLSelectElement>('driveLetterSelect');
       if (select) select.disabled = !!mounted || !canMount || mounting || nativeMode;
+      this._dom.toggleHidden('driveLetterLabel', nativeMode);
+      this._dom.toggleHidden('driveLetterSelectWrap', nativeMode);
       this._dom.toggleHidden('winfspNotice', hasWinfsp || nativeMode);
     }
 
@@ -158,7 +160,7 @@ namespace TeleVaultUI {
     private _resolvePartitionLabel(state: RendererState, mounted: MountedInfo | null | undefined): string {
       if (this._isNativeMode(state, mounted)) {
         const syncPath = this._resolveSyncRootPath(state, mounted);
-        return syncPath ? `PASTA ${syncPath}` : 'PASTA NATIVA (CLOUD FILES)';
+        return syncPath ? `PASTA ${syncPath}` : 'CLOUD FILES API (NATIVO)';
       }
       const letter = (mounted && mounted.letter) || state.letter || 'T';
       return `PARTIÇÃO ${letter}:\\WINFSP`;

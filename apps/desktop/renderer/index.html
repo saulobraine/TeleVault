@@ -470,7 +470,7 @@
             <svg class="ico-20 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="12" y1="7" x2="12" y2="11"/><line x1="12" y1="14" x2="12.01" y2="14"/></svg>
             <div>
               <b id="ghostTitle">Unidade T:\ (TeleVault) aguardando montagem</b>
-              <small>Driver WinFsp v2.0 · Sistema de Arquivos Virtual Cifrado</small>
+              <small id="driveEngineBadge">Cloud Files API (Nativo) · Sistema de Arquivos Virtual Cifrado</small>
             </div>
           </div>
           <span class="badge-err-sm flex-ico">
@@ -552,8 +552,8 @@
 
           <div class="drive-controls">
             <div class="drive-letter-wrap">
-              <label class="drive-letter" for="driveLetterSelect">Letra da unidade:</label>
-              <div class="select-wrap">
+              <label class="drive-letter" id="driveLetterLabel" for="driveLetterSelect">Letra da unidade:</label>
+              <div class="select-wrap" id="driveLetterSelectWrap">
                 <select id="driveLetterSelect"></select>
                 <svg class="select-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
               </div>

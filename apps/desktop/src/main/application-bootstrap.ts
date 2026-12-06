@@ -156,7 +156,8 @@ export class ApplicationBootstrap {
     const engine = this._engine;
     if (!this._tray || !engine) return;
     const mounted = Boolean(engine.mounter.letter) || Boolean(this._cfapi?.running);
-    const configuredNative = (engine.config?.mountMode || engine.config?.modoMontagem) === 'cfapi';
+    const configuredNative = process.platform === 'win32'
+      || (engine.config?.mountMode || engine.config?.modoMontagem) === 'cfapi';
     const mode = engine.mounter.letter
       ? engine.mounter.mode
       : (this._cfapi?.running || configuredNative ? 'cfapi' : null);
@@ -343,7 +344,7 @@ export class ApplicationBootstrap {
     if (this._cfapi?.running || engine.mounter.letter) return;
 
     engine.mount().then(() => {
-      if (engine.mounter.letter) return engine.refreshLetters();
+      if (process.platform !== 'win32' && engine.mounter.letter) return engine.refreshLetters();
     }).catch((err: unknown) => {
       console.error('Falha ao montar:', err instanceof Error ? err.message : String(err));
     });

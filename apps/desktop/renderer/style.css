@@ -791,7 +791,7 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .kpi-number b { font-size: 28px; font-weight: 600; letter-spacing: -0.02em; color: var(--texto); font-variant-numeric: tabular-nums; line-height: 1.15; display: inline-flex; align-items: baseline; gap: 5px; }
 .kpi-unit { font-size: 18px; font-weight: 400; color: var(--suave); }
 .kpi-val-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.kpi-sub { font-size: 11.5px; color: var(--suave); margin-top: 3px; }
+.kpi-sub { font-size: 11.5px; color: var(--suave); margin-top: 6px; }
 .kpi-footer { display: flex; justify-content: space-between; align-items: center; font: 500 10.5px/12px "JetBrains Mono", Consolas, monospace; color: var(--suave); padding-top: 4px; }
 
 /* Transfers Rich Rows */
@@ -1656,6 +1656,18 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .account-2cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .subcard-account-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 12px; }
 .import-key-box { display: flex; flex-direction: column; gap: 8px; background: var(--lowest); border-radius: 8px; padding: 10px; }
+#optBotTokens {
+  width: 100%;
+  background: var(--lowest);
+  color: var(--texto);
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+#optBotTokens:focus { outline: none; border-color: var(--ciano); }
 .options-footer-meta { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font: 500 10.5px/14px "JetBrains Mono", Consolas, monospace; color: var(--suave); padding: 2px 4px 12px; }
 
 /* TELA 6: Registro */

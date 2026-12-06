@@ -29,6 +29,32 @@ function attachMounterSpy(engine, { initialLetter = null, initialMode = null } =
   engine.mounter.letter = initialLetter;
   engine.mounter.mode = initialMode;
 
+  let nativeRunning = Boolean(initialLetter);
+  let syncRootPath = path.join(engine.dataDir, 'TeleVault');
+  engine.setNativeMount({
+    get running() { return nativeRunning; },
+    get syncRootPath() { return syncRootPath; },
+    setSyncRootPath(next) { syncRootPath = next; },
+    async start() {
+      calls.push({
+        op: 'mount',
+        opts: {
+          letter: engine.config.letraPreferida || engine.config.letter || 'T',
+          cacheSizeGB: engine.config.cacheSizeGB || 10,
+        },
+        cacheDir: engine.mounter.cacheDir,
+      });
+      nativeRunning = true;
+      return true;
+    },
+    async stop() {
+      if (nativeRunning || engine.mounter.letter) {
+        calls.push({ op: 'unmount', letter: engine.mounter.letter });
+      }
+      nativeRunning = false;
+    },
+  });
+
   engine.mounter.mount = async (opts) => {
     calls.push({ op: 'mount', opts: { ...opts }, cacheDir: engine.mounter.cacheDir });
     engine.mounter.letter = opts.letter || 'T';
@@ -37,7 +63,6 @@ function attachMounterSpy(engine, { initialLetter = null, initialMode = null } =
   };
 
   engine.mounter.unmount = async () => {
-    calls.push({ op: 'unmount', letter: engine.mounter.letter });
     engine.mounter.letter = null;
     engine.mounter.mode = null;
   };
