@@ -11,7 +11,7 @@ import {
   type CheckpointPart,
   type UploadCheckpoint,
 } from './upload-checkpoint';
-import type { DriveContext, ErrorLike, IsCancelledFn, PutPartMeta, PutState, TransferTracker, UploadSlot } from './types';
+import type { DriveContext, ErrorLike, IsCancelledFn, PartProgressState, PutPartMeta, PutState, TransferTracker, UploadSlot } from './types';
 
 function abortError(): Error {
   return Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
@@ -221,6 +221,7 @@ async function runUploadWithSlot(
   await prepareResumeOrCleanStale(ctx, reqPath, state, store, masterKey, isCancelled);
 
   const tracker = ctx._track('enviando', baseOf(reqPath), state.totalEnc, reqPath);
+  tracker.partsState = initPartsState(state);
   slot.tracker = tracker;
   if (state.recvAt.manualPaused) slot.setManualPause(true);
   if (slot.paused) {
@@ -254,6 +255,30 @@ export async function uploadEncryptedParts(
   }
 }
 
+function initPartsState(state: PutState): PartProgressState[] {
+  const totalParts = state.partsMeta.length;
+  return state.partsMeta.map((pt, idx) => {
+    const resumed = state.uploadedParts[idx];
+    if (resumed) {
+      return {
+        partIndex: pt.partIndex,
+        totalParts,
+        plainSize: pt.plainSize,
+        doneBytes: pt.plainSize,
+        status: 'done',
+        msgId: resumed.msgId,
+      };
+    }
+    return {
+      partIndex: pt.partIndex,
+      totalParts,
+      plainSize: pt.plainSize,
+      doneBytes: 0,
+      status: 'pending',
+    };
+  });
+}
+
 async function sendPartsSequentially(
   ctx: DriveContext,
   reqPath: string,
@@ -269,24 +294,55 @@ async function sendPartsSequentially(
     tracker.done = sent;
     tracker._sampleDone = sent;
   }
+  const partsState = tracker.partsState || initPartsState(state);
+  tracker.partsState = partsState;
+
   for (let i = startIndex; i < state.partsMeta.length; i++) {
     const pt = state.partsMeta[i];
+    const partEntry = partsState[i];
     await waitIfPaused();
     if (isCancelled()) throw abortError();
     if (ctx.getVaultEpoch() !== state.startEpoch || !ctx.getMasterKey()) throw lockedError();
     if (pt.plainSize === 0 || pt.encSize === 0) continue;
 
+    if (partEntry) {
+      partEntry.status = 'uploading';
+      partEntry.doneBytes = 0;
+      ctx.onActivity();
+    }
+
     const partName = `${state.fileId}.p${pt.partIndex}.bin`;
-    const res = await ctx.storage!.uploadFile(
-      pt.filePath,
-      partName,
-      '',
-      (frac) => tracker.set(sent + Math.round(frac * pt.encSize)),
-      state.ref,
-      isCancelled,
-      waitIfPaused,
-    );
+    let res: { msgId: number; size: number };
+    try {
+      res = await ctx.storage!.uploadFile(
+        pt.filePath,
+        partName,
+        '',
+        (frac) => {
+          if (partEntry) {
+            partEntry.doneBytes = Math.min(pt.plainSize, Math.round(frac * pt.plainSize));
+          }
+          tracker.set(sent + Math.round(frac * pt.encSize));
+        },
+        state.ref,
+        isCancelled,
+        waitIfPaused,
+      );
+    } catch (err) {
+      if (partEntry) {
+        partEntry.status = 'error';
+        partEntry.error = (err as ErrorLike).message || String(err);
+        ctx.onActivity();
+      }
+      throw err;
+    }
     sent += pt.encSize;
+    if (partEntry) {
+      partEntry.status = 'done';
+      partEntry.doneBytes = pt.plainSize;
+      partEntry.msgId = res.msgId;
+      ctx.onActivity();
+    }
     const entry: IndexPart = { msgId: res.msgId, size: pt.plainSize, encSize: pt.encSize };
     if (state.ref) Object.assign(entry, { chat: state.ref, dono: true });
     state.uploadedParts.push(entry);

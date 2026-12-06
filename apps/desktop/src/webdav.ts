@@ -15,6 +15,7 @@ export { validatePutTarget, receiveAndEncryptPut, cleanupPutParts } from './webd
 export { uploadEncryptedParts, rollbackUploadedParts, createCheckpointStore } from './webdav/put-upload';
 export { UploadCheckpointStore, checkpointPartsToIndexParts } from './webdav/upload-checkpoint';
 export type { CheckpointPart, UploadCheckpoint, CheckpointMatchTarget } from './webdav/upload-checkpoint';
+export type { PartProgressState, PartProgressStatus } from './webdav/types';
 export { rawPathname, stripTokenPrefix, isAuthorized } from './webdav/paths';
 export { readBody } from './webdav/body';
 export { parseByteRange } from './webdav/range';
