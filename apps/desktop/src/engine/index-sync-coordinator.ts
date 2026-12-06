@@ -1,0 +1,300 @@
+'use strict';
+// Coordinates multi-device 3-way index merging, Telegram chat sync, and folder-channel sync.
+import fs = require('node:fs');
+import path = require('node:path');
+import brand = require('../brand');
+import { keyOf, norm } from '../index-store';
+import { importChats as importarConversas, listMissingMedia as listarFaltantes, mergeIndices as mesclarIndices } from '../sync';
+import type { IndexStore, IndexNode, IndexPart, ChatRef, FolderChannelEntry, SyncChatEntry, IndexMeta, IndexJson } from '../index-store';
+import type { TelegramStorage, DialogEntry, FindIndexResult } from '../telegram';
+import type { EngineConfig } from './engine-types';
+
+export interface CoordinatorFolders {
+  list(): Array<{ chave: string; path: string; title: string; off: boolean; apagado: boolean; arquivos: number; bytes: number }>;
+  topLevelFolder(path: unknown): string | null;
+  entryFor(top: string | null): FolderChannelEntry | null;
+  folderMap(): Record<string, FolderChannelEntry>;
+  processPending(): Promise<void>;
+  detectChannels(): Promise<void>;
+  importChannels(): Promise<number>;
+  verifyDeleted(): Promise<void>;
+  reactivate(key: string): FolderChannelEntry;
+  pending: Set<string>;
+}
+
+export interface CoordinatorServer {
+  _deleteOrphans(parts: IndexPart[]): Promise<void>;
+}
+
+/** A dialog row that carries an opt-in flag, as written by listDialogs(). */
+export type SyncDialogEntry = DialogEntry & { on?: boolean; jaSincronizada?: boolean };
+
+export interface IndexSyncCoordinatorDeps {
+  dataDir: string;
+  index: IndexStore;
+  pastas: CoordinatorFolders;
+  getConfig: () => EngineConfig;
+  saveConfig: (cfg: EngineConfig) => void;
+  getTg: () => TelegramStorage | null;
+  getServer: () => CoordinatorServer | null;
+  getMasterKey: () => Buffer | null;
+  setRemoteLockedIndex: (remote: FindIndexResult | null) => void;
+  isStopping: () => boolean;
+  serial: <T>(fn: () => Promise<T>) => Promise<T>;
+  log: (...args: unknown[]) => void;
+  emit: () => void;
+  audit: (type: string, detail: string, meta: Record<string, unknown>) => void;
+}
+
+export class IndexSyncCoordinator {
+  deps: IndexSyncCoordinatorDeps;
+  syncPromise: Promise<unknown> | null;
+  syncProgress: Record<string, unknown> | null;
+  lastCheckAt: number | null;
+  missingMedia: Record<string, unknown> | null;
+
+  constructor(deps: IndexSyncCoordinatorDeps) {
+    this.deps = deps;
+    this.syncPromise = null;
+    this.syncProgress = null;
+    this.lastCheckAt = null;
+    this.missingMedia = null;
+  }
+
+  baseIndexPath(): string {
+    return path.join(this.deps.dataDir, brand.baseIndexFileName);
+  }
+
+  readBase(): IndexJson | null {
+    try {
+      return JSON.parse(fs.readFileSync(this.baseIndexPath(), 'utf8')) as IndexJson;
+    } catch {
+      return null;
+    }
+  }
+
+  writeBase(json: IndexJson): void {
+    try {
+      fs.writeFileSync(this.baseIndexPath(), JSON.stringify(json));
+    } catch {}
+  }
+
+  applyRemote(remote: FindIndexResult): void {
+    const { index } = this.deps;
+    const cfg = this.deps.getConfig();
+    const { json, igualAoRemoto } = mesclarIndices(this.readBase(), index.toJSON(), remote.data);
+    const beforeCount = index.stats().files;
+    index.fromJSON(json);
+    index.saveNow();
+    if (remote.data) this.writeBase(remote.data);
+    cfg.lastBackupMsgId = remote.msgId;
+    if (index.meta.vault) cfg.vault = index.meta.vault;
+    this.deps.saveConfig(cfg);
+    if (!igualAoRemoto) index.changed();
+    const delta = index.stats().files - beforeCount;
+    this.deps.log(`Mudanças de outro computador aplicadas (${delta >= 0 ? '+' : ''}${delta} arquivos).`);
+    this.deps.emit();
+  }
+
+  fetchChanges(): Promise<boolean> {
+    return this.deps.serial(async () => {
+      const tg = this.deps.getTg();
+      if (!tg || !tg.peer) return false;
+      const cfg = this.deps.getConfig();
+      const remote = await tg.findLatestIndex(cfg.lastBackupMsgId, this.deps.getMasterKey());
+      this.lastCheckAt = Date.now();
+      if (!remote || remote.same) { this.deps.emit(); return false; }
+      if (remote.locked) {
+        this.deps.setRemoteLockedIndex(remote);
+        this.deps.emit();
+        return false;
+      }
+      this.applyRemote(remote);
+      return true;
+    });
+  }
+
+  syncInfo(): Record<string, unknown> {
+    const sy = this.deps.index.meta.sync || {};
+    const chats = Object.values((sy.chats || {}) as Record<string, SyncChatEntry>);
+    const cfg = this.deps.getConfig();
+    return {
+      rodando: !!this.syncPromise,
+      progresso: this.syncProgress || null,
+      ultimo: sy.ultimo || null,
+      marcadas: chats.filter((c) => c.on).length,
+      auto: cfg.syncAuto !== false,
+      ultimaBusca: this.lastCheckAt || null,
+      pastas: this.deps.pastas.list(),
+      pastasCanais: cfg.pastasCanais === true,
+      faltantesSync: this.missingMedia || null,
+    };
+  }
+
+  async listMissingSync(opts: { maxPorConversa?: number } = {}): Promise<Record<string, unknown>> {
+    const tg = this.deps.getTg();
+    if (!tg) throw new Error('Conecte ao Telegram primeiro.');
+    const chats = Object.values((this.deps.index.meta.sync?.chats || {}) as Record<string, SyncChatEntry>)
+      .filter((c) => c.on)
+      .map((c) => ({ ...c, title: c.title || 'Conversa' }));
+    const list: typeof chats = [...chats];
+    if (this.deps.getConfig().pastasCanais === true) {
+      for (const entry of Object.values((this.deps.index.meta.pastas || {}) as Record<string, FolderChannelEntry>)) {
+        if (entry && !entry.off && entry.ref) {
+          list.push({ key: `pasta:${entry.path}`, title: entry.title || entry.path, ref: entry.ref, lastId: entry.lastId || 0 });
+        }
+      }
+    }
+    const res = await listarFaltantes(tg, this.deps.index, list, { maxPorConversa: opts.maxPorConversa });
+    this.missingMedia = res;
+    this.deps.emit();
+    return res;
+  }
+
+  async listDialogs(): Promise<SyncDialogEntry[]> {
+    const tg = this.deps.getTg();
+    if (!tg) throw new Error('Conecte ao Telegram primeiro.');
+    const folderIds = new Set(Object.values((this.deps.index.meta.pastas || {}) as Record<string, FolderChannelEntry>).map((e) => String(e.ref.id)));
+    const list: SyncDialogEntry[] = (await tg.listDialogs()).filter((c) => !(c.ref.type === 'channel' && folderIds.has(String(c.ref.id))));
+    const saved = this.deps.index.meta.sync?.chats;
+    for (const c of list) {
+      const s = saved?.[c.key];
+      c.on = s ? !!s.on : (!saved && (c.kind === 'salvas' || c.criador));
+      c.jaSincronizada = !!(s && s.lastId);
+    }
+    return list;
+  }
+
+  saveSync(opts: { conversas?: SyncDialogEntry[]; auto?: boolean }): Record<string, unknown> {
+    const meta = this.deps.index.meta;
+    meta.sync = meta.sync || {};
+    meta.sync.chats = meta.sync.chats || {};
+    for (const c of opts.conversas || []) {
+      const old = meta.sync.chats[c.key];
+      if (old && !!old.on === !!c.on && old.title === c.title) continue;
+      if (!old && !c.on) continue;
+      meta.sync.chats[c.key] = { ...(old || {}), key: c.key, title: c.title, kind: c.kind, ref: c.ref, on: !!c.on, at: Date.now() };
+    }
+    if (opts.auto !== undefined) {
+      const cfg = this.deps.getConfig();
+      cfg.syncAuto = !!opts.auto;
+      this.deps.saveConfig(cfg);
+    }
+    this.deps.index.changed();
+    return this.syncInfo();
+  }
+
+  async _executeSync(): Promise<number> {
+    await this.fetchChanges().catch((e) => this.deps.log('Não consegui buscar mudanças:', (e as Error).message));
+    if (this.deps.getConfig().pastasCanais === true) {
+      await this.runFolderCycle(true).catch((e) => this.deps.log('Pastas:', (e as { errorMessage?: string }).errorMessage || (e as Error).message));
+    }
+    const chats = Object.values((this.deps.index.meta.sync?.chats || {}) as Record<string, SyncChatEntry>)
+      .filter((c) => c.on)
+      .map((c) => ({ ...c, title: c.title || 'Conversa' }));
+    if (!chats.length) {
+      this.deps.index.meta.sync = this.deps.index.meta.sync || {};
+      this.deps.index.meta.sync.ultimo = Date.now();
+      this.deps.index.changed();
+      return 0;
+    }
+    const tg = this.deps.getTg();
+    if (!tg) return 0;
+    this.deps.log(`Sincronizando ${chats.length} conversa(s)...`);
+    this.deps.emit();
+    const count = await importarConversas(tg, this.deps.index, chats, {
+      log: this.deps.log,
+      progresso: (pr) => { this.syncProgress = pr; this.deps.emit(); },
+      cancelado: () => this.deps.isStopping(),
+    });
+    this.deps.index.meta.sync = this.deps.index.meta.sync || {};
+    this.deps.index.meta.sync.ultimo = Date.now();
+    this.missingMedia = null;
+    this.deps.index.changed();
+    this.deps.log(`Sincronização concluída: ${count} arquivo(s) novo(s) na unidade (pasta Telegram).`);
+    return count;
+  }
+
+  syncNow(): Promise<number> {
+    if (this.syncPromise) return this.syncPromise as Promise<number>;
+    this.syncPromise = this._executeSync()
+      .catch((e) => {
+        this.deps.log('Falha na sincronização:', (e as { errorMessage?: string }).errorMessage || (e as Error).message);
+        throw e;
+      })
+      .finally(() => {
+        this.syncPromise = null;
+        this.syncProgress = null;
+        this.deps.emit();
+      });
+    return this.syncPromise as Promise<number>;
+  }
+
+  runFolderCycle(complete: boolean): Promise<void> {
+    if (this.deps.getConfig().pastasCanais !== true) return Promise.resolve();
+    return this.deps.serial(async () => {
+      const tg = this.deps.getTg();
+      if (!tg || !tg.peer) return;
+      const meta = this.deps.index.meta;
+      if (!meta.pastasMigradas) {
+        this._markTopFoldersForMigration();
+        meta.pastasMigradas = true;
+        this.deps.index.changed();
+      }
+      await this.deps.pastas.processPending();
+      await this.deps.pastas.detectChannels();
+      await this.deps.pastas.importChannels();
+      if (complete) await this.deps.pastas.verifyDeleted();
+      this.deps.emit();
+    });
+  }
+
+  _markTopFoldersForMigration(): void {
+    for (const node of this.deps.index.list('/')) {
+      if (node.type !== 'dir') continue;
+      const top = this.deps.pastas.topLevelFolder(node.path);
+      if (top) this.deps.pastas.pending.add(top);
+    }
+  }
+
+  reactivateFolder(key: string): Record<string, unknown> {
+    const entry = this.deps.pastas.reactivate(key);
+    this.deps.log(`Pasta ${entry.path} de volta na unidade (canal "${entry.title}").`);
+    if (this.deps.getConfig().pastasCanais === true) this.runFolderCycle(false).catch(() => {});
+    return this.syncInfo();
+  }
+
+  async createFolderChannel(name: unknown): Promise<Record<string, unknown>> {
+    const tg = this.deps.getTg();
+    if (!tg || !tg.peer) throw new Error('Conecte ao Telegram antes de criar um canal de pasta.');
+    const clean = validateFolderChannelName(name);
+    const top = norm(`/${clean}`);
+    const k = keyOf(top);
+    const existing = this.deps.pastas.entryFor(top);
+    if (existing && !existing.off) throw new Error(`A pasta ${top} já possui um canal privado mapeado.`);
+    if (!this.deps.index.get(top)) this.deps.index.mkdirp(top);
+    const ref = await tg.createChannel(clean);
+    this.deps.pastas.folderMap()[k] = { path: top, title: clean, ref, lastId: 0, at: Date.now() };
+    this.deps.index.changed();
+    this.deps.audit('FOLDER_CHANNEL_CREATE', `Canal privado "${clean}" criado para ${top}`, { path: top, channelId: ref.id });
+    this.deps.log(`Canal privado "${clean}" criado e mapeado em ${top}.`);
+    this.deps.emit();
+    return { path: top, title: clean, ref, sync: this.syncInfo() };
+  }
+
+  async deleteOrphans(parts: IndexPart[]): Promise<void> {
+    const server = this.deps.getServer();
+    if (server && parts && parts.length) await server._deleteOrphans(parts);
+  }
+}
+
+function validateFolderChannelName(name: unknown): string {
+  const clean = String(name || '').trim().replace(/^[/\\]+|[/\\]+$/g, '');
+  if (!clean || clean === '.' || clean === '..' || /[/\\]/.test(clean)) {
+    throw new Error('Informe um nome válido para a pasta/canal.');
+  }
+  if (clean.toLowerCase() === 'telegram') {
+    throw new Error('O nome "Telegram" é reservado pelo sistema.');
+  }
+  return clean;
+}

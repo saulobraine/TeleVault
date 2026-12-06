@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Base theme - TeleVaultTheme is applied via Compose (TeleVaultTheme.kt) -->
+    <!-- This XML theme is only for splash/pre-compose initialization -->
+    <style name="Theme.TeleVault" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0A0E15</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+
+        <!-- Edge-to-edge -->
+        <item name="android:windowTranslucentStatus">false</item>
+        <item name="android:windowTranslucentNavigation">false</item>
+
+        <!-- Disable default ripple (we use custom) -->
+        <item name="android:colorControlHighlight">@android:color/transparent</item>
+    </style>
+
+    <!-- Splash theme (optional) -->
+    <style name="Theme.TeleVault.Splash" parent="Theme.TeleVault">
+        <item name="android:windowBackground">@drawable/splash_background</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+</resources>

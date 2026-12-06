@@ -1,0 +1,199 @@
+// GET/HEAD: resolve the file key, stream decrypted byte ranges and emit transfer events.
+import path = require('node:path');
+import type { IncomingMessage, ServerResponse, OutgoingHttpHeaders } from 'node:http';
+import * as cryptoMod from '../crypto';
+import { baseOf } from '../index-store';
+import type { IndexNode, IndexPart } from '../index-store';
+import { MIME_BY_EXT } from './constants';
+import { encodeHref, escapeXml, formatEtag } from './xml';
+import { parseByteRange } from './range';
+import type { DriveContext, ErrorLike, RangeInfo, ReadCryptoContext, TransferTracker } from './types';
+
+function resolveFileKey(ctx: DriveContext, res: ServerResponse, node: IndexNode): { ok: true; fileKey: Buffer | null } | { ok: false } {
+  if (!node.wrappedKey) return { ok: true, fileKey: null };
+  const masterKey = ctx.getMasterKey();
+  if (!masterKey) {
+    res.writeHead(423, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Cofre bloqueado');
+    return { ok: false };
+  }
+  try {
+    return { ok: true, fileKey: cryptoMod.unwrapFileKey(masterKey, node.wrappedKey as cryptoMod.EncryptedEnvelope, node.fileId ?? '') };
+  } catch (e) {
+    ctx.log('Falha ao decifrar chave do arquivo', node.path, (e as ErrorLike).message);
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Chave do arquivo inválida');
+    return { ok: false };
+  }
+}
+
+function buildDownloadHeaders(node: IndexNode, size: number, rangeInfo: RangeInfo): OutgoingHttpHeaders {
+  const ext = path.extname(node.path).toLowerCase();
+  const headers: OutgoingHttpHeaders = {
+    'Content-Type': MIME_BY_EXT[ext] || 'application/octet-stream',
+    'Content-Length': size === 0 ? 0 : rangeInfo.end - rangeInfo.start + 1,
+    'Accept-Ranges': 'bytes',
+    'Last-Modified': new Date(node.mtime!).toUTCString(),
+    ETag: formatEtag(node, size),
+  };
+  if (rangeInfo.status === 206) {
+    headers['Content-Range'] = `bytes ${rangeInfo.start}-${rangeInfo.end}/${size}`;
+  }
+  return headers;
+}
+
+async function streamPartSlice(
+  ctx: DriveContext,
+  res: ServerResponse,
+  node: IndexNode,
+  part: IndexPart,
+  partIndex: number,
+  slice: { s: number; e: number },
+  state: { aborted: boolean; fileKey: Buffer | null; startEpoch: number; tracker: TransferTracker; waitIfPaused: () => Promise<void> }
+): Promise<void> {
+  const cryptoCtx: ReadCryptoContext | null = state.fileKey
+    ? { fileKey: state.fileKey, fileId: node.fileId as string, partIndex }
+    : null;
+  for await (const buf of ctx.storage!.readRange(part, slice.s, slice.e, cryptoCtx)) {
+    await state.waitIfPaused();
+    if (state.aborted) break;
+    if (node.wrappedKey && (ctx.getVaultEpoch() !== state.startEpoch || !ctx.getMasterKey())) {
+      state.aborted = true;
+      res.destroy(Object.assign(new Error('Cofre bloqueado durante leitura'), { code: 'ELOCKED' }));
+      break;
+    }
+    state.tracker.set(state.tracker.done + buf.length);
+    if (Date.now() - (state.tracker.warning || 0) > 1000) {
+      state.tracker.warning = Date.now();
+      ctx.onActivity();
+    }
+    if (!res.write(buf)) await new Promise<void>((r) => { res.once('drain', r); res.once('close', r); });
+  }
+}
+
+async function streamDownload(
+  ctx: DriveContext,
+  res: ServerResponse,
+  node: IndexNode,
+  start: number,
+  end: number,
+  fileKey: Buffer | null,
+  startEpoch: number
+): Promise<void> {
+  const tracker = ctx._track('baixando', baseOf(node.path), end - start + 1, node.path);
+  let paused = false;
+  const resumeResolvers: Array<() => void> = [];
+  const wake = (): void => {
+    const list = resumeResolvers.splice(0);
+    for (const fn of list) fn();
+  };
+  const state = {
+    aborted: false,
+    fileKey,
+    startEpoch,
+    tracker,
+    waitIfPaused: (): Promise<void> => {
+      if (!paused || state.aborted) return Promise.resolve();
+      return new Promise<void>((resolve) => resumeResolvers.push(resolve));
+    },
+  };
+  res.on('close', () => {
+    state.aborted = true;
+    wake();
+  });
+  ctx.registerTransferControl(tracker.id, {
+    pause: () => {
+      if (paused) return true;
+      paused = true;
+      tracker.paused = true;
+      tracker.manualPaused = true;
+      tracker.speedBps = 0;
+      ctx.onActivity();
+      return true;
+    },
+    resume: () => {
+      if (!paused) return true;
+      paused = false;
+      tracker.paused = false;
+      tracker.manualPaused = false;
+      wake();
+      ctx.onActivity();
+      return true;
+    },
+    cancel: () => {
+      state.aborted = true;
+      wake();
+      if (!res.destroyed && !res.writableEnded) res.destroy();
+    },
+  });
+  try {
+    let partStart = 0;
+    const parts = node.parts || [];
+    for (let i = 0; i < parts.length && !state.aborted; i++) {
+      const part = parts[i];
+      const partEnd = partStart + (part.size || 0) - 1;
+      if (partEnd >= start && partStart <= end) {
+        const slice = { s: Math.max(start, partStart) - partStart, e: Math.min(end, partEnd) - partStart };
+        await streamPartSlice(ctx, res, node, part, i, slice, state);
+      }
+      partStart += part.size || 0;
+    }
+    if (state.aborted) return;
+    res.end();
+    ctx.onTransferComplete({
+      id: tracker.id,
+      type: 'concluído',
+      direction: 'download',
+      name: tracker.name,
+      path: node.path,
+      done: tracker.done || (end - start + 1),
+      total: end - start + 1,
+      started: tracker.started,
+      finishedAt: Date.now(),
+      ts: Date.now(),
+    });
+  } catch (e) {
+    ctx.log('Falha ao ler', node.path, (e as ErrorLike).message);
+    res.destroy(e instanceof Error ? e : new Error(String(e)));
+  } finally {
+    ctx._untrack(tracker);
+  }
+}
+
+function serveDirectoryHtml(ctx: DriveContext, req: IncomingMessage, res: ServerResponse, node: IndexNode): void {
+  const items = ctx.index.list(node.path)
+    .map((c) => `<li><a href="${escapeXml(encodeHref(c.path, c.type === 'dir'))}">${escapeXml(baseOf(c.path))}${c.type === 'dir' ? '/' : ''}</a></li>`)
+    .join('');
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(req.method === 'HEAD' ? '' : `<!doctype html><meta charset="utf-8"><h3>${escapeXml(node.path)}</h3><ul>${items}</ul>`);
+}
+
+export async function handleGet(ctx: DriveContext, req: IncomingMessage, res: ServerResponse, reqPath: string): Promise<void> {
+  const node = ctx.index.get(reqPath);
+  if (!node) { res.writeHead(404); res.end(); return; }
+  if (node.type === 'dir') return serveDirectoryHtml(ctx, req, res, node);
+
+  const startEpoch = ctx.getVaultEpoch();
+  const keyRes = resolveFileKey(ctx, res, node);
+  if (!keyRes.ok) return;
+
+  try {
+    const size = node.size || 0;
+    const rangeInfo = parseByteRange(req.headers.range, size);
+    if ('invalid' in rangeInfo) {
+      res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+      res.end();
+      return;
+    }
+    if (req.method !== 'HEAD' && size > 0 && typeof ctx.storage?.readRange !== 'function') {
+      res.writeHead(503, { 'Retry-After': '1', 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Telegram ainda conectando');
+      return;
+    }
+    res.writeHead(rangeInfo.status, buildDownloadHeaders(node, size, rangeInfo));
+    if (req.method === 'HEAD' || size === 0) { res.end(); return; }
+    await streamDownload(ctx, res, node, rangeInfo.start, rangeInfo.end, keyRes.fileKey, startEpoch);
+  } finally {
+    if (keyRes.fileKey) keyRes.fileKey.fill(0);
+  }
+}

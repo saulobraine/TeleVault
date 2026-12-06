@@ -1,0 +1,243 @@
+'use strict';
+// Dedicated upload transport: ONE multiplexed MTProto sender plus a SINGLE
+// global adaptive rate gate shared by every part/media send.
+//
+// Why one global gate and not one limiter per "lane": FLOOD_WAIT is per
+// account/DC, so N independent limiters add their rates together and then
+// re-fire as a synchronised burst -> constant flood. One gate (see
+// ChunkRateLimiter, AIMD) caps the aggregate rate and pauses everything on a
+// flood, while still allowing a small amount of concurrency.
+//
+// MTProto already multiplexes over one TCP connection and opening N sockets to
+// the same DC risks AUTH_KEY_DUPLICATED, so there is exactly one sender.
+import { ChunkRateLimiter } from '../chunk-rate-limiter';
+import type { TgSender } from './protocol';
+import {
+  UPLOAD_CONCURRENCY,
+  UPLOAD_MIN_INTERVAL_MS,
+  UPLOAD_START_INTERVAL_MS,
+  UPLOAD_MAX_INTERVAL_MS,
+  UPLOAD_FLOOD_INTERVAL_MS,
+  UPLOAD_FLOOD_MARGIN_MS,
+  UPLOAD_JITTER_MS,
+  UPLOAD_FLOOD_COOLDOWN_MS,
+} from './protocol';
+
+/** Minimal client surface needed to resolve the upload sender. */
+export interface SenderProvider {
+  getSender(dcId?: number): Promise<TgSender>;
+}
+
+export interface MediaDcPoolOptions {
+  client: SenderProvider;
+  /** Target upload DC. Falsy => main session DC. */
+  dcId?: number | null;
+  /** Current session DC. When equal to `dcId`, isolation is unavailable. */
+  mainDcId?: number | null;
+  /** Logical concurrency over the single sender. Default {@link UPLOAD_CONCURRENCY}. */
+  lanes?: number;
+  /** Piso do intervalo entre inícios (ms). */
+  minIntervalMs?: number;
+  /** Intervalo inicial adaptativo (ms). */
+  startIntervalMs?: number;
+  /** Teto do intervalo adaptativo (ms). */
+  maxIntervalMs?: number;
+  /** Intervalo imposto logo após flood (ms). */
+  floodIntervalMs?: number;
+  /** Margem somada ao `retry_after` na pausa global (ms). */
+  floodMarginMs?: number;
+  /** Jitter anti-rajada (ms). */
+  jitterMs?: number;
+  /** Regime conservador (1 worker) após flood (ms). */
+  cooldownMs?: number;
+  /** Fator multiplicativo do intervalo em cada flood. */
+  increaseFactor?: number;
+  /** Fator de recuo do intervalo por sequência limpa. */
+  decayFactor?: number;
+  /** Envios limpos necessários para cada recuo. */
+  decayEvery?: number;
+  log?: (...args: unknown[]) => void;
+  /** Injetável para testes determinísticos. */
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** Opaque handle returned by {@link MediaDcConnectionPool.acquire}. */
+export interface PoolLane {
+  readonly index: number;
+}
+
+export interface LaneStats {
+  index: number;
+  inFlight: number;
+  floods: number;
+  pausedRemainingMs: number;
+}
+
+export interface MediaDcPoolStats {
+  isolated: boolean;
+  resolved: boolean;
+  laneCount: number;
+  totalInFlight: number;
+  intervalMs: number;
+  concurrency: number;
+  floods: number;
+  lanes: LaneStats[];
+}
+
+interface LaneState extends PoolLane {
+  inFlight: number;
+}
+
+/**
+ * Least-busy lane scheduler over a single upload sender, backed by ONE shared
+ * adaptive rate gate.
+ *
+ * - `acquire()` reserves the least-busy lane, waits the global cadence/pause,
+ *   and returns a handle; `release(lane)` frees it.
+ * - `notifyFlood()` pauses the WHOLE gate for `retry_after` + margin and raises
+ *   the interval (AIMD). `notifySuccess()` slowly lowers it again.
+ */
+export class MediaDcConnectionPool {
+  private readonly _client: SenderProvider;
+  private readonly _dcId: number | null;
+  private readonly _mainDcId: number | null;
+  private readonly _lanes: LaneState[];
+  private readonly _gate: ChunkRateLimiter;
+  private readonly _log: (...args: unknown[]) => void;
+  private _sender: TgSender | null = null;
+  private _isolated = false;
+  private _resolution: Promise<void> | null = null;
+
+  constructor(options: MediaDcPoolOptions) {
+    this._client = options.client;
+    this._dcId = options.dcId ?? null;
+    this._mainDcId = options.mainDcId ?? null;
+    this._log = options.log || (() => {});
+    const laneCount = Math.max(1, options.lanes ?? UPLOAD_CONCURRENCY);
+    this._lanes = Array.from({ length: laneCount }, (_, index) => ({ index, inFlight: 0 }));
+    this._gate = new ChunkRateLimiter({
+      maxConcurrency: laneCount,
+      minIntervalMs: options.minIntervalMs ?? UPLOAD_MIN_INTERVAL_MS,
+      startIntervalMs: options.startIntervalMs ?? UPLOAD_START_INTERVAL_MS,
+      maxIntervalMs: options.maxIntervalMs ?? UPLOAD_MAX_INTERVAL_MS,
+      floodIntervalMs: options.floodIntervalMs ?? UPLOAD_FLOOD_INTERVAL_MS,
+      floodMarginMs: options.floodMarginMs ?? UPLOAD_FLOOD_MARGIN_MS,
+      jitterMs: options.jitterMs ?? UPLOAD_JITTER_MS,
+      cooldownMs: options.cooldownMs ?? UPLOAD_FLOOD_COOLDOWN_MS,
+      increaseFactor: options.increaseFactor,
+      decayFactor: options.decayFactor,
+      decayEvery: options.decayEvery,
+      now: options.now,
+      sleep: options.sleep,
+    });
+  }
+
+  get laneCount(): number {
+    return this._lanes.length;
+  }
+
+  get isolated(): boolean {
+    return this._isolated;
+  }
+
+  /** Resolves the upload sender once, logging whether DC isolation is available. */
+  async sender(): Promise<TgSender> {
+    await this._ensureReady();
+    return this._sender as TgSender;
+  }
+
+  isConnected(): boolean {
+    return this._sender ? this._sender.isConnected() : false;
+  }
+
+  /** Reserva a lane menos ocupada e espera a cadência/pausa global. */
+  async acquire(): Promise<PoolLane> {
+    await this._ensureReady();
+    const lane = this._pickLane();
+    lane.inFlight += 1;
+    try {
+      await this._gate.enter();
+    } catch (error) {
+      lane.inFlight -= 1;
+      throw error;
+    }
+    return lane;
+  }
+
+  release(lane: PoolLane): void {
+    const state = this._lanes[lane.index];
+    if (!state) return;
+    state.inFlight = Math.max(0, state.inFlight - 1);
+    this._gate.leave();
+  }
+
+  /**
+   * Passa uma operação inteira (ex.: `messages.sendMedia`) pelo mesmo gate.
+   * Não resolve o sender do upload: o gate é independente de conexão e
+   * `sendFile` roda no client, não no sender.
+   */
+  async run<T>(task: () => Promise<T>): Promise<T> {
+    return this._gate.run(task);
+  }
+
+  /** Pausa o gate INTEIRO por `seconds` (o flood é por conta, não por lane). */
+  notifyFlood(seconds = 0): void {
+    this._gate.notifyFlood(seconds);
+    const s = this._gate.stats();
+    this._log(`FLOOD_WAIT detectado: pausando envios por ~${Math.round(s.pausedRemainingMs / 1000)}s e reduzindo a taxa (intervalo ${Math.round(s.intervalMs)}ms, ${s.concurrency}x).`);
+  }
+
+  /** Registra um envio limpo para o gate recuar o intervalo devagar. */
+  notifySuccess(): void {
+    this._gate.notifySuccess();
+  }
+
+  stats(): MediaDcPoolStats {
+    const g = this._gate.stats();
+    return {
+      isolated: this._isolated,
+      resolved: !!this._sender,
+      laneCount: this._lanes.length,
+      totalInFlight: this._lanes.reduce((sum, lane) => sum + lane.inFlight, 0),
+      intervalMs: g.intervalMs,
+      concurrency: g.concurrency,
+      floods: g.floods,
+      lanes: this._lanes.map((lane) => ({
+        index: lane.index,
+        inFlight: lane.inFlight,
+        floods: g.floods,
+        pausedRemainingMs: g.pausedRemainingMs,
+      })),
+    };
+  }
+
+  private _pickLane(): LaneState {
+    let best = this._lanes[0];
+    for (const lane of this._lanes) {
+      if (lane.inFlight < best.inFlight) best = lane;
+    }
+    return best;
+  }
+
+  private _ensureReady(): Promise<void> {
+    if (!this._resolution) this._resolution = this._resolve();
+    return this._resolution;
+  }
+
+  private async _resolve(): Promise<void> {
+    const dedicated = !!this._dcId && this._dcId !== this._mainDcId;
+    try {
+      this._isolated = dedicated;
+      this._sender = dedicated
+        ? await this._client.getSender(this._dcId as number)
+        : await this._client.getSender();
+      this._log(dedicated
+        ? `Upload: sender dedicado no DC${this._dcId} (isolado de messages.sendMedia).`
+        : 'Upload: isolamento de DC indisponível (mesmo DC da sessão); usando o sender principal multiplexado.');
+    } catch (error) {
+      this._resolution = null;
+      throw error;
+    }
+  }
+}

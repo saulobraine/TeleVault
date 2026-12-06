@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude vault data (encrypted index, keys, parts) from backup -->
+    <exclude domain="file" path="indice.json" />
+    <exclude domain="file" path="indice-base.json" />
+    <exclude domain="file" path="parts/" />
+    <exclude domain="file" path="previas/" />
+    <exclude domain="file" path="tdlib/" />
+    <exclude domain="file" path="tdlib_files/" />
+    <exclude domain="database" path="televault.db" />
+    <exclude domain="sharedpref" path="televault_prefs.xml" />
+    <exclude domain="sharedpref" path="televault_secrets.xml" />
+</full-backup-content>

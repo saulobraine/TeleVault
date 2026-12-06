@@ -1,164 +1,135 @@
 <div align="center">
 
-<img src="assets/icon.png" alt="TeleVault Logo" width="110" />
+<img src="shared/icon.png" alt="TeleVault" width="110" />
 
 # TeleVault
 
-**Unidade de disco ilimitada, criptografada ponta a ponta e montada nativamente no Windows via Telegram.**
+**Cofre criptografado no Telegram, montado como disco no Windows.**
 
-[![Electron](https://img.shields.io/badge/Electron-45.5+-191970?style=for-the-badge&logo=electron&logoColor=22e1ff)](https://www.electronjs.org/)
-[![AES-256-GCM](https://img.shields.io/badge/Criptografia-AES--256--GCM-0f172a?style=for-the-badge&logo=letsencrypt&logoColor=8fffb5)](#arquitetura-e-segurança)
+[![Electron](https://img.shields.io/badge/Electron-45.5-191970?style=for-the-badge&logo=electron&logoColor=22e1ff)](https://www.electronjs.org/)
+[![AES-256-GCM](https://img.shields.io/badge/Criptografia-AES--256--GCM-0f172a?style=for-the-badge&logo=letsencrypt&logoColor=8fffb5)](#como-funciona)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/saulobraine/TeleVault/releases/latest)
-[![Release v1.1+](https://img.shields.io/badge/Release-v1.1%2B-22e1ff?style=for-the-badge&logo=github&logoColor=0a0e15)](https://github.com/saulobraine/TeleVault/releases/latest)
-[![License: MIT](https://img.shields.io/badge/License-MIT-8fffb5?style=for-the-badge)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/saulobraine/TeleVault?style=for-the-badge&color=22e1ff&logo=github&logoColor=0a0e15)](https://github.com/saulobraine/TeleVault/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-8fffb5?style=for-the-badge)](apps/desktop/package.json)
 
-Transforme um canal privado do Telegram em um **disco virtual (`T:`)** no Windows Explorer com **criptografia zero-knowledge no cliente**, **streaming sob demanda** e **hardening de execução**.
+O TeleVault usa um canal privado do Telegram como armazenamento de um cofre. No Windows, esse cofre aparece como uma unidade no Explorer. Cada arquivo é cifrado no seu computador antes de sair da máquina; o Telegram recebe apenas blocos opacos.
 
-[Baixar Última Versão](https://github.com/saulobraine/TeleVault/releases/latest) · [Principais Diferenciais](#principais-diferenciais) · [Galeria Visual](#galeria-visual) · [Desenvolvimento](#desenvolvimento-e-testes)
+[Baixar a última versão](https://github.com/saulobraine/TeleVault/releases/latest) · [Como funciona](#como-funciona) · [Galeria](#galeria) · [Desenvolvimento](#desenvolvimento)
 
 <br />
 
-<img src="docs/screenshots/drive.png" alt="TeleVault — Unidade Virtual T: e Painel Principal" width="100%" />
+<img src="docs/screenshots/drive.png" alt="Painel do TeleVault e a unidade montada no Explorer" width="100%" />
 
 </div>
 
 ---
 
-## Por que usar o TeleVault?
+## O que é
 
-O **TeleVault** elimina a barreira entre o armazenamento privado do Telegram e o fluxo de trabalho nativo do Windows. Todos os arquivos e metadados são cifrados localmente antes de sair da sua máquina — o Telegram armazena apenas blocos opacos autenticados.
+O TeleVault é um aplicativo de desktop (Electron) que trata o Telegram como disco, sem entregar o conteúdo em claro ao serviço.
+
+Você entra com a sua conta do Telegram, desbloqueia o cofre com uma chave mestra que fica na máquina e passa a ler e gravar arquivos como em qualquer pasta do Windows. O índice do cofre, as chaves de cada arquivo e os blocos de dados são cifrados localmente. Quem tiver acesso só ao canal vê mensagens ilegíveis.
+
+O produto publicado hoje é o app Windows x64. O repositório também guarda um cliente Android em evolução, contratos compartilhados entre as duas implementações e um espaço reservado para um núcleo em Rust.
 
 ---
 
-## Principais Diferenciais
+## Como funciona
 
-| Pilar | O que entrega na prática |
+| Peça | O que faz |
 | :--- | :--- |
-| **Disco Virtual `T:` Instantâneo** | Montagem nativa no Windows Explorer via **WinFsp + rclone** sobre servidor WebDAV loopback (`127.0.0.1`) autenticado com token efêmero por sessão (`src/webdav.js`, `src/mount.js`). |
-| **Criptografia Zero-Knowledge** | **AES-256-GCM** em blocos de **1 MiB** (`1.048.576 B` cifrados = `1.048.548 B` plaintext + `12 B` IV + `16 B` tag), alinhados ao `upload.GetFile` do MTProto (`src/crypto.js`). |
-| **Chave Mestra `scrypt` + DPAPI** | Derivação via `scrypt` (`N = 32768`, `r = 8`, `p = 1`, salt de 32 bytes) com chave em RAM ou protegida por **DPAPI / `safeStorage`** do Windows; envelope encryption por arquivo (`fileKey` 256-bit com AAD `televault:fk:<fileId>`). |
-| **Streaming e Range Sob Demanda** | Leitura aleatória (*HTTP Range requests*) diretamente do Telegram sem baixar o arquivo inteiro, somada a cache de prévias (`src/previas.js`) e pré-aquecimento de miniaturas (`src/miniaturas.js`). |
-| **Índice e Chaves Portáveis** | Índice remoto cifrado no formato **`TVLT1`** (`televault-index.bin` com HKDF-SHA256) e exportação/importação de cofre no formato **`TVKEY1`** com proteção opcional por senha de transporte. |
-| **Hardening com Electron Fuses** | `build/afterPack.js` aplica `@electron/fuses` no binário empacotado (`RunAsNode: false`, `EnableCookieEncryption: true`, `EnableNodeOptionsEnvironmentVariable: false`, `EnableNodeCliInspectArguments: false`, `EnableEmbeddedAsarIntegrityValidation: true`, `OnlyLoadAppFromAsar: true`) além de `preload.js` isolado via `ContextBridge`. |
+| **Unidade no Explorer** | O modo padrão monta uma letra de disco com **rclone** e **WinFsp**, sobre um WebDAV que escuta só em `127.0.0.1`. O modo **Cloud Files** (CfApi) é opcional: uma pasta sincronizada nativa do Windows, escolhida nas opções, sem substituir a montagem por letra. |
+| **Cifra no cliente** | **AES-256-GCM** em blocos de **1 MiB** (`1.048.576` bytes cifrados, dos quais `28` são IV e tag). Cada arquivo tem a própria chave de 256 bits, embrulhada pela chave mestra. |
+| **Chave mestra** | Derivada com **scrypt** (`N = 32768`, `r = 8`, `p = 1`, salt de 32 bytes). Pode permanecer só na memória ou ser protegida pelo **DPAPI / safeStorage** do Windows. |
+| **Leitura sob demanda** | O Explorer pede um intervalo; o app baixa e decifra só esse trecho no Telegram, sem trazer o arquivo inteiro. |
+| **Índice e cofre portátil** | O índice remoto cifrado usa o formato **TVLT1** (`televault-index.bin`). A exportação da chave do cofre usa **TVKEY1**, com senha de transporte opcional. |
+| **Processo empacotado** | O build aplica Electron Fuses (`RunAsNode` desligado, cookies cifrados, ASAR com verificação de integridade) e isola o renderer atrás do `contextBridge`. |
 
 ---
 
-## Galeria Visual
+## Galeria
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/drive.png" alt="Painel Principal e Disco Virtual" width="100%" />
-      <p><strong>1. Painel da Unidade (<code>drive.png</code>)</strong><br />Visão principal do cofre montado na unidade <code>T:</code>, status de conexão MTProto, espaço utilizado e controles rápidos de montagem.</p>
+      <img src="docs/screenshots/drive.png" alt="Painel principal e disco virtual" width="100%" />
+      <p><strong>Unidade</strong><br />Cofre montado, estado da sessão no Telegram e controles de montagem.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/login.png" alt="Autenticação e Desbloqueio" width="100%" />
-      <p><strong>2. Login e Desbloqueio (<code>login.png</code>)</strong><br />Autenticação segura via API do Telegram (MTProto / QR Code) e desbloqueio da chave mestra do cofre local.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/sync.png" alt="Sincronização Multi-dispositivo" width="100%" />
-      <p><strong>3. Sincronização e Importação (<code>sync.png</code>)</strong><br />Gerenciamento de sincronização multi-dispositivo (merge em três vias), canais dedicados por pasta e importação de mídias.</p>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/options.png" alt="Configurações e Chaves" width="100%" />
-      <p><strong>4. Opções e Segurança (<code>options.png</code>)</strong><br />Preferências de montagem (WinFsp/rclone), cache de prévias e miniaturas, persistência DPAPI e exportação/importação de chaves <code>TVKEY1</code>.</p>
+      <img src="docs/screenshots/login.png" alt="Login no Telegram e desbloqueio do cofre" width="100%" />
+      <p><strong>Entrada</strong><br />Login no Telegram (MTProto ou QR) e desbloqueio da chave mestra.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/audit.png" alt="Auditoria Criptográfica" width="100%" />
-      <p><strong>5. Auditoria do Cofre (<code>audit.png</code>)</strong><br />Verificação de integridade dos blocos cifrados, consistência do índice remoto <code>TVLT1</code> e status de proteção do ambiente.</p>
+      <img src="docs/screenshots/sync.png" alt="Sincronização e importação" width="100%" />
+      <p><strong>Sincronização</strong><br />Merge do índice entre dispositivos, canais por pasta e importação de mídia.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/logs.png" alt="Logs em Tempo Real" width="100%" />
-      <p><strong>6. Logs Operacionais (<code>logs.png</code>)</strong><br />Inspeção em tempo real dos eventos de montagem WebDAV/rclone, chamadas MTProto e operações do motor de armazenamento.</p>
+      <img src="docs/screenshots/options.png" alt="Opções de montagem e chaves" width="100%" />
+      <p><strong>Opções</strong><br />Modo de montagem, cache, proteção da chave e exportação ou importação <code>TVKEY1</code>.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/audit.png" alt="Auditoria do cofre" width="100%" />
+      <p><strong>Auditoria</strong><br />Integridade dos blocos cifrados e do índice <code>TVLT1</code>.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/logs.png" alt="Logs do aplicativo" width="100%" />
+      <p><strong>Logs</strong><br />Montagem, chamadas ao Telegram e operações do motor de armazenamento.</p>
     </td>
   </tr>
 </table>
 
 ---
 
-## Como Instalar (Windows x64)
+## Instalar (Windows x64)
 
-Baixe o artefato oficial diretamente na página de releases do projeto:
+A versão publicada está em **[GitHub Releases](https://github.com/saulobraine/TeleVault/releases/latest)**.
 
-> **[GitHub Releases — Última Versão](https://github.com/saulobraine/TeleVault/releases/latest)**
+1. **Instalador NSIS** (`TeleVault-<versão>.exe`) — instalação com diretório, atalhos e atualização.
+2. **Portátil** (`TeleVault-<versão>-portable.exe`) — um executável, sem instalação.
 
-Estão disponíveis dois formatos de distribuição para Windows x64:
-
-1. **Instalador NSIS (`TeleVault-<versão>.exe`)** — Instalação guiada tradicional no Windows com escolha de diretório, atalhos e suporte a atualizações.
-2. **Versão Portátil (`TeleVault-<versão>-portable.exe`)** — Executável único pronto para rodar sem instalação prévia.
-
-> **Nota:** Os binários auxiliares `rclone.exe` e `winfsp.msi` já acompanham o pacote em `vendor/`. Caso o driver WinFsp ainda não esteja instalado no sistema, o aplicativo auxilia na instalação para habilitar a montagem da unidade `T:`.
+O pacote já inclui `rclone` e o instalador do WinFsp. Se o driver ainda não estiver no sistema, o aplicativo conduz a instalação necessária para a letra de disco.
 
 ---
 
-## Desenvolvimento e Testes
+## Desenvolvimento
 
-### Pré-requisitos
-
-- **Windows 10/11 x64**
-- **Node.js** (LTS recomendado) e **npm**
-
-### Comandos Disponíveis
+Windows 10/11 x64, Node.js LTS e npm. Os comandos abaixo rodam na raiz do monorepo e delegam para `apps/desktop`.
 
 ```bash
-# Instalar dependências
 npm install
-
-# Iniciar o aplicativo em modo de desenvolvimento
-npm start
-
-# Verificar sintaxe (node --check) em main.js, preload.js, src/, renderer/ e tests/
-npm run check
-
-# Executar a suíte de testes unitários e de integração (node:test)
-npm test
-
-# Executar testes incluindo o smoke test de montagem/leitura com vendor/rclone.exe
+npm start          # compila TypeScript e abre o Electron
+npm run check      # tsc do processo principal e do renderer
+npm test           # suíte node:test
 npm run test:rclone
-
-# Gerar diretório empacotado sem instalador (aplica Electron Fuses via afterPack.js)
-npm run pack
-
-# Gerar instalador NSIS e executável portátil para Windows x64
-npm run dist
+npm run pack       # diretório empacotado, com Electron Fuses
+npm run dist       # instalador NSIS e portátil, Windows x64
 ```
 
 ---
 
-## Estrutura do Projeto
+## Repositório
 
 ```text
 teledrive/
-├── main.js               # Processo principal Electron, DPAPI/safeStorage, tray e IPC
-├── preload.js            # ContextBridge expondo window.api ao renderer (sandboxed)
-├── package.json          # Dependências, scripts e configuração do electron-builder
-├── src/                  # Núcleo da aplicação
-│   ├── brand.js          # Configuração whitelabel centralizada (TELEVAULT_*)
-│   ├── crypto.js         # AES-256-GCM, scrypt, envelopes, TVLT1 e TVKEY1
-│   ├── engine.js         # Orquestração do cofre, índice, backup e timers
-│   ├── index-store.js    # Árvore de arquivos/pastas em memória e JSON local
-│   ├── telegram.js       # Cliente MTProto (GramJS), upload/download e canal
-│   ├── webdav.js         # Servidor WebDAV loopback com cifragem/decifragem em streaming
-│   ├── mount.js          # Montagem da unidade via rclone/WinFsp
-│   ├── chave-api.js      # Leitura/validação de credenciais api_id/api_hash
-│   ├── pastas.js         # Mapeamento de pastas de topo para canais privados
-│   ├── previas.js        # Cache local de blocos iniciais/finais
-│   ├── miniaturas.js     # Pré-aquecimento de miniaturas no volume montado
-│   └── sync.js           # Importação de mídias de conversas e merge em três vias
-├── renderer/             # Interface Electron (HTML, CSS e JS sem Node)
-├── build/                # Hooks de build (afterPack.js com Electron Fuses)
-├── assets/               # Ícones (icon.png, icon.ico) e recursos visuais
-├── vendor/               # Binários empacotados (rclone.exe, winfsp.msi, licença)
-├── tests/                # Testes unitários e de integração (node:test)
-└── docs/                 # Documentação técnica e screenshots (docs/screenshots/)
+├── apps/desktop/          # aplicativo Electron (TypeScript)
+│   ├── main.ts            # processo principal, bandeja e IPC
+│   ├── preload.ts         # contextBridge para o renderer
+│   ├── src/               # cofre, cifra, Telegram, WebDAV, montagem e CfApi
+│   ├── renderer/          # interface
+│   ├── vendor/            # rclone, WinFsp e o sidecar televault-cfapi
+│   └── tests/
+├── apps/android/          # cliente Kotlin em evolução
+├── packages/core/         # núcleo Rust reservado
+├── shared/                # fixture de interoperabilidade (TVLT1, TVKEY1, blocos)
+└── docs/                  # planos e capturas de tela
 ```
 
 ---
 
 <div align="center">
-  <sub>Distribuído sob licença <strong>MIT</strong> · <a href="https://github.com/saulobraine/TeleVault">saulobraine/TeleVault</a></sub>
+  <sub>Licença <strong>MIT</strong>, declarada em <code>apps/desktop/package.json</code> · <a href="https://github.com/saulobraine/TeleVault">saulobraine/TeleVault</a></sub>
 </div>

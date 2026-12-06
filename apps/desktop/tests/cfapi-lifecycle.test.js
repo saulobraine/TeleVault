@@ -1,0 +1,182 @@
+'use strict';
+
+/**
+ * CfApi Phase 3 — lifecycle wiring with fakes.
+ * Proves watcher events reach the uploads bridge with state transitions, that
+ * the retry timer replays dirty paths, and that stop() leaves no timer behind.
+ * Runs on a real temp directory (fs.watch is the unit under test) but never
+ * touches network, the sidecar, or a real SyncRoot.
+ */
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { CfApiLifecycle } = require('../src/cfapi/lifecycle');
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function tmpRoot() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'tv-cfapi-life-'));
+}
+
+function makeFakes() {
+  const calls = { upload: [], remove: [], rename: [], inSync: [] };
+  const fail = { upload: new Set(), remove: new Set(), rename: new Set() };
+  return {
+    calls,
+    fail,
+    uploads: {
+      async uploadFile(p) {
+        if (fail.upload.has(p)) throw new Error('upload boom');
+        calls.upload.push(p);
+        return { fileId: `fid:${p}`, encSize: 1024, size: 1000 };
+      },
+      async deleteFile(p) {
+        if (fail.remove.has(p)) throw new Error('remove boom');
+        calls.remove.push(p);
+      },
+      async renameFile(from, to) {
+        if (fail.rename.has(from)) throw new Error('rename boom');
+        calls.rename.push([from, to]);
+      },
+    },
+    placeholders: {
+      async setInSyncState(p, state) {
+        calls.inSync.push([p, state]);
+      },
+    },
+  };
+}
+
+function makeLifecycle(root, fakes, extra = {}) {
+  return new CfApiLifecycle({
+    syncRootPath: root,
+    fs: { stat: () => ({ isDirectory: () => false, mtimeMs: 0, size: 0 }), exists: () => true },
+    uploads: fakes.uploads,
+    placeholders: fakes.placeholders,
+    log: () => {},
+    maxDepth: 4,
+    debounceMs: 20,
+    retryIntervalMs: 50,
+    ...extra,
+  });
+}
+
+async function waitFor(predicate, timeoutMs = 3000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    if (predicate()) return true;
+    await sleep(25);
+  }
+  return predicate();
+}
+
+test('lifecycle: a local create reaches uploads with the two state transitions', async () => {
+  const root = tmpRoot();
+  const fakes = makeFakes();
+  const life = makeLifecycle(root, fakes);
+  life.start();
+  try {
+    fs.writeFileSync(path.join(root, 'novo.txt'), 'abc');
+    assert.ok(await waitFor(() => fakes.calls.upload.length === 1), 'upload was not called');
+
+    const rel = fakes.calls.upload[0].replace(/\\/g, '/');
+    assert.ok(rel.endsWith('/novo.txt'), `unexpected upload path: ${rel}`);
+    const states = fakes.calls.inSync.filter(([p]) => p.replace(/\\/g, '/').endsWith('/novo.txt'));
+    assert.deepEqual(states.map(([, s]) => s), [2, 1], 'expected NOT_IN_SYNC (2) then IN_SYNC (1)');
+    assert.equal(life.status().pendingOps, 0);
+  } finally {
+    await life.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('lifecycle: a failed upload stays dirty and the retry timer recovers it', async () => {
+  const root = tmpRoot();
+  const fakes = makeFakes();
+  const life = makeLifecycle(root, fakes);
+  life.start();
+  try {
+    const target = path.join(root, 'instavel.txt').replace(/\\/g, '/');
+    fakes.fail.upload.add(target);
+    fs.writeFileSync(target, 'x');
+    assert.ok(await waitFor(() => fakes.fail.upload.size === 1 && life.status().pendingOps === 1),
+      `expected one dirty path, got ${JSON.stringify(life.status())}`);
+
+    fakes.fail.upload.delete(target);
+    assert.ok(await waitFor(() => life.status().pendingOps === 0), 'retry never recovered the path');
+    assert.ok(fakes.calls.upload.filter((p) => p.endsWith('instavel.txt')).length >= 1,
+      'recovered upload never reached the bridge');
+    assert.equal(life.status().lastRetry !== null, true, 'lastRetry should be set after a retry pass');
+  } finally {
+    await life.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('lifecycle: status reports running and the watcher count', async () => {
+  const root = tmpRoot();
+  const life = makeLifecycle(root, makeFakes());
+  assert.equal(life.status().running, false);
+  assert.equal(life.status().watching, 0);
+  life.start();
+  try {
+    assert.equal(life.status().running, true);
+    assert.ok(life.status().watching >= 1, 'the root directory must be watched');
+  } finally {
+    await life.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('lifecycle: stop() drains in-flight work and clears the retry timer', async () => {
+  const root = tmpRoot();
+  const fakes = makeFakes();
+  let resolveSlow;
+  const slowGate = new Promise((resolve) => { resolveSlow = resolve; });
+  const uploads = {
+    async uploadFile(p) {
+      await slowGate;
+      fakes.calls.upload.push(p);
+      return { fileId: 'x', encSize: 1, size: 1 };
+    },
+    deleteFile: fakes.uploads.deleteFile,
+    renameFile: fakes.uploads.renameFile,
+  };
+  const life = makeLifecycle(root, fakes, { uploads });
+  life.start();
+
+  fs.writeFileSync(path.join(root, 'lento.txt'), 'x');
+  await sleep(120); // let the debounce fire and the bridge enter the upload
+
+  const stopping = life.stop();
+  resolveSlow();
+  await stopping;
+
+  assert.equal(life.status().running, false);
+  assert.equal(life.status().watching, 0, 'every watcher must be closed');
+  assert.equal(fakes.calls.upload.length, 1, 'the in-flight upload had to finish before stop resolved');
+
+  const retriesAfterStop = life.status().lastRetry;
+  await sleep(120);
+  assert.equal(life.status().lastRetry, retriesAfterStop, 'retry timer still firing after stop');
+
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('lifecycle: double start does not duplicate the watcher or the timer', async () => {
+  const root = tmpRoot();
+  const life = makeLifecycle(root, makeFakes());
+  life.start();
+  const watching = life.status().watching;
+  life.start();
+  try {
+    assert.equal(life.status().watching, watching, 'second start added watchers');
+  } finally {
+    await life.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

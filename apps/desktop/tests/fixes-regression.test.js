@@ -1,0 +1,354 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const vm = require('node:vm');
+const { DriveServer } = require('../src/webdav');
+const { IndexStore } = require('../src/index-store');
+const { handleRcloneOutput } = require('../src/mount/rclone-process');
+
+test('handleRcloneOutput ignora erro benigno de symlink na raiz e preserva lastErr/erros reais', () => {
+  const logs = [];
+  let woke = false;
+  const host = { log: (...args) => logs.push(args.join(' ')) };
+  const state = { lastErr: 'anterior', wakePoll: () => { woke = true; } };
+
+  handleRcloneOutput(host, Buffer.from('2026/12/02 22:19:18 ERROR : symlinks not supported without the --links flag: /\r\n'), state);
+  assert.equal(logs.length, 0);
+  assert.equal(state.lastErr, 'anterior');
+
+  handleRcloneOutput(host, Buffer.from('The service rclone has been started.\r\n'), state);
+  assert.equal(woke, true);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /The service rclone has been started/);
+});
+
+test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning respeita potencias de 2 ate 2 MiB', async () => {
+  const optionsSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'options-view.js'), 'utf8');
+  const inputs = new Map();
+  const makeInput = (id, value, min = '', max = '') => {
+    const el = {
+      id,
+      value: String(value),
+      min: String(min),
+      max: String(max),
+      checked: false,
+      dataset: {},
+      classList: { toggle() {} },
+      setAttribute() {},
+      addEventListener() {},
+      style: {},
+    };
+    inputs.set(id, el);
+    return el;
+  };
+
+  makeInput('optAutoMount', '');
+  makeInput('optAutoStart', '');
+  makeInput('optThumbnails', '');
+  makeInput('optCache', '10', '1', '500');
+  makeInput('optTransfers', '2', '1', '10');
+  makeInput('optLanes', '2', '1', '8');
+  makeInput('optPartSize', '512', '64', '2048');
+  makeInput('optMinInterval', '170', '0', '60000');
+  makeInput('optStartInterval', '250', '0', '60000');
+  makeInput('optMaxInterval', '1000', '0', '60000');
+  makeInput('optFloodInterval', '250', '0', '60000');
+  makeInput('optFloodMargin', '2500', '0', '60000');
+  makeInput('optJitter', '100', '0', '60000');
+  makeInput('optCooldown', '5000', '0', '600000');
+  makeInput('optIncreaseFactor', '2', '1', '10');
+  makeInput('optDecayFactor', '0.85', '0.5', '1');
+  makeInput('optDecayEvery', '6', '1', '1000');
+  makeInput('optReadParallelism', '4', '1', '16');
+  makeInput('optMsgCacheTtl', '30', '1', '1440');
+  makeInput('optPrewarmWorkers', '3', '0', '8');
+  makeInput('optPrewarmMaxFiles', '300', '0', '5000');
+  makeInput('optPrewarmMaxQueue', '600', '0', '20000');
+  makeInput('optPrewarmBatch', '100', '1', '100');
+
+  const sandbox = {
+    TeleVaultUI: { Formatters: { bytes: (n) => `${n} B` } },
+    setTimeout,
+    clearTimeout,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(optionsSrc, sandbox);
+
+  const savedPayloads = [];
+  const dom = {
+    byId: (id) => inputs.get(id) || null,
+    queryAll: () => [],
+    setText() {},
+  };
+  const ipc = {
+    raw: { abrirDados() {} },
+    async call(_btn, method, payload) {
+      if (method === 'salvarOpcoes') {
+        savedPayloads.push(payload);
+        return { tuning: payload.tuning };
+      }
+      return null;
+    },
+  };
+  const toast = { show() {} };
+  const view = new sandbox.TeleVaultUI.OptionsView({ dom, ipc, toast });
+
+  view._applyProfile('agressivo');
+  assert.equal(inputs.get('optMsgCacheTtl').value, '30');
+  assert.equal(savedPayloads.at(-1).tuning.msgCacheTtlMs, 1800000);
+
+  view._applyProfile('conservador');
+  assert.equal(inputs.get('optMsgCacheTtl').value, '30');
+  assert.equal(savedPayloads.at(-1).tuning.msgCacheTtlMs, 1800000);
+
+  // Stepping optPartSize walks 512 -> 256 -> 128 -> 64 -> 128 -> 256 -> 512 -> 512
+  view._stepTuning({ dataset: { target: 'optPartSize', step: '-64' } });
+  assert.equal(inputs.get('optPartSize').value, '256');
+  view._stepTuning({ dataset: { target: 'optPartSize', step: '-64' } });
+  assert.equal(inputs.get('optPartSize').value, '128');
+  view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
+  assert.equal(inputs.get('optPartSize').value, '256');
+  view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
+  assert.equal(inputs.get('optPartSize').value, '512');
+  // 512 KiB já não é o teto: arquivos grandes precisam de partes maiores para
+  // não estourar o limite de 4000 partes do Telegram.
+  view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
+  assert.equal(inputs.get('optPartSize').value, '1024');
+  view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
+  assert.equal(inputs.get('optPartSize').value, '2048');
+  view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
+  assert.equal(inputs.get('optPartSize').value, '2048', 'não passa de 2 MiB');
+});
+
+test('DriveServer pauseTransfer, resumeTransfer e cancelTransfer controlam upload ativo', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-ctrl-test-'));
+  const index = new IndexStore(path.join(dir, 'indice.json'));
+  const masterKey = Buffer.alloc(32, 7);
+
+  let uploadStepResolve = null;
+  let startedUpload = false;
+  let waitedAfterPause = false;
+  let sawCancelled = false;
+
+  const storage = {
+    async uploadFile(_localPath, _name, _cap, _onProgress, _ref, isCancelled, waitIfPaused) {
+      startedUpload = true;
+      await new Promise((r) => { uploadStepResolve = r; });
+      if (waitIfPaused) {
+        waitedAfterPause = true;
+        await waitIfPaused();
+      }
+      if (isCancelled && isCancelled()) {
+        sawCancelled = true;
+        throw Object.assign(new Error('Envio cancelado'), { code: 'ECONNABORTED' });
+      }
+      return { msgId: 101, size: 16 };
+    },
+    async deleteMessages() {},
+  };
+
+  const server = new DriveServer({
+    index,
+    storage,
+    tmpDir: path.join(dir, 'tmp'),
+    token: 'tok',
+    getMasterKey: () => masterKey,
+    getVaultEpoch: () => 1,
+    maxUploads: 2,
+  });
+  const port = await server.start(0);
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // 1) Pause e resume completam o upload
+  const put1 = new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: '/arquivo1.bin',
+      method: 'PUT',
+      headers: { Authorization: 'Bearer tok', 'Content-Length': 5 },
+    }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+    req.end(Buffer.from('hello'));
+  });
+
+  while (!startedUpload) await new Promise((r) => setTimeout(r, 10));
+  const [activeId1] = [...server.active.keys()];
+  assert.ok(activeId1, 'upload ativo deve ter tracker id');
+  assert.equal(server.pauseTransfer(activeId1), true);
+  assert.equal(server.active.get(activeId1).paused, true);
+  assert.equal(server.active.get(activeId1).manualPaused, true);
+
+  // Libera primeiro passo -> deve estacionar em waitIfPaused até resumeTransfer
+  uploadStepResolve();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(waitedAfterPause, true);
+  assert.equal(server.active.has(activeId1), true);
+
+  assert.equal(server.resumeTransfer(activeId1), true);
+  assert.equal(server.active.get(activeId1).paused, false);
+  const status1 = await put1;
+  assert.equal(status1, 201);
+  assert.ok(index.get('/arquivo1.bin'));
+
+  // 2) Cancelar upload pausado aborta imediatamente e não grava no índice
+  startedUpload = false;
+  sawCancelled = false;
+  const put2 = new Promise((resolve) => {
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: '/arquivo2.bin',
+      method: 'PUT',
+      headers: { Authorization: 'Bearer tok', 'Content-Length': 5 },
+    }, (res) => {
+      res.resume();
+      res.on('end', () => resolve({ status: res.statusCode }));
+    });
+    req.on('error', (err) => resolve({ err }));
+    req.end(Buffer.from('world'));
+  });
+
+  while (!startedUpload) await new Promise((r) => setTimeout(r, 10));
+  const [activeId2] = [...server.active.keys()];
+  assert.equal(server.pauseTransfer(activeId2), true);
+  uploadStepResolve();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(server.cancelTransfer(activeId2), true);
+  await put2;
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(sawCancelled, true);
+  assert.equal(index.get('/arquivo2.bin'), null);
+  assert.equal(server.active.size, 0);
+});
+
+test('TransfersView conecta botões de pausar/retomar/cancelar e não inclui item cancelado no histórico concluído', async () => {
+  const domSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'dom.js'), 'utf8');
+  const transfersSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'transfers-view.js'), 'utf8');
+
+  function makeEl(tag) {
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      textContent: '',
+      title: '',
+      type: '',
+      value: '',
+      style: {},
+      dataset: {},
+      attributes: {},
+      children: [],
+      onclick: null,
+      classList: { toggle() {}, add() {}, remove() {} },
+      setAttribute(k, v) { this.attributes[k] = String(v); },
+      append(...nodes) { this.children.push(...nodes); },
+      appendChild(node) { this.children.push(node); return node; },
+      replaceChildren(...nodes) {
+        this.children = [];
+        for (const n of nodes) {
+          if (n && n.tagName === '#FRAGMENT') this.children.push(...n.children);
+          else this.children.push(n);
+        }
+      },
+      addEventListener() {},
+    };
+    return el;
+  }
+
+  const byIdMap = new Map([
+    ['activityList', makeEl('div')],
+    ['transfFilter', makeEl('input')],
+    ['btnClearHistory', makeEl('button')],
+    ['sidebarUploadCard', makeEl('div')],
+    ['sidebarUploadSpeed', makeEl('span')],
+  ]);
+
+  const sandbox = {
+    document: {
+      createElement: (tag) => makeEl(tag),
+      createElementNS: (_ns, tag) => makeEl(tag),
+      createDocumentFragment: () => makeEl('#fragment'),
+      getElementById: (id) => byIdMap.get(id) || null,
+      querySelectorAll: () => [],
+    },
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(domSrc, sandbox);
+  vm.runInContext(transfersSrc, sandbox);
+
+  const ipcCalls = [];
+  const toasts = [];
+  const stateObj = {
+    mounted: { letter: 'T' },
+    telemetry: { pendingSyncCount: 0 },
+    activity: [{ id: 'abc1', type: 'enviando', name: 'video.mp4', path: '/video.mp4', done: 50, total: 100, speedBps: 10 }],
+    transferHistory: [],
+  };
+  const view = new sandbox.TeleVaultUI.TransfersView({
+    dom: {
+      byId: (id) => byIdMap.get(id) || null,
+      queryAll: () => [],
+      setText() {},
+      toggleHidden() {},
+    },
+    ipc: {
+      raw: { async estado() { return { ok: true, data: stateObj }; } },
+      async call(_btn, method, arg) {
+        ipcCalls.push([method, arg]);
+        return { ok: true };
+      },
+    },
+    toast: { show: (msg) => toasts.push(msg) },
+    store: { state: stateObj, setState(next) { this.state = next; } },
+  });
+
+  view.onStateChange(stateObj);
+  const findButtons = (node, out = []) => {
+    if (!node) return out;
+    if (node.tagName === 'BUTTON') out.push(node);
+    for (const c of node.children || []) findButtons(c, out);
+    return out;
+  };
+
+  let buttons = findButtons(byIdMap.get('activityList'));
+  assert.equal(buttons.length, 2);
+  assert.equal(buttons[0].title, 'Pausar transferência');
+  assert.equal(buttons[1].title, 'Cancelar transferência');
+
+  await buttons[0].onclick();
+  assert.deepEqual(ipcCalls[0], ['pausarTransferencia', 'abc1']);
+
+  // Quando manualPaused=true, botão vira Retomar transferência
+  stateObj.activity = [{ id: 'abc1', type: 'enviando', name: 'video.mp4', path: '/video.mp4', done: 50, total: 100, speedBps: 0, paused: true, manualPaused: true }];
+  view._lastRenderMs = 0;
+  view.onStateChange(stateObj);
+  buttons = findButtons(byIdMap.get('activityList'));
+  assert.equal(buttons[0].title, 'Retomar transferência');
+  await buttons[0].onclick();
+  assert.deepEqual(ipcCalls[1], ['retomarTransferencia', 'abc1']);
+
+  // Cancelar não deve registrar o item como concluído ao sumir de state.activity
+  await buttons[1].onclick();
+  assert.deepEqual(ipcCalls[2], ['cancelarTransferencia', 'abc1']);
+  stateObj.activity = [];
+  view._lastRenderMs = 0;
+  view.onStateChange(stateObj);
+  assert.equal(view._tracker.mergedHistory([]).length, 0);
+});

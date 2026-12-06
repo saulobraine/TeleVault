@@ -1,0 +1,163 @@
+// PUT phase 1: validate target, stream the body and encrypt it into temp .part files.
+import fs = require('node:fs');
+import path = require('node:path');
+import * as cryptoMod from '../crypto';
+import { PLAIN_BLOCK_SIZE } from '../crypto';
+import { parentOf } from '../index-store';
+import type { IndexNode } from '../index-store';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { DriveContext, PutPartMeta, PutState } from './types';
+
+// Default chunk size for NEW uploads: 20 MiB (20480 KiB).
+// Legacy files already on Telegram were split at PART_PLAIN_MAX (1800 blocks ~ 1.8 GB).
+// Changing PART_PLAIN_MAX would break reads of existing files — keep it as-is.
+// New uploads use this smaller cap so a failed upload only requires re-sending 20 MiB.
+const CHUNK_SIZE_KIB_DEFAULT = 20480; // 20 MiB
+
+/** Logical part size in bytes: configurable, defaulting to 20 MiB. */
+function partTargetBytes(ctx: DriveContext): number {
+  const mib = Number(typeof ctx.getPartSizeMib === 'function' ? ctx.getPartSizeMib() : 0) || 20;
+  // Guard: a part below one block would never rotate, and one above 2 GiB
+  // would exceed the per-message ceiling.
+  const clamped = Math.min(2048, Math.max(1, Math.round(mib)));
+  return clamped * 1024 * 1024;
+}
+
+function endStream(stream: fs.WriteStream): Promise<void> {
+  return new Promise((resolve, reject) => {
+    stream.once('error', reject);
+    stream.end(() => resolve());
+  });
+}
+
+function writeBlocksToStream(stream: fs.WriteStream, blocks: Buffer[]): boolean {
+  let needDrain = false;
+  for (let i = 0; i < blocks.length; i++) {
+    if (!stream.write(blocks[i])) needDrain = true;
+  }
+  return needDrain;
+}
+
+export function validatePutTarget(ctx: DriveContext, req: IncomingMessage, res: ServerResponse, reqPath: string): { ok: true; existing: IndexNode | null } | { ok: false } {
+  if (reqPath === '/') { req.resume(); res.writeHead(405); res.end(); return { ok: false }; }
+  const parent = ctx.index.get(parentOf(reqPath));
+  if (!parent || parent.type !== 'dir') { req.resume(); res.writeHead(409); res.end('Pasta pai não existe'); return { ok: false }; }
+  const existing = ctx.index.get(reqPath);
+  if (existing && existing.type === 'dir') { req.resume(); res.writeHead(405); res.end(); return { ok: false }; }
+  if (!ctx.getMasterKey()) {
+    req.resume();
+    res.writeHead(423, { Connection: 'close', 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Cofre bloqueado');
+    return { ok: false };
+  }
+  if (typeof ctx.storage?.uploadFile !== 'function') {
+    req.resume();
+    res.writeHead(503, { 'Retry-After': '1', 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Telegram ainda conectando');
+    return { ok: false };
+  }
+  return { ok: true, existing };
+}
+
+function openPutPart(ctx: DriveContext, state: PutState): void {
+  const partIndex = state.nextPartIndex++;
+  const filePath = path.join(ctx.tmpDir, `${state.tmpId}.${partIndex}.part`);
+  const stream = fs.createWriteStream(filePath);
+  const enc = new cryptoMod.ChunkEncryptor({ fileKey: state.fileKey, fileId: state.fileId, partIndex });
+  ctx._tmpInUse.add(filePath);
+  state.cur = { filePath, stream, enc, partIndex, plainSize: 0, encSize: 0 };
+  state.partsMeta.push(state.cur);
+}
+
+function finalizePutPart(partObj: PutPartMeta | null, state: PutState): void {
+  if (!partObj) return;
+  writeBlocksToStream(partObj.stream, partObj.enc.flush());
+  partObj.plainSize = partObj.enc.plainSize;
+  partObj.encSize = partObj.enc.encSize;
+  state.totalEnc += partObj.encSize;
+  state.ends.push(endStream(partObj.stream));
+}
+
+function handlePartBoundaryOrDrain(ctx: DriveContext, req: IncomingMessage, state: PutState, needDrain: boolean): void {
+  const cur = state.cur;
+  if (!cur) return;
+  if (cur.plainSize >= partTargetBytes(ctx)) {
+    const donePart = cur;
+    state.cur = null;
+    finalizePutPart(donePart, state);
+    return;
+  }
+  if (!needDrain) return;
+  req.pause();
+  cur.stream.once('drain', () => req.resume());
+}
+
+function processIncomingChunk(ctx: DriveContext, req: IncomingMessage, state: PutState, chunk: Buffer, onStreamError: (err: unknown) => void): void {
+  let off = 0;
+  while (off < chunk.length) {
+    if (!state.cur) {
+      openPutPart(ctx, state);
+      state.cur!.stream.on('error', onStreamError);
+    }
+    const cur = state.cur!;
+    const take = Math.min(chunk.length - off, partTargetBytes(ctx) - cur.plainSize);
+    const blocks = cur.enc.push(chunk.subarray(off, off + take));
+    const needDrain = writeBlocksToStream(cur.stream, blocks);
+    cur.plainSize += take;
+    state.totalPlain += take;
+    off += take;
+    state.recvAt.set(state.totalPlain);
+    handlePartBoundaryOrDrain(ctx, req, state, needDrain);
+  }
+}
+
+function receivePutBody(ctx: DriveContext, req: IncomingMessage, state: PutState): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (err: unknown): void => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    const abortErr = (): Error => Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
+    req.on('error', fail);
+    req.on('aborted', () => fail(abortErr()));
+    req.on('close', () => { if (!req.complete) fail(abortErr()); });
+    req.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      try { processIncomingChunk(ctx, req, state, chunk, fail); } catch (err) { fail(err); }
+    });
+    req.on('end', () => {
+      if (settled) return;
+      try {
+        const lastPart = state.cur;
+        state.cur = null;
+        finalizePutPart(lastPart, state);
+        Promise.all(state.ends).then(() => { settled = true; resolve(); }, fail);
+      } catch (err) { fail(err); }
+    });
+  });
+}
+
+export async function receiveAndEncryptPut(ctx: DriveContext, req: IncomingMessage, state: PutState): Promise<void> {
+  try {
+    await receivePutBody(ctx, req, state);
+  } catch (e) {
+    if (state.cur) {
+      const dangling = state.cur;
+      state.cur = null;
+      try { dangling.stream.destroy(); } catch {}
+    }
+    await Promise.allSettled(state.ends);
+    throw e;
+  } finally {
+    ctx._untrack(state.recvAt);
+  }
+}
+
+export function cleanupPutParts(ctx: DriveContext, partsMeta: PutPartMeta[]): void {
+  for (const pt of partsMeta) {
+    ctx._tmpInUse.delete(pt.filePath);
+    fs.rm(pt.filePath, { force: true }, () => {});
+  }
+}
