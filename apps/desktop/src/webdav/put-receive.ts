@@ -1,4 +1,5 @@
 // PUT phase 1: validate target, stream the body and encrypt it into temp .part files.
+import crypto = require('node:crypto');
 import fs = require('node:fs');
 import path = require('node:path');
 import * as cryptoMod from '../crypto';
@@ -114,6 +115,7 @@ function processIncomingChunk(ctx: DriveContext, req: IncomingMessage, state: Pu
 function receivePutBody(ctx: DriveContext, req: IncomingMessage, state: PutState): Promise<void> {
   return new Promise((resolve, reject) => {
     let settled = false;
+    const hash = crypto.createHash('sha256');
     const fail = (err: unknown): void => {
       if (settled) return;
       settled = true;
@@ -125,7 +127,12 @@ function receivePutBody(ctx: DriveContext, req: IncomingMessage, state: PutState
     req.on('close', () => { if (!req.complete) fail(abortErr()); });
     req.on('data', (chunk: Buffer) => {
       if (settled) return;
-      try { processIncomingChunk(ctx, req, state, chunk, fail); } catch (err) { fail(err); }
+      try {
+        hash.update(chunk);
+        processIncomingChunk(ctx, req, state, chunk, fail);
+      } catch (err) {
+        fail(err);
+      }
     });
     req.on('end', () => {
       if (settled) return;
@@ -133,6 +140,7 @@ function receivePutBody(ctx: DriveContext, req: IncomingMessage, state: PutState
         const lastPart = state.cur;
         state.cur = null;
         finalizePutPart(lastPart, state);
+        state.contentSha256 = hash.digest('hex');
         Promise.all(state.ends).then(() => { settled = true; resolve(); }, fail);
       } catch (err) { fail(err); }
     });
@@ -140,6 +148,7 @@ function receivePutBody(ctx: DriveContext, req: IncomingMessage, state: PutState
 }
 
 export async function receiveAndEncryptPut(ctx: DriveContext, req: IncomingMessage, state: PutState): Promise<void> {
+  state.partSizeMib = Math.round(partTargetBytes(ctx) / (1024 * 1024));
   try {
     await receivePutBody(ctx, req, state);
   } catch (e) {

@@ -13,6 +13,22 @@ const PIPE_NAME = '\\\\.\\pipe\\televault-cfapi';
 const SYNC_ROOT_ID = 'TeleVaultSyncRoot';
 const SYNC_ROOT_DISPLAY = 'TeleVault';
 
+export interface FetchPlaceholderEntry {
+  name: string;
+  isDir: boolean;
+  size: number;
+  mtimeMs: number;
+  creationTimeMs: number;
+}
+
+export type CfApiSidecarEvent =
+  | { event: 'fileClosed'; path: string; modified?: boolean; deleted?: boolean }
+  | { event: 'dehydrateCompleted'; path: string }
+  | { event: 'deleteCompleted'; path: string; isDir?: boolean }
+  | { event: 'renameCompleted'; fromPath: string; path: string; isDir?: boolean }
+  | { event: 'hydrationProgress'; path: string; bytesDone: number; bytesTotal: number }
+  | { event: 'hydrationError'; path: string; error: string; code?: string };
+
 export interface CfApiConfig {
   syncRootPath: string;
   driveServer: DriveServer;
@@ -21,6 +37,13 @@ export interface CfApiConfig {
   log: (...args: unknown[]) => void;
   onProgress?: (event: CfApiProgressEvent) => void;
   onStatus?: (event: CfApiStatusEvent) => void;
+  onEvent?: (event: CfApiSidecarEvent) => void;
+  onFileClosed?: (event: Extract<CfApiSidecarEvent, { event: 'fileClosed' }>) => void;
+  onDehydrateCompleted?: (event: Extract<CfApiSidecarEvent, { event: 'dehydrateCompleted' }>) => void;
+  onDeleteCompleted?: (event: Extract<CfApiSidecarEvent, { event: 'deleteCompleted' }>) => void;
+  onRenameCompleted?: (event: Extract<CfApiSidecarEvent, { event: 'renameCompleted' }>) => void;
+  onHydrationProgress?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationProgress' }>) => void;
+  onHydrationError?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationError' }>) => void;
 }
 
 export interface CfApiProgressEvent {
@@ -38,6 +61,7 @@ export interface CfApiStatusEvent {
 
 export interface PlaceholderInfo {
   path: string;
+  isDir?: boolean;
   size: number;
   encSize: number;
   fileId: string;
@@ -45,6 +69,110 @@ export interface PlaceholderInfo {
   chunkSize: number; // 20 MiB / 100 MiB / legacy 1.8 GB
   isPartial: boolean;
   blockIndex: number;
+  mtimeMs?: number;
+  creationTimeMs?: number;
+}
+
+function normalizeIndexDir(rawDir: unknown): string {
+  const cleaned = typeof rawDir === 'string'
+    ? rawDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    : '';
+  return cleaned ? `/${cleaned}` : '/';
+}
+
+/** Case-insensitive Windows wildcard matcher supporting `*` and `?`. */
+export function matchesWildcardPattern(name: string, pattern: unknown): boolean {
+  const trimmed = typeof pattern === 'string' ? pattern.trim() : '';
+  if (!trimmed || trimmed === '*') return true;
+  const escaped = trimmed.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  const regexSource = `^${escaped.replace(/\*/g, '.*').replace(/\?/g, '.')}$`;
+  return new RegExp(regexSource, 'i').test(name);
+}
+
+function resolveNodeSize(node: IndexNode): number {
+  if (node.type === 'dir') return 0;
+  if (typeof node.size === 'number' && Number.isFinite(node.size)) return node.size;
+  return (node.parts ?? []).reduce((sum, part) => sum + (part.size ?? 0), 0);
+}
+
+function toFetchPlaceholderEntry(node: IndexNode): FetchPlaceholderEntry {
+  const name = node.path.split('/').filter(Boolean).pop() ?? '';
+  const mtimeMs = typeof node.mtime === 'number' && Number.isFinite(node.mtime) ? node.mtime : 0;
+  const creationTimeMs = typeof node.ctime === 'number' && Number.isFinite(node.ctime) ? node.ctime : mtimeMs;
+  return {
+    name,
+    isDir: node.type === 'dir',
+    size: resolveNodeSize(node),
+    mtimeMs,
+    creationTimeMs,
+  };
+}
+
+function readStringField(record: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'string') return value;
+  }
+  return '';
+}
+
+function readNumberField(record: Record<string, unknown>, keys: string[]): number {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return 0;
+}
+
+function parseSidecarEvent(raw: Record<string, unknown>): CfApiSidecarEvent | null {
+  const kind = typeof raw.event === 'string' ? raw.event : (typeof raw.type === 'string' ? raw.type : '');
+  if (!kind) return null;
+  if (kind === 'fileClosed') {
+    return {
+      event: 'fileClosed',
+      path: readStringField(raw, ['path']),
+      modified: raw.modified !== false,
+      deleted: raw.deleted === true,
+    };
+  }
+  if (kind === 'dehydrateCompleted') {
+    return { event: 'dehydrateCompleted', path: readStringField(raw, ['path']) };
+  }
+  if (kind === 'deleteCompleted') {
+    const base: Extract<CfApiSidecarEvent, { event: 'deleteCompleted' }> = {
+      event: 'deleteCompleted',
+      path: readStringField(raw, ['path']),
+    };
+    if (typeof raw.isDir === 'boolean') base.isDir = raw.isDir;
+    return base;
+  }
+  if (kind === 'renameCompleted') {
+    const base: Extract<CfApiSidecarEvent, { event: 'renameCompleted' }> = {
+      event: 'renameCompleted',
+      fromPath: readStringField(raw, ['fromPath', 'oldPath', 'from']),
+      path: readStringField(raw, ['path', 'newPath', 'to']),
+    };
+    if (typeof raw.isDir === 'boolean') base.isDir = raw.isDir;
+    return base;
+  }
+  if (kind === 'hydrationProgress') {
+    return {
+      event: 'hydrationProgress',
+      path: readStringField(raw, ['path']),
+      bytesDone: readNumberField(raw, ['bytesDone', 'completedBytes']),
+      bytesTotal: readNumberField(raw, ['bytesTotal', 'totalBytes']),
+    };
+  }
+  if (kind === 'hydrationError') {
+    const base: Extract<CfApiSidecarEvent, { event: 'hydrationError' }> = {
+      event: 'hydrationError',
+      path: readStringField(raw, ['path']),
+      error: readStringField(raw, ['error', 'message']) || 'Erro de hidratação',
+    };
+    if (typeof raw.code === 'string') base.code = raw.code;
+    return base;
+  }
+  return null;
 }
 
 /** Manages Cloud Files API synchronization root and placeholders. */
@@ -54,6 +182,7 @@ export class CfApiManager {
   private readonly pendingRequests = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private requestId = 0;
   private isReady = false;
+  private stdoutBuffer = '';
 
   constructor(config: CfApiConfig) {
     this.config = config;
@@ -121,30 +250,95 @@ export class CfApiManager {
 
   /** Handle JSON messages from sidecar. */
   private handleSidecarMessage(data: Buffer): void {
-    const lines = data.toString().trim().split('\n');
-    for (const line of lines) {
-      if (!line) continue;
-      try {
-        const msg = JSON.parse(line);
-        if (msg.ready) {
-          this.isReady = true;
-          this.config.log(`CfApi sidecar ready: ${JSON.stringify(msg)}`);
-        } else if (msg.id !== undefined) {
-          const pending = this.pendingRequests.get(msg.id);
-          if (pending) {
-            this.pendingRequests.delete(msg.id);
-            if (msg.ok) pending.resolve(msg.result);
-            else pending.reject(new Error(msg.error || 'Sidecar error'));
-          }
-        } else if (msg.progress) {
-          this.config.onProgress?.(msg.progress);
-        } else if (msg.status) {
-          this.config.onStatus?.(msg.status);
-        }
-      } catch (e) {
-        this.config.log('Failed to parse sidecar message:', line, (e as Error).message);
-      }
+    this.stdoutBuffer += data.toString();
+    const lines = this.stdoutBuffer.split('\n');
+    this.stdoutBuffer = lines.pop() ?? '';
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (trimmed) this.processSidecarLine(trimmed);
     }
+  }
+
+  private processSidecarLine(line: string): void {
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(line) as Record<string, unknown>;
+    } catch (e) {
+      this.config.log('Failed to parse sidecar message:', line, (e as Error).message);
+      return;
+    }
+    this.routeSidecarMessage(msg);
+  }
+
+  private routeSidecarMessage(msg: Record<string, unknown>): void {
+    if (msg.ready) {
+      this.isReady = true;
+      this.config.log(`CfApi sidecar ready: ${JSON.stringify(msg)}`);
+      return;
+    }
+    if (msg.rpc === 'fetchPlaceholders') {
+      this.handleFetchPlaceholdersRpc(msg);
+      return;
+    }
+    if (msg.id !== undefined) {
+      this.resolvePendingRequest(msg);
+      return;
+    }
+    if (msg.progress) {
+      this.config.onProgress?.(msg.progress as CfApiProgressEvent);
+      return;
+    }
+    if (msg.status) {
+      this.config.onStatus?.(msg.status as CfApiStatusEvent);
+      return;
+    }
+    const event = parseSidecarEvent(msg);
+    if (event) this.dispatchSidecarEvent(event);
+  }
+
+  private resolvePendingRequest(msg: Record<string, unknown>): void {
+    const id = Number(msg.id);
+    const pending = this.pendingRequests.get(id);
+    if (!pending) return;
+    this.pendingRequests.delete(id);
+    if (msg.ok) {
+      pending.resolve(msg.result);
+      return;
+    }
+    pending.reject(new Error(typeof msg.error === 'string' ? msg.error : 'Sidecar error'));
+  }
+
+  private handleFetchPlaceholdersRpc(msg: Record<string, unknown>): void {
+    const reqId = msg.reqId;
+    try {
+      const targetDir = normalizeIndexDir(msg.dir);
+      const nodes = this.config.indexStore.list(targetDir);
+      const entries = nodes
+        .map(toFetchPlaceholderEntry)
+        .filter((entry) => entry.name.length > 0 && matchesWildcardPattern(entry.name, msg.pattern));
+      this.writeSidecarMessage({ rpcReply: reqId, ok: true, entries });
+    } catch (err) {
+      this.writeSidecarMessage({
+        rpcReply: reqId,
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  private writeSidecarMessage(payload: Record<string, unknown>): void {
+    if (!this.sidecar?.stdin?.writable) return;
+    this.sidecar.stdin.write(`${JSON.stringify(payload)}\n`);
+  }
+
+  private dispatchSidecarEvent(event: CfApiSidecarEvent): void {
+    this.config.onEvent?.(event);
+    if (event.event === 'fileClosed') { this.config.onFileClosed?.(event); return; }
+    if (event.event === 'dehydrateCompleted') { this.config.onDehydrateCompleted?.(event); return; }
+    if (event.event === 'deleteCompleted') { this.config.onDeleteCompleted?.(event); return; }
+    if (event.event === 'renameCompleted') { this.config.onRenameCompleted?.(event); return; }
+    if (event.event === 'hydrationProgress') { this.config.onHydrationProgress?.(event); return; }
+    this.config.onHydrationError?.(event);
   }
 
   /** Send command to sidecar and wait for response. Public so the runtime can forward in-sync state. */
@@ -230,31 +424,55 @@ export class CfApiManager {
   }
 
   /**
-   * Create one filesystem placeholder per IndexStore file. Telegram's parts and
-   * the 20/100 MiB or legacy 1.8 GiB boundaries are storage details; exposing
-   * each part as a same-named placeholder would collide in NTFS. FETCH_DATA
-   * uses the WebDAV Range endpoint, which already joins/decrypts those parts.
+   * Build level-1 placeholders only; deep subdirectories are populated on demand
+   * via the reverse `fetchPlaceholders` RPC when the shell expands a folder.
    */
   private buildPlaceholdersFromIndex(): PlaceholderInfo[] {
     const result: PlaceholderInfo[] = [];
-    for (const node of this.config.indexStore.nodes.values()) {
-      if (node.type !== 'file' || !node.parts?.length) continue;
-      const size = node.size || node.parts.reduce((sum, part) => sum + (part.size || 0), 0);
-      const encSize = node.parts.reduce((sum, part) => sum + (part.encSize || part.size || 0), 0);
-      const policy = this.determineChunkSizes(size);
-      result.push({
-        // Sidecar paths are relative to the SyncRoot and also form the WebDAV path.
-        path: node.path.replace(/^[\\/]+/, ''),
-        size,
-        encSize,
-        fileId: node.fileId ?? node.path,
-        partIndex: 0,
-        chunkSize: policy.bodyChunk || size,
-        isPartial: size > policy.legacyThreshold,
-        blockIndex: 0,
-      });
+    for (const node of this.config.indexStore.list('/')) {
+      const placeholder = this.toTopLevelPlaceholder(node);
+      if (placeholder) result.push(placeholder);
     }
     return result;
+  }
+
+  private toTopLevelPlaceholder(node: IndexNode): PlaceholderInfo | null {
+    const relativePath = node.path.replace(/^[\\/]+/, '');
+    if (!relativePath) return null;
+    const mtimeMs = typeof node.mtime === 'number' && Number.isFinite(node.mtime) ? node.mtime : 0;
+    const creationTimeMs = typeof node.ctime === 'number' && Number.isFinite(node.ctime) ? node.ctime : mtimeMs;
+    if (node.type === 'dir') {
+      return {
+        path: relativePath,
+        isDir: true,
+        size: 0,
+        encSize: 0,
+        fileId: node.path,
+        partIndex: 0,
+        chunkSize: 0,
+        isPartial: false,
+        blockIndex: 0,
+        mtimeMs,
+        creationTimeMs,
+      };
+    }
+    if (!node.parts?.length) return null;
+    const size = node.size || node.parts.reduce((sum, part) => sum + (part.size || 0), 0);
+    const encSize = node.parts.reduce((sum, part) => sum + (part.encSize || part.size || 0), 0);
+    const policy = this.determineChunkSizes(size);
+    return {
+      path: relativePath,
+      isDir: false,
+      size,
+      encSize,
+      fileId: node.fileId ?? node.path,
+      partIndex: 0,
+      chunkSize: policy.bodyChunk || size,
+      isPartial: size > policy.legacyThreshold,
+      blockIndex: 0,
+      mtimeMs,
+      creationTimeMs,
+    };
   }
 
   private determineChunkSizes(fileSize: number): { headChunk: number; bodyChunk: number; tailChunk: number; legacyThreshold: number } {
@@ -277,12 +495,15 @@ export class CfApiManager {
     await this.sendCommand({
       action: 'createPlaceholder',
       path: ph.path,
+      isDir: Boolean(ph.isDir),
       fileId: ph.fileId,
       partIndex: ph.partIndex,
       blockIndex: ph.blockIndex,
       size: ph.size,
       encSize: ph.encSize,
       chunkSize: ph.chunkSize,
+      mtimeMs: ph.mtimeMs ?? 0,
+      creationTimeMs: ph.creationTimeMs ?? 0,
     });
   }
 

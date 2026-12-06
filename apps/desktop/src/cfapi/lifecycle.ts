@@ -3,10 +3,15 @@
 // Every collaborator is injected so tests drive it with fakes; nothing here
 // touches Electron, the sidecar process, or a real SyncRoot.
 
-import { CfApiSyncBridge } from './sync-bridge';
-import type { LocalEvent, PlaceholderStateApi, UploadBridge, WatchFs } from './sync-bridge';
+import { CfApiSyncBridge, joinSyncRoot } from './sync-bridge';
+import type { LocalEvent, LocalEventKind, PlaceholderStateApi, UploadBridge, WatchFs } from './sync-bridge';
 import { SyncStateTracker, toCfInSyncState } from './sync-state';
 import { SyncRootWatcher } from './watcher';
+
+export type SidecarLifecycleEvent =
+  | { event: 'fileClosed'; path: string; modified?: boolean; deleted?: boolean }
+  | { event: 'deleteCompleted'; path: string; isDir?: boolean }
+  | { event: 'renameCompleted'; fromPath: string; path: string; isDir?: boolean };
 
 export interface CfApiLifecycleConfig {
   syncRootPath: string;
@@ -17,8 +22,31 @@ export interface CfApiLifecycleConfig {
   now?: () => number;
   /** How often dirty paths are replayed. Default 60 s. */
   retryIntervalMs?: number;
+  /** Window used to deduplicate watcher and sidecar kernel events. Default 500 ms. */
+  dedupWindowMs?: number;
   maxDepth?: number;
   debounceMs?: number;
+}
+
+function resolveSyncPath(syncRootPath: string, candidatePath: string): string {
+  const normalizedRoot = syncRootPath.replace(/[\\/]+$/, '').replace(/\\/g, '/');
+  const normalizedCandidate = candidatePath.replace(/\\/g, '/');
+  if (normalizedCandidate.toLowerCase().startsWith(`${normalizedRoot.toLowerCase()}/`)) {
+    return normalizedCandidate;
+  }
+  return joinSyncRoot(syncRootPath, candidatePath);
+}
+
+function toLocalEvent(syncRootPath: string, event: SidecarLifecycleEvent, at: number): LocalEvent | null {
+  if (event.event === 'fileClosed' && (event.modified === false || event.deleted === true)) return null;
+  if (event.event === 'fileClosed') return { kind: 'change', path: resolveSyncPath(syncRootPath, event.path), at };
+  if (event.event === 'deleteCompleted') return { kind: 'delete', path: resolveSyncPath(syncRootPath, event.path), at };
+  return {
+    kind: 'rename',
+    fromPath: resolveSyncPath(syncRootPath, event.fromPath),
+    path: resolveSyncPath(syncRootPath, event.path),
+    at,
+  };
 }
 
 export interface CfApiLifecycleStatus {
@@ -35,7 +63,9 @@ export class CfApiLifecycle {
   private readonly _bridge: CfApiSyncBridge;
   private readonly _watcher: SyncRootWatcher;
   private readonly _retryIntervalMs: number;
+  private readonly _dedupWindowMs: number;
   private readonly _inFlight = new Set<Promise<unknown>>();
+  private readonly _recentEvents = new Map<string, { kind: LocalEventKind; at: number; mtimeMs: number | null }>();
   private _retryTimer: ReturnType<typeof setInterval> | null = null;
   private _lastRetry: number | null = null;
   private _running = false;
@@ -43,6 +73,7 @@ export class CfApiLifecycle {
   constructor(cfg: CfApiLifecycleConfig) {
     this._cfg = cfg;
     this._retryIntervalMs = cfg.retryIntervalMs ?? 60_000;
+    this._dedupWindowMs = cfg.dedupWindowMs ?? 500;
     this._tracker = new SyncStateTracker();
     this._bridge = new CfApiSyncBridge({
       syncRootPath: cfg.syncRootPath,
@@ -93,8 +124,60 @@ export class CfApiLifecycle {
     };
   }
 
+  handleSidecarEvent(event: SidecarLifecycleEvent): Promise<void> {
+    if (!this._running) return Promise.resolve();
+    const now = (this._cfg.now ?? Date.now)();
+    const localEvent = toLocalEvent(this._cfg.syncRootPath, event, now);
+    if (!localEvent) return Promise.resolve();
+    return this._dispatch(localEvent, true);
+  }
+
   private _onLocalEvent(event: LocalEvent): void {
-    this._track(event);
+    void this._dispatch(event, false);
+  }
+
+  private _eventKey(targetPath: string): string {
+    const normalized = targetPath.replace(/\\/g, '/');
+    return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+  }
+
+  private _readMtimeMs(targetPath: string): number | null {
+    try {
+      if (!this._cfg.fs.exists(targetPath)) return null;
+      return this._cfg.fs.stat(targetPath).mtimeMs;
+    } catch {
+      return null;
+    }
+  }
+
+  private _isDuplicateEvent(event: LocalEvent, mtimeMs: number | null): boolean {
+    const entry = this._recentEvents.get(this._eventKey(event.path));
+    if (!entry) return false;
+    if (event.at - entry.at >= this._dedupWindowMs) return false;
+    const sameUploadFamily = (entry.kind === 'create' || entry.kind === 'change')
+      && (event.kind === 'create' || event.kind === 'change');
+    if (!sameUploadFamily && entry.kind !== event.kind) return false;
+    if (sameUploadFamily && mtimeMs !== null && entry.mtimeMs !== null && mtimeMs !== entry.mtimeMs) {
+      return false;
+    }
+    return true;
+  }
+
+  private _recordEvent(event: LocalEvent, mtimeMs: number | null): void {
+    this._recentEvents.set(this._eventKey(event.path), { kind: event.kind, at: event.at, mtimeMs });
+    if (event.kind === 'rename' && event.fromPath) {
+      this._recentEvents.set(this._eventKey(event.fromPath), { kind: 'delete', at: event.at, mtimeMs: null });
+    }
+  }
+
+  private _dispatch(event: LocalEvent, fromSidecar: boolean): Promise<void> {
+    const mtimeMs = event.kind === 'create' || event.kind === 'change' ? this._readMtimeMs(event.path) : null;
+    if (this._isDuplicateEvent(event, mtimeMs)) return Promise.resolve();
+    this._recordEvent(event, mtimeMs);
+    if (fromSidecar && event.kind !== 'create') {
+      this._watcher.acknowledgeExternalEvent(event.kind, event.path, event.fromPath);
+    }
+    return this._track(event);
   }
 
   /** Runs one bridge pass; a failure is logged and the path stays dirty. */

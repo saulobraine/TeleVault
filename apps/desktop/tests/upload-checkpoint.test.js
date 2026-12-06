@@ -1,0 +1,492 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+
+const { IndexStore } = require('../src/index-store');
+const { DriveServer } = require('../src/webdav');
+const { UploadCheckpointStore } = require('../src/webdav/upload-checkpoint');
+const {
+  wrapFileKey,
+  unwrapFileKey,
+  generateFileKey,
+  decryptBlock,
+  ENC_BLOCK_SIZE,
+} = require('../src/crypto');
+
+function createFakeStorage() {
+  let nextMsgId = 1;
+  const messages = new Map();
+  const deletedIds = [];
+  const uploadedNames = [];
+
+  return {
+    messages,
+    deletedIds,
+    uploadedNames,
+    async uploadFile(localPath, displayName, _caption, onProgress, _ref, isCancelled, waitIfPaused) {
+      if (waitIfPaused) await waitIfPaused();
+      if (isCancelled && isCancelled()) {
+        throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
+      }
+      const data = await fsp.readFile(localPath);
+      if (onProgress) onProgress(1);
+      const msgId = nextMsgId++;
+      messages.set(msgId, data);
+      uploadedNames.push(displayName || '');
+      return { msgId, size: data.length };
+    },
+    async deleteMessages(ids) {
+      for (const id of ids) {
+        deletedIds.push(id);
+        messages.delete(id);
+      }
+    },
+    async *readRange(part, start, end, cryptoCtx) {
+      const buf = messages.get(part.msgId);
+      if (!buf) throw new Error(`Missing part msgId=${part.msgId}`);
+      if (!cryptoCtx) {
+        yield buf.subarray(start, end + 1);
+        return;
+      }
+      const { fileKey, fileId, partIndex } = cryptoCtx;
+      const chunks = [];
+      let off = 0;
+      let blockIndex = 0;
+      while (off < buf.length) {
+        const take = Math.min(ENC_BLOCK_SIZE, buf.length - off);
+        const plain = decryptBlock(fileKey, buf.subarray(off, off + take), {
+          fileId,
+          partIndex,
+          blockIndex,
+        });
+        chunks.push(plain);
+        off += take;
+        blockIndex++;
+      }
+      const fullPlain = Buffer.concat(chunks);
+      yield fullPlain.subarray(start, end + 1);
+    },
+  };
+}
+
+function httpRequest(port, method, route, body) {
+  return new Promise((resolve, reject) => {
+    const headers = { Authorization: 'Bearer tok' };
+    if (body !== undefined) headers['Content-Length'] = body.length;
+    const req = http.request(
+      { hostname: '127.0.0.1', port, path: route, method, headers },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks) }));
+      },
+    );
+    req.on('error', reject);
+    if (body !== undefined) req.end(body);
+    else req.end();
+  });
+}
+
+test('UploadCheckpointStore persiste atomicamente em <dir>/<sha256(reqPath)>.json sem vazar fileKey em claro', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-unit-'));
+  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+
+  const checkpointDir = path.join(dir, 'checkpoints');
+  const store = new UploadCheckpointStore(checkpointDir);
+  const masterKey = Buffer.alloc(32, 0x42);
+  const fileKey = generateFileKey();
+  const fileId = crypto.randomUUID();
+  const wrappedKey = wrapFileKey(masterKey, fileKey, fileId);
+  const reqPath = '/pasta/video grande.mp4';
+
+  const expectedName = `${crypto.createHash('sha256').update(reqPath, 'utf8').digest('hex')}.json`;
+  assert.equal(store.filePathFor(reqPath), path.join(checkpointDir, expectedName));
+
+  await store.save({
+    v: 1,
+    reqPath,
+    totalPlain: 10_000_000,
+    partSizeMib: 1,
+    contentSha256: 'ab'.repeat(32),
+    fileId,
+    wrappedKey,
+    ref: { type: 'channel', id: '999', hash: '111' },
+    parts: [{ partIndex: 0, msgId: 101, plainSize: 1048576, encSize: 1048604 }],
+  });
+
+  const entries = await fsp.readdir(checkpointDir);
+  assert.deepEqual(entries, [expectedName], 'nao deve sobrar arquivo .tmp apos escrita atomica');
+
+  const rawJson = await fsp.readFile(store.filePathFor(reqPath), 'utf8');
+  assert.equal(rawJson.includes(fileKey.toString('hex')), false, 'fileKey hex nao pode vazar no disco');
+  assert.equal(rawJson.includes(fileKey.toString('base64')), false, 'fileKey base64 nao pode vazar no disco');
+  assert.equal(rawJson.includes('"fileKey"'), false, 'campo fileKey nao pode existir no JSON');
+
+  const loaded = await store.load(reqPath);
+  assert.ok(loaded);
+  assert.equal(loaded.reqPath, reqPath);
+  assert.equal(loaded.fileId, fileId);
+  assert.equal(loaded.parts.length, 1);
+
+  const unwrapped = unwrapFileKey(masterKey, loaded.wrappedKey, loaded.fileId);
+  assert.deepEqual(unwrapped, fileKey);
+
+  assert.throws(() => unwrapFileKey(Buffer.alloc(32, 0x99), loaded.wrappedKey, loaded.fileId));
+
+  await store.remove(reqPath);
+  assert.equal(await store.load(reqPath), null);
+  await store.remove(reqPath); // idempotente
+});
+
+test('UploadCheckpointStore retoma upload na parte 9/10 apos falha transiente e decifra inteiro via GET', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-resume-'));
+  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+
+  const idx = new IndexStore(path.join(dir, 'indice.json'));
+  idx.load();
+  const storage = createFakeStorage();
+  const masterKey = Buffer.alloc(32, 0x11);
+  const tmpDir = path.join(dir, 'tmp');
+  const checkpointStore = new UploadCheckpointStore(path.join(tmpDir, 'checkpoints'));
+
+  // 9.5 MiB com partSizeMib = 1 -> 10 partes (indices 0..9)
+  const payload = crypto.randomBytes(9 * 1024 * 1024 + 512 * 1024);
+  const reqPath = '/filme.bin';
+
+  let failPart9 = true;
+  const origUpload = storage.uploadFile.bind(storage);
+  storage.uploadFile = async (...args) => {
+    const displayName = args[1] || '';
+    if (failPart9 && displayName.endsWith('.p9.bin')) {
+      throw Object.assign(new Error('FLOOD_WAIT_15'), { code: 'ETIMEDOUT' });
+    }
+    return origUpload(...args);
+  };
+
+  const srv = new DriveServer({
+    index: idx,
+    storage,
+    tmpDir,
+    token: 'tok',
+    getMasterKey: () => masterKey,
+    getVaultEpoch: () => 1,
+    getPartSizeMib: () => 1,
+  });
+  const port = await srv.start(0);
+  t.after(async () => { await srv.close(); });
+
+  // Tentativa 1: sobe partes 0..8, falha na 9
+  const firstAttempt = await httpRequest(port, 'PUT', reqPath, payload);
+  assert.equal(firstAttempt.status, 500);
+  assert.equal(idx.get(reqPath), null, 'indice nao pode commitar em falha');
+  assert.equal(storage.deletedIds.length, 0, 'partes 0..8 devem ser preservadas no Telegram');
+  assert.equal(storage.messages.size, 9);
+
+  const savedCp = await checkpointStore.load(reqPath);
+  assert.ok(savedCp, 'checkpoint deve existir apos falha transiente');
+  assert.equal(savedCp.parts.length, 9, 'checkpoint deve guardar as 9 partes enviadas');
+  assert.equal(savedCp.totalPlain, payload.length);
+  assert.equal(savedCp.partSizeMib, 1);
+
+  // Tentativa 2: mesma carga, agora parte 9 passa -> só deve enviar 1 parte (.p9.bin)
+  failPart9 = false;
+  storage.uploadedNames.length = 0;
+
+  const secondAttempt = await httpRequest(port, 'PUT', reqPath, payload);
+  assert.equal(secondAttempt.status, 201);
+  assert.equal(storage.uploadedNames.length, 1, 'deve retomar direto na parte 9/10 sem reenviar 0..8');
+  assert.match(storage.uploadedNames[0], /\.p9\.bin$/);
+  assert.equal(await checkpointStore.load(reqPath), null, 'checkpoint deve ser removido ao concluir');
+
+  const node = idx.get(reqPath);
+  assert.ok(node);
+  assert.equal(node.parts.length, 10);
+
+  const downloaded = await httpRequest(port, 'GET', reqPath);
+  assert.equal(downloaded.status, 200);
+  assert.equal(Buffer.compare(downloaded.body, payload), 0, 'arquivo inteiro decifrado deve bater byte a byte');
+});
+
+test('UploadCheckpointStore faz rollback e remove checkpoint no cancelamento explicito (ECONNABORTED)', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-cancel-'));
+  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+
+  const idx = new IndexStore(path.join(dir, 'indice.json'));
+  idx.load();
+  const storage = createFakeStorage();
+  const masterKey = Buffer.alloc(32, 0x22);
+  const tmpDir = path.join(dir, 'tmp');
+  const checkpointStore = new UploadCheckpointStore(path.join(tmpDir, 'checkpoints'));
+  const payload = crypto.randomBytes(3 * 1024 * 1024 + 128);
+  const reqPath = '/cancelado.bin';
+
+  let failOnPart2 = true;
+  let blockPart2 = false;
+  let part2StartedResolve;
+  let part2GateResolve;
+  const origUpload = storage.uploadFile.bind(storage);
+  storage.uploadFile = async (...args) => {
+    const displayName = args[1] || '';
+    if (failOnPart2 && displayName.endsWith('.p2.bin')) {
+      throw new Error('ECONNRESET');
+    }
+    if (blockPart2 && displayName.endsWith('.p2.bin')) {
+      part2StartedResolve();
+      await new Promise((r) => { part2GateResolve = r; });
+      const isCancelled = args[5];
+      if (isCancelled && isCancelled()) {
+        throw Object.assign(new Error('Envio cancelado'), { code: 'ECONNABORTED' });
+      }
+    }
+    return origUpload(...args);
+  };
+
+  const srv = new DriveServer({
+    index: idx,
+    storage,
+    tmpDir,
+    token: 'tok',
+    getMasterKey: () => masterKey,
+    getVaultEpoch: () => 1,
+    getPartSizeMib: () => 1,
+  });
+  const port = await srv.start(0);
+  t.after(async () => { await srv.close(); });
+
+  // Falha transiente na parte 2 -> checkpoint com partes 0..1 preservado
+  const res1 = await httpRequest(port, 'PUT', reqPath, payload);
+  assert.equal(res1.status, 500);
+  assert.equal(storage.messages.size, 2);
+  assert.equal((await checkpointStore.load(reqPath)).parts.length, 2);
+
+  // Retomada seguida de cancelamento explicito via cancelTransfer
+  failOnPart2 = false;
+  blockPart2 = true;
+  const part2Started = new Promise((r) => { part2StartedResolve = r; });
+
+  const reqPromise = new Promise((resolve) => {
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: reqPath,
+      method: 'PUT',
+      headers: { Authorization: 'Bearer tok', 'Content-Length': payload.length },
+    }, (res) => {
+      res.resume();
+      res.on('end', () => resolve({ status: res.statusCode }));
+    });
+    req.on('error', (err) => resolve({ err }));
+    req.end(payload);
+  });
+
+  const origDelete = storage.deleteMessages.bind(storage);
+  let deletedResolve;
+  const deletedDone = new Promise((r) => { deletedResolve = r; });
+  storage.deleteMessages = async (ids, ref) => {
+    await origDelete(ids, ref);
+    deletedResolve();
+  };
+
+  await part2Started;
+  const [activeId] = [...srv.active.keys()];
+  assert.ok(activeId);
+  assert.equal(srv.cancelTransfer(activeId), true);
+  part2GateResolve();
+  await Promise.all([reqPromise, deletedDone]);
+
+  assert.equal(storage.messages.size, 0, 'partes ja enviadas devem sofrer rollback no cancelamento');
+  assert.equal(await checkpointStore.load(reqPath), null, 'checkpoint deve ser removido no cancelamento');
+  assert.equal(idx.get(reqPath), null);
+});
+
+test('UploadCheckpointStore invalida checkpoint e limpa partes antigas quando arquivo local muda', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-changed-'));
+  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+
+  const idx = new IndexStore(path.join(dir, 'indice.json'));
+  idx.load();
+  const storage = createFakeStorage();
+  const masterKey = Buffer.alloc(32, 0x33);
+  const tmpDir = path.join(dir, 'tmp');
+  const checkpointStore = new UploadCheckpointStore(path.join(tmpDir, 'checkpoints'));
+  const reqPath = '/mutavel.bin';
+
+  const v1 = crypto.randomBytes(2 * 1024 * 1024 + 512);
+  const v2 = crypto.randomBytes(2 * 1024 * 1024 + 512); // mesmo tamanho, conteudo diferente
+
+  let failPart2 = true;
+  const origUpload = storage.uploadFile.bind(storage);
+  storage.uploadFile = async (...args) => {
+    const displayName = args[1] || '';
+    if (failPart2 && displayName.endsWith('.p2.bin')) {
+      throw new Error('NETWORK_DOWN');
+    }
+    return origUpload(...args);
+  };
+
+  const srv = new DriveServer({
+    index: idx,
+    storage,
+    tmpDir,
+    token: 'tok',
+    getMasterKey: () => masterKey,
+    getVaultEpoch: () => 1,
+    getPartSizeMib: () => 1,
+  });
+  const port = await srv.start(0);
+  t.after(async () => { await srv.close(); });
+
+  const res1 = await httpRequest(port, 'PUT', reqPath, v1);
+  assert.equal(res1.status, 500);
+  const cp1 = await checkpointStore.load(reqPath);
+  assert.equal(cp1.parts.length, 2);
+  const oldMsgIds = cp1.parts.map((p) => p.msgId);
+
+  // Arquivo mudou (contentSha256 diferente)
+  failPart2 = false;
+  storage.uploadedNames.length = 0;
+  const res2 = await httpRequest(port, 'PUT', reqPath, v2);
+  assert.equal(res2.status, 201);
+
+  for (const oldId of oldMsgIds) {
+    assert.ok(storage.deletedIds.includes(oldId), `parte antiga ${oldId} deveria ter sido removida`);
+  }
+  assert.equal(storage.uploadedNames.length, 3, 'deve reenviar todas as 3 partes do novo arquivo');
+  assert.equal(await checkpointStore.load(reqPath), null);
+
+  const downloaded = await httpRequest(port, 'GET', reqPath);
+  assert.equal(downloaded.status, 200);
+  assert.equal(Buffer.compare(downloaded.body, v2), 0);
+});
+
+test('UploadCheckpointStore preserva checkpoint em bloqueio de cofre e retoma apos desbloqueio', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-lock-'));
+  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+
+  const idx = new IndexStore(path.join(dir, 'indice.json'));
+  idx.load();
+  const storage = createFakeStorage();
+  const masterKey = Buffer.alloc(32, 0x55);
+  let activeMasterKey = masterKey;
+  let epoch = 1;
+  const tmpDir = path.join(dir, 'tmp');
+  const checkpointStore = new UploadCheckpointStore(path.join(tmpDir, 'checkpoints'));
+  const payload = crypto.randomBytes(2 * 1024 * 1024 + 512);
+  const reqPath = '/cofre.bin';
+
+  const origUpload = storage.uploadFile.bind(storage);
+  storage.uploadFile = async (...args) => {
+    const res = await origUpload(...args);
+    if ((args[1] || '').endsWith('.p1.bin') && activeMasterKey) {
+      // Simula bloqueio do cofre logo apos subir parte 1
+      activeMasterKey = null;
+      epoch += 1;
+    }
+    return res;
+  };
+
+  const srv = new DriveServer({
+    index: idx,
+    storage,
+    tmpDir,
+    token: 'tok',
+    getMasterKey: () => activeMasterKey,
+    getVaultEpoch: () => epoch,
+    getPartSizeMib: () => 1,
+  });
+  const port = await srv.start(0);
+  t.after(async () => { await srv.close(); });
+
+  const lockedRes = await httpRequest(port, 'PUT', reqPath, payload);
+  assert.equal(lockedRes.status, 423);
+  assert.equal(storage.deletedIds.length, 0, 'bloqueio do cofre nao pode apagar partes ja enviadas');
+  assert.equal((await checkpointStore.load(reqPath)).parts.length, 2);
+
+  // Desbloqueia cofre e retoma -> falta apenas parte 2
+  activeMasterKey = masterKey;
+  storage.uploadedNames.length = 0;
+  const resumedRes = await httpRequest(port, 'PUT', reqPath, payload);
+  assert.equal(resumedRes.status, 201);
+  assert.equal(storage.uploadedNames.length, 1);
+  assert.match(storage.uploadedNames[0], /\.p2\.bin$/);
+  assert.equal(await checkpointStore.load(reqPath), null);
+
+  const downloaded = await httpRequest(port, 'GET', reqPath);
+  assert.equal(downloaded.status, 200);
+  assert.equal(Buffer.compare(downloaded.body, payload), 0);
+});
+
+test('UploadCheckpointStore invalida checkpoint quando partSizeMib, totalPlain ou masterKey mudam', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-meta-'));
+  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+
+  const idx = new IndexStore(path.join(dir, 'indice.json'));
+  idx.load();
+  const storage = createFakeStorage();
+  let masterKey = Buffer.alloc(32, 0x66);
+  let partSizeMib = 1;
+  const tmpDir = path.join(dir, 'tmp');
+  const checkpointStore = new UploadCheckpointStore(path.join(tmpDir, 'checkpoints'));
+  const reqPath = '/reconfig.bin';
+  const payload = crypto.randomBytes(2 * 1024 * 1024 + 512);
+
+  let failPart2 = true;
+  const origUpload = storage.uploadFile.bind(storage);
+  storage.uploadFile = async (...args) => {
+    if (failPart2 && (args[1] || '').endsWith('.p2.bin')) {
+      throw new Error('TRANSIENT_ERR');
+    }
+    return origUpload(...args);
+  };
+
+  const srv = new DriveServer({
+    index: idx,
+    storage,
+    tmpDir,
+    token: 'tok',
+    getMasterKey: () => masterKey,
+    getVaultEpoch: () => 1,
+    getPartSizeMib: () => partSizeMib,
+  });
+  const port = await srv.start(0);
+  t.after(async () => { await srv.close(); });
+
+  // 1) partSizeMib muda: 1 -> 2
+  assert.equal((await httpRequest(port, 'PUT', reqPath, payload)).status, 500);
+  const cpSize = await checkpointStore.load(reqPath);
+  assert.equal(cpSize.parts.length, 2);
+
+  partSizeMib = 2;
+  storage.uploadedNames.length = 0;
+  // Com partSizeMib=2, payload de 2 MiB + 512 B vira 2 partes (p0, p1) -> nao atinge p2
+  assert.equal((await httpRequest(port, 'PUT', reqPath, payload)).status, 201);
+  assert.equal(storage.uploadedNames.length, 2, 'mudanca de partSizeMib deve invalidar checkpoint e reenviar tudo');
+  assert.equal(storage.deletedIds.length, 2, 'partes do partSizeMib antigo devem ser removidas');
+  assert.equal(await checkpointStore.load(reqPath), null);
+
+  // 2) totalPlain muda + masterKey muda: cria novo checkpoint e invalida ao trocar masterKey
+  partSizeMib = 1;
+  storage.deletedIds.length = 0;
+  assert.equal((await httpRequest(port, 'PUT', reqPath, payload)).status, 500);
+  const cpKey = await checkpointStore.load(reqPath);
+  assert.equal(cpKey.parts.length, 2);
+
+  failPart2 = false;
+  masterKey = Buffer.alloc(32, 0x77);
+  storage.uploadedNames.length = 0;
+  const shorter = payload.subarray(0, 1024 * 1024 + 256);
+  assert.equal((await httpRequest(port, 'PUT', reqPath, shorter)).status, 204);
+  assert.equal(storage.uploadedNames.length, 2);
+  assert.ok(cpKey.parts.every((p) => storage.deletedIds.includes(p.msgId)));
+
+  const downloaded = await httpRequest(port, 'GET', reqPath);
+  assert.equal(downloaded.status, 200);
+  assert.equal(Buffer.compare(downloaded.body, shorter), 0);
+});

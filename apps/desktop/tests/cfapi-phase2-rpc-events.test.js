@@ -1,0 +1,179 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { PassThrough } = require('node:stream');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { CfApiManager } = require('../src/cfapi');
+const { IndexStore } = require('../src/index-store');
+
+function createManagerWithFakeSidecar(t, extraConfig = {}) {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-cfapi-p2-'));
+  const indexStore = new IndexStore(path.join(tempDir, 'index.json'));
+  t.after(() => {
+    clearTimeout(indexStore._saveTimer);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  const writtenLines = [];
+  const stdin = new PassThrough();
+  stdin.on('data', (chunk) => {
+    for (const line of chunk.toString().split('\n')) {
+      if (line.trim()) writtenLines.push(JSON.parse(line));
+    }
+  });
+
+  const manager = new CfApiManager({
+    syncRootPath: 'C:\\SyncRoot',
+    driveServer: { port: 48721, token: 'test-token' },
+    telegramStorage: {},
+    indexStore,
+    log() {},
+    ...extraConfig,
+  });
+  manager.sidecar = { stdin, kill() {} };
+
+  return { manager, indexStore, writtenLines };
+}
+
+test('createPlaceholdersFromIndex cria apenas entradas de nivel 1 no boot e adia subpastas profundas', async (t) => {
+  const { manager, indexStore } = createManagerWithFakeSidecar(t);
+  indexStore.mkdirp('/docs/2026/contratos');
+  indexStore.putFile('/docs/2026/contratos/acordo.pdf', {
+    size: 4096,
+    mtime: 1700000000000,
+    parts: [{ msgId: 11, size: 4096, encSize: 4124 }],
+  });
+  indexStore.putFile('/readme.txt', {
+    size: 512,
+    mtime: 1700000001000,
+    parts: [{ msgId: 12, size: 512, encSize: 540 }],
+  });
+
+  const commands = [];
+  manager.sendCommand = async (cmd) => {
+    commands.push(cmd);
+    return {};
+  };
+
+  await manager.createPlaceholdersFromIndex();
+
+  assert.equal(commands.length, 2);
+  const byPath = new Map(commands.map((c) => [c.path, c]));
+  assert.equal(byPath.get('docs').isDir, true);
+  assert.equal(byPath.get('readme.txt').isDir, false);
+  assert.equal(byPath.get('readme.txt').size, 512);
+  assert.equal(byPath.has('docs/2026'), false);
+  assert.equal(byPath.has('docs/2026/contratos/acordo.pdf'), false);
+});
+
+test('RPC reverso fetchPlaceholders lista filhos do indexStore e filtra wildcard case-insensitive', async (t) => {
+  const { manager, indexStore, writtenLines } = createManagerWithFakeSidecar(t);
+  indexStore.mkdirp('/Docs/Subpasta');
+  indexStore.putFile('/Docs/Relatorio_2026.PDF', {
+    size: 2048,
+    mtime: 1700000005000,
+    parts: [{ msgId: 21, size: 2048, encSize: 2076 }],
+  });
+  indexStore.putFile('/Docs/nota.txt', {
+    size: 128,
+    mtime: 1700000006000,
+    parts: [{ msgId: 22, size: 128, encSize: 156 }],
+  });
+
+  manager.handleSidecarMessage(Buffer.from(JSON.stringify({
+    rpc: 'fetchPlaceholders',
+    reqId: 91,
+    dir: 'Docs',
+    pattern: '',
+  }) + '\n'));
+
+  manager.handleSidecarMessage(Buffer.from(JSON.stringify({
+    rpc: 'fetchPlaceholders',
+    reqId: 92,
+    dir: '/Docs',
+    pattern: '*.pdf',
+  }) + '\n'));
+
+  manager.handleSidecarMessage(Buffer.from(JSON.stringify({
+    rpc: 'fetchPlaceholders',
+    reqId: 93,
+    dir: '/Docs',
+    pattern: 'sub*',
+  }) + '\n'));
+
+  assert.equal(writtenLines.length, 3);
+  assert.equal(writtenLines[0].rpcReply, 91);
+  assert.equal(writtenLines[0].ok, true);
+  assert.equal(writtenLines[0].entries.length, 3);
+
+  const pdf = writtenLines[0].entries.find((e) => e.name === 'Relatorio_2026.PDF');
+  const storedPdf = indexStore.get('/Docs/Relatorio_2026.PDF');
+  assert.deepEqual(pdf, {
+    name: 'Relatorio_2026.PDF',
+    isDir: false,
+    size: 2048,
+    mtimeMs: 1700000005000,
+    creationTimeMs: storedPdf.ctime,
+  });
+
+  const sub = writtenLines[0].entries.find((e) => e.name === 'Subpasta');
+  assert.equal(sub.isDir, true);
+  assert.equal(sub.size, 0);
+  assert.equal(typeof sub.mtimeMs, 'number');
+  assert.equal(typeof sub.creationTimeMs, 'number');
+
+  assert.equal(writtenLines[1].rpcReply, 92);
+  assert.deepEqual(writtenLines[1].entries.map((e) => e.name), ['Relatorio_2026.PDF']);
+
+  assert.equal(writtenLines[2].rpcReply, 93);
+  assert.deepEqual(writtenLines[2].entries.map((e) => e.name), ['Subpasta']);
+});
+
+test('CfApiManager despacha eventos assincronos do sidecar para callbacks tipados', (t) => {
+  const received = {
+    all: [],
+    fileClosed: [],
+    dehydrateCompleted: [],
+    deleteCompleted: [],
+    renameCompleted: [],
+    hydrationProgress: [],
+    hydrationError: [],
+  };
+
+  const { manager } = createManagerWithFakeSidecar(t, {
+    onEvent: (evt) => received.all.push(evt),
+    onFileClosed: (evt) => received.fileClosed.push(evt),
+    onDehydrateCompleted: (evt) => received.dehydrateCompleted.push(evt),
+    onDeleteCompleted: (evt) => received.deleteCompleted.push(evt),
+    onRenameCompleted: (evt) => received.renameCompleted.push(evt),
+    onHydrationProgress: (evt) => received.hydrationProgress.push(evt),
+    onHydrationError: (evt) => received.hydrationError.push(evt),
+  });
+
+  const payloads = [
+    { event: 'fileClosed', path: 'docs/a.txt', modified: true },
+    { event: 'dehydrateCompleted', path: 'docs/a.txt' },
+    { event: 'deleteCompleted', path: 'docs/old.txt', isDir: false },
+    { event: 'renameCompleted', fromPath: 'docs/b.txt', path: 'docs/c.txt', isDir: false },
+    { event: 'hydrationProgress', path: 'video.mp4', bytesDone: 512, bytesTotal: 2048 },
+    { event: 'hydrationError', path: 'video.mp4', error: 'sem rede', code: 'NETWORK' },
+  ];
+
+  // Also test chunked NDJSON line splitting across buffers
+  const raw = payloads.map((p) => JSON.stringify(p)).join('\n') + '\n';
+  const mid = Math.floor(raw.length / 2);
+  manager.handleSidecarMessage(Buffer.from(raw.slice(0, mid)));
+  manager.handleSidecarMessage(Buffer.from(raw.slice(mid)));
+
+  assert.equal(received.all.length, 6);
+  assert.deepEqual(received.fileClosed, [{ event: 'fileClosed', path: 'docs/a.txt', modified: true, deleted: false }]);
+  assert.deepEqual(received.dehydrateCompleted, [{ event: 'dehydrateCompleted', path: 'docs/a.txt' }]);
+  assert.deepEqual(received.deleteCompleted, [{ event: 'deleteCompleted', path: 'docs/old.txt', isDir: false }]);
+  assert.deepEqual(received.renameCompleted, [{ event: 'renameCompleted', fromPath: 'docs/b.txt', path: 'docs/c.txt', isDir: false }]);
+  assert.deepEqual(received.hydrationProgress, [{ event: 'hydrationProgress', path: 'video.mp4', bytesDone: 512, bytesTotal: 2048 }]);
+  assert.deepEqual(received.hydrationError, [{ event: 'hydrationError', path: 'video.mp4', error: 'sem rede', code: 'NETWORK' }]);
+});
