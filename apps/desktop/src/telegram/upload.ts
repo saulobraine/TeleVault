@@ -125,7 +125,6 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
     let lease: BotLease | undefined;
     try {
       lease = await botPool.acquire();
-      if (waitIfPaused) await waitIfPaused();
       if (isCancelled && isCancelled()) throw abortUploadError();
       const sender = await botPool.senderFor(lease);
       const tSend = Date.now();
