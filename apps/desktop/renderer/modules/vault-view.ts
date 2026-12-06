@@ -205,7 +205,7 @@ namespace TeleVaultUI {
 
     private _syncAllDpapiOptions(vault: VaultState, changed: boolean, status: VaultStatus): void {
       this._syncDpapiOption('chkVaultCreateRemember', 'vaultCreateDpapiHint', vault.canRemember, false, changed && status === 'sem-cofre');
-      this._syncDpapiOption('chkVaultUnlockRemember', 'vaultUnlockDpapiHint', vault.canRemember, vault.remembered, changed && status === 'bloqueado');
+      this._syncDpapiOption('dpapi-switch', 'vaultUnlockDpapiHint', vault.canRemember, vault.remembered, changed && status === 'bloqueado');
       this._syncDpapiOption('chkVaultChangeRemember', 'vaultChangeDpapiHint', vault.canRemember, vault.remembered, changed && status === 'desbloqueado');
       this._syncDpapiOption('chkVaultImportOptionsRemember', 'vaultImportOptionsDpapiHint', vault.canRemember, vault.remembered, changed);
     }
@@ -321,7 +321,7 @@ namespace TeleVaultUI {
       try {
         const res = await this._ipc.call(this._dom.byId('btnVaultUnlock'), 'vaultDesbloquear', {
           password,
-          remember: this._isRememberChecked('chkVaultUnlockRemember'),
+          remember: this._isRememberChecked('dpapi-switch'),
         });
         if (res) this._toast.show('Cofre desbloqueado.');
       } finally {
@@ -371,7 +371,7 @@ namespace TeleVaultUI {
     private _bindImportFlows(): void {
       const configs = [
         { cardId: 'cardCreateVault', openBtnId: 'btnVaultImportCreate', boxId: 'boxImportCreate', inputId: 'inpImportPasswordCreate', confirmBtnId: 'btnConfirmImportCreate', cancelBtnId: 'btnCancelImportCreate', rememberChkId: 'chkVaultCreateRemember' },
-        { cardId: 'cardUnlockVault', openBtnId: 'btnVaultImportUnlock', boxId: 'boxImportUnlock', inputId: 'inpImportPasswordUnlock', confirmBtnId: 'btnConfirmImportUnlock', cancelBtnId: 'btnCancelImportUnlock', rememberChkId: 'chkVaultUnlockRemember' },
+        { cardId: 'cardUnlockVault', openBtnId: 'btnVaultImportUnlock', boxId: 'boxImportUnlock', inputId: 'inpImportPasswordUnlock', confirmBtnId: 'btnConfirmImportUnlock', cancelBtnId: 'btnCancelImportUnlock', rememberChkId: 'dpapi-switch' },
         { cardId: 'cardVaultOptions', openBtnId: 'btnVaultImportOptions', boxId: 'boxImportOptions', inputId: 'inpImportPasswordOptions', confirmBtnId: 'btnConfirmImportOptions', cancelBtnId: 'btnCancelImportOptions', rememberChkId: 'chkVaultImportOptionsRemember' },
       ];
       for (const cfg of configs) {

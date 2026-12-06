@@ -150,9 +150,12 @@ namespace TeleVaultUI {
     }
 
     private _bindApiSection(): void {
-      this._dom.byId('btnToggleApiSec')!.onclick = () => {
+      const toggleBtn = this._dom.byId('btnToggleApiSec')!;
+      toggleBtn.onclick = () => {
         const collapsed = this._dom.byId('apiSecBody')!.classList.toggle('hidden');
+        this._dom.byId('security-specs-content')?.classList.toggle('hidden', collapsed);
         this._dom.byId('apiSecArrow')!.classList.toggle('collapsed', collapsed);
+        toggleBtn.setAttribute('aria-expanded', String(!collapsed));
       };
       this._dom.byId('btnSaveApi')!.onclick = async () => {
         const res = await this._ipc.call(this._dom.byId('btnSaveApi'), 'salvarApi', {

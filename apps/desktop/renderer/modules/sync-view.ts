@@ -3,16 +3,14 @@ namespace TeleVaultUI {
   const { Formatters, Icons } = TeleVaultUI;
 
   const KIND_LABELS: Record<string, string> = { salvas: 'Mensagens Salvas', canal: 'Canal', grupo: 'Grupo' };
-  const CATEGORY_ICONS: Record<string, string> = {
-    Fotos: '📷',
-    Videos: '🎬',
-    Vídeos: '🎬',
-    Musicas: '🎵',
-    Músicas: '🎵',
-    Documentos: '📄',
-    Programas: '⚡',
-    Compactados: '📦',
-  };
+
+  function resolveCategoryIcon(category?: string): SVGElement {
+    const key = String(category || '').toLowerCase();
+    if (key.includes('foto')) return Icons.image('ico-15 text-cyan');
+    if (key.includes('video') || key.includes('vídeo')) return Icons.video('ico-15 text-lav');
+    if (key.includes('compact')) return Icons.archive('ico-15 text-muted');
+    return Icons.file('ico-15 text-cyan');
+  }
 
   export class SyncView {
     private _dom: DomHelper;
@@ -85,10 +83,17 @@ namespace TeleVaultUI {
       this._dom.setText('syncStripMeta', `Sessão: ${t.dcLabel || '—'} • Latência: ${lat} • Velocidade: ${speed}`);
     }
 
-    private _renderDriveSummary(state: RendererState): void {
+    private _resolveBaseDriveLabel(state: RendererState): string {
+      if (state.mounted?.mode === 'cfapi' && state.mounted.mountPath) return state.mounted.mountPath;
+      if (state.mountMode === 'cfapi' && state.syncRootPath) return state.syncRootPath;
       const dl = (state.mounted && state.mounted.letter) || state.letter || 'T';
-      this._dom.setText('syncDrivePath', `em ${dl}:\\`);
-      this._dom.setText('syncBreadDrive', `${dl}:\\`);
+      return `${dl}:\\`;
+    }
+
+    private _renderDriveSummary(state: RendererState): void {
+      const base = this._resolveBaseDriveLabel(state);
+      this._dom.setText('syncDrivePath', `em ${base}`);
+      this._dom.setText('syncBreadDrive', base);
       if (state.stats) this._dom.setText('syncTotalCloud', `${Formatters.bytes(state.stats.bytes || 0)} / Ilimitado`);
     }
 
@@ -172,7 +177,7 @@ namespace TeleVaultUI {
       left.className = 'pending-left';
       const ico = document.createElement('div');
       ico.className = 'pending-ico';
-      ico.textContent = CATEGORY_ICONS[item.category || ''] || '📄';
+      ico.appendChild(resolveCategoryIcon(item.category));
       const info = document.createElement('div');
       info.className = 'pending-info';
       const name = document.createElement('span');
@@ -440,10 +445,12 @@ namespace TeleVaultUI {
 
     private async _copySyncPath(): Promise<void> {
       const state = this._store.state;
-      const dl = (state && ((state.mounted && state.mounted.letter) || state.letter)) || 'T';
+      const base = state ? this._resolveBaseDriveLabel(state) : 'T:\\';
       const vol = (state && state.brand && state.brand.volumeLabel) || 'TeleVault';
+      const isCfapi = state?.mountMode === 'cfapi' || state?.mounted?.mode === 'cfapi';
+      const target = isCfapi ? `${base.replace(/\\+$/, '')}\\Telegram` : `${base}${vol}\\Telegram`;
       try {
-        await navigator.clipboard.writeText(`${dl}:\\${vol}\\Telegram`);
+        await navigator.clipboard.writeText(target);
         this._toast.show('Caminho copiado.');
       } catch {
         this._toast.show('Não foi possível copiar o caminho.', true);

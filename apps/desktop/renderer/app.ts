@@ -24,8 +24,8 @@ const SLASH_FOCUS_MAP = {
   sync: 'chatFilter',
   registro: 'logFilter',
   auditoria: 'auditFilter',
-  arquivos: 'filesFilter',
-  transferencias: 'transfFilter',
+  arquivos: 'file-search',
+  transferencias: 'queueSearch',
 };
 
 class TeleVaultApp {
@@ -65,6 +65,7 @@ class TeleVaultApp {
     this._bindAllViews();
     this._bindWindowControls();
     this._bindNavigation();
+    this._bindProfilePopover();
     this._bindKeyboardShortcuts();
     this._ipc.raw.aoMudarEstado((state) => this.render(state));
     this._ipc.call<RendererState>(null, 'estado').then((state) => {
@@ -99,7 +100,7 @@ class TeleVaultApp {
     this._store.showScreen(screenId);
     this._views.sync.render(state);
     if (this._store.screen === 'auditoria') this._views.audit.renderTelemetry(state);
-    if (this._store.screen === 'arquivos') this._views.files.renderCategories(state);
+    if (this._store.screen === 'arquivos') this._views.files.render(state);
   }
 
   private _bindAllViews(): void {
@@ -119,6 +120,51 @@ class TeleVaultApp {
     this._dom.byId('btnWinMin')!.onclick = () => this._ipc.raw.winMinimize();
     this._dom.byId('btnWinMax')!.onclick = () => this._ipc.raw.winMaximize();
     this._dom.byId('btnWinClose')!.onclick = () => this._ipc.raw.winClose();
+  }
+
+  private _bindProfilePopover(): void {
+    const wrap = this._dom.query('[data-profile-wrap]');
+    const trigger = this._dom.query('[data-profile-trigger]');
+    const popover = this._dom.query('[data-profile-popover]');
+    if (!wrap || !trigger || !popover) return;
+    trigger.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const isOpen = popover.classList.toggle('hidden') === false;
+      trigger.setAttribute('aria-expanded', String(isOpen));
+    });
+    for (const item of this._dom.queryAll('[data-profile-action]', popover)) {
+      item.addEventListener('click', () => {
+        popover.classList.add('hidden');
+        trigger.setAttribute('aria-expanded', 'false');
+        void this._runProfileAction(item.dataset.profileAction || '');
+      });
+    }
+    document.addEventListener('click', (event) => {
+      if (!wrap.contains(event.target as Node)) {
+        popover.classList.add('hidden');
+        trigger.setAttribute('aria-expanded', 'false');
+      }
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      popover.classList.add('hidden');
+      trigger.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  private async _runProfileAction(action: string): Promise<void> {
+    if (action === 'options') {
+      const btn = this._dom.query('.nav[data-tela="opcoes"]');
+      if (btn) btn.click();
+      return;
+    }
+    if (action === 'lock') {
+      await this._ipc.call(null, 'vaultBloquear');
+      return;
+    }
+    if (action === 'logout') {
+      await this._ipc.call(null, 'sair');
+    }
   }
 
   private _bindNavigation(): void {
@@ -182,6 +228,11 @@ class TeleVaultApp {
   private _tryActionShortcut(e: KeyboardEvent): boolean {
     const key = e.key.toLowerCase();
     const screen = this._store.screen;
+    if (key === 'k' && screen === 'arquivos') {
+      e.preventDefault();
+      this._dom.byId('file-search')?.focus();
+      return true;
+    }
     const actionMap: Record<string, string | null> = {
       k: screen === 'registro' ? 'btnClearLogs' : null,
       e: screen === 'auditoria' ? 'btnAuditExport' : null,

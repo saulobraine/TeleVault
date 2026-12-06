@@ -5,6 +5,7 @@ namespace TeleVaultUI {
   const MAX_HISTORY_ITEMS = 50;
   const RENDER_TICK_MS = 1000;
   const DEFAULT_PART_SIZE_MIB = 20;
+  const MTPROTO_CHUNK_BYTES = 512 * 1024;
 
   interface ActiveModeMeta {
     rowClass: string;
@@ -16,46 +17,83 @@ namespace TeleVaultUI {
     barClass: string;
   }
 
+  interface ResolvedPartItem {
+    partIndex: number;
+    displayNumber: number;
+    totalParts: number;
+    plainSize: number;
+    doneBytes: number;
+    status: 'pending' | 'uploading' | 'downloading' | 'done' | 'error';
+    msgId?: number;
+    error?: string;
+  }
+
   const ACTIVE_MODE_META: Record<string, ActiveModeMeta> = {
-    download: {
-      rowClass: '',
-      icoClass: ' down',
-      badgeClass: ' down',
-      badgeText: 'DOWNLOAD',
-      speedClass: 'text-green',
-      pctClass: ' down',
-      barClass: ' down',
-    },
-    encrypting: {
-      rowClass: ' tr-encrypting',
-      icoClass: ' encrypting',
-      badgeClass: ' encrypting',
-      badgeText: 'CRIPTOGRAFANDO',
-      speedClass: 'text-encrypting',
-      pctClass: ' encrypting',
-      barClass: ' encrypting',
-    },
-    paused: {
-      rowClass: ' tr-paused',
-      icoClass: ' paused',
-      badgeClass: ' paused',
-      badgeText: 'PAUSADO',
-      speedClass: 'text-muted',
-      pctClass: ' paused',
-      barClass: ' paused',
-    },
-    upload: {
-      rowClass: '',
-      icoClass: '',
-      badgeClass: '',
-      badgeText: 'UPLOAD',
-      speedClass: 'text-cyan',
-      pctClass: '',
-      barClass: '',
-    },
+    download: { rowClass: '', icoClass: ' down', badgeClass: ' down', badgeText: 'DOWNLOAD', speedClass: 'text-green', pctClass: ' down', barClass: ' down' },
+    encrypting: { rowClass: ' tr-encrypting', icoClass: ' encrypting', badgeClass: ' encrypting', badgeText: 'CRIPTOGRAFANDO', speedClass: 'text-encrypting', pctClass: ' encrypting', barClass: ' encrypting' },
+    paused: { rowClass: ' tr-paused', icoClass: ' paused', badgeClass: ' paused', badgeText: 'PAUSADO', speedClass: 'text-muted', pctClass: ' paused', barClass: ' paused' },
+    error: { rowClass: ' tr-error', icoClass: ' error', badgeClass: ' error', badgeText: 'ERRO', speedClass: 'text-err', pctClass: ' error', barClass: ' error' },
+    upload: { rowClass: '', icoClass: '', badgeClass: '', badgeText: 'UPLOAD', speedClass: 'text-cyan', pctClass: '', barClass: '' },
   };
 
-  type LocalHistoryEntry = TransferSnapshot & { ts: number };
+  type LocalHistoryEntry = TransferSnapshot & { ts: number; partsState?: TransferPartState[] };
+
+  function resolveTransferParts(item: TransferActivityItem, partSizeMib: number): ResolvedPartItem[] {
+    if (Array.isArray(item.partsState) && item.partsState.length > 0) {
+      const zeroBased = item.partsState.some((part) => part.partIndex === 0);
+      const totalParts = item.partsState[0].totalParts || item.partsState.length;
+      return item.partsState.map((part) => ({
+        partIndex: part.partIndex,
+        displayNumber: zeroBased ? part.partIndex + 1 : part.partIndex,
+        totalParts,
+        plainSize: Number(part.plainSize) || 0,
+        doneBytes: Number(part.doneBytes) || 0,
+        status: part.status || 'pending',
+        msgId: part.msgId,
+        error: part.error,
+      }));
+    }
+    const partSizeBytes = Math.max(1, partSizeMib) * 1024 * 1024;
+    const totalBytes = Number(item.total) || 0;
+    if (totalBytes <= partSizeBytes) return [];
+    const totalParts = Math.ceil(totalBytes / partSizeBytes);
+    const doneTotal = Number(item.done) || 0;
+    const isDownload = /baix|down/i.test(item.type || '');
+    const parts: ResolvedPartItem[] = [];
+    for (let idx = 0; idx < totalParts; idx++) {
+      const offset = idx * partSizeBytes;
+      const plainSize = Math.min(partSizeBytes, Math.max(0, totalBytes - offset));
+      const doneBytes = Math.max(0, Math.min(plainSize, doneTotal - offset));
+      const status = resolveSyntheticPartStatus(item, doneBytes, plainSize, isDownload, idx, doneTotal, offset);
+      parts.push({ partIndex: idx, displayNumber: idx + 1, totalParts, plainSize, doneBytes, status });
+    }
+    return parts;
+  }
+
+  function resolveSyntheticPartStatus(
+    item: TransferActivityItem,
+    doneBytes: number,
+    plainSize: number,
+    isDownload: boolean,
+    idx: number,
+    doneTotal: number,
+    offset: number
+  ): 'pending' | 'uploading' | 'downloading' | 'done' | 'error' {
+    if (item.doneFlag || doneBytes >= plainSize) return 'done';
+    if (item.status === 'error' || item.error) return 'error';
+    if (doneBytes > 0 || (idx === 0 && doneTotal >= 0 && offset === 0)) {
+      return isDownload ? 'downloading' : 'uploading';
+    }
+    return 'pending';
+  }
+
+  function partStatusLabel(status: ResolvedPartItem['status']): { text: string; cls: string } {
+    if (status === 'done') return { text: 'Concluída', cls: 'part-badge done' };
+    if (status === 'uploading') return { text: 'Enviando', cls: 'part-badge active' };
+    if (status === 'downloading') return { text: 'Baixando', cls: 'part-badge active' };
+    if (status === 'error') return { text: 'Erro', cls: 'part-badge error' };
+    return { text: 'Pendente', cls: 'part-badge pending' };
+  }
 
   export class TransferHistoryTracker {
     private _previousActive: Map<string, TransferSnapshot>;
@@ -90,8 +128,7 @@ namespace TeleVaultUI {
     mergedHistory(serverHistory?: TransferActivityItem[]): TransferHistoryEntry[] {
       const merged = new Map<string, TransferHistoryEntry>();
       for (const item of [...(serverHistory || []), ...this._localHistory]) {
-        const key = this._historyKey(item);
-        merged.set(key, this._normalizeHistoryItem(item));
+        merged.set(this._historyKey(item), this._normalizeHistoryItem(item));
       }
       return [...merged.values()].slice(-MAX_HISTORY_ITEMS);
     }
@@ -104,9 +141,7 @@ namespace TeleVaultUI {
 
     private _buildMap(items: TransferActivityItem[]): Map<string, TransferSnapshot> {
       const map = new Map<string, TransferSnapshot>();
-      for (const item of items) {
-        map.set(this._itemKey(item), this._snapshotItem(item));
-      }
+      for (const item of items) map.set(this._itemKey(item), this._snapshotItem(item));
       return map;
     }
 
@@ -130,9 +165,7 @@ namespace TeleVaultUI {
 
     private _hasMembershipChanged(currentMap: Map<string, TransferSnapshot>): boolean {
       if (currentMap.size !== this._previousActive.size) return true;
-      for (const key of currentMap.keys()) {
-        if (!this._previousActive.has(key)) return true;
-      }
+      for (const key of currentMap.keys()) if (!this._previousActive.has(key)) return true;
       return false;
     }
 
@@ -148,13 +181,10 @@ namespace TeleVaultUI {
         if (prev.id != null) this._cancelledKeys.delete(String(prev.id));
         return;
       }
-      const exists = prev.id != null && this._localHistory.some((h) => h.id === prev.id);
-      if (exists) return;
+      if (prev.id != null && this._localHistory.some((h) => h.id === prev.id)) return;
       const size = prev.total || prev.done || 0;
       this._localHistory.push({ ...prev, id: prev.id ?? key, done: size, total: size, ts: Date.now() });
-      if (this._localHistory.length > MAX_HISTORY_ITEMS) {
-        this._localHistory = this._localHistory.slice(-MAX_HISTORY_ITEMS);
-      }
+      if (this._localHistory.length > MAX_HISTORY_ITEMS) this._localHistory = this._localHistory.slice(-MAX_HISTORY_ITEMS);
     }
 
     private _normalizeHistoryItem(item: TransferActivityItem | TransferSnapshot): TransferHistoryEntry {
@@ -180,12 +210,14 @@ namespace TeleVaultUI {
     private _toast: ToastNotifier;
     private _store: StateStore;
     private _tracker: TransferHistoryTracker;
-    private _filter: string;
-    private _lastRenderMs: number;
-    private _renderTimer: ReturnType<typeof setTimeout> | null;
-    private _pollTimer: ReturnType<typeof setInterval> | null;
-    private _pollInFlight: boolean;
-    private _partSizeMib: number;
+    private _filter = 'all';
+    private _lastRenderMs = 0;
+    private _renderTimer: ReturnType<typeof setTimeout> | null = null;
+    private _pollTimer: ReturnType<typeof setInterval> | null = null;
+    private _pollInFlight = false;
+    private _partSizeMib = DEFAULT_PART_SIZE_MIB;
+    private _expandedIds = new Set<string>();
+    private _allPaused = false;
 
     constructor({ dom, ipc, toast, store }: RendererViewDeps) {
       this._dom = dom;
@@ -193,36 +225,30 @@ namespace TeleVaultUI {
       this._toast = toast;
       this._store = store;
       this._tracker = new TransferHistoryTracker();
-      this._filter = 'todas';
-      this._lastRenderMs = 0;
-      this._renderTimer = null;
-      this._pollTimer = null;
-      this._pollInFlight = false;
-      this._partSizeMib = DEFAULT_PART_SIZE_MIB;
     }
 
     bind(): void {
-      for (const btn of this._dom.queryAll('#transfFilters .filter-btn')) {
+      for (const btn of this._dom.queryAll('#filterTabs .filter-tab')) {
         btn.addEventListener('click', () => this._selectFilter(btn));
       }
-      this._dom.byId('transfFilter')!.addEventListener('input', () => this._renderImmediate());
-      this._dom.byId('btnClearHistory')!.onclick = () => this._clearHistory();
+      this._dom.byId('queueSearch')?.addEventListener('input', () => this._renderImmediate());
+      this._dom.byId('clearCompletedBtn')?.addEventListener('click', () => void this._clearHistory());
+      this._dom.byId('pauseAllBtn')?.addEventListener('click', () => void this._togglePauseAll());
     }
 
     onStateChange(state: RendererState): void {
+      this._partSizeMib = state.partSizeMib || DEFAULT_PART_SIZE_MIB;
       const changed = this._tracker.track(state.activity);
       this._updateSidebarUploadSpeed(state);
       this._syncPolling(state);
       this._scheduleRender(state, changed);
-      // Store the configured part size so transfer rows can show correct chunks
-      this._partSizeMib = state.partSizeMib || DEFAULT_PART_SIZE_MIB;
     }
 
     private _selectFilter(activeBtn: HTMLElement): void {
-      for (const btn of this._dom.queryAll('#transfFilters .filter-btn')) {
+      for (const btn of this._dom.queryAll('#filterTabs .filter-tab')) {
         btn.classList.toggle('active', btn === activeBtn);
       }
-      this._filter = activeBtn.dataset.filtro || 'todas';
+      this._filter = activeBtn.dataset.filter || 'all';
       this._renderImmediate();
     }
 
@@ -232,11 +258,25 @@ namespace TeleVaultUI {
     }
 
     private async _clearHistory(): Promise<void> {
-      const res = await this._ipc.call(this._dom.byId('btnClearHistory'), 'limparHistoricoTransferencias');
+      const res = await this._ipc.call(this._dom.byId('clearCompletedBtn'), 'limparHistoricoTransferencias');
       if (res === null) return;
       this._tracker.clearLocal();
       this._renderImmediate();
       this._toast.show('Histórico de transferências limpo.');
+    }
+
+    private async _togglePauseAll(): Promise<void> {
+      const active = this._store.state?.activity || [];
+      if (active.length === 0) return;
+      const shouldPause = !this._allPaused;
+      const method = shouldPause ? 'pausarTransferencia' : 'retomarTransferencia';
+      for (const item of active) {
+        if (item.id != null) await this._ipc.call(null, method, String(item.id));
+      }
+      this._allPaused = shouldPause;
+      this._dom.setText('pauseAllLabel', shouldPause ? 'Retomar tudo' : 'Pausar tudo');
+      this._toast.show(shouldPause ? 'Todas as transferências pausadas.' : 'Transferências retomadas.');
+      await this._pollState();
     }
 
     private _updateSidebarUploadSpeed(state: RendererState): void {
@@ -256,7 +296,7 @@ namespace TeleVaultUI {
     private _syncPolling(state: RendererState): void {
       const hasActive = (state.activity || []).length > 0;
       if (hasActive && !this._pollTimer) {
-        this._pollTimer = setInterval(() => this._pollState(), RENDER_TICK_MS);
+        this._pollTimer = setInterval(() => void this._pollState(), RENDER_TICK_MS);
         return;
       }
       if (!hasActive && this._pollTimer) {
@@ -308,41 +348,66 @@ namespace TeleVaultUI {
       const history = this._tracker.mergedHistory(state.transferHistory);
       const uploads = active.filter((a) => /envi|up/i.test(a.type || ''));
       const downloads = active.filter((a) => /baix|down/i.test(a.type || ''));
+      const errors = active.filter((a) => this._isTransferError(a));
 
-      this._renderHeaderCounts(state, active, history, uploads, downloads);
-      const filtered = this._filterItems(active, history, uploads, downloads);
-      if (!filtered.length) return this._renderEmpty(container);
+      this._renderHeaderCounts(state, active, history, uploads, downloads, errors);
+      const filtered = this._filterItems(active, history, uploads, downloads, errors);
+      if (!filtered.length) {
+        this._renderEmpty(container);
+        return;
+      }
       this._renderRows(container, filtered, state);
     }
 
-    private _renderHeaderCounts(state: RendererState, active: TransferActivityItem[], history: TransferHistoryEntry[], uploads: TransferActivityItem[], downloads: TransferActivityItem[]): void {
+    private _isTransferError(item: TransferActivityItem): boolean {
+      if (item.status === 'error' || item.error) return true;
+      return Array.isArray(item.partsState) && item.partsState.some((part) => part.status === 'error');
+    }
+
+    private _renderHeaderCounts(
+      state: RendererState,
+      active: TransferActivityItem[],
+      history: TransferHistoryEntry[],
+      uploads: TransferActivityItem[],
+      downloads: TransferActivityItem[],
+      errors: TransferActivityItem[]
+    ): void {
       this._dom.setText('nActiveTransfers', `${active.length} ativa${active.length === 1 ? '' : 's'}`);
-      const pending = Math.max(0, Number(state.telemetry && state.telemetry.pendingSyncCount) || 0);
+      const pending = Math.max(0, Number(state.telemetry?.pendingSyncCount) || 0);
       this._dom.setText('nPendingSync', `${pending} para sincronizar`);
       this._dom.toggleHidden('pendingSyncPill', pending <= 0);
+      this._dom.setText('transfConcurrencyLabel', `${state.transfersSimultaneas || 4} simultâneas`);
       this._dom.setText('ftAll', `Todas (${active.length + history.length})`);
       this._dom.setText('ftUploads', `Uploads (${uploads.length})`);
       this._dom.setText('ftDownloads', `Downloads (${downloads.length})`);
       this._dom.setText('ftCompleted', `Concluídas (${history.length})`);
+      this._dom.setText('ftErrors', `Erros (${errors.length})`);
 
-      // KPI row above the list, mirroring the Stitch summary cards.
-      const speed = Number(state.telemetry && state.telemetry.transferSpeedBps) || 0;
-      const queued = Number(state.telemetry && state.telemetry.queuedUploads) || pending;
+      const speed = Number(state.telemetry?.transferSpeedBps) || 0;
+      const queued = Number(state.telemetry?.queuedUploads) || pending;
       this._dom.setText('kpiTransfActive', String(active.length));
       this._dom.setText('kpiTransfSpeed', `${Formatters.bytes(speed)}/s`);
       this._dom.setText('kpiTransfDone', String(history.length));
       this._dom.setText('kpiTransfQueued', String(queued));
     }
 
-    private _filterItems(active: TransferActivityItem[], history: TransferHistoryEntry[], uploads: TransferActivityItem[], downloads: TransferActivityItem[]): Array<TransferActivityItem | TransferHistoryEntry> {
+    private _filterItems(
+      active: TransferActivityItem[],
+      history: TransferHistoryEntry[],
+      uploads: TransferActivityItem[],
+      downloads: TransferActivityItem[],
+      errors: TransferActivityItem[]
+    ): Array<TransferActivityItem | TransferHistoryEntry> {
       const byTab: Record<string, Array<TransferActivityItem | TransferHistoryEntry>> = {
-        todas: [...active, ...history.slice().reverse()],
-        concluida: history.slice().reverse(),
+        all: [...active, ...history.slice().reverse()],
+        completed: history.slice().reverse(),
         upload: uploads,
         download: downloads,
+        error: errors,
       };
       const items = byTab[this._filter] || [];
-      const query = (this._dom.byId<HTMLInputElement>('transfFilter')!.value || '').trim().toLowerCase();
+      const searchEl = this._dom.byId<HTMLInputElement>('queueSearch');
+      const query = (searchEl?.value || '').trim().toLowerCase();
       if (!query) return items;
       return items.filter((a) => String(a.name || '').toLowerCase().includes(query) || String(a.path || '').toLowerCase().includes(query));
     }
@@ -355,7 +420,7 @@ namespace TeleVaultUI {
     }
 
     private _renderRows(container: HTMLElement, items: Array<TransferActivityItem | TransferHistoryEntry>, state: RendererState): void {
-      const driveLetter = (state.mounted && state.mounted.letter) || state.letter || 'T';
+      const driveLetter = state.mounted?.letter || state.letter || 'T';
       const frag = document.createDocumentFragment();
       for (const item of items) {
         frag.appendChild(item.doneFlag
@@ -365,9 +430,16 @@ namespace TeleVaultUI {
       container.replaceChildren(frag);
     }
 
+    private _itemStableKey(item: TransferActivityItem | TransferHistoryEntry): string {
+      if (item.id != null) return String(item.id);
+      return `${item.name || ''}:${item.path || ''}:${item.started || ''}`;
+    }
+
     private _buildCompletedRow(item: TransferHistoryEntry, driveLetter: string): HTMLElement {
       const row = document.createElement('div');
-      row.className = 'tr-row';
+      row.className = 'tr-row transfer-row';
+      row.dataset.type = 'completed';
+      row.dataset.name = item.name;
       const main = document.createElement('div');
       main.className = 'tr-main';
       main.append(this._buildCompletedLeft(item, driveLetter), this._buildCompletedRight(item));
@@ -406,8 +478,7 @@ namespace TeleVaultUI {
       meta.className = 'tr-meta';
       const when = document.createElement('span');
       when.textContent = item.ts ? `Concluído às ${new Date(item.ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : 'Concluído';
-      const verif = this._buildVerifiedBadge();
-      meta.append(when, this._dotSep(), verif);
+      meta.append(when, this._dotSep(), this._buildVerifiedBadge());
       if (item.hash) meta.append(this._dotSep(), this._shortHashSpan(item.hash));
       return meta;
     }
@@ -456,6 +527,7 @@ namespace TeleVaultUI {
     }
 
     private _resolveActiveMode(item: TransferActivityItem): string {
+      if (item.status === 'error' || item.error) return 'error';
       if (item.paused) return 'paused';
       if (/baix|down/i.test(item.type || '')) return 'download';
       if (item.type === 'recebendo') return 'encrypting';
@@ -477,14 +549,18 @@ namespace TeleVaultUI {
 
     private _buildActiveRow(item: TransferActivityItem, driveLetter: string): HTMLElement {
       const mode = this._resolveActiveMode(item);
-      const meta = ACTIVE_MODE_META[mode];
+      const meta = ACTIVE_MODE_META[mode] || ACTIVE_MODE_META.upload;
       const pct = item.total ? Math.min(100, Math.round(((item.done || 0) / item.total) * 100)) : 0;
+      const parts = resolveTransferParts(item, this._partSizeMib);
       const row = document.createElement('div');
-      row.className = `tr-row${meta.rowClass}`;
+      row.className = `tr-row transfer-row${meta.rowClass}`;
+      row.dataset.type = mode;
+      row.dataset.name = item.name || '';
       const main = document.createElement('div');
       main.className = 'tr-main';
-      main.append(this._buildActiveLeft(item, driveLetter, mode, meta), this._buildActiveRight(item, pct, meta));
+      main.append(this._buildActiveLeft(item, driveLetter, mode, meta), this._buildActiveRight(item, pct, meta, parts));
       row.append(main, this._buildProgressBar(pct, meta));
+      if (parts.length > 0) row.appendChild(this._buildPartsAccordionPanel(item, parts));
       return row;
     }
 
@@ -522,7 +598,6 @@ namespace TeleVaultUI {
       const partSizeBytes = partSizeMib * 1024 * 1024;
       const totalChunks = Math.max(1, Math.ceil(totalBytes / partSizeBytes));
       const curChunk = Math.min(totalChunks, Math.max(1, Math.ceil((item.done || 1) / partSizeBytes)));
-
       const eta = (totalBytes && speedBps > 0 && totalBytes > (item.done || 0)) ? Formatters.eta((totalBytes - (item.done || 0)) / speedBps) : '—';
 
       const meta = document.createElement('div');
@@ -542,7 +617,7 @@ namespace TeleVaultUI {
       return meta;
     }
 
-    private _buildActiveRight(item: TransferActivityItem, pct: number, meta: ActiveModeMeta): HTMLElement {
+    private _buildActiveRight(item: TransferActivityItem, pct: number, meta: ActiveModeMeta, parts: ResolvedPartItem[]): HTMLElement {
       const right = document.createElement('div');
       right.className = 'tr-right';
       const pctEl = document.createElement('span');
@@ -551,12 +626,88 @@ namespace TeleVaultUI {
       const act = document.createElement('div');
       act.className = 'tr-actions';
       const pauseBtn = item.manualPaused
-        ? this._buildIconButton('Retomar transferência', Icons.play('ico-15'), () => this._togglePauseTransfer(item, false))
-        : this._buildIconButton('Pausar transferência', Icons.pause(), () => this._togglePauseTransfer(item, true));
-      const cancelBtn = this._buildIconButton('Cancelar transferência', Icons.close(), () => this._cancelTransfer(item));
+        ? this._buildIconButton('Retomar transferência', Icons.play('ico-15'), () => void this._togglePauseTransfer(item, false))
+        : this._buildIconButton('Pausar transferência', Icons.pause(), () => void this._togglePauseTransfer(item, true));
+      const cancelBtn = this._buildIconButton('Cancelar transferência', Icons.close(), () => void this._cancelTransfer(item));
       act.append(pauseBtn, cancelBtn);
+      if (parts.length > 0) act.append(this._buildAccordionToggle(item));
       right.append(pctEl, act);
       return right;
+    }
+
+    private _buildAccordionToggle(item: TransferActivityItem): HTMLButtonElement {
+      const key = this._itemStableKey(item);
+      const expanded = this._expandedIds.has(key);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ico-btn-sm transfer-accordion-btn';
+      btn.title = 'Detalhes das partes lógicas';
+      btn.setAttribute('aria-label', 'Expandir partes do arquivo');
+      btn.setAttribute('aria-expanded', String(expanded));
+      btn.append(expanded ? Icons.chevronDown('ico-15') : Icons.chevronRight('ico-15'));
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        this._toggleAccordion(key, btn);
+      });
+      return btn;
+    }
+
+    private _toggleAccordion(key: string, btn: HTMLButtonElement): void {
+      const nextExpanded = !this._expandedIds.has(key);
+      if (nextExpanded) this._expandedIds.add(key);
+      else this._expandedIds.delete(key);
+      btn.setAttribute('aria-expanded', String(nextExpanded));
+      btn.replaceChildren(nextExpanded ? Icons.chevronDown('ico-15') : Icons.chevronRight('ico-15'));
+      const row = btn.closest('.transfer-row');
+      const panel = row?.querySelector('.transfer-parts-panel');
+      if (panel) panel.classList.toggle('hidden', !nextExpanded);
+    }
+
+    private _buildPartsAccordionPanel(item: TransferActivityItem, parts: ResolvedPartItem[]): HTMLElement {
+      const key = this._itemStableKey(item);
+      const expanded = this._expandedIds.has(key);
+      const panel = document.createElement('div');
+      panel.className = `transfer-parts-panel${expanded ? '' : ' hidden'}`;
+      for (const part of parts) panel.append(this._buildSinglePartRow(item, part));
+      return panel;
+    }
+
+    private _buildSinglePartRow(item: TransferActivityItem, part: ResolvedPartItem): HTMLElement {
+      const row = document.createElement('div');
+      row.className = 'transfer-part-row';
+      const padNum = String(part.displayNumber).padStart(2, '0');
+      const label = this._makeSpan(`Parte ${padNum}/${part.totalParts}`, 'part-label mono-val');
+      const size = this._makeSpan(Formatters.bytes(part.plainSize), 'mono-xs text-muted');
+      const totalChunks = Math.max(1, Math.ceil(part.plainSize / MTPROTO_CHUNK_BYTES));
+      const doneChunks = Math.min(totalChunks, Math.floor(part.doneBytes / MTPROTO_CHUNK_BYTES));
+      const pct = part.plainSize > 0 ? Math.min(100, Math.round((part.doneBytes / part.plainSize) * 100)) : 0;
+      const chunkText = part.status === 'done' ? '100%' : `${pct}% · ${doneChunks}/${totalChunks} chunks (512 KiB)`;
+      const progress = this._makeSpan(chunkText, 'mono-xs text-cyan');
+      const statusMeta = partStatusLabel(part.status);
+      const badge = this._makeSpan(statusMeta.text, statusMeta.cls);
+      row.append(label, size, progress);
+      if (part.msgId != null) row.append(this._makeSpan(`msg #${part.msgId}`, 'mono-xs text-muted'));
+      row.append(badge);
+      if (part.status === 'error') row.append(this._buildRetryPartBtn(item, part));
+      return row;
+    }
+
+    private _buildRetryPartBtn(item: TransferActivityItem, part: ResolvedPartItem): HTMLButtonElement {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-retry-part';
+      btn.setAttribute('data-retry-part', String(part.partIndex));
+      btn.textContent = 'Retentar parte';
+      btn.addEventListener('click', () => void this._retryPart(item, part));
+      return btn;
+    }
+
+    private async _retryPart(item: TransferActivityItem, part: ResolvedPartItem): Promise<void> {
+      const fn = this._ipc.raw.retentarParteTransferencia;
+      if (fn && item.id != null) {
+        await this._ipc.call(null, 'retentarParteTransferencia', String(item.id), part.partIndex);
+      }
+      this._toast.show(`Reenvio da parte ${part.displayNumber} solicitado.`);
     }
 
     private async _togglePauseTransfer(item: TransferActivityItem, pause: boolean): Promise<void> {
@@ -610,6 +761,13 @@ namespace TeleVaultUI {
       btn.appendChild(iconEl);
       if (onClick) btn.onclick = onClick;
       return btn;
+    }
+
+    private _makeSpan(text: string, cls = ''): HTMLSpanElement {
+      const span = document.createElement('span');
+      if (cls) span.className = cls;
+      span.textContent = text;
+      return span;
     }
 
     private _dotSep(): HTMLSpanElement {
