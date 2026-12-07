@@ -76,8 +76,9 @@ async function queryFilePlaceholderEntry(raw: RawDiskEntry, send: SidecarSender,
     pinState?: PinState;
     hydrated?: boolean;
     isPlaceholder?: boolean;
+    exists?: boolean;
   } | null;
-  const placeholderKnown = typeof info?.isPlaceholder === 'boolean';
+  const placeholderKnown = info?.exists === true && typeof info?.isPlaceholder === 'boolean';
   return {
     path: raw.path,
     type: 'file',
@@ -101,12 +102,12 @@ export async function scanDiskEntries(
   const entries: DiskEntry[] = [];
   const fileQueue: RawDiskEntry[] = [];
   const queryInfo = async (relPath: string): Promise<{
-    isDir?: boolean; isPlaceholder?: boolean; hydrated?: boolean; fileId?: string | null;
+    exists?: boolean; isDir?: boolean; isPlaceholder?: boolean; hydrated?: boolean; fileId?: string | null;
     localFileId?: string | null; pinState?: PinState;
   } | null> => {
     const pending = send({ action: 'getPlaceholderInfo', path: relPath }).catch(() => null);
     return abortable(pending, signal) as Promise<{
-      isDir?: boolean; isPlaceholder?: boolean; hydrated?: boolean; fileId?: string | null;
+      exists?: boolean; isDir?: boolean; isPlaceholder?: boolean; hydrated?: boolean; fileId?: string | null;
       localFileId?: string | null; pinState?: PinState;
     } | null>;
   };
@@ -116,7 +117,7 @@ export async function scanDiskEntries(
     const absDir = path.join(syncRootPath, relDir);
     const info = await queryInfo(relDir);
     // Fail closed: do not touch an unknown/offline directory and never hydrate it.
-    if (info?.isDir !== true || info.hydrated !== true) return;
+    if (info?.exists !== true || info.isDir !== true || info.hydrated !== true) return;
     let children: fs.Dirent[];
     try { children = await fsp.readdir(absDir, { withFileTypes: true }); }
     catch { return; }
@@ -127,7 +128,7 @@ export async function scanDiskEntries(
       const childAbs = path.join(syncRootPath, childRel);
       if (child.isDirectory()) {
         const childInfo = await queryInfo(childRel);
-        if (childInfo?.isDir === true && childInfo.hydrated === true) {
+        if (childInfo?.exists === true && childInfo.isDir === true && childInfo.hydrated === true) {
           entries.push({
             path: childRel,
             type: 'dir',

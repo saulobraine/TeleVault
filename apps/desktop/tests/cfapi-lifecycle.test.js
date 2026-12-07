@@ -58,6 +58,9 @@ function makeLifecycle(root, fakes, extra = {}) {
     uploads: fakes.uploads,
     placeholders: fakes.placeholders,
     log: () => {},
+    // This lifecycle harness models ordinary local files; production CFAPI
+    // runtime injects the sidecar probe, and dedicated tests cover omitted probes.
+    isPlaceholder: async () => false,
     maxDepth: 4,
     debounceMs: 20,
     retryIntervalMs: 50,
@@ -74,7 +77,7 @@ async function waitFor(predicate, timeoutMs = 3000) {
   return predicate();
 }
 
-test('lifecycle: a local create reaches uploads with the two state transitions', async () => {
+test('lifecycle: a confirmed ordinary local create uploads without CFAPI placeholder state writes', async () => {
   const root = tmpRoot();
   const fakes = makeFakes();
   const life = makeLifecycle(root, fakes);
@@ -86,8 +89,49 @@ test('lifecycle: a local create reaches uploads with the two state transitions',
     const rel = fakes.calls.upload[0].replace(/\\/g, '/');
     assert.ok(rel.endsWith('/novo.txt'), `unexpected upload path: ${rel}`);
     const states = fakes.calls.inSync.filter(([p]) => p.replace(/\\/g, '/').endsWith('/novo.txt'));
-    assert.deepEqual(states.map(([, s]) => s), [2, 1], 'expected NOT_IN_SYNC (2) then IN_SYNC (1)');
+    assert.deepEqual(states, [], 'ordinary local file has no placeholder state to update');
     assert.equal(life.status().pendingOps, 0);
+  } finally {
+    await life.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('confirmed CFAPI placeholder still receives NOT_IN_SYNC and IN_SYNC state transitions', async () => {
+  const root = tmpRoot();
+  const fakes = makeFakes();
+  const life = makeLifecycle(root, fakes);
+  life.start();
+  try {
+    const target = path.join(root, 'placeholder.txt').replace(/\\/g, '/');
+    const complete = await life.handleSidecarEvent({ event: 'fileClosed', path: target, modified: true });
+    assert.equal(complete, undefined);
+    assert.deepEqual(fakes.calls.inSync.map(([, state]) => state), [2, 1]);
+    assert.deepEqual(fakes.calls.upload, [target]);
+  } finally {
+    await life.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('confirmed ordinary local files skip CfSetInSyncState before and after upload, including retry', async () => {
+  const root = tmpRoot();
+  const fakes = makeFakes();
+  let writes = 0;
+  const placeholders = { async setInSyncState() { writes++; throw new Error('ordinary local file has no CFAPI placeholder handle'); } };
+  const life = makeLifecycle(root, fakes, { placeholders, retryIntervalMs: 100 });
+  const target = path.join(root, 'ordinary.txt').replace(/\\/g, '/');
+  fakes.fail.upload.add(target);
+  life.start();
+  try {
+    fs.writeFileSync(target, 'local only');
+    const failed = await life.handlePeriodicEvent({ kind: 'create', path: target, isPlaceholder: false, at: Date.now() });
+    assert.equal(failed, false);
+    assert.equal(writes, 0, 'no NOT_IN_SYNC call for a confirmed ordinary file');
+    fakes.fail.upload.delete(target);
+    assert.ok(await waitFor(() => life.status().pendingOps === 0), 'ordinary-file retry did not recover');
+    assert.equal(writes, 0, 'retry must preserve ordinary-file provenance and skip state writes');
+    assert.ok(fakes.calls.upload.some((p) => p.replace(/\\/g, '/') === target));
   } finally {
     await life.stop();
     fs.rmSync(root, { recursive: true, force: true });

@@ -54,6 +54,13 @@ export async function handleFileThumbnail(ctx: IpcContext, rawPath: string, sign
     : { found: false, reason: result.reason };
 }
 
+export async function handleOpenLegacyProfileFolder(ctx: IpcContext): Promise<{ opened: boolean; error?: string }> {
+  const legacyPath = ctx.bootstrap.getLegacyUserDataPath();
+  if (!legacyPath) return { opened: false, error: 'Nenhum perfil anterior foi redirecionado.' };
+  const openError = await shell.openPath(legacyPath);
+  return openError ? { opened: false, error: openError } : { opened: true };
+}
+
 export async function handleWinMinimize(ctx: IpcContext): Promise<{ ok: boolean }> {
   ctx.bootstrap._mainWindow?.minimize();
   return { ok: true };
@@ -196,6 +203,16 @@ export async function handleAutoStartApply(
 }
 
 /** Lists one directory of the drive index for the file browser. */
+export async function handleForceLocalCloudSync(ctx: IpcContext): Promise<{ status: 'completed' | 'busy' }> {
+  const runtime = ctx.bootstrap.getCfApiRuntime();
+  if (!runtime) throw new Error('O serviço Cloud Files ainda não está pronto.');
+  const status = await runtime.forceLocalScan();
+  if (status === 'unavailable') throw new Error('A pasta Cloud Files não está conectada.');
+  if (status === 'failed') throw new Error('A verificação local falhou; nenhum snapshot incompleto foi marcado como concluído.');
+  if (status === 'stopped') throw new Error('A verificação local foi cancelada antes de concluir.');
+  return { status };
+}
+
 export async function handleListarArquivos(ctx: IpcContext, dir?: string): Promise<{
   path: string;
   entries: Array<{ name: string; path: string; type: string; size: number; mtime: number | null; thumbnailVersion?: string }>;

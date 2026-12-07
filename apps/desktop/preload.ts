@@ -30,6 +30,8 @@ const INVOKE_CHANNELS = Object.freeze([
   'openDriveFolder',
   'letras',
   'listarArquivos',
+  'forceLocalCloudSync',
+  'openLegacyProfileFolder',
   'getFileThumbnail',
   'backup',
   'conversas',
@@ -68,6 +70,7 @@ const EVENT_BINDINGS = Object.freeze({
   aoErro: 'erro',
   aoIntegridade: 'integridade',
   aoMudarEstado: 'estado',
+  aoAvisoPerfilAntigo: 'legacy-profile-warning',
 });
 
 /** Callback handed to the renderer for each pushed event. */

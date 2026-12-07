@@ -9,7 +9,7 @@ import { SyncStateTracker, toCfInSyncState } from './sync-state';
 import { SyncRootWatcher } from './watcher';
 
 export type SidecarLifecycleEvent =
-  | { event: 'fileClosed'; path: string; modified?: boolean; deleted?: boolean }
+  | { event: 'fileClosed'; path: string; modified?: boolean; deleted?: boolean; isPlaceholder?: boolean }
   | { event: 'deleteCompleted'; path: string; isDir?: boolean }
   | { event: 'renameCompleted'; fromPath: string; path: string; isDir?: boolean };
 
@@ -41,7 +41,7 @@ function resolveSyncPath(syncRootPath: string, candidatePath: string): string {
 
 function toLocalEvent(syncRootPath: string, event: SidecarLifecycleEvent, at: number): LocalEvent | null {
   if (event.event === 'fileClosed' && (event.modified === false || event.deleted === true)) return null;
-  if (event.event === 'fileClosed') return { kind: 'change', path: resolveSyncPath(syncRootPath, event.path), at };
+  if (event.event === 'fileClosed') return { kind: 'change', path: resolveSyncPath(syncRootPath, event.path), isPlaceholder: event.isPlaceholder ?? true, at };
   if (event.event === 'deleteCompleted') return { kind: 'delete', path: resolveSyncPath(syncRootPath, event.path), at };
   return {
     kind: 'rename',

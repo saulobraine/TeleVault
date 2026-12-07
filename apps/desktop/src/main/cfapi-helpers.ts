@@ -327,14 +327,24 @@ export async function runBackgroundBootDiscovery(deps: BootDiscoveryRuntimeDeps)
       onLocalCreate: async (rawRel) => {
         const relPath = normalizeRelPath(rawRel);
         if (!relPath) return;
+        const info = await deps.send({ action: 'getPlaceholderInfo', path: relPath }).catch(() => null) as { exists?: unknown; isPlaceholder?: unknown } | null;
+        if (info?.exists !== true || info.isPlaceholder !== false) {
+          deps.log('CfApi boot discovery: arquivo local não existe mais ou probe placeholder inconclusivo/positivo; adiando evento.');
+          return;
+        }
         deps.folderStatus?.setFileState(relPath, 'pending');
-        await deps.forwardEvent({ event: 'fileClosed', path: relPath });
+        await deps.forwardEvent({ event: 'fileClosed', path: relPath, isPlaceholder: false });
       },
       onLocalEdit: async (rawRel) => {
         const relPath = normalizeRelPath(rawRel);
         if (!relPath) return;
+        const info = await deps.send({ action: 'getPlaceholderInfo', path: relPath }).catch(() => null) as { exists?: unknown; isPlaceholder?: unknown } | null;
+        if (info?.exists !== true || info.isPlaceholder !== false) {
+          deps.log('CfApi boot discovery: edição ausente ou probe placeholder inconclusivo/positivo; adiando evento.');
+          return;
+        }
         deps.folderStatus?.setFileState(relPath, 'pending');
-        await deps.forwardEvent({ event: 'fileClosed', path: relPath });
+        await deps.forwardEvent({ event: 'fileClosed', path: relPath, isPlaceholder: false });
       },
       onLocalRename: async (rawFrom, rawTo) => {
         const fromPath = normalizeRelPath(rawFrom);

@@ -37,6 +37,8 @@ interface AppViews {
 interface TeleVaultRendererApi {
   rendererStartupReady(): void;
   aoMudarEstado(callback: (state: RendererState) => void): void;
+  aoAvisoPerfilAntigo(callback: (warning: { originalPath: string; dataPath: string; activeDataPath: string; message: string }) => void): void;
+  openLegacyProfileFolder(): Promise<ApiEnvelope<{ opened: boolean; error?: string }>>;
   estado(): Promise<ApiEnvelope<RendererState>>;
   letras(): Promise<ApiEnvelope<string[]>>;
   qrIniciar(): Promise<ApiEnvelope<unknown>>;
@@ -56,6 +58,7 @@ interface TeleVaultRendererApi {
   installUpdate(): unknown;
   vaultImportarChave(payload?: KeyImportPayload): Promise<ApiEnvelope<KeyImportResult>>;
   listarArquivos(dir?: string): Promise<ApiEnvelope<DriveListing>>;
+  forceLocalCloudSync(): Promise<ApiEnvelope<{ status: 'completed' | 'busy' }>>;
   getFileThumbnail(path: string, requestId: string): Promise<ApiEnvelope<{ found: boolean; version?: string; dataUrl?: string; source?: string; reason?: string }>>;
   cancelFileThumbnail?(requestId: string): void;
   checkForUpdates(): Promise<ApiEnvelope<UpdateStatusState>>;

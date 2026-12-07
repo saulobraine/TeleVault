@@ -35,6 +35,8 @@ import {
   handleAutoStartState,
   handleAutoStartApply,
   handleListarArquivos,
+  handleForceLocalCloudSync,
+  handleOpenLegacyProfileFolder,
   handleFileThumbnail,
   handleAbrirDados,
   handleSalvarOpcoes,
@@ -167,6 +169,8 @@ export function setupIpcHandlers(
   register('openDriveFolder', async (relPath: string) => handleOpenDriveFolder(ctx, relPath));
   register('letras', async () => handleLetras(ctx));
   register('listarArquivos', async (dir?: string) => handleListarArquivos(ctx, dir));
+  register('forceLocalCloudSync', async () => handleForceLocalCloudSync(ctx));
+  register('openLegacyProfileFolder', async () => handleOpenLegacyProfileFolder(ctx));
   if (typeof ipc.on === 'function') {
     ipc.removeListener?.('cancelFileThumbnail', thumbnailCancelListener);
     ipc.on('cancelFileThumbnail', thumbnailCancelListener);

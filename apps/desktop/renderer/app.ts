@@ -68,9 +68,30 @@ class TeleVaultApp {
     this._bindProfilePopover();
     this._bindKeyboardShortcuts();
     this._ipc.raw.aoMudarEstado((state) => this.render(state));
+    this._ipc.raw.aoAvisoPerfilAntigo((warning) => this._showLegacyProfileNotice(warning));
+    this._dom.byId<HTMLButtonElement>('legacyProfileDismiss')?.addEventListener('click', () => {
+      this._dom.toggleHidden('legacyProfileNotice', true);
+    });
+    this._dom.byId<HTMLButtonElement>('legacyProfileOpen')?.addEventListener('click', () => {
+      void this._openLegacyProfileFolder();
+    });
     void this._ipc.call<RendererState>(null, 'estado').then((state) => {
       if (state) this.render(state);
     }).finally(() => window.api.rendererStartupReady());
+  }
+
+  private _showLegacyProfileNotice(warning: { originalPath: string; dataPath: string; activeDataPath: string; message: string }): void {
+    this._dom.setText('legacyProfileMessage', warning.message);
+    this._dom.setText('legacyProfileDataPath', `Pasta de dados de origem: ${warning.dataPath}`);
+    this._dom.setText('legacyProfilePath', `Perfil de origem: ${warning.originalPath}`);
+    this._dom.setText('legacyProfileActivePath', `Pasta de dados em uso: ${warning.activeDataPath}`);
+    this._dom.toggleHidden('legacyProfileNotice', false);
+  }
+
+  private async _openLegacyProfileFolder(): Promise<void> {
+    const result = await this._ipc.call<{ opened: boolean; error?: string }>(this._dom.byId('legacyProfileOpen'), 'openLegacyProfileFolder');
+    if (result?.opened) return;
+    if (result?.error) this._toast.show(result.error, true);
   }
 
   render(state: RendererState): void {

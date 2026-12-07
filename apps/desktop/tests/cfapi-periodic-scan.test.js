@@ -8,9 +8,16 @@ const path = require('node:path');
 const { PeriodicLocalScanner } = require('../src/cfapi/periodic-scan');
 const { CfApiLifecycle } = require('../src/cfapi/lifecycle');
 const { toCfInSyncState } = require('../src/cfapi/sync-state');
+const { scanDiskEntries, spawnDiskScanWorker } = require('../src/main/cfapi-materialize');
+const { runBootDiscovery } = require('../src/cfapi/discovery');
+const { SyncJournalStore } = require('../src/cfapi/sync-journal');
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function tmpRoot() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'tv-periodic-missing-')).replace(/\\/g, '/');
 }
 
 function deferred() {
@@ -48,9 +55,13 @@ function scanner(overrides = {}) {
 }
 
 test('periodic scan: arquivo fora do índice é despachado como create pelo fluxo de lifecycle', async () => {
-  const { instance, events } = scanner({ scan: async () => [file('New/nested.txt')] });
-  await instance.runOnce();
-  assert.deepEqual(events, [{ kind: 'create', path: 'C:/SyncRoot/New/nested.txt', at: events[0].at }]);
+  const { instance, events } = scanner({
+    // CfApiManager returns exists:false/isPlaceholder:false/hydrated:false for a
+    // just-created ordinary file that has not become a remote placeholder yet.
+    scan: async () => [file('New/nested.txt', { isPlaceholder: false, placeholderKnown: true, hydrated: false })],
+  });
+  assert.equal(await instance.runOnce(), 'completed');
+  assert.deepEqual(events, [{ kind: 'create', path: 'C:/SyncRoot/New/nested.txt', isPlaceholder: false, at: events[0].at }]);
   assert.equal(Number.isFinite(events[0].at), true);
   await instance.stop();
 });
@@ -73,13 +84,20 @@ test('periodic scan: candidato usa lifecycle/bridge normal e chega ao upload fak
       async conflictCopy() { return { fileId: 'copy', encSize: 1, size: 1 }; },
     },
     placeholders: { async setInSyncState() {} },
+    isPlaceholder: async () => false,
     log: () => {},
   });
   t.after(async () => { await lifecycle.stop(); fs.rmSync(root, { recursive: true, force: true }); });
   lifecycle.start();
   const { instance } = scanner({
     syncRootPath: root,
-    scan: async () => [file('new.txt', { size: fs.statSync(target).size, mtimeMs: fs.statSync(target).mtimeMs })],
+    scan: async () => [file('new.txt', {
+      size: fs.statSync(target).size,
+      mtimeMs: fs.statSync(target).mtimeMs,
+      isPlaceholder: false,
+      placeholderKnown: true,
+      hydrated: false,
+    })],
     getIndexNode: () => null,
     dispatch: (event) => lifecycle.handlePeriodicEvent(event),
   });
@@ -89,13 +107,88 @@ test('periodic scan: candidato usa lifecycle/bridge normal e chega ao upload fak
   await instance.stop();
 });
 
+test('scan worker + sidecar metadata finds new root/subfolder files and lifecycle routes creates to upload queue', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-periodic-worker-')).replace(/\\/g, '/');
+  fs.mkdirSync(path.join(root, 'FreshFolder', 'Nested'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'root-new.txt'), 'root payload');
+  fs.writeFileSync(path.join(root, 'FreshFolder', 'Nested', 'nested-new.txt'), 'nested payload');
+  const uploaded = [];
+  const sidecarCommands = [];
+  const lifecycle = new CfApiLifecycle({
+    syncRootPath: root,
+    fs: {
+      exists: fs.existsSync,
+      stat: (p) => fs.statSync(p),
+    },
+    uploads: {
+      async uploadFile(p) { uploaded.push(p.replace(/\\/g, '/')); return { fileId: 'new-id', encSize: 32, size: 12 }; },
+      async deleteFile() {},
+      async renameFile() {},
+      async conflictCopy() { return { fileId: 'copy-id', encSize: 1, size: 1 }; },
+    },
+    placeholders: { async setInSyncState() {} },
+    isPlaceholder: async () => false,
+    log: () => {},
+  });
+  t.after(async () => { await lifecycle.stop(); fs.rmSync(root, { recursive: true, force: true }); });
+  lifecycle.start();
+  const { instance } = scanner({
+    syncRootPath: root,
+    scan: async (signal) => scanDiskEntries(root, async (command) => {
+      sidecarCommands.push(command);
+      return { exists: true, isPlaceholder: false, isDir: false, hydrated: true };
+    }, spawnDiskScanWorker, signal),
+    getIndexNode: () => null,
+    dispatch: (event) => lifecycle.handlePeriodicEvent(event),
+  });
+
+  assert.equal(await instance.runOnce(), 'completed');
+  assert.deepEqual(uploaded.sort(), [
+    path.join(root, 'FreshFolder', 'Nested', 'nested-new.txt').replace(/\\/g, '/'),
+    path.join(root, 'root-new.txt').replace(/\\/g, '/'),
+  ].sort());
+  assert.equal(sidecarCommands.every((command) => command.action === 'getPlaceholderInfo'), true);
+  await instance.stop();
+});
+
+test('file missing after disk worker snapshot is unknown and produces no periodic or boot create', async (t) => {
+  const root = tmpRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sidecarCommands = [];
+  const diskEntries = await scanDiskEntries(root, async (command) => {
+    sidecarCommands.push(command);
+    return { exists: false, isPlaceholder: false, isDir: false, hydrated: false };
+  }, async () => [{ path: 'vanished.txt', type: 'file', size: 25, mtimeMs: 100 }]);
+  assert.equal(diskEntries[0].placeholderKnown, false);
+  assert.equal(diskEntries[0].isPlaceholder, false);
+  const { instance, events } = scanner({ scan: async () => diskEntries });
+  assert.equal(await instance.runOnce(), 'completed');
+  assert.deepEqual(events, [], 'periodic scan must not dispatch an unconfirmed stale path');
+  await instance.stop();
+
+  let bootCreates = 0;
+  const journal = new SyncJournalStore(path.join(root, 'journal.json'));
+  await runBootDiscovery({
+    journal,
+    remoteEntries: [],
+    diskEntries,
+    onLocalCreate: async () => { bootCreates++; },
+    onLocalEdit: async () => { throw new Error('vanished file must not be edited'); },
+    onLocalRename: async () => { throw new Error('vanished file must not be renamed'); },
+    onLocalDelete: async () => {},
+    onPinChange: async () => {},
+  });
+  assert.equal(bootCreates, 0, 'boot discovery must also fail closed');
+  assert.equal(sidecarCommands.length, 1);
+});
+
 test('periodic scan: arquivo indexado e inalterado vira baseline sem novo evento', async () => {
   const { instance, events } = scanner({
     scan: async () => [file('known.txt')],
     getIndexNode: () => ({ type: 'file', size: 12 }),
   });
-  await instance.runOnce();
-  await instance.runOnce();
+  assert.equal(await instance.runOnce(), 'completed');
+  assert.equal(await instance.runOnce(), 'completed');
   assert.deepEqual(events, []);
   await instance.stop();
 });
@@ -104,7 +197,7 @@ test('periodic scan: placeholders e probe desconhecido falham fechados', async (
   const { instance, events } = scanner({ scan: async () => [
     file('remote-placeholder.txt', { isPlaceholder: true }),
     file('probe-failed.txt', { placeholderKnown: false }),
-    file('offline.txt', { hydrated: false }),
+    file('offline.txt', { isPlaceholder: true, hydrated: false }),
   ] });
   await instance.runOnce();
   assert.deepEqual(events, []);
@@ -121,12 +214,12 @@ test('periodic scan: alteração após baseline envia change, e scan falho não 
     },
     getIndexNode: () => ({ type: 'file', size: 12 }),
   });
-  await instance.runOnce(); // seed mtime 100
+  assert.equal(await instance.runOnce(), 'completed'); // seed mtime 100
   fail = true;
-  await instance.runOnce(); // must preserve baseline and not advance state
+  assert.equal(await instance.runOnce(), 'failed'); // must preserve baseline and not advance state
   fail = false;
   snapshot = [file('known.txt', { mtimeMs: 200 })];
-  await instance.runOnce();
+  assert.equal(await instance.runOnce(), 'completed');
   assert.deepEqual(events.map((event) => event.kind), ['change']);
   await instance.stop();
 });
@@ -139,7 +232,7 @@ test('periodic scan: busy lifecycle adia trabalho e execuções simultâneas com
     scan: async () => { scans++; await gate.promise; return [file('new.txt')]; },
     isBusy: () => busy,
   });
-  await instance.runOnce();
+  assert.equal(await instance.runOnce(), 'busy');
   assert.equal(scans, 0, 'não inicia durante upload/retry');
   busy = false;
   const first = instance.runOnce();
@@ -160,10 +253,10 @@ test('periodic scan: não inicia enquanto descoberta exclusiva de boot ocupa o r
       return { acquired: true, value: await work() };
     },
   });
-  await instance.runOnce();
+  assert.equal(await instance.runOnce(), 'busy');
   assert.deepEqual(events, []);
   allow = true;
-  await instance.runOnce();
+  assert.equal(await instance.runOnce(), 'completed');
   assert.deepEqual(events.map((event) => event.kind), ['create']);
   await instance.stop();
 });
@@ -189,6 +282,6 @@ test('periodic scan: primeira execução aguarda intervalo; stop aborta scan sem
   assert.deepEqual(events, [], 'snapshot retornado depois do abort não pode despachar nem semear baseline');
   const scansAfterStop = scans;
   await sleep(40);
-  await instance.runOnce();
+  assert.equal(await instance.runOnce(), 'stopped');
   assert.equal(scans, scansAfterStop, 'timer não dispara após stop');
 });

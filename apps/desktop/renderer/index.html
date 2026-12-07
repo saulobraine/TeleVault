@@ -64,6 +64,21 @@
   </div>
 </header>
 
+<section id="legacyProfileNotice" class="legacy-profile-notice hidden" role="status" aria-live="polite">
+  <div class="legacy-profile-copy">
+    <strong>Perfil anterior preservado</strong>
+    <p id="legacyProfileMessage">O perfil anterior está em uma pasta Cloud Files e não foi reutilizado.</p>
+    <small>Somente arquivos locais verificados podem ser recuperados sem substituir dados. Arquivos Cloud Files ou de estado ambíguo ficam na origem para recuperação manual. Nenhum dado remoto foi alterado; não apague nem mova arquivos online-only.</small>
+    <code id="legacyProfileDataPath"></code>
+    <code id="legacyProfilePath"></code>
+    <code id="legacyProfileActivePath"></code>
+  </div>
+  <div class="actions-row">
+    <button id="legacyProfileOpen" class="sec" type="button">Abrir perfil preservado</button>
+    <button id="legacyProfileDismiss" class="sec" type="button">Entendi</button>
+  </div>
+</section>
+
 <!-- Workspace: Fixed 240px Sidebar + Scrollable Main -->
 <div class="workspace">
   <aside class="sidebar">
@@ -735,6 +750,10 @@
             <span class="badge-green-sm" id="filesMountBadge">UNIDADE T:\ MONTADA</span>
           </div>
           <div class="actions-row">
+            <button type="button" class="sec" id="btnForceLocalCloudSync" title="Reconcilia arquivos locais ausentes/alterados para a nuvem; não baixa mudanças da nuvem">
+              <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9A7 7 0 0 1 18 6l2 2M4 16l2 2a7 7 0 0 0 12.5-3"/></svg>
+              <span>Verificar arquivos locais</span>
+            </button>
             <button type="button" class="sec" id="btnFilesOpenExplorer">
               <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
               <span>Abrir no Explorador</span>

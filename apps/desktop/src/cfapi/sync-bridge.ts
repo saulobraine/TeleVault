@@ -21,6 +21,8 @@ export interface LocalEvent {
   readonly kind: LocalEventKind;
   readonly path: string;
   readonly fromPath?: string;
+  /** True only for a confirmed CFAPI placeholder. False means ordinary local file. */
+  readonly isPlaceholder?: boolean;
   readonly at: number;
 }
 
@@ -65,6 +67,7 @@ interface PendingOp {
   readonly kind: LocalEventKind;
   readonly path: string;
   readonly fromPath?: string;
+  readonly isPlaceholder?: boolean;
   readonly startPath: string;
   readonly at: number;
 }
@@ -206,10 +209,11 @@ export class CfApiSyncBridge {
     forward: (at: number) => Promise<ForwardResult>,
   ): Promise<SyncState> {
     const startPath = event.kind === 'rename' && event.fromPath ? event.fromPath : event.path;
-    const op: PendingOp = { kind: event.kind, path: event.path, fromPath: event.fromPath, startPath, at };
+    const op: PendingOp = { kind: event.kind, path: event.path, fromPath: event.fromPath, isPlaceholder: event.isPlaceholder, startPath, at };
+    const shouldWritePlaceholderState = event.isPlaceholder !== false;
     try {
       if (this._isStale(paths, seq)) return 'not-in-sync';
-      await this._writePlaceholder(startPath, 'not-in-sync');
+      if (shouldWritePlaceholderState) await this._writePlaceholder(startPath, 'not-in-sync');
       this._cfg.tracker.mark(startPath, 'not-in-sync', at);
       this._pendingOps.set(startPath, op);
       const finalPath = await forward(at);
@@ -225,7 +229,7 @@ export class CfApiSyncBridge {
       }
       // The forward may have been overtaken: only the newest owner goes green.
       if (this._isStale(paths, seq)) return 'not-in-sync';
-      await this._writePlaceholder(finalPath, 'in-sync');
+      if (shouldWritePlaceholderState) await this._writePlaceholder(finalPath, 'in-sync');
       this._cfg.tracker.mark(finalPath, 'in-sync', this._now());
       this._pendingOps.delete(startPath);
       return 'in-sync';
@@ -252,7 +256,7 @@ export class CfApiSyncBridge {
     for (const op of [...this._pendingOps.values()]) {
       if (this._cfg.tracker.stateOf(op.startPath) !== 'not-in-sync') continue;
       retried++;
-      const state = await this.handle({ kind: op.kind, path: op.path, fromPath: op.fromPath, at: this._now() });
+      const state = await this.handle({ kind: op.kind, path: op.path, fromPath: op.fromPath, isPlaceholder: op.isPlaceholder, at: this._now() });
       if (state === 'in-sync') recovered++;
     }
     return { retried, recovered };

@@ -13,6 +13,8 @@ export type ExclusiveScanResult<T> =
   | { acquired: false }
   | { acquired: true; value: T };
 
+export type PeriodicScanStatus = 'completed' | 'busy' | 'stopped' | 'failed';
+
 export interface PeriodicLocalScannerOptions {
   intervalMs?: number;
   syncRootPath: string;
@@ -43,7 +45,7 @@ export class PeriodicLocalScanner {
   private readonly _opts: PeriodicLocalScannerOptions;
   private readonly _baselines = new Map<string, FileFingerprint>();
   private _timer: ReturnType<typeof setInterval> | null = null;
-  private _running: Promise<void> | null = null;
+  private _running: Promise<PeriodicScanStatus> | null = null;
   private _abortController: AbortController | null = null;
   private _stopped = false;
 
@@ -57,7 +59,10 @@ export class PeriodicLocalScanner {
 
   seedBaseline(entries: readonly DiskEntry[]): void {
     for (const entry of entries) {
-      if (entry.type !== 'file' || entry.isPlaceholder === true || entry.placeholderKnown === false || entry.hydrated === false) continue;
+      // An ordinary file absent from Cloud Files reports isPlaceholder=false and
+      // hydrated=false; that is a local candidate, not an offline placeholder.
+      // Only confirmed placeholders or an unknown probe fail closed.
+      if (entry.type !== 'file' || entry.isPlaceholder === true || entry.placeholderKnown !== true) continue;
       const relPath = entry.path.replace(/\\/g, '/').replace(/^\/+/, '');
       if (!relPath) continue;
       this._baselines.set(relPath, { size: entry.size, mtimeMs: entry.mtimeMs });
@@ -72,8 +77,9 @@ export class PeriodicLocalScanner {
     if (typeof this._timer.unref === 'function') this._timer.unref();
   }
 
-  async runOnce(): Promise<void> {
-    if (this._stopped || this._running || this._opts.isBusy?.()) return;
+  async runOnce(): Promise<PeriodicScanStatus> {
+    if (this._stopped) return 'stopped';
+    if (this._running || this._opts.isBusy?.()) return 'busy';
     const controller = new AbortController();
     this._abortController = controller;
     const work = this._scanAndDispatch(controller.signal);
@@ -81,7 +87,8 @@ export class PeriodicLocalScanner {
       this._running = null;
       this._abortController = null;
     });
-    return this._running;
+    const result = await this._running;
+    return this._stopped ? 'stopped' : result;
   }
 
   async stop(): Promise<void> {
@@ -103,18 +110,22 @@ export class PeriodicLocalScanner {
     if (this._running) this._opts.log?.('[cfapi-periodic] scan cancellation exceeded shutdown budget; worker termination requested.');
   }
 
-  private async _scanAndDispatch(signal: AbortSignal): Promise<void> {
+  private async _scanAndDispatch(signal: AbortSignal): Promise<PeriodicScanStatus> {
     try {
       const result = this._opts.runExclusiveScan
         ? await this._opts.runExclusiveScan(() => this._opts.scan(signal))
         : { acquired: true as const, value: await this._opts.scan(signal) };
-      if (!result.acquired || this._stopped || signal.aborted) return;
+      if (!result.acquired) return 'busy';
+      if (this._stopped || signal.aborted) return 'stopped';
 
       const baselinesAfterScan = new Map<string, FileFingerprint>();
-      const candidates: Array<{ path: string; kind: Extract<LocalEventKind, 'create' | 'change'>; fingerprint: FileFingerprint }> = [];
+      const candidates: Array<{ path: string; kind: Extract<LocalEventKind, 'create' | 'change'>; fingerprint: FileFingerprint; isPlaceholder: false }> = [];
       for (const entry of result.value) {
-        if (this._stopped) return;
-        if (entry.type !== 'file' || entry.isPlaceholder === true || entry.placeholderKnown === false || entry.hydrated === false) continue;
+        if (this._stopped || signal.aborted) return 'stopped';
+        // An ordinary file absent from Cloud Files reports isPlaceholder=false and
+      // hydrated=false; that is a local candidate, not an offline placeholder.
+      // Only confirmed placeholders or an unknown probe fail closed.
+      if (entry.type !== 'file' || entry.isPlaceholder === true || entry.placeholderKnown !== true) continue;
         const relPath = entry.path.replace(/\\/g, '/').replace(/^\/+/, '');
         if (!relPath) continue;
         const indexPath = `/${relPath}`;
@@ -122,7 +133,7 @@ export class PeriodicLocalScanner {
         const fingerprint = { size: entry.size, mtimeMs: entry.mtimeMs };
         const previous = this._baselines.get(relPath);
         if (!node) {
-          candidates.push({ path: relPath, kind: 'create', fingerprint });
+          candidates.push({ path: relPath, kind: 'create', fingerprint, isPlaceholder: false });
           continue;
         }
         if (node.type !== 'file') continue;
@@ -130,7 +141,7 @@ export class PeriodicLocalScanner {
         const observedChanged = previous !== undefined
           && (previous.size !== entry.size || previous.mtimeMs !== entry.mtimeMs);
         if (sizeChanged || observedChanged) {
-          candidates.push({ path: relPath, kind: 'change', fingerprint });
+          candidates.push({ path: relPath, kind: 'change', fingerprint, isPlaceholder: false });
           continue;
         }
         // A known indexed file first encountered by this scanner is its initial
@@ -138,31 +149,37 @@ export class PeriodicLocalScanner {
         baselinesAfterScan.set(relPath, fingerprint);
       }
 
-      if (this._stopped) return;
+      if (this._stopped || signal.aborted) return 'stopped';
+      let resultStatus: PeriodicScanStatus = 'completed';
       for (const candidate of candidates) {
-        if (this._stopped) return;
+        if (this._stopped || signal.aborted) return 'stopped';
         // Watcher events, boot discovery, or retries may have started after the
-        // scan lock was released. Leave these candidates un-baselined for the
-        // next interval rather than overlap active work.
-        if (this._opts.isBusy?.()) break;
+        // scan lock was released. Do not report success for skipped candidates.
+        if (this._opts.isBusy?.()) { resultStatus = 'busy'; break; }
         const event: LocalEvent = {
           kind: candidate.kind,
           path: this._absolutePath(candidate.path),
           at: (this._opts.now ?? Date.now)(),
+          isPlaceholder: candidate.isPlaceholder,
         };
         try {
           if (await this._opts.dispatch(event)) baselinesAfterScan.set(candidate.path, candidate.fingerprint);
+          else resultStatus = 'failed';
         } catch (err) {
+          resultStatus = 'failed';
           this._opts.log?.('[cfapi-periodic] dispatch falhou; caminho permanece elegível para retry:', candidate.path, err instanceof Error ? err.message : String(err));
         }
       }
 
+      if (this._stopped || signal.aborted) return 'stopped';
       for (const [relPath, fingerprint] of baselinesAfterScan) {
         this._baselines.set(relPath, fingerprint);
       }
+      return resultStatus;
     } catch (err) {
       // An incomplete/failed snapshot must not advance any file baseline.
       this._opts.log?.('[cfapi-periodic] scan falhou; baseline preservado:', err instanceof Error ? err.message : String(err));
+      return signal.aborted || this._stopped ? 'stopped' : 'failed';
     }
   }
 

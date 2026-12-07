@@ -301,7 +301,7 @@ export class SyncRootWatcher {
   }
 
   private async _isPlaceholderPath(full: string): Promise<boolean | null> {
-    if (!this._opts.isPlaceholder) return false;
+    if (!this._opts.isPlaceholder) return null;
     try {
       return await this._opts.isPlaceholder(full);
     } catch {
@@ -389,7 +389,7 @@ export class SyncRootWatcher {
     for (const [seenPath, seen] of this._recentFileEvents) {
       if (now - seen.at > this._arrivalDedupMs * 2) this._recentFileEvents.delete(seenPath);
     }
-    this._emit({ kind, path: full, at: now });
+    this._emit({ kind, path: full, isPlaceholder: false, at: now });
   }
 
   private _rel(full: string): string {
@@ -452,7 +452,7 @@ export class SyncRootWatcher {
       const pending = this._removalTimers.get(from);
       if (pending) { clearTimeout(pending); this._removalTimers.delete(from); }
       this._pairer.consumeRemoval(from);
-      this._emit({ kind: 'rename', path: full, fromPath: from, at: now });
+      this._emit({ kind: 'rename', path: full, fromPath: from, isPlaceholder: false, at: now });
       return;
     }
     this._emitFileEvent(full, stat, wasKnown ? 'change' : 'create');
@@ -466,7 +466,7 @@ export class SyncRootWatcher {
       this._removalTimers.delete(full);
       // A rename may have consumed the removal while this timer was pending.
       if (!this._pairer.consumeRemoval(full)) return;
-      this._emit({ kind: 'delete', path: full, at: this._now() });
+      this._emit({ kind: 'delete', path: full, isPlaceholder: false, at: this._now() });
     }, 300));
   }
 

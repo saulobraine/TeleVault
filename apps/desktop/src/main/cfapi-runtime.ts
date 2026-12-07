@@ -269,12 +269,8 @@ export class CfApiRuntime {
       placeholders: bridge,
       isPlaceholder: async (absPath: string) => {
         const relPath = normalizeRelPath(path.relative(this._cfg.syncRootPath, absPath));
-        if (!relPath) return false;
-        const info = await manager.sendCommand({ action: 'getPlaceholderInfo', path: relPath }).catch(() => null) as {
-          isPlaceholder?: boolean;
-        } | null;
-        if (typeof info?.isPlaceholder !== 'boolean') return null;
-        return info.isPlaceholder;
+        if (!relPath) return null;
+        return this.isPlaceholder(relPath);
       },
       suppressed: suppressedPaths,
       log: this._cfg.log,
@@ -347,14 +343,20 @@ export class CfApiRuntime {
     return true;
   }
 
+  async forceLocalScan(): Promise<'completed' | 'busy' | 'failed' | 'stopped' | 'unavailable'> {
+    if (!this._running || !this._periodicScanner) return 'unavailable';
+    return this._periodicScanner.runOnce();
+  }
+
   async isPlaceholder(relPath: string): Promise<boolean | null> {
     const manager = this._manager;
     if (!this._running || !manager) return null;
     const cleanPath = normalizeRelPath(relPath);
     if (!cleanPath) return null;
     try {
-      const info = await manager.sendCommand({ action: 'getPlaceholderInfo', path: cleanPath }) as { isPlaceholder?: unknown } | null;
-      return typeof info?.isPlaceholder === 'boolean' ? info.isPlaceholder : null;
+      const info = await manager.sendCommand({ action: 'getPlaceholderInfo', path: cleanPath }) as { exists?: unknown; isPlaceholder?: unknown } | null;
+      if (info?.exists !== true || typeof info.isPlaceholder !== 'boolean') return null;
+      return info.isPlaceholder;
     } catch {
       return null;
     }

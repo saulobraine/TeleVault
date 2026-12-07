@@ -68,6 +68,7 @@ namespace TeleVaultUI {
       this._dom.byId('btn-view-list')?.addEventListener('click', () => this._setViewMode('list'));
       this._dom.byId('btn-view-grid')?.addEventListener('click', () => this._setViewMode('grid'));
       this._dom.byId('btnFilesOpenExplorer')?.addEventListener('click', () => void this._openInExplorer());
+      this._dom.byId('btnForceLocalCloudSync')?.addEventListener('click', () => void this._forceLocalCloudSync());
       this._dom.byId('btn-open-upload')?.addEventListener('click', () => this._openUploadModal());
       this._dom.byId('btn-bulk-clear')?.addEventListener('click', () => this._clearSelection());
       this._dom.byId('btn-bulk-copy')?.addEventListener('click', () => void this._copySelectedPaths());
@@ -137,6 +138,7 @@ namespace TeleVaultUI {
     render(state: RendererState): void {
       this._lastState = state;
       this._renderMountStatus(state);
+      this._dom.toggleHidden('btnForceLocalCloudSync', state.mounted?.mode !== 'cfapi');
       this._renderNvmeCache(state);
       this._renderFolderTree();
       this._renderBreadcrumb();
@@ -181,6 +183,14 @@ namespace TeleVaultUI {
 
     private _renderMountStatus(state: RendererState): void { renderMountStatusBadge(this._dom, state); }
     private _renderNvmeCache(state: RendererState): void { renderNvmeCacheState(this._dom, state); }
+
+    private async _forceLocalCloudSync(): Promise<void> {
+      const result = await this._ipc.call<{ status: 'completed' | 'busy' }>(this._dom.byId('btnForceLocalCloudSync'), 'forceLocalCloudSync');
+      if (!result) return;
+      this._showFileToast(result.status === 'busy'
+        ? 'Verificação local → nuvem não iniciada: há uma operação em andamento. Tente novamente; esta ação não baixa alterações da nuvem.'
+        : 'Verificação local → nuvem concluída; alterações elegíveis foram encaminhadas à fila normal de envio. Esta ação não baixa alterações da nuvem.');
+    }
 
     private async _clearNvmeCache(): Promise<void> {
       const btn = this._dom.byId('btn-clear-nvme-cache');

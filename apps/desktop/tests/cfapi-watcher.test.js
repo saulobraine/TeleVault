@@ -42,6 +42,7 @@ function createManualWatcher(root, onEvent, options = {}) {
     recursive: false,
     debounceMs: 15,
     now: () => Date.now(),
+    isPlaceholder: async () => false,
     fsOps: {
       watch(dir, _opts, callback) {
         callbacks.set(dir.replace(/\\/g, '/'), callback);
@@ -111,7 +112,7 @@ test('watcher: cross-directory rename emits rename and no delete for the old pat
   fs.mkdirSync(path.join(root, 'dirB'));
   fs.writeFileSync(path.join(root, 'dirA', 'a.txt'), 'payload');
   const { events, onEvent } = collect();
-  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, now: () => Date.now() });
+  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, now: () => Date.now(), isPlaceholder: async () => false });
   watcher.start();
   try {
     fs.renameSync(path.join(root, 'dirA', 'a.txt'), path.join(root, 'dirB', 'a.txt'));
@@ -243,7 +244,7 @@ test('integração: create do watcher encaminhado à bridge dispara upload do ca
 test('watcher: a directory created with files inside is attached immediately and its files emitted', async () => {
   const root = tmpRoot();
   const { events, onEvent } = collect();
-  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, now: () => Date.now() });
+  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, now: () => Date.now(), isPlaceholder: async () => false });
   watcher.start();
   try {
     // Built in one shot, before any debounce could fire.
@@ -266,7 +267,7 @@ test('watcher: a directory created with files inside is attached immediately and
 test('watcher: maxDepth caps dynamic directory descent', async () => {
   const root = tmpRoot();
   const { events, onEvent } = collect();
-  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, maxDepth: 1, recursive: false, now: () => Date.now() });
+  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, maxDepth: 1, recursive: false, now: () => Date.now(), isPlaceholder: async () => false });
   watcher.start();
   try {
     // Created level by level with a pause, so each directory is attached
@@ -296,7 +297,7 @@ test('watcher: maxDepth caps dynamic directory descent', async () => {
 test('watcher: a create then a delete emit one of each, no rename', async () => {
   const root = tmpRoot();
   const { events, onEvent } = collect();
-  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, now: () => Date.now() });
+  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, now: () => Date.now(), isPlaceholder: async () => false });
   watcher.start();
   try {
     const p = path.join(root, 'solo.txt');
@@ -571,6 +572,7 @@ test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eve
     debounceMs: 10,
     dedupWindowMs: 1000,
     onEvent: (event) => events.push(event),
+    isPlaceholder: async () => false,
     fsOps: {
       watch(dir, _opts, callback) {
         watchCallbacks.set(dir.replace(/\\/g, '/'), callback);
@@ -600,6 +602,40 @@ test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eve
   ]);
   assert.ok(asyncReads >= 3, `expected async tree reads, got ${asyncReads}`);
   assert.equal(syncReads, 0, 'recursive directory discovery must not use sync filesystem calls');
+});
+
+test('watcher without placeholder probe fails closed and retries instead of emitting ordinary creates', async (t) => {
+  const root = tmpRoot();
+  const callbacks = new Map();
+  const events = [];
+  let reads = 0;
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    recursive: true,
+    debounceMs: 5,
+    placeholderRetryMs: 10,
+    onEvent: (event) => events.push(event),
+    fsOps: {
+      watch(dir, _opts, callback) {
+        callbacks.set(dir.replace(/\\/g, '/'), callback);
+        return { close() { callbacks.delete(dir.replace(/\\/g, '/')); } };
+      },
+      readdirSync() { throw new Error('async scan required'); },
+      statSync() { throw new Error('async stat required'); },
+      async readdir(dir, opts) { reads++; return fs.promises.readdir(dir, opts); },
+      stat: fs.promises.stat.bind(fs.promises),
+      lstat: fs.promises.lstat.bind(fs.promises),
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); });
+  watcher.start();
+  fs.writeFileSync(path.join(root, 'unprobed.txt'), 'local');
+  callbacks.get(root.replace(/\\/g, '/'))('rename', 'unprobed.txt');
+
+  const deadline = Date.now() + 1000;
+  while (reads < 2 && Date.now() < deadline) await sleep(5);
+  assert.ok(reads >= 2, 'unknown placeholder status should reschedule a scan');
+  assert.deepEqual(events, [], 'absence of a probe is unknown, not confirmed ordinary local');
 });
 
 test('watcher recursivo: probe placeholder indisponível adia e repete scan sem emitir create prematuro', async (t) => {
