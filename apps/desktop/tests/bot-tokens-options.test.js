@@ -355,3 +355,16 @@ test('index.html contem repetidor acessivel para bots e nota sobre administrador
   assert.match(html, /id="btnClearBotTokens"/);
   assert.match(html, /administradores do canal privado/i);
 });
+
+test('OptionsView agenda auto-save ao digitar em #optTransfers sem esperar blur ou Enter', async () => {
+  const { elements, savedPayloads } = createOptionsViewHarness();
+  const inp = elements.get('optTransfers');
+  inp.value = '10';
+  inp.emit('input');
+
+  assert.equal(savedPayloads.length, 0, 'nao deve salvar sincronamente antes do debounce');
+  await new Promise((r) => setTimeout(r, 480));
+
+  assert.equal(savedPayloads.length, 1, 'deve disparar salvarOpcoes automaticamente apos debounce');
+  assert.equal(savedPayloads[0].transfersSimultaneas, 10);
+});

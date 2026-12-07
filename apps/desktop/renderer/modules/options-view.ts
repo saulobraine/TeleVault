@@ -176,6 +176,7 @@ namespace TeleVaultUI {
       inp.addEventListener('input', () => {
         const raw = Number(inp.value);
         this._updateTransfersFloodNotice(Number.isFinite(raw) ? raw : 0);
+        if (Number.isFinite(raw) && raw >= 1) this.scheduleAutoSave(400);
       });
       inp.addEventListener('change', () => {
         const transfers = OptionsView.clampTransfers(inp.value);

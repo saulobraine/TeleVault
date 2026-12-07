@@ -50,7 +50,7 @@ test('scanDirtyVfsEntries respeita maxEntries e VfsDirtyDrainer drena em lotes a
   });
 
   await drainer.trigger();
-  assert.equal(scanCalls, 3); // 2 + 2 + 1 (stops when batch < batchSize)
+  assert.ok(scanCalls >= 3); // reposicao deslizante pode reescanear enquanto ha itens em voo
   assert.equal(drainer.getRemainingCount(), 0);
   assert.ok(remainingSnapshots.some((n) => n === 2 || n === 1));
   for (const item of items) {
@@ -176,4 +176,70 @@ test('DEFAULT_VFS_DRAIN_BATCH_SIZE e 20 quando batchSize e maxEntries nao sao in
 
   await drainer.trigger();
   assert.deepEqual(observedLimits, [20, 20]);
+});
+
+test('VfsDirtyDrainer faz reposicao deslizante (sliding window) sem esperar upload lento do lote 1', async (t) => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-sliding-'));
+  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+
+  const totalEntries = 6;
+  const entries = [];
+  for (let i = 0; i < totalEntries; i++) {
+    const fixture = createVfsFixture(cacheDir, ['：webdav{60LBI}', `file-${i}.bin`], `d-${i}`, { Dirty: true });
+    entries.push({ ...fixture, remotePath: `/file-${i}.bin` });
+  }
+
+  let releaseSlow;
+  const slowGate = new Promise((resolve) => {
+    releaseSlow = resolve;
+  });
+  let slowStartedResolve;
+  const slowStarted = new Promise((resolve) => {
+    slowStartedResolve = resolve;
+  });
+  let batch2StartedResolve;
+  const batch2Started = new Promise((resolve) => {
+    batch2StartedResolve = resolve;
+  });
+
+  const started = [];
+  let scanCalls = 0;
+  const drainer = new VfsDirtyDrainer({
+    getCacheDir: () => cacheDir,
+    batchSize: 3,
+    getMaxConcurrent: () => 3,
+    scanEntries: async (dir, maxEntries) => {
+      scanCalls++;
+      return scanDirtyVfsEntries(dir, maxEntries);
+    },
+    uploadFile: async (entry) => {
+      started.push(entry.remotePath);
+      if (entry.remotePath === '/file-0.bin') {
+        slowStartedResolve();
+        await slowGate;
+        return;
+      }
+      if (entry.remotePath === '/file-3.bin') {
+        batch2StartedResolve();
+      }
+      await new Promise((r) => setTimeout(r, 5));
+    },
+    log: () => {},
+  });
+
+  const drainPromise = drainer.trigger();
+  await slowStarted;
+  await Promise.race([
+    batch2Started,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('timeout esperando refill do lote 2 com item lento ativo')), 500)),
+  ]);
+
+  assert.ok(started.includes('/file-3.bin'), 'lote 2 deve iniciar antes do item lento do lote 1 terminar');
+  releaseSlow();
+  await drainPromise;
+
+  assert.equal(drainer.getRemainingCount(), 0);
+  for (const item of entries) {
+    assert.equal(JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty, false);
+  }
 });
