@@ -659,10 +659,10 @@ test('transfersSimultaneas é clampada entre 1 e 100 (padrão 4) em Engine e rep
     assert.equal(nativeStarted, true);
   } else {
     let rcloneMounted = false;
-    engine.mounter = {
+    Object.assign(engine.mounter, {
       mount: async () => { rcloneMounted = true; return { letter: 'T', mountPath: 'T:' }; },
       unmount: async () => { rcloneMounted = false; },
-    };
+    });
     await engine.mount('T');
     assert.equal(rcloneMounted, true);
   }
