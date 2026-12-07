@@ -21,7 +21,7 @@ function fakeApp(userDataPath) {
   };
 }
 
-test('Cloud Files userData is redirected before Electron creates its singleton lock', () => {
+test('Cloud Files userData is redirected before Electron creates its singleton lock', { skip: process.platform !== 'win32' }, () => {
   const app = fakeApp('C:/Users/admin/AppData/Roaming/televault');
   const created = [];
   const result = configureElectronUserData({
