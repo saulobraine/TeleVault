@@ -214,6 +214,76 @@ test('UploadCheckpointStore retoma upload na parte 9/10 apos falha transiente e 
   assert.equal(Buffer.compare(downloaded.body, payload), 0, 'arquivo inteiro decifrado deve bater byte a byte');
 });
 
+test('UploadCheckpointStore retoma da ultima parte confirmada apos reiniciar o DriveServer', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-restart-'));
+  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+
+  const indexPath = path.join(dir, 'indice.json');
+  const idx = new IndexStore(indexPath);
+  idx.load();
+  const storage = createFakeStorage();
+  const masterKey = Buffer.alloc(32, 0x12);
+  const tmpDir = path.join(dir, 'tmp');
+  const reqPath = '/backup-grande.bin';
+  const payload = crypto.randomBytes(2 * 1024 * 1024 + 512);
+  const checkpointStore = new UploadCheckpointStore(path.join(tmpDir, 'checkpoints'));
+
+  let failPart2 = true;
+  const origUpload = storage.uploadFile.bind(storage);
+  storage.uploadFile = async (...args) => {
+    if (failPart2 && (args[1] || '').endsWith('.p2.bin')) {
+      throw Object.assign(new Error('FALHA_TRANSITORIA'), { code: 'ETIMEDOUT' });
+    }
+    return origUpload(...args);
+  };
+
+  let server = new DriveServer({
+    index: idx,
+    storage,
+    tmpDir,
+    token: 'tok',
+    getMasterKey: () => masterKey,
+    getVaultEpoch: () => 1,
+    getPartSizeMib: () => 1,
+  });
+  let port = await server.start(0);
+  t.after(async () => { await server.close(); });
+
+  const firstAttempt = await httpRequest(port, 'PUT', reqPath, payload);
+  assert.equal(firstAttempt.status, 500);
+  assert.equal((await checkpointStore.load(reqPath)).parts.length, 2);
+  assert.equal(storage.messages.size, 2);
+
+  await server.close();
+  const restartedIndex = new IndexStore(indexPath);
+  restartedIndex.load();
+  const restartedCheckpointStore = new UploadCheckpointStore(path.join(tmpDir, 'checkpoints'));
+  assert.equal((await restartedCheckpointStore.load(reqPath)).parts.length, 2);
+  failPart2 = false;
+  storage.uploadedNames.length = 0;
+
+  server = new DriveServer({
+    index: restartedIndex,
+    storage,
+    tmpDir,
+    token: 'tok',
+    getMasterKey: () => masterKey,
+    getVaultEpoch: () => 1,
+    getPartSizeMib: () => 1,
+  });
+  port = await server.start(0);
+
+  const resumedAttempt = await httpRequest(port, 'PUT', reqPath, payload);
+  assert.equal(resumedAttempt.status, 201);
+  assert.equal(storage.uploadedNames.length, 1, 'deve reenviar apenas a parte 2 apos reiniciar');
+  assert.match(storage.uploadedNames[0], /\.p2\.bin$/);
+  assert.equal(await restartedCheckpointStore.load(reqPath), null);
+
+  const downloaded = await httpRequest(port, 'GET', reqPath);
+  assert.equal(downloaded.status, 200);
+  assert.equal(Buffer.compare(downloaded.body, payload), 0);
+});
+
 test('UploadCheckpointStore faz rollback e remove checkpoint no cancelamento explicito (ECONNABORTED)', async (t) => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-cancel-'));
   t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
@@ -490,3 +560,68 @@ test('UploadCheckpointStore invalida checkpoint quando partSizeMib, totalPlain o
   assert.equal(downloaded.status, 200);
   assert.equal(Buffer.compare(downloaded.body, shorter), 0);
 });
+
+test('perda da resposta apos commit preserva partes referenciadas e retry PUT continua idempotente', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-lost-ack-'));
+  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+
+  const idx = new IndexStore(path.join(dir, 'indice.json'));
+  idx.load();
+  const storage = createFakeStorage();
+  const masterKey = Buffer.alloc(32, 0x78);
+  const tmpDir = path.join(dir, 'tmp');
+  const checkpointStore = new UploadCheckpointStore(path.join(tmpDir, 'checkpoints'));
+  const reqPath = '/lost-ack.bin';
+  const payload = crypto.randomBytes(2 * 1024 * 1024 + 512);
+  let clientReq = null;
+  let dropFirstResponse = true;
+  const srv = new DriveServer({
+    index: idx,
+    storage,
+    tmpDir,
+    token: 'tok',
+    getMasterKey: () => masterKey,
+    getVaultEpoch: () => 1,
+    getPartSizeMib: () => 1,
+    onTransferComplete: () => {
+      if (!dropFirstResponse) return;
+      dropFirstResponse = false;
+      clientReq?.destroy(Object.assign(new Error('simulated lost acknowledgement'), { code: 'ECONNRESET' }));
+    },
+  });
+  const port = await srv.start(0);
+  t.after(async () => { await srv.close(); });
+
+  const lostAck = await new Promise((resolve) => {
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: reqPath,
+      method: 'PUT',
+      headers: { Authorization: 'Bearer tok', 'Content-Length': payload.length },
+    }, (res) => {
+      res.resume();
+      res.on('end', () => resolve({ status: res.statusCode }));
+    });
+    clientReq = req;
+    req.on('error', (err) => resolve({ error: err }));
+    req.end(payload);
+  });
+  assert.ok(lostAck.error, 'cliente deve perder a resposta depois do commit remoto/local');
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const committed = idx.get(reqPath);
+  assert.ok(committed, 'índice local já deve conter o PUT commitado');
+  assert.equal(committed.parts.length, 3);
+  assert.ok(committed.parts.every((part) => storage.messages.has(part.msgId)), 'partes commitadas não podem ser apagadas por rollback de transporte');
+
+  const retry = await httpRequest(port, 'PUT', reqPath, payload);
+  assert.equal(retry.status, 204);
+  assert.equal(storage.messages.size, 3, 'retry deve substituir mensagens anteriores sem duplicá-las');
+  assert.equal(idx.get(reqPath).parts.length, 3);
+  assert.equal(await checkpointStore.load(reqPath), null);
+  const downloaded = await httpRequest(port, 'GET', reqPath);
+  assert.equal(downloaded.status, 200);
+  assert.equal(Buffer.compare(downloaded.body, payload), 0);
+});
+

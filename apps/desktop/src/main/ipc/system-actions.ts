@@ -7,12 +7,51 @@ import type { Engine } from '../../engine';
 import type { AutoStartService } from '../auto-start-service';
 import { isValidSyncRoot, type ApplicationBootstrap } from '../application-bootstrap';
 import type { DriveTargetOpener } from '../drive-target-opener';
+import { ThumbnailService, resolveLocalThumbnailPath, thumbnailVersion } from '../thumbnail-service';
 
 export interface IpcContext {
   engine: Engine;
   driveOpener: DriveTargetOpener;
   autoStart: AutoStartService;
   bootstrap: ApplicationBootstrap;
+}
+
+const thumbnailServices = new WeakMap<Engine, ThumbnailService>();
+
+export async function handleFileThumbnail(ctx: IpcContext, rawPath: string, signal?: AbortSignal) {
+  let service = thumbnailServices.get(ctx.engine);
+  if (!service) {
+    service = new ThumbnailService({
+      getIndexNode: (indexPath) => {
+        const node = ctx.engine.index.get(indexPath);
+        return node ? {
+          type: node.type,
+          parts: node.parts,
+          fileId: node.fileId,
+          size: node.size,
+          mtime: node.mtime,
+        } : null;
+      },
+      getTelegram: () => ctx.engine.tg,
+      getLocalPath: (relPath) => {
+        const mount = ctx.engine._resolveMountedState();
+        // rclone exposes remote-backed files; opening a path could fetch the original.
+        // Only the native SyncRoot can prove an ordinary local non-placeholder path.
+        if (!mount || mount.mode !== 'cfapi' || !mount.mountPath) return null;
+        return resolveLocalThumbnailPath(mount.mountPath, relPath);
+      },
+      isPlaceholder: async (relPath) => {
+        const mount = ctx.engine._resolveMountedState();
+        if (mount?.mode !== 'cfapi') return mount ? false : null;
+        return await ctx.bootstrap.getCfApiRuntime()?.isPlaceholder(relPath) ?? null;
+      },
+    });
+    thumbnailServices.set(ctx.engine, service);
+  }
+  const result = await service.get(rawPath, signal);
+  return result.ok
+    ? { found: true, version: result.version, dataUrl: result.dataUrl, source: result.source }
+    : { found: false, reason: result.reason };
 }
 
 export async function handleWinMinimize(ctx: IpcContext): Promise<{ ok: boolean }> {
@@ -159,7 +198,7 @@ export async function handleAutoStartApply(
 /** Lists one directory of the drive index for the file browser. */
 export async function handleListarArquivos(ctx: IpcContext, dir?: string): Promise<{
   path: string;
-  entries: Array<{ name: string; path: string; type: string; size: number; mtime: number | null }>;
+  entries: Array<{ name: string; path: string; type: string; size: number; mtime: number | null; thumbnailVersion?: string }>;
 }> {
   const base = typeof dir === 'string' && dir.startsWith('/') ? dir : '/';
   const nodes = ctx.engine.index.list(base);
@@ -169,6 +208,12 @@ export async function handleListarArquivos(ctx: IpcContext, dir?: string): Promi
     type: node.type,
     size: typeof node.size === 'number' ? node.size : 0,
     mtime: typeof node.mtime === 'number' ? node.mtime : null,
+    thumbnailVersion: node.type === 'file' ? thumbnailVersion({
+      fileId: node.fileId,
+      size: node.size,
+      mtime: node.mtime,
+      parts: node.parts,
+    }) : undefined,
   }));
   entries.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, 'pt-BR') : a.type === 'dir' ? -1 : 1));
   return { path: base, entries };

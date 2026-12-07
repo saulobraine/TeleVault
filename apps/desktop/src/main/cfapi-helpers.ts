@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import type { PinState, SyncJournalStore } from '../cfapi/sync-journal';
 import type { PlaceholderOps } from '../cfapi/reconciler';
-import type { UsnChange, UsnSource } from '../cfapi/discovery';
+import type { DiskEntry, UsnChange, UsnSource } from '../cfapi/discovery';
 import { runBootDiscovery } from '../cfapi/discovery';
 import type { FolderStatusAggregator, FolderStatusOptions } from '../cfapi/folder-status';
 import { CacheQuotaEvictor } from '../cfapi/cache-evictor';
@@ -308,6 +308,8 @@ export interface BootDiscoveryRuntimeDeps {
   cacheEvictor: CacheQuotaEvictor;
   folderStatus: FolderStatusAggregator | null;
   forwardEvent: (event: SidecarLifecycleEvent) => Promise<void>;
+  onDiskSnapshot?: (entries: DiskEntry[]) => void;
+  signal?: AbortSignal;
   log: (...args: unknown[]) => void;
 }
 
@@ -315,6 +317,7 @@ export async function runBackgroundBootDiscovery(deps: BootDiscoveryRuntimeDeps)
   try {
     const usnSource = createSidecarUsnSource(deps.syncRootPath, deps.send);
     const diskEntries = await scanDiskEntries(deps.syncRootPath, deps.send);
+    deps.onDiskSnapshot?.(diskEntries);
     const remoteEntries = buildRemoteEntriesFromIndex(deps.indexStore);
     await runBootDiscovery({
       journal: deps.journal,

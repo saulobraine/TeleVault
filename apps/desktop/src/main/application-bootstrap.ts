@@ -11,6 +11,7 @@ import { DriveTargetOpener } from './drive-target-opener';
 import { AutoStartService } from './auto-start-service';
 import { CfApiRuntime, defaultSyncRootPath } from './cfapi-runtime';
 import { FileLogger } from './file-logger';
+import { logStartupEvent, measureStartupSync, monotonicNowMs, observeStartupPromise, observeStartupSignal, type StartupLog } from './startup-timing';
 import { setupCrashGuard } from './crash-guard';
 import { TrayService } from './tray-service';
 import * as brand from '../brand';
@@ -46,10 +47,22 @@ export class ApplicationBootstrap {
   private _logger: FileLogger | null = null;
   private _tray: TrayService | null = null;
   private readonly _quitState: QuitLifecycleState = { isQuitting: false, cleanupDone: false };
+  private readonly _earlyStartupLogs: string[];
+  private readonly _clearStartupFallback: () => void;
+  private readonly _writeStartupFallback: StartupLog;
 
-  constructor(baseDir: string, engineCtor: typeof Engine) {
+  constructor(
+    baseDir: string,
+    engineCtor: typeof Engine,
+    earlyStartupLogs: string[] = [],
+    clearStartupFallback: () => void = () => {},
+    writeStartupFallback: StartupLog = () => {},
+  ) {
     this._baseDir = baseDir;
     this._engineCtor = engineCtor;
+    this._earlyStartupLogs = earlyStartupLogs;
+    this._clearStartupFallback = clearStartupFallback;
+    this._writeStartupFallback = writeStartupFallback;
     this._rclonePath = this._resolveRclonePath(baseDir);
     this._iconPath = this._resolveIconPath(baseDir);
     this._wireAppEvents();
@@ -61,7 +74,14 @@ export class ApplicationBootstrap {
    * decrypting too early silently drops every stored secret.
    */
   async start(): Promise<void> {
-    await app.whenReady();
+    const earlyLog = (line: string): void => {
+      this._earlyStartupLogs.push(line);
+      this._writeStartupFallback(line);
+    };
+    const bootstrapStartedAt = monotonicNowMs();
+    logStartupEvent(earlyLog, 'app-bootstrap', 'start', bootstrapStartedAt);
+    const readyPromise = observeStartupPromise('app-when-ready', earlyLog, app.whenReady());
+    await readyPromise;
     app.setAppUserModelId(brand.appId);
 
     this._dataDir = resolveDataDir(app.getPath('userData'));
@@ -70,6 +90,8 @@ export class ApplicationBootstrap {
     // Diagnostics must exist before anything else can fail.
     const logDir = path.join(this._dataDir, 'logs');
     this._logger = new FileLogger({ logDir, prefix: 'main', retentionDays: 14 });
+    for (const line of this._earlyStartupLogs.splice(0)) this._log(line);
+    try { this._clearStartupFallback(); } catch { /* fallback cleanup is best-effort */ }
     setupCrashGuard(
       (line: string) => { this._logger?.log(line); this._logger?.flush(); },
       path.join(this._dataDir, 'crash-reports'),
@@ -79,16 +101,20 @@ export class ApplicationBootstrap {
     const migration = recoverLegacyDataDir();
     if (migration.length) this._log(`Dados recuperados de TeleVault/: ${migration.join(', ')}`);
 
-    this._log(`--- Iniciando ${brand.appName} v${brand.appVersion} dados=${this._dataDir} cifra=${isEncryptionAvailable()}`);
+    this._log(`--- Iniciando ${brand.appName} v${brand.appVersion} cifra=${isEncryptionAvailable()}`);
 
-    this._createEngine();
+    measureStartupSync('engine-create', (line) => this._log(line), () => this._createEngine());
     if (!this._mainWindow) this._createWindow();
     this._warnAboutLegacyUserData();
     this._createTray();
-    this._engine?.resume().catch((err: unknown) => {
-      this._log(`Falha ao retomar sessão: ${err instanceof Error ? err.message : String(err)}`);
-    });
+    const resumePromise = this._engine?.resume();
+    if (resumePromise) {
+      void observeStartupPromise('engine-resume-reconnect', (line) => this._log(line), resumePromise, 30_000).catch((err: unknown) => {
+        this._log(`Falha ao retomar sessão: ${err instanceof Error ? err.name : 'Error'}`);
+      });
+    }
     this._initAutoUpdater();
+    logStartupEvent((line) => this._log(line), 'app-bootstrap', 'end', bootstrapStartedAt);
   }
 
   /** Tray is optional sugar: a failure here must never stop the app booting. */
@@ -146,7 +172,7 @@ export class ApplicationBootstrap {
 
     const message = 'O perfil antigo do TeleVault está marcado como uma pasta de provedor Cloud Files e não pode ser usado com segurança para iniciar o aplicativo.';
     const detail = `O app abriu um perfil local separado. Os dados antigos continuam preservados em:\n${originalPath}\n\nA sessão talvez precise ser iniciada novamente. Não apague a pasta antiga; ela ainda precisa ser recuperada.`;
-    this._log(`[startup] Perfil Cloud Files preservado em ${originalPath}; usando perfil local ${app.getPath('userData')}.`);
+    this._log('[startup] Perfil Cloud Files legado detectado; usando perfil local alternativo.');
     window.once('ready-to-show', () => {
       void dialog.showMessageBox(window, {
         type: 'warning',
@@ -267,12 +293,26 @@ export class ApplicationBootstrap {
   }
 
   private _createWindow(): void {
+    const windowStartedAt = monotonicNowMs();
+    const log = (line: string): void => this._log(line);
+    logStartupEvent(log, 'create-window', 'start', windowStartedAt);
     // The renderer draws its own titlebar, so the native menu bar must not exist.
     Menu.setApplicationMenu(null);
     this._mainWindow = new BrowserWindow(buildWindowOptions({
       icon: this._iconPath,
       preload: path.join(__dirname, '..', '..', 'preload.js'),
     }));
+    observeStartupSignal('window-ready-to-show', log, (done) => { this._mainWindow?.once('ready-to-show', done); }, 45_000);
+    observeStartupSignal('window-did-finish-load', log, (done) => { this._mainWindow?.webContents.once('did-finish-load', done); }, 45_000);
+    observeStartupSignal('renderer-app-ready', log, (done) => {
+      const listener = (event: Electron.IpcMainEvent): void => {
+        if (event.sender !== this._mainWindow?.webContents) return;
+        ipcMain.removeListener('renderer-startup-ready', listener);
+        done();
+      };
+      ipcMain.on('renderer-startup-ready', listener);
+      return () => ipcMain.removeListener('renderer-startup-ready', listener);
+    }, 45_000);
 
     attachWindowShowHandlers(this._mainWindow, 300, () => {
       if (process.env.NODE_ENV === 'development') {
@@ -289,7 +329,9 @@ export class ApplicationBootstrap {
       return { action: 'deny' };
     });
 
-    this._mainWindow.loadFile(path.join(__dirname, '..', '..', 'renderer', 'index.html'));
+    const loadPromise = this._mainWindow.loadFile(path.join(__dirname, '..', '..', 'renderer', 'index.html'));
+    void observeStartupPromise('renderer-load-file', log, loadPromise, 30_000);
+    logStartupEvent(log, 'create-window', 'end', windowStartedAt);
   }
 
   private _sendState(state: unknown): void {
@@ -308,10 +350,11 @@ export class ApplicationBootstrap {
     // Never run twice: CfApi and the letter mount are alternatives.
     if (this._cfapi?.running || engine.mounter.letter) return;
 
-    engine.mount().then(() => {
+    const mountPromise = observeStartupPromise('engine-mount', (line) => this._log(line), engine.mount(), 30_000);
+    mountPromise.then(() => {
       if (process.platform !== 'win32' && engine.mounter.letter) return engine.refreshLetters();
     }).catch((err: unknown) => {
-      this._log(`Falha ao montar: ${err instanceof Error ? err.message : String(err)}`);
+      this._log(`Falha ao montar: ${err instanceof Error ? err.name : 'Error'}`);
     });
   }
 

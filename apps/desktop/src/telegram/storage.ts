@@ -31,6 +31,17 @@ import { bigIntOf, CHANNEL_TITLE, CHANNEL_MARK, SESSION_REVOKED_RE } from './pro
 import { ensureNoAutoDelete } from './channel-ttl';
 import { UploadPartCheckpointStore } from './upload-part-checkpoint';
 
+async function getProfilePhotoDataUrl(client: TgClient): Promise<string | null> {
+  if (typeof client.downloadProfilePhoto !== 'function') return null;
+  try {
+    const photo = await client.downloadProfilePhoto('me', { isBig: false });
+    if (!Buffer.isBuffer(photo)) return null;
+    return `data:image/jpeg;base64,${photo.toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
 export class TelegramStorage {
   apiId: number;
   apiHash: string;
@@ -159,6 +170,8 @@ export class TelegramStorage {
           sender as Parameters<TelegramClient['invokeWithSender']>[1],
         ),
       getMe: () => raw.getMe() as Promise<TgUser>,
+      downloadProfilePhoto: (entity: string, options: { isBig: boolean }) =>
+        raw.downloadProfilePhoto(entity, options) as Promise<Buffer | string | undefined>,
       checkAuthorization: () => raw.checkAuthorization(),
       sendCode: (api: { apiId: number; apiHash: string }, phone: string) => raw.sendCode(api, phone),
       sendFile: async (peer: unknown, opts: Record<string, unknown>) =>
@@ -215,13 +228,15 @@ export class TelegramStorage {
     }
   }
 
-  async me(): Promise<{ id: string; name: string; username: string; phone: string }> {
+  async me(): Promise<{ id: string; name: string; username: string; phone: string; photoDataUrl: string | null }> {
     const u = await this._measureRtt(() => this.client.getMe());
+    const photoDataUrl = await getProfilePhotoDataUrl(this.client);
     return {
       id: String(u.id),
       name: [u.firstName, u.lastName].filter(Boolean).join(' '),
       username: u.username || '',
       phone: u.phone || '',
+      photoDataUrl,
     };
   }
 

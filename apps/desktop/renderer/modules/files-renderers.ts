@@ -11,6 +11,7 @@ namespace TeleVaultUI {
     onToggleTreeExpand: (path: string) => void;
     onOpenContextMenu: (event: Event, entry: DriveEntry, fromContextMenu: boolean) => void;
     onExecuteAction: (entry: DriveEntry, action: string) => void;
+    onThumbnail?: (entry: DriveEntry, target: HTMLElement) => void;
   }
 
   export function filesMakeSpan(text: string, cls = ''): HTMLSpanElement {
@@ -215,6 +216,12 @@ namespace TeleVaultUI {
       const card = document.createElement('div');
       card.className = 'file-grid-card';
       card.addEventListener('contextmenu', (event) => cb.onOpenContextMenu(event, entry, true));
+      const preview = document.createElement('div');
+      preview.className = `file-grid-preview${isDir ? ' is-folder' : ''}`;
+      preview.setAttribute('aria-hidden', 'true');
+      const fallbackIcon = isDir ? Icons.folder('ico-32 text-amber') : entryIcon(entry);
+      preview.append(fallbackIcon);
+      if (!isDir) cb.onThumbnail?.(entry, preview);
       const top = document.createElement('div');
       top.className = 'file-grid-top';
       const leftTop = document.createElement('div');
@@ -226,7 +233,7 @@ namespace TeleVaultUI {
       title.className = 'file-name';
       title.textContent = entry.name;
       title.addEventListener('click', () => (isDir ? cb.onNavigate(entry.path) : cb.onOpenFile(entry.path)));
-      card.append(top, title, filesMakeSpan(isDir ? 'Pasta Mapeada' : Formatters.bytes(entry.size || 0), 'mono-xs text-muted'));
+      card.append(top, preview, title, filesMakeSpan(isDir ? 'Pasta Mapeada' : Formatters.bytes(entry.size || 0), 'mono-xs text-muted'));
       gridBody.append(card);
     }
   }

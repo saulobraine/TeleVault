@@ -3,6 +3,31 @@
 namespace TeleVaultUI {
   const { Formatters } = TeleVaultUI;
 
+  export class ThumbnailResultCache {
+    private readonly _limit: number;
+    private readonly _entries = new Map<string, string | null>();
+
+    constructor(limit = 128) { this._limit = Math.max(1, Math.floor(limit)); }
+
+    has(key: string): boolean { return this._entries.has(key); }
+
+    get(key: string): string | null | undefined {
+      if (!this._entries.has(key)) return undefined;
+      const value = this._entries.get(key)!;
+      this._entries.delete(key);
+      this._entries.set(key, value);
+      return value;
+    }
+
+    set(key: string, value: string | null): void {
+      this._entries.delete(key);
+      this._entries.set(key, value);
+      while (this._entries.size > this._limit) this._entries.delete(this._entries.keys().next().value!);
+    }
+
+    get size(): number { return this._entries.size; }
+  }
+
   export class FilesView {
     private _dom: DomHelper;
     private _ipc: IpcClient;
@@ -18,6 +43,9 @@ namespace TeleVaultUI {
     private _dragDepth = 0;
     private _toastTimer: ReturnType<typeof setTimeout> | null = null;
     private _lastState: RendererState | null = null;
+    private _thumbnailRequests = new Map<string, { id: string; target: HTMLElement }>();
+    private _thumbnailCache = new ThumbnailResultCache(128);
+    private _thumbnailSequence = 0;
 
     constructor({ dom, ipc, toast }: Readonly<RendererViewDeps>) {
       this._dom = dom;
@@ -119,6 +147,7 @@ namespace TeleVaultUI {
     renderCategories(state: RendererState): void { this.render(state); }
 
     async load(dir: string): Promise<void> {
+      this._cancelThumbnailRequests();
       const res = await this._ipc.call<DriveListing>(null, 'listarArquivos', dir);
       if (!res) return;
       this._currentDir = res.path || '/';
@@ -146,6 +175,7 @@ namespace TeleVaultUI {
         },
         onOpenContextMenu: (ev, entry, fromMenu) => this._openContextMenu(ev, entry, fromMenu),
         onExecuteAction: (entry, action) => void this._executeContextAction(entry, action),
+        onThumbnail: (entry, target) => this._loadThumbnail(entry, target),
       };
     }
 
@@ -204,6 +234,59 @@ namespace TeleVaultUI {
       gridBtn?.classList.toggle('active', isGrid);
       listBtn?.setAttribute('aria-pressed', String(!isGrid));
       gridBtn?.setAttribute('aria-pressed', String(isGrid));
+    }
+
+    private _thumbnailKey(entry: DriveEntry): string {
+      return `${entry.path}|${entry.thumbnailVersion || `${entry.mtime ?? 0}:${entry.size ?? 0}`}`;
+    }
+
+    private _rememberThumbnail(key: string, dataUrl: string | null): void {
+      this._thumbnailCache.set(key, dataUrl);
+    }
+
+    private _cancelThumbnailRequests(): void {
+      for (const request of this._thumbnailRequests.values()) this._ipc.raw.cancelFileThumbnail?.(request.id);
+      this._thumbnailRequests.clear();
+    }
+
+    private _loadThumbnail(entry: DriveEntry, target: HTMLElement): void {
+      const key = this._thumbnailKey(entry);
+      if (this._thumbnailCache.has(key)) {
+        this._applyThumbnail(target, this._thumbnailCache.get(key) || null);
+        return;
+      }
+      const inFlight = this._thumbnailRequests.get(key);
+      if (inFlight) { inFlight.target = target; return; }
+      const requestId = `thumb-${++this._thumbnailSequence}-${Date.now()}`;
+      const request = { id: requestId, target };
+      this._thumbnailRequests.set(key, request);
+      void this._ipc.raw.getFileThumbnail(entry.path, requestId).then((envelope) => {
+        if (this._thumbnailRequests.get(key) !== request) return;
+        this._thumbnailRequests.delete(key);
+        const result = envelope?.ok ? envelope.data : null;
+        const dataUrl = result && result.found === true && typeof result.dataUrl === 'string' && result.dataUrl.startsWith('data:image/')
+          ? result.dataUrl
+          : null;
+        const responseKey = result?.version ? `${entry.path}|${result.version}` : key;
+        this._rememberThumbnail(responseKey, dataUrl);
+        this._applyThumbnail(request.target, dataUrl);
+      }).catch(() => {
+        if (this._thumbnailRequests.get(key) !== request) return;
+        this._thumbnailRequests.delete(key);
+        this._rememberThumbnail(key, null);
+        this._applyThumbnail(request.target, null);
+      });
+    }
+
+    private _applyThumbnail(target: HTMLElement, dataUrl: string | null): void {
+      if (!target.isConnected || !dataUrl) return;
+      const image = document.createElement('img');
+      image.className = 'file-grid-thumbnail';
+      image.alt = '';
+      image.loading = 'lazy';
+      image.src = dataUrl;
+      image.addEventListener('error', () => image.remove());
+      target.replaceChildren(image);
     }
 
     private _renderEntries(): void {

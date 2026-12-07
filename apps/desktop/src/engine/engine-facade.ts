@@ -202,7 +202,9 @@ export class Engine {
     this.syncCoordinator = createSyncCoordinator(this);
     this.optionsManager = createOptionsManager(this);
 
-    this.index.load();
+    this.index.load((stage, event, elapsedMs) => {
+      this.log(`[startup] stage=${stage} event=${event} elapsedMs=${elapsedMs.toFixed(1)}`);
+    });
     this.vaultManager.initRemembered();
     this.index.onChange = () => { this._scheduleBackup(); this._emit(); };
   }

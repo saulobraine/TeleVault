@@ -320,7 +320,7 @@ test('TransfersView conecta botões de pausar/retomar/cancelar e não inclui ite
       raw: { async estado() { return { ok: true, data: stateObj }; } },
       async call(_btn, method, arg) {
         ipcCalls.push([method, arg]);
-        return { ok: true };
+        return {};
       },
     },
     toast: { show: (msg) => toasts.push(msg) },
@@ -341,7 +341,9 @@ test('TransfersView conecta botões de pausar/retomar/cancelar e não inclui ite
   assert.equal(buttons[1].title, 'Cancelar transferência');
 
   await buttons[0].onclick();
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(ipcCalls[0], ['pausarTransferencia', 'abc1']);
+  assert.ok(toasts.includes('Transferência pausada.'), 'resposta IPC envelopada deve contar como sucesso');
 
   // Quando manualPaused=true, botão vira Retomar transferência
   stateObj.activity = [{ id: 'abc1', type: 'enviando', name: 'video.mp4', path: '/video.mp4', done: 50, total: 100, speedBps: 0, paused: true, manualPaused: true }];
@@ -350,11 +352,14 @@ test('TransfersView conecta botões de pausar/retomar/cancelar e não inclui ite
   buttons = findButtons(byIdMap.get('activityList'));
   assert.equal(buttons[0].title, 'Retomar transferência');
   await buttons[0].onclick();
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(ipcCalls[1], ['retomarTransferencia', 'abc1']);
 
   // Cancelar não deve registrar o item como concluído ao sumir de state.activity
   await buttons[1].onclick();
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(ipcCalls[2], ['cancelarTransferencia', 'abc1']);
+  assert.ok(toasts.includes('Transferência cancelada.'), 'resposta IPC envelopada deve confirmar cancelamento');
   stateObj.activity = [];
   view._lastRenderMs = 0;
   view.onStateChange(stateObj);

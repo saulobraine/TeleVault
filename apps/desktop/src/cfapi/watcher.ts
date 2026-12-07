@@ -13,6 +13,9 @@ export interface SyncRootWatcherFsOps {
   watch: typeof fs.watch;
   readdirSync: typeof fs.readdirSync;
   statSync: typeof fs.statSync;
+  readdir?: typeof fs.promises.readdir;
+  stat?: typeof fs.promises.stat;
+  lstat?: typeof fs.promises.lstat;
 }
 
 export interface SyncRootWatcherOptions {
@@ -24,8 +27,14 @@ export interface SyncRootWatcherOptions {
   suppressed?: { isSuppressed(relPath: string): boolean };
   debounceMs?: number;
   now?: () => number;
-  /** Single recursive root watch (default on win32) to avoid readdirSync blocking cldflt.sys. */
+  /** Single recursive root watch (default on win32) to avoid per-directory handles. */
   recursive?: boolean;
+  /** Async Cloud Files probe: true=placeholder, false=ordinary file, null=unknown. */
+  isPlaceholder?: (filePath: string) => Promise<boolean | null>;
+  /** Coalesces identical watcher/scan notifications for the same path. */
+  dedupWindowMs?: number;
+  /** Delay before retrying a directory scan after an indeterminate placeholder probe. */
+  placeholderRetryMs?: number;
   fsOps?: SyncRootWatcherFsOps;
 }
 
@@ -144,6 +153,10 @@ export class SyncRootWatcher {
   private readonly _debounceTimers = new Map<string, NodeJS.Timeout>();
   private readonly _removalTimers = new Map<string, NodeJS.Timeout>();
   private readonly _debounceMs: number;
+  private readonly _arrivalDedupMs: number;
+  private readonly _placeholderRetryMs: number;
+  private readonly _recentFileEvents = new Map<string, { at: number; mtimeMs: number; size: number }>();
+  private readonly _scanRetryTimers = new Map<string, NodeJS.Timeout>();
   private _started = false;
 
   constructor(opts: SyncRootWatcherOptions) {
@@ -156,6 +169,8 @@ export class SyncRootWatcher {
     };
     this._recursive = opts.recursive ?? (process.platform === 'win32');
     this._debounceMs = opts.debounceMs ?? 250;
+    this._arrivalDedupMs = opts.dedupWindowMs ?? 1000;
+    this._placeholderRetryMs = Math.max(1, opts.placeholderRetryMs ?? 1000);
   }
 
   start(): void {
@@ -167,8 +182,8 @@ export class SyncRootWatcher {
       return;
     }
     // The initial tree is the placeholder mirror, not new local data: seed,
-    // never emit.
-    this._watchDir(root, 0, false);
+    // never emit. Async traversal keeps large trees off the main-thread sync I/O path.
+    void this._watchDir(root, 0, false);
   }
 
   private _watchRootRecursive(root: string): void {
@@ -192,6 +207,8 @@ export class SyncRootWatcher {
     this._debounceTimers.clear();
     for (const t of this._removalTimers.values()) clearTimeout(t);
     this._removalTimers.clear();
+    for (const t of this._scanRetryTimers.values()) clearTimeout(t);
+    this._scanRetryTimers.clear();
   }
 
   get watching(): number {
@@ -234,7 +251,7 @@ export class SyncRootWatcher {
    * appeared at runtime), files already inside it are emitted as creates —
    * otherwise anything written before the attach would be silently lost.
    */
-  private _watchDir(dir: string, depth: number, emitExisting: boolean): void {
+  private async _watchDir(dir: string, depth: number, emitExisting: boolean): Promise<void> {
     const maxDepth = this._opts.maxDepth ?? 32;
     if (depth > maxDepth || this._watchers.has(dir)) return;
     let watcher: fs.FSWatcher;
@@ -248,22 +265,131 @@ export class SyncRootWatcher {
     this._depth.set(dir, depth);
     let entries: fs.Dirent[];
     try {
-      entries = this._fs.readdirSync(dir, { withFileTypes: true });
+      entries = await this._readDir(dir);
     } catch {
       return;
     }
-    const now = this._now();
+    if (!this._started) return;
     for (const entry of entries) {
+      if (!this._started) return;
       const full = path.posix.join(dir, entry.name);
       const rel = this._rel(full);
       if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) continue;
       if (entry.isDirectory()) {
-        this._watchDir(full, depth + 1, emitExisting);
+        const placeholder = await this._isPlaceholderPath(full);
+        if (placeholder === null) { this._scheduleDirectoryRetry(dir); continue; }
+        if (placeholder || await this._isReparseDirectory(full, entry)) continue;
+        await this._watchDir(full, depth + 1, emitExisting);
         continue;
       }
-      if (emitExisting) this._emit({ kind: 'create', path: full, at: now });
+      if (emitExisting) {
+        const stat = await this._stat(full).catch(() => null);
+        if (stat) await this._emitDiscoveredFile(full, stat);
+      }
       this._pairer.seed([full]);
     }
+  }
+
+  private _readDir(dir: string): Promise<fs.Dirent[]> {
+    const read = this._fs.readdir ?? fs.promises.readdir.bind(fs.promises);
+    return read(dir, { withFileTypes: true }) as Promise<fs.Dirent[]>;
+  }
+
+  private _stat(target: string): Promise<fs.Stats> {
+    const stat = this._fs.stat ?? fs.promises.stat.bind(fs.promises);
+    return stat(target);
+  }
+
+  private async _isPlaceholderPath(full: string): Promise<boolean | null> {
+    if (!this._opts.isPlaceholder) return false;
+    try {
+      return await this._opts.isPlaceholder(full);
+    } catch {
+      return null;
+    }
+  }
+
+  private _scheduleDirectoryRetry(dir: string): void {
+    if (!this._started || this._scanRetryTimers.has(dir)) return;
+    const relative = path.posix.relative(norm(this._opts.syncRootPath), dir);
+    const depth = relative ? relative.split('/').filter(Boolean).length : 0;
+    const timer = setTimeout(() => {
+      this._scanRetryTimers.delete(dir);
+      if (this._started) void this._scanNewDirectory(dir, depth);
+    }, this._placeholderRetryMs);
+    this._scanRetryTimers.set(dir, timer);
+    if (typeof timer.unref === 'function') timer.unref();
+  }
+
+  private async _isReparseDirectory(full: string, entry: fs.Dirent): Promise<boolean> {
+    if (entry.isSymbolicLink?.()) return true;
+    try {
+      const lstat = this._fs.lstat ?? fs.promises.lstat.bind(fs.promises);
+      return (await lstat(full)).isSymbolicLink();
+    } catch {
+      return false;
+    }
+  }
+
+  /** Scans a newly arrived directory asynchronously; never turns it into a MOVE. */
+  private async _scanNewDirectory(dir: string, depth: number): Promise<void> {
+    const maxDepth = this._opts.maxDepth ?? 32;
+    if (depth > maxDepth) {
+      this._log('CfApi scan ignorado: profundidade máxima excedida:', dir);
+      return;
+    }
+    let entries: fs.Dirent[];
+    try {
+      entries = await this._readDir(dir);
+    } catch (e) {
+      this._log('CfApi scan de diretório falhou:', dir, (e as Error).message);
+      return;
+    }
+    if (!this._started) return;
+    for (const entry of entries) {
+      if (!this._started) return;
+      const full = path.posix.join(dir, entry.name);
+      const rel = this._rel(full);
+      if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) continue;
+      if (entry.isDirectory()) {
+        const placeholder = await this._isPlaceholderPath(full);
+        if (placeholder === null) { this._scheduleDirectoryRetry(dir); continue; }
+        if (placeholder || await this._isReparseDirectory(full, entry)) continue;
+        await this._scanNewDirectory(full, depth + 1);
+        continue;
+      }
+      const stat = await this._stat(full).catch(() => null);
+      if (!stat) continue;
+      await this._emitDiscoveredFile(full, stat);
+    }
+  }
+
+  private async _emitDiscoveredFile(full: string, stat: fs.Stats): Promise<void> {
+    const placeholder = await this._isPlaceholderPath(full);
+    if (placeholder === true) {
+      this._pairer.seed([full]);
+      return;
+    }
+    if (placeholder === null) {
+      this._scheduleDirectoryRetry(parentOf(full));
+      return;
+    }
+    const wasKnown = this._pairer.isKnown(full);
+    this._pairer.seed([full]);
+    this._emitFileEvent(full, stat, wasKnown ? 'change' : 'create');
+  }
+
+  private _emitFileEvent(full: string, stat: fs.Stats, kind: 'create' | 'change'): void {
+    const now = this._now();
+    const key = process.platform === 'win32' ? full.toLowerCase() : full;
+    const prior = this._recentFileEvents.get(key);
+    if (prior && now - prior.at < this._arrivalDedupMs
+      && prior.mtimeMs === stat.mtimeMs && prior.size === stat.size) return;
+    this._recentFileEvents.set(key, { at: now, mtimeMs: stat.mtimeMs, size: stat.size });
+    for (const [seenPath, seen] of this._recentFileEvents) {
+      if (now - seen.at > this._arrivalDedupMs * 2) this._recentFileEvents.delete(seenPath);
+    }
+    this._emit({ kind, path: full, at: now });
   }
 
   private _rel(full: string): string {
@@ -279,18 +405,14 @@ export class SyncRootWatcher {
     if (existing) clearTimeout(existing);
     this._debounceTimers.set(full, setTimeout(() => {
       this._debounceTimers.delete(full);
-      this._classify(full);
+      void this._classify(full);
     }, this._debounceMs));
   }
 
-  private _classify(full: string): void {
+  private async _classify(full: string): Promise<void> {
     const now = this._now();
-    let stat: fs.Stats | null = null;
-    try {
-      stat = this._fs.statSync(full);
-    } catch {
-      stat = null;
-    }
+    const stat = await this._stat(full).catch(() => null);
+    if (!this._started) return;
 
     if (!stat) {
       if (!this._recursive && !this._pairer.isKnown(full)) return;
@@ -300,10 +422,27 @@ export class SyncRootWatcher {
     }
 
     if (stat.isDirectory()) {
-      if (this._recursive) return;
-      // Attach now, not after a debounce: the tree may already be populated.
+      if (this._recursive) {
+        // fs.watch(recursive) may report only the new directory, not its already
+        // populated descendants. Walk it asynchronously; discoveries are creates,
+        // never speculative MOVE operations.
+        const rootDepth = this._depth.get(norm(this._opts.syncRootPath)) ?? 0;
+        await this._scanNewDirectory(full, full.split('/').filter(Boolean).length - norm(this._opts.syncRootPath).split('/').filter(Boolean).length + rootDepth);
+        return;
+      }
+      // Attach immediately; the async scan emits files already present in the tree.
       const parentDepth = this._depth.get(parentOf(full)) ?? 0;
-      this._watchDir(full, parentDepth + 1, true);
+      await this._watchDir(full, parentDepth + 1, true);
+      return;
+    }
+
+    const placeholder = await this._isPlaceholderPath(full);
+    if (placeholder === true) {
+      this._pairer.seed([full]);
+      return;
+    }
+    if (placeholder === null) {
+      this._scheduleDirectoryRetry(parentOf(full));
       return;
     }
 
@@ -316,7 +455,7 @@ export class SyncRootWatcher {
       this._emit({ kind: 'rename', path: full, fromPath: from, at: now });
       return;
     }
-    this._emit({ kind: wasKnown ? 'change' : 'create', path: full, at: now });
+    this._emitFileEvent(full, stat, wasKnown ? 'change' : 'create');
   }
 
   /** Declares an unmatched removal a delete only if it is still unpaired. */

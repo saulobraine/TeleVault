@@ -117,6 +117,29 @@ test('lifecycle: a failed upload stays dirty and the retry timer recovers it', a
   }
 });
 
+test('lifecycle: idle dirty path does not block periodic scan, and that same path is not duplicated', async () => {
+  const root = tmpRoot();
+  const fakes = makeFakes();
+  const life = makeLifecycle(root, fakes);
+  const target = path.join(root, 'dirty.txt').replace(/\\/g, '/');
+  fakes.fail.upload.add(target);
+  life.start();
+  try {
+    fs.writeFileSync(target, 'bad');
+    assert.ok(await waitFor(() => life.status().pendingOps === 1));
+    assert.equal(life.hasInFlightWork(), false, 'idle dirty state is not active work');
+    let scans = 0;
+    const scan = await life.runExclusiveScan(async () => { scans++; return ['other.txt']; });
+    assert.deepEqual(scan, { acquired: true, value: ['other.txt'] });
+    assert.equal(scans, 1);
+    const duplicate = await life.handlePeriodicEvent({ kind: 'create', path: target, at: Date.now() });
+    assert.equal(duplicate, false, 'do not dispatch the already-dirty path again');
+  } finally {
+    await life.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('lifecycle: status reports running and the watcher count', async () => {
   const root = tmpRoot();
   const life = makeLifecycle(root, makeFakes());

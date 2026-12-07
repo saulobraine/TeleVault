@@ -149,6 +149,18 @@ test('walkDiskRawEntries nao faz recursao em diretorios ReparsePoint desidratado
   assert.ok(entries.some((e) => e.path === 'HydratedFolder/inside.txt' && e.type === 'file'));
 });
 
+test('worker marca Cloud Files directory sem recursar no reparse point', () => {
+  const root = 'C:\\FakeSyncRoot';
+  const entries = walkDiskRawEntries(root, {
+    readdirSync: (dir) => dir === root ? [{
+      name: 'CloudDir', isDirectory: () => true, isSymbolicLink: () => false,
+    }] : (() => { throw new Error('must not enumerate Cloud Files directory in worker'); })(),
+    statSync: () => ({ size: 0, mtimeMs: 0 }),
+    isCloudFilesDir: (p) => p.endsWith('CloudDir'),
+  });
+  assert.deepEqual(entries, [{ path: 'CloudDir', type: 'dir', size: 0, mtimeMs: 0, cloudFilesReparsePoint: true }]);
+});
+
 test('DEFAULT_VFS_DRAIN_BATCH_SIZE e 20 quando batchSize e maxEntries nao sao informados', async (t) => {
   assert.equal(DEFAULT_VFS_DRAIN_BATCH_SIZE, 20);
 

@@ -91,6 +91,7 @@ export interface TgDocument {
   size?: number | bigint;
   mimeType?: string;
   attributes?: TgDocAttribute[];
+  thumbs?: TgPhotoSize[] | null;
   dcId?: number;
   id: BigIntLike;
   accessHash: BigIntLike;
@@ -102,6 +103,9 @@ export interface TgPhotoSize {
   type?: string;
   size?: number;
   sizes?: number[];
+  bytes?: Buffer;
+  w?: number;
+  h?: number;
 }
 
 /** Telegram photo payload. */
@@ -164,6 +168,7 @@ export interface TgClient {
   invoke(req: unknown): Promise<unknown>;
   invokeWithSender(req: unknown, sender: unknown): Promise<unknown>;
   getMe(): Promise<TgUser>;
+  downloadProfilePhoto?(entity: string, options: { isBig: boolean }): Promise<Buffer | string | undefined>;
   checkAuthorization(): Promise<boolean>;
   sendCode(api: { apiId: number; apiHash: string }, phone: string): Promise<{ phoneCodeHash: string; isCodeViaApp: boolean }>;
   sendFile(peer: unknown, opts: Record<string, unknown>): Promise<TgMessage>;

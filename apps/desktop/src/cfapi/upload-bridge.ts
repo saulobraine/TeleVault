@@ -86,7 +86,8 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
 
   async uploadFile(absPath: string): Promise<{ fileId: string; encSize: number; size: number }> {
     const remote = toRemotePath(this._cfg.syncRootPath, absPath);
-    const size = this._statSize(absPath);
+    const size = await this._statSize(absPath);
+    await this._ensureParentDirectories(remote);
     const res = await this._send('PUT', remote, {
       stream: fs.createReadStream(absPath),
       headers: { 'Content-Length': size },
@@ -104,6 +105,7 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
   async renameFile(from: string, to: string): Promise<void> {
     const fromRemote = toRemotePath(this._cfg.syncRootPath, from);
     const toRemote = toRemotePath(this._cfg.syncRootPath, to);
+    await this._ensureParentDirectories(toRemote);
     const destination = new URL(encodeRemotePath(toRemote), this._cfg.baseUrl).toString();
     const res = await this._send('MOVE', fromRemote, {
       headers: { Destination: destination, Overwrite: 'T' },
@@ -117,7 +119,8 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
    */
   async conflictCopy(localPath: string, remoteName: string): Promise<{ fileId: string; encSize: number; size: number }> {
     const remote = toRemotePath(this._cfg.syncRootPath, remoteName);
-    const size = this._statSize(localPath);
+    const size = await this._statSize(localPath);
+    await this._ensureParentDirectories(remote);
     const res = await this._send('PUT', remote, {
       stream: fs.createReadStream(localPath),
       headers: { 'Content-Length': size },
@@ -131,11 +134,54 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
     await this._cfg.send({ action: 'setInSyncState', path: absPath, state });
   }
 
-  private _statSize(absPath: string): number {
+  private async _statSize(absPath: string): Promise<number> {
     try {
-      return fs.statSync(absPath).size;
+      return (await fs.promises.stat(absPath)).size;
     } catch (e) {
       throw new Error(`Arquivo local indisponível para upload: ${absPath} (${(e as Error).message})`);
+    }
+  }
+
+  /**
+   * Ensures every parent is a remote collection before PUT. MKCOL is attempted
+   * only after a depth-zero PROPFIND reports 404; an existing file at that path
+   * is never treated as a directory or overwritten. Concurrent creators are
+   * resolved by re-checking a 405 response with PROPFIND.
+   */
+  private async _ensureParentDirectories(remotePath: string): Promise<void> {
+    const segments = remotePath.split('/').filter(Boolean).slice(0, -1);
+    let current = '';
+    for (const segment of segments) {
+      current += `/${segment}`;
+      const existing = await this._send('PROPFIND', current, { headers: { Depth: '0' } });
+      if (existing.status === 207) {
+        this._assertCollection(existing.body, current);
+        continue;
+      }
+      if (existing.status !== 404) {
+        throw new Error(`DriveServer respondeu ${existing.status} a PROPFIND ${current}.`);
+      }
+
+      const created = await this._send('MKCOL', current);
+      if (created.status >= 200 && created.status < 300) continue;
+      if (created.status === 405) {
+        const raced = await this._send('PROPFIND', current, { headers: { Depth: '0' } });
+        if (raced.status === 207) {
+          this._assertCollection(raced.body, current);
+          continue;
+        }
+        if (raced.status === 404) {
+          throw new Error(`MKCOL ${current} falhou (405), mas o destino não existe após a verificação.`);
+        }
+        throw new Error(`DriveServer respondeu ${raced.status} ao verificar MKCOL ${current}.`);
+      }
+      assertOk(created.status, 'MKCOL', current);
+    }
+  }
+
+  private _assertCollection(body: string, remotePath: string): void {
+    if (!/<(?:[A-Za-z0-9_-]+:)?collection(?:\s*\/?>)/i.test(body)) {
+      throw new Error(`Destino pai existe e não é diretório: ${remotePath}`);
     }
   }
 

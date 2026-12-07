@@ -68,9 +68,9 @@ class TeleVaultApp {
     this._bindProfilePopover();
     this._bindKeyboardShortcuts();
     this._ipc.raw.aoMudarEstado((state) => this.render(state));
-    this._ipc.call<RendererState>(null, 'estado').then((state) => {
+    void this._ipc.call<RendererState>(null, 'estado').then((state) => {
       if (state) this.render(state);
-    });
+    }).finally(() => window.api.rendererStartupReady());
   }
 
   render(state: RendererState): void {
@@ -117,6 +117,9 @@ class TeleVaultApp {
   }
 
   private _bindWindowControls(): void {
+    this._dom.byId<HTMLButtonElement>('githubProfileLink')?.addEventListener('click', () => {
+      void this._ipc.call(null, 'openGithubProfile');
+    });
     this._dom.byId('btnWinMin')!.onclick = () => this._ipc.raw.winMinimize();
     this._dom.byId('btnWinMax')!.onclick = () => this._ipc.raw.winMaximize();
     this._dom.byId('btnWinClose')!.onclick = () => this._ipc.raw.winClose();

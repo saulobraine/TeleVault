@@ -13,13 +13,18 @@ function loadTrayServiceWithMocks() {
     template: null,
     events: new Map(),
     destroyed: false,
+    iconPath: null,
+    iconSize: null,
+    trayIcon: null,
   };
 
   const mockElectron = {
     nativeImage: {
-      createFromPath() {
+      createFromPath(iconPath) {
+        state.iconPath = iconPath;
         return {
-          resize() {
+          resize(size) {
+            state.iconSize = size;
             return { mockedIcon: true };
           },
         };
@@ -31,6 +36,9 @@ function loadTrayServiceWithMocks() {
       },
     },
     Tray: class MockTray {
+      constructor(icon) {
+        state.trayIcon = icon;
+      }
       setToolTip(tip) {
         state.tooltip = tip;
       }
@@ -60,6 +68,18 @@ function loadTrayServiceWithMocks() {
     delete require.cache[TRAY_PATH];
   }
 }
+
+test('TrayService busca o ícone em desktop/assets, sem subir para fora da raiz do aplicativo', () => {
+  const { TrayService, state } = loadTrayServiceWithMocks();
+  const noop = () => {};
+  const tray = new TrayService(noop, noop, noop, noop);
+
+  tray.create();
+
+  assert.equal(state.iconPath, path.resolve(__dirname, '..', 'assets', 'icon.png'));
+  assert.deepEqual(state.iconSize, { width: 16, height: 16 });
+  assert.deepEqual(state.trayIcon, { mockedIcon: true });
+});
 
 test('TrayService em modo rclone exibe status de letra e acoes Montar/Desmontar', () => {
   const { TrayService, state } = loadTrayServiceWithMocks();

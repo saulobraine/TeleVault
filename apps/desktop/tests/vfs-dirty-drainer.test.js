@@ -114,6 +114,38 @@ test('VfsDirtyDrainer envia via MKCOL+PUT para DriveServer loopback, marca Dirty
   assert.ok(puts.some((p) => p.path === '/Pasta [A]/ok.txt' && p.auth === 'Bearer tok-vfs' && p.body === 'conteudo-ok'));
 });
 
+test('VfsDirtyDrainer reprograma batch falhado apos PUT transitorio sem novo login ou reinicio', async (t) => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-retry-'));
+  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+  const items = ['one.bin', 'two.bin'].map((name) =>
+    createVfsFixture(cacheDir, ['：webdav{60LBI}', name], `payload-${name}`, { Dirty: true }));
+  let attempts = 0;
+  let failBatch = true;
+  const drainer = new VfsDirtyDrainer({
+    getCacheDir: () => cacheDir,
+    retryBaseMs: 10,
+    retryMaxMs: 10,
+    uploadFile: async () => {
+      attempts++;
+      if (failBatch) throw new Error('socket hang up');
+    },
+    log: () => {},
+  });
+  t.after(() => drainer.stop());
+
+  await drainer.trigger();
+  assert.equal(attempts, 2, 'primeiro batch deve tentar os dois arquivos');
+  for (const item of items) assert.equal(JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty, true);
+  assert.equal(drainer.getRemainingCount(), 2, 'falhas nao devem ser reportadas como fila vazia');
+
+  failBatch = false;
+  const deadline = Date.now() + 2000;
+  while (attempts < 4 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(attempts, 4, 'retry deve ocorrer sem depender de um novo trigger externo');
+  for (const item of items) assert.equal(JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty, false);
+  assert.equal(drainer.getRemainingCount(), 0);
+});
+
 test('TelemetryCollector reflete queda de pendingSyncCount ao marcar Dirty:false mesmo em modo nativo', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-tel-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

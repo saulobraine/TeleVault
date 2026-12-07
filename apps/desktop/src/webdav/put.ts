@@ -64,6 +64,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
   };
 
   let aborted = false;
+  let indexCommitted = false;
   const abortListeners = new Set<() => void>();
   const triggerAbort = (destroySocket = false): void => {
     if (!aborted) {
@@ -121,6 +122,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
       fileId: state.fileId,
       wrappedKey: state.wrappedKey!,
     });
+    indexCommitted = true;
     await createCheckpointStore(ctx).remove(reqPath);
     await deleteOrphanParts(ctx.storage!, ctx.index, ctx.log, oldParts);
     ctx.onTransferComplete({
@@ -138,7 +140,11 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     res.writeHead(check.existing ? 204 : 201);
     res.end();
   } catch (e) {
-    await handlePutFailure(ctx, reqPath, state, isCancelled, e);
+    if (indexCommitted) {
+      ctx.log(`PUT ${reqPath} ja foi commitado; preservando partes apesar da falha na resposta: ${(e as ErrorLike)?.message || String(e)}`);
+    } else {
+      await handlePutFailure(ctx, reqPath, state, isCancelled, e);
+    }
     throw e;
   } finally {
     fileKey.fill(0);

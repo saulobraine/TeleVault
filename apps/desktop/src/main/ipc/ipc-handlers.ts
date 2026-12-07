@@ -35,6 +35,7 @@ import {
   handleAutoStartState,
   handleAutoStartApply,
   handleListarArquivos,
+  handleFileThumbnail,
   handleAbrirDados,
   handleSalvarOpcoes,
 } from './system-actions';
@@ -48,6 +49,12 @@ function err(error: string): { ok: false; error: string } {
 }
 
 /** Fields whose values must never reach a log file. */
+const thumbnailRequests = new Map<string, AbortController>();
+const thumbnailCancelListener = (_event: Electron.IpcMainEvent, requestId: unknown): void => {
+  if (typeof requestId !== 'string') return;
+  thumbnailRequests.get(requestId)?.abort();
+};
+
 const REDACTED_FIELDS = new Set([
   'password', 'currentPassword', 'newPassword', 'exportPassword', 'payload',
   'apiHash', 'session', 'masterKey', 'webdavToken', 'token', 'hint',
@@ -123,6 +130,10 @@ export function setupIpcHandlers(
 
   // State
   register('estado', async () => handleEstado(ctx));
+  register('openGithubProfile', async () => {
+    await shell.openExternal('https://github.com/saulobraine');
+    return { opened: true };
+  });
 
   // API credentials
   register('salvarApi', async (payload: { apiId: string; apiHash: string }) => handleSalvarApi(ctx, payload));
@@ -156,6 +167,31 @@ export function setupIpcHandlers(
   register('openDriveFolder', async (relPath: string) => handleOpenDriveFolder(ctx, relPath));
   register('letras', async () => handleLetras(ctx));
   register('listarArquivos', async (dir?: string) => handleListarArquivos(ctx, dir));
+  if (typeof ipc.on === 'function') {
+    ipc.removeListener?.('cancelFileThumbnail', thumbnailCancelListener);
+    ipc.on('cancelFileThumbnail', thumbnailCancelListener);
+  }
+  ipc.handle('getFileThumbnail', async (_event: IpcMainInvokeEvent, rawPath: string, requestId: string) => {
+    const startedAt = Date.now();
+    log('[IPC] → getFileThumbnail [path redacted]');
+    if (typeof requestId !== 'string' || requestId.length > 128) {
+      log(`[IPC] ← getFileThumbnail erro ${Date.now() - startedAt}ms: invalid request id`);
+      return err('Thumbnail request id inválido.');
+    }
+    const controller = new AbortController();
+    thumbnailRequests.set(requestId, controller);
+    try {
+      const result = await handleFileThumbnail(ctx, rawPath, controller.signal);
+      log(`[IPC] ← getFileThumbnail ${result.found ? 'ok' : 'fallback'} ${Date.now() - startedAt}ms`);
+      return toEnvelope(result);
+    } catch (error) {
+      // Error messages from filesystem providers can contain absolute user paths.
+      log(`[IPC] ← getFileThumbnail erro ${Date.now() - startedAt}ms: ${error instanceof Error ? error.name : 'Error'}`);
+      return err('Não foi possível carregar a miniatura.');
+    } finally {
+      if (thumbnailRequests.get(requestId) === controller) thumbnailRequests.delete(requestId);
+    }
+  });
 
   // Backup
   register('backup', async () => handleBackup(ctx));

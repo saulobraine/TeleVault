@@ -174,6 +174,156 @@ test('upload-bridge: 404 is surfaced as a failure, not swallowed', async () => {
   await srv.close();
 });
 
+test('upload-bridge: cria hierarquia MKCOL antes do PUT de arquivo aninhado', async () => {
+  const directories = new Set(['/']);
+  const srv = await startServer((req) => {
+    const url = decodeURIComponent(req.url);
+    if (req.method === 'PROPFIND') {
+      if (!directories.has(url)) return { status: 404 };
+      return {
+        status: 207,
+        body: '<D:multistatus><D:resourcetype><D:collection/></D:resourcetype></D:multistatus>',
+      };
+    }
+    if (req.method === 'MKCOL') {
+      const parent = path.posix.dirname(url);
+      if (!directories.has(parent)) return { status: 409 };
+      directories.add(url);
+      return { status: 201 };
+    }
+    return { status: req.method === 'PUT' ? 201 : 405 };
+  });
+  const dir = tmpDir();
+  try {
+    const nested = path.join(dir, 'Imported', 'nested');
+    fs.mkdirSync(nested, { recursive: true });
+    const file = path.join(nested, 'inside.txt');
+    fs.writeFileSync(file, 'payload');
+    const bridge = makeBridge(srv.baseUrl, { syncRootPath: dir });
+    await bridge.uploadFile(file);
+
+    assert.deepEqual(srv.seen.map(({ method, url }) => [method, url]), [
+      ['PROPFIND', '/Imported'], ['MKCOL', '/Imported'],
+      ['PROPFIND', '/Imported/nested'], ['MKCOL', '/Imported/nested'],
+      ['PUT', '/Imported/nested/inside.txt'],
+    ]);
+    assert.deepEqual([...directories].sort(), ['/', '/Imported', '/Imported/nested']);
+  } finally {
+    await srv.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('upload-bridge: mantém retryável um MKCOL falho e não envia PUT prematuro', async () => {
+  const directories = new Set(['/']);
+  let failOnce = true;
+  const srv = await startServer((req) => {
+    const url = decodeURIComponent(req.url);
+    if (req.method === 'PROPFIND') {
+      if (!directories.has(url)) return { status: 404 };
+      return { status: 207, body: '<D:collection/>' };
+    }
+    if (req.method === 'MKCOL') {
+      if (failOnce) { failOnce = false; return { status: 500 }; }
+      directories.add(url);
+      return { status: 201 };
+    }
+    return { status: req.method === 'PUT' ? 201 : 405 };
+  });
+  const dir = tmpDir();
+  try {
+    const nested = path.join(dir, 'NewFolder');
+    fs.mkdirSync(nested);
+    const file = path.join(nested, 'retry.txt');
+    fs.writeFileSync(file, 'retry');
+    const bridge = makeBridge(srv.baseUrl, { syncRootPath: dir });
+    await assert.rejects(() => bridge.uploadFile(file), /500/);
+    assert.equal(srv.seen.some((request) => request.method === 'PUT'), false);
+    await bridge.uploadFile(file);
+    assert.equal(srv.seen.at(-1).method, 'PUT');
+    assert.equal(directories.has('/NewFolder'), true);
+  } finally {
+    await srv.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('upload-bridge: não trata arquivo pai existente como diretório nem o sobrescreve', async () => {
+  const srv = await startServer((req) => {
+    if (req.method === 'PROPFIND') return { status: 207, body: '<D:resourcetype/>' };
+    return { status: 405 };
+  });
+  const dir = tmpDir();
+  try {
+    const nested = path.join(dir, 'conflict');
+    fs.mkdirSync(nested);
+    const file = path.join(nested, 'child.txt');
+    fs.writeFileSync(file, 'child');
+    const bridge = makeBridge(srv.baseUrl, { syncRootPath: dir });
+    await assert.rejects(() => bridge.uploadFile(file), /não é diretório/);
+    assert.equal(srv.seen.some((request) => request.method === 'MKCOL' || request.method === 'PUT'), false);
+  } finally {
+    await srv.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('upload-bridge: MOVE cria/verifica diretório destino antes de renomear arquivo', async () => {
+  const directories = new Set(['/']);
+  const srv = await startServer((req) => {
+    const url = decodeURIComponent(req.url);
+    if (req.method === 'PROPFIND') {
+      return directories.has(url)
+        ? { status: 207, body: '<D:resourcetype><D:collection/></D:resourcetype>' }
+        : { status: 404 };
+    }
+    if (req.method === 'MKCOL') {
+      directories.add(url);
+      return { status: 201 };
+    }
+    if (req.method === 'MOVE') return { status: 201 };
+    return { status: 405 };
+  });
+  try {
+    const bridge = makeBridge(srv.baseUrl);
+    await bridge.renameFile('C:\\Sync\\old.txt', 'C:\\Sync\\New\\old.txt');
+    assert.deepEqual(srv.seen.map(({ method, url }) => [method, url]), [
+      ['PROPFIND', '/New'], ['MKCOL', '/New'], ['MOVE', '/old.txt'],
+    ]);
+    assert.equal(srv.seen.at(-1).destination, `${srv.baseUrl}/New/old.txt`);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('upload-bridge: MKCOL 405 concorrente é aceito apenas após PROPFIND confirmar collection', async () => {
+  const directories = new Set(['/']);
+  let mkcolCalls = 0;
+  const srv = await startServer((req) => {
+    const url = decodeURIComponent(req.url);
+    if (req.method === 'PROPFIND') {
+      return directories.has(url)
+        ? { status: 207, body: '<D:resourcetype><D:collection/></D:resourcetype>' }
+        : { status: 404 };
+    }
+    if (req.method === 'MKCOL') {
+      mkcolCalls++;
+      directories.add(url); // another uploader creates it between PROPFIND and MKCOL
+      return { status: 405 };
+    }
+    if (req.method === 'MOVE') return { status: 201 };
+    return { status: 405 };
+  });
+  try {
+    const bridge = makeBridge(srv.baseUrl);
+    await bridge.renameFile('C:\\Sync\\old.txt', 'C:\\Sync\\New\\old.txt');
+    assert.equal(mkcolCalls, 1);
+    assert.deepEqual(srv.seen.map(({ method }) => method), ['PROPFIND', 'MKCOL', 'PROPFIND', 'MOVE']);
+  } finally {
+    await srv.close();
+  }
+});
+
 test('upload-bridge: a stalled server hits the configured timeout', async () => {
   const srv = await startServer(() => ({ status: 200 }));
   // A handler that never answers: hold the socket open.

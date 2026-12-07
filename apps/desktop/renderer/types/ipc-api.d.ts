@@ -35,6 +35,7 @@ interface AppViews {
 }
 
 interface TeleVaultRendererApi {
+  rendererStartupReady(): void;
   aoMudarEstado(callback: (state: RendererState) => void): void;
   estado(): Promise<ApiEnvelope<RendererState>>;
   letras(): Promise<ApiEnvelope<string[]>>;
@@ -42,6 +43,7 @@ interface TeleVaultRendererApi {
   qrCancelar(): unknown;
   stopReconnect(): unknown;
   abrirUnidade(): void;
+  openGithubProfile(): Promise<ApiEnvelope<{ opened: boolean }>>;
   openDriveFile?(path: string): Promise<ApiEnvelope<{ ok: boolean }>>;
   openDriveFolder?(path: string): Promise<ApiEnvelope<{ ok: boolean }>>;
   limparPrevias?(): Promise<ApiEnvelope<unknown>>;
@@ -54,6 +56,8 @@ interface TeleVaultRendererApi {
   installUpdate(): unknown;
   vaultImportarChave(payload?: KeyImportPayload): Promise<ApiEnvelope<KeyImportResult>>;
   listarArquivos(dir?: string): Promise<ApiEnvelope<DriveListing>>;
+  getFileThumbnail(path: string, requestId: string): Promise<ApiEnvelope<{ found: boolean; version?: string; dataUrl?: string; source?: string; reason?: string }>>;
+  cancelFileThumbnail?(requestId: string): void;
   checkForUpdates(): Promise<ApiEnvelope<UpdateStatusState>>;
   pausarTransferencia(id: string): Promise<ApiEnvelope<{ ok: boolean }>>;
   retomarTransferencia(id: string): Promise<ApiEnvelope<{ ok: boolean }>>;

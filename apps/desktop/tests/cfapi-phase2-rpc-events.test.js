@@ -39,6 +39,15 @@ function createManagerWithFakeSidecar(t, extraConfig = {}) {
   return { manager, indexStore, writtenLines };
 }
 
+test('cancelPendingCommands rejeita e limpa timeout de requests sidecar pendentes no shutdown', async (t) => {
+  const { manager } = createManagerWithFakeSidecar(t);
+  const pending = manager.sendCommand({ action: 'getPlaceholderInfo', path: 'Docs' });
+  assert.equal(manager.pendingRequests.size, 1);
+  manager.cancelPendingCommands('shutdown test');
+  await assert.rejects(pending, /shutdown test/);
+  assert.equal(manager.pendingRequests.size, 0);
+});
+
 test('createPlaceholdersFromIndex cria apenas entradas de nivel 1 no boot e adia subpastas profundas', async (t) => {
   const { manager, indexStore } = createManagerWithFakeSidecar(t);
   indexStore.mkdirp('/docs/2026/contratos');

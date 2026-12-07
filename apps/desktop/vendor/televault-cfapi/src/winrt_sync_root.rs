@@ -178,7 +178,8 @@ fn apply_policies(info: &StorageProviderSyncRootInfo) -> Result<(), String> {
         .map_err(|e| format!("SetHardlinkPolicy: {e}"))?;
     info.SetAllowPinning(true)
         .map_err(|e| format!("SetAllowPinning: {e}"))?;
-    info.SetShowSiblingsAsGroup(true)
+    // A single vault must open the SyncRoot itself, not its application-data parent.
+    info.SetShowSiblingsAsGroup(false)
         .map_err(|e| format!("SetShowSiblingsAsGroup: {e}"))?;
     Ok(())
 }
@@ -260,6 +261,15 @@ pub fn unregister_winrt_sync_root() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn explorer_entry_targets_sync_root_instead_of_grouping_under_app_data_parent() {
+        init_winrt_mta().unwrap();
+        let info = StorageProviderSyncRootInfo::new().unwrap();
+        apply_policies(&info).unwrap();
+        assert!(!info.ShowSiblingsAsGroup().unwrap());
+    }
 
     #[test]
     fn builds_winrt_sync_root_id_from_sid() {

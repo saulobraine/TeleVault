@@ -44,7 +44,7 @@ namespace TeleVaultUI {
     private _renderUser(state: RendererState): void {
       const loggedIn = state.status === 'conectado' || state.status === 'montado';
       const label = state.user ? (state.user.name || state.user.phone || '') : 'Não conectado';
-      this._renderSidebarUser(label, loggedIn);
+      this._renderSidebarUser(label, loggedIn, state.user?.photoDataUrl);
       const t: TelemetryState = state.telemetry || {};
       const meta = `ID: ${(state.user && state.user.id) || '—'} · DataCenter: ${t.dcLabel || '—'}`;
       this._dom.setText('optAccountUser', label);
@@ -54,7 +54,7 @@ namespace TeleVaultUI {
       this._dom.setText('profilePopMeta', meta);
     }
 
-    private _renderSidebarUser(label: string, loggedIn: boolean): void {
+    private _renderSidebarUser(label: string, loggedIn: boolean, photoDataUrl?: string | null): void {
       const userEl = this._dom.byId('userInfo');
       if (!userEl) return;
       const bold = document.createElement('b');
@@ -62,8 +62,28 @@ namespace TeleVaultUI {
       const sub = document.createElement('span');
       sub.textContent = loggedIn ? 'Conectado' : 'Aguardando login';
       userEl.replaceChildren(bold, sub);
+      this._renderSidebarAvatar(photoDataUrl);
       const dot = this._dom.byId('userDot');
       if (dot) dot.classList.toggle('off', !loggedIn);
+    }
+
+    private _renderSidebarAvatar(photoDataUrl?: string | null): void {
+      const avatar = this._dom.query('.sidebar-footer .user-avatar');
+      if (!avatar) return;
+      const existing = avatar.querySelector('img');
+      if (!photoDataUrl) {
+        avatar.classList.remove('has-photo');
+        if (existing) existing.remove();
+        return;
+      }
+      const image = existing || document.createElement('img');
+      image.className = 'user-avatar-image';
+      image.alt = '';
+      image.setAttribute('aria-hidden', 'true');
+      image.draggable = false;
+      if (image.getAttribute('src') !== photoDataUrl) image.src = photoDataUrl;
+      if (!existing) avatar.insertBefore(image, avatar.firstChild);
+      avatar.classList.add('has-photo');
     }
 
     private _renderBars(state: RendererState): void {

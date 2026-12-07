@@ -1,3 +1,6 @@
+'use strict';
+
+import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'path';
 import { Worker } from 'node:worker_threads';
@@ -5,21 +8,51 @@ import type { RawDiskEntry } from './cfapi-disk-scan-worker';
 import type { DiskEntry, RemoteEntry } from '../cfapi/discovery';
 import type { PinState } from '../cfapi/sync-journal';
 import type { SidecarSender } from './cfapi-helpers';
+import { isExcludedPath } from '../cfapi/sync-exclude';
 
 const PLACEHOLDER_INFO_BATCH = 8;
 
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new Error('Disk scan aborted'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      signal.removeEventListener('abort', onAbort);
+      reject(new Error('Disk scan aborted'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then((value) => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(value);
+    }, (error) => {
+      signal.removeEventListener('abort', onAbort);
+      reject(error);
+    });
+  });
+}
+
 /** Runs SyncRoot disk traversal in an isolated worker thread so readdir/stat never block Electron's main thread. */
-export function spawnDiskScanWorker(syncRootPath: string): Promise<RawDiskEntry[]> {
+export function spawnDiskScanWorker(syncRootPath: string, signal?: AbortSignal): Promise<RawDiskEntry[]> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(new Error('Disk scan aborted')); return; }
     const workerPath = path.join(__dirname, 'cfapi-disk-scan-worker.js');
     const worker = new Worker(workerPath, { workerData: { syncRootPath } });
     let settled = false;
-
     const finish = (fn: () => void): void => {
       if (settled) return;
       settled = true;
+      signal?.removeEventListener('abort', onAbort);
       fn();
     };
+    const onAbort = (): void => {
+      // Terminate before rejecting so runtime cleanup does not race sidecar shutdown
+      // against a still-running filesystem worker.
+      void worker.terminate().then(
+        () => finish(() => reject(new Error('Disk scan aborted'))),
+        () => finish(() => reject(new Error('Disk scan aborted'))),
+      );
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
 
     worker.once('message', (msg: { ok?: boolean; entries?: RawDiskEntry[]; error?: string }) => {
       if (msg?.ok) {
@@ -28,7 +61,6 @@ export function spawnDiskScanWorker(syncRootPath: string): Promise<RawDiskEntry[
       }
       finish(() => reject(new Error(msg?.error || 'Disk scan worker failed')));
     });
-
     worker.once('error', (err) => finish(() => reject(err)));
     worker.once('exit', (code) => {
       if (code !== 0) finish(() => reject(new Error(`Disk scan worker exited with code ${code}`)));
@@ -36,13 +68,16 @@ export function spawnDiskScanWorker(syncRootPath: string): Promise<RawDiskEntry[
   });
 }
 
-async function queryFilePlaceholderEntry(raw: RawDiskEntry, send: SidecarSender): Promise<DiskEntry> {
-  const info = await send({ action: 'getPlaceholderInfo', path: raw.path }).catch(() => null) as {
+async function queryFilePlaceholderEntry(raw: RawDiskEntry, send: SidecarSender, signal?: AbortSignal): Promise<DiskEntry> {
+  const pendingInfo = send({ action: 'getPlaceholderInfo', path: raw.path }).catch(() => null);
+  const info = await abortable(pendingInfo, signal) as {
     fileId?: string | null;
     localFileId?: string | null;
     pinState?: PinState;
     hydrated?: boolean;
+    isPlaceholder?: boolean;
   } | null;
+  const placeholderKnown = typeof info?.isPlaceholder === 'boolean';
   return {
     path: raw.path,
     type: 'file',
@@ -51,29 +86,89 @@ async function queryFilePlaceholderEntry(raw: RawDiskEntry, send: SidecarSender)
     localFileId: info?.fileId ?? info?.localFileId ?? null,
     pinState: info?.pinState ?? 'unspecified',
     hydrated: info?.hydrated ?? true,
+    isPlaceholder: info?.isPlaceholder,
+    placeholderKnown,
   };
 }
 
 export async function scanDiskEntries(
   syncRootPath: string,
   send: SidecarSender,
-  scanWorker: (root: string) => Promise<RawDiskEntry[]> = spawnDiskScanWorker,
+  scanWorker: (root: string, signal?: AbortSignal) => Promise<RawDiskEntry[]> = spawnDiskScanWorker,
+  signal?: AbortSignal,
 ): Promise<DiskEntry[]> {
-  const rawEntries = await scanWorker(syncRootPath);
+  const rawEntries = await scanWorker(syncRootPath, signal);
   const entries: DiskEntry[] = [];
   const fileQueue: RawDiskEntry[] = [];
+  const queryInfo = async (relPath: string): Promise<{
+    isDir?: boolean; isPlaceholder?: boolean; hydrated?: boolean; fileId?: string | null;
+    localFileId?: string | null; pinState?: PinState;
+  } | null> => {
+    const pending = send({ action: 'getPlaceholderInfo', path: relPath }).catch(() => null);
+    return abortable(pending, signal) as Promise<{
+      isDir?: boolean; isPlaceholder?: boolean; hydrated?: boolean; fileId?: string | null;
+      localFileId?: string | null; pinState?: PinState;
+    } | null>;
+  };
+
+  const walkEnumerableCloudFilesDirectory = async (relDir: string): Promise<void> => {
+    if (signal?.aborted) throw new Error('Disk scan aborted');
+    const absDir = path.join(syncRootPath, relDir);
+    const info = await queryInfo(relDir);
+    // Fail closed: do not touch an unknown/offline directory and never hydrate it.
+    if (info?.isDir !== true || info.hydrated !== true) return;
+    let children: fs.Dirent[];
+    try { children = await fsp.readdir(absDir, { withFileTypes: true }); }
+    catch { return; }
+    for (const child of children) {
+      if (signal?.aborted) throw new Error('Disk scan aborted');
+      const childRel = path.posix.join(relDir, child.name);
+      if (isExcludedPath(childRel) || child.isSymbolicLink?.()) continue;
+      const childAbs = path.join(syncRootPath, childRel);
+      if (child.isDirectory()) {
+        const childInfo = await queryInfo(childRel);
+        if (childInfo?.isDir === true && childInfo.hydrated === true) {
+          entries.push({
+            path: childRel,
+            type: 'dir',
+            size: 0,
+            mtimeMs: 0,
+            localFileId: childInfo.fileId ?? childInfo.localFileId ?? null,
+            pinState: childInfo.pinState ?? 'unspecified',
+            hydrated: true,
+            isPlaceholder: childInfo.isPlaceholder,
+            placeholderKnown: typeof childInfo.isPlaceholder === 'boolean',
+          });
+          await walkEnumerableCloudFilesDirectory(childRel);
+        }
+        continue;
+      }
+      try {
+        const stat = await fsp.stat(childAbs);
+        fileQueue.push({ path: childRel, type: 'file', size: stat.size, mtimeMs: stat.mtimeMs });
+      } catch {
+        // Unknown or offline entries are not candidates for upload.
+      }
+    }
+  };
 
   for (const raw of rawEntries) {
+    if (signal?.aborted) throw new Error('Disk scan aborted');
     if (raw.type === 'dir') {
-      entries.push({ path: raw.path, type: 'dir', size: 0, mtimeMs: 0, localFileId: null, pinState: 'unspecified', hydrated: true });
+      if (raw.cloudFilesReparsePoint) {
+        await walkEnumerableCloudFilesDirectory(raw.path);
+      } else {
+        entries.push({ path: raw.path, type: 'dir', size: 0, mtimeMs: 0, localFileId: null, pinState: 'unspecified', hydrated: true });
+      }
       continue;
     }
     fileQueue.push(raw);
   }
 
   for (let i = 0; i < fileQueue.length; i += PLACEHOLDER_INFO_BATCH) {
+    if (signal?.aborted) throw new Error('Disk scan aborted');
     const batch = fileQueue.slice(i, i + PLACEHOLDER_INFO_BATCH);
-    const resolved = await Promise.all(batch.map((item) => queryFilePlaceholderEntry(item, send)));
+    const resolved = await Promise.all(batch.map((item) => queryFilePlaceholderEntry(item, send, signal)));
     entries.push(...resolved);
   }
   return entries;
@@ -165,7 +260,6 @@ export async function ensurePlaceholderMaterialized(
   await sendCommand(buildTargetPlaceholderPayload(relPath, targetNode));
 }
 
-/** Projects IndexStore nodes into RemoteEntry records for boot discovery reconciliation. */
 export function buildRemoteEntriesFromIndex(
   indexStore: { nodes?: Map<string, { path: string; type: string; fileId?: string; size?: number; mtime?: number }> } | null | undefined,
 ): RemoteEntry[] {

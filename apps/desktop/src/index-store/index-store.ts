@@ -44,12 +44,29 @@ export class IndexStore {
     this.meta = {};
   }
 
-  load(): boolean {
+  load(onTiming?: (stage: string, event: 'start' | 'end' | 'error', elapsedMs: number) => void): boolean {
+    const timing = (stage: string, event: 'start' | 'end' | 'error', elapsedMs: number): void => {
+      try { onTiming?.(stage, event, elapsedMs); } catch { /* diagnostics must not affect index loading */ }
+    };
+    let data: IndexJson;
+    let startedAt = process.hrtime.bigint();
+    timing('index-file-read-parse', 'start', 0);
     try {
-      const data = JSON.parse(fs.readFileSync(this.file, 'utf8')) as IndexJson;
+      data = JSON.parse(fs.readFileSync(this.file, 'utf8')) as IndexJson;
+      timing('index-file-read-parse', 'end', Number(process.hrtime.bigint() - startedAt) / 1_000_000);
+    } catch {
+      timing('index-file-read-parse', 'error', Number(process.hrtime.bigint() - startedAt) / 1_000_000);
+      return false;
+    }
+
+    startedAt = process.hrtime.bigint();
+    timing('index-reconstruction', 'start', 0);
+    try {
       this.fromJSON(data);
+      timing('index-reconstruction', 'end', Number(process.hrtime.bigint() - startedAt) / 1_000_000);
       return true;
     } catch {
+      timing('index-reconstruction', 'error', Number(process.hrtime.bigint() - startedAt) / 1_000_000);
       return false;
     }
   }

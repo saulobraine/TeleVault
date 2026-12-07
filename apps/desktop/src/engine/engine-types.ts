@@ -107,6 +107,7 @@ export interface EngineUser {
   name: string;
   username: string;
   phone: string;
+  photoDataUrl?: string | null;
 }
 
 /** QR login payload shown by the UI. */

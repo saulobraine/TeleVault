@@ -8,6 +8,7 @@ import { resolveTuning } from '../tuning';
 import { withTimeout } from './engine-helpers';
 import type { QrCancel } from './engine-types';
 import type { Engine } from './engine-facade';
+import { observeStartupPromise } from '../main/startup-timing';
 
 export async function startQrFlow(engine: Engine): Promise<{ needPassword: boolean } | { cancelled: true }> {
   if (engine._qrCancel || engine.status === 'reconectando') return { cancelled: true };
@@ -137,14 +138,21 @@ export async function afterLoginFlow(engine: Engine): Promise<void> {
 }
 
 export async function loadInitialIndex(engine: Engine, fresh: boolean): Promise<void> {
-  const hasLocal = engine.index.load();
+  const hasLocal = engine.index.load((stage, event, elapsedMs) => {
+    engine.log(`[startup] stage=${stage} event=${event} elapsedMs=${elapsedMs.toFixed(1)}`);
+  });
   if (fresh) {
     if (!hasLocal) engine.index.saveNow();
     return;
   }
   const key = engine._masterKey || engine._pendingRememberedKey || null;
   try {
-    const remote = await engine.tg!.findLatestIndex(hasLocal ? engine.config.lastBackupMsgId : null, key);
+    const remote = await observeStartupPromise(
+      'index-remote-read-parse-rebuild',
+      (line) => engine.log(line),
+      engine.tg!.findLatestIndex(hasLocal ? engine.config.lastBackupMsgId : null, key),
+      60_000,
+    );
     if (remote && remote.locked && remote.rawBuf) {
       engine._remoteLockedIndex = { msgId: remote.msgId, rawBuf: remote.rawBuf, kdf: remote.kdf };
       engine.log('Índice remoto criptografado. Desbloqueie o cofre para restaurar.');

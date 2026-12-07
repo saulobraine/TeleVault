@@ -33,8 +33,10 @@ export class TrayService {
   }
 
   create(): void {
-    const iconPath = join(__dirname, '..', '..', '..', 'assets', 'icon.png');
-    const icon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
+    // Compilation preserves src/main; packaged assets live at app.asar/assets.
+    const iconPath = join(__dirname, '..', '..', 'assets', 'icon.png');
+    const sourceIcon = nativeImage.createFromPath(iconPath);
+    const icon = sourceIcon.resize({ width: 16, height: 16 });
     this.tray = new Tray(icon);
     this.updateMenu();
     this.tray.on('double-click', () => this.onOpen());

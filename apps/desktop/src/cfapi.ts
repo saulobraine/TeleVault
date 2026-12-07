@@ -103,6 +103,10 @@ export class CfApiManager {
     }
   }
 
+  cancelPendingCommands(reason = 'Sidecar commands cancelled during shutdown'): void {
+    this.rejectAllPending(reason);
+  }
+
   private rejectAllPending(reason: string): void {
     this.isReady = false;
     if (this.pendingRequests.size === 0) return;

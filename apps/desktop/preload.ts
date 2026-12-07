@@ -30,6 +30,7 @@ const INVOKE_CHANNELS = Object.freeze([
   'openDriveFolder',
   'letras',
   'listarArquivos',
+  'getFileThumbnail',
   'backup',
   'conversas',
   'salvarSync',
@@ -59,6 +60,7 @@ const INVOKE_CHANNELS = Object.freeze([
   'nvmeCacheStats',
   'nvmeCacheClear',
   'fileContextAction',
+  'openGithubProfile',
   'uploadArquivos',
 ]);
 
@@ -93,6 +95,8 @@ class PreloadBridge {
 
   buildApi(): Record<string, unknown> {
     const api: Record<string, unknown> = {};
+    api.rendererStartupReady = (): void => this._ipcRenderer.send('renderer-startup-ready');
+    api.cancelFileThumbnail = (requestId: string): void => this._ipcRenderer.send('cancelFileThumbnail', requestId);
     for (const channel of INVOKE_CHANNELS) {
       api[channel] = this.createInvoker(channel);
     }

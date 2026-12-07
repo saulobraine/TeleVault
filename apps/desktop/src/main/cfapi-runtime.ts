@@ -11,6 +11,7 @@ import type { SidecarLifecycleEvent } from '../cfapi/lifecycle';
 import { CfApiRemoteBridge } from '../cfapi/upload-bridge';
 import { createWatchFs } from '../cfapi/watch-fs';
 import { SyncJournalStore } from '../cfapi/sync-journal';
+import { PeriodicLocalScanner } from '../cfapi/periodic-scan';
 import { SuppressedPaths, CfApiReconciler } from '../cfapi/reconciler';
 import { isExcludedPath } from '../cfapi/sync-exclude';
 import { FolderStatusAggregator } from '../cfapi/folder-status';
@@ -80,6 +81,8 @@ export type {
 export interface CfApiRuntimeConfig {
   /** Absolute NTFS folder Windows shows as the synced folder. */
   syncRootPath: string;
+  /** Periodic missed-file verification interval; defaults to five minutes. */
+  periodicScanIntervalMs?: number;
   log: (...args: unknown[]) => void;
   onStateChange?: () => void;
   onHydrationProgress?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationProgress' }>) => void;
@@ -105,6 +108,9 @@ export class CfApiRuntime {
   private _starting = false;
   private _stopRequested = false;
   private _startPromise: Promise<boolean> | null = null;
+  private _periodicScanner: PeriodicLocalScanner | null = null;
+  private _periodicBaselineSeeded = false;
+  private _bootDiscoveryPromise: Promise<void> | null = null;
 
   constructor(engine: Engine, cfg: CfApiRuntimeConfig) {
     this._engine = engine;
@@ -261,11 +267,40 @@ export class CfApiRuntime {
       fs: createWatchFs(),
       uploads: bridge,
       placeholders: bridge,
+      isPlaceholder: async (absPath: string) => {
+        const relPath = normalizeRelPath(path.relative(this._cfg.syncRootPath, absPath));
+        if (!relPath) return false;
+        const info = await manager.sendCommand({ action: 'getPlaceholderInfo', path: relPath }).catch(() => null) as {
+          isPlaceholder?: boolean;
+        } | null;
+        if (typeof info?.isPlaceholder !== 'boolean') return null;
+        return info.isPlaceholder;
+      },
       suppressed: suppressedPaths,
       log: this._cfg.log,
     });
     this._running = true;
     this._cfg.log(`CfApi ativo: observando ${this._cfg.syncRootPath}`);
+    this._periodicScanner = new PeriodicLocalScanner({
+      syncRootPath: this._cfg.syncRootPath,
+      intervalMs: this._cfg.periodicScanIntervalMs,
+      scan: (signal) => scanDiskEntries(this._cfg.syncRootPath, send, undefined, signal),
+      shutdownTimeoutMs: 2500,
+      getIndexNode: (indexPath) => {
+        const node = this._engine.index.get(indexPath);
+        return node ? { type: node.type, size: node.size } : null;
+      },
+      isBusy: () => !this._running || this._starting || this._lifecycle?.hasInFlightWork() === true,
+      runExclusiveScan: <T>(work: () => Promise<T>) => {
+        if (!this._running || this._starting || this._bootDiscoveryPromise) {
+          return Promise.resolve({ acquired: false as const });
+        }
+        return this._lifecycle?.runExclusiveScan(work) ?? Promise.resolve({ acquired: false as const });
+      },
+      dispatch: (event) => this._lifecycle?.handlePeriodicEvent(event) ?? Promise.resolve(false),
+      log: this._cfg.log,
+    });
+    this._periodicScanner.start();
     setImmediate(() => {
       if (!this._running || this._stopRequested) return;
       this._lifecycle?.start();
@@ -312,6 +347,19 @@ export class CfApiRuntime {
     return true;
   }
 
+  async isPlaceholder(relPath: string): Promise<boolean | null> {
+    const manager = this._manager;
+    if (!this._running || !manager) return null;
+    const cleanPath = normalizeRelPath(relPath);
+    if (!cleanPath) return null;
+    try {
+      const info = await manager.sendCommand({ action: 'getPlaceholderInfo', path: cleanPath }) as { isPlaceholder?: unknown } | null;
+      return typeof info?.isPlaceholder === 'boolean' ? info.isPlaceholder : null;
+    } catch {
+      return null;
+    }
+  }
+
   setVaultLocked(locked: boolean): void {
     this._shellSocket?.setVaultLocked(locked);
   }
@@ -330,7 +378,8 @@ export class CfApiRuntime {
     send: SidecarSender,
     cacheEvictor: CacheQuotaEvictor,
   ): Promise<void> {
-    await runBackgroundBootDiscovery({
+    if (this._bootDiscoveryPromise) return this._bootDiscoveryPromise;
+    const work = runBackgroundBootDiscovery({
       syncRootPath: this._cfg.syncRootPath,
       indexStore: this._engine.index,
       journal,
@@ -338,8 +387,15 @@ export class CfApiRuntime {
       cacheEvictor,
       folderStatus: this._folderStatus,
       forwardEvent: (event) => this._forwardLifecycleEvent(event),
+      onDiskSnapshot: (entries) => {
+        if (this._periodicBaselineSeeded) return;
+        this._periodicScanner?.seedBaseline(entries);
+        this._periodicBaselineSeeded = true;
+      },
       log: this._cfg.log,
     });
+    this._bootDiscoveryPromise = work.finally(() => { this._bootDiscoveryPromise = null; });
+    return this._bootDiscoveryPromise;
   }
 
   private async _startImpl(): Promise<boolean> {
@@ -365,6 +421,10 @@ export class CfApiRuntime {
 
   private async _cleanup(): Promise<void> {
     this._running = false;
+    await this._periodicScanner?.stop();
+    this._periodicScanner = null;
+    this._manager?.cancelPendingCommands('Runtime shutdown');
+    await this._bootDiscoveryPromise?.catch(() => {});
     this._folderStatus?.dispose();
     this._folderStatus = null;
     try {
@@ -374,7 +434,7 @@ export class CfApiRuntime {
     }
     this._shellSocket = null;
     try {
-      this._lifecycle?.stop();
+      await this._lifecycle?.stop();
     } catch {
       // Shutdown is best-effort.
     }

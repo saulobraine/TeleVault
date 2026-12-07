@@ -23,7 +23,7 @@ function httpReq(port, token, method, filePath, body) {
   });
 }
 
-test('Transferências concluídas vão para state().transferHistory e emitem progresso a cada 1000 ms', async (t) => {
+test('upload concluído reconcilia transfersSimultaneas com a opção salva e entra no histórico', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tv-hist-'));
   t.after(async () => { await rm(dir, { recursive: true, force: true }); });
 
@@ -31,7 +31,7 @@ test('Transferências concluídas vão para state().transferHistory e emitem pro
   const engine = new Engine({
     dataDir: dir,
     rclonePath: path.join(dir, 'rclone.exe'),
-    config: {},
+    config: { transfersSimultaneas: 3 },
     onState: () => { emissions++; },
   });
   t.after(async () => { await engine.shutdown().catch(() => {}); });
@@ -61,6 +61,7 @@ test('Transferências concluídas vão para state().transferHistory e emitem pro
 
   engine.index.mkdirp('/Pasta/Subpasta');
   emissions = 0;
+  engine.server.setMaxUploads(1);
   let activePathDuringUpload = null;
   const origEmit = engine.onState;
   engine.onState = (s) => {
@@ -70,6 +71,7 @@ test('Transferências concluídas vão para state().transferHistory e emitem pro
   };
   const putRes = await httpReq(engine.server.port, engine.token, 'PUT', '/Pasta/Subpasta/arquivo.bin', Buffer.from('conteudo-teste-123'));
   assert.equal(putRes.status, 201);
+  assert.equal(engine.server.maxUploads, 3, 'conclusao do upload deve reconciliar o limite com a opcao salva');
   assert.ok(emissions >= 2, `esperava >= 2 emissões (início + tick 1s/fim), obteve ${emissions}`);
   assert.equal(activePathDuringUpload, '/Pasta/Subpasta/arquivo.bin');
 
@@ -92,6 +94,24 @@ test('Transferências concluídas vão para state().transferHistory e emitem pro
   assert.equal(st2.transferHistory[1].direction, 'download');
   assert.equal(st2.transferHistory[1].name, 'arquivo.bin');
   assert.equal(st2.transferHistory[1].path, '/Pasta/Subpasta/arquivo.bin');
+});
+
+test('estado enviado à renderer inclui mais de 50 transferências do histórico da sessão', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'tv-hist-cap-'));
+  t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  const engine = new Engine({ dataDir: dir, rclonePath: path.join(dir, 'rclone.exe') });
+  t.after(async () => { await engine.shutdown().catch(() => {}); });
+  engine._transferHistory = Array.from({ length: 75 }, (_, i) => ({
+    id: `transfer-${i + 1}`,
+    name: `arquivo-${i + 1}.bin`,
+    direction: 'upload',
+  }));
+
+  const state = engine.state();
+  assert.equal(state.transferHistory.length, 75);
+  assert.equal(state.transferHistory[0].id, 'transfer-1');
+  assert.equal(state.transferHistory[74].id, 'transfer-75');
 });
 
 test('telemetry expõe pendingSyncCount (vfsMeta dirty + fila) e queuedUploads de forma assíncrona', async (t) => {

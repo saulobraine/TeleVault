@@ -99,6 +99,10 @@ export class CfApiSyncBridge {
     this._now = cfg.now ?? (() => Date.now());
   }
 
+  hasPendingPath(path: string): boolean {
+    return this._pendingOps.has(path);
+  }
+
   async handle(event: LocalEvent): Promise<SyncState> {
     if (isExcludedPath(event.path)) return 'in-sync';
     const paths = touchedPaths(event);

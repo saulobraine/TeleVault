@@ -62,6 +62,9 @@ export function tickActivity(engine: Engine): void {
 
 export function recordTransferComplete(engine: Engine, item: TransferEvent | null): void {
   if (!item) return;
+  if (item.direction === 'upload' && engine.server && typeof engine.server.setMaxUploads === 'function') {
+    engine.server.setMaxUploads(clampTransfers(engine.config.transfersSimultaneas));
+  }
   const thumb = engine.miniaturas?.atual ? String(engine.miniaturas.atual).split('/').pop() : null;
   if (item.direction === 'download' && item.name === thumb && (item.total || 0) < 8 * 1024 * 1024) return;
   engine._transferHistory.push(item);
@@ -198,7 +201,7 @@ export function buildEngineState(engine: Engine): Record<string, unknown> {
     audit: engine._auditMetrics(),
     integrity: engine._lastIntegrityResult,
     activity: engine._atividadeVisivel(),
-    transferHistory: engine._transferHistory.slice(-50),
+    transferHistory: engine._transferHistory,
     log: engine.logLines.slice(-80),
     dataDir: engine.dataDir,
     partSizeMib: engine.optionsManager._resolveConfigTuning(engine.config).logicalPartMib,
