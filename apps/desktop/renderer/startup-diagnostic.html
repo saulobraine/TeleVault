@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeleVault — diagnóstico</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="startup-diagnostic-page">
+<main class="startup-diagnostic-card">
+  <span class="sec-chip">MODO SOMENTE LEITURA</span>
+  <h1>Diagnóstico de inicialização</h1>
+  <p>Esta janela usa um perfil temporário isolado. Nenhuma sessão será retomada e nenhum serviço de sincronização será iniciado.</p>
+  <section aria-live="polite">
+    <strong id="diagnosticSourceStatus">Verificando o perfil selecionado…</strong>
+    <p id="diagnosticDetails">O conteúdo de configuração só será inspecionado se o perfil e o arquivo forem comprovadamente locais.</p>
+  </section>
+  <p class="mono-xs text-muted">Os marcos de latência são redigidos e salvos somente no diretório temporário deste diagnóstico.</p>
+</main>
+<script src="startup-diagnostic.js"></script>
+</body>
+</html>
