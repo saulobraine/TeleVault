@@ -1,7 +1,7 @@
 'use strict';
 // The opt-in diagnostics branch runs before the normal userData/Engine bootstrap.
 
-import { app } from 'electron';
+import { app, dialog } from 'electron';
 import { startElectronStartupDiagnostic } from './src/main/startup-diagnostic-electron';
 
 if (process.argv.includes('--startup-diagnostic')) {
@@ -9,15 +9,16 @@ if (process.argv.includes('--startup-diagnostic')) {
     app.quit();
   });
 } else {
-  bootstrapNormalApp();
+  void bootstrapNormalApp().catch(() => app.quit());
 }
 
-function bootstrapNormalApp(): void {
+async function bootstrapNormalApp(): Promise<void> {
   const os = require('node:os') as typeof import('node:os');
   const path = require('node:path') as typeof import('node:path');
   const { Engine } = require('./src/engine') as typeof import('./src/engine');
   const { ApplicationBootstrap } = require('./src/main/application-bootstrap') as typeof import('./src/main/application-bootstrap');
-  const { configureElectronUserData } = require('./src/main/electron-user-data') as typeof import('./src/main/electron-user-data');
+  const { configureElectronUserDataAsync } = require('./src/main/electron-user-data') as typeof import('./src/main/electron-user-data');
+  const { resolveDataDir } = require('./src/main/bootstrap-paths') as typeof import('./src/main/bootstrap-paths');
   const { createBoundedStartupFallback, logStartupEvent, measureStartupSync, monotonicNowMs } =
     require('./src/main/startup-timing') as typeof import('./src/main/startup-timing');
 
@@ -33,13 +34,31 @@ function bootstrapNormalApp(): void {
   // Chromium's singleton lock is created under userData. Keep it out of a stale
   // Cloud Files root before asking Electron for the single-instance lock.
   if (!process.argv.includes('--probe-upload')) {
-    const userData = measureStartupSync('electron-user-data-configure', startupLog, () => configureElectronUserData({
-      app,
-      onTiming: (stage: string, event: 'start' | 'end' | 'error', durationMs: number, error?: unknown) => {
-        const eventStartedAt = monotonicNowMs() - durationMs;
-        logStartupEvent(startupLog, stage, event, eventStartedAt, event === 'error' && error ? 'errorName=Error' : '');
-      },
-    }));
+    const userDataStartedAt = monotonicNowMs();
+    logStartupEvent(startupLog, 'electron-user-data-configure', 'start', userDataStartedAt);
+    let userData: Awaited<ReturnType<typeof configureElectronUserDataAsync>>;
+    try {
+      const originalUserDataPath = app.getPath('userData');
+      userData = await configureElectronUserDataAsync({
+        app,
+        additionalSourcePaths: [resolveDataDir(originalUserDataPath)],
+        onTiming: (stage: string, event: 'start' | 'end' | 'error', durationMs: number, error?: unknown) => {
+          const eventStartedAt = monotonicNowMs() - durationMs;
+          logStartupEvent(startupLog, stage, event, eventStartedAt, event === 'error' && error ? 'errorName=Error' : '');
+        },
+      });
+    } catch {
+      logStartupEvent(startupLog, 'electron-user-data-configure', 'error', userDataStartedAt, 'errorName=SafeProfileUnavailable');
+      startupFallback.log('[startup] Não foi possível confirmar um perfil local seguro. O perfil antigo foi preservado; nenhum conteúdo foi aberto ou copiado.');
+      dialog.showErrorBox(
+        'Perfil do TeleVault preservado',
+        'Não foi possível confirmar um local seguro para iniciar o perfil. O perfil antigo foi preservado sem leitura ou cópia. Tente novamente mais tarde ou procure suporte para recuperação manual.',
+      );
+      app.quit();
+      return;
+    }
+    logStartupEvent(startupLog, 'electron-user-data-configure', 'end', userDataStartedAt);
+    startupLog(`[startup] profile-selector source=${userData.sourceSafety} data=${userData.additionalSourceSafety[0] || 'not-checked'} decision=${userData.redirected ? 'fallback' : 'reuse-source'}`);
     if (userData.redirected) process.env.TELEVAULT_LEGACY_USER_DATA_DIR = userData.originalPath;
   }
 

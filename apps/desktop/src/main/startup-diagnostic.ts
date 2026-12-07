@@ -24,8 +24,9 @@ export interface DiagnosticDisplayStatus {
 export interface StartupDiagnosticDependencies {
   app: DiagnosticApp;
   appReadyTimeoutMs?: number;
-  createIsolatedUserData: () => { path: string; log: (line: string) => void; cleanup: () => void };
-  probeIsolatedPath: (profilePath: string) => DiagnosticSafety;
+  createIsolatedUserData: () => { path: string; log: (line: string) => void; cleanup: () => void }
+    | Promise<{ path: string; log: (line: string) => void; cleanup: () => void }>;
+  probeIsolatedPath: (profilePath: string) => DiagnosticSafety | Promise<DiagnosticSafety>;
   probeSourceProfile: (sourceProfile: string) => Promise<DiagnosticDisplayStatus>;
   createWindow: (onMilestone: (stage: string, elapsedMs: number) => void) => DiagnosticWindow;
   now: () => number;
@@ -39,12 +40,12 @@ export async function runStartupDiagnostic(
   const startedAt = deps.now();
   let isolated: ReturnType<StartupDiagnosticDependencies['createIsolatedUserData']>;
   try {
-    isolated = deps.createIsolatedUserData();
+    isolated = await deps.createIsolatedUserData();
   } catch {
     deps.app.quit();
     return;
   }
-  const safety = deps.probeIsolatedPath(isolated.path);
+  const safety = await deps.probeIsolatedPath(isolated.path);
   if (safety !== 'safe-local') {
     isolated.log(`[diag] stage=isolated-userdata event=blocked status=${safety}`);
     isolated.cleanup();

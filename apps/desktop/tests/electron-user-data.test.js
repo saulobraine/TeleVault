@@ -5,7 +5,15 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
-const { configureElectronUserData, isCloudFilesReparseTag, probeProfileFileSafety, probeCloudFilesAncestor } = require('../src/main/electron-user-data');
+const {
+  configureElectronUserData,
+  configureElectronUserDataAsync,
+  isCloudFilesReparseTag,
+  probeProfileFileSafety,
+  probeProfileFileSafetyAsync,
+  probeCloudFilesAncestor,
+  probeCloudFilesAncestorAsync,
+} = require('../src/main/electron-user-data');
 
 function fakeApp(userDataPath) {
   return {
@@ -189,4 +197,145 @@ test('non-Windows platforms do not inspect or redirect userData', () => {
   assert.equal(result.redirected, false);
   assert.equal(result.activePath, '/home/test/.config/televault');
   assert.deepEqual(app.setCalls, []);
+});
+
+test('proven safe source and canonical dados path win over an already-populated fallback profile', async () => {
+  const original = 'C:/Users/test/AppData/Roaming/televault';
+  const sourceData = path.win32.join(original, 'dados');
+  const fallback = path.win32.join('C:/Users/test/AppData/Local', 'televault', 'profile');
+  const app = fakeApp(original);
+  const probes = [];
+  const result = await configureElectronUserDataAsync({
+    app,
+    platform: 'win32',
+    localAppData: 'C:/Users/test/AppData/Local',
+    additionalSourcePaths: [sourceData],
+    isCloudFilesPathAsync: async (candidate) => {
+      probes.push(candidate);
+      return candidate === original || candidate === sourceData ? false : true;
+    },
+    ensureDirectoryAsync: async () => assert.fail('safe source must be kept; do not select or touch the occupied fallback'),
+  });
+  assert.deepEqual(result, {
+    originalPath: original,
+    activePath: original,
+    redirected: false,
+    sourceSafety: 'safe-local',
+    additionalSourceSafety: ['safe-local'],
+  });
+  assert.deepEqual(probes, [original, sourceData], 'fallback must not be considered after source paths are proven local');
+  assert.deepEqual(app.setCalls, []);
+  assert.notEqual(fallback, original, 'fixture models a distinct existing fallback containing different allowlisted files');
+});
+
+test('async userData configuration redirects cloud or unknown sources only to a verified fallback', async () => {
+  for (const sourceSafety of ['cloud-files', 'unknown']) {
+    const original = 'C:/Users/test/AppData/Roaming/televault';
+    const sourceData = path.win32.join(original, 'dados');
+    const fallback = path.win32.join('C:/Users/test/AppData/Local', 'televault', 'profile');
+    const app = fakeApp(original);
+    const prepared = [];
+    const result = await configureElectronUserDataAsync({
+      app,
+      platform: 'win32',
+      localAppData: 'C:/Users/test/AppData/Local',
+      additionalSourcePaths: [sourceData],
+      isCloudFilesPathAsync: async (candidate) => {
+        if (candidate === original || candidate === sourceData) {
+          return sourceSafety === 'cloud-files' ? true : sourceSafety === 'safe-local' ? false : null;
+        }
+        return candidate === fallback ? false : null;
+      },
+      ensureDirectoryAsync: async (candidate) => { prepared.push(candidate); },
+    });
+    assert.deepEqual(result, {
+      originalPath: original,
+      activePath: fallback,
+      redirected: true,
+      sourceSafety,
+      additionalSourceSafety: [sourceSafety],
+    });
+    assert.deepEqual(app.setCalls, [fallback]);
+    assert.deepEqual(prepared, [fallback]);
+  }
+});
+
+test('packaged normal entrypoint probes userData and canonical data path asynchronously before the lock', () => {
+  const mainSource = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const configureAt = mainSource.indexOf('await configureElectronUserDataAsync');
+  const lockAt = mainSource.indexOf('app.requestSingleInstanceLock');
+  assert.ok(configureAt >= 0 && lockAt > configureAt, 'async safe-profile selection must precede the single-instance lock');
+  assert.match(mainSource, /additionalSourcePaths:\s*\[resolveDataDir\(originalUserDataPath\)\]/);
+});
+
+test('async userData configuration redirects only after async fail-closed probes and directory preparation', async () => {
+  const original = 'C:/Users/test/AppData/Roaming/televault';
+  const app = fakeApp(original);
+  const calls = [];
+  const result = await configureElectronUserDataAsync({
+    app,
+    platform: 'win32',
+    localAppData: 'C:/Users/test/AppData/Local',
+    additionalSourcePaths: [path.win32.join(original, 'dados')],
+    isCloudFilesPathAsync: async (candidate) => {
+      calls.push(candidate);
+      await Promise.resolve();
+      return candidate === original;
+    },
+    ensureDirectoryAsync: async (candidate) => { calls.push(`mkdir:${candidate}`); },
+  });
+  const fallback = path.win32.join('C:/Users/test/AppData/Local', 'televault', 'profile');
+  assert.deepEqual(result, {
+    originalPath: original,
+    activePath: fallback,
+    redirected: true,
+    sourceSafety: 'cloud-files',
+    additionalSourceSafety: ['safe-local'],
+  });
+  assert.equal(calls.includes(`mkdir:${fallback}`), true);
+  assert.deepEqual(app.setCalls, [fallback]);
+});
+
+test('async userData setup refuses all unknown candidates and leaves original path untouched', async () => {
+  const app = fakeApp('C:/Users/test/AppData/Roaming/televault');
+  await assert.rejects(() => configureElectronUserDataAsync({
+    app,
+    platform: 'win32',
+    localAppData: 'C:/Users/test/AppData/Local',
+    isCloudFilesPathAsync: async () => null,
+    ensureDirectoryAsync: async () => assert.fail('must not create an unverified fallback'),
+  }), /Nenhum perfil local comprovadamente seguro/);
+  assert.deepEqual(app.setCalls, []);
+});
+
+test('async fsutil profile probe keeps Cloud Files tags and ambiguous results tri-state', async () => {
+  const runner = (result) => async () => result;
+  assert.equal(await probeProfileFileSafetyAsync('C:\\old\\config.json', 250, runner({
+    status: 0, stdout: 'Reparse Tag Value : 0x9000101a',
+  }), 'win32'), 'cloud-files');
+  assert.equal(await probeProfileFileSafetyAsync('C:\\local\\config.json', 250, runner({
+    status: 1, stderr: 'Error 4390 (0x1126): The file or directory is not a reparse point.',
+  }), 'win32'), 'safe-local');
+  assert.equal(await probeProfileFileSafetyAsync('C:\\unknown\\config.json', 250, runner({ status: 5, stderr: 'Access denied' }), 'win32'), 'unknown');
+  assert.equal(await probeProfileFileSafetyAsync('C:\\slow\\config.json', 250, runner({ status: null, timedOut: true }), 'win32'), 'unknown');
+});
+
+test('async ancestor probe never follows symlinks and unknown ancestors fail closed', async () => {
+  const root = path.resolve(path.join(os.tmpdir(), 'fixture-profile-root'));
+  const missing = path.join(root, 'missing', 'profile');
+  const lstat = async (candidate) => {
+    if (candidate === missing || candidate === path.join(root, 'missing')) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+    return { isSymbolicLink: () => false };
+  };
+  assert.equal(await probeCloudFilesAncestorAsync(missing, {
+    lstat,
+    probe: async (candidate) => candidate === root ? 'cloud-files' : 'safe-local',
+  }), 'cloud-files');
+  assert.equal(await probeCloudFilesAncestorAsync(missing, {
+    lstat: async (candidate) => candidate === root
+      ? { isSymbolicLink: () => true }
+      : lstat(candidate),
+    probe: async () => 'safe-local',
+  }), 'unknown');
+  assert.equal(await probeCloudFilesAncestorAsync(missing, { lstat, probe: async () => 'unknown' }), 'unknown');
 });

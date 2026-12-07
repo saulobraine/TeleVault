@@ -75,9 +75,12 @@ class TeleVaultApp {
     this._dom.byId<HTMLButtonElement>('legacyProfileOpen')?.addEventListener('click', () => {
       void this._openLegacyProfileFolder();
     });
+    // Let the main process deliver preserved-profile warnings before the initial
+    // estado IPC can perform expensive synchronous index/telemetry work.
+    window.api.rendererStartupReady();
     void this._ipc.call<RendererState>(null, 'estado').then((state) => {
       if (state) this.render(state);
-    }).finally(() => window.api.rendererStartupReady());
+    });
   }
 
   private _showLegacyProfileNotice(warning: { originalPath: string; dataPath: string; activeDataPath: string; message: string }): void {

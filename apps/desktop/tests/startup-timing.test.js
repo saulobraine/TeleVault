@@ -11,6 +11,7 @@ const {
   monotonicNowMs,
   observeStartupPromise,
   observeStartupSignal,
+  observePersistentStartupSignal,
 } = require('../src/main/startup-timing');
 
 test('fallback persiste logs anonimos com limite e permite limpeza', (t) => {
@@ -88,6 +89,24 @@ test('observeStartupSignal registra timeout sem bloquear e registra conclusao ta
   assert.equal(unsubscribed, true);
   complete();
   assert.equal(logs.some((line) => /event=end/.test(line)), false);
+});
+
+test('observePersistentStartupSignal conserva readiness tardia após timeout e limpa ao concluir', async () => {
+  const logs = [];
+  let complete;
+  let listenerActive = false;
+  const dispose = observePersistentStartupSignal('late-renderer-ready', (line) => logs.push(line), (done) => {
+    listenerActive = true;
+    complete = done;
+    return () => { listenerActive = false; };
+  }, 5);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(logs.some((line) => /stage=late-renderer-ready event=timeout/.test(line)));
+  assert.equal(listenerActive, true, 'diagnostic timeout must not remove the readiness listener');
+  complete();
+  assert.equal(listenerActive, false);
+  assert.ok(logs.some((line) => /stage=late-renderer-ready event=end .*late=true/.test(line)));
+  dispose();
 });
 
 test('monotonicNowMs fornece timestamp monotono numerico', () => {

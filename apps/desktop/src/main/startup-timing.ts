@@ -113,6 +113,50 @@ export function observeStartupSignal(
   unsubscribe = typeof cleanup === 'function' ? cleanup : undefined;
 }
 
+/**
+ * Observe a readiness signal whose late delivery still matters after its diagnostic timeout.
+ * Unlike observeStartupSignal, timeout only logs; the listener remains armed until done() or dispose().
+ */
+export function observePersistentStartupSignal(
+  stage: string,
+  log: StartupLog,
+  subscribe: (complete: () => void) => void | (() => void),
+  timeoutMs: number,
+): () => void {
+  const startedAt = monotonicNowMs();
+  logStartupEvent(log, stage, 'start', startedAt);
+  let completed = false;
+  let disposed = false;
+  let timedOut = false;
+  let unsubscribe: (() => void) | undefined;
+  const timeout = setTimeout(() => {
+    if (completed || disposed) return;
+    timedOut = true;
+    logStartupEvent(log, stage, 'timeout', startedAt, `timeoutMs=${timeoutMs}`);
+  }, Math.max(1, timeoutMs));
+  timeout.unref?.();
+  const complete = (): void => {
+    if (completed || disposed) return;
+    completed = true;
+    clearTimeout(timeout);
+    unsubscribe?.();
+    logStartupEvent(log, stage, 'end', startedAt, timedOut ? 'late=true' : '');
+  };
+  try {
+    const cleanup = subscribe(complete);
+    unsubscribe = typeof cleanup === 'function' ? cleanup : undefined;
+    if (completed) unsubscribe?.();
+  } catch {
+    // Readiness observation must not break window startup; caller may still dispose it.
+  }
+  return (): void => {
+    if (disposed) return;
+    disposed = true;
+    clearTimeout(timeout);
+    if (!completed) unsubscribe?.();
+  };
+}
+
 /** Observe an existing promise without awaiting it, replacing it, or changing its rejection. */
 export function observeStartupPromise<T>(
   stage: string,

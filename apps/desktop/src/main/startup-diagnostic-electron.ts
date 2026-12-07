@@ -5,7 +5,7 @@ import { Worker } from 'node:worker_threads';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { probeCloudFilesAncestor } from './electron-user-data';
+import { probeCloudFilesAncestorAsync } from './electron-user-data';
 import { runStartupDiagnostic } from './startup-diagnostic';
 import type { DiagnosticDisplayStatus, DiagnosticSafety } from './startup-diagnostic';
 
@@ -13,12 +13,12 @@ const DIAGNOSTIC_HTML = path.join(__dirname, '..', '..', 'renderer', 'startup-di
 const READY_MARKER = 'TELEVAULT_DIAGNOSTIC_RENDERER_READY';
 const DIAGNOSTIC_TIMEOUT_MS = 15_000;
 
-function createIsolatedUserData(): { path: string; log: (line: string) => void; cleanup: () => void } {
+async function createIsolatedUserData(): Promise<{ path: string; log: (line: string) => void; cleanup: () => void }> {
   const tempRoot = os.tmpdir();
-  if (probeCloudFilesAncestor(tempRoot) !== 'safe-local') throw new Error('Temporary root is not proven local');
-  const profilePath = fs.mkdtempSync(path.join(tempRoot, 'televault-startup-diagnostic-'));
-  if (probeCloudFilesAncestor(profilePath) !== 'safe-local') {
-    fs.rmSync(profilePath, { recursive: true, force: true });
+  if (await probeCloudFilesAncestorAsync(tempRoot) !== 'safe-local') throw new Error('Temporary root is not proven local');
+  const profilePath = await fs.promises.mkdtemp(path.join(tempRoot, 'televault-startup-diagnostic-'));
+  if (await probeCloudFilesAncestorAsync(profilePath) !== 'safe-local') {
+    await fs.promises.rm(profilePath, { recursive: true, force: true });
     throw new Error('Isolated profile is not proven local');
   }
   const logPath = path.join(profilePath, 'diagnostic.log');
@@ -146,7 +146,7 @@ export async function startElectronStartupDiagnostic(sourceProfile?: string): Pr
   await runStartupDiagnostic({
     app,
     createIsolatedUserData,
-    probeIsolatedPath: (profilePath): DiagnosticSafety => probeCloudFilesAncestor(profilePath),
+    probeIsolatedPath: (profilePath): Promise<DiagnosticSafety> => probeCloudFilesAncestorAsync(profilePath),
     probeSourceProfile,
     createWindow: (onMilestone) => createDiagnosticWindow(onMilestone, now),
     now,

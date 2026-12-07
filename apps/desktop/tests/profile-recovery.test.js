@@ -31,7 +31,7 @@ test('safe profile recovery copies only allowlisted confirmed local files and pr
     { name: 'config.json', maxBytes: 1024 },
     { name: 'indice.json', maxBytes: 2048 },
     { name: 'other.bin', maxBytes: 2048 },
-  ], { probe: () => 'safe-local' });
+  ], { probe: async () => 'safe-local' });
   assert.deepEqual(result.copied.sort(), ['config.json', 'indice.json']);
   assert.deepEqual(await fs.readFile(path.join(source, 'config.json'), 'utf8'), '{"letter":"T"}');
   assert.deepEqual(await fs.readFile(path.join(target, 'config.json'), 'utf8'), '{"letter":"T"}');
@@ -53,7 +53,7 @@ test('Cloud Files or ambiguous source probe fails closed without copying', async
   const { source, target } = await dirs(t);
   await fs.writeFile(path.join(source, 'config.json'), 'secret');
   for (const safety of ['cloud-files', 'unknown']) {
-    const result = await recoverSafeProfileFiles(source, target, [{ name: 'config.json', maxBytes: 100 }], { probe: () => safety });
+    const result = await recoverSafeProfileFiles(source, target, [{ name: 'config.json', maxBytes: 100 }], { probe: async () => safety });
     assert.deepEqual(result.copied, []);
     assert.deepEqual(result.skipped, [{ name: 'config.json', status: safety }]);
   }
@@ -65,16 +65,18 @@ test('profile recovery discards staged copy if source identity changes during th
   const { source, target } = await dirs(t);
   const sourceFile = path.join(source, 'config.json');
   await fs.writeFile(sourceFile, 'stable-source');
-  let lstatCalls = 0;
+  let staged = false;
+  let sourceSnapshots = 0;
   const lstat = async (filePath) => {
     const stat = await fs.lstat(filePath);
     if (filePath !== sourceFile) return stat;
-    lstatCalls++;
+    sourceSnapshots++;
+    if (!staged) return stat;
     return {
-      isFile: () => true,
+      isFile: () => false,
       isSymbolicLink: () => false,
       dev: stat.dev,
-      ino: stat.ino + (lstatCalls >= 3 ? 1 : 0),
+      ino: stat.ino,
       size: stat.size,
       mtimeMs: stat.mtimeMs,
       ctimeMs: stat.ctimeMs,
@@ -83,7 +85,13 @@ test('profile recovery discards staged copy if source identity changes during th
   const result = await recoverSafeProfileFiles(source, target, [{ name: 'config.json', maxBytes: 100 }], {
     probe: () => 'safe-local',
     lstat,
+    copyFile: async (src, dest, mode) => {
+      await fs.copyFile(src, dest, mode);
+      staged = true;
+    },
   });
+  assert.equal(staged, true, 'staging copy should happen after the two source checks');
+  assert.equal(sourceSnapshots, 3, 'source identity is revalidated after staging');
   assert.deepEqual(result.copied, []);
   assert.deepEqual(result.skipped, [{ name: 'config.json', status: 'changed' }]);
   assert.equal(await fs.readFile(sourceFile, 'utf8'), 'stable-source');
