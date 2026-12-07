@@ -191,7 +191,7 @@ test('logout para CfApiRuntime imediatamente via shutdown', async (t) => {
   assert.equal(engine.status, 'desconectado');
 });
 
-test('saveOptions aplica ciclo de vida limpo ao trocar modoMontagem e syncRootPath', async (t) => {
+test('saveOptions aplica ciclo de vida limpo ao trocar modoMontagem e syncRootPath', { skip: process.platform !== 'win32' }, async (t) => {
   const initialRoot = 'C:\\Users\\admin\\TeleVault';
   const nextRoot = 'D:\\Nuvem\\TeleVault';
   const { controller, calls: nativeCalls } = createFakeNativeMount(initialRoot);
@@ -219,7 +219,7 @@ test('saveOptions aplica ciclo de vida limpo ao trocar modoMontagem e syncRootPa
   assert.equal(engine.state().mounted.mode, 'cfapi');
 });
 
-test('ipc-handlers: montar, desmontar, vaultBloquear, sair e salvarOpcoes respeitam cfapi e validam syncRootPath', async (t) => {
+test('ipc-handlers: montar, desmontar, vaultBloquear, sair e salvarOpcoes respeitam cfapi e validam syncRootPath', { skip: process.platform !== 'win32' }, async (t) => {
   const ipcPath = path.join(ROOT_PATH, 'src/main/ipc/ipc-handlers.js');
   const handlers = new Map();
   const mockIpc = {
