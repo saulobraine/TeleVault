@@ -147,6 +147,19 @@ export async function markVfsEntryCleanAsync(metaPath: string): Promise<void> {
   }
 }
 
+interface DrainWindowState {
+  cacheDir: string;
+  scan: (cacheDir: string, maxEntries?: number) => Promise<DirtyVfsEntry[]>;
+  batchSize: number;
+  attempted: Set<string>;
+  queue: DirtyVfsEntry[];
+  cursor: number;
+  activeWorkers: number;
+  refilling: boolean;
+  exhausted: boolean;
+  awaitingCleanForRefill: boolean;
+}
+
 /** Drains pending `cache/vfsMeta` dirty uploads through DriveServer with dynamic concurrency. */
 export class VfsDirtyDrainer {
   private readonly _opts: VfsDirtyDrainerOptions;
@@ -198,69 +211,138 @@ export class VfsDirtyDrainer {
     return clampTransfers(raw);
   }
 
+  private _collectFreshEntries(rawQueue: DirtyVfsEntry[], attempted: Set<string>): DirtyVfsEntry[] {
+    const fresh: DirtyVfsEntry[] = [];
+    for (const entry of rawQueue) {
+      if (attempted.has(entry.metaPath)) continue;
+      attempted.add(entry.metaPath);
+      fresh.push(entry);
+    }
+    return fresh;
+  }
+
+  private _applyRefillResult(state: DrainWindowState, rawCount: number, fresh: DirtyVfsEntry[]): void {
+    if (fresh.length > 0) {
+      state.queue.push(...fresh);
+      this._remainingCount = (this._remainingCount ?? 0) + fresh.length;
+      this._opts.log?.(`[vfs-drain] reposicao deslizante: +${fresh.length} arquivo(s) pendente(s).`);
+    }
+    if (rawCount < state.batchSize) {
+      state.exhausted = true;
+      return;
+    }
+    if (fresh.length === 0 && state.activeWorkers === 0) {
+      state.exhausted = true;
+      return;
+    }
+    if (fresh.length === 0) {
+      state.awaitingCleanForRefill = true;
+    }
+  }
+
+  private async _processEntry(entry: DirtyVfsEntry): Promise<void> {
+    try {
+      await this._opts.uploadFile(entry);
+      await markVfsEntryCleanAsync(entry.metaPath);
+      this._cleanedTotal += 1;
+      if (this._remainingCount !== null) this._remainingCount = Math.max(0, this._remainingCount - 1);
+      this._opts.onProgress?.();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this._opts.log?.(`[vfs-drain] falha ao enviar ${entry.remotePath}: ${msg}`);
+    }
+  }
+
   private async _drain(): Promise<void> {
     const cacheDir = this._opts.getCacheDir();
     const scan = this._opts.scanEntries ?? spawnVfsScanWorker;
     const batchSize = Math.max(1, Math.floor(Number(this._opts.batchSize) || DEFAULT_VFS_DRAIN_BATCH_SIZE));
-    const attempted = new Set<string>();
+    const state: DrainWindowState = {
+      cacheDir,
+      scan,
+      batchSize,
+      attempted: new Set<string>(),
+      queue: [],
+      cursor: 0,
+      activeWorkers: 0,
+      refilling: false,
+      exhausted: false,
+      awaitingCleanForRefill: false,
+    };
 
-    while (!this._stopped) {
-      const rawQueue = await scan(cacheDir, batchSize);
-      const queue = rawQueue.filter((entry) => !attempted.has(entry.metaPath));
-      if (queue.length === 0) {
-        this._remainingCount = 0;
-        return;
-      }
-      for (const entry of queue) attempted.add(entry.metaPath);
-      this._remainingCount = queue.length;
-      this._opts.log?.(`[vfs-drain] lote de ${queue.length} arquivo(s) pendente(s) em vfsMeta; iniciando envio.`);
-      await this._drainBatch(queue);
-      if (rawQueue.length < batchSize) {
-        this._remainingCount = 0;
-        return;
-      }
+    const initialRaw = await scan(cacheDir, batchSize);
+    const initialFresh = this._collectFreshEntries(initialRaw, state.attempted);
+    if (initialFresh.length === 0) {
+      this._remainingCount = 0;
+      return;
     }
+    state.queue.push(...initialFresh);
+    state.exhausted = initialRaw.length < batchSize;
+    this._remainingCount = state.queue.length;
+    this._opts.log?.(`[vfs-drain] lote de ${initialFresh.length} arquivo(s) pendente(s) em vfsMeta; iniciando envio.`);
+    await this._runSlidingWindow(state);
+    this._remainingCount = 0;
   }
 
-  private _drainBatch(queue: DirtyVfsEntry[]): Promise<void> {
-    let cursor = 0;
-    let activeWorkers = 0;
-
+  private _runSlidingWindow(state: DrainWindowState): Promise<void> {
     return new Promise<void>((resolve) => {
       const checkDone = (): void => {
-        if (activeWorkers === 0 && (this._stopped || cursor >= queue.length)) resolve();
+        if (state.activeWorkers > 0 || state.refilling) return;
+        if (this._stopped) {
+          resolve();
+          return;
+        }
+        if (state.cursor < state.queue.length) return;
+        if (!state.exhausted) {
+          state.awaitingCleanForRefill = false;
+          void maybeRefill();
+          return;
+        }
+        resolve();
+      };
+
+      const maybeRefill = async (): Promise<void> => {
+        if (this._stopped || state.refilling || state.exhausted || state.awaitingCleanForRefill) return;
+        if (state.queue.length - state.cursor >= this._targetConcurrency()) return;
+        state.refilling = true;
+        try {
+          const raw = await state.scan(state.cacheDir, state.batchSize);
+          const fresh = this._collectFreshEntries(raw, state.attempted);
+          this._applyRefillResult(state, raw.length, fresh);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this._opts.log?.(`[vfs-drain] falha ao reescanear vfsMeta: ${msg}`);
+          state.exhausted = true;
+        } finally {
+          state.refilling = false;
+          spawnMore();
+        }
       };
 
       const runWorker = async (): Promise<void> => {
         try {
           while (!this._stopped) {
-            if (activeWorkers > this._targetConcurrency()) return;
-            const idx = cursor++;
-            if (idx >= queue.length) return;
-            const entry = queue[idx];
-            try {
-              await this._opts.uploadFile(entry);
-              await markVfsEntryCleanAsync(entry.metaPath);
-              this._cleanedTotal += 1;
-              if (this._remainingCount !== null) this._remainingCount = Math.max(0, this._remainingCount - 1);
-              this._opts.onProgress?.();
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err);
-              this._opts.log?.(`[vfs-drain] falha ao enviar ${entry.remotePath}: ${msg}`);
-            }
+            if (state.activeWorkers > this._targetConcurrency()) return;
+            if (state.cursor >= state.queue.length) return;
+            const entry = state.queue[state.cursor++];
+            await this._processEntry(entry);
+            state.awaitingCleanForRefill = false;
+            void maybeRefill();
           }
         } finally {
-          activeWorkers--;
+          state.activeWorkers--;
           checkDone();
         }
       };
 
       const spawnMore = (): void => {
-        const target = Math.min(this._targetConcurrency(), queue.length - cursor + activeWorkers);
-        while (!this._stopped && cursor < queue.length && activeWorkers < target) {
-          activeWorkers++;
+        const available = state.queue.length - state.cursor;
+        const target = Math.min(this._targetConcurrency(), available + state.activeWorkers);
+        while (!this._stopped && state.cursor < state.queue.length && state.activeWorkers < target) {
+          state.activeWorkers++;
           void runWorker();
         }
+        void maybeRefill();
         checkDone();
       };
 
