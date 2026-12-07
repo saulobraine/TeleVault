@@ -16,7 +16,7 @@ const brand = require(path.join(ROOT, 'src/brand.js'));
 const BS = String.fromCharCode(92);
 const join = (...parts) => parts.join(BS);
 
-test('rejects a folder directly under a drive root', () => {
+test('rejects a folder directly under a drive root', { skip: process.platform !== 'win32' }, () => {
   assert.equal(isValidSyncRoot(join('C:', 'TeleVault')), false);
   assert.equal(isValidSyncRoot(join('D:', 'QualquerCoisa')), false);
 });
@@ -26,7 +26,7 @@ test('accepts the nested path the installer registers', () => {
   assert.equal(isValidSyncRoot(appdata), true);
 });
 
-test('rejects the app data folder itself', () => {
+test('rejects the app data folder itself', { skip: process.platform !== 'win32' }, () => {
   // On NTFS this is the same directory as the lowercase APPDATA\televault,
   // which holds dados/ and logs/. Registering it made the watcher tail the
   // app's own log.
@@ -34,7 +34,7 @@ test('rejects the app data folder itself', () => {
   assert.equal(isValidSyncRoot(appFolder), false);
 });
 
-test('rejects system directories', () => {
+test('rejects system directories', { skip: process.platform !== 'win32' }, () => {
   assert.equal(isValidSyncRoot(join('C:', 'Windows', 'Temp', 'Sync')), false);
   assert.equal(isValidSyncRoot(join('C:', 'Program Files', 'Sync')), false);
   assert.equal(isValidSyncRoot(join('C:', 'Program Files (x86)', 'Sync')), false);

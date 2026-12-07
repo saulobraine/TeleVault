@@ -15,7 +15,7 @@ const { IndexStore } = require('../src/index-store');
 const { migrateOrphanVfsCaches } = require('../src/mount');
 const { DriveServer } = require('../src/webdav');
 const { TelegramStorage } = require('../src/telegram');
-const { clampTransfers } = require('../src/mount');
+const { clampTransfers } = require('../src/tuning');
 const { mergeIndices, listMissingMedia } = require('../src/sync');
 const {
   ENC_BLOCK_SIZE, PLAIN_BLOCK_SIZE, encryptedSizeForPlain, encryptBlock,
@@ -609,13 +609,14 @@ test('migrateOrphanVfsCaches move caches órfãos com Dirty:true sem sobrescreve
   assert.equal(await readFile(path.join(cacheDir, 'vfs', cleanOrphan, 'clean.txt'), 'utf8'), 'stay-clean');
 });
 
-test('transfersSimultaneas é clampada entre 1 e 10 (padrão 4) em Engine e repassada para Mounter.mount', async (t) => {
+test('transfersSimultaneas é clampada entre 1 e 100 (padrão 4) em Engine e repassada para DriveServer/Mounter', async (t) => {
   assert.equal(clampTransfers(undefined), 4);
   assert.equal(clampTransfers(null), 4);
   assert.equal(clampTransfers('abc'), 4);
   assert.equal(clampTransfers(0), 1);
   assert.equal(clampTransfers(-5), 1);
-  assert.equal(clampTransfers(99), 10);
+  assert.equal(clampTransfers(99), 99);
+  assert.equal(clampTransfers(150), 100);
   assert.equal(clampTransfers(7), 7);
 
   const engine = await startEngine(t);
@@ -646,15 +647,25 @@ test('transfersSimultaneas é clampada entre 1 e 10 (padrão 4) em Engine e repa
     setMaxUploads: (n) => { maxUploadsSeen = n; return n; },
     close: async () => {},
   };
-  let nativeStarted = false;
-  engine.setNativeMount({
-    get running() { return nativeStarted; },
-    syncRootPath: path.join(engine.dataDir, 'TeleVault'),
-    async start() { nativeStarted = true; return true; },
-    async stop() { nativeStarted = false; },
-  });
-  await engine.mount('T');
-  assert.equal(nativeStarted, true);
+  if (process.platform === 'win32') {
+    let nativeStarted = false;
+    engine.setNativeMount({
+      get running() { return nativeStarted; },
+      syncRootPath: path.join(engine.dataDir, 'TeleVault'),
+      async start() { nativeStarted = true; return true; },
+      async stop() { nativeStarted = false; },
+    });
+    await engine.mount('T');
+    assert.equal(nativeStarted, true);
+  } else {
+    let rcloneMounted = false;
+    engine.mounter = {
+      mount: async () => { rcloneMounted = true; return { letter: 'T', mountPath: 'T:' }; },
+      unmount: async () => { rcloneMounted = false; },
+    };
+    await engine.mount('T');
+    assert.equal(rcloneMounted, true);
+  }
   engine.saveOptions({ transfersSimultaneas: 8 });
   assert.equal(maxUploadsSeen, 8);
 });
