@@ -9,7 +9,7 @@ import brand = require('../brand');
 import * as cryptoMod from '../crypto';
 import { countVfsMetaDirtyAsync } from '../mount';
 import type { IndexStore, IndexNode } from '../index-store';
-import type { DriveServer, TransferTracker } from '../webdav';
+import type { DriveServer, PartProgressState, TransferTracker } from '../webdav';
 import type { TelegramStorage, Tuning } from '../telegram';
 import type { ThumbnailGenerator } from '../thumbnails';
 
@@ -117,6 +117,9 @@ interface ActiveItem {
   manualPaused?: boolean;
   id?: string;
   path?: string;
+  botName?: string;
+  error?: string;
+  partsState?: PartProgressState[];
 }
 
 function summarizeTransfers(webdavServer: { active?: Map<string, ActiveItem>; activity?: ActiveItem[]; _uploadQueue?: unknown[] } | null | undefined): { transferSpeedBps: number; activeUploads: number; queuedUploads: number } {
@@ -145,6 +148,9 @@ export interface VisibleActivityItem {
   total: number;
   started: number;
   speedBps: number;
+  botName?: string;
+  error?: string;
+  partsState?: PartProgressState[];
 }
 
 export function projectVisibleActivity(
@@ -155,16 +161,24 @@ export function projectVisibleActivity(
   const currentThumb = miniaturas?.atual ? String(miniaturas.atual).split('/').pop() : null;
   return [...(server.active?.values() || [])]
     .filter((a) => a.type !== 'baixando' || (a.name !== currentThumb && (a.done as number || 0) >= 8 * 1024 * 1024))
-    .map((a) => ({
-      id: a.id || '',
-      type: a.type || '',
-      name: a.name || '',
-      path: a.path || '',
-      done: a.done as number || 0,
-      total: a.total as number || 0,
-      started: a.started as number || 0,
-      speedBps: a.speedBps as number || 0,
-    }));
+    .map((a) => {
+      const projected: VisibleActivityItem = {
+        id: a.id || '',
+        type: a.type || '',
+        name: a.name || '',
+        path: a.path || '',
+        done: a.done as number || 0,
+        total: a.total as number || 0,
+        started: a.started as number || 0,
+        speedBps: a.speedBps as number || 0,
+      };
+      if (a.botName) projected.botName = a.botName;
+      if (a.error) projected.error = a.error;
+      if (Array.isArray(a.partsState)) {
+        projected.partsState = a.partsState.map((part) => ({ ...part }));
+      }
+      return projected;
+    });
 }
 
 export interface TelemetrySnapshot {
@@ -198,6 +212,11 @@ export interface TelemetryCollectorOptions {
   webdavServer: { active?: Map<string, ActiveItem>; activity?: ActiveItem[]; _uploadQueue?: unknown[] } | null;
   isStopping: () => boolean;
   onChange: () => void;
+  isNativeMode?: boolean;
+  nativePendingOps?: number;
+  isVfsDraining?: boolean;
+  vfsDrainingCount?: number | null;
+  vfsDrainingCleaned?: number;
 }
 
 export class TelemetryCollector {
@@ -209,6 +228,8 @@ export class TelemetryCollector {
   private _pendingVfsCount: number;
   private _pendingVfsScanAt: number;
   private _pendingVfsScanning: boolean;
+  private _lastDrainerCleaned: number;
+  private _pendingVfsRevalidatedAfterDrain: boolean;
 
   constructor() {
     this.sessionStartedAt = Date.now();
@@ -219,6 +240,8 @@ export class TelemetryCollector {
     this._pendingVfsCount = 0;
     this._pendingVfsScanAt = 0;
     this._pendingVfsScanning = false;
+    this._lastDrainerCleaned = 0;
+    this._pendingVfsRevalidatedAfterDrain = false;
   }
 
   private _refreshCacheDirSize(cacheDir: string): void {
@@ -232,29 +255,76 @@ export class TelemetryCollector {
       .finally(() => { this._cacheDirScanning = false; });
   }
 
-  private _refreshPendingSyncCount(cacheDir: string, isStopping: () => boolean, onChange: () => void): void {
+  private _applyDrainerCleanedDelta(vfsDrainingCleaned?: number): void {
+    if (typeof vfsDrainingCleaned !== 'number') return;
+    if (vfsDrainingCleaned > this._lastDrainerCleaned) {
+      const delta = vfsDrainingCleaned - this._lastDrainerCleaned;
+      this._pendingVfsCount = Math.max(0, this._pendingVfsCount - delta);
+      this._lastDrainerCleaned = vfsDrainingCleaned;
+      return;
+    }
+    if (vfsDrainingCleaned < this._lastDrainerCleaned) {
+      this._lastDrainerCleaned = vfsDrainingCleaned;
+    }
+  }
+
+  private _refreshPendingSyncCount(
+    cacheDir: string,
+    isStopping: () => boolean,
+    onChange: () => void,
+    isVfsDraining?: boolean,
+    vfsDrainingCount?: number | null,
+    vfsDrainingCleaned?: number,
+  ): void {
+    this._applyDrainerCleanedDelta(vfsDrainingCleaned);
+    if (isVfsDraining) this._pendingVfsRevalidatedAfterDrain = false;
+
+    const forcePostDrainRevalidate = !isVfsDraining
+      && vfsDrainingCount === 0
+      && this._lastDrainerCleaned > 0
+      && !this._pendingVfsRevalidatedAfterDrain;
     const now = Date.now();
-    if (this._pendingVfsScanning || isStopping() || now - this._pendingVfsScanAt < 3000) return;
+    if (this._pendingVfsScanning || isStopping()) return;
+    if (!forcePostDrainRevalidate && now - this._pendingVfsScanAt < 30_000) return;
+
+    if (forcePostDrainRevalidate) this._pendingVfsRevalidatedAfterDrain = true;
     this._pendingVfsScanning = true;
     this._pendingVfsScanAt = now;
+    const cleanedAtStart = this._lastDrainerCleaned;
     const vfsMetaDir = path.join(cacheDir, 'vfsMeta');
     countVfsMetaDirtyAsync(vfsMetaDir, { isCancelled: isStopping })
       .then((count) => {
+        const cleanedDuringScan = Math.max(0, this._lastDrainerCleaned - cleanedAtStart);
+        const adjusted = Math.max(0, count - cleanedDuringScan);
         const prev = this._pendingVfsCount;
-        this._pendingVfsCount = count;
+        this._pendingVfsCount = adjusted;
         this._pendingVfsScanAt = Date.now();
-        if (count !== prev && !isStopping()) onChange();
+        if (adjusted !== prev && !isStopping()) onChange();
       })
       .catch(() => {})
       .finally(() => { this._pendingVfsScanning = false; });
   }
 
   collect(options: TelemetryCollectorOptions): TelemetrySnapshot {
-    const { dataDir, cacheDir, cacheSizeGB, index, status, tg, webdavServer, isStopping, onChange } = options;
+    const {
+      dataDir,
+      cacheDir,
+      cacheSizeGB,
+      index,
+      status,
+      tg,
+      webdavServer,
+      isStopping,
+      onChange,
+      nativePendingOps,
+      isVfsDraining,
+      vfsDrainingCount,
+      vfsDrainingCleaned,
+    } = options;
     const mem = process.memoryUsage();
     const { cacheFreeBytes, cacheTotalBytes } = readDiskStats(cacheDir, dataDir);
     this._refreshCacheDirSize(cacheDir);
-    this._refreshPendingSyncCount(cacheDir, isStopping, onChange);
+    this._refreshPendingSyncCount(cacheDir, isStopping, onChange, isVfsDraining, vfsDrainingCount, vfsDrainingCleaned);
 
     const { categories, maxFolderDepth, indexItemsCount } = summarizeIndex(index);
     const connected = status === 'conectado' || status === 'montado';
@@ -264,7 +334,7 @@ export class TelemetryCollector {
     const pingMs = connected && typeof tg?.lastPingMs === 'number' ? tg.lastPingMs : null;
 
     const { transferSpeedBps, activeUploads, queuedUploads } = summarizeTransfers(webdavServer);
-    const pendingSyncCount = Math.max(this._pendingVfsCount || 0, activeUploads + queuedUploads);
+    const pendingSyncCount = Math.max(this._pendingVfsCount || 0, nativePendingOps ?? 0, activeUploads + queuedUploads);
     const previewsBytes = tg?.previews ? (tg.previews.info().bytes || 0) : 0;
     const dcLabel = formatDcLabel(dcId ?? 0);
 

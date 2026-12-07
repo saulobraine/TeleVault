@@ -5,6 +5,37 @@ import fs = require('fs');
 import path = require('path');
 import type { AfterPackContext } from 'electron-builder';
 
+const REQUIRED_WIN32_RESOURCES = [
+  ['resources', 'vendor', 'televault-cfapi', 'bin', 'televault-cfapi.exe'],
+  ['resources', 'vendor', 'televault-shellext', 'bin', 'televault_shellext.dll'],
+  ['resources', 'assets', 'icon.ico'],
+] as const;
+
+/**
+ * Verifies that required Windows native binaries and icon assets exist in the packed directory.
+ */
+function verifyPackedResources(appOutDir: string, platform: string): void {
+  if (platform !== 'win32') {
+    return;
+  }
+  for (const segments of REQUIRED_WIN32_RESOURCES) {
+    const candidate = path.join(appOutDir, ...segments);
+    if (!fs.existsSync(candidate)) {
+      throw new Error(`Recurso obrigatório ausente no pacote Windows: ${candidate}`);
+    }
+  }
+}
+
+function resolveExecutableName(packager: AfterPackContext['packager'], platform: string): string | null {
+  if (platform === 'win32') {
+    return `${packager.appInfo.productFilename}.exe`;
+  }
+  if (platform === 'linux') {
+    return packager.appInfo.linuxPackageName;
+  }
+  return null;
+}
+
 /**
  * Aplica hardening nos Electron Fuses do binário empacotado após o pack.
  * Windows: aplica no ${productFilename}.exe
@@ -13,19 +44,14 @@ import type { AfterPackContext } from 'electron-builder';
 async function afterPack(context: AfterPackContext): Promise<void> {
   const { appOutDir, packager, electronPlatformName } = context;
 
-  let exeName: string;
-  if (electronPlatformName === 'win32') {
-    exeName = `${packager.appInfo.productFilename}.exe`;
-  } else if (electronPlatformName === 'linux') {
-    // No Linux, o binário ELF usa linuxPackageName (nome sanitizado em lowercase)
-    exeName = packager.appInfo.linuxPackageName;
-  } else {
-    // darwin/mas não usam fuses
+  verifyPackedResources(appOutDir, electronPlatformName);
+
+  const exeName = resolveExecutableName(packager, electronPlatformName);
+  if (exeName === null) {
     return;
   }
 
   const exePath = path.join(appOutDir, exeName);
-
   if (!fs.existsSync(exePath)) {
     throw new Error(`Executável não encontrado para aplicar fuses: ${exePath}`);
   }
@@ -45,6 +71,10 @@ async function afterPack(context: AfterPackContext): Promise<void> {
   console.log(`[afterPack] Electron Fuses aplicados em: ${exePath}`);
 }
 
-const hook = afterPack as typeof afterPack & { default?: typeof afterPack };
+const hook = afterPack as typeof afterPack & {
+  default?: typeof afterPack;
+  verifyPackedResources?: typeof verifyPackedResources;
+};
 hook.default = afterPack;
+hook.verifyPackedResources = verifyPackedResources;
 export = hook;

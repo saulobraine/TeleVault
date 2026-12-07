@@ -2,7 +2,7 @@
 import type { IncomingMessage } from 'node:http';
 import type { WriteStream } from 'node:fs';
 import type { IndexStore, IndexNode, IndexPart, ChatRef } from '../index-store';
-import type { BlockChunkEncryptor } from '../crypto';
+import type { BlockChunkEncryptor, EncryptedEnvelope } from '../crypto';
 import type { UploadPool } from './upload-pool';
 
 /** Error-like shape read from caught values and thrown objects. */
@@ -40,7 +40,7 @@ export interface WebdavStorage {
     localPath: string,
     displayName?: string,
     caption?: string,
-    onProgress?: (p: number) => void,
+    onProgress?: (p: number, botName?: string) => void,
     ref?: ChatRef | null,
     isCancelled?: () => boolean,
     waitIfPaused?: () => Promise<void>
@@ -83,7 +83,23 @@ export interface DriveServerOptions {
   hooks?: DriveHooks;
   getMasterKey?: () => Buffer | null;
   getVaultEpoch?: () => number;
+  /** Logical part size in MiB; one part = one Telegram message. */
+  getPartSizeMib?: () => number;
   maxUploads?: unknown;
+  checkpointDir?: string;
+}
+
+/** Per-part upload progress state for the Transferências accordion. */
+export type PartProgressStatus = 'pending' | 'uploading' | 'done' | 'error';
+
+export interface PartProgressState {
+  partIndex: number;
+  totalParts: number;
+  plainSize: number;
+  doneBytes: number;
+  status: PartProgressStatus;
+  msgId?: number;
+  error?: string;
 }
 
 /** Live transfer tracker shown in the UI. */
@@ -96,9 +112,12 @@ export interface TransferTracker {
   total: number;
   started: number;
   speedBps: number;
+  error?: string;
   paused?: boolean;
   manualPaused?: boolean;
   warning?: number;
+  botName?: string;
+  partsState?: PartProgressState[];
   _sampleAt: number;
   _sampleDone: number;
   _changedAt: number;
@@ -131,6 +150,10 @@ export interface PutPartMeta {
 export interface PutState {
   fileId: string;
   fileKey: Buffer;
+  wrappedKey: EncryptedEnvelope | null;
+  startEpoch: number;
+  partSizeMib: number;
+  contentSha256: string;
   tmpId: string;
   partsMeta: PutPartMeta[];
   uploadedParts: IndexPart[];
@@ -165,12 +188,20 @@ export interface DriveContext {
   storage: WebdavStorage | null;
   hooks: DriveHooks;
   tmpDir: string;
+  checkpointDir?: string;
   token: string | null;
   log: (...args: unknown[]) => void;
   onActivity: () => void;
   onTransferComplete: (item: TransferEvent) => void;
   getMasterKey: () => Buffer | null;
   getVaultEpoch: () => number;
+  /**
+   * Logical part size for new uploads, in MiB. Each part becomes one Telegram
+   * message, so this decides both the recovery granularity and how large a file
+   * can be before it needs splitting. Reads resolve parts from the index, so
+   * changing this only affects new uploads.
+   */
+  getPartSizeMib: () => number;
   active: Map<string, TransferTracker>;
   _tmpInUse: Set<string>;
   uploads: UploadPool;

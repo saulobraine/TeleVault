@@ -24,12 +24,12 @@ export class DriveTargetOpener {
     if (!mountInfo) return { ok: false, error: 'Unidade não montada.' };
     if (!isSafeRelativePath(relPath)) return { ok: false, error: 'Caminho inválido.' };
 
-    const fullPath = this._joinMountPath(mountInfo, relPath);
     try {
+      const fullPath = this._joinMountPath(mountInfo, relPath);
       await shell.openPath(fullPath);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: String(err) };
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
 
@@ -38,12 +38,12 @@ export class DriveTargetOpener {
     if (!mountInfo) return { ok: false, error: 'Unidade não montada.' };
     if (!isSafeRelativePath(relPath)) return { ok: false, error: 'Caminho inválido.' };
 
-    const fullPath = this._joinMountPath(mountInfo, relPath);
     try {
+      const fullPath = this._joinMountPath(mountInfo, relPath);
       shell.showItemInFolder(fullPath);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: String(err) };
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
 
@@ -51,26 +51,31 @@ export class DriveTargetOpener {
     const mountInfo = this._getMountInfo();
     if (!mountInfo) return { ok: false, error: 'Unidade não montada.' };
 
-    const fullPath = this._joinMountPath(mountInfo, '');
     try {
+      const fullPath = this._joinMountPath(mountInfo, '');
       await shell.openPath(fullPath);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: String(err) };
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
 
-  private _getMountInfo(): { letter: string; mode: string } | null {
+  private _getMountInfo(): { letter: string; mode: string; mountPath: string } | null {
     const state = this._engine.state();
-    const mounted = state.mounted as { letter?: unknown; mode?: unknown } | null | undefined;
+    const mounted = state.mounted as { letter?: unknown; mode?: unknown; mountPath?: unknown } | null | undefined;
     if (!mounted) return null;
     return {
       letter: String(mounted.letter ?? ''),
       mode: String(mounted.mode ?? ''),
+      mountPath: String(mounted.mountPath ?? ''),
     };
   }
 
-  private _joinMountPath(mountInfo: { letter: string; mode: string }, relPath: string): string {
+  private _joinMountPath(mountInfo: { letter: string; mode: string; mountPath: string }, relPath: string): string {
+    if (mountInfo.mountPath && (mountInfo.mode === 'cfapi' || !mountInfo.letter)) {
+      return path.win32.join(mountInfo.mountPath, relPath);
+    }
+
     const letter = mountInfo.letter;
     if (!letter) throw new Error('Caminho de montagem indisponível.');
 

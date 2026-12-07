@@ -34,6 +34,21 @@ function resolveAuditCategory(type: string): string {
   return 'CRYPTO';
 }
 
+function toAuditEvent(ev: SealedEvent): AuditEvent {
+  return {
+    id: String(ev.id),
+    ts: Date.parse(ev.timestamp) || Date.now(),
+    type: ev.category || ev.level || 'AUDIT',
+    detail: ev.message,
+    meta: { ...ev.metadata },
+    prevHash: ev.prevHash,
+    verified: ev.level !== 'ERR',
+    hash: ev.eventHash,
+    level: ev.level,
+    category: ev.category,
+  };
+}
+
 function hashBuiltinEvent(ev: AuditEvent): string {
   const payload = JSON.stringify({
     id: ev.id,
@@ -89,7 +104,7 @@ export class AuditService {
         channel: meta.channel || (meta.channelId ? String(meta.channelId) : null),
       },
     });
-    return result as unknown as AuditEvent;
+    return toAuditEvent(result);
   }
 
   metrics(): Record<string, unknown> {
@@ -161,7 +176,7 @@ export class AuditService {
         String(e.message).toLowerCase().includes(needle)
       );
     }
-    return { events: events.slice(-opts.max).reverse() as unknown as AuditEvent[], metrics: this.metrics() };
+    return { events: events.slice(-opts.max).reverse().map(toAuditEvent), metrics: this.metrics() };
   }
 
   private _listBuiltinEvents(opts: {

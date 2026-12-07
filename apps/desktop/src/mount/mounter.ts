@@ -7,6 +7,7 @@ import type { ChildProcess } from 'node:child_process';
 import { isWinfspInstalled } from './winfsp';
 import { driveExists, listFreeLetters } from './drive-letters';
 import { runCommand, stopProcess } from './win-process';
+import { releaseOrphanedMount } from './orphan-letter';
 import { mountRclone } from './rclone-mount';
 import { mountNetUse } from './netuse';
 import { tryExtendDeadline } from './mount-wait';
@@ -98,7 +99,14 @@ export class DriveMounter implements MounterHost {
     }
 
     // Windows logic
-    if (await driveExists(cleanLetter)) throw new Error(`A letra ${cleanLetter}: já está em uso. Escolha outra.`);
+    if (await driveExists(cleanLetter)) {
+      // An abandoned rclone service can keep owning the letter with no volume
+      // behind it. Free that; only a real filesystem makes this fatal.
+      const released = await releaseOrphanedMount(cleanLetter, this.log);
+      if (!released.released) {
+        throw new Error(`A letra ${cleanLetter}: já está em uso (${released.reason}). Escolha outra.`);
+      }
+    }
 
     if (this.hasRclone() && isWinfspInstalled()) {
       const opts: RcloneMountOptions = {

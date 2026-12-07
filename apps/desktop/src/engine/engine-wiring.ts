@@ -42,8 +42,14 @@ export function createVaultManager(engine: Engine): VaultManager {
       if (engine.status === 'conectado' && engine.onLoggedIn) engine.onLoggedIn();
     },
     onLockUnmount: async () => {
-      if (engine._mountPromise) await engine._mountPromise.catch(() => {});
-      if (engine.mounter.letter) await engine.unmount().catch(() => {});
+      if (engine._isNativeMounted() || engine._isNativeStarting()) {
+        await engine._nativeMount?.stop().catch(() => {});
+        engine._resetMountedStatus();
+        engine._emit();
+      }
+      if (engine.mounter.letter) {
+        await engine.unmount().catch(() => {});
+      }
     },
   });
 }
@@ -57,7 +63,7 @@ export function createSyncCoordinator(engine: Engine): IndexSyncCoordinator {
     getConfig: () => engine.config,
     saveConfig: (cfg) => engine.saveConfig(cfg),
     getTg: () => engine.tg,
-    getServer: () => engine.server as unknown as CoordinatorServer | null,
+    getServer: () => engine.server,
     getMasterKey: () => engine._masterKey,
     setRemoteLockedIndex: (remote) => {
       engine._remoteLockedIndex = remote && remote.rawBuf
@@ -80,10 +86,16 @@ export function createOptionsManager(engine: Engine): OptionsManager {
     saveConfig: (cfg) => engine.saveConfig(cfg),
     getServer: () => engine.server,
     getMounter: () => engine.mounter,
+    isNativeMounted: () => engine._isNativeMounted(),
+    setNativeSyncRootPath: (syncRootPath: string) => engine._nativeMount?.setSyncRootPath?.(syncRootPath),
     getStatus: () => engine.status,
     getVaultStatus: () => engine.vaultStatus(),
     hasApi: () => Boolean(engine._api()),
     setMiniaturas: (enabled) => engine.setMiniaturas(enabled),
+    setTuning: (tuning) => { if (engine.tg) engine.tg.tuning = tuning; },
+    setBotTokens: (tokens) => engine.setBotTokens(tokens),
+    setBots: (bots) => engine.setBots(bots),
+    onTransfersChange: () => engine.vfsDrainer.notifyConcurrencyChange(),
     mount: (letter) => engine.mount(letter),
     unmount: () => engine.unmount(),
     startServer: () => engine._startServer(),

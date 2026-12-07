@@ -1,4 +1,5 @@
 // PUT phase 1: validate target, stream the body and encrypt it into temp .part files.
+import crypto = require('node:crypto');
 import fs = require('node:fs');
 import path = require('node:path');
 import * as cryptoMod from '../crypto';
@@ -13,6 +14,15 @@ import type { DriveContext, PutPartMeta, PutState } from './types';
 // Changing PART_PLAIN_MAX would break reads of existing files — keep it as-is.
 // New uploads use this smaller cap so a failed upload only requires re-sending 20 MiB.
 const CHUNK_SIZE_KIB_DEFAULT = 20480; // 20 MiB
+
+/** Logical part size in bytes: configurable, defaulting to 20 MiB. */
+function partTargetBytes(ctx: DriveContext): number {
+  const mib = Number(typeof ctx.getPartSizeMib === 'function' ? ctx.getPartSizeMib() : 0) || 20;
+  // Guard: a part below one block would never rotate, and one above 2 GiB
+  // would exceed the per-message ceiling.
+  const clamped = Math.min(2048, Math.max(1, Math.round(mib)));
+  return clamped * 1024 * 1024;
+}
 
 function endStream(stream: fs.WriteStream): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -69,10 +79,10 @@ function finalizePutPart(partObj: PutPartMeta | null, state: PutState): void {
   state.ends.push(endStream(partObj.stream));
 }
 
-function handlePartBoundaryOrDrain(req: IncomingMessage, state: PutState, needDrain: boolean): void {
+function handlePartBoundaryOrDrain(ctx: DriveContext, req: IncomingMessage, state: PutState, needDrain: boolean): void {
   const cur = state.cur;
   if (!cur) return;
-  if (cur.plainSize >= CHUNK_SIZE_KIB_DEFAULT * PLAIN_BLOCK_SIZE) {
+  if (cur.plainSize >= partTargetBytes(ctx)) {
     const donePart = cur;
     state.cur = null;
     finalizePutPart(donePart, state);
@@ -91,20 +101,21 @@ function processIncomingChunk(ctx: DriveContext, req: IncomingMessage, state: Pu
       state.cur!.stream.on('error', onStreamError);
     }
     const cur = state.cur!;
-    const take = Math.min(chunk.length - off, CHUNK_SIZE_KIB_DEFAULT * PLAIN_BLOCK_SIZE - cur.plainSize);
+    const take = Math.min(chunk.length - off, partTargetBytes(ctx) - cur.plainSize);
     const blocks = cur.enc.push(chunk.subarray(off, off + take));
     const needDrain = writeBlocksToStream(cur.stream, blocks);
     cur.plainSize += take;
     state.totalPlain += take;
     off += take;
     state.recvAt.set(state.totalPlain);
-    handlePartBoundaryOrDrain(req, state, needDrain);
+    handlePartBoundaryOrDrain(ctx, req, state, needDrain);
   }
 }
 
 function receivePutBody(ctx: DriveContext, req: IncomingMessage, state: PutState): Promise<void> {
   return new Promise((resolve, reject) => {
     let settled = false;
+    const hash = crypto.createHash('sha256');
     const fail = (err: unknown): void => {
       if (settled) return;
       settled = true;
@@ -116,7 +127,12 @@ function receivePutBody(ctx: DriveContext, req: IncomingMessage, state: PutState
     req.on('close', () => { if (!req.complete) fail(abortErr()); });
     req.on('data', (chunk: Buffer) => {
       if (settled) return;
-      try { processIncomingChunk(ctx, req, state, chunk, fail); } catch (err) { fail(err); }
+      try {
+        hash.update(chunk);
+        processIncomingChunk(ctx, req, state, chunk, fail);
+      } catch (err) {
+        fail(err);
+      }
     });
     req.on('end', () => {
       if (settled) return;
@@ -124,6 +140,7 @@ function receivePutBody(ctx: DriveContext, req: IncomingMessage, state: PutState
         const lastPart = state.cur;
         state.cur = null;
         finalizePutPart(lastPart, state);
+        state.contentSha256 = hash.digest('hex');
         Promise.all(state.ends).then(() => { settled = true; resolve(); }, fail);
       } catch (err) { fail(err); }
     });
@@ -131,6 +148,7 @@ function receivePutBody(ctx: DriveContext, req: IncomingMessage, state: PutState
 }
 
 export async function receiveAndEncryptPut(ctx: DriveContext, req: IncomingMessage, state: PutState): Promise<void> {
+  state.partSizeMib = Math.round(partTargetBytes(ctx) / (1024 * 1024));
   try {
     await receivePutBody(ctx, req, state);
   } catch (e) {

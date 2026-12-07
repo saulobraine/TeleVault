@@ -104,12 +104,14 @@ export class MediaDcConnectionPool {
   private readonly _mainDcId: number | null;
   private readonly _lanes: LaneState[];
   private readonly _gate: ChunkRateLimiter;
+  private readonly _options: MediaDcPoolOptions;
   private readonly _log: (...args: unknown[]) => void;
   private _sender: TgSender | null = null;
   private _isolated = false;
   private _resolution: Promise<void> | null = null;
 
   constructor(options: MediaDcPoolOptions) {
+    this._options = options;
     this._client = options.client;
     this._dcId = options.dcId ?? null;
     this._mainDcId = options.mainDcId ?? null;
@@ -191,6 +193,17 @@ export class MediaDcConnectionPool {
   /** Registra um envio limpo para o gate recuar o intervalo devagar. */
   notifySuccess(): void {
     this._gate.notifySuccess();
+  }
+
+  /** Creates a sibling pool with the same AIMD tuning for another sender (e.g. a bot). */
+  createSibling(client: SenderProvider, lanes?: number): MediaDcConnectionPool {
+    return new MediaDcConnectionPool({
+      ...this._options,
+      client,
+      dcId: null,
+      mainDcId: null,
+      lanes: lanes ?? this._lanes.length,
+    });
   }
 
   stats(): MediaDcPoolStats {

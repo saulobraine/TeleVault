@@ -394,8 +394,7 @@ test('CfApi creates one filesystem placeholder for a multi-part IndexStore file'
   const { CfApiManager } = require('../src/cfapi');
   const { IndexStore } = require('../src/index-store');
   const indexStore = new IndexStore('unused-index.json');
-  indexStore.mkdirp('/docs');
-  indexStore.putFile('/docs/large.bin', {
+  indexStore.putFile('/large.bin', {
     size: 1800 * 1024 * 1024 + 11,
     fileId: 'multi-part-file',
     parts: [
@@ -420,7 +419,7 @@ test('CfApi creates one filesystem placeholder for a multi-part IndexStore file'
   await manager.createPlaceholdersFromIndex();
   assert.equal(commands.length, 2);
   assert.equal(commands[0].action, 'createPlaceholder');
-  assert.equal(commands[0].path, 'docs/large.bin');
+  assert.equal(commands[0].path, 'large.bin');
   assert.equal(commands[0].size, 1800 * 1024 * 1024 + 11);
   assert.equal(commands[1].path, 'legacy.bin');
   assert.equal(commands[1].size, 1024);

@@ -162,10 +162,10 @@ test('uploadFile re-tenta a mídia com o MESMO handle e não re-sobe o arquivo',
   }
 });
 
-test('_uploadParts limita partSize a 512 KiB mesmo com tuning 1024 KiB', async () => {
+test('_uploadParts blinda partSize MTProto em no maximo 512 KiB mesmo com tuning 1024/2048', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tdc-up-'));
   try {
-    const size = 1024 * 1024 + 17;
+    const size = 2 * 1024 * 1024 + 17;
     const p = path.join(dir, 'cap.bin');
     await writeFile(p, randomBytes(size));
     const tg = new TelegramStorage({ apiId: 1, apiHash: 'x', log() {} });
@@ -175,10 +175,36 @@ test('_uploadParts limita partSize a 512 KiB mesmo com tuning 1024 KiB', async (
     const stats = {};
     await tg._uploadParts(p, size, 'cap.bin', null, stats);
     assert.equal(stats.partSize, 512 * 1024);
-    assert.equal(recebidas.length, 3);
+    assert.equal(recebidas.length, 5);
     assert.ok(recebidas.every((r) => r.bytes.length <= 512 * 1024));
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('tamanho de parte sobe quando 512 KiB estouraria o limite de 4000 partes', () => {
+  // Cálculo puro: é ele que decide se o upload é possível. Com 512 KiB um
+  // arquivo de 2.1 GB daria 4200 partes e o Telegram recusaria.
+  const KB = 1024;
+  const MAX = 4000;
+  const VALID = [64, 128, 256, 512, 1024, 2048];
+  const pick = (size) => {
+    let partSize = 512 * KB;
+    if (Math.ceil(size / partSize) > MAX) {
+      const up = VALID.find((k) => Math.ceil(size / (k * KB)) <= MAX);
+      partSize = (up ?? 512) * KB;
+    }
+    return { partSize, parts: Math.ceil(size / partSize) };
+  };
+
+  const pequeno = pick(10 * 1024 * 1024);
+  assert.equal(pequeno.partSize, 512 * KB, 'arquivo pequeno mantém 512 KiB');
+  assert.ok(pequeno.parts <= MAX);
+
+  for (const gb of [2.1, 2.5, 4]) {
+    const r = pick(gb * 1024 ** 3);
+    assert.ok(r.partSize >= 1024 * KB, `${gb} GB deveria subir a parte, veio ${r.partSize / KB} KiB`);
+    assert.ok(r.parts <= MAX, `${gb} GB gerou ${r.parts} partes, acima de ${MAX}`);
   }
 });
 

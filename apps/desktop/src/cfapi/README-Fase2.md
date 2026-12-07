@@ -63,6 +63,22 @@ tipo e o rename falho que recupera no retry.
   falha agora é encontrado pelo `retryPending()` (que filtra por `stateOf(op.startPath)`), replaya como
   rename do mesmo `from→to` e recupera; `retried` só conta operações realmente tentadas.
 
+## Rotina para continuar a paridade CfAPI
+
+Cada etapa é pequena e só libera a próxima depois dos gates:
+
+1. **Validar o contrato Windows:** conferir `CF_CALLBACK_TYPE` e o contrato do ACK no SDK/documentação oficial. Não inventar tipos numéricos para callbacks ausentes.
+2. **Verificar comportamento existente e escrever regressão:** testar a lógica pura com fakes antes da implementação. Callback que só o Windows invoca exige também build do sidecar Windows e, quando necessário, o teste E2E opt-in.
+3. **Implementar uma responsabilidade por commit:** callbacks com ACK devem sempre responder sucesso/erro de forma compatível; notificações sem ACK não devem bloquear o shell. Não adicionar callbacks sem consumidor/efeito observável.
+4. **Gates antes de avançar:** `cargo build --release`, `cargo test`, copiar o executável para `vendor/televault-cfapi/bin/`, `npm run compile`, `npm test` e `npm run qa`. Commitar a etapa apenas com os gates aplicáveis aprovados; não incluir alterações paralelas da árvore de trabalho.
+
+### Estado validado
+
+- `CF_CALLBACK_TYPE_NOTIFY_OPLOCK_BREAK` **não existe** no contrato público da CfAPI. O item antigo foi removido; não usar um valor numérico presumido nem registrar um callback incompatível.
+- A proteção relevante contra upload de arquivo incompleto já existe em `watch-fs.ts`/`sync-bridge.ts`: uma abertura exclusiva para escrita detecta o handle ativo, mantém o caminho `not-in-sync` e re-enfileira. Os testes `arquivo aberto para escrita é requisitado, nunca enviado pela metade` e `conflict: open handle forces requeue even without mtime bump` cobrem esse comportamento.
+- `NOTIFY_FILE_OPEN_COMPLETION` e `NOTIFY_FILE_CLOSE_COMPLETION` não informam o acesso de escrita e não têm ACK. Só adicionar esses eventos se surgir um consumidor concreto que não possa ser atendido pelo watcher existente.
+- Não solicitar `FSCTL_REQUEST_OPLOCK` para placeholders CFAPI: isso seria um mecanismo separado, sem necessidade demonstrada no fluxo atual.
+
 ## Contagens
 - `tsc -p tsconfig.json --noEmit`: **0 erros** (`tsconfig.renderer.json`: **0**)
 - Suíte: **161 pass / 162 total / 0 fail** (1 skip = teste que exige `TELEDRIVE_TEST_RCLONE`); 35 casos novos inclusos (21 estados + 14 watcher)

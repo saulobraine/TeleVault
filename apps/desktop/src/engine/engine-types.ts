@@ -4,6 +4,13 @@ import type { VaultMeta } from '../crypto';
 import type { SavedChannel } from '../telegram';
 import type { IntegrityResult } from './integrity-checker';
 
+/** Structured multi-bot accelerator entry. */
+export interface BotConfigEntry {
+  id: string;
+  name: string;
+  token: string;
+}
+
 /** Persisted application configuration. */
 export interface EngineConfig {
   apiId?: string;
@@ -29,7 +36,47 @@ export interface EngineConfig {
   vault?: VaultMeta | null;
   masterKey?: unknown;
   syncRootPath?: string;
+  /** Logical part size in MiB (1..2048). Each part is one Telegram message. */
+  partSizeMib?: number;
+  /** Persisted Telegram & upload tuning overrides. */
+  tuning?: Record<string, unknown>;
+  /** Legacy list of accelerator bot tokens. */
+  botTokens?: string[];
+  /** Structured accelerator bot entries with id, name, and token. */
+  bots?: BotConfigEntry[];
   [key: string]: unknown;
+}
+
+/** Hydrated file entry returned by NVMe cache stats. */
+export interface NvmeCacheFileEntry {
+  path: string;
+  allocatedBytes: number;
+  lastAccessMs: number;
+  pinState: string;
+  inSync: boolean;
+}
+
+/** NVMe cache statistics for Arquivos no Drive. */
+export interface NvmeCacheStats {
+  mode: 'cfapi' | 'rclone';
+  totalAllocatedBytes: number;
+  maxCacheBytes: number;
+  hydratedCount: number;
+  hydratedFiles: NvmeCacheFileEntry[];
+}
+
+/** Native Cloud Files runtime controller injected by the main process. */
+export interface NativeMountController {
+  readonly running: boolean;
+  readonly starting?: boolean;
+  readonly syncRootPath: string;
+  start(): Promise<boolean>;
+  stop(): Promise<void>;
+  setSyncRootPath?(syncRootPath: string): void;
+  getCacheStats?(): Promise<NvmeCacheStats>;
+  clearCache?(): Promise<{ evictedCount: number; freedBytes: number; mode?: string }>;
+  performFileAction?(action: 'pin' | 'dehydrate' | 'syncFolder', relPath: string): Promise<{ ok: boolean; action: string; path: string }>;
+  status?(): { running?: boolean; pendingOps?: number };
 }
 
 /** Constructor options for {@link Engine}. */
@@ -44,6 +91,7 @@ export interface EngineOptions {
   getWindowMaximized?: () => boolean;
   onIntegrityEvent?: ((result: IntegrityResult) => void) | null;
   appVersion?: string;
+  nativeMount?: NativeMountController | null;
 }
 
 /** UI-facing update status. */

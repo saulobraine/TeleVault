@@ -2,53 +2,10 @@
 namespace TeleVaultUI {
   const { Formatters } = TeleVaultUI;
 
-  // Campo da tela de calibragem -> chave de `config.tuning`. `def` fica na
-  // unidade do input; `scale` converte input<->config (ex.: minutos -> ms).
-  interface TuningFieldSpec {
-    id: string;
-    key: string;
-    def: number;
-    scale?: number;
-  }
-
   export class OptionsView {
-    private static readonly TUNING_FIELDS: TuningFieldSpec[] = [
-      { id: 'optLanes', key: 'uploadLanes', def: 2 },
-      { id: 'optPartSize', key: 'partSizeKib', def: 512 },
-      { id: 'optMinInterval', key: 'minIntervalMs', def: 170 },
-      { id: 'optStartInterval', key: 'startIntervalMs', def: 250 },
-      { id: 'optMaxInterval', key: 'maxIntervalMs', def: 1000 },
-      { id: 'optFloodInterval', key: 'floodIntervalMs', def: 250 },
-      { id: 'optFloodMargin', key: 'floodMarginMs', def: 2500 },
-      { id: 'optJitter', key: 'jitterMs', def: 100 },
-      { id: 'optCooldown', key: 'cooldownMs', def: 5000 },
-      { id: 'optIncreaseFactor', key: 'increaseFactor', def: 2 },
-      { id: 'optDecayFactor', key: 'decayFactor', def: 0.85 },
-      { id: 'optDecayEvery', key: 'decayEvery', def: 6 },
-      { id: 'optReadParallelism', key: 'readParallelism', def: 4 },
-      { id: 'optMsgCacheTtl', key: 'msgCacheTtlMs', def: 30, scale: 60000 },
-      { id: 'optPrewarmWorkers', key: 'prewarmWorkers', def: 3 },
-      { id: 'optPrewarmMaxFiles', key: 'prewarmMaxFiles', def: 300 },
-      { id: 'optPrewarmMaxQueue', key: 'prewarmMaxQueue', def: 600 },
-      { id: 'optPrewarmBatch', key: 'prewarmBatch', def: 100 },
-    ];
-
-    // Presets partem dos defaults e sobrescrevem os ajustes do perfil (spec Perfil).
-    private static readonly PROFILES: Record<string, Record<string, number>> = {
-      conservador: { uploadLanes: 1, minIntervalMs: 600, prewarmWorkers: 1, prewarmBatch: 25 },
-      padrao: {},
-      agressivo: { uploadLanes: 4, minIntervalMs: 170, prewarmWorkers: 3, prewarmBatch: 100 },
-    };
-
-    private static readonly TUNING_GROUPS: Record<string, string[]> = {
-      envio: ['optLanes', 'optPartSize'],
-      cadencia: [
-        'optMinInterval', 'optStartInterval', 'optMaxInterval', 'optFloodInterval', 'optFloodMargin',
-        'optJitter', 'optCooldown', 'optIncreaseFactor', 'optDecayFactor', 'optDecayEvery',
-      ],
-      leitura: ['optReadParallelism', 'optMsgCacheTtl'],
-      prewarm: ['optPrewarmWorkers', 'optPrewarmMaxFiles', 'optPrewarmMaxQueue', 'optPrewarmBatch'],
-    };
+    private static readonly TUNING_FIELDS = OPTIONS_TUNING_FIELDS;
+    private static readonly PROFILES = OPTIONS_PROFILES;
+    private static readonly TUNING_GROUPS = OPTIONS_TUNING_GROUPS;
 
     private _dom: DomHelper;
     private _ipc: IpcClient;
@@ -58,6 +15,8 @@ namespace TeleVaultUI {
     private _autoSaveTimer: ReturnType<typeof setTimeout> | null;
     private _loaded: boolean;
     private _mountMode = 'rclone';
+    private _partSizeMib = 20;
+    private _botRows: BotRepeaterRowState[] = [];
 
     constructor({ dom, ipc, toast, onLogout }: OptionsViewDeps) {
       this._dom = dom;
@@ -75,6 +34,8 @@ namespace TeleVaultUI {
       this._bindTransferControls();
       this._bindTuningControls();
       this._bindMountModeControls();
+      this._bindPartSizeControls();
+      this._bindBotTokenControls();
       this._bindActionButtons();
     }
 
@@ -100,9 +61,13 @@ namespace TeleVaultUI {
       this._updateAutoStartNotice(opts.autoStartBloqueadoPeloWindows === true);
       this._dom.byId<HTMLInputElement>('optThumbnails')!.checked = !!opts.miniaturas;
       this._updateCacheVisual(opts.cacheSizeGB);
-      this._dom.byId<HTMLInputElement>('optTransfers')!.value = String(OptionsView.clampTransfers(opts.transfersSimultaneas));
+      const transfers = OptionsView.clampTransfers(opts.transfersSimultaneas);
+      this._dom.byId<HTMLInputElement>('optTransfers')!.value = String(transfers);
+      this._updateTransfersFloodNotice(transfers);
       this._applyMountMode(opts.modoMontagem, opts.syncRootPath);
+      this._applyPartSize(opts.partSizeMib);
       this._applyTuning(opts.tuning);
+      this._applyBotTokensStatus(opts.botTokenCount, opts.botTokensMasked, opts.bots as MaskedBotEntry[] | undefined);
     }
 
     /** Native CfApi mode is Windows-only; hide the selector elsewhere. */
@@ -118,18 +83,32 @@ namespace TeleVaultUI {
       this._dom.byId('btnPickSyncRoot')?.addEventListener('click', () => this._pickSyncRoot());
     }
 
-    private _applyMountMode(mode: string | undefined, syncRootPath: string | undefined): void {
-      const normalized = mode === 'cfapi' ? 'cfapi' : 'rclone';
-      const seg = this._dom.byId('optMountModeSeg');
-      seg?.querySelectorAll<HTMLButtonElement>('[data-mount-mode]').forEach((btn) => {
-        const active = btn.dataset.mountMode === normalized;
-        btn.classList.toggle('active', active);
-        btn.setAttribute('aria-pressed', String(active));
+    private _bindPartSizeControls(): void {
+      const partSlider = this._dom.byId<HTMLInputElement>('optPartMib');
+      if (partSlider) {
+        partSlider.addEventListener('input', () => {
+          this._applyPartSize(Number(partSlider.value));
+          this.scheduleAutoSave(300);
+        });
+        partSlider.addEventListener('change', () => {
+          this._applyPartSize(Number(partSlider.value));
+          this.saveCurrent({ silent: true });
+        });
+      }
+      this._dom.byId('optPartMibSeg')?.querySelectorAll<HTMLButtonElement>('[data-part-mib]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this._applyPartSize(Number(btn.dataset.partMib));
+          this.saveCurrent({ silent: true });
+        });
       });
-      this._mountMode = normalized;
-      const input = this._dom.byId<HTMLInputElement>('optSyncRootPath');
-      if (input && typeof syncRootPath === 'string') input.value = syncRootPath;
-      this._dom.byId('optSyncRootRow')?.classList.toggle('hidden', normalized !== 'cfapi');
+    }
+
+    private _applyPartSize(mib: number | undefined): void {
+      this._partSizeMib = applyPartSizeToDom(this._dom, mib);
+    }
+
+    private _applyMountMode(mode: string | undefined, syncRootPath: string | undefined): void {
+      this._mountMode = applyMountModeToDom(this._dom, mode, syncRootPath);
     }
 
     private async _pickSyncRoot(): Promise<void> {
@@ -141,25 +120,12 @@ namespace TeleVaultUI {
     }
 
     private _renderThumbnailInfo(state: RendererState): void {
-      const mi = state.miniaturas;
-      this._dom.setText('infoThumbnails', this._formatThumbnailText(mi, state.mounted));
+      this._dom.setText('infoThumbnails', formatThumbnailStatusText(state.miniaturas, state.mounted));
       const previewText = state.previas
         ? `Em uso: ${Formatters.bytes(state.previas.bytes)} (${state.previas.arquivos.toLocaleString('pt-BR')} prévias)`
         : (state.dataDir || 'Dados locais gerenciados automaticamente');
       this._dom.setText('infoPreviews', previewText);
       if (state.previas) this._dom.setText('badgeCacheUsage', Formatters.bytes(state.previas.bytes));
-    }
-
-    private _formatThumbnailText(mi: ThumbnailsInfo | undefined, mounted: MountedInfo | null | undefined): string {
-      if (!mi || !mi.ligado) return 'Pré-carregamento desligado.';
-      if (!mounted) return 'Começa quando a unidade estiver montada.';
-      if (!mi.total) {
-        return mi.ativo
-          ? 'Começando...'
-          : 'Gera cache rápido de previews para imagens e vídeos dentro do Windows Explorer';
-      }
-      const suffix = mi.rodando ? ' — preparando...' : (mi.feitos >= mi.total ? ' ✓' : '');
-      return `${mi.feitos.toLocaleString('pt-BR')} de ${mi.total.toLocaleString('pt-BR')} prontos${suffix}`;
     }
 
     private _renderCacheTelemetry(state: RendererState): void {
@@ -206,9 +172,16 @@ namespace TeleVaultUI {
     private _bindTransferControls(): void {
       this._dom.byId('btnTransfMinus')!.onclick = () => this._stepTransfers(-1);
       this._dom.byId('btnTransfPlus')!.onclick = () => this._stepTransfers(1);
-      this._dom.byId('optTransfers')!.addEventListener('change', () => {
-        const inp = this._dom.byId<HTMLInputElement>('optTransfers')!;
-        inp.value = String(OptionsView.clampTransfers(inp.value));
+      const inp = this._dom.byId<HTMLInputElement>('optTransfers')!;
+      inp.addEventListener('input', () => {
+        const raw = Number(inp.value);
+        this._updateTransfersFloodNotice(Number.isFinite(raw) ? raw : 0);
+        if (Number.isFinite(raw) && raw >= 1) this.scheduleAutoSave(400);
+      });
+      inp.addEventListener('change', () => {
+        const transfers = OptionsView.clampTransfers(inp.value);
+        inp.value = String(transfers);
+        this._updateTransfersFloodNotice(transfers);
         this.saveCurrent({ silent: true });
       });
     }
@@ -216,7 +189,9 @@ namespace TeleVaultUI {
     private _stepTransfers(delta: number): void {
       const inp = this._dom.byId<HTMLInputElement>('optTransfers')!;
       const current = Number(inp.value) || 4;
-      inp.value = String(OptionsView.clampTransfers(current + delta));
+      const next = OptionsView.clampTransfers(current + delta);
+      inp.value = String(next);
+      this._updateTransfersFloodNotice(next);
       this.saveCurrent({ silent: true });
     }
 
@@ -269,6 +244,7 @@ namespace TeleVaultUI {
       const seq = ++this._reqSeq;
       const transfersSimultaneas = OptionsView.clampTransfers(this._dom.byId<HTMLInputElement>('optTransfers')!.value);
       this._dom.byId<HTMLInputElement>('optTransfers')!.value = String(transfersSimultaneas);
+      this._updateTransfersFloodNotice(transfersSimultaneas);
       const btn = silent ? null : this._dom.byId('btnSaveOptions');
       const res = await this._ipc.call<SaveOptionsResponse>(btn, 'salvarOpcoes', this._readFormPayload(transfersSimultaneas, this._readTuning()));
       this._applySaveResponse(res, seq);
@@ -276,28 +252,12 @@ namespace TeleVaultUI {
       return res;
     }
 
-    /** Preenche os campos de calibragem a partir de `opts.tuning` (defaults da spec quando ausente). */
     private _applyTuning(tuning: Record<string, unknown> | undefined): void {
-      const t = tuning || {};
-      for (const field of OptionsView.TUNING_FIELDS) {
-        const el = this._dom.byId<HTMLInputElement>(field.id);
-        if (!el) continue;
-        const raw = Number(t[field.key]);
-        const value = Number.isFinite(raw) ? (field.scale ? raw / field.scale : raw) : field.def;
-        el.value = OptionsView._formatNum(value);
-      }
+      applyTuningToDom(this._dom, tuning);
     }
 
-    /** Monta o objeto `config.tuning` a partir dos campos (unidades convertidas). */
     private _readTuning(): Record<string, number> {
-      const out: Record<string, number> = {};
-      for (const field of OptionsView.TUNING_FIELDS) {
-        const el = this._dom.byId<HTMLInputElement>(field.id);
-        const raw = el ? Number(el.value) : NaN;
-        const value = Number.isFinite(raw) ? raw : field.def;
-        out[field.key] = field.scale ? value * field.scale : value;
-      }
-      return out;
+      return readTuningFromDom(this._dom);
     }
 
     private _bindTuningControls(): void {
@@ -316,8 +276,6 @@ namespace TeleVaultUI {
       }
     }
 
-    private static readonly VALID_PART_SIZES_KIB: readonly number[] = [64, 128, 256, 512];
-
     private _stepTuning(btn: HTMLButtonElement): void {
       const id = btn.dataset.target;
       const step = Number(btn.dataset.step);
@@ -327,59 +285,17 @@ namespace TeleVaultUI {
       const field = OptionsView.TUNING_FIELDS.find((f) => f.id === id);
       const current = Number(inp.value);
       const base = Number.isFinite(current) ? current : (field ? field.def : 0);
-      let next: number;
-      if (id === 'optPartSize') {
-        const sizes = OptionsView.VALID_PART_SIZES_KIB;
-        let idx = sizes.findIndex((s) => s >= base);
-        if (idx === -1) idx = sizes.length - 1;
-        else if (sizes[idx] > base && step < 0) idx = Math.max(0, idx - 1);
-        const targetIdx = Math.max(0, Math.min(sizes.length - 1, idx + (step > 0 ? 1 : -1)));
-        next = sizes[targetIdx];
-      } else {
-        const min = Number(inp.min);
-        const max = Number(inp.max);
-        next = base + step;
-        if (Number.isFinite(min)) next = Math.max(min, next);
-        if (Number.isFinite(max)) next = Math.min(max, next);
-      }
-      inp.value = OptionsView._formatNum(next);
+      const next = id === 'optPartSize' ? stepPartSizeKibValue(base, step) : stepClampedNumericValue(inp, base, step);
+      inp.value = formatTuningNumber(next);
       this.saveCurrent({ silent: true });
     }
 
     private _applyProfile(name: string): void {
-      const overrides = OptionsView.PROFILES[name];
-      if (!overrides) return;
-      for (const field of OptionsView.TUNING_FIELDS) {
-        const el = this._dom.byId<HTMLInputElement>(field.id);
-        if (!el) continue;
-        const inputValue = field.key in overrides
-          ? (field.scale ? overrides[field.key] / field.scale : overrides[field.key])
-          : field.def;
-        el.value = OptionsView._formatNum(inputValue);
-      }
-      for (const el of this._dom.queryAll('#optProfile .calib-profile-btn')) {
-        const active = (el as HTMLElement).dataset.profile === name;
-        el.classList.toggle('active', active);
-        el.setAttribute('aria-pressed', active ? 'true' : 'false');
-      }
-      this.saveCurrent({ silent: true });
+      if (applyTuningProfileToDom(this._dom, name)) this.saveCurrent({ silent: true });
     }
 
     private _resetTuningGroup(group: string): void {
-      const ids = OptionsView.TUNING_GROUPS[group];
-      if (!ids) return;
-      for (const id of ids) {
-        const field = OptionsView.TUNING_FIELDS.find((f) => f.id === id);
-        const el = this._dom.byId<HTMLInputElement>(id);
-        if (!el || !field) continue;
-        el.value = OptionsView._formatNum(field.def);
-      }
-      this.saveCurrent({ silent: true });
-    }
-
-    private static _formatNum(value: number): string {
-      if (!Number.isFinite(value)) return '';
-      return String(Number(value.toFixed(4)));
+      if (resetTuningGroupInDom(this._dom, group)) this.saveCurrent({ silent: true });
     }
 
     private _readFormPayload(transfersSimultaneas: number, tuning: Record<string, number>): OptionsPayload {
@@ -391,30 +307,65 @@ namespace TeleVaultUI {
         miniaturas: this._dom.byId<HTMLInputElement>('optThumbnails')!.checked,
         transfersSimultaneas,
         modoMontagem: this._mountMode,
+        partSizeMib: this._partSizeMib,
         syncRootPath: syncRootInput ? syncRootInput.value.trim() : undefined,
         tuning,
       };
     }
 
+    private _bindBotTokenControls(): void {
+      this._dom.byId<HTMLElement>('btnAddBotRow')?.addEventListener('click', () => {
+        this._botRows.push(createEmptyBotRow(this._botRows.length));
+        this._renderBotRows();
+      });
+      const saveBtn = this._dom.byId<HTMLElement>('btnSaveBotTokens');
+      const clearBtn = this._dom.byId<HTMLElement>('btnClearBotTokens');
+      saveBtn?.addEventListener('click', () => void this._saveBotRepeater(saveBtn, 'Bots salvos.'));
+      clearBtn?.addEventListener('click', () => {
+        this._botRows = [];
+        this._renderBotRows();
+        void this._saveBotRepeater(clearBtn, 'Todos os bots removidos.');
+      });
+    }
+
+    private _renderBotRows(): void {
+      renderBotRepeaterList(this._dom, this._botRows, (idx) => {
+        this._botRows.splice(idx, 1);
+        this._renderBotRows();
+      });
+    }
+
+    private async _saveBotRepeater(btn: HTMLElement, message: string): Promise<void> {
+      this._clearAutoSaveTimer();
+      const seq = ++this._reqSeq;
+      const transfers = OptionsView.clampTransfers(this._dom.byId<HTMLInputElement>('optTransfers')!.value);
+      const bots: BotSubmitEntry[] = this._botRows
+        .filter((r) => r.hasToken || r.token.trim().length > 0)
+        .map((r) => ({ id: r.id, name: r.name.trim() || 'Bot', token: r.token.trim() }));
+      const payload: OptionsPayload = { ...this._readFormPayload(transfers, this._readTuning()), bots };
+      const res = await this._ipc.call<SaveOptionsResponse>(btn, 'salvarOpcoes', payload);
+      this._applySaveResponse(res, seq);
+      if (res) this._toast.show(message);
+    }
+
+    private _applyBotTokensStatus(count: number | undefined, masked: string[] | undefined, bots?: MaskedBotEntry[]): void {
+      this._botRows = hydrateBotRepeaterRows(bots, masked);
+      this._renderBotRows();
+      applyBotRepeaterSummary(this._dom, count, masked, bots);
+    }
+
     private _applySaveResponse(res: SaveOptionsResponse | null, seq: number): void {
       if (!res || typeof res !== 'object' || seq !== this._reqSeq) return;
       if (typeof res.autoStart === 'boolean') this._dom.byId<HTMLInputElement>('optAutoStart')!.checked = res.autoStart;
-      if ('autoStartBloqueadoPeloWindows' in res) {
-        this._updateAutoStartNotice(res.autoStartBloqueadoPeloWindows === true);
-      }
-      if (res.tuning && typeof res.tuning === 'object') {
-        this._applyTuning(res.tuning);
+      if ('autoStartBloqueadoPeloWindows' in res) this._updateAutoStartNotice(res.autoStartBloqueadoPeloWindows === true);
+      if (res.tuning && typeof res.tuning === 'object') this._applyTuning(res.tuning);
+      if ('botTokenCount' in res || 'botTokensMasked' in res || 'bots' in res) {
+        this._applyBotTokensStatus(res.botTokenCount, res.botTokensMasked, res.bots);
       }
     }
 
     private _updateCacheVisual(gb: number | undefined): void {
-      const value = Math.max(1, Math.min(500, Number(gb) || 10));
-      const pct = Math.min(100, Math.max(2, Math.round((value / 50) * 100)));
-      this._dom.byId<HTMLInputElement>('optCache')!.value = String(value);
-      this._dom.setText('optCacheAllocated', `${value.toFixed(1)} GB`);
-      this._dom.setText('optCachePct', `${pct}%`);
-      const bar = this._dom.byId('optCacheBar');
-      if (bar) bar.style.width = `${pct}%`;
+      updateCacheVisualInDom(this._dom, gb);
     }
 
     private _updateAutoStartNotice(blocked: boolean): void {
@@ -424,8 +375,26 @@ namespace TeleVaultUI {
       el.classList.toggle('hidden', !blocked);
     }
 
+    private _updateTransfersFloodNotice(transfers: number): void {
+      const el = this._dom.byId('optTransfersFloodNotice');
+      if (!el) return;
+      el.classList.toggle('hidden', transfers <= 10);
+    }
+
     static clampTransfers(value: number | string | undefined | null): number {
-      return Math.max(1, Math.min(10, Math.round(Number(value) || 4)));
+      return clampOptionsTransfers(value);
+    }
+
+    static clampPartSizeMib(value: number | string | undefined | null): number {
+      return clampOptionsPartSizeMib(value);
+    }
+
+    static formatPartSizeMib(mib: number): string {
+      return formatOptionsPartSizeMib(mib);
+    }
+
+    static parseBotTokens(raw: string | undefined | null): string[] {
+      return parseOptionsBotTokens(raw);
     }
   }
 }

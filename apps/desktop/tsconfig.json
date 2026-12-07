@@ -23,7 +23,8 @@
     "main.ts",
     "preload.ts",
     "src/**/*.ts",
-    "build/**/*.ts"
+    "build/**/*.ts",
+    "scripts/**/*.ts"
   ],
   "exclude": [
     "../src/**/*.ts"

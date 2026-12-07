@@ -87,6 +87,7 @@ interface UpdateStatusState {
 interface MountedInfo {
   letter: string;
   mode?: string;
+  mountPath?: string;
 }
 
 interface ChannelInfo {
@@ -96,6 +97,16 @@ interface ChannelInfo {
 interface QrPayload {
   dataUrl: string;
   expires?: number;
+}
+
+interface TransferPartState {
+  partIndex: number;
+  totalParts?: number;
+  plainSize?: number;
+  doneBytes?: number;
+  status: 'pending' | 'uploading' | 'downloading' | 'done' | 'error';
+  msgId?: number;
+  error?: string;
 }
 
 interface TransferActivityItem {
@@ -115,6 +126,10 @@ interface TransferActivityItem {
   ts?: number | null;
   finishedAt?: number | null;
   doneFlag?: boolean;
+  status?: string;
+  error?: string;
+  botName?: string;
+  partsState?: TransferPartState[];
 }
 
 interface TransferSnapshot {
@@ -126,6 +141,8 @@ interface TransferSnapshot {
   total: number;
   hash: string;
   started: number | null;
+  error?: string;
+  partsState?: TransferPartState[];
 }
 
 interface TransferHistoryEntry extends TransferSnapshot {
@@ -160,6 +177,7 @@ interface FolderInfo {
   off?: boolean;
   apagado?: boolean;
   arquivos?: number;
+  bytes?: number;
   channelId?: string | number;
 }
 
@@ -256,12 +274,15 @@ interface RendererState {
   channel?: ChannelInfo | null;
   mounted?: MountedInfo | null;
   mounting?: boolean;
+  mountMode?: string;
+  syncRootPath?: string;
   letter?: string;
   cacheSizeGB?: number;
   transfersSimultaneas?: number;
   freeLetters?: string[];
   winfsp?: boolean;
   rclone?: boolean;
+  partSizeMib?: number;
   stats: StatsState;
   telemetry: TelemetryState;
   audit?: AuditMetrics;
@@ -306,6 +327,19 @@ interface LogsExportResult {
   fileName?: string;
 }
 
+interface MaskedBotEntry {
+  id: string;
+  name: string;
+  tokenMasked: string;
+  hasToken: boolean;
+}
+
+interface BotSubmitEntry {
+  id: string;
+  name: string;
+  token: string;
+}
+
 interface OptionsPayload {
   autoMount?: boolean;
   autoStart?: boolean;
@@ -316,145 +350,17 @@ interface OptionsPayload {
   autoStartBloqueadoPeloWindows?: boolean;
   modoMontagem?: string;
   syncRootPath?: string;
+  partSizeMib?: number;
+  botTokenCount?: number;
+  botTokensMasked?: string[];
+  bots?: MaskedBotEntry[] | BotSubmitEntry[];
 }
 
 interface SaveOptionsResponse {
   autoStart?: boolean;
   autoStartBloqueadoPeloWindows?: boolean;
   tuning?: Record<string, unknown>;
-}
-
-interface AuditMeta {
-  chunkId?: string;
-  algorithm?: string;
-  chunkSize?: number;
-  mac?: string;
-  nonce?: string;
-}
-
-interface AuditEventRaw {
-  id?: string | number;
-  timestamp?: number;
-  ts?: number;
-  level?: string;
-  category?: string;
-  type?: string;
-  message?: string;
-  detail?: string;
-  eventHash?: string;
-  hash?: string;
-  prevHash?: string;
-  hmac?: string;
-  metadata?: AuditMeta;
-  meta?: AuditMeta;
-  verified?: boolean;
-}
-
-interface NormalizedAuditEvent {
-  id: string;
-  ts: number;
-  level: string;
-  category: string;
-  detail: string;
-  hash: string;
-  prevHash: string;
-  hmac: string;
-  meta: AuditMeta;
-  verified: boolean;
-}
-
-interface AuditEventsResponse {
-  events?: AuditEventRaw[];
-  metrics?: AuditMetrics;
-}
-
-interface AuditQueryPayload {
-  limit: number;
-  type?: string;
-  category?: string;
-  level?: string;
-  query?: string;
-  search?: string;
-}
-
-interface AuditVerifyResult {
-  ok?: boolean;
-  valid?: boolean;
-  checked?: number;
-  total?: number;
-  checkedAt?: number;
-  id?: string | number;
-}
-
-interface AuditExportResult {
-  cancelled?: boolean;
-  fileName?: string;
-  count?: number;
-}
-
-interface KeyImportIds {
-  cardId: string;
-  openBtnId: string;
-  boxId: string;
-  inputId: string;
-  confirmBtnId: string;
-  cancelBtnId: string;
-  rememberChkId: string;
-}
-
-interface RendererViewDeps {
-  dom: TeleVaultUI.DomHelper;
-  ipc: TeleVaultUI.IpcClient;
-  toast: TeleVaultUI.ToastNotifier;
-  store: TeleVaultUI.StateStore;
-}
-
-interface SimpleViewDeps {
-  dom: TeleVaultUI.DomHelper;
-  ipc: TeleVaultUI.IpcClient;
-  toast: TeleVaultUI.ToastNotifier;
-}
-
-interface OptionsViewDeps {
-  dom: TeleVaultUI.DomHelper;
-  ipc: TeleVaultUI.IpcClient;
-  toast: TeleVaultUI.ToastNotifier;
-  onLogout?: () => void;
-}
-
-interface AppViews {
-  brand: TeleVaultUI.BrandView;
-  auth: TeleVaultUI.AuthView;
-  vault: TeleVaultUI.VaultView;
-  drive: TeleVaultUI.DriveView;
-  transfers: TeleVaultUI.TransfersView;
-  sync: TeleVaultUI.SyncView;
-  options: TeleVaultUI.OptionsView;
-  updates: TeleVaultUI.UpdatesView;
-  logs: TeleVaultUI.LogsView;
-  audit: TeleVaultUI.AuditView;
-}
-
-interface TeleVaultRendererApi {
-  aoMudarEstado(callback: (state: RendererState) => void): void;
-  estado(): Promise<ApiEnvelope<RendererState>>;
-  letras(): Promise<ApiEnvelope<string[]>>;
-  qrIniciar(): Promise<ApiEnvelope<unknown>>;
-  qrCancelar(): unknown;
-  stopReconnect(): unknown;
-  abrirUnidade(): void;
-  abrirDados(): void;
-  winMinimize(): void;
-  winMaximize(): void;
-  winClose(): void;
-  installUpdate(): unknown;
-  vaultImportarChave(payload?: KeyImportPayload): Promise<ApiEnvelope<KeyImportResult>>;
-  checkForUpdates(): Promise<ApiEnvelope<UpdateStatusState>>;
-  pausarTransferencia(id: string): Promise<ApiEnvelope<{ ok: boolean }>>;
-  retomarTransferencia(id: string): Promise<ApiEnvelope<{ ok: boolean }>>;
-  cancelarTransferencia(id: string): Promise<ApiEnvelope<{ ok: boolean }>>;
-}
-
-interface Window {
-  api: TeleVaultRendererApi;
+  botTokenCount?: number;
+  botTokensMasked?: string[];
+  bots?: MaskedBotEntry[];
 }

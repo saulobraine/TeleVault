@@ -7,6 +7,13 @@
 import fs = require('node:fs');
 import path = require('node:path');
 import type { LocalEvent } from './sync-bridge';
+import { isExcludedPath } from './sync-exclude';
+
+export interface SyncRootWatcherFsOps {
+  watch: typeof fs.watch;
+  readdirSync: typeof fs.readdirSync;
+  statSync: typeof fs.statSync;
+}
 
 export interface SyncRootWatcherOptions {
   syncRootPath: string;
@@ -14,8 +21,12 @@ export interface SyncRootWatcherOptions {
   log?: (...args: unknown[]) => void;
   /** Directory-depth cap so a runaway tree cannot spawn unlimited handles. */
   maxDepth?: number;
+  suppressed?: { isSuppressed(relPath: string): boolean };
   debounceMs?: number;
   now?: () => number;
+  /** Single recursive root watch (default on win32) to avoid readdirSync blocking cldflt.sys. */
+  recursive?: boolean;
+  fsOps?: SyncRootWatcherFsOps;
 }
 
 /** Forward-slash normalized, no trailing separator. */
@@ -125,6 +136,8 @@ export class RenamePairer {
 export class SyncRootWatcher {
   private readonly _opts: SyncRootWatcherOptions;
   private readonly _now: () => number;
+  private readonly _fs: SyncRootWatcherFsOps;
+  private readonly _recursive: boolean;
   private readonly _pairer = new RenamePairer();
   private readonly _watchers = new Map<string, fs.FSWatcher>();
   private readonly _depth = new Map<string, number>();
@@ -136,15 +149,38 @@ export class SyncRootWatcher {
   constructor(opts: SyncRootWatcherOptions) {
     this._opts = opts;
     this._now = opts.now ?? (() => Date.now());
+    this._fs = opts.fsOps ?? {
+      watch: fs.watch.bind(fs),
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+    };
+    this._recursive = opts.recursive ?? (process.platform === 'win32');
     this._debounceMs = opts.debounceMs ?? 250;
   }
 
   start(): void {
     if (this._started) return;
     this._started = true;
+    const root = norm(this._opts.syncRootPath);
+    if (this._recursive) {
+      this._watchRootRecursive(root);
+      return;
+    }
     // The initial tree is the placeholder mirror, not new local data: seed,
     // never emit.
-    this._watchDir(norm(this._opts.syncRootPath), 0, false);
+    this._watchDir(root, 0, false);
+  }
+
+  private _watchRootRecursive(root: string): void {
+    try {
+      const watcher = this._fs.watch(root, { recursive: true, persistent: false }, (_evt, name) => {
+        this._onRaw(root, name);
+      });
+      this._watchers.set(root, watcher);
+      this._depth.set(root, 0);
+    } catch (e) {
+      this._log('CfApi watch falhou:', root, (e as Error).message);
+    }
   }
 
   stop(): void {
@@ -162,6 +198,37 @@ export class SyncRootWatcher {
     return this._watchers.size;
   }
 
+  /** Cancels pending local watcher timers when a kernel callback already settled the path. */
+  acknowledgeExternalEvent(kind: 'change' | 'rename' | 'delete', targetPath: string, fromPath?: string): void {
+    const target = norm(targetPath);
+    this._clearTimersFor(target);
+    if (fromPath) this._clearTimersFor(norm(fromPath));
+    if (kind === 'delete') {
+      this._pairer.consumeRemoval(target);
+      this._pairer.forget(target);
+      return;
+    }
+    if (kind === 'rename' && fromPath) {
+      const oldPath = norm(fromPath);
+      this._pairer.consumeRemoval(oldPath);
+      this._pairer.forget(oldPath);
+    }
+    this._pairer.seed([target]);
+  }
+
+  private _clearTimersFor(normalizedPath: string): void {
+    const debounce = this._debounceTimers.get(normalizedPath);
+    if (debounce) {
+      clearTimeout(debounce);
+      this._debounceTimers.delete(normalizedPath);
+    }
+    const removal = this._removalTimers.get(normalizedPath);
+    if (removal) {
+      clearTimeout(removal);
+      this._removalTimers.delete(normalizedPath);
+    }
+  }
+
   /**
    * Attaches a watcher to `dir`. When `emitExisting` is true (a directory that
    * appeared at runtime), files already inside it are emitted as creates —
@@ -172,7 +239,7 @@ export class SyncRootWatcher {
     if (depth > maxDepth || this._watchers.has(dir)) return;
     let watcher: fs.FSWatcher;
     try {
-      watcher = fs.watch(dir, { persistent: false }, (_evt, name) => this._onRaw(dir, name));
+      watcher = this._fs.watch(dir, { persistent: false }, (_evt, name) => this._onRaw(dir, name));
     } catch (e) {
       this._log('CfApi watch falhou:', dir, (e as Error).message);
       return;
@@ -181,13 +248,15 @@ export class SyncRootWatcher {
     this._depth.set(dir, depth);
     let entries: fs.Dirent[];
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
+      entries = this._fs.readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
     const now = this._now();
     for (const entry of entries) {
       const full = path.posix.join(dir, entry.name);
+      const rel = this._rel(full);
+      if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) continue;
       if (entry.isDirectory()) {
         this._watchDir(full, depth + 1, emitExisting);
         continue;
@@ -197,9 +266,15 @@ export class SyncRootWatcher {
     }
   }
 
+  private _rel(full: string): string {
+    return path.posix.relative(norm(this._opts.syncRootPath), full);
+  }
+
   private _onRaw(dir: string, name: string | null): void {
     if (!name) return;
-    const full = norm(path.posix.join(dir, String(name)));
+    const full = norm(path.posix.join(dir, norm(String(name))));
+    const rel = this._rel(full);
+    if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) return;
     const existing = this._debounceTimers.get(full);
     if (existing) clearTimeout(existing);
     this._debounceTimers.set(full, setTimeout(() => {
@@ -212,19 +287,20 @@ export class SyncRootWatcher {
     const now = this._now();
     let stat: fs.Stats | null = null;
     try {
-      stat = fs.statSync(full);
+      stat = this._fs.statSync(full);
     } catch {
       stat = null;
     }
 
     if (!stat) {
-      if (!this._pairer.isKnown(full)) return;
+      if (!this._recursive && !this._pairer.isKnown(full)) return;
       this._pairer.recordRemoval(full, now);
       this._later(full);
       return;
     }
 
     if (stat.isDirectory()) {
+      if (this._recursive) return;
       // Attach now, not after a debounce: the tree may already be populated.
       const parentDepth = this._depth.get(parentOf(full)) ?? 0;
       this._watchDir(full, parentDepth + 1, true);

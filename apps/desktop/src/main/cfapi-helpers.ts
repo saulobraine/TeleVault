@@ -1,0 +1,361 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import type { PinState, SyncJournalStore } from '../cfapi/sync-journal';
+import type { PlaceholderOps } from '../cfapi/reconciler';
+import type { UsnChange, UsnSource } from '../cfapi/discovery';
+import { runBootDiscovery } from '../cfapi/discovery';
+import type { FolderStatusAggregator, FolderStatusOptions } from '../cfapi/folder-status';
+import { CacheQuotaEvictor } from '../cfapi/cache-evictor';
+import type { EvictableEntry } from '../cfapi/cache-evictor';
+import { NavigationPaneHelper, deriveNamespaceClsid } from '../cfapi/navigation-pane';
+import { ShellExtRegistrar } from '../cfapi/shell-ext-registrar';
+import type { SidecarLifecycleEvent } from '../cfapi/lifecycle';
+import { buildRemoteEntriesFromIndex, normalizeRelPath, scanDiskEntries } from './cfapi-materialize';
+import * as brand from '../brand';
+
+export type SidecarSender = (cmd: Record<string, unknown>) => Promise<unknown>;
+
+export function createFolderStatusCallbacks(
+  send: SidecarSender,
+): Pick<FolderStatusOptions, 'setInSyncState' | 'notifyShellItem'> {
+  return {
+    setInSyncState: async (folderPath, inSync) => {
+      await send({ action: 'setInSyncState', path: folderPath, state: inSync ? 1 : 2 });
+    },
+    notifyShellItem: async (folderPath) => {
+      await send({ action: 'notifyShellItem', path: folderPath, isDir: true });
+    },
+  };
+}
+
+interface DiskAllocationStat {
+  path: string;
+  allocatedBytes: number;
+  lastAccessMs: number;
+  pinState?: PinState;
+  inSync?: boolean;
+}
+
+export interface ExplorerIntegrationDeps {
+  syncRootPath: string;
+  iconPath: string;
+  send: SidecarSender;
+  navPane?: NavigationPaneHelper;
+  log?: (...args: unknown[]) => void;
+}
+
+export async function registerExplorerIntegration(deps: ExplorerIntegrationDeps): Promise<void> {
+  try {
+    await deps.send({
+      action: 'ensureRootDesktopIni',
+      path: deps.syncRootPath,
+      iconPath: deps.iconPath,
+      infoTip: `${brand.rootDisplayName} — Cofre Criptografado no Telegram`,
+    });
+  } catch (err) {
+    deps.log?.('ensureRootDesktopIni falhou:', err instanceof Error ? err.message : String(err));
+  }
+  try {
+    // WinRT StorageProviderSyncRootManager already owns the Explorer Navigation Pane entry;
+    // unregister any legacy custom CLSID to prevent duplicate sidebar entries.
+    const helper = deps.navPane ?? new NavigationPaneHelper();
+    const clsid = deriveNamespaceClsid(deps.syncRootPath);
+    await helper.unregister(clsid);
+  } catch (err) {
+    deps.log?.('NavigationPaneHelper.unregister falhou:', err instanceof Error ? err.message : String(err));
+  }
+}
+
+export async function registerShellExtensionIfPresent(opts: {
+  dllPath: string;
+  syncRootId: string;
+  registrar?: ShellExtRegistrar;
+  existsSync?: (p: string) => boolean;
+  log?: (...args: unknown[]) => void;
+}): Promise<boolean> {
+  const exists = opts.existsSync ?? fs.existsSync;
+  if (!exists(opts.dllPath)) return false;
+  try {
+    const registrar = opts.registrar ?? new ShellExtRegistrar();
+    await registrar.register({ dllPath: opts.dllPath, syncRootId: opts.syncRootId });
+    return true;
+  } catch (err) {
+    opts.log?.('ShellExtRegistrar.register falhou:', err instanceof Error ? err.message : String(err));
+    return false;
+  }
+}
+
+export async function collectEvictableEntries(
+  syncRootPath: string,
+  journal: SyncJournalStore,
+  send: SidecarSender,
+): Promise<EvictableEntry[]> {
+  const res = await send({ action: 'getDiskAllocationStats', path: syncRootPath }).catch(() => null) as {
+    totalAllocatedBytes?: number;
+    hydratedFiles?: DiskAllocationStat[];
+  } | null;
+  const stats = Array.isArray(res?.hydratedFiles) ? res.hydratedFiles : [];
+  return stats.map((stat) => {
+    const entry = journal.get(stat.path);
+    return {
+      path: stat.path,
+      size: stat.allocatedBytes,
+      hydrated: true,
+      inSync: stat.inSync ?? entry?.inSync ?? true,
+      pinState: stat.pinState ?? entry?.pinState ?? 'unspecified',
+      lastAccessMs: stat.lastAccessMs,
+    };
+  });
+}
+
+export function createSidecarPlaceholderOps(syncRootPath: string, send: SidecarSender): PlaceholderOps {
+  return {
+    createPlaceholder: async (relPath, entry) => {
+      await send({ action: 'createPlaceholder', path: relPath, size: entry.size, isDir: entry.type === 'dir', mtimeMs: entry.mtimeMs });
+    },
+    updatePlaceholder: async (relPath, opts) => {
+      await send({ action: 'updatePlaceholder', path: relPath, size: opts.entry.size, mtimeMs: opts.entry.mtimeMs, dehydrate: opts.dehydrate });
+    },
+    deletePlaceholder: async (relPath) => {
+      await send({ action: 'deletePlaceholder', path: relPath });
+    },
+    renamePlaceholder: async (fromPath, toPath) => {
+      await send({ action: 'renamePlaceholder', from: fromPath, to: toPath });
+    },
+    copyToConflict: async (relPath, conflictPath) => {
+      const src = path.join(syncRootPath, relPath);
+      const dst = path.join(syncRootPath, conflictPath);
+      if (fs.existsSync(src)) fs.copyFileSync(src, dst);
+    },
+  };
+}
+
+interface RawUsnChange {
+  usn: number;
+  path: string;
+  oldPath?: string;
+  reason?: UsnChange['reason'];
+  reasonFlags?: number;
+  pinState?: PinState;
+}
+
+export function mapUsnReasonFlags(flags: number): UsnChange['reason'] {
+  if ((flags & 0x00000200) !== 0) return 'delete';
+  if ((flags & 0x00002000) !== 0) return 'rename';
+  if ((flags & 0x00000100) !== 0) return 'create';
+  if ((flags & 0x00100000) !== 0) return 'pin';
+  return 'edit';
+}
+
+export function createSidecarUsnSource(syncRootPath: string, send: SidecarSender): UsnSource {
+  return {
+    queryUsnJournal: async () => {
+      const res = await send({ action: 'queryUsnJournal', syncRootPath }) as { journalId?: string; nextUsn?: number } | null;
+      if (!res || typeof res.journalId !== 'string' || typeof res.nextUsn !== 'number') return null;
+      return { journalId: res.journalId, nextUsn: res.nextUsn };
+    },
+    readUsnChanges: async (journalId, sinceUsn) => {
+      const res = await send({ action: 'readUsnChanges', syncRootPath, journalId, startUsn: sinceUsn }) as {
+        wrapped?: boolean;
+        nextUsn?: number;
+        changes?: RawUsnChange[];
+      } | null;
+      const rawChanges = Array.isArray(res?.changes) ? res.changes : [];
+      const changes: UsnChange[] = rawChanges.map((item) => ({
+        usn: item.usn,
+        path: item.path,
+        oldPath: item.oldPath,
+        reason: item.reason ?? mapUsnReasonFlags(item.reasonFlags ?? 0),
+        pinState: item.pinState,
+      }));
+      return {
+        wrapped: Boolean(res?.wrapped),
+        nextUsn: typeof res?.nextUsn === 'number' ? res.nextUsn : sinceUsn,
+        changes,
+      };
+    },
+  };
+}
+
+export interface PackagedResourceDeps {
+  resourcesPath?: string;
+  existsSync?: (targetPath: string) => boolean;
+}
+
+function resolvePackagedResource(relativeSegments: string[], deps: PackagedResourceDeps = {}): string {
+  const rel = path.join(...relativeSegments);
+  const resourcesPath = deps.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const existsSync = deps.existsSync ?? fs.existsSync;
+  const candidates = [
+    resourcesPath ? path.join(resourcesPath, rel) : null,
+    path.join(__dirname, '..', '..', rel),
+    path.join(path.dirname(process.execPath), 'resources', rel),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && existsSync(candidate)) return candidate;
+  }
+  return candidates.find((candidate): candidate is string => Boolean(candidate)) ?? path.join(__dirname, '..', '..', rel);
+}
+
+export function resolveIconPath(deps: PackagedResourceDeps = {}): string {
+  return resolvePackagedResource(['assets', 'icon.ico'], deps);
+}
+
+export function resolveShellExtDllPath(deps: PackagedResourceDeps = {}): string {
+  return resolvePackagedResource(['vendor', 'televault-shellext', 'bin', 'televault_shellext.dll'], deps);
+}
+
+export function resolveSyncJournalPath(dataDir: string | undefined, syncRootPath: string): string {
+  const trimmed = typeof dataDir === 'string' ? dataDir.trim() : '';
+  if (trimmed) return path.join(trimmed, 'cfapi-sync-journal.db');
+  return path.join(syncRootPath, '.sync_journal.db');
+}
+
+export interface DefaultSyncRootDeps {
+  homedir?: () => string;
+  appData?: string;
+  existsSync?: (targetPath: string) => boolean;
+  readdirSync?: (targetPath: string) => string[];
+}
+
+function hasDirectoryContent(
+  directoryPath: string,
+  existsSync: (targetPath: string) => boolean,
+  readdirSync: (targetPath: string) => string[],
+): boolean {
+  if (!existsSync(directoryPath)) return false;
+  try {
+    return readdirSync(directoryPath).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Single source of truth for the SyncRoot folder. New installs use
+ * `%USERPROFILE%\TeleVault`, while existing `%APPDATA%\TeleVault\SyncRoot`
+ * folders that already contain data are preserved to avoid orphaning user data.
+ */
+export function defaultSyncRootPath(deps: DefaultSyncRootDeps = {}): string {
+  const resolveHome = deps.homedir ?? os.homedir;
+  const homeDir = resolveHome();
+  const appData = deps.appData
+    ?? (process.env.APPDATA || path.join(process.env.USERPROFILE || homeDir, 'AppData', 'Roaming'));
+  const existsSync = deps.existsSync ?? fs.existsSync;
+  const readdirSync = deps.readdirSync ?? ((targetPath: string) => fs.readdirSync(targetPath));
+
+  const legacyPath = path.join(appData, brand.rootDisplayName, 'SyncRoot');
+  if (hasDirectoryContent(legacyPath, existsSync, readdirSync)) return legacyPath;
+
+  return path.join(homeDir, brand.rootDisplayName);
+}
+
+export async function getSidecarCacheStats(
+  syncRootPath: string,
+  cacheSizeGB: unknown,
+  send: SidecarSender | null,
+): Promise<{
+  mode: 'cfapi';
+  totalAllocatedBytes: number;
+  maxCacheBytes: number;
+  hydratedCount: number;
+  hydratedFiles: Array<{ path: string; allocatedBytes: number; lastAccessMs: number; pinState: string; inSync: boolean }>;
+}> {
+  const maxCacheBytes = Math.max(1, Number(cacheSizeGB) || 10) * 1024 * 1024 * 1024;
+  if (!send) {
+    return { mode: 'cfapi', totalAllocatedBytes: 0, maxCacheBytes, hydratedCount: 0, hydratedFiles: [] };
+  }
+  const res = await send({ action: 'getDiskAllocationStats', path: syncRootPath }).catch(() => null) as {
+    totalAllocatedBytes?: number;
+    hydratedFiles?: Array<{ path: string; allocatedBytes: number; lastAccessMs: number; pinState: string; inSync: boolean }>;
+  } | null;
+  const hydratedFiles = Array.isArray(res?.hydratedFiles) ? res.hydratedFiles : [];
+  return {
+    mode: 'cfapi',
+    totalAllocatedBytes: Number(res?.totalAllocatedBytes) || 0,
+    maxCacheBytes,
+    hydratedCount: hydratedFiles.length,
+    hydratedFiles,
+  };
+}
+
+export async function clearSidecarCache(
+  syncRootPath: string,
+  journal: SyncJournalStore,
+  send: SidecarSender,
+  folderStatus: FolderStatusAggregator | null,
+): Promise<{ evictedCount: number; freedBytes: number }> {
+  const entries = await collectEvictableEntries(syncRootPath, journal, send);
+  const sizeByPath = new Map(entries.map((entry) => [entry.path, entry.size]));
+  const evictor = new CacheQuotaEvictor({
+    cacheSizeGB: 1e-9,
+    dehydratePlaceholder: async (relPath: string) => {
+      await send({ action: 'dehydratePlaceholder', path: relPath });
+      folderStatus?.setFileState(relPath, 'online-only');
+    },
+  });
+  const evicted = await evictor.evictIfNeeded(entries);
+  const freedBytes = evicted.reduce((sum, rel) => sum + (sizeByPath.get(rel) || 0), 0);
+  return { evictedCount: evicted.length, freedBytes };
+}
+
+export interface BootDiscoveryRuntimeDeps {
+  syncRootPath: string;
+  indexStore: Parameters<typeof buildRemoteEntriesFromIndex>[0];
+  journal: SyncJournalStore;
+  send: SidecarSender;
+  cacheEvictor: CacheQuotaEvictor;
+  folderStatus: FolderStatusAggregator | null;
+  forwardEvent: (event: SidecarLifecycleEvent) => Promise<void>;
+  log: (...args: unknown[]) => void;
+}
+
+export async function runBackgroundBootDiscovery(deps: BootDiscoveryRuntimeDeps): Promise<void> {
+  try {
+    const usnSource = createSidecarUsnSource(deps.syncRootPath, deps.send);
+    const diskEntries = await scanDiskEntries(deps.syncRootPath, deps.send);
+    const remoteEntries = buildRemoteEntriesFromIndex(deps.indexStore);
+    await runBootDiscovery({
+      journal: deps.journal,
+      remoteEntries,
+      diskEntries,
+      usnSource,
+      onLocalCreate: async (rawRel) => {
+        const relPath = normalizeRelPath(rawRel);
+        if (!relPath) return;
+        deps.folderStatus?.setFileState(relPath, 'pending');
+        await deps.forwardEvent({ event: 'fileClosed', path: relPath });
+      },
+      onLocalEdit: async (rawRel) => {
+        const relPath = normalizeRelPath(rawRel);
+        if (!relPath) return;
+        deps.folderStatus?.setFileState(relPath, 'pending');
+        await deps.forwardEvent({ event: 'fileClosed', path: relPath });
+      },
+      onLocalRename: async (rawFrom, rawTo) => {
+        const fromPath = normalizeRelPath(rawFrom);
+        const toPath = normalizeRelPath(rawTo);
+        if (!fromPath || !toPath) return;
+        deps.folderStatus?.removeFile(fromPath);
+        deps.folderStatus?.setFileState(toPath, 'pending');
+        await deps.forwardEvent({ event: 'renameCompleted', fromPath, path: toPath });
+      },
+      onLocalDelete: async (rawRel) => {
+        const relPath = normalizeRelPath(rawRel);
+        if (!relPath) return;
+        deps.folderStatus?.removeFile(relPath);
+        await deps.forwardEvent({ event: 'deleteCompleted', path: relPath });
+      },
+      onPinChange: async (relPath, pinState) => {
+        const action = pinState === 'pinned' ? 'hydratePlaceholder' : 'dehydratePlaceholder';
+        await deps.send({ action, path: relPath });
+        deps.folderStatus?.setFileState(relPath, pinState === 'pinned' ? 'pinned' : 'online-only');
+      },
+    });
+    const evictable = await collectEvictableEntries(deps.syncRootPath, deps.journal, deps.send);
+    await deps.cacheEvictor.evictIfNeeded(evictable);
+  } catch (err) {
+    deps.log('CfApi boot discovery falhou:', err instanceof Error ? err.message : String(err));
+  }
+}

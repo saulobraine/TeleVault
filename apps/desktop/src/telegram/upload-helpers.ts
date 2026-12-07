@@ -1,0 +1,123 @@
+'use strict';
+
+import crypto = require('node:crypto');
+import { readBigIntFromBuffer } from 'telegram/Helpers';
+import type { UploadCtx } from './protocol';
+
+export const SLOW_PART_MS = 1000;
+export const PART_SEND_TIMEOUT_MS = 45_000;
+
+export interface PartTimeoutError extends Error {
+  code: string;
+  isPartTimeout: boolean;
+}
+
+export function partLabel(req: unknown): string {
+  const r = req as { filePart?: unknown; fileTotalParts?: unknown } | null;
+  const part = r && typeof r.filePart === 'number' ? String(r.filePart) : '?';
+  const total = r && typeof r.fileTotalParts === 'number' ? `/${r.fileTotalParts}` : '';
+  return `${part}${total}`;
+}
+
+export function deriveDeterministicFileId(
+  prefixSha256: string,
+  name: string,
+  size: number,
+  partSize: number,
+): UploadCtx['fileId'] {
+  const digest = crypto.createHash('sha256').update(`${prefixSha256}|${name}|${size}|${partSize}`, 'utf8').digest().subarray(0, 8);
+  digest[7] = digest[7] & 0x7f;
+  return readBigIntFromBuffer(digest, true, true);
+}
+
+export function sendPartWithTimeout(
+  sender: { send: (req: unknown) => Promise<unknown> },
+  partReq: unknown,
+  timeoutMs: number,
+): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`ETIMEDOUT: timeout ao enviar parte (${timeoutMs}ms)`) as PartTimeoutError;
+      err.code = 'ETIMEDOUT';
+      err.isPartTimeout = true;
+      reject(err);
+    }, timeoutMs);
+  });
+  return Promise.race([sender.send(partReq), timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+export async function acquireOwnerLane(
+  botPool: { acquire(): Promise<import('./bot-pool').BotLease>; primaryEntry(): import('./bot-pool').BotPoolEntry },
+  owner?: import('./bot-pool').BotPoolEntry,
+): Promise<import('./bot-pool').BotLease> {
+  if (!owner) return botPool.acquire();
+  const lane = await owner.pool.acquire();
+  return { bot: owner, lane };
+}
+
+export function releaseOwnerLane(
+  botPool: { release(lease: import('./bot-pool').BotLease): void },
+  lease: import('./bot-pool').BotLease,
+  hasExplicitOwner: boolean,
+): void {
+  if (!hasExplicitOwner) {
+    botPool.release(lease);
+    return;
+  }
+  lease.bot.pool.release(lease.lane);
+}
+
+export async function resolveOwnerPeer(
+  entry: import('./bot-pool').BotPoolEntry,
+  sessionManager: import('./bot-sessions').BotSessionManager,
+  peer: unknown,
+): Promise<unknown> {
+  if (entry.isPrimary || !entry.token) return peer;
+  const session = await sessionManager.getOrCreateSession({ id: entry.id, name: entry.name, token: entry.token });
+  return sessionManager.resolvePeerForBot(session, peer);
+}
+
+export function extractTelegramErrorText(err: unknown): string {
+  const e = err as { errorMessage?: string; message?: string } | null;
+  if (e?.errorMessage) return e.errorMessage;
+  return err instanceof Error ? err.message : String(err);
+}
+
+export interface SliceReaderHost {
+  _readFileSlice(fh: UploadCtx['fh'], localPath: string, begin: number, len: number): Promise<Buffer>;
+}
+
+function startSliceRead(storage: SliceReaderHost, ctx: UploadCtx, partIdx: number): Promise<Buffer> {
+  const begin = partIdx * ctx.partSize;
+  const len = Math.min(ctx.partSize, ctx.size - begin);
+  return storage._readFileSlice(ctx.fh, ctx.localPath, begin, len);
+}
+
+export function prefetchNextSlice(
+  storage: SliceReaderHost,
+  ctx: UploadCtx,
+  prefetched: Map<number, Promise<Buffer>>,
+  partIdx: number,
+): void {
+  if (partIdx >= ctx.partCount || prefetched.has(partIdx) || ctx.state.error) return;
+  const promise = startSliceRead(storage, ctx, partIdx);
+  promise.catch(() => {});
+  prefetched.set(partIdx, promise);
+}
+
+export function takeSlice(
+  storage: SliceReaderHost,
+  ctx: UploadCtx,
+  prefetched: Map<number, Promise<Buffer>>,
+  partIdx: number,
+): Promise<Buffer> {
+  const existing = prefetched.get(partIdx);
+  if (existing) {
+    prefetched.delete(partIdx);
+    return existing;
+  }
+  return startSliceRead(storage, ctx, partIdx);
+}

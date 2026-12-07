@@ -111,6 +111,21 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
     assertOk(res.status, 'MOVE', fromRemote);
   }
 
+  /**
+   * Uploads `localPath` under `remoteName` (a sibling conflict-copy name), so a
+   * conflicting remote version is preserved instead of overwritten.
+   */
+  async conflictCopy(localPath: string, remoteName: string): Promise<{ fileId: string; encSize: number; size: number }> {
+    const remote = toRemotePath(this._cfg.syncRootPath, remoteName);
+    const size = this._statSize(localPath);
+    const res = await this._send('PUT', remote, {
+      stream: fs.createReadStream(localPath),
+      headers: { 'Content-Length': size },
+    });
+    assertOk(res.status, 'PUT', remote);
+    return { fileId: stableFileId(remote), encSize: encryptedSizeForPlain(size), size };
+  }
+
   /** CF_IN_SYNC_STATE_* for one placeholder; the sidecar owns the cldapi call. */
   async setInSyncState(absPath: string, state: number): Promise<void> {
     await this._cfg.send({ action: 'setInSyncState', path: absPath, state });
@@ -165,12 +180,12 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         },
       );
       req.on('error', (e) => fail(e instanceof Error ? e : new Error(String(e))));
-      if (opts.stream) {
-        opts.stream.on('error', (e) => req.destroy(e));
-        opts.stream.pipe(req);
-      } else {
+      if (!opts.stream) {
         req.end();
+        return;
       }
+      opts.stream.on('error', (e) => req.destroy(e));
+      opts.stream.pipe(req);
     });
   }
 }

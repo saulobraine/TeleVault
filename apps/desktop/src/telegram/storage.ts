@@ -2,14 +2,18 @@
 // Core TelegramStorage class: MTProto client lifecycle, login and channel discovery.
 // Feature areas are attached to the prototype from sibling modules in this folder.
 import { TelegramClient, Api } from 'telegram';
-import { StringSession } from 'telegram/sessions';
 import { computeCheck } from 'telegram/Password';
-import { RequestState } from 'telegram/network/RequestState';
 import { PreviewCache } from '../previews';
 import brand = require('../brand');
 import type { Tuning } from '../tuning';
 import { DEFAULT_TUNING } from '../tuning';
 import type { MediaDcConnectionPool } from './media-dc-pool';
+import type { BotPool } from './bot-pool';
+import type { BotSessionManager } from './bot-sessions';
+import { PersistentDcSession, patchGramJsRequestState } from './session-store';
+import { instrumentRpc, type RpcInstrumentable } from './rpc-logger';
+
+export { PersistentDcSession, patchGramJsRequestState, instrumentRpc, type RpcInstrumentable };
 import type {
   TgClient,
   TgMessage,
@@ -17,131 +21,15 @@ import type {
   TelegramStorageOptions,
   SavedChannel,
   EnsuredChannel,
+  AutoDeleteWarning,
   QrCancel,
   QrState,
   QrToken,
   PrewarmItem,
 } from './protocol';
 import { bigIntOf, CHANNEL_TITLE, CHANNEL_MARK, SESSION_REVOKED_RE } from './protocol';
-
-interface PatchedRequestPromise extends Promise<unknown> {
-  reject?: (reason?: unknown) => void;
-}
-
-interface RequestStateInstance {
-  promise?: PatchedRequestPromise;
-  reject?: (reason?: unknown) => void;
-}
-
-interface RequestStatePrototype {
-  resetPromise: (this: RequestStateInstance) => void;
-  __tvRejectPatched?: boolean;
-}
-
-/**
- * Blindagem contra bug do GramJS (`MessagePacker.js` chama `state.promise.reject(...)`,
- * mas `reject` fica em `state.reject`), que derruba `MTProtoSender._sendLoop` com
- * `TypeError: state.promise.reject is not a function` em payloads acima de MAXIMUM_SIZE.
- */
-export function patchGramJsRequestState(): void {
-  const proto = RequestState.prototype as unknown as RequestStatePrototype;
-  if (!proto || proto.__tvRejectPatched || typeof proto.resetPromise !== 'function') return;
-  const origReset = proto.resetPromise;
-  proto.resetPromise = function (this: RequestStateInstance): void {
-    origReset.call(this);
-    if (this.promise && typeof this.reject === 'function' && typeof this.promise.reject !== 'function') {
-      this.promise.reject = this.reject;
-    }
-  };
-  proto.__tvRejectPatched = true;
-}
-
-patchGramJsRequestState();
-
-/** RPCs internos de altíssima frequência (keepalive) que só poluem o log. */
-const RPC_LOG_SKIP = new Set<string>(['Ping', 'PingDelayDisconnect', 'updates.GetState', 'help.GetConfig']);
-
-function rpcMethodName(request: unknown): string {
-  if (request && typeof request === 'object') {
-    const r = request as { className?: unknown; constructor?: { name?: string } };
-    if (typeof r.className === 'string' && r.className) return r.className;
-    if (r.constructor && typeof r.constructor.name === 'string' && r.constructor.name) return r.constructor.name;
-  }
-  return 'RPC';
-}
-
-function rpcRequestDetail(request: unknown): string {
-  if (!request || typeof request !== 'object') return '';
-  const r = request as Record<string, unknown>;
-  const out: string[] = [];
-  if (typeof r.filePart === 'number') out.push(`parte=${r.filePart}${typeof r.fileTotalParts === 'number' ? `/${r.fileTotalParts}` : ''}`);
-  if (typeof r.offset === 'number' && typeof r.limit === 'number') out.push(`range=${r.offset}+${r.limit}`);
-  const bytes = r.bytes as { length?: unknown } | undefined;
-  if (bytes && typeof bytes.length === 'number') out.push(`${bytes.length}B`);
-  if (typeof r.limit === 'number' && typeof r.offset !== 'number') out.push(`limit=${r.limit}`);
-  if (typeof r.id === 'number') out.push(`msg=${r.id}`);
-  const peers = r.peers ?? r.chats;
-  if (Array.isArray(peers)) out.push(`peers=${peers.length}`);
-  return out.length ? ` [${out.join(' ')}]` : '';
-}
-
-function rpcResultDetail(result: unknown): string {
-  if (result === null || result === undefined) return ' =null';
-  if (typeof result === 'boolean') return ` =${result}`;
-  if (typeof result === 'number') return ` =${result}`;
-  if (typeof result === 'string') return ` =${result.length}B`;
-  if (Array.isArray(result)) return ` =[${result.length}]`;
-  if (typeof result === 'object') {
-    const o = result as Record<string, unknown>;
-    const out: string[] = [];
-    if (typeof o.id === 'number') out.push(`id=${o.id}`);
-    if (Array.isArray(o.messages)) out.push(`msgs=${o.messages.length}`);
-    if (Array.isArray(o.updates)) out.push(`upd=${o.updates.length}`);
-    if (Array.isArray(o.chats)) out.push(`chats=${o.chats.length}`);
-    const bytes = o.bytes as { length?: unknown } | undefined;
-    if (bytes && typeof bytes.length === 'number') out.push(`${bytes.length}B`);
-    return out.length ? ` [${out.join(' ')}]` : '';
-  }
-  return '';
-}
-
-/** Superfície mínima do cliente MTProto que precisamos instrumentar. */
-export interface RpcInstrumentable {
-  invoke?: (...args: unknown[]) => Promise<unknown>;
-}
-
-/**
- * Envolve `client.invoke` para registrar cada RPC: método, detalhe mínimo da
- * requisição, duração e retorno resumido ou erro (código/mensagem/retry_after).
- * Nunca registra segredos nem conteúdo de arquivos/mensagens — só nomes, ids,
- * tamanhos e tempos. Exportado para teste.
- */
-export function instrumentRpc(
-  target: RpcInstrumentable,
-  log: (line: string) => void,
-  now: () => number = Date.now
-): void {
-  const original = target.invoke;
-  if (typeof original !== 'function') return;
-  target.invoke = async function (request: unknown, ...rest: unknown[]): Promise<unknown> {
-    const method = rpcMethodName(request);
-    if (RPC_LOG_SKIP.has(method)) return original.call(target, request, ...rest);
-    const detail = rpcRequestDetail(request);
-    const t0 = now();
-    try {
-      const result = await original.call(target, request, ...rest);
-      log(`RPC ${method}${detail} ${now() - t0}ms ok${rpcResultDetail(result)}`);
-      return result;
-    } catch (e) {
-      const err = e as { code?: unknown; errorMessage?: unknown; seconds?: unknown; message?: unknown };
-      const code = err && err.code !== undefined ? err.code : '';
-      const msg = err ? err.errorMessage ?? err.message ?? '' : String(e);
-      const retry = err && typeof err.seconds === 'number' ? ` retry_after=${err.seconds}s` : '';
-      log(`RPC ${method}${detail} ${now() - t0}ms ERR ${String(code)} ${String(msg)}${retry}`);
-      throw e;
-    }
-  };
-}
+import { ensureNoAutoDelete } from './channel-ttl';
+import { UploadPartCheckpointStore } from './upload-part-checkpoint';
 
 export class TelegramStorage {
   apiId: number;
@@ -161,18 +49,26 @@ export class TelegramStorage {
   _mediaPool: MediaDcConnectionPool | null;
   /** Knobs de calibragem em vigor (ver src/tuning.ts). */
   tuning: Tuning;
+  onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
+  _partCheckpointStore: UploadPartCheckpointStore | null;
+  _botTokens?: string[];
+  _bots?: Array<{ id: string; name: string; token: string }>;
+  _botPool?: BotPool | null;
+  _botSessionManager?: BotSessionManager | null;
 
-  constructor({ apiId, apiHash, session, log, cacheDir }: TelegramStorageOptions) {
+  constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, onAutoDeleteWarning }: TelegramStorageOptions) {
     this.apiId = Number(apiId);
     this.apiHash = String(apiHash);
     this.log = log || (() => {});
-    this.client = new TelegramClient(new StringSession(session || ''), this.apiId, this.apiHash, {
+    const dcSession = new PersistentDcSession(session || '');
+    const rawClient = new TelegramClient(dcSession, this.apiId, this.apiHash, {
       connectionRetries: 10,
       autoReconnect: true,
       deviceModel: brand.deviceModel,
       appVersion: brand.appVersion,
       systemVersion: 'Windows',
-    }) as unknown as TgClient;
+    });
+    this.client = this._adaptClient(rawClient, dcSession);
     this.client.setLogLevel('error');
     this.peer = null;
     this._msgCache = new Map();
@@ -185,6 +81,8 @@ export class TelegramStorage {
     this.lastPingMs = null;
     this._mediaPool = null;
     this.tuning = DEFAULT_TUNING;
+    this.onAutoDeleteWarning = onAutoDeleteWarning;
+    this._partCheckpointStore = partCheckpointDir ? new UploadPartCheckpointStore(partCheckpointDir) : null;
     this._instrumentRpc();
   }
 
@@ -192,10 +90,94 @@ export class TelegramStorage {
     return this.client?.session?.dcId || null;
   }
 
+  /** Selectively invalidates a cached DC authKey in the active PersistentDcSession. */
+  invalidateDcSession(dcId: number): boolean {
+    const sess = this.client?.session;
+    return typeof sess?.invalidateDc === 'function' ? sess.invalidateDc(dcId) : false;
+  }
+
+  /** Configures accelerator bot tokens and resets the BotPool for rotation. */
+  setBotTokens(tokens: readonly string[]): void {
+    const clean: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of tokens || []) {
+      const trimmed = typeof raw === 'string' ? raw.trim() : '';
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      clean.push(trimmed);
+    }
+    this._botTokens = clean;
+    this._bots = clean.map((token, idx) => ({ id: `bot-${idx + 1}`, name: `Bot ${idx + 1}`, token }));
+    this._botPool = null;
+    void this._botSessionManager?.disposeAll();
+  }
+
+  /** Configures structured accelerator bots (id, name, token) and resets the BotPool. */
+  setBots(bots: readonly { id: string; name: string; token: string }[]): void {
+    const clean = (bots || []).filter((b) => b && typeof b.token === 'string' && b.token.trim().length > 0);
+    this._bots = clean.map((b, idx) => ({
+      id: b.id || `bot-${idx + 1}`,
+      name: b.name?.trim() || `Bot ${idx + 1}`,
+      token: b.token.trim(),
+    }));
+    this._botTokens = this._bots.map((b) => b.token);
+    this._botPool = null;
+    void this._botSessionManager?.disposeAll();
+  }
+
+  /** Configures the directory for intra-message upload part checkpoints (>= 10 MiB). */
+  setPartCheckpointDir(dir: string | null): void {
+    this._partCheckpointStore = dir ? new UploadPartCheckpointStore(dir) : null;
+  }
+
   /** Instrumenta `client.invoke` (ver {@link instrumentRpc}). */
   private _instrumentRpc(): void {
     const self = this;
-    instrumentRpc(this.client as unknown as RpcInstrumentable, (line) => self.log(line));
+    instrumentRpc(this.client, (line) => self.log(line));
+  }
+
+  private _adaptClient(raw: TelegramClient, session: PersistentDcSession): TgClient {
+    const toTgMessage = (msg: Api.Message): TgMessage => {
+      const record: Record<string, unknown> = Object.fromEntries(Object.entries(msg));
+      return {
+        ...record,
+        id: Number(msg.id),
+        date: msg.date,
+        message: msg.message,
+      };
+    };
+
+    return {
+      session,
+      setLogLevel: (level: string) => raw.setLogLevel(level as Parameters<TelegramClient['setLogLevel']>[0]),
+      connect: async () => { await raw.connect(); },
+      disconnect: () => raw.disconnect(),
+      invoke: (req: unknown) => raw.invoke(req as Parameters<TelegramClient['invoke']>[0]),
+      invokeWithSender: (req: unknown, sender: unknown) =>
+        raw.invokeWithSender(
+          req as Parameters<TelegramClient['invokeWithSender']>[0],
+          sender as Parameters<TelegramClient['invokeWithSender']>[1],
+        ),
+      getMe: () => raw.getMe() as Promise<TgUser>,
+      checkAuthorization: () => raw.checkAuthorization(),
+      sendCode: (api: { apiId: number; apiHash: string }, phone: string) => raw.sendCode(api, phone),
+      sendFile: async (peer: unknown, opts: Record<string, unknown>) =>
+        toTgMessage(await raw.sendFile(peer as never, opts as never)),
+      getMessages: async (peer: unknown, opts: Record<string, unknown>) =>
+        (await raw.getMessages(peer as never, opts as never)).map(toTgMessage),
+      forwardMessages: async (peer: unknown, opts: Record<string, unknown>) =>
+        (await raw.forwardMessages(peer as never, opts as never)).map(toTgMessage),
+      downloadMedia: (msg: unknown, opts: Record<string, unknown>) =>
+        raw.downloadMedia(msg as never, opts) as Promise<Buffer>,
+      getSender: (dcId?: number) => raw.getSender(dcId as number) as Promise<TgClient['getSender'] extends (...a: never[]) => Promise<infer R> ? R : never>,
+      iterDialogs: (opts?: Record<string, unknown>) => raw.iterDialogs(opts) as AsyncIterable<{ entity: unknown }>,
+      iterMessages: (peer: unknown, opts?: Record<string, unknown>) =>
+        raw.iterMessages(peer as never, opts) as AsyncIterable<TgMessage>,
+      addEventHandler: (handler: (u: unknown) => void) => raw.addEventHandler(handler),
+      removeEventHandler: (handler: (u: unknown) => void) =>
+        raw.removeEventHandler(handler, undefined as never),
+      _switchDC: async (dcId: number) => { await raw._switchDC(dcId); },
+    };
   }
 
   async _measureRtt<T>(fn: () => Promise<T>): Promise<T> {
@@ -393,15 +375,18 @@ export class TelegramStorage {
 
   async ensureChannel(saved: SavedChannel | null | undefined): Promise<EnsuredChannel> {
     const restored = await this._trySavedChannel(saved);
-    if (restored) return restored;
-    const found = await this._findExistingDriveChannel();
-    if (found) return found;
-    return this._createDriveChannel();
+    const ensured = restored ?? (await this._findExistingDriveChannel()) ?? (await this._createDriveChannel());
+    if (this.peer) {
+      await ensureNoAutoDelete(this.client, this.peer, (...args) => this.log(...args), {
+        isNew: ensured.created,
+        onAutoDeleteWarning: this.onAutoDeleteWarning,
+      });
+    }
+    return ensured;
   }
 
   async disconnect(): Promise<void> {
-    try {
-      await this.client.disconnect();
-    } catch {}
+    await this._botSessionManager?.disposeAll().catch(() => {});
+    try { await this.client.disconnect(); } catch {}
   }
 }

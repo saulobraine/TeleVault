@@ -1,0 +1,255 @@
+import fs = require('fs');
+import path = require('path');
+import type { IndexStore as TypedIndexStore, IndexNode } from '../index-store/index-store';
+import type { TelegramStorage } from '../telegram';
+import type { DriveServer } from '../webdav/server';
+
+export function resolvePackagedResourcePath(rel: string, baseDir: string): string | null {
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const packaged = resourcesPath ? path.join(resourcesPath, rel) : null;
+  const candidates = [packaged, path.join(baseDir, '..', rel)];
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+export interface FetchPlaceholderEntry {
+  name: string;
+  isDir: boolean;
+  size: number;
+  mtimeMs: number;
+  creationTimeMs: number;
+}
+
+export type CfApiSidecarEvent =
+  | { event: 'fileClosed'; path: string; modified?: boolean; deleted?: boolean }
+  | { event: 'dehydrateCompleted'; path: string }
+  | { event: 'deleteCompleted'; path: string; isDir?: boolean }
+  | { event: 'renameCompleted'; fromPath: string; path: string; isDir?: boolean }
+  | { event: 'hydrationProgress'; path: string; bytesDone: number; bytesTotal: number }
+  | { event: 'hydrationError'; path: string; error: string; code?: string };
+
+export interface CfApiConfig {
+  syncRootPath: string;
+  driveServer: DriveServer;
+  telegramStorage: TelegramStorage;
+  indexStore: TypedIndexStore;
+  log: (...args: unknown[]) => void;
+  onProgress?: (event: CfApiProgressEvent) => void;
+  onStatus?: (event: CfApiStatusEvent) => void;
+  onEvent?: (event: CfApiSidecarEvent) => void;
+  onFileClosed?: (event: Extract<CfApiSidecarEvent, { event: 'fileClosed' }>) => void;
+  onDehydrateCompleted?: (event: Extract<CfApiSidecarEvent, { event: 'dehydrateCompleted' }>) => void;
+  onDeleteCompleted?: (event: Extract<CfApiSidecarEvent, { event: 'deleteCompleted' }>) => void;
+  onRenameCompleted?: (event: Extract<CfApiSidecarEvent, { event: 'renameCompleted' }>) => void;
+  onHydrationProgress?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationProgress' }>) => void;
+  onHydrationError?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationError' }>) => void;
+}
+
+export interface CfApiProgressEvent {
+  type: 'hydrate' | 'dehydrate' | 'pin' | 'unpin';
+  path: string;
+  bytesDone: number;
+  bytesTotal: number;
+}
+
+export interface CfApiStatusEvent {
+  path: string;
+  state: 'pinned' | 'hydrated' | 'dehydrated' | 'error';
+  message?: string;
+}
+
+export interface PlaceholderInfo {
+  path: string;
+  isDir?: boolean;
+  size: number;
+  encSize: number;
+  fileId: string;
+  partIndex: number;
+  chunkSize: number; // 20 MiB / 100 MiB / legacy 1.8 GB
+  isPartial: boolean;
+  blockIndex: number;
+  mtimeMs?: number;
+  creationTimeMs?: number;
+}
+
+export function normalizeIndexDir(rawDir: unknown): string {
+  const cleaned = typeof rawDir === 'string'
+    ? rawDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    : '';
+  return cleaned ? `/${cleaned}` : '/';
+}
+
+/** Case-insensitive Windows wildcard matcher supporting `*` and `?`. */
+export function matchesWildcardPattern(name: string, pattern: unknown): boolean {
+  const trimmed = typeof pattern === 'string' ? pattern.trim() : '';
+  if (!trimmed || trimmed === '*') return true;
+  const escaped = trimmed.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  const regexSource = `^${escaped.replace(/\*/g, '.*').replace(/\?/g, '.')}$`;
+  return new RegExp(regexSource, 'i').test(name);
+}
+
+function resolveNodeSize(node: IndexNode): number {
+  if (node.type === 'dir') return 0;
+  if (typeof node.size === 'number' && Number.isFinite(node.size)) return node.size;
+  return (node.parts ?? []).reduce((sum, part) => sum + (part.size ?? 0), 0);
+}
+
+export function toFetchPlaceholderEntry(node: IndexNode): FetchPlaceholderEntry {
+  const name = node.path.split('/').filter(Boolean).pop() ?? '';
+  const mtimeMs = typeof node.mtime === 'number' && Number.isFinite(node.mtime) ? node.mtime : 0;
+  const creationTimeMs = typeof node.ctime === 'number' && Number.isFinite(node.ctime) ? node.ctime : mtimeMs;
+  return {
+    name,
+    isDir: node.type === 'dir',
+    size: resolveNodeSize(node),
+    mtimeMs,
+    creationTimeMs,
+  };
+}
+
+function readStringField(record: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'string') return value;
+  }
+  return '';
+}
+
+function readNumberField(record: Record<string, unknown>, keys: string[]): number {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return 0;
+}
+
+export function parseSidecarEvent(raw: Record<string, unknown>): CfApiSidecarEvent | null {
+  const kind = typeof raw.event === 'string' ? raw.event : (typeof raw.type === 'string' ? raw.type : '');
+  if (!kind) return null;
+  if (kind === 'fileClosed') {
+    return {
+      event: 'fileClosed',
+      path: readStringField(raw, ['path']),
+      modified: raw.modified !== false,
+      deleted: raw.deleted === true,
+    };
+  }
+  if (kind === 'dehydrateCompleted') {
+    return { event: 'dehydrateCompleted', path: readStringField(raw, ['path']) };
+  }
+  if (kind === 'deleteCompleted') {
+    const base: Extract<CfApiSidecarEvent, { event: 'deleteCompleted' }> = {
+      event: 'deleteCompleted',
+      path: readStringField(raw, ['path']),
+    };
+    if (typeof raw.isDir === 'boolean') base.isDir = raw.isDir;
+    return base;
+  }
+  if (kind === 'renameCompleted') {
+    const base: Extract<CfApiSidecarEvent, { event: 'renameCompleted' }> = {
+      event: 'renameCompleted',
+      fromPath: readStringField(raw, ['fromPath', 'oldPath', 'from']),
+      path: readStringField(raw, ['path', 'newPath', 'to']),
+    };
+    if (typeof raw.isDir === 'boolean') base.isDir = raw.isDir;
+    return base;
+  }
+  if (kind === 'hydrationProgress') {
+    return {
+      event: 'hydrationProgress',
+      path: readStringField(raw, ['path']),
+      bytesDone: readNumberField(raw, ['bytesDone', 'completedBytes']),
+      bytesTotal: readNumberField(raw, ['bytesTotal', 'totalBytes']),
+    };
+  }
+  if (kind === 'hydrationError') {
+    const base: Extract<CfApiSidecarEvent, { event: 'hydrationError' }> = {
+      event: 'hydrationError',
+      path: readStringField(raw, ['path']),
+      error: readStringField(raw, ['error', 'message']) || 'Erro de hidratação',
+    };
+    if (typeof raw.code === 'string') base.code = raw.code;
+    return base;
+  }
+  return null;
+}
+
+function determineChunkSizes(fileSize: number): { headChunk: number; bodyChunk: number; tailChunk: number; legacyThreshold: number } {
+  const legacyThreshold = 1800 * 1024 * 1024;
+  if (fileSize <= legacyThreshold) {
+    return { headChunk: fileSize, bodyChunk: 0, tailChunk: 0, legacyThreshold };
+  }
+  return {
+    headChunk: 20 * 1024 * 1024,
+    bodyChunk: 100 * 1024 * 1024,
+    tailChunk: 20 * 1024 * 1024,
+    legacyThreshold,
+  };
+}
+
+function toTopLevelPlaceholder(node: IndexNode): PlaceholderInfo | null {
+  const relativePath = node.path.replace(/^[\\/]+/, '');
+  if (!relativePath) return null;
+  const mtimeMs = typeof node.mtime === 'number' && Number.isFinite(node.mtime) ? node.mtime : 0;
+  const creationTimeMs = typeof node.ctime === 'number' && Number.isFinite(node.ctime) ? node.ctime : mtimeMs;
+  if (node.type === 'dir') {
+    return {
+      path: relativePath,
+      isDir: true,
+      size: 0,
+      encSize: 0,
+      fileId: node.path,
+      partIndex: 0,
+      chunkSize: 0,
+      isPartial: false,
+      blockIndex: 0,
+      mtimeMs,
+      creationTimeMs,
+    };
+  }
+  if (!node.parts?.length) return null;
+  const size = node.size || node.parts.reduce((sum, part) => sum + (part.size || 0), 0);
+  const encSize = node.parts.reduce((sum, part) => sum + (part.encSize || part.size || 0), 0);
+  const policy = determineChunkSizes(size);
+  return {
+    path: relativePath,
+    isDir: false,
+    size,
+    encSize,
+    fileId: node.fileId ?? node.path,
+    partIndex: 0,
+    chunkSize: policy.bodyChunk || size,
+    isPartial: size > policy.legacyThreshold,
+    blockIndex: 0,
+    mtimeMs,
+    creationTimeMs,
+  };
+}
+
+export function toCreatePlaceholderCommand(ph: PlaceholderInfo): Record<string, unknown> {
+  return {
+    action: 'createPlaceholder',
+    path: ph.path,
+    isDir: Boolean(ph.isDir),
+    fileId: ph.fileId,
+    partIndex: ph.partIndex,
+    blockIndex: ph.blockIndex,
+    size: ph.size,
+    encSize: ph.encSize,
+    chunkSize: ph.chunkSize,
+    mtimeMs: ph.mtimeMs ?? 0,
+    creationTimeMs: ph.creationTimeMs ?? 0,
+  };
+}
+
+/** Build level-1 placeholders only; deep subdirectories populate via fetchPlaceholders RPC. */
+export function buildPlaceholdersFromIndex(indexStore: TypedIndexStore): PlaceholderInfo[] {
+  const result: PlaceholderInfo[] = [];
+  for (const node of indexStore.list('/')) {
+    const placeholder = toTopLevelPlaceholder(node);
+    if (placeholder) result.push(placeholder);
+  }
+  return result;
+}

@@ -1,6 +1,7 @@
 // Loopback WebDAV server lifecycle and request entry point.
 import http = require('node:http');
 import fs = require('node:fs');
+import path = require('node:path');
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { IndexStore, IndexPart } from '../index-store';
@@ -46,12 +47,14 @@ export class DriveServer implements DriveContext {
   hooks: DriveHooks;
   storage: WebdavStorage | null;
   tmpDir: string;
+  checkpointDir: string;
   token: string | null;
   log: (...args: unknown[]) => void;
   onActivity: () => void;
   onTransferComplete: (item: TransferEvent) => void;
   getMasterKey: () => Buffer | null;
   getVaultEpoch: () => number;
+  getPartSizeMib: () => number;
   active: Map<string, TransferTracker>;
   _transferControls: Map<string, TransferControl>;
   _tmpInUse: Set<string>;
@@ -71,18 +74,22 @@ export class DriveServer implements DriveContext {
     hooks,
     getMasterKey,
     getVaultEpoch,
+    getPartSizeMib,
     maxUploads,
+    checkpointDir,
   }: DriveServerOptions) {
     this.index = index;
     this.hooks = hooks || {};
     this.storage = storage || null;
     this.tmpDir = tmpDir;
+    this.checkpointDir = checkpointDir || path.join(tmpDir, 'checkpoints');
     this.token = token || null;
     this.log = log || (() => {});
     this.onActivity = onActivity || (() => {});
     this.onTransferComplete = typeof onTransferComplete === 'function' ? onTransferComplete : () => {};
     this.getMasterKey = typeof getMasterKey === 'function' ? getMasterKey : () => null;
     this.getVaultEpoch = typeof getVaultEpoch === 'function' ? getVaultEpoch : () => 0;
+    this.getPartSizeMib = typeof getPartSizeMib === 'function' ? getPartSizeMib : () => 20;
     this.active = new Map();
     this._transferControls = new Map();
     this._tmpInUse = new Set();

@@ -56,9 +56,9 @@ export class AutoStartService {
       if (enabled) {
         const exePath = process.execPath.replace(/\\/g, '\\\\');
         execSync(`reg add "${key}" /v "${REG_VALUE_NAME}" /t REG_SZ /d "${exePath} --oculto" /f`, { windowsHide: true });
-      } else {
-        execSync(`reg delete "${key}" /v "${REG_VALUE_NAME}" /f`, { windowsHide: true });
+        return { ok: true };
       }
+      execSync(`reg delete "${key}" /v "${REG_VALUE_NAME}" /f`, { windowsHide: true });
       return { ok: true };
     } catch (err) {
       return { ok: false, error: String(err) };
@@ -87,10 +87,10 @@ Comment=Iniciar ${brand.appName} automaticamente no login
 X-GNOME-Autostart-enabled=true
 `;
         fs.writeFileSync(this._desktopFilePath, content, 'utf8');
-      } else {
-        if (fs.existsSync(this._desktopFilePath)) {
-          fs.unlinkSync(this._desktopFilePath);
-        }
+        return { ok: true };
+      }
+      if (fs.existsSync(this._desktopFilePath)) {
+        fs.unlinkSync(this._desktopFilePath);
       }
       return { ok: true };
     } catch (err) {

@@ -12,6 +12,7 @@ export interface FolderConfig {
 /** Telegram surface used by the folder sync. */
 export interface FolderTg {
   createChannel(title: string): Promise<ChatRef>;
+  ensureChannelNoAutoDelete?(ref: ChatRef): Promise<void>;
   renameChannel(ref: ChatRef, title: string): Promise<void>;
   forwardMessages(fromRef: ChatRef | null, ids: number[], toRef: ChatRef): Promise<Array<number | null>>;
   messagesExist(ref: ChatRef, ids: number[]): Promise<boolean[]>;

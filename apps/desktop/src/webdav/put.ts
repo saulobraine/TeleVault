@@ -1,12 +1,39 @@
-// PUT orchestrator: encrypt to temp, upload parts, commit index, roll back on failure.
+// PUT orchestrator: encrypt to temp, upload parts, commit index, roll back or preserve checkpoint on failure.
 import crypto = require('node:crypto');
 import * as cryptoMod from '../crypto';
 import { baseOf } from '../index-store';
 import { validatePutTarget, receiveAndEncryptPut, cleanupPutParts } from './put-receive';
-import { uploadEncryptedParts, rollbackUploadedParts } from './put-upload';
+import { uploadEncryptedParts, rollbackUploadedParts, createCheckpointStore } from './put-upload';
+import { checkpointPartsToIndexParts } from './upload-checkpoint';
 import { deleteOrphanParts } from './orphans';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { DriveContext, IsCancelledFn, PutState } from './types';
+import type { DriveContext, ErrorLike, IsCancelledFn, PutState } from './types';
+
+function isCancellationFailure(err: unknown, isCancelled: IsCancelledFn): boolean {
+  if (isCancelled()) return true;
+  return (err as ErrorLike)?.code === 'ECONNABORTED';
+}
+
+async function handlePutFailure(
+  ctx: DriveContext,
+  reqPath: string,
+  state: PutState,
+  isCancelled: IsCancelledFn,
+  err: unknown,
+): Promise<void> {
+  if (!isCancellationFailure(err, isCancelled)) return;
+  const store = createCheckpointStore(ctx);
+  if (state.uploadedParts.length > 0) {
+    await store.remove(reqPath);
+    await rollbackUploadedParts(ctx, state.uploadedParts, state.ref);
+    return;
+  }
+  const stale = await store.load(reqPath);
+  await store.remove(reqPath);
+  if (stale && stale.parts.length > 0 && ctx.storage && typeof ctx.storage.deleteMessages === 'function') {
+    await deleteOrphanParts(ctx.storage, ctx.index, ctx.log, checkpointPartsToIndexParts(stale));
+  }
+}
 
 export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: ServerResponse, reqPath: string): Promise<void> {
   const check = validatePutTarget(ctx, req, res, reqPath);
@@ -16,9 +43,14 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
   const startEpoch = ctx.getVaultEpoch();
   const fileId = crypto.randomUUID();
   const fileKey = cryptoMod.generateFileKey();
+  const wrappedKey = cryptoMod.wrapFileKey(masterKey, fileKey, fileId);
   const state: PutState = {
     fileId,
     fileKey,
+    wrappedKey,
+    startEpoch,
+    partSizeMib: 0,
+    contentSha256: '',
     tmpId: crypto.randomBytes(6).toString('hex'),
     partsMeta: [],
     uploadedParts: [],
@@ -77,14 +109,19 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
   });
 
   try {
-    const wrappedKey = cryptoMod.wrapFileKey(masterKey, fileKey, fileId);
     await receiveAndEncryptPut(ctx, req, state);
     const transfer = await uploadEncryptedParts(ctx, reqPath, state, isCancelled);
     if (isCancelled()) throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
     if (ctx.getVaultEpoch() !== startEpoch || !ctx.getMasterKey()) {
       throw Object.assign(new Error('O cofre foi bloqueado ou alterado durante o envio.'), { code: 'ELOCKED' });
     }
-    const oldParts = ctx.index.putFile(reqPath, { size: state.totalPlain, parts: state.uploadedParts, fileId, wrappedKey });
+    const oldParts = ctx.index.putFile(reqPath, {
+      size: state.totalPlain,
+      parts: state.uploadedParts,
+      fileId: state.fileId,
+      wrappedKey: state.wrappedKey!,
+    });
+    await createCheckpointStore(ctx).remove(reqPath);
     await deleteOrphanParts(ctx.storage!, ctx.index, ctx.log, oldParts);
     ctx.onTransferComplete({
       id: transfer.id,
@@ -101,10 +138,11 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     res.writeHead(check.existing ? 204 : 201);
     res.end();
   } catch (e) {
-    await rollbackUploadedParts(ctx, state.uploadedParts, state.ref);
+    await handlePutFailure(ctx, reqPath, state, isCancelled, e);
     throw e;
   } finally {
     fileKey.fill(0);
+    state.fileKey.fill(0);
     cleanupPutParts(ctx, state.partsMeta);
   }
 }

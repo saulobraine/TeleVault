@@ -50,6 +50,62 @@ function decryptIfAvailable(base64Value: string): string | undefined {
   }
 }
 
+function normalizeBotTokens(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const token = typeof item === 'string' ? item.trim() : '';
+    if (!token || seen.has(token)) continue;
+    seen.add(token);
+    out.push(token);
+  }
+  return out;
+}
+
+function parseBotTokensJson(raw: string): string[] {
+  try {
+    return normalizeBotTokens(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+interface StoredBotEntry {
+  id: string;
+  name: string;
+  token: string;
+}
+
+function normalizeStoredBots(raw: unknown): StoredBotEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: StoredBotEntry[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i] as Record<string, unknown> | null;
+    if (!item || typeof item !== 'object') continue;
+    const token = typeof item.token === 'string' ? item.token.trim() : '';
+    if (!token || seen.has(token)) continue;
+    seen.add(token);
+    const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `bot-${out.length + 1}`;
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : `Bot ${out.length + 1}`;
+    out.push({ id, name, token });
+  }
+  return out;
+}
+
+function parseBotsJson(raw: string): StoredBotEntry[] {
+  try {
+    return normalizeStoredBots(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+function migrateLegacyBotTokens(tokens: string[]): StoredBotEntry[] {
+  return tokens.map((token, idx) => ({ id: `bot-${idx + 1}`, name: `Bot ${idx + 1}`, token }));
+}
+
 export function loadConfig(file: string): ConfigStore {
   let raw: Record<string, unknown>;
   try {
@@ -60,14 +116,42 @@ export function loadConfig(file: string): ConfigStore {
 
   const data: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(raw)) {
+    if (key === 'botsEnc') {
+      const decrypted = decryptIfAvailable(String(value));
+      if (decrypted !== undefined) {
+        data.bots = parseBotsJson(decrypted);
+        continue;
+      }
+      data.botsEnc = value;
+      continue;
+    }
+    if (key === 'bots') {
+      data.bots = normalizeStoredBots(value);
+      continue;
+    }
+    if (key === 'botTokensEnc') {
+      const decrypted = decryptIfAvailable(String(value));
+      if (decrypted !== undefined) {
+        data.botTokens = parseBotTokensJson(decrypted);
+        continue;
+      }
+      data.botTokensEnc = value;
+      continue;
+    }
+    if (key === 'botTokens') {
+      data.botTokens = normalizeBotTokens(value);
+      continue;
+    }
     if (key.endsWith('Enc') && SECRET_KEYS.includes(key.slice(0, -3))) {
       const decrypted = decryptIfAvailable(String(value));
       // Keep the encrypted blob when decryption is unavailable so a later run can retry.
-      if (decrypted !== undefined) data[key.slice(0, -3)] = decrypted;
-      else data[key] = value;
+      data[decrypted !== undefined ? key.slice(0, -3) : key] = decrypted !== undefined ? decrypted : value;
       continue;
     }
     data[key] = value;
+  }
+  if (!Array.isArray(data.bots) && Array.isArray(data.botTokens) && data.botTokens.length > 0) {
+    data.bots = migrateLegacyBotTokens(data.botTokens as string[]);
   }
   return { file, data };
 }
@@ -77,6 +161,28 @@ export function saveConfig(store: ConfigStore): void {
   const output: Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(store.data)) {
+    if (key === 'bots') {
+      const bots = normalizeStoredBots(value);
+      if (bots.length === 0) continue;
+      const encrypted = encryptIfAvailable(JSON.stringify(bots));
+      if (encrypted !== undefined) {
+        output.botsEnc = encrypted;
+        continue;
+      }
+      output.bots = bots;
+      continue;
+    }
+    if (key === 'botTokens') {
+      const tokens = normalizeBotTokens(value);
+      if (tokens.length === 0) continue;
+      const encrypted = encryptIfAvailable(JSON.stringify(tokens));
+      if (encrypted !== undefined) {
+        output.botTokensEnc = encrypted;
+        continue;
+      }
+      output.botTokens = tokens;
+      continue;
+    }
     if (!SECRET_KEYS.includes(key) || value === undefined || value === null || value === '') {
       output[key] = value;
       continue;

@@ -18,7 +18,11 @@
     "dist:linux": "npm run compile && electron-builder --linux --publish never",
     "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "test": "npm run compile && node --test tests/**/*.test.js",
-    "test:rclone": "npm run compile && node -e \"const p=require('child_process').spawnSync(process.execPath,['--test','tests/**/*.test.js'],{stdio:'inherit',env:{...process.env,TELEDRIVE_TEST_RCLONE:'vendor/rclone.exe'}});process.exit(p.status??1);\""
+    "test:rclone": "npm run compile && node -e \"const p=require('child_process').spawnSync(process.execPath,['--test','tests/**/*.test.js'],{stdio:'inherit',env:{...process.env,TELEDRIVE_TEST_RCLONE:'vendor/rclone.exe'}});process.exit(p.status??1);\"",
+    "qa": "node scripts/qa-gate.js",
+    "visual": "node scripts/visual-capture.js",
+    "tokens": "node scripts/token-conformance.js",
+    "parity": "node scripts/visual-compare.js"
   },
   "build": {
     "appId": "com.televault.app",
@@ -32,6 +36,7 @@
       "renderer/**/*",
       "!renderer/**/*.ts",
       "assets/**/*",
+      "scripts/flood-probe.js",
       "package.json",
       "node_modules/**/*",
       "!**/*.map",
@@ -49,7 +54,18 @@
           "!televault-cfapi/target/**",
           "!televault-cfapi/src/**",
           "!televault-cfapi/Cargo.toml",
-          "!televault-cfapi/Cargo.lock"
+          "!televault-cfapi/Cargo.lock",
+          "!televault-shellext/target/**",
+          "!televault-shellext/src/**",
+          "!televault-shellext/Cargo.toml",
+          "!televault-shellext/Cargo.lock"
+        ]
+      },
+      {
+        "from": "assets",
+        "to": "assets",
+        "filter": [
+          "icon.ico"
         ]
       }
     ],
@@ -78,6 +94,7 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
+      "include": "build/installer.nsh",
       "artifactName": "TeleVault-${version}.${ext}"
     },
     "portable": {
@@ -106,6 +123,7 @@
     "@types/node": "^22.20.7",
     "electron": "45.5.0",
     "electron-builder": "^26.18.0",
+    "playwright": "^1.49.1",
     "semantic-release": "^25.0.9",
     "sharp": "^0.35.6",
     "typescript": "^5.9.3"

@@ -27,16 +27,40 @@
       <span id="titlebarUpdateLabel">Reiniciar para atualizar</span>
     </button>
   </div>
-  <div class="titlebar-controls">
-    <button class="win-btn" id="btnWinMin" title="Minimizar" aria-label="Minimizar">
-      <svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.3"/></svg>
-    </button>
-    <button class="win-btn" id="btnWinMax" title="Maximizar" aria-label="Maximizar">
-      <svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
-    </button>
-    <button class="win-btn win-close" id="btnWinClose" title="Fechar" aria-label="Fechar">
-      <svg viewBox="0 0 12 12"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5" stroke="currentColor" stroke-width="1.3"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5" stroke="currentColor" stroke-width="1.3"/></svg>
-    </button>
+  <div class="titlebar-right">
+    <div class="update-wrap" data-update-wrap>
+      <button type="button" class="titlebar-update-trigger" data-update-trigger aria-expanded="false" aria-haspopup="dialog" title="Atualizações do TeleVault">
+        <span class="dot-cyan-sm pulse" aria-hidden="true"></span>
+        <span id="titlebarUpdateTriggerLabel">Atualizações</span>
+      </button>
+      <div class="popover-panel update-popover hidden" data-update-popover role="dialog" aria-label="Atualizações do TeleVault">
+        <div class="popover-head">
+          <div>
+            <b id="updPopVersion">TeleVault</b>
+            <small id="updPopCurrent" class="mono-xs text-muted">Atual: —</small>
+          </div>
+          <span class="sec-chip">RELEASE</span>
+        </div>
+        <p class="hint" id="updPopStatus">Clique em verificar para consultar novas versões.</p>
+        <div class="actions-row">
+          <button type="button" class="prim" data-update-start>Verificar</button>
+          <button type="button" class="prim hidden" data-update-install>Reiniciar agora</button>
+          <button type="button" class="sec" data-update-close>Depois</button>
+        </div>
+      </div>
+    </div>
+    <div class="titlebar-controls">
+      <button class="win-btn" id="btnWinMin" title="Minimizar" aria-label="Minimizar">
+        <svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.3"/></svg>
+      </button>
+      <button class="win-btn" id="btnWinMax" title="Maximizar" aria-label="Maximizar">
+        <svg class="ico-max" viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+        <svg class="ico-restore" viewBox="0 0 12 12"><rect x="3.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.1"/><rect x="1.5" y="3.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+      </button>
+      <button class="win-btn win-close" id="btnWinClose" title="Fechar" aria-label="Fechar">
+        <svg viewBox="0 0 12 12"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5" stroke="currentColor" stroke-width="1.3"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5" stroke="currentColor" stroke-width="1.3"/></svg>
+      </button>
+    </div>
   </div>
 </header>
 
@@ -67,6 +91,27 @@
           </svg>
           <span class="nav-label">Unidade</span>
           <span class="nav-kbd">⌘1</span>
+        </button>
+        <button class="nav" data-tela="desbloquear">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="4" y="11" width="16" height="10" rx="2"/>
+            <path d="M8 11V7a4 4 0 0 1 8 0"/>
+          </svg>
+          <span class="nav-label">Cofre</span>
+        </button>
+        <button class="nav" data-tela="arquivos">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+          </svg>
+          <span class="nav-label">Arquivos</span>
+        </button>
+        <button class="nav" data-tela="transferencias">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="17 11 12 6 7 11"/>
+            <line x1="12" y1="6" x2="12" y2="18"/>
+            <polyline points="7 13 12 18 17 13"/>
+          </svg>
+          <span class="nav-label">Transferências</span>
         </button>
         <button class="nav" data-tela="sync">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -120,15 +165,29 @@
         </div>
         <span class="upload-sidebar-speed" id="sidebarUploadSpeed">0 MB/s</span>
       </div>
-      <div class="user-card" id="userCard">
-        <div class="user-left">
-          <div class="user-avatar" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg>
-            <span class="user-dot" id="userDot"></span>
+      <div class="profile-wrap" data-profile-wrap>
+        <div class="popover-panel profile-popover hidden" data-profile-popover role="menu" aria-label="Opções do perfil">
+          <div class="popover-head-col">
+            <b id="profilePopName">Desconectado</b>
+            <small id="profilePopMeta" class="mono-xs text-muted">ID: — · DataCenter: —</small>
           </div>
-          <div class="user-info" id="userInfo"><span>Desconectado</span></div>
+          <button type="button" class="ctx-menu-item" role="menuitem" data-profile-action="options">Opções da conta</button>
+          <button type="button" class="ctx-menu-item" role="menuitem" data-profile-action="lock">Bloquear cofre agora</button>
+          <div class="ctx-divider"></div>
+          <button type="button" class="ctx-menu-item danger" role="menuitem" data-profile-action="logout">Sair da conta</button>
         </div>
-        <svg class="user-more" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
+        <div class="user-card" id="userCard">
+          <div class="user-left">
+            <div class="user-avatar" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg>
+              <span class="user-dot" id="userDot"></span>
+            </div>
+            <div class="user-info" id="userInfo"><span>Desconectado</span></div>
+          </div>
+          <button type="button" class="user-more-btn" data-profile-trigger aria-expanded="false" aria-haspopup="menu" aria-label="Opções do perfil" title="Opções do perfil">
+            <svg class="user-more" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
+          </button>
+        </div>
       </div>
       <div class="footer-seal">
         <footer id="footerBrand">Armazenamento cifrado local</footer>
@@ -286,7 +345,7 @@
 
       <!-- Collapsible API Credentials Card (Always visible on Login) -->
       <div class="card card-api-sec" id="cardApiSec">
-        <div class="card-top api-header" id="btnToggleApiSec">
+        <div class="card-top api-header" id="btnToggleApiSec" role="button" tabindex="0" aria-expanded="true" aria-controls="security-specs-content">
           <div class="api-header-left">
             <div class="ico-box-sm" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
@@ -313,7 +372,7 @@
             <div class="actions-row"><button class="prim" id="btnSaveApi">Salvar credenciais</button></div>
           </div>
 
-          <div class="api-3cols">
+          <div class="api-3cols" id="security-specs-content">
             <div class="subcard">
               <span class="subcard-lbl flex-ico">
                 <svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M13 10h5M13 14h3M6 16c.5-1.5 2-2 3-2s2.5.5 3 2"/></svg>
@@ -404,99 +463,6 @@
         </div>
       </div>
 
-      <!-- Desbloquear Cofre (03-desbloquear-cofre.html) -->
-      <div class="vault-wrap hidden" id="wrapUnlockVault">
-        <div class="card card-vault-center" id="cardUnlockVault">
-          <div class="vault-top-row"></div>
-          <div class="vault-hero">
-            <div class="vault-shield-wrap">
-              <div class="vault-shield-glow" aria-hidden="true"></div>
-              <div class="vault-shield" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 6c1.4 0 2.5 1.1 2.5 2.5V11h.5a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h.5V9.5C9.5 8.1 10.6 7 12 7zm0 1.5c-.55 0-1 .45-1 1V11h2V9.5c0-.55-.45-1-1-1z"/></svg>
-                <span class="vault-check">
-                  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"><polyline points="2.5 6 5 8.5 9.5 3.5"/></svg>
-                </span>
-              </div>
-            </div>
-            <h1>Desbloquear cofre</h1>
-            <p class="hint" id="vaultUnlockHint">Insira sua chave de autenticação para derivar as credenciais AES-256-GCM e montar a unidade virtual segura.</p>
-          </div>
-
-          <div class="remote-banner hidden" id="remoteIndexNotice">
-            <div class="remote-banner-ico" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><path d="M12 13v5M9.5 15.5l2.5 2.5 2.5-2.5"/></svg>
-            </div>
-            <div class="remote-banner-body">
-              <div class="remote-banner-top">
-                <span>CANAL TELEGRAM SINCRONIZADO</span>
-                <span class="text-green flex-ico"><span class="dot-green-sm"></span> MTProto v2.0</span>
-              </div>
-              <p>Há um índice remoto cifrado no Telegram aguardando desbloqueio com a senha mestra.</p>
-              <div class="remote-banner-meta">
-                <span>Canal: <strong id="remoteChannelName">TeleVault Storage</strong></span>
-                <span>·</span>
-                <span>Chunks: <strong id="remoteChunks">0 itens</strong></span>
-                <span>·</span>
-                <span>Cifra: <strong class="text-green">AES-256-GCM</strong></span>
-              </div>
-            </div>
-          </div>
-
-          <div class="password-field-wrap">
-            <div class="password-field-top">
-              <label for="inpVaultUnlockPassword" class="flex-ico lbl-password">
-                <svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.85 12.15L19 4l2 2-2 2 1.5 1.5L19 11l-1.5-1.5"/></svg>
-                <span>Senha mestra do cofre</span>
-              </label>
-              <span class="strength-badge">
-                <svg class="ico-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/></svg>
-                <span>Força: 256 bits scrypt</span>
-              </span>
-            </div>
-            <div class="input-eye-box">
-              <svg class="ico-18 input-ico-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 18h18"/><path d="M6 8v5M3.8 9.2l4.4 2.6M8.2 9.2l-4.4 2.6"/><path d="M12 8v5M9.8 9.2l4.4 2.6M14.2 9.2l-4.4 2.6"/><path d="M18 8v5M15.8 9.2l4.4 2.6M20.2 9.2l-4.4 2.6"/></svg>
-              <input id="inpVaultUnlockPassword" type="password" placeholder="Digite sua senha de cifragem" autocomplete="current-password">
-              <button class="btn-eye" id="btnToggleUnlockPwd" type="button" title="Mostrar/ocultar senha" aria-label="Alternar visibilidade da senha">
-                <svg id="icoUnlockPwd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-              </button>
-            </div>
-          </div>
-
-          <div class="dpapi-row">
-            <label class="switch-row-base switch-toggle-row"><input type="checkbox" id="chkVaultUnlockRemember"><span><b>Lembrar neste computador (Windows DPAPI)</b><small>Criptografado pelo TPM 2.0 / Windows Hello</small></span></label>
-            <svg class="ico-finger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>
-          </div>
-          <p class="hint hidden" id="vaultUnlockDpapiHint">Armazenamento seguro (DPAPI) indisponível neste computador.</p>
-
-          <div class="vault-actions">
-            <button class="prim" id="btnVaultUnlock">
-              <svg class="ico-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
-              <span>Desbloquear cofre</span>
-              <span class="kbd-prim">↵ Enter</span>
-            </button>
-            <button class="sec" id="btnVaultImportUnlock">
-              <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6M9 15l3-3 3 3"/></svg>
-              <span>Importar arquivo de chave (.tvkey)</span>
-              <span class="kbd-inline">⌘O</span>
-            </button>
-          </div>
-          <div class="import-key-box hidden" id="boxImportUnlock">
-            <label>Senha do arquivo de chave<input id="inpImportPasswordUnlock" type="password" placeholder="Digite a senha do arquivo .tvkey" autocomplete="off"></label>
-            <div class="actions-row">
-              <button class="prim" id="btnConfirmImportUnlock">Confirmar importação</button>
-              <button class="sec" id="btnCancelImportUnlock">Cancelar</button>
-            </div>
-          </div>
-          <p class="error-inline hidden" id="vaultUnlockError"></p>
-
-          <div class="vault-footer-chips">
-            <span class="flex-ico"><span class="dot-green-sm"></span> Zero-Knowledge</span>
-            <span class="flex-ico"><svg class="ico-12 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg> scrypt KDF</span>
-            <span class="flex-ico"><svg class="ico-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg> Auto-bloqueio: 15 min</span>
-          </div>
-        </div>
-      </div>
-
       <!-- Ghosted Preview Panel (shown when vault is locked or unconfigured, Stitch 03) -->
       <div class="ghost-preview hidden" id="vaultGhostPreview">
         <div class="ghost-top">
@@ -504,7 +470,7 @@
             <svg class="ico-20 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="12" y1="7" x2="12" y2="11"/><line x1="12" y1="14" x2="12.01" y2="14"/></svg>
             <div>
               <b id="ghostTitle">Unidade T:\ (TeleVault) aguardando montagem</b>
-              <small>Driver WinFsp v2.0 · Sistema de Arquivos Virtual Cifrado</small>
+              <small id="driveEngineBadge">Cloud Files API (Nativo) · Sistema de Arquivos Virtual Cifrado</small>
             </div>
           </div>
           <span class="badge-err-sm flex-ico">
@@ -586,8 +552,8 @@
 
           <div class="drive-controls">
             <div class="drive-letter-wrap">
-              <label class="drive-letter" for="driveLetterSelect">Letra da unidade:</label>
-              <div class="select-wrap">
+              <label class="drive-letter" id="driveLetterLabel" for="driveLetterSelect">Letra da unidade:</label>
+              <div class="select-wrap" id="driveLetterSelectWrap">
                 <select id="driveLetterSelect"></select>
                 <svg class="select-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
               </div>
@@ -597,11 +563,16 @@
               </span>
             </div>
             <div class="drive-actions">
-              <button class="sec" id="btnVerifyIntegrity">
+              <button class="sec" id="btnVerifyIntegrity" data-stitch-id="btn-verify">
                 <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg>
                 <span>Verificar integridade</span>
               </button>
-              <button class="sec-danger hidden" id="btnUnmount">
+              <button class="sec" id="btnGoTransfers" data-stitch-id="btn-transfers" type="button">
+                <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="17 11 12 6 7 11"/><line x1="12" y1="6" x2="12" y2="18"/><polyline points="7 13 12 18 17 13"/></svg>
+                <span>Transferências</span>
+                <span class="kbd-inline">⌘3</span>
+              </button>
+              <button class="sec-danger hidden" id="btnUnmount" data-stitch-id="btn-unmount">
                 <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 5 5 14 19 14"/><line x1="5" y1="18" x2="19" y2="18"/></svg>
                 <span>Desmontar</span>
                 <span class="kbd-inline">⌥E</span>
@@ -610,7 +581,7 @@
                 <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 14h18"/></svg>
                 <span>Montar unidade</span>
               </button>
-              <button class="prim hidden" id="btnOpenDrive">
+              <button class="prim hidden" id="btnOpenDrive" data-stitch-id="btn-explorer">
                 <svg class="ico-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
                 <span>Abrir no Explorador</span>
                 <span class="kbd-prim">↵</span>
@@ -681,27 +652,68 @@
         </div>
       </div>
 
-      <!-- Transferências Card (Stitch 01) -->
-      <div class="card card-flush" id="cardTransfers">
-        <div class="card-header-bar">
-          <div class="transf-title">
-            <svg class="ico-20 text-cyan-bright" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="17 11 12 6 7 11"/><line x1="12" y1="6" x2="12" y2="18"/><polyline points="7 13 12 18 17 13"/></svg>
-            <h2>Transferências</h2>
+      <div class="notice-banner hidden" id="winfspNotice">
+        <span>Falta o componente <b>WinFsp</b>: sem ele a unidade só aceita arquivos de até 50 MB. Ele já vem junto com o <span id="brandWinfspNotice">TeleVault</span>, é só instalar (o Windows vai pedir permissão).</span>
+        <button class="prim" id="btnInstallWinfsp">Instalar WinFsp</button>
+      </div>
+    </section>
+
+    <!-- TELA: Transferências (Stitch "05-transferencias.html") -->
+    <section id="screenTransfers" class="screen hidden">
+      <div class="screen-header-row">
+        <div>
+          <div class="sync-title-row">
+            <h1>Transferências</h1>
             <span class="pill-active" id="activeTransfersPill"><span class="dot-cyan-sm pulse"></span> <span id="nActiveTransfers">0 ativas</span></span>
             <span class="pill-pending hidden" id="pendingSyncPill"><span class="dot-amber-sm" aria-hidden="true"></span> <span id="nPendingSync">0 para sincronizar</span></span>
           </div>
-          <div class="transf-toolbar">
-            <div class="transf-filters" id="transfFilters">
-              <button class="filter-btn active" data-filtro="todas" id="ftAll">Todas (0)</button>
-              <button class="filter-btn" data-filtro="upload" id="ftUploads">Uploads (0)</button>
-              <button class="filter-btn" data-filtro="download" id="ftDownloads">Downloads (0)</button>
-              <button class="filter-btn" data-filtro="concluida" id="ftCompleted">Concluídas (0)</button>
-            </div>
-            <div class="v-div" aria-hidden="true"></div>
-            <div class="search-mini">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input id="transfFilter" placeholder="Filtrar fila..." spellcheck="false">
-            </div>
+          <p class="hint">Fila de envio e download cifrado entre o cache local e os canais do Telegram.</p>
+        </div>
+        <div class="actions-row">
+          <span class="sec-chip" id="transfConcurrencyLabel">4 simultâneas</span>
+          <button type="button" class="sec" id="pauseAllBtn">
+            <svg class="ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            <span id="pauseAllLabel">Pausar tudo</span>
+          </button>
+          <button type="button" class="prim" id="clearCompletedBtn">
+            <svg class="ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="5" y1="8" x2="19" y2="8"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="9" y1="16" x2="15" y2="16"/></svg>
+            <span>Limpar concluídas</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="grid-layout">
+        <div class="kpi-number">
+          <div class="kpi-top"><span>ATIVAS AGORA</span></div>
+          <div><b id="kpiTransfActive">0</b><span class="kpi-sub">em andamento</span></div>
+        </div>
+        <div class="kpi-number">
+          <div class="kpi-top"><span>VELOCIDADE</span></div>
+          <div><b id="kpiTransfSpeed">0 B/s</b><span class="kpi-sub">agregada das lanes</span></div>
+        </div>
+        <div class="kpi-number">
+          <div class="kpi-top"><span>CONCLUÍDAS</span></div>
+          <div><b id="kpiTransfDone">0</b><span class="kpi-sub">no histórico</span></div>
+        </div>
+        <div class="kpi-number">
+          <div class="kpi-top"><span>NA FILA</span></div>
+          <div><b id="kpiTransfQueued">0</b><span class="kpi-sub">aguardando envio</span></div>
+        </div>
+      </div>
+
+      <div class="card card-flush" id="cardTransfers">
+        <div class="card-header-bar">
+          <div class="transf-filters" id="filterTabs" role="tablist" aria-label="Filtros da fila de transferências">
+            <button type="button" class="filter-btn filter-tab active" data-filter="all" id="ftAll">Todas (0)</button>
+            <button type="button" class="filter-btn filter-tab" data-filter="upload" id="ftUploads">Uploads (0)</button>
+            <button type="button" class="filter-btn filter-tab" data-filter="download" id="ftDownloads">Downloads (0)</button>
+            <button type="button" class="filter-btn filter-tab" data-filter="completed" id="ftCompleted">Concluídas (0)</button>
+            <button type="button" class="filter-btn filter-tab" data-filter="error" id="ftErrors">Erros (0)</button>
+          </div>
+          <div class="search-mini">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <label for="queueSearch" class="sr-only">Filtrar arquivos na fila</label>
+            <input id="queueSearch" placeholder="Filtrar arquivos na fila..." spellcheck="false" aria-label="Filtrar arquivos na fila">
           </div>
         </div>
         <div id="activityList" class="activity-list"><p class="empty-state">Nenhuma transferência agora.</p></div>
@@ -709,17 +721,268 @@
           <div class="transf-foot-left">
             <span class="flex-ico"><span class="dot-green-sm"></span> MTProto Socket: Ativo (pool de conexões)</span>
           </div>
-          <button class="link-cyan flex-ico" id="btnClearHistory">
-            <span>Limpar histórico concluído</span>
-            <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="8" x2="19" y2="8"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="9" y1="16" x2="15" y2="16"/></svg>
-          </button>
+          <span class="mono-dim">AES-256-GCM · SHA-256</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- TELA: Arquivos no Drive (Stitch "04-arquivos-drive.html") -->
+    <section id="screenFiles" class="screen hidden">
+      <div class="files-header-wrap">
+        <div class="screen-header-row">
+          <div class="sync-title-row">
+            <h1>Arquivos no Drive</h1>
+            <span class="badge-green-sm" id="filesMountBadge">UNIDADE T:\ MONTADA</span>
+          </div>
+          <div class="actions-row">
+            <button type="button" class="sec" id="btnFilesOpenExplorer">
+              <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+              <span>Abrir no Explorador</span>
+            </button>
+            <button type="button" class="prim" id="btn-open-upload">
+              <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>Enviar arquivos ou pastas</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="files-toolbar-row">
+          <nav aria-label="Breadcrumb" class="files-breadcrumb" id="drive-breadcrumb"></nav>
+          <div class="files-toolbar-controls">
+            <div class="search-mini files-search-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <label for="file-search" class="sr-only">Filtrar arquivos e pastas</label>
+              <input id="file-search" placeholder="Filtrar arquivos e pastas..." spellcheck="false" aria-label="Filtrar arquivos e pastas">
+              <span class="search-slash">⌘K</span>
+            </div>
+            <div class="view-toggle-group" role="group" aria-label="Modo de visualização">
+              <button type="button" class="view-toggle-btn active" id="btn-view-list" title="Visualização em Lista" aria-label="Visualização em Lista" aria-pressed="true">
+                <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+              </button>
+              <button type="button" class="view-toggle-btn" id="btn-view-grid" title="Visualização em Grade" aria-label="Visualização em Grade" aria-pressed="false">
+                <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
-      <div class="notice-banner hidden" id="winfspNotice">
-        <span>Falta o componente <b>WinFsp</b>: sem ele a unidade só aceita arquivos de até 50 MB. Ele já vem junto com o <span id="brandWinfspNotice">TeleVault</span>, é só instalar (o Windows vai pedir permissão).</span>
-        <button class="prim" id="btnInstallWinfsp">Instalar WinFsp</button>
+      <div class="files-split">
+        <aside class="files-sidebar">
+          <div class="files-sidebar-section">
+            <div class="files-sidebar-head">
+              <span class="lbl-upper">CANAIS PRIVADOS MAPEADOS</span>
+              <svg class="ico-13 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+            </div>
+            <div class="folder-tree" id="folder-tree"></div>
+          </div>
+
+          <div class="files-sidebar-section">
+            <span class="lbl-upper">FILTROS RÁPIDOS</span>
+            <div class="category-filters" id="category-filters">
+              <button type="button" class="cat-btn active" data-cat="Todos">Todos</button>
+              <button type="button" class="cat-btn" data-cat="Pastas">Pastas</button>
+              <button type="button" class="cat-btn" data-cat="Docs">Docs</button>
+              <button type="button" class="cat-btn" data-cat="Vídeos">Vídeos</button>
+              <button type="button" class="cat-btn" data-cat="Imagens">Imagens</button>
+              <button type="button" class="cat-btn" data-cat="Binários">Binários</button>
+            </div>
+          </div>
+
+          <div class="nvme-cache-card">
+            <div class="nvme-cache-top">
+              <span class="lbl-upper">CACHE LOCAL NVME</span>
+              <span class="mono-xs text-cyan" id="nvme-cache-usage">0,0 / 10 GB</span>
+            </div>
+            <div class="bar-track"><i id="nvme-cache-bar"></i></div>
+            <small class="hint">Política: LRU Automático</small>
+            <button type="button" class="sec full-w bg-high-btn" id="btn-clear-nvme-cache">
+              <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+              <span>Limpar cachê</span>
+            </button>
+          </div>
+        </aside>
+
+        <div class="files-main-pane" id="drive-drop-zone">
+          <div class="files-selection-bar hidden" id="files-selection-bar">
+            <span class="mono-xs text-cyan" id="files-selection-count">0 selecionados</span>
+            <div class="actions-row">
+              <button type="button" class="sec" id="btn-bulk-pin">Manter offline</button>
+              <button type="button" class="sec" id="btn-bulk-copy">Copiar caminhos</button>
+              <button type="button" class="sec" id="btn-bulk-clear">Limpar seleção</button>
+            </div>
+          </div>
+
+          <div id="filesList" class="files-scroll-host">
+            <div id="list-view-container" class="files-list-view">
+              <table class="files-table">
+                <thead>
+                  <tr>
+                    <th>Nome</th>
+                    <th>Tamanho</th>
+                    <th>Modificado</th>
+                    <th>Cifra / Integridade</th>
+                    <th>Estado</th>
+                    <th class="text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody id="file-table-body"></tbody>
+              </table>
+            </div>
+            <div id="grid-view-container" class="files-grid-view hidden">
+              <div id="file-grid-body" class="files-grid"></div>
+            </div>
+          </div>
+
+          <div id="drive-drop-overlay" class="drive-drop-overlay hidden">
+            <svg class="ico-20 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <b>Solte arquivos ou pastas aqui</b>
+            <p class="hint">Envio cifrado em AES-256-GCM para <span class="text-cyan" data-drop-dest>T:\</span></p>
+          </div>
+
+          <div class="card-footer-bar">
+            <div class="transf-foot-left">
+              <span class="flex-ico"><span class="dot-green-sm"></span> <span id="filesCount">0 itens</span></span>
+              <span class="mono-dim" id="filesPathLabel">/</span>
+            </div>
+            <span class="mono-dim">AES-256-GCM · SHA-256</span>
+          </div>
+        </div>
       </div>
+
+      <div id="upload-drop-modal" class="upload-modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Enviar arquivos ou pastas">
+        <div class="upload-modal-card">
+          <div class="card-top">
+            <div>
+              <h2>Enviar arquivos ou pastas</h2>
+              <small class="mono-xs text-muted">Destino: <span class="text-cyan" data-drop-dest>T:\</span></small>
+            </div>
+            <button type="button" class="ico-btn-sm" id="btn-close-upload-modal" title="Fechar" aria-label="Fechar modal de envio">
+              <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+          <div class="upload-dropzone-area" id="upload-dropzone-area">
+            <p class="hint">Arraste arquivos ou selecione do computador para criptografia local AES-256-GCM.</p>
+            <div class="actions-row">
+              <button type="button" class="sec" id="btn-pick-upload-files">Selecionar arquivos</button>
+              <button type="button" class="sec" id="btn-pick-upload-folders">Selecionar pasta</button>
+            </div>
+            <input type="file" id="upload-input-files" class="hidden" multiple aria-label="Selecionar arquivos para envio">
+            <input type="file" id="upload-input-folders" class="hidden" multiple webkitdirectory aria-label="Selecionar pasta para envio">
+          </div>
+          <div id="upload-queue-empty" class="hint">Nenhum arquivo ou pasta na fila de envio.</div>
+          <div id="upload-queue-list" class="upload-queue-list hidden"></div>
+          <div class="card-footer">
+            <span class="mono-xs text-muted">Zero-Knowledge · SHA-256</span>
+            <div class="actions-row">
+              <button type="button" class="sec" id="btn-cancel-upload-modal">Cancelar</button>
+              <button type="button" class="prim" id="btn-start-upload" disabled>Iniciar envio cifrado</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="file-context-menu" class="file-context-menu hidden" role="menu"></div>
+      <div id="file-action-toast" class="file-action-toast hidden" role="status" aria-live="polite">
+        <span class="dot-green-sm"></span>
+        <span data-toast-text></span>
+      </div>
+    </section>
+
+    <!-- TELA: Desbloquear Cofre (Stitch "TeleVault — Desbloquear Cofre") -->
+    <section id="screenUnlock" class="screen hidden">
+    <!-- Desbloquear Cofre (03-desbloquear-cofre.html) -->
+    <div class="vault-wrap hidden" id="wrapUnlockVault">
+      <div class="card card-vault-center" id="cardUnlockVault">
+        <div class="vault-top-row"></div>
+        <div class="vault-hero">
+          <div class="vault-shield-wrap">
+            <div class="vault-shield-glow" aria-hidden="true"></div>
+            <div class="vault-shield" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 6c1.4 0 2.5 1.1 2.5 2.5V11h.5a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h.5V9.5C9.5 8.1 10.6 7 12 7zm0 1.5c-.55 0-1 .45-1 1V11h2V9.5c0-.55-.45-1-1-1z"/></svg>
+              <span class="vault-check">
+                <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"><polyline points="2.5 6 5 8.5 9.5 3.5"/></svg>
+              </span>
+            </div>
+          </div>
+          <h1>Desbloquear cofre</h1>
+          <p class="hint" id="vaultUnlockHint">Insira sua chave de autenticação para derivar as credenciais AES-256-GCM e montar a unidade virtual segura.</p>
+        </div>
+
+        <div class="remote-banner hidden" id="remoteIndexNotice">
+          <div class="remote-banner-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><path d="M12 13v5M9.5 15.5l2.5 2.5 2.5-2.5"/></svg>
+          </div>
+          <div class="remote-banner-body">
+            <div class="remote-banner-top">
+              <span>CANAL TELEGRAM SINCRONIZADO</span>
+              <span class="text-green flex-ico"><span class="dot-green-sm"></span> MTProto v2.0</span>
+            </div>
+            <p>Há um índice remoto cifrado no Telegram aguardando desbloqueio com a senha mestra.</p>
+            <div class="remote-banner-meta">
+              <span>Canal: <strong id="remoteChannelName">TeleVault Storage</strong></span>
+              <span>·</span>
+              <span>Chunks: <strong id="remoteChunks">0 itens</strong></span>
+              <span>·</span>
+              <span>Cifra: <strong class="text-green">AES-256-GCM</strong></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="password-field-wrap">
+          <div class="password-field-top">
+            <label for="inpVaultUnlockPassword" class="flex-ico lbl-password">
+              <svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.85 12.15L19 4l2 2-2 2 1.5 1.5L19 11l-1.5-1.5"/></svg>
+              <span>Senha mestra do cofre</span>
+            </label>
+            <span class="strength-badge">
+              <svg class="ico-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/></svg>
+              <span>Força: 256 bits scrypt</span>
+            </span>
+          </div>
+          <div class="input-eye-box">
+            <svg class="ico-18 input-ico-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 18h18"/><path d="M6 8v5M3.8 9.2l4.4 2.6M8.2 9.2l-4.4 2.6"/><path d="M12 8v5M9.8 9.2l4.4 2.6M14.2 9.2l-4.4 2.6"/><path d="M18 8v5M15.8 9.2l4.4 2.6M20.2 9.2l-4.4 2.6"/></svg>
+            <input id="inpVaultUnlockPassword" type="password" placeholder="Digite sua senha de cifragem" autocomplete="current-password">
+            <button class="btn-eye" id="btnToggleUnlockPwd" type="button" title="Mostrar/ocultar senha" aria-label="Alternar visibilidade da senha">
+              <svg id="icoUnlockPwd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="dpapi-row">
+          <label class="switch-row-base switch-toggle-row"><input type="checkbox" id="dpapi-switch"><span><b>Lembrar neste computador (Windows DPAPI)</b><small>Criptografado pelo TPM 2.0 / Windows Hello</small></span></label>
+          <svg class="ico-finger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>
+        </div>
+        <p class="hint hidden" id="vaultUnlockDpapiHint">Armazenamento seguro (DPAPI) indisponível neste computador.</p>
+
+        <div class="vault-actions">
+          <button class="prim" id="btnVaultUnlock">
+            <svg class="ico-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
+            <span>Desbloquear cofre</span>
+            <span class="kbd-prim">↵ Enter</span>
+          </button>
+          <button class="sec" id="btnVaultImportUnlock">
+            <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6M9 15l3-3 3 3"/></svg>
+            <span>Importar arquivo de chave (.tvkey)</span>
+            <span class="kbd-inline">⌘O</span>
+          </button>
+        </div>
+        <div class="import-key-box hidden" id="boxImportUnlock">
+          <label>Senha do arquivo de chave<input id="inpImportPasswordUnlock" type="password" placeholder="Digite a senha do arquivo .tvkey" autocomplete="off"></label>
+          <div class="actions-row">
+            <button class="prim" id="btnConfirmImportUnlock">Confirmar importação</button>
+            <button class="sec" id="btnCancelImportUnlock">Cancelar</button>
+          </div>
+        </div>
+        <p class="error-inline hidden" id="vaultUnlockError"></p>
+
+        <div class="vault-footer-chips">
+          <span class="flex-ico"><span class="dot-green-sm"></span> Zero-Knowledge</span>
+          <span class="flex-ico"><svg class="ico-12 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg> scrypt KDF</span>
+          <span class="flex-ico"><svg class="ico-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg> Auto-bloqueio: 15 min</span>
+        </div>
+      </div>
+    </div>
     </section>
 
     <!-- TELA 4: Sincronizar (04-sincronizar.html) -->
@@ -781,12 +1044,12 @@
         </div>
         <p class="hint">Os arquivos recebidos ou enviados em cada chat são desmembrados em blocos cifrados e dispostos em subpastas inteligentes em tempo real:</p>
         <div class="grid-categories" aria-label="Categorias automáticas">
-          <div class="cat-card"><div class="cat-top"><span>📷</span><b>FOTOS</b></div><small>.jpg, .png, .raw, .webp</small><span id="catPhotos">0 itens</span></div>
-          <div class="cat-card"><div class="cat-top"><span>🎬</span><b>VÍDEOS</b></div><small>.mp4, .mkv, .mov, .avi</small><span id="catVideos">0 itens</span></div>
-          <div class="cat-card"><div class="cat-top"><span>🎵</span><b>ÁUDIO</b></div><small>.flac, .mp3, .ogg, .wav</small><span id="catAudio">0 itens</span></div>
-          <div class="cat-card"><div class="cat-top"><span>📄</span><b>DOCS</b></div><small>.pdf, .docx, .xlsx, .md</small><span id="catDocs">0 itens</span></div>
-          <div class="cat-card"><div class="cat-top"><span>⚡</span><b>BINÁRIOS</b></div><small>.exe, .msi, .iso, .sh</small><span id="catBinaries">0 itens</span></div>
-          <div class="cat-card"><div class="cat-top"><span>📦</span><b>ARQUIVOS</b></div><small>.zip, .tar.gz, .7z, .zst</small><span id="catOthers">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg><b>FOTOS</b></div><small>.jpg, .png, .raw, .webp</small><span id="catPhotos">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><svg class="ico-14 text-lav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="5" width="15" height="14" rx="2"/><polygon points="23 7 17 12 23 17 23 7"/></svg><b>VÍDEOS</b></div><small>.mp4, .mkv, .mov, .avi</small><span id="catVideos">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><svg class="ico-14 text-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><b>ÁUDIO</b></div><small>.flac, .mp3, .ogg, .wav</small><span id="catAudio">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg><b>DOCS</b></div><small>.pdf, .docx, .xlsx, .md</small><span id="catDocs">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg><b>BINÁRIOS</b></div><small>.exe, .msi, .iso, .sh</small><span id="catBinaries">0 itens</span></div>
+          <div class="cat-card"><div class="cat-top"><svg class="ico-14 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/></svg><b>ARQUIVOS</b></div><small>.zip, .tar.gz, .7z, .zst</small><span id="catOthers">0 itens</span></div>
         </div>
         <div class="sync-bar-actions">
           <div class="sync-status-wrap">
@@ -817,7 +1080,7 @@
           <p class="hint">Canais privados funcionam como volumes dedicados de armazenamento em nuvem no Telegram com histórico ilimitado e chave de partição única.</p>
           <div class="chats-list chats-folders" id="folderList"><p class="empty-state">Nenhuma pasta ainda. Crie uma pasta na unidade ou um canal privado no Telegram.</p></div>
           <div class="create-channel-row">
-            <input id="inpNewFolderChannel" placeholder="Nome do novo canal privado..." spellcheck="false">
+            <input id="inpNewFolderChannel" placeholder="Nome do novo canal privado..." spellcheck="false" aria-label="Nome do novo canal privado">
             <button class="sec" id="btnCreateFolderChannel">
               <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
               <span>Criar novo canal privado como pasta</span>
@@ -837,7 +1100,7 @@
             <div class="single-row">
               <div class="search-box-full">
                 <svg class="ico-16 search-ico-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                <input id="chatFilter" placeholder="Procurar conversa ou canal..." spellcheck="false">
+                <input id="chatFilter" placeholder="Procurar conversa ou canal..." spellcheck="false" aria-label="Filtrar conversas">
                 <span class="search-slash">/</span>
               </div>
               <button class="sec" id="btnSelectOwn">
@@ -964,7 +1227,7 @@
               </div>
               <div class="stepper-box">
                 <span>LIMITE:</span>
-                <input id="optCache" type="number" min="1" max="500" value="10">
+                <input id="optCache" type="number" min="1" max="500" value="10" aria-label="Limite de cache local em GB">
                 <span>GB</span>
                 <div class="stepper-arrows">
                   <button type="button" id="btnCacheUp" aria-label="Aumentar limite de cache">▲</button>
@@ -1000,14 +1263,37 @@
                   <small class="hint">Onde o TeleVault aparece no Explorer quando o modo nativo está ativo.</small>
                 </div>
                 <div class="flex-ico-gap8">
-                  <input id="optSyncRootPath" type="text" class="mono-val" style="min-width:280px" readonly aria-label="Caminho da pasta sincronizada">
+                  <input id="optSyncRootPath" type="text" class="mono-val" readonly aria-label="Caminho da pasta sincronizada">
                   <button type="button" class="sec" id="btnPickSyncRoot">Alterar…</button>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- Transferências simultâneas (ligado a opcoes.transfersSimultaneas) -->
+          <!-- Tamanho da parte lógica (ligado a opcoes.partSizeMib) -->
+          <div class="subcard-cache">
+            <div class="subcard-cache-top">
+              <div>
+                <div class="flex-ico-gap8">
+                  <b>Tamanho da parte do arquivo</b>
+                  <span class="badge-green-sm">1 PARTE = 1 MENSAGEM</span>
+                </div>
+                <small class="hint">Em quantos pedaços cada arquivo é dividido no Telegram (1 MB a 2048 MB). Pedaços menores recuperam mais rápido após falha; pedaços maiores geram menos mensagens. Acima de 2 GB o Telegram só aceita arquivos divididos.</small>
+              </div>
+              <span class="mono-val part-size-readout" id="optPartMibValue">20 MB</span>
+            </div>
+            <div class="part-size-slider-row">
+              <label for="optPartMib" class="sr-only">Tamanho da parte do arquivo em MB</label>
+              <input id="optPartMib" type="range" min="1" max="2048" step="1" value="20" class="part-size-slider" aria-label="Tamanho da parte do arquivo em MB">
+              <div class="calib-profile-seg" id="optPartMibSeg" role="group" aria-label="Atalhos de tamanho da parte do arquivo">
+                <button type="button" class="calib-profile-btn active" data-part-mib="20" aria-pressed="true">20 MB</button>
+                <button type="button" class="calib-profile-btn" data-part-mib="100" aria-pressed="false">100 MB</button>
+                <button type="button" class="calib-profile-btn" data-part-mib="512" aria-pressed="false">512 MB</button>
+                <button type="button" class="calib-profile-btn" data-part-mib="2048" aria-pressed="false">2 GB</button>
+              </div>
+            </div>
+          </div>
+
           <div class="subcard-cache">
             <div class="subcard-cache-top">
               <div>
@@ -1015,12 +1301,37 @@
                   <b>Transferências simultâneas</b>
                   <span class="badge-green-sm">Recomendado: 4-6</span>
                 </div>
-                <small class="hint">Define o paralelismo de uploads/downloads no driver. Valores acima de 6 podem acionar <code>FLOOD_WAIT</code> no Telegram.</small>
+                <small class="hint">Define o paralelismo de uploads/downloads no driver (1 a 100). Valores acima de 10 aumentam o risco de <code>FLOOD_WAIT</code> no Telegram.</small>
               </div>
               <div class="stepper-box stepper-pm">
                 <button type="button" class="pm-btn" id="btnTransfMinus" aria-label="Diminuir transferências simultâneas">−</button>
-                <input id="optTransfers" type="number" min="1" max="10" value="4" aria-label="Transferências simultâneas">
+                <label for="optTransfers" class="sr-only">Transferências simultâneas</label>
+                <input id="optTransfers" type="number" min="1" max="100" value="4" aria-label="Transferências simultâneas">
                 <button type="button" class="pm-btn" id="btnTransfPlus" aria-label="Aumentar transferências simultâneas">+</button>
+              </div>
+            </div>
+            <p class="notice-banner hidden" id="optTransfersFloodNotice" role="alert" aria-live="polite">
+              <span>Atenção: usar mais de 10 transferências simultâneas aumenta o risco de <code>FLOOD_WAIT</code> e rate-limit no Telegram.</span>
+            </p>
+          </div>
+
+          <div class="subcard-cache">
+            <div class="subcard-cache-top">
+              <div>
+                <div class="flex-ico-gap8">
+                  <b>Pool Multi-Bot (aceleração de upload)</b>
+                  <span class="badge-green-sm" id="optBotTokensBadge">0 bots</span>
+                </div>
+                <small class="hint">Opcional. Cole tokens de bots do Telegram (um por linha ou separados por vírgula) para acelerar envios em paralelo. <strong>Importante: os bots devem ser administradores do canal privado do cofre.</strong></small>
+              </div>
+            </div>
+            <div class="calib-rows">
+              <div id="optBotRepeaterList" class="bot-repeater-list" aria-label="Lista de bots aceleradores"></div>
+              <div class="actions-row">
+                <button type="button" class="sec" id="btnAddBotRow">+ Adicionar Bot</button>
+                <button type="button" class="prim" id="btnSaveBotTokens">Salvar bots</button>
+                <button type="button" class="sec" id="btnClearBotTokens">Limpar todos</button>
+                <span class="hint mono-val" id="optBotTokensStatus">Nenhum bot configurado</span>
               </div>
             </div>
           </div>
@@ -1076,11 +1387,11 @@
                     <b>Tamanho da parte</b>
                     <span class="badge-green-sm">Sugerido: 512</span>
                   </div>
-                  <small class="hint">Tamanho de cada bloco enviado. Menor = mais chamadas; maior = menos. Só mude se souber o motivo.</small>
+                  <small class="hint">Tamanho de cada bloco enviado. Menor = mais chamadas; maior = menos. Arquivos acima de 2 GB precisam de 1024 KiB ou mais (o Telegram limita a 4000 partes por arquivo).</small>
                 </div>
                 <div class="stepper-box stepper-pm">
                   <button type="button" class="pm-btn" data-step="-64" data-target="optPartSize" aria-label="Diminuir tamanho da parte">−</button>
-                  <input id="optPartSize" type="number" min="64" max="512" step="64" value="512" aria-label="Tamanho da parte em KiB">
+                  <input id="optPartSize" type="number" min="64" max="2048" step="64" value="512" aria-label="Tamanho da parte em KiB (até 2048)">
                   <span class="calib-unit">KiB</span>
                   <button type="button" class="pm-btn" data-step="64" data-target="optPartSize" aria-label="Aumentar tamanho da parte">+</button>
                 </div>
@@ -1675,7 +1986,7 @@
         </div>
         <div class="search-box-reg">
           <svg class="ico-16 search-ico-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input id="logFilter" placeholder="Filtrar por tag, hash ou processo... /" spellcheck="false">
+          <input id="logFilter" placeholder="Filtrar por tag, hash ou processo... /" spellcheck="false" aria-label="Filtrar registros">
           <span class="search-slash">/</span>
         </div>
       </div>
@@ -1771,11 +2082,21 @@
             <div><b class="text-green">Zero-Knowledge</b><small>E2EE Telegram Cloud</small></div>
           </div>
           <div class="v-div-24" aria-hidden="true"></div>
-          <button class="sec bg-high-btn" id="btnAuditExport">
-            <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span>Exportar</span>
-            <span class="kbd-inline">⌘E</span>
-          </button>
+          <div class="audit-export-wrap">
+            <button class="sec bg-high-btn" id="btnAuditExport" type="button">
+              <svg class="ico-16 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Exportar</span>
+              <span class="kbd-inline">⌘E</span>
+            </button>
+            <button class="sec bg-high-btn audit-export-caret" id="btnAuditExportMenu" type="button" aria-label="Escolher formato de exportação" aria-haspopup="menu" aria-expanded="false" title="Formatos de exportação">
+              <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div class="popover-panel audit-export-menu hidden" id="auditExportMenu" role="menu" aria-label="Formatos de exportação">
+              <button type="button" class="ctx-menu-item" role="menuitem" data-export-format="raw"><span>Arquivo RAW (.log)</span><span class="mono-xs text-muted">UTF-8</span></button>
+              <button type="button" class="ctx-menu-item" role="menuitem" data-export-format="merkle"><span>JSON Criptográfico</span><span class="mono-xs text-muted">Merkle Tree</span></button>
+              <button type="button" class="ctx-menu-item" role="menuitem" data-export-format="csv"><span>Auditoria CSV</span><span class="mono-xs text-muted">SIEM Sync</span></button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1842,7 +2163,7 @@
         <div class="aud-filters-right">
           <div class="search-box-reg search-box-aud">
             <svg class="ico-16 search-ico-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input id="auditFilter" placeholder="Filtrar por hash, chunk ID, nonce..." spellcheck="false">
+            <input id="auditFilter" placeholder="Filtrar por hash, chunk ID, nonce..." spellcheck="false" aria-label="Filtrar auditoria">
             <span class="search-slash">/</span>
           </div>
           <div class="aud-ctrl-pill">
@@ -2000,12 +2321,20 @@
 <script src="modules/auth-view.js"></script>
 <script src="modules/vault-view.js"></script>
 <script src="modules/drive-view.js"></script>
+<script src="modules/transfers-tracker.js"></script>
+<script src="modules/transfers-renderers.js"></script>
 <script src="modules/transfers-view.js"></script>
+<script src="modules/sync-renderers.js"></script>
 <script src="modules/sync-view.js"></script>
+<script src="modules/options-tuning.js"></script>
+<script src="modules/options-bots.js"></script>
 <script src="modules/options-view.js"></script>
 <script src="modules/updates-view.js"></script>
 <script src="modules/logs-view.js"></script>
 <script src="modules/audit-view.js"></script>
+<script src="modules/files-helpers.js"></script>
+<script src="modules/files-renderers.js"></script>
+<script src="modules/files-view.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

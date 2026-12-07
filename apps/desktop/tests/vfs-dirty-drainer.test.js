@@ -1,0 +1,246 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+
+const {
+  scanDirtyVfsEntries,
+  spawnVfsScanWorker,
+  markVfsEntryClean,
+  markVfsEntryCleanAsync,
+  VfsDirtyDrainer,
+} = require('../src/engine/vfs-dirty-drainer');
+const { uploadFileToDriveServer } = require('../src/main/ipc/upload-actions');
+const { TelemetryCollector } = require('../src/engine/telemetry-collector');
+
+function createVfsFixture(rootDir, relSegments, content, metaObj) {
+  const metaPath = path.join(rootDir, 'vfsMeta', ...relSegments);
+  const dataPath = path.join(rootDir, 'vfs', ...relSegments);
+  fs.mkdirSync(path.dirname(metaPath), { recursive: true });
+  fs.mkdirSync(path.dirname(dataPath), { recursive: true });
+  fs.writeFileSync(metaPath, JSON.stringify(metaObj));
+  if (content !== null) fs.writeFileSync(dataPath, content);
+  return { metaPath, dataPath };
+}
+
+test('scanDirtyVfsEntries encontra arquivos Dirty:true com colchetes [...] e ignora limpos ou sem dataPath', (t) => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-scan-'));
+  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+
+  const valid = createVfsFixture(
+    cacheDir,
+    ['：webdav{60LBI}', 'Cursos [2026]', 'aula [01].mp4'],
+    'video-bytes',
+    { Dirty: true, Size: 11 },
+  );
+  createVfsFixture(
+    cacheDir,
+    ['：webdav{60LBI}', 'limpo.txt'],
+    'ok',
+    { Dirty: false, Size: 2 },
+  );
+  createVfsFixture(
+    cacheDir,
+    ['：webdav{60LBI}', 'sem-dados.bin'],
+    null,
+    { Dirty: true, Size: 10 },
+  );
+
+  const found = scanDirtyVfsEntries(cacheDir);
+  assert.equal(found.length, 1);
+  assert.equal(found[0].metaPath, valid.metaPath);
+  assert.equal(found[0].dataPath, valid.dataPath);
+  assert.equal(found[0].remotePath, '/Cursos [2026]/aula [01].mp4');
+});
+
+test('VfsDirtyDrainer envia via MKCOL+PUT para DriveServer loopback, marca Dirty:false e mantem Dirty:true em erro', async (t) => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-drain-'));
+  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+
+  const okItem = createVfsFixture(
+    cacheDir,
+    ['：webdav{60LBI}', 'Pasta [A]', 'ok.txt'],
+    'conteudo-ok',
+    { Dirty: true },
+  );
+  const failItem = createVfsFixture(
+    cacheDir,
+    ['：webdav{60LBI}', 'Pasta [A]', 'falha.txt'],
+    'conteudo-fail',
+    { Dirty: true },
+  );
+
+  const puts = [];
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      if (req.method === 'PUT') {
+        const decoded = decodeURIComponent(req.url);
+        puts.push({ path: decoded, auth: req.headers.authorization, body: Buffer.concat(chunks).toString('utf8') });
+        if (decoded.endsWith('/falha.txt')) {
+          res.writeHead(500);
+          res.end('boom');
+          return;
+        }
+      }
+      res.writeHead(201);
+      res.end();
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const port = server.address().port;
+
+  const ensured = new Set();
+  const drainer = new VfsDirtyDrainer({
+    getCacheDir: () => cacheDir,
+    uploadFile: (entry) => uploadFileToDriveServer({ port, token: 'tok-vfs' }, entry.dataPath, entry.remotePath, ensured),
+    maxConcurrent: 2,
+    log: () => {},
+  });
+
+  // Idempotent double trigger while draining
+  const p1 = drainer.trigger();
+  const p2 = drainer.trigger();
+  await Promise.all([p1, p2]);
+
+  assert.equal(JSON.parse(fs.readFileSync(okItem.metaPath, 'utf8')).Dirty, false);
+  assert.equal(JSON.parse(fs.readFileSync(failItem.metaPath, 'utf8')).Dirty, true);
+  assert.ok(puts.some((p) => p.path === '/Pasta [A]/ok.txt' && p.auth === 'Bearer tok-vfs' && p.body === 'conteudo-ok'));
+});
+
+test('TelemetryCollector reflete queda de pendingSyncCount ao marcar Dirty:false mesmo em modo nativo', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-tel-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const cacheDir = path.join(dir, 'cache');
+
+  const item = createVfsFixture(
+    cacheDir,
+    ['：webdav{60LBI}', 'item.bin'],
+    'data',
+    { Dirty: true },
+  );
+
+  const collector = new TelemetryCollector();
+  const opts = {
+    dataDir: dir,
+    cacheDir,
+    index: { nodes: new Map() },
+    status: 'montado',
+    tg: null,
+    webdavServer: { active: new Map(), _uploadQueue: [] },
+    isStopping: () => false,
+    onChange: () => {},
+    isNativeMode: true,
+    nativePendingOps: 0,
+  };
+
+  collector.collect(opts);
+  await new Promise((r) => setTimeout(r, 100));
+  const before = collector.collect(opts);
+  assert.equal(before.pendingSyncCount, 1);
+
+  markVfsEntryClean(item.metaPath);
+  collector._pendingVfsScanAt = 0; // bypass 3s throttle for test
+  collector.collect(opts);
+  await new Promise((r) => setTimeout(r, 100));
+  const after = collector.collect(opts);
+  assert.equal(after.pendingSyncCount, 0);
+});
+
+test('VfsDirtyDrainer escaneia via worker_threads sem bloquear timer de 10ms na thread principal e limpa via markVfsEntryCleanAsync', async (t) => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-worker-'));
+  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+
+  const entries = [];
+  for (let i = 0; i < 60; i++) {
+    entries.push(createVfsFixture(
+      cacheDir,
+      ['：webdav{60LBI}', `Sub [${i % 5}]`, `file-${i}.bin`],
+      `payload-${i}`,
+      { Dirty: true },
+    ));
+  }
+
+  let timerTicks = 0;
+  const interval = setInterval(() => { timerTicks++; }, 10);
+  t.after(() => clearInterval(interval));
+
+  const uploaded = [];
+  const drainer = new VfsDirtyDrainer({
+    getCacheDir: () => cacheDir,
+    scanEntries: (dir) => spawnVfsScanWorker(dir),
+    uploadFile: async (entry) => {
+      uploaded.push(entry.remotePath);
+      await new Promise((r) => setTimeout(r, 2));
+    },
+    maxConcurrent: 4,
+    log: () => {},
+  });
+
+  await drainer.trigger();
+  assert.equal(uploaded.length, 60);
+  assert.ok(timerTicks >= 1, `expected main-thread 10ms timer to tick while worker scanned/drained, got ${timerTicks}`);
+
+  for (const item of entries) {
+    assert.equal(JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty, false);
+  }
+
+  const direct = createVfsFixture(cacheDir, ['：webdav{60LBI}', 'direct.bin'], 'x', { Dirty: true });
+  await markVfsEntryCleanAsync(direct.metaPath);
+  assert.equal(JSON.parse(fs.readFileSync(direct.metaPath, 'utf8')).Dirty, false);
+});
+
+test('VfsDirtyDrainer respeita getMaxConcurrent > 4 (ex.: 8) e escala dinamicamente via notifyConcurrencyChange', async (t) => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-dyn-'));
+  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+
+  const items = [];
+  for (let i = 0; i < 10; i++) {
+    items.push(createVfsFixture(cacheDir, ['：webdav{60LBI}', `file-${i}.bin`], `data-${i}`, { Dirty: true }));
+  }
+
+  let limit = 1;
+  let inFlight = 0;
+  let peakInFlight = 0;
+  const gates = [];
+
+  const drainer = new VfsDirtyDrainer({
+    getCacheDir: () => cacheDir,
+    scanEntries: async () => items.map((x, idx) => ({ metaPath: x.metaPath, dataPath: x.dataPath, remotePath: `/file-${idx}.bin` })),
+    getMaxConcurrent: () => limit,
+    uploadFile: () => new Promise((resolve) => {
+      inFlight++;
+      if (inFlight > peakInFlight) peakInFlight = inFlight;
+      gates.push(() => {
+        inFlight--;
+        resolve();
+      });
+    }),
+    log: () => {},
+  });
+
+  const drainPromise = drainer.trigger();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(inFlight, 1);
+
+  limit = 8;
+  drainer.notifyConcurrencyChange();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(inFlight, 8);
+  assert.equal(peakInFlight, 8);
+
+  while (gates.length > 0 || inFlight > 0) {
+    while (gates.length > 0) gates.shift()();
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  await drainPromise;
+  for (const item of items) {
+    assert.equal(JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty, false);
+  }
+});

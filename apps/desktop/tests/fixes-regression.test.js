@@ -27,7 +27,7 @@ test('handleRcloneOutput ignora erro benigno de symlink na raiz e preserva lastE
   assert.match(logs[0], /The service rclone has been started/);
 });
 
-test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning respeita potencias de 2 ate 512 KiB', async () => {
+test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning respeita potencias de 2 ate 2 MiB', async () => {
   const optionsSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'options-view.js'), 'utf8');
   const inputs = new Map();
   const makeInput = (id, value, min = '', max = '') => {
@@ -53,7 +53,7 @@ test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning re
   makeInput('optCache', '10', '1', '500');
   makeInput('optTransfers', '2', '1', '10');
   makeInput('optLanes', '2', '1', '8');
-  makeInput('optPartSize', '512', '64', '512');
+  makeInput('optPartSize', '512', '64', '2048');
   makeInput('optMinInterval', '170', '0', '60000');
   makeInput('optStartInterval', '250', '0', '60000');
   makeInput('optMaxInterval', '1000', '0', '60000');
@@ -76,7 +76,11 @@ test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning re
     setTimeout,
     clearTimeout,
   };
+  const optionsTuningSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'options-tuning.js'), 'utf8');
+  const optionsBotsSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'options-bots.js'), 'utf8');
   vm.createContext(sandbox);
+  vm.runInContext(optionsTuningSrc, sandbox);
+  vm.runInContext(optionsBotsSrc, sandbox);
   vm.runInContext(optionsSrc, sandbox);
 
   const savedPayloads = [];
@@ -115,8 +119,14 @@ test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning re
   assert.equal(inputs.get('optPartSize').value, '256');
   view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
   assert.equal(inputs.get('optPartSize').value, '512');
+  // 512 KiB já não é o teto: arquivos grandes precisam de partes maiores para
+  // não estourar o limite de 4000 partes do Telegram.
   view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
-  assert.equal(inputs.get('optPartSize').value, '512');
+  assert.equal(inputs.get('optPartSize').value, '1024');
+  view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
+  assert.equal(inputs.get('optPartSize').value, '2048');
+  view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
+  assert.equal(inputs.get('optPartSize').value, '2048', 'não passa de 2 MiB');
 });
 
 test('DriveServer pauseTransfer, resumeTransfer e cancelTransfer controlam upload ativo', async (t) => {
@@ -283,8 +293,12 @@ test('TransfersView conecta botões de pausar/retomar/cancelar e não inclui ite
     clearInterval: () => {},
   };
   sandbox.window = sandbox;
+  const transfersTrackerSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'transfers-tracker.js'), 'utf8');
+  const transfersRenderersSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'transfers-renderers.js'), 'utf8');
   vm.createContext(sandbox);
   vm.runInContext(domSrc, sandbox);
+  vm.runInContext(transfersTrackerSrc, sandbox);
+  vm.runInContext(transfersRenderersSrc, sandbox);
   vm.runInContext(transfersSrc, sandbox);
 
   const ipcCalls = [];

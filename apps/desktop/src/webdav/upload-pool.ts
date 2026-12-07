@@ -1,11 +1,9 @@
 // Concurrency gate for in-flight uploads (pause/resume excess slots on live limit changes).
+import { clampTransfers } from '../tuning';
 import type { IsCancelledFn, UploadSlot } from './types';
 
 export function clampMaxUploads(val: unknown): number {
-  if (val === undefined || val === null || val === '') return 4;
-  const parsed = Math.trunc(Number(val));
-  if (!Number.isFinite(parsed)) return 4;
-  return Math.max(1, Math.min(10, parsed));
+  return clampTransfers(val);
 }
 
 function createUploadSlot(): UploadSlot {
@@ -122,7 +120,7 @@ export class UploadPool {
       const shouldPause = i >= this.maxUploads;
       const wasPaused = slot.paused;
       if (shouldPause) slot.pause();
-      else slot.resume();
+      if (!shouldPause) slot.resume();
       if (slot.paused !== wasPaused) changed = true;
     }
     if (changed) this._onActivity();

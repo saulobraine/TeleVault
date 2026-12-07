@@ -19,6 +19,39 @@ namespace TeleVaultUI {
       this._dom.byId('btnCheckUpdates')!.onclick = () => this._checkUpdates();
       this._dom.byId('btnInstallUpdate')!.onclick = () => this._ipc.call(this._dom.byId('btnInstallUpdate'), 'installUpdate');
       this._dom.byId('btnTitlebarUpdate')!.onclick = () => this._ipc.call(this._dom.byId('btnTitlebarUpdate'), 'installUpdate');
+      this._bindPopover();
+    }
+
+    private _bindPopover(): void {
+      const wrap = this._dom.query('[data-update-wrap]');
+      const trigger = this._dom.query('[data-update-trigger]');
+      const popover = this._dom.query('[data-update-popover]');
+      if (!wrap || !trigger || !popover) return;
+      trigger.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const isOpen = popover.classList.toggle('hidden') === false;
+        trigger.setAttribute('aria-expanded', String(isOpen));
+      });
+      this._dom.query('[data-update-close]', popover)?.addEventListener('click', () => this._closePopover());
+      this._dom.query('[data-update-start]', popover)?.addEventListener('click', () => {
+        void this._checkUpdates();
+      });
+      this._dom.query('[data-update-install]', popover)?.addEventListener('click', () => {
+        void this._ipc.call(this._dom.query('[data-update-install]', popover), 'installUpdate');
+      });
+      document.addEventListener('click', (event) => {
+        if (!wrap.contains(event.target as Node)) this._closePopover();
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') this._closePopover();
+      });
+    }
+
+    private _closePopover(): void {
+      const trigger = this._dom.query('[data-update-trigger]');
+      const popover = this._dom.query('[data-update-popover]');
+      if (popover) popover.classList.add('hidden');
+      if (trigger) trigger.setAttribute('aria-expanded', 'false');
     }
 
     render(state: RendererState): void {
@@ -97,6 +130,17 @@ namespace TeleVaultUI {
       if (ready) {
         this._dom.setText('titlebarUpdateLabel', nextVer ? `Reiniciar para atualizar (${nextVer})` : 'Reiniciar para atualizar');
       }
+      this._syncPopover(status, nextVer, ready);
+    }
+
+    private _syncPopover(status: UpdateStatusState, nextVer: string, ready: boolean): void {
+      const currentVer = UpdatesView.formatVersion(this._store.state?.appVersion || this._store.state?.brand?.appVersion) || 'v1.4.0';
+      this._dom.setText('updPopVersion', nextVer ? `TeleVault ${nextVer}` : `TeleVault ${currentVer}`);
+      this._dom.setText('updPopCurrent', `Atual: ${currentVer}`);
+      this._dom.setText('updPopStatus', this._describeStatus(status, currentVer, nextVer).detail);
+      this._dom.setText('titlebarUpdateTriggerLabel', nextVer ? `Atualização ${nextVer}` : 'Atualizações');
+      const installBtn = this._dom.query('[data-update-install]');
+      if (installBtn) installBtn.classList.toggle('hidden', !ready);
     }
 
     private async _checkUpdates(): Promise<void> {

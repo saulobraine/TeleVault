@@ -3,57 +3,51 @@
 
 import fs = require('fs');
 import path = require('path');
-import http = require('node:http');
 import { spawn, ChildProcess } from 'child_process';
-import type { IndexStore as TypedIndexStore, IndexNode, IndexPart } from './index-store/index-store';
-import type { TelegramStorage } from './telegram';
-import type { DriveServer } from './webdav/server';
+import {
+  buildPlaceholdersFromIndex,
+  matchesWildcardPattern,
+  normalizeIndexDir,
+  parseSidecarEvent,
+  resolvePackagedResourcePath,
+  toCreatePlaceholderCommand,
+  toFetchPlaceholderEntry,
+} from './cfapi/protocol';
+import type {
+  CfApiConfig,
+  CfApiProgressEvent,
+  CfApiSidecarEvent,
+  CfApiStatusEvent,
+  FetchPlaceholderEntry,
+  PlaceholderInfo,
+} from './cfapi/protocol';
+import { hydrateRangeFromDriveServer } from './cfapi/hydrate-range';
 
-const PIPE_NAME = '\\\\.\\pipe\\televault-cfapi';
+export { matchesWildcardPattern };
+export type {
+  CfApiConfig,
+  CfApiProgressEvent,
+  CfApiSidecarEvent,
+  CfApiStatusEvent,
+  FetchPlaceholderEntry,
+  PlaceholderInfo,
+};
+
 const SYNC_ROOT_ID = 'TeleVaultSyncRoot';
 const SYNC_ROOT_DISPLAY = 'TeleVault';
-
-export interface CfApiConfig {
-  syncRootPath: string;
-  driveServer: DriveServer;
-  telegramStorage: TelegramStorage;
-  indexStore: TypedIndexStore;
-  log: (...args: unknown[]) => void;
-  onProgress?: (event: CfApiProgressEvent) => void;
-  onStatus?: (event: CfApiStatusEvent) => void;
-}
-
-export interface CfApiProgressEvent {
-  type: 'hydrate' | 'dehydrate' | 'pin' | 'unpin';
-  path: string;
-  bytesDone: number;
-  bytesTotal: number;
-}
-
-export interface CfApiStatusEvent {
-  path: string;
-  state: 'pinned' | 'hydrated' | 'dehydrated' | 'error';
-  message?: string;
-}
-
-export interface PlaceholderInfo {
-  path: string;
-  size: number;
-  encSize: number;
-  fileId: string;
-  partIndex: number;
-  chunkSize: number; // 20 MiB / 100 MiB / legacy 1.8 GB
-  isPartial: boolean;
-  blockIndex: number;
-}
 
 /** Manages Cloud Files API synchronization root and placeholders. */
 export class CfApiManager {
   private readonly config: CfApiConfig;
   private sidecar: ChildProcess | null = null;
-  private readonly pendingRequests = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  private readonly pendingRequests = new Map<number, {
+    resolve: (v: unknown) => void;
+    reject: (e: Error) => void;
+    timer?: NodeJS.Timeout;
+  }>();
   private requestId = 0;
   private isReady = false;
+  private stdoutBuffer = '';
 
   constructor(config: CfApiConfig) {
     this.config = config;
@@ -73,80 +67,202 @@ export class CfApiManager {
     if (!fs.existsSync(exePath)) {
       throw new Error(`Sidecar not found: ${exePath}`);
     }
-    this.sidecar = spawn(exePath, [], { stdio: ['pipe', 'pipe', 'inherit'] });
-    this.sidecar.stdout?.on('data', (data: Buffer) => this.handleSidecarMessage(data));
-    this.sidecar.on('exit', (code) => {
-      this.config.log(`CfApi sidecar exited with code ${code}`);
-      this.isReady = false;
+    const proc = spawn(exePath, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    this.attachSidecarListeners(proc);
+  }
+
+  /** Attach stdout, stderr, stdin error, and lifecycle listeners to a sidecar process. */
+  attachSidecarListeners(proc: ChildProcess): void {
+    this.sidecar = proc;
+    proc.stdout?.on('data', (data: Buffer) => this.handleSidecarMessage(data));
+    proc.stderr?.on('data', (data: Buffer) => this.handleSidecarStderr(data));
+    proc.stdin?.on('error', (err: NodeJS.ErrnoException) => {
+      const code = err.code ?? 'UNKNOWN';
+      this.config.log(`CfApi sidecar stdin error (${code}): ${err.message}`);
+      this.rejectAllPending(`Sidecar stdin error (${code}): ${err.message}`);
     });
-    this.sidecar.on('error', (err) => {
+    proc.on('exit', (code, signal) => {
+      this.config.log(`CfApi sidecar exited with code ${code}${signal ? ` (signal ${signal})` : ''}`);
+      this.rejectAllPending(`Sidecar exited with code ${code ?? 'null'}`);
+    });
+    proc.on('close', (code) => {
+      this.rejectAllPending(`Sidecar closed with code ${code ?? 'null'}`);
+    });
+    proc.on('error', (err) => {
       this.config.log(`CfApi sidecar error: ${err.message}`);
+      this.rejectAllPending(`Sidecar error: ${err.message}`);
     });
   }
 
-  /**
-   * Packaged Electron runs from inside app.asar, but extraResources are copied
-   * to <resources>/vendor. Prefer the unpacked install layout, fall back to the
-   * repo layout used in development.
-   */
+  private handleSidecarStderr(data: Buffer): void {
+    const text = data.toString().trim();
+    if (!text) return;
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed) this.config.log('[cfapi-stderr]', trimmed);
+    }
+  }
+
+  private rejectAllPending(reason: string): void {
+    this.isReady = false;
+    if (this.pendingRequests.size === 0) return;
+    const entries = [...this.pendingRequests.values()];
+    this.pendingRequests.clear();
+    for (const pending of entries) {
+      if (pending.timer) clearTimeout(pending.timer);
+      pending.reject(new Error(reason));
+    }
+  }
+
+  private canWriteToSidecar(): boolean {
+    const proc = this.sidecar;
+    const stdin = proc?.stdin;
+    if (!proc || proc.killed || proc.exitCode != null) return false;
+    return Boolean(stdin && stdin.writable && !stdin.destroyed);
+  }
+
   private resolveSidecarPath(): string {
     const rel = path.join('vendor', 'televault-cfapi', 'bin', 'televault-cfapi.exe');
+    const found = resolvePackagedResourcePath(rel, __dirname);
+    if (found) return found;
     const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-    const packaged = resourcesPath ? path.join(resourcesPath, rel) : null;
-    // ponytail: resourcesPath exists for packaged builds; dev keeps __dirname/../vendor.
-    const candidates = [packaged, path.join(__dirname, '..', rel)];
-    for (const candidate of candidates) {
-      if (candidate && fs.existsSync(candidate)) return candidate;
-    }
-    return packaged ?? path.join(__dirname, '..', rel);
+    return resourcesPath ? path.join(resourcesPath, rel) : path.join(__dirname, '..', rel);
+  }
+
+  private resolveIconResource(): string {
+    const found = resolvePackagedResourcePath(path.join('assets', 'icon.ico'), __dirname);
+    return found ? `${found},0` : '%SystemRoot%\\System32\\shell32.dll,0';
   }
 
   /** Handle JSON messages from sidecar. */
   private handleSidecarMessage(data: Buffer): void {
-    const lines = data.toString().trim().split('\n');
-    for (const line of lines) {
-      if (!line) continue;
-      try {
-        const msg = JSON.parse(line);
-        if (msg.ready) {
-          this.isReady = true;
-          this.config.log(`CfApi sidecar ready: ${JSON.stringify(msg)}`);
-        } else if (msg.id !== undefined) {
-          const pending = this.pendingRequests.get(msg.id);
-          if (pending) {
-            this.pendingRequests.delete(msg.id);
-            if (msg.ok) pending.resolve(msg.result);
-            else pending.reject(new Error(msg.error || 'Sidecar error'));
-          }
-        } else if (msg.progress) {
-          this.config.onProgress?.(msg.progress);
-        } else if (msg.status) {
-          this.config.onStatus?.(msg.status);
-        }
-      } catch (e) {
-        this.config.log('Failed to parse sidecar message:', line, (e as Error).message);
-      }
+    this.stdoutBuffer += data.toString();
+    const lines = this.stdoutBuffer.split('\n');
+    this.stdoutBuffer = lines.pop() ?? '';
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (trimmed) this.processSidecarLine(trimmed);
     }
+  }
+
+  private processSidecarLine(line: string): void {
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(line) as Record<string, unknown>;
+    } catch (e) {
+      this.config.log('Failed to parse sidecar message:', line, (e as Error).message);
+      return;
+    }
+    this.routeSidecarMessage(msg);
+  }
+
+  private routeSidecarMessage(msg: Record<string, unknown>): void {
+    if (msg.ready) {
+      this.isReady = true;
+      this.config.log(`CfApi sidecar ready: ${JSON.stringify(msg)}`);
+      return;
+    }
+    if (msg.rpc === 'fetchPlaceholders') {
+      this.handleFetchPlaceholdersRpc(msg);
+      return;
+    }
+    if (msg.id !== undefined) {
+      this.resolvePendingRequest(msg);
+      return;
+    }
+    if (msg.progress) {
+      this.config.onProgress?.(msg.progress as CfApiProgressEvent);
+      return;
+    }
+    if (msg.status) {
+      this.config.onStatus?.(msg.status as CfApiStatusEvent);
+      return;
+    }
+    const event = parseSidecarEvent(msg);
+    if (event) this.dispatchSidecarEvent(event);
+  }
+
+  private resolvePendingRequest(msg: Record<string, unknown>): void {
+    const id = Number(msg.id);
+    const pending = this.pendingRequests.get(id);
+    if (!pending) return;
+    this.pendingRequests.delete(id);
+    if (pending.timer) clearTimeout(pending.timer);
+    if (msg.ok) {
+      pending.resolve(msg.result);
+      return;
+    }
+    pending.reject(new Error(typeof msg.error === 'string' ? msg.error : 'Sidecar error'));
+  }
+
+  private handleFetchPlaceholdersRpc(msg: Record<string, unknown>): void {
+    const reqId = msg.reqId;
+    try {
+      const targetDir = normalizeIndexDir(msg.dir);
+      const nodes = this.config.indexStore.list(targetDir);
+      const entries = nodes
+        .map(toFetchPlaceholderEntry)
+        .filter((entry) => entry.name.length > 0 && matchesWildcardPattern(entry.name, msg.pattern));
+      this.writeSidecarMessage({ rpcReply: reqId, ok: true, entries });
+    } catch (err) {
+      this.writeSidecarMessage({
+        rpcReply: reqId,
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  private writeSidecarMessage(payload: Record<string, unknown>): void {
+    if (!this.canWriteToSidecar()) return;
+    const line = `${JSON.stringify(payload)}\n`;
+    try {
+      this.sidecar!.stdin!.write(line, (err) => {
+        if (!err) return;
+        this.config.log(`CfApi sidecar write failed: ${err.message}`);
+        this.rejectAllPending(`Sidecar write failed: ${err.message}`);
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.config.log(`CfApi sidecar write threw: ${msg}`);
+      this.rejectAllPending(`Sidecar write threw: ${msg}`);
+    }
+  }
+
+  private dispatchSidecarEvent(event: CfApiSidecarEvent): void {
+    this.config.onEvent?.(event);
+    if (event.event === 'fileClosed') { this.config.onFileClosed?.(event); return; }
+    if (event.event === 'dehydrateCompleted') { this.config.onDehydrateCompleted?.(event); return; }
+    if (event.event === 'deleteCompleted') { this.config.onDeleteCompleted?.(event); return; }
+    if (event.event === 'renameCompleted') { this.config.onRenameCompleted?.(event); return; }
+    if (event.event === 'hydrationProgress') { this.config.onHydrationProgress?.(event); return; }
+    this.config.onHydrationError?.(event);
   }
 
   /** Send command to sidecar and wait for response. Public so the runtime can forward in-sync state. */
   sendCommand(cmd: Record<string, unknown>): Promise<unknown> {
     return new Promise((resolve, reject) => {
-      if (!this.sidecar?.stdin?.writable) {
+      if (!this.canWriteToSidecar()) {
         reject(new Error('Sidecar not connected'));
         return;
       }
       const id = ++this.requestId;
       const payload = JSON.stringify({ id, ...cmd }) + '\n';
-      this.pendingRequests.set(id, { resolve, reject });
-      this.sidecar.stdin.write(payload);
-      // Timeout after 30s
-      setTimeout(() => {
-        if (this.pendingRequests.has(id)) {
-          this.pendingRequests.delete(id);
-          reject(new Error('Sidecar command timeout'));
-        }
+      const timer = setTimeout(() => {
+        if (!this.pendingRequests.has(id)) return;
+        this.pendingRequests.delete(id);
+        reject(new Error('Sidecar command timeout'));
       }, 30000);
+      this.pendingRequests.set(id, { resolve, reject, timer });
+      try {
+        this.sidecar!.stdin!.write(payload, (err) => {
+          if (!err) return;
+          this.rejectAllPending(`Sidecar write failed: ${err.message}`);
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.rejectAllPending(`Sidecar write threw: ${msg}`);
+      }
     });
   }
 
@@ -168,7 +284,7 @@ export class CfApiManager {
       path: this.config.syncRootPath,
       driveServerUrl: `http://127.0.0.1:${this.config.driveServer.port}`,
       token: this.config.driveServer.token ?? '',
-      iconResource: '%SystemRoot%\\System32\\shell32.dll,0',
+      iconResource: this.resolveIconResource(),
       hydrationPolicy: 'full',
       version: '1.0.0',
     });
@@ -184,70 +300,35 @@ export class CfApiManager {
     await this.disconnectSyncRoot();
   }
 
-  /** Create placeholders for all files in IndexStore (20/100 MiB chunks + legacy 1.8 GB). */
-  async createPlaceholdersFromIndex(): Promise<void> {
-    const placeholders = this.buildPlaceholdersFromIndex();
-    for (const ph of placeholders) {
-      await this.createPlaceholder(ph);
-    }
-    this.config.log(`Created ${placeholders.length} placeholders`);
-  }
-
   /**
-   * Create one filesystem placeholder per IndexStore file. Telegram's parts and
-   * the 20/100 MiB or legacy 1.8 GiB boundaries are storage details; exposing
-   * each part as a same-named placeholder would collide in NTFS. FETCH_DATA
-   * uses the WebDAV Range endpoint, which already joins/decrypts those parts.
+   * Create placeholders for all files in IndexStore.
+   *
+   * One failure must not abort the rest: a single path with an odd character or
+   * a missing parent used to reject the loop and leave the SyncRoot empty, while
+   * the old code still logged "Created N placeholders" because it counted what
+   * it had queued. Both are fixed: failures are collected and the log reports
+   * what actually landed.
    */
-  private buildPlaceholdersFromIndex(): PlaceholderInfo[] {
-    const result: PlaceholderInfo[] = [];
-    for (const node of this.config.indexStore.nodes.values()) {
-      if (node.type !== 'file' || !node.parts?.length) continue;
-      const size = node.size || node.parts.reduce((sum, part) => sum + (part.size || 0), 0);
-      const encSize = node.parts.reduce((sum, part) => sum + (part.encSize || part.size || 0), 0);
-      const policy = this.determineChunkSizes(size);
-      result.push({
-        // Sidecar paths are relative to the SyncRoot and also form the WebDAV path.
-        path: node.path.replace(/^[\\/]+/, ''),
-        size,
-        encSize,
-        fileId: node.fileId ?? node.path,
-        partIndex: 0,
-        chunkSize: policy.bodyChunk || size,
-        isPartial: size > policy.legacyThreshold,
-        blockIndex: 0,
-      });
+  async createPlaceholdersFromIndex(): Promise<void> {
+    const placeholders = buildPlaceholdersFromIndex(this.config.indexStore);
+    let created = 0;
+    const failures: string[] = [];
+    for (const ph of placeholders) {
+      try {
+        await this.createPlaceholder(ph);
+        created++;
+      } catch (err) {
+        // Keep the first few messages; a thousand identical lines help nobody.
+        if (failures.length < 5) failures.push(`${ph.path}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
-    return result;
+    const failed = placeholders.length - created;
+    this.config.log(`Placeholders: ${created}/${placeholders.length} criados${failed ? `, ${failed} falharam` : ''}`);
+    if (failures.length) this.config.log(`Falhas: ${failures.join(' | ')}`);
   }
 
-  private determineChunkSizes(fileSize: number): { headChunk: number; bodyChunk: number; tailChunk: number; legacyThreshold: number } {
-    // Legacy threshold: 1.8 GB (old format used single message up to this size)
-    const legacyThreshold = 1800 * 1024 * 1024;
-    if (fileSize <= legacyThreshold) {
-      return { headChunk: fileSize, bodyChunk: 0, tailChunk: 0, legacyThreshold };
-    }
-    // Modern chunking: 20 MiB head/tail, 100 MiB body
-    return {
-      headChunk: 20 * 1024 * 1024,
-      bodyChunk: 100 * 1024 * 1024,
-      tailChunk: 20 * 1024 * 1024,
-      legacyThreshold,
-    };
-  }
-
-  /** Create a single placeholder via sidecar. */
   private async createPlaceholder(ph: PlaceholderInfo): Promise<void> {
-    await this.sendCommand({
-      action: 'createPlaceholder',
-      path: ph.path,
-      fileId: ph.fileId,
-      partIndex: ph.partIndex,
-      blockIndex: ph.blockIndex,
-      size: ph.size,
-      encSize: ph.encSize,
-      chunkSize: ph.chunkSize,
-    });
+    await this.sendCommand(toCreatePlaceholderCommand(ph));
   }
 
   /**
@@ -255,43 +336,7 @@ export class CfApiManager {
    * part stitching and decryption; the sidecar uses the same loopback Range API.
    */
   async hydrateRange(fileId: string, _partIndex: number, _blockIndex: number, offset: number, length: number): Promise<Buffer> {
-    const node = [...this.config.indexStore.nodes.values()].find(
-      (candidate) => candidate.type === 'file' && candidate.fileId === fileId,
-    );
-    if (!node) throw new Error(`File not found in IndexStore: ${fileId}`);
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0) {
-      throw new Error('Invalid Fetch Data range');
-    }
-    if (length === 0) return Buffer.alloc(0);
-    if (!this.config.driveServer.port) throw new Error('DriveServer is not listening');
-
-    const remotePath = node.path.split('/').map(encodeURIComponent).join('/');
-    const url = new URL(remotePath.startsWith('/') ? remotePath : `/${remotePath}`, `http://127.0.0.1:${this.config.driveServer.port}`);
-    const headers: http.OutgoingHttpHeaders = { Range: `bytes=${offset}-${offset + length - 1}` };
-    const token = this.config.driveServer.token;
-    if (token) headers.Authorization = `Bearer ${token}`;
-
-    return new Promise<Buffer>((resolve, reject) => {
-      const request = http.get(url, { headers, timeout: 60_000 }, (response) => {
-        const chunks: Buffer[] = [];
-        response.on('data', (chunk: Buffer | Uint8Array) => chunks.push(Buffer.from(chunk)));
-        response.on('error', reject);
-        response.on('end', () => {
-          const body = Buffer.concat(chunks);
-          if (response.statusCode !== 206) {
-            reject(new Error(`DriveServer Range request failed: HTTP ${response.statusCode ?? 0}`));
-            return;
-          }
-          if (body.length !== length) {
-            reject(new Error(`DriveServer returned ${body.length} bytes for ${length}-byte range`));
-            return;
-          }
-          resolve(body);
-        });
-      });
-      request.on('timeout', () => request.destroy(new Error('DriveServer Range request timed out')));
-      request.on('error', reject);
-    });
+    return hydrateRangeFromDriveServer(this.config.indexStore, this.config.driveServer, fileId, offset, length);
   }
 
   /** Dehydrate (free space) a placeholder range. */

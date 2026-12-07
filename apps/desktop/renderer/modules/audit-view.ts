@@ -20,6 +20,7 @@ namespace TeleVaultUI {
     private _paused: boolean;
     private _clearedAfterId: string | null;
     private _clearedAfterTs: number;
+    private _expandedIds: Set<string>;
 
     constructor({ dom, ipc, toast }: SimpleViewDeps) {
       this._dom = dom;
@@ -33,6 +34,7 @@ namespace TeleVaultUI {
       this._paused = false;
       this._clearedAfterId = null;
       this._clearedAfterTs = 0;
+      this._expandedIds = new Set<string>();
     }
 
     bind(): void {
@@ -130,17 +132,62 @@ namespace TeleVaultUI {
 
     private _buildEventRow(rawEv: AuditEventRaw): HTMLElement {
       const ev = AuditView.normalizeEvent(rawEv)!;
+      const expanded = this._expandedIds.has(ev.id);
+      const wrap = document.createElement('div');
+      wrap.className = 'aud-entry-wrap';
+      wrap.dataset.id = ev.id;
+
       const btn = document.createElement('button');
+      btn.type = 'button';
       btn.className = 'aud-row' + (ev.id === this._selectedId ? ' active' : '');
       btn.dataset.id = ev.id;
+      btn.setAttribute('aria-expanded', String(expanded));
       btn.append(
+        Icons.chevronRight('ico-13 aud-chevron'),
         this._makeSpan('aud-ts', `[${new Date(ev.ts).toLocaleTimeString('pt-BR')}]`),
         this._makeSpan(`aud-lvl${LEVEL_CLASS[ev.level] || ''}`, `[${ev.level}]`),
         this._makeSpan(`aud-cat${AuditView.categoryClass(ev.category)}`, `[${ev.category}]`),
         this._makeSpan('aud-det', ev.detail)
       );
-      btn.onclick = () => this.selectEvent(rawEv);
-      return btn;
+      btn.onclick = () => this._onRowClick(rawEv, ev.id, wrap, btn);
+
+      wrap.append(btn, this._buildRowAccordion(ev, expanded));
+      return wrap;
+    }
+
+    private _onRowClick(rawEv: AuditEventRaw, id: string, wrap: HTMLElement, btn: HTMLButtonElement): void {
+      const nextExpanded = !this._expandedIds.has(id);
+      if (nextExpanded) this._expandedIds.add(id);
+      if (!nextExpanded) this._expandedIds.delete(id);
+      btn.setAttribute('aria-expanded', String(nextExpanded));
+      const panel = wrap.querySelector('.aud-row-accordion');
+      if (panel) panel.classList.toggle('hidden', !nextExpanded);
+      this.selectEvent(rawEv);
+    }
+
+    private _buildRowAccordion(ev: NormalizedAuditEvent, expanded: boolean): HTMLElement {
+      const panel = document.createElement('div');
+      panel.className = `aud-row-accordion${expanded ? '' : ' hidden'}`;
+      const grid = document.createElement('div');
+      grid.className = 'aud-acc-grid';
+      grid.append(
+        this._buildAccItem('Nonce', ev.meta.nonce || '—'),
+        this._buildAccItem('Tag GCM / MAC', ev.meta.mac || ev.hmac || '—'),
+        this._buildAccItem('Merkle PrevHash', ev.prevHash || 'GENESIS'),
+        this._buildAccItem('Hash SHA-256', ev.hash || '—'),
+        this._buildAccItem('Algoritmo / Bloco', `${ev.meta.algorithm || 'AES-256-GCM'} · ${ev.meta.chunkId || '#' + ev.id}`)
+      );
+      panel.appendChild(grid);
+      return panel;
+    }
+
+    private _buildAccItem(label: string, value: string): HTMLElement {
+      const cell = document.createElement('div');
+      cell.className = 'aud-acc-item';
+      const lbl = this._makeSpan('aud-acc-lbl', label);
+      const val = this._makeSpan('aud-acc-val mono-xs', value);
+      cell.append(lbl, val);
+      return cell;
     }
 
     private _makeSpan(className: string, text: string): HTMLSpanElement {
@@ -215,6 +262,32 @@ namespace TeleVaultUI {
       this._dom.byId('btnAuditVerify')!.onclick = () => this._verifyChain();
       this._dom.byId('btnAuditVerifyItem')!.onclick = () => this._verifySelectedItem();
       this._dom.byId('btnAuditExport')!.onclick = () => this._exportAudit();
+      this._bindExportMenu();
+    }
+
+    private _bindExportMenu(): void {
+      const trigger = this._dom.byId('btnAuditExportMenu');
+      const menu = this._dom.byId('auditExportMenu');
+      if (!trigger || !menu) return;
+      trigger.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const isOpen = menu.classList.toggle('hidden') === false;
+        trigger.setAttribute('aria-expanded', String(isOpen));
+      });
+      for (const btn of this._dom.queryAll('[data-export-format]', menu)) {
+        btn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          menu.classList.add('hidden');
+          trigger.setAttribute('aria-expanded', 'false');
+          void this._exportAudit(btn.dataset.exportFormat || 'merkle');
+        });
+      }
+      document.addEventListener('click', (event) => {
+        if (!menu.contains(event.target as Node) && event.target !== trigger) {
+          menu.classList.add('hidden');
+          trigger.setAttribute('aria-expanded', 'false');
+        }
+      });
     }
 
     private _toggleAutoScroll(): void {
@@ -280,8 +353,11 @@ namespace TeleVaultUI {
       this._toast.show(ok ? `Evento #${res.id} verificado.` : `Falha ao verificar #${res.id}.`, !ok);
     }
 
-    private async _exportAudit(): Promise<void> {
-      const res = await this._ipc.call<AuditExportResult>(this._dom.byId('btnAuditExport'), 'auditoriaExportar');
+    private async _exportAudit(format?: string): Promise<void> {
+      const payload = format ? { format } : undefined;
+      const res = payload
+        ? await this._ipc.call<AuditExportResult>(this._dom.byId('btnAuditExport'), 'auditoriaExportar', payload)
+        : await this._ipc.call<AuditExportResult>(this._dom.byId('btnAuditExport'), 'auditoriaExportar');
       if (res && !res.cancelled) {
         this._toast.show(`Auditoria exportada em ${res.fileName} (${res.count} eventos).`);
       }
@@ -306,24 +382,17 @@ namespace TeleVaultUI {
     static normalizeEvent(ev: AuditEventRaw | null | undefined): NormalizedAuditEvent | null {
       if (!ev) return null;
       return {
-        id: String(ev.id),
-        ts: ev.timestamp || ev.ts || Date.now(),
-        level: AuditView.inferLevel(ev),
-        category: ev.category || ev.type || 'CRYPTO',
-        detail: ev.message || ev.detail || '—',
-        hash: ev.eventHash || ev.hash || '—',
-        prevHash: ev.prevHash || 'GENESIS',
-        hmac: ev.hmac || '',
-        meta: ev.metadata || ev.meta || {},
-        verified: ev.verified !== false,
+        id: String(ev.id), ts: ev.timestamp || ev.ts || Date.now(), level: AuditView.inferLevel(ev),
+        category: ev.category || ev.type || 'CRYPTO', detail: ev.message || ev.detail || '—',
+        hash: ev.eventHash || ev.hash || '—', prevHash: ev.prevHash || 'GENESIS',
+        hmac: ev.hmac || '', meta: ev.metadata || ev.meta || {}, verified: ev.verified !== false,
       };
     }
 
     static inferLevel(ev: AuditEventRaw): string {
       if (ev.level) return ev.level;
       if (ev.verified === false || /FAIL|ERRO/i.test(ev.type || '')) return 'ERR';
-      if (/WARN/i.test(ev.type || '')) return 'WARN';
-      return 'OK';
+      return /WARN/i.test(ev.type || '') ? 'WARN' : 'OK';
     }
   }
 }

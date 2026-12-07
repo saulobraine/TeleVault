@@ -22,6 +22,12 @@ export interface SyncStateEntry {
   readonly state: SyncState;
   readonly since: number;
   readonly attempts: number;
+  /** mtime of the last local write seen for this path (conflict detection). */
+  readonly lastChangeAt?: number;
+  /** mtime of the last remote change seen for this path, if any. */
+  readonly remoteChangeAt?: number | null;
+  /** True while another process holds the file open for writing. */
+  readonly openHandle?: boolean;
 }
 
 /** Per-path state table; `attempts` counts consecutive not-in-sync marks. */
@@ -31,9 +37,43 @@ export class SyncStateTracker {
   mark(path: string, state: SyncState, now: number = Date.now()): SyncStateEntry {
     const prev = this._entries.get(path);
     const attempts = state === 'not-in-sync' ? (prev ? prev.attempts + 1 : 1) : 0;
-    const entry: SyncStateEntry = { state, since: now, attempts };
+    const entry: SyncStateEntry = {
+      state,
+      since: now,
+      attempts,
+      // Carry observation fields forward: they describe the file, not the state.
+      lastChangeAt: prev?.lastChangeAt,
+      remoteChangeAt: prev?.remoteChangeAt,
+      openHandle: prev?.openHandle,
+    };
     this._entries.set(path, entry);
     return entry;
+  }
+
+  /** Records the last local write mtime, keeping the current state. */
+  observeLocalChange(path: string, mtimeMs: number | null, openHandle = false): void {
+    const prev = this._entries.get(path);
+    this._entries.set(path, {
+      state: prev?.state ?? 'unknown',
+      since: prev?.since ?? Date.now(),
+      attempts: prev?.attempts ?? 0,
+      lastChangeAt: mtimeMs ?? undefined,
+      remoteChangeAt: prev?.remoteChangeAt ?? null,
+      openHandle,
+    });
+  }
+
+  /** Records a remote-side change, used by the conflict policy. */
+  observeRemoteChange(path: string, at: number | null): void {
+    const prev = this._entries.get(path);
+    this._entries.set(path, {
+      state: prev?.state ?? 'unknown',
+      since: prev?.since ?? Date.now(),
+      attempts: prev?.attempts ?? 0,
+      lastChangeAt: prev?.lastChangeAt,
+      remoteChangeAt: at,
+      openHandle: prev?.openHandle ?? false,
+    });
   }
 
   stateOf(path: string): SyncState {
@@ -125,4 +165,18 @@ export function resolveRenameRace(input: RenameRaceInput): RenameAction {
   const gap = Math.abs(input.remoteAt - input.localAt);
   if (gap <= windowMs) return 'conflict-copy';
   return input.remoteAt > input.localAt ? 'apply-remote' : 'apply-local';
+}
+
+/**
+ * Sibling name for a conflict copy: local edits keep the original name and the
+ * remote version is preserved under a timestamped sibling, so neither is lost.
+ */
+export function conflictCopyPath(path: string, at: number): string {
+  const stamp = new Date(at).toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  const dir = slash >= 0 ? path.slice(0, slash + 1) : '';
+  const name = slash >= 0 ? path.slice(slash + 1) : path;
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0) return `${dir}${name} (conflito ${stamp})`;
+  return `${dir}${name.slice(0, dot)} (conflito ${stamp})${name.slice(dot)}`;
 }

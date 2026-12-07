@@ -10,7 +10,7 @@ import type { TelegramStorage, DialogEntry, FindIndexResult } from '../telegram'
 import type { EngineConfig } from './engine-types';
 
 export interface CoordinatorFolders {
-  list(): Array<{ chave: string; path: string; title: string; off: boolean; apagado: boolean; arquivos: number }>;
+  list(): Array<{ chave: string; path: string; title: string; off: boolean; apagado: boolean; arquivos: number; bytes: number }>;
   topLevelFolder(path: unknown): string | null;
   entryFor(top: string | null): FolderChannelEntry | null;
   folderMap(): Record<string, FolderChannelEntry>;

@@ -183,12 +183,13 @@ namespace TeleVaultUI {
 
     private _toggleMainVaultPanels(loggedIn: boolean, status: VaultStatus, lockedOrMissing: boolean, remoteLocked: boolean): void {
       this._dom.toggleHidden('wrapCreateVault', !(loggedIn && status === 'sem-cofre'));
+      // Unlock has its own screen now; only the inner card toggles.
       this._dom.toggleHidden('wrapUnlockVault', !(loggedIn && status === 'bloqueado'));
       this._dom.toggleHidden('vaultGhostPreview', !lockedOrMissing);
       this._dom.toggleHidden('vaultDiagStrip', !lockedOrMissing);
       this._dom.toggleHidden('driveHero', lockedOrMissing);
       this._dom.toggleHidden('driveGrid', lockedOrMissing);
-      this._dom.toggleHidden('cardTransfers', lockedOrMissing);
+      // Transfers moved to its own screen; the drive no longer hosts the card.
       this._dom.toggleHidden('remoteIndexNotice', !remoteLocked);
     }
 
@@ -204,7 +205,7 @@ namespace TeleVaultUI {
 
     private _syncAllDpapiOptions(vault: VaultState, changed: boolean, status: VaultStatus): void {
       this._syncDpapiOption('chkVaultCreateRemember', 'vaultCreateDpapiHint', vault.canRemember, false, changed && status === 'sem-cofre');
-      this._syncDpapiOption('chkVaultUnlockRemember', 'vaultUnlockDpapiHint', vault.canRemember, vault.remembered, changed && status === 'bloqueado');
+      this._syncDpapiOption('dpapi-switch', 'vaultUnlockDpapiHint', vault.canRemember, vault.remembered, changed && status === 'bloqueado');
       this._syncDpapiOption('chkVaultChangeRemember', 'vaultChangeDpapiHint', vault.canRemember, vault.remembered, changed && status === 'desbloqueado');
       this._syncDpapiOption('chkVaultImportOptionsRemember', 'vaultImportOptionsDpapiHint', vault.canRemember, vault.remembered, changed);
     }
@@ -320,7 +321,7 @@ namespace TeleVaultUI {
       try {
         const res = await this._ipc.call(this._dom.byId('btnVaultUnlock'), 'vaultDesbloquear', {
           password,
-          remember: this._isRememberChecked('chkVaultUnlockRemember'),
+          remember: this._isRememberChecked('dpapi-switch'),
         });
         if (res) this._toast.show('Cofre desbloqueado.');
       } finally {
@@ -370,7 +371,7 @@ namespace TeleVaultUI {
     private _bindImportFlows(): void {
       const configs = [
         { cardId: 'cardCreateVault', openBtnId: 'btnVaultImportCreate', boxId: 'boxImportCreate', inputId: 'inpImportPasswordCreate', confirmBtnId: 'btnConfirmImportCreate', cancelBtnId: 'btnCancelImportCreate', rememberChkId: 'chkVaultCreateRemember' },
-        { cardId: 'cardUnlockVault', openBtnId: 'btnVaultImportUnlock', boxId: 'boxImportUnlock', inputId: 'inpImportPasswordUnlock', confirmBtnId: 'btnConfirmImportUnlock', cancelBtnId: 'btnCancelImportUnlock', rememberChkId: 'chkVaultUnlockRemember' },
+        { cardId: 'cardUnlockVault', openBtnId: 'btnVaultImportUnlock', boxId: 'boxImportUnlock', inputId: 'inpImportPasswordUnlock', confirmBtnId: 'btnConfirmImportUnlock', cancelBtnId: 'btnCancelImportUnlock', rememberChkId: 'dpapi-switch' },
         { cardId: 'cardVaultOptions', openBtnId: 'btnVaultImportOptions', boxId: 'boxImportOptions', inputId: 'inpImportPasswordOptions', confirmBtnId: 'btnConfirmImportOptions', cancelBtnId: 'btnCancelImportOptions', rememberChkId: 'chkVaultImportOptionsRemember' },
       ];
       for (const cfg of configs) {
@@ -381,22 +382,12 @@ namespace TeleVaultUI {
     }
 
     private _bindEnterShortcuts(): void {
-      const pairs = [
-        ['inpVaultCreateConfirm', 'btnVaultSetup'],
-        ['inpVaultUnlockPassword', 'btnVaultUnlock'],
-        ['inpVaultChangeConfirm', 'btnVaultChangePassword'],
-      ];
+      const pairs = [['inpVaultCreateConfirm', 'btnVaultSetup'], ['inpVaultUnlockPassword', 'btnVaultUnlock'], ['inpVaultChangeConfirm', 'btnVaultChangePassword']];
       for (const [inputId, btnId] of pairs) {
-        this._bindEnter(inputId, btnId);
+        this._dom.byId<HTMLInputElement>(inputId)?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') this._dom.byId(btnId)!.click();
+        });
       }
-    }
-
-    private _bindEnter(inputId: string, btnId: string): void {
-      const el = this._dom.byId<HTMLInputElement>(inputId);
-      if (!el) return;
-      el.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') this._dom.byId(btnId)!.click();
-      });
     }
   }
 }

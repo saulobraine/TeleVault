@@ -6,55 +6,27 @@ import type { VaultMeta, EncryptedEnvelope, ImportedVaultKey } from '../crypto';
 import type { IndexStore, IndexJson } from '../index-store';
 import type { TelegramStorage } from '../telegram';
 import type { EngineConfig } from './engine-types';
+import {
+  type RemoteLockedIndex,
+  type VaultState,
+  type RekeyState,
+  type ImportTransaction,
+  sanitizeVaultMeta,
+  buildVaultMeta,
+  readKdf,
+  rewrapAllFileKeys,
+  resolveImportedVaultMeta,
+} from './vault-key-ops';
+import {
+  exportVaultPayload,
+  importIntoRemoteLocked,
+  importIntoExistingVault,
+  importIntoFreshVault,
+  rollbackVaultImport,
+  importVaultPayload,
+} from './vault-import-export';
 
-/** A remote index that arrived encrypted while the vault was locked. */
-export interface RemoteLockedIndex {
-  msgId: number;
-  rawBuf: Buffer;
-  kdf?: unknown;
-  [key: string]: unknown;
-}
-
-function sanitizeVaultMeta(vm: unknown): VaultMeta | null {
-  if (!vm || typeof vm !== 'object' || Array.isArray(vm)) return null;
-  const rawSp = (vm as Record<string, unknown>).scryptParams;
-  const sp = rawSp && typeof rawSp === 'object' && !Array.isArray(rawSp) ? rawSp as Record<string, unknown> : null;
-  const scryptParams = sp
-    ? { N: Number(sp.N), r: Number(sp.r), p: Number(sp.p) }
-    : { ...cryptoMod.DEFAULT_SCRYPT_PARAMS };
-  if (!Number.isInteger(scryptParams.N) || scryptParams.N <= 0 || !Number.isInteger(scryptParams.r) || scryptParams.r <= 0 || !Number.isInteger(scryptParams.p) || scryptParams.p <= 0) {
-    Object.assign(scryptParams, cryptoMod.DEFAULT_SCRYPT_PARAMS);
-  }
-  const toStr = (v: unknown): string => (typeof v === 'string' ? v : Buffer.isBuffer(v) ? v.toString('base64') : '');
-  const rawKc = (vm as Record<string, unknown>).keyCheck;
-  const keyCheck = rawKc && typeof rawKc === 'object' && !Array.isArray(rawKc) ? {
-    v: Number((rawKc as Record<string, unknown>).v ?? 1),
-    iv: toStr((rawKc as Record<string, unknown>).iv),
-    tag: toStr((rawKc as Record<string, unknown>).tag),
-    ct: toStr((rawKc as Record<string, unknown>).ct),
-  } : null;
-  if (!keyCheck) return null;
-  return {
-    v: Number((vm as Record<string, unknown>).v ?? 1),
-    salt: toStr((vm as Record<string, unknown>).salt),
-    scryptParams,
-    keyCheck,
-    updatedAt: Number.isFinite((vm as Record<string, unknown>).updatedAt) ? Number((vm as Record<string, unknown>).updatedAt) : Date.now(),
-  };
-}
-
-function buildVaultMeta(salt: Buffer, scryptParams: Record<string, unknown>, masterKey: Buffer): VaultMeta {
-  const N = Number(scryptParams.N);
-  const r = Number(scryptParams.r);
-  const p = Number(scryptParams.p);
-  return {
-    v: 1,
-    salt: salt.toString('base64'),
-    scryptParams: { N, r, p },
-    keyCheck: cryptoMod.createKeyCheck(masterKey),
-    updatedAt: Date.now(),
-  };
-}
+export { type RemoteLockedIndex, type VaultState, sanitizeVaultMeta };
 
 export interface VaultManagerDeps {
   index: IndexStore;
@@ -76,17 +48,8 @@ export interface VaultManagerDeps {
   onLockUnmount: () => Promise<void>;
 }
 
-export interface VaultState {
-  status: string;
-  configured: boolean;
-  unlocked: boolean;
-  remembered: boolean;
-  canRemember: boolean;
-  remoteLocked: boolean;
-}
-
 export class VaultManager {
-  private readonly deps: VaultManagerDeps;
+  readonly deps: VaultManagerDeps;
   masterKey: Buffer | null;
   vaultEpoch: number;
   pendingRememberedKey: Buffer | null;
@@ -147,10 +110,11 @@ export class VaultManager {
     const vm = this.deps.index.meta.vault;
     if (vm && vm.keyCheck && cryptoMod.verifyMasterKey(this.pendingRememberedKey, vm.keyCheck)) {
       this.masterKey = this.pendingRememberedKey;
-    } else {
-      this.pendingRememberedKey.fill(0);
-      delete cfg.masterKey;
+      this.pendingRememberedKey = null;
+      return;
     }
+    this.pendingRememberedKey.fill(0);
+    delete cfg.masterKey;
     this.pendingRememberedKey = null;
   }
 
@@ -285,17 +249,7 @@ export class VaultManager {
   }
 
   _rewrapAllFileKeys(oldKey: Buffer, newKey: Buffer): [string, EncryptedEnvelope][] {
-    const rewrapped: [string, EncryptedEnvelope][] = [];
-    for (const [key, node] of this.deps.index.nodes.entries()) {
-      if (node.type !== 'file' || !node.wrappedKey) continue;
-      const fileKey = cryptoMod.unwrapFileKey(oldKey, node.wrappedKey as EncryptedEnvelope, node.fileId as string);
-      try {
-        rewrapped.push([key, cryptoMod.wrapFileKey(newKey, fileKey, node.fileId as string)]);
-      } finally {
-        fileKey.fill(0);
-      }
-    }
-    return rewrapped;
+    return rewrapAllFileKeys(this.deps.index, oldKey, newKey);
   }
 
   _validateChangePasswordInputs(currentPassword: string, newPassword: string): VaultMeta {
@@ -398,31 +352,11 @@ export class VaultManager {
   }
 
   async exportPayload(exportPassword?: string): Promise<{ json: string; encrypted: boolean }> {
-    if (!this.masterKey) throw new Error('Desbloqueie o cofre antes de exportar a chave.');
-    const vaultMeta = this.deps.index.meta.vault || this.deps.getConfig().vault;
-    if (!vaultMeta || !vaultMeta.keyCheck) throw new Error('Cofre ainda não configurado.');
-    const epochBefore = this.vaultEpoch;
-    const keyCopy = Buffer.from(this.masterKey);
-    try {
-      const json = await cryptoMod.exportVaultKeyPayload(keyCopy, vaultMeta, exportPassword);
-      if (this.vaultEpoch !== epochBefore || !this.masterKey) {
-        throw new Error('Exportação cancelada: o cofre foi bloqueado durante a operação.');
-      }
-      return { json, encrypted: typeof exportPassword === 'string' && exportPassword.length > 0 };
-    } finally {
-      keyCopy.fill(0);
-    }
+    return exportVaultPayload(this, exportPassword);
   }
 
   _resolveImportedVaultMeta(imported: ImportedVaultKey, importedKey: Buffer): VaultMeta | null {
-    const existing = imported.vault;
-    const validExisting = existing
-      && typeof existing.salt === 'string'
-      && existing.salt.length > 0
-      && existing.keyCheck
-      && cryptoMod.verifyMasterKey(importedKey, existing.keyCheck);
-    if (validExisting) return sanitizeVaultMeta(existing);
-    return sanitizeVaultMeta(buildVaultMeta(cryptoMod.generateSalt(), { ...cryptoMod.DEFAULT_SCRYPT_PARAMS }, importedKey));
+    return resolveImportedVaultMeta(imported, importedKey);
   }
 
   async _importIntoRemoteLocked(
@@ -431,38 +365,7 @@ export class VaultManager {
     remember?: boolean,
     tx?: ImportTransaction,
   ): Promise<Record<string, unknown>> {
-    const remote = this.remoteLockedIndex;
-    if (!remote) throw new Error('Nenhum índice remoto bloqueado.');
-    let data: IndexJson;
-    try {
-      data = cryptoMod.decryptIndexPayload(importedKey, remote.rawBuf);
-    } catch {
-      throw new Error('A chave importada não decifra o índice remoto deste cofre.');
-    }
-    if (data.meta?.vault?.keyCheck && !cryptoMod.verifyMasterKey(importedKey, data.meta.vault.keyCheck)) {
-      throw new Error('A chave importada não corresponde ao verificador do cofre.');
-    }
-    const rawVaultMeta = data.meta?.vault || imported.vault;
-    const vaultMeta = rawVaultMeta ? sanitizeVaultMeta(rawVaultMeta) : null;
-    if (vaultMeta) data = { ...data, meta: { ...(data.meta || {}), vault: vaultMeta } };
-    const cfg = this.deps.getConfig();
-    if (tx) tx.configMutated = true;
-    cfg.lastBackupMsgId = remote.msgId;
-    if (vaultMeta) cfg.vault = vaultMeta;
-    this._applyRememberOption(importedKey, remember);
-    this.deps.saveConfig(cfg);
-    if (tx) tx.configSaved = true;
-    if (tx) tx.indexMutated = true
-    this.deps.index.fromJSON(data);
-    this.deps.index.saveNow()
-    this.deps.writeBaseIndex(data)
-    this._swapMasterKey(importedKey)
-    this.remoteLockedIndex = null
-    if (tx) tx.committed = true
-    this.deps.log(`Chave importada, cofre desbloqueado e índice restaurado (${this.deps.index.stats().files} arquivos).`)
-    this.deps.emit()
-    await this.deps.triggerAutoMount()
-    return this.deps.getVaultState()
+    return importIntoRemoteLocked(this, imported, importedKey, remember, tx);
   }
 
   async _importIntoExistingVault(
@@ -470,21 +373,7 @@ export class VaultManager {
     remember?: boolean,
     tx?: ImportTransaction,
   ): Promise<Record<string, unknown>> {
-    const cfg = this.deps.getConfig()
-    const vaultMeta = this.deps.index.meta.vault || cfg.vault
-    if (!vaultMeta || !vaultMeta.keyCheck || !cryptoMod.verifyMasterKey(importedKey, vaultMeta.keyCheck)) {
-      throw new Error('A chave importada não corresponde a este cofre.')
-    }
-    if (tx) tx.configMutated = true
-    this._applyRememberOption(importedKey, remember)
-    this.deps.saveConfig(cfg)
-    if (tx) tx.configSaved = true
-    this._swapMasterKey(importedKey)
-    if (tx) tx.committed = true
-    this.deps.log('Cofre desbloqueado via chave importada.')
-    this.deps.emit()
-    this.deps.onUnlockedConnected()
-    return this.deps.getVaultState()
+    return importIntoExistingVault(this, importedKey, remember, tx);
   }
 
   async _importIntoFreshVault(
@@ -493,91 +382,14 @@ export class VaultManager {
     remember?: boolean,
     tx?: ImportTransaction,
   ): Promise<Record<string, unknown>> {
-    const vaultMeta = this._resolveImportedVaultMeta(imported, importedKey)
-    const cfg = this.deps.getConfig()
-    if (tx) tx.configMutated = true
-    cfg.vault = vaultMeta
-    this._applyRememberOption(importedKey, !!remember)
-    this.deps.saveConfig(cfg)
-    if (tx) tx.configSaved = true
-    if (tx) tx.indexMutated = true
-    this.deps.index.meta.vault = vaultMeta
-    this.deps.index.rev++
-    this.deps.index.saveNow()
-    this._swapMasterKey(importedKey)
-    if (tx) tx.committed = true
-    if (this.deps.index.onChange) this.deps.index.onChange()
-    if (this.deps.hasPeer()) this.deps.backupNow().catch((e) => this.deps.log('Backup após importação falhou:', (e as Error).message))
-    this.deps.audit('KEY_IMPORT', 'Cofre configurado e desbloqueado via chave importada', {})
-    this.deps.log('Cofre configurado e desbloqueado via chave importada.')
-    this.deps.emit()
-    await this.deps.triggerAutoMount()
-    return this.deps.getVaultState()
+    return importIntoFreshVault(this, imported, importedKey, remember, tx);
   }
 
   _rollbackImport(tx: ImportTransaction, importedKey: Buffer): void {
-    if (tx.committed) return
-    if (tx.indexMutated) this.deps.index.fromJSON(tx.prevIndexJson)
-    if (tx.configMutated) {
-      this.deps.setConfig(tx.prevConfig)
-      if (tx.configSaved) {
-        try { this.deps.saveConfig(tx.prevConfig); } catch {}
-      }
-    }
-    if (this.masterKey !== importedKey) importedKey.fill(0)
+    rollbackVaultImport(this, tx, importedKey);
   }
 
-  async importPayload({ rawText, exportPassword, remember }: { rawText?: string | Buffer; exportPassword?: string; remember?: boolean } = {}): Promise<Record<string, unknown>> {
-    if (!rawText || (typeof rawText !== 'string' && !Buffer.isBuffer(rawText))) {
-      throw new Error('Conteúdo de chave inválido.')
-    }
-    const epochBefore = this.vaultEpoch
-    const imported = await cryptoMod.importVaultKeyPayload(rawText, exportPassword)
-    const importedKey = imported.masterKey
-    const tx: ImportTransaction = {
-      prevConfig: { ...this.deps.getConfig() },
-      prevIndexJson: this.deps.index.toJSON(),
-      indexMutated: false,
-      configMutated: false,
-      configSaved: false,
-      committed: false,
-    }
-    try {
-      if (this.vaultEpoch !== epochBefore) throw new Error('Importação cancelada: o estado do cofre mudou durante a operação.')
-      if (this.remoteLockedIndex) return await this._importIntoRemoteLocked(imported, importedKey, remember, tx)
-      if (this.status() !== 'sem-cofre') return await this._importIntoExistingVault(importedKey, remember, tx)
-      return await this._importIntoFreshVault(imported, importedKey, remember, tx)
-    } catch (e) {
-      this._rollbackImport(tx, importedKey)
-      throw e
-    }
+  async importPayload(opts: { rawText?: string | Buffer; exportPassword?: string; remember?: boolean } = {}): Promise<Record<string, unknown>> {
+    return importVaultPayload(this, opts);
   }
 }
-
-interface RekeyState {
-  prevVaultMeta: VaultMeta | null | undefined;
-  prevConfig: EngineConfig;
-  prevWraps: [string, EncryptedEnvelope][];
-  mutated: boolean;
-  configSaved: boolean;
-  committed: boolean;
-}
-
-interface ImportTransaction {
-  prevConfig: EngineConfig;
-  prevIndexJson: IndexJson;
-  indexMutated: boolean;
-  configMutated: boolean;
-  configSaved: boolean;
-  committed: boolean;
-}
-
-/** Reads a KDF tag that may be raw VaultMeta, JSON, or absent. */
-function readKdf(raw: unknown): VaultMeta | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as Record<string, unknown>;
-  if (typeof obj.salt !== 'string') return null;
-  return sanitizeVaultMeta(obj);
-}
-
-export { sanitizeVaultMeta };

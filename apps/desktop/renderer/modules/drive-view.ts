@@ -19,6 +19,10 @@ namespace TeleVaultUI {
       this._dom.byId('btnMount')!.onclick = () => this._mount();
       this._dom.byId('btnOpenDrive')!.onclick = () => this._ipc.raw.abrirUnidade();
       this._dom.byId('btnInstallWinfsp')!.onclick = () => this._installWinfsp();
+      this._dom.byId('btnGoTransfers')?.addEventListener('click', () => {
+        const btn = this._dom.query('.nav[data-tela="transferencias"]');
+        if (btn) (btn as HTMLElement).click();
+      });
       this._dom.byId('btnUnmount')!.onclick = () => this._ipc.call(this._dom.byId('btnUnmount'), 'desmontar');
       this._dom.byId('driveLetterSelect')!.addEventListener('focus', () => this._ipc.raw.letras());
       this._dom.byId('btnVerifyIntegrity')!.onclick = () => this._verifyIntegrity();
@@ -42,27 +46,49 @@ namespace TeleVaultUI {
     private _renderMountOverlay(state: RendererState, mounting: boolean): void {
       this._dom.toggleHidden('mountOverlay', !mounting);
       if (!mounting) return;
+      if (this._isNativeMode(state, state.mounted)) {
+        this._dom.setText('mountOverlayTitle', 'Conectando pasta sincronizada...');
+        return;
+      }
       const letter = state.letter || 'T';
       this._dom.setText('mountOverlayTitle', `Montando unidade ${letter}:...`);
     }
 
+    private _isNativeMode(state: RendererState, mounted: MountedInfo | null | undefined): boolean {
+      if (mounted) return mounted.mode === 'cfapi';
+      return state.mountMode === 'cfapi';
+    }
+
+    private _resolveSyncRootPath(state: RendererState, mounted: MountedInfo | null | undefined): string {
+      return (mounted && mounted.mountPath) || state.syncRootPath || '';
+    }
+
+    private _resolveStatusText(state: RendererState, mounted: MountedInfo | null | undefined, mounting: boolean): string {
+      if (mounted) {
+        return mounted.mode === 'cfapi' ? 'Sincronizado (Nativo)' : `Montado em ${mounted.letter}:\\`;
+      }
+      if (!mounting) return 'Desmontado';
+      if (this._isNativeMode(state, mounted)) return 'Conectando pasta nativa...';
+      return `Montando ${state.letter || 'T'}:...`;
+    }
+
     private _renderHero(state: RendererState, mounted: MountedInfo | null | undefined, mounting: boolean, loggedIn: boolean, vaultStatus: string, canMount: boolean, appName: string): void {
+      const nativeMode = this._isNativeMode(state, mounted);
       this._dom.byId('driveHero')!.classList.toggle('mounted', !!mounted);
       this._dom.setText('driveTitle', `${appName} Virtual Drive`);
       this._dom.toggleHidden('driveStatusDot', !mounted);
-      const statusTxt = mounted
-        ? `Montado em ${mounted.letter}:\\`
-        : (mounting ? `Montando ${state.letter || 'T'}:...` : 'Desmontado');
-      this._dom.setText('driveStatusTxt', statusTxt);
+      this._dom.setText('driveStatusTxt', this._resolveStatusText(state, mounted, mounting));
       this._dom.setText('driveSub', this._buildSubtitle(mounted, mounting, loggedIn, vaultStatus));
       this._dom.setText('driveUsageVal', Formatters.bytes(state.stats.bytes));
-      this._toggleHeroButtons(mounted, mounting, canMount, !!state.winfsp);
+      this._toggleHeroButtons(mounted, mounting, canMount, !!state.winfsp, nativeMode);
     }
 
     private _buildSubtitle(mounted: MountedInfo | null | undefined, mounting: boolean, loggedIn: boolean, vaultStatus: string): string {
       if (mounted) {
-        const driver = mounted.mode === 'rclone' ? 'WinFsp' : 'Nativo';
-        return `Unidade virtual montada em espaço de usuário via driver ${driver}`;
+        if (mounted.mode === 'cfapi') {
+          return 'Pasta sincronizada no Windows Explorer via Cloud Files';
+        }
+        return 'Unidade virtual montada em espaço de usuário via driver WinFsp';
       }
       if (mounting) return 'Preparando cache VFS e inicializando a unidade virtual...';
       if (!loggedIn) return 'Desconectado';
@@ -73,16 +99,24 @@ namespace TeleVaultUI {
       return messages[vaultStatus] || 'Pronto para montar';
     }
 
-    private _toggleHeroButtons(mounted: MountedInfo | null | undefined, mounting: boolean, canMount: boolean, hasWinfsp: boolean): void {
+    private _resolveReadyIoLabel(mounted: MountedInfo | null | undefined, mounting: boolean, nativeMode: boolean): string {
+      if (mounted) return 'Pronto para I/O';
+      if (!mounting) return 'Aguardando montagem';
+      return nativeMode ? 'Conectando...' : 'Montando...';
+    }
+
+    private _toggleHeroButtons(mounted: MountedInfo | null | undefined, mounting: boolean, canMount: boolean, hasWinfsp: boolean, nativeMode: boolean): void {
       const btnMount = this._dom.byId<HTMLButtonElement>('btnMount');
       this._dom.toggleHidden('btnMount', !!mounted);
       if (btnMount) btnMount.disabled = !canMount || mounting;
       this._dom.toggleHidden('btnOpenDrive', !mounted);
       this._dom.toggleHidden('btnUnmount', !mounted);
-      this._dom.setText('pillReadyIo', mounted ? 'Pronto para I/O' : (mounting ? 'Montando...' : 'Aguardando montagem'));
-      const sel = this._dom.byId<HTMLSelectElement>('driveLetterSelect');
-      if (sel) sel.disabled = !!mounted || !canMount || mounting;
-      this._dom.toggleHidden('winfspNotice', hasWinfsp);
+      this._dom.setText('pillReadyIo', this._resolveReadyIoLabel(mounted, mounting, nativeMode));
+      const select = this._dom.byId<HTMLSelectElement>('driveLetterSelect');
+      if (select) select.disabled = !!mounted || !canMount || mounting || nativeMode;
+      this._dom.toggleHidden('driveLetterLabel', nativeMode);
+      this._dom.toggleHidden('driveLetterSelectWrap', nativeMode);
+      this._dom.toggleHidden('winfspNotice', hasWinfsp || nativeMode);
     }
 
     private _renderLetters(state: RendererState): void {
@@ -115,25 +149,62 @@ namespace TeleVaultUI {
       return letters[letters.length - 1] || '';
     }
 
+    private _resolveModeLabel(state: RendererState, mounted: MountedInfo | null | undefined): string {
+      if (mounted) {
+        return mounted.mode === 'cfapi' ? 'Nativo' : 'WinFsp';
+      }
+      if (state.mountMode === 'cfapi') return 'Nativo';
+      return state.winfsp ? 'WinFsp' : 'Nativo';
+    }
+
+    private _resolvePartitionLabel(state: RendererState, mounted: MountedInfo | null | undefined): string {
+      if (this._isNativeMode(state, mounted)) {
+        const syncPath = this._resolveSyncRootPath(state, mounted);
+        return syncPath ? `PASTA ${syncPath}` : 'CLOUD FILES API (NATIVO)';
+      }
+      const letter = (mounted && mounted.letter) || state.letter || 'T';
+      return `PARTIÇÃO ${letter}:\\WINFSP`;
+    }
+
     private _renderKpis(state: RendererState, mounted: MountedInfo | null | undefined): void {
-      const t = state.telemetry || {};
-      this._dom.setText('subLblCache', `Cache Local: ${Formatters.bytes(t.cacheUsedBytes || 0)} / ${Formatters.bytes(t.cacheMaxBytes || 0)}`);
-      this._dom.setText('subLblDc', `Telegram Data Center: ${t.dcLabel || 'Desconectado'}`);
+      const telemetry = state.telemetry || {};
+      const nativeMode = this._isNativeMode(state, mounted);
+      this._dom.setText('subLblCache', `Cache Local: ${Formatters.bytes(telemetry.cacheUsedBytes || 0)} / ${Formatters.bytes(telemetry.cacheMaxBytes || 0)}`);
+      this._dom.setText('subLblDc', `Telegram Data Center: ${telemetry.dcLabel || 'Desconectado'}`);
       this._dom.setText('nFiles', state.stats.files.toLocaleString('pt-BR'));
       this._dom.setText('kpiRootFolders', `Em ${state.stats.dirs.toLocaleString('pt-BR')} diretórios raiz`);
       this._dom.setText('nFolders', state.stats.dirs.toLocaleString('pt-BR'));
-      this._dom.setText('kpiMaxDepth', `${t.maxFolderDepth || 0} níveis`);
+      this._dom.setText('kpiMaxDepth', `${telemetry.maxFolderDepth || 0} níveis`);
       const parts = Formatters.byteParts(state.stats.bytes);
       this._dom.setText('nUsageNum', parts.num);
       this._dom.setText('nUsageUnit', parts.unit);
-      const modeLabel = mounted ? (mounted.mode === 'rclone' ? 'WinFsp' : 'Nativo') : (state.winfsp ? 'WinFsp' : 'Nativo');
-      this._dom.setText('nMountMode', modeLabel);
-      this._dom.toggleHidden('pillDriverDot', !state.winfsp && !mounted);
-      this._dom.setText('pillDriverTxt', t.pingMs != null ? `${t.pingMs}ms` : (mounted ? 'Ativo' : 'Pronto'));
+      this._dom.setText('nMountMode', this._resolveModeLabel(state, mounted));
+      this._dom.toggleHidden('pillDriverDot', !state.winfsp && !mounted && !nativeMode);
+      this._dom.setText('pillDriverTxt', telemetry.pingMs != null ? `${telemetry.pingMs}ms` : (mounted ? 'Ativo' : 'Pronto'));
       this._dom.setText('kpiChannelSummary', state.channel ? state.channel.title : 'TeleVault Storage');
       this._dom.setText('channelName', state.channel ? state.channel.title : 'TeleVault Storage');
       this._dom.setText('optChannelUsage', `${Formatters.bytes(state.stats.bytes)} utilizados`);
-      this._dom.setText('optPartitionLabel', `PARTIÇÃO ${(mounted && mounted.letter) || state.letter || 'T'}:\\WINFSP`);
+      this._dom.setText('optPartitionLabel', this._resolvePartitionLabel(state, mounted));
+      this._renderAllocationBar(telemetry);
+    }
+
+    /**
+     * Fills the allocation bar. It is a cache-pressure gauge, not a quota:
+     * Telegram storage is unbounded, so the only real limit is how full the
+     * local VFS cache is. The element existed but nothing ever wrote to it.
+     */
+    private _renderAllocationBar(t: TelemetryState): void {
+      const bar = this._dom.byId('driveBar');
+      if (!bar) return;
+      const used = typeof t.cacheUsedBytes === 'number' ? t.cacheUsedBytes : 0;
+      const max = typeof t.cacheMaxBytes === 'number' ? t.cacheMaxBytes : 0;
+      const pct = max > 0 ? Math.min(100, Math.max(0, Math.round((used / max) * 100))) : 0;
+      bar.style.width = `${pct}%`;
+      bar.setAttribute('role', 'progressbar');
+      bar.setAttribute('aria-valuemin', '0');
+      bar.setAttribute('aria-valuemax', '100');
+      bar.setAttribute('aria-valuenow', String(pct));
+      bar.setAttribute('aria-label', `Uso do cache local: ${pct}%`);
     }
 
     private _renderIntegrity(ev: IntegrityResult | null | undefined): void {
@@ -150,10 +221,23 @@ namespace TeleVaultUI {
       el.textContent = `${ev.ok ? '✓ Integridade verificada' : '✗ Divergência detectada'}${total}${root}${time}`;
     }
 
+    private _resolveMountToast(response: RendererState | boolean, fallbackLetter: string): string {
+      if (typeof response !== 'object' || !response) {
+        return fallbackLetter ? `Unidade montada em ${fallbackLetter}:` : 'Unidade montada.';
+      }
+      if (this._isNativeMode(response, response.mounted)) {
+        const syncPath = this._resolveSyncRootPath(response, response.mounted);
+        return syncPath ? `Pasta nativa conectada em ${syncPath}.` : 'Pasta nativa conectada ao Explorer.';
+      }
+      const letter = response.mounted?.letter || fallbackLetter;
+      return letter ? `Unidade montada em ${letter}:` : 'Unidade montada.';
+    }
+
     private async _mount(): Promise<void> {
-      const letter = this._dom.byId<HTMLSelectElement>('driveLetterSelect')!.value;
-      const res = await this._ipc.call(this._dom.byId('btnMount'), 'montar', letter);
-      if (res) this._toast.show(`Unidade montada em ${letter}:`);
+      const letter = this._dom.byId<HTMLSelectElement>('driveLetterSelect')?.value || '';
+      const response = await this._ipc.call<RendererState | boolean>(this._dom.byId('btnMount'), 'montar', letter);
+      if (!response) return;
+      this._toast.show(this._resolveMountToast(response, letter));
     }
 
     private async _installWinfsp(): Promise<void> {

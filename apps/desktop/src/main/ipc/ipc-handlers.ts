@@ -9,13 +9,35 @@ import { DriveTargetOpener } from '../drive-target-opener';
 import { AutoStartService } from '../auto-start-service';
 import { ApplicationBootstrap } from '../application-bootstrap';
 import { runCommand } from '../../mount/win-process';
-
-interface IpcContext {
-  engine: Engine;
-  driveOpener: DriveTargetOpener;
-  autoStart: AutoStartService;
-  bootstrap: ApplicationBootstrap;
-}
+import {
+  handleFileContextAction,
+  handleNvmeCacheClear,
+  handleNvmeCacheStats,
+} from './drive-actions';
+import { handleUploadArquivos } from './upload-actions';
+import {
+  type IpcContext,
+  handleWinMinimize,
+  handleWinMaximize,
+  handleWinClose,
+  handleVerificarIntegridade,
+  handleLimparHistoricoTransferencias,
+  handlePausarTransferencia,
+  handleRetomarTransferencia,
+  handleCancelarTransferencia,
+  handleExportarLogs,
+  handleAuditoriaEventos,
+  handleAuditoriaVerificar,
+  handleAuditoriaExportar,
+  handleCheckForUpdates,
+  handleInstallUpdate,
+  handleEscolherSyncRoot,
+  handleAutoStartState,
+  handleAutoStartApply,
+  handleListarArquivos,
+  handleAbrirDados,
+  handleSalvarOpcoes,
+} from './system-actions';
 
 function ok<T>(data: T): { ok: true; data: T } {
   return { ok: true, data };
@@ -25,20 +47,54 @@ function err(error: string): { ok: false; error: string } {
   return { ok: false, error };
 }
 
+/** Fields whose values must never reach a log file. */
+const REDACTED_FIELDS = new Set([
+  'password', 'currentPassword', 'newPassword', 'exportPassword', 'payload',
+  'apiHash', 'session', 'masterKey', 'webdavToken', 'token', 'hint',
+]);
+
+/** Masks secrets in logged IPC arguments; keys stay visible for debugging. */
+export function redactArgs(args: unknown[]): string {
+  if (!args.length) return '{}';
+  const seen = new WeakSet<object>();
+  const walk = (value: unknown): unknown => {
+    if (!value || typeof value !== 'object') return value;
+    if (seen.has(value as object)) return '[circular]';
+    seen.add(value as object);
+    if (Array.isArray(value)) return value.map(walk);
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = REDACTED_FIELDS.has(k) ? '[redacted]' : walk(v);
+    }
+    return out;
+  };
+  try {
+    return JSON.stringify(args.map(walk)).slice(0, 400);
+  } catch {
+    return '[unserializable]';
+  }
+}
+
 /** Registers a channel that always answers with the { ok, data } / { ok, error } envelope. */
 export function registerEnveloped<T>(
   ipc: typeof ipcMain,
   channel: string,
   handler: (...args: never[]) => Promise<T>,
+  log: (line: string) => void = () => undefined,
 ): void {
   const call = handler as (...args: unknown[]) => Promise<T>;
   // Drop the IpcMainInvokeEvent: registered handlers take only business arguments.
   ipc.handle(channel, async (_event: IpcMainInvokeEvent, ...args: unknown[]) => {
+    const startedAt = Date.now();
+    log(`[IPC] → ${channel} ${redactArgs(args)}`);
     try {
       const value = await call(...args);
+      log(`[IPC] ← ${channel} ok ${Date.now() - startedAt}ms`);
       return toEnvelope(value);
     } catch (error) {
-      return err(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      log(`[IPC] ← ${channel} erro ${Date.now() - startedAt}ms: ${message}`);
+      return err(message);
     }
   });
 }
@@ -58,11 +114,12 @@ export function setupIpcHandlers(
   engine: Engine,
   driveOpener: DriveTargetOpener,
   autoStart: AutoStartService,
-  bootstrap: ApplicationBootstrap
+  bootstrap: ApplicationBootstrap,
+  log: (line: string) => void = () => undefined,
 ): void {
   const ctx: IpcContext = { engine, driveOpener, autoStart, bootstrap };
   const register = (channel: string, handler: (...args: never[]) => Promise<unknown>) =>
-    registerEnveloped(ipc, channel, handler);
+    registerEnveloped(ipc, channel, handler, log);
 
   // State
   register('estado', async () => handleEstado(ctx));
@@ -98,6 +155,7 @@ export function setupIpcHandlers(
   register('openDriveFile', async (relPath: string) => handleOpenDriveFile(ctx, relPath));
   register('openDriveFolder', async (relPath: string) => handleOpenDriveFolder(ctx, relPath));
   register('letras', async () => handleLetras(ctx));
+  register('listarArquivos', async (dir?: string) => handleListarArquivos(ctx, dir));
 
   // Backup
   register('backup', async () => handleBackup(ctx));
@@ -144,8 +202,8 @@ export function setupIpcHandlers(
   register('auditoriaExportar', async (opts?: Record<string, unknown>) => handleAuditoriaExportar(ctx, opts));
 
   // Updates
-  register('checkForUpdates', async () => handleCheckForUpdates(ctx));
-  register('installUpdate', async () => handleInstallUpdate(ctx));
+  register('checkForUpdates', async () => handleCheckForUpdates());
+  register('installUpdate', async () => handleInstallUpdate());
 
   // SyncRoot folder picker (native CfApi mode)
   register('escolherSyncRoot', async () => handleEscolherSyncRoot(ctx));
@@ -153,6 +211,14 @@ export function setupIpcHandlers(
   // Auto-start
   register('autoStartState', async () => handleAutoStartState(ctx));
   register('autoStartApply', async (enabled: boolean) => handleAutoStartApply(ctx, enabled));
+
+  // Drive context menu & NVMe cache
+  register('nvmeCacheStats', async () => handleNvmeCacheStats(ctx));
+  register('nvmeCacheClear', async () => handleNvmeCacheClear(ctx));
+  register('fileContextAction', async (payload: { action?: unknown; path?: unknown }) =>
+    handleFileContextAction(ctx, payload));
+  register('uploadArquivos', async (items: unknown) =>
+    handleUploadArquivos({ engine: ctx.engine }, items));
 }
 
 async function handleEstado(ctx: IpcContext): Promise<ReturnType<Engine['state']>> {
@@ -308,140 +374,6 @@ async function handleSair(ctx: IpcContext): Promise<ReturnType<Engine['logout']>
   return result;
 }
 
-async function handleAbrirDados(ctx: IpcContext): Promise<{ ok: boolean; error?: string }> {
-  try {
-    const dataDir = String(ctx.engine.state().dataDir ?? '');
-    await shell.openPath(dataDir);
-    return { ok: true };
-  } catch (err: unknown) {
-    return { ok: false, error: String(err) };
-  }
-}
-
 async function handleOpcoes(ctx: IpcContext): Promise<ReturnType<Engine['opcoes']>> {
   return ctx.engine.opcoes();
-}
-
-async function handleSalvarOpcoes(ctx: IpcContext, o: Record<string, unknown>): Promise<ReturnType<Engine['saveOptions']>> {
-  return ctx.engine.saveOptions(o);
-}
-
-async function handleWinMinimize(ctx: IpcContext): Promise<{ ok: boolean }> {
-  ctx.bootstrap._mainWindow?.minimize();
-  return { ok: true };
-}
-
-async function handleWinMaximize(ctx: IpcContext): Promise<{ ok: boolean }> {
-  const win = ctx.bootstrap._mainWindow;
-  if (win) {
-    if (win.isMaximized()) win.unmaximize();
-    else win.maximize();
-  }
-  return { ok: true };
-}
-
-async function handleWinClose(ctx: IpcContext): Promise<{ ok: boolean }> {
-  ctx.bootstrap._mainWindow?.close();
-  return { ok: true };
-}
-
-async function handleVerificarIntegridade(ctx: IpcContext, opts?: { verificarRemoto?: boolean }): Promise<ReturnType<Engine['verificarIntegridade']>> {
-  return ctx.engine.verificarIntegridade(opts);
-}
-
-async function handleLimparHistoricoTransferencias(ctx: IpcContext): Promise<ReturnType<Engine['limparHistoricoTransferencias']>> {
-  return ctx.engine.limparHistoricoTransferencias();
-}
-
-async function handlePausarTransferencia(ctx: IpcContext, id: string): Promise<{ ok: boolean; error?: string }> {
-  const server = ctx.engine.server;
-  if (server && typeof server.pauseTransfer === 'function') {
-    return { ok: server.pauseTransfer(id) };
-  }
-  return { ok: false, error: 'Servidor não disponível ou não suporta pausa.' };
-}
-
-async function handleRetomarTransferencia(ctx: IpcContext, id: string): Promise<{ ok: boolean; error?: string }> {
-  const server = ctx.engine.server;
-  if (server && typeof server.resumeTransfer === 'function') {
-    return { ok: server.resumeTransfer(id) };
-  }
-  return { ok: false, error: 'Servidor não disponível ou não suporta retomada.' };
-}
-
-async function handleCancelarTransferencia(ctx: IpcContext, id: string): Promise<{ ok: boolean; error?: string }> {
-  const server = ctx.engine.server;
-  if (server && typeof server.cancelTransfer === 'function') {
-    return { ok: server.cancelTransfer(id) };
-  }
-  return { ok: false, error: 'Servidor não disponível ou não suporta cancelamento.' };
-}
-
-async function handleExportarLogs(ctx: IpcContext): Promise<{ ok: boolean; path?: string; error?: string }> {
-  try {
-    const { filePath } = await dialog.showSaveDialog(ctx.bootstrap._mainWindow!, {
-      title: 'Exportar logs',
-      defaultPath: path.join(app.getPath('downloads'), 'televault-logs.txt'),
-      filters: [{ name: 'Text Files', extensions: ['txt'] }],
-    });
-    if (!filePath) return { ok: false, error: 'Cancelado pelo usuário.' };
-    const logs = (ctx.engine.state().log as string[] | undefined) || [];
-    await fs.promises.writeFile(filePath, logs.join('\n'), 'utf8');
-    return { ok: true, path: filePath };
-  } catch (err: unknown) {
-    return { ok: false, error: String(err) };
-  }
-}
-
-async function handleAuditoriaEventos(ctx: IpcContext, opts?: Record<string, unknown>): Promise<ReturnType<Engine['auditoriaEventos']>> {
-  return ctx.engine.auditoriaEventos(opts);
-}
-
-async function handleAuditoriaVerificar(ctx: IpcContext, id: string): Promise<ReturnType<Engine['auditoriaVerificar']>> {
-  return ctx.engine.auditoriaVerificar(id);
-}
-
-async function handleAuditoriaExportar(ctx: IpcContext, opts?: Record<string, unknown>): Promise<{ ok: boolean; path?: string; error?: string }> {
-  try {
-    const { filePath } = await dialog.showSaveDialog(ctx.bootstrap._mainWindow!, {
-      title: 'Exportar auditoria',
-      defaultPath: path.join(app.getPath('downloads'), 'televault-auditoria.json'),
-      filters: [{ name: 'JSON Files', extensions: ['json'] }],
-    });
-    if (!filePath) return { ok: false, error: 'Cancelado pelo usuário.' };
-    const events = ctx.engine.auditoriaEventos(opts);
-    await fs.promises.writeFile(filePath, JSON.stringify(events, null, 2), 'utf8');
-    return { ok: true, path: filePath };
-  } catch (err: unknown) {
-    return { ok: false, error: String(err) };
-  }
-}
-
-async function handleCheckForUpdates(ctx: IpcContext): Promise<{ state: string; version: string | null; error: string | null }> {
-  const { checkForUpdates } = await import('../../updater');
-  return checkForUpdates();
-}
-
-async function handleInstallUpdate(ctx: IpcContext): Promise<{ ok: boolean }> {
-  const { installUpdate } = await import('../../updater');
-  installUpdate();
-  return { ok: true };
-}
-
-async function handleEscolherSyncRoot(ctx: IpcContext): Promise<{ cancelled: boolean; path?: string }> {
-  const current = String(ctx.engine.config.syncRootPath || '');
-  const res = await dialog.showOpenDialog(ctx.bootstrap._mainWindow!, {
-    title: 'Escolher pasta sincronizada do TeleVault',
-    properties: ['openDirectory', 'createDirectory'],
-    defaultPath: current || app.getPath('home'),
-  });
-  if (res.canceled || !res.filePaths.length) return { cancelled: true };
-  return { cancelled: false, path: res.filePaths[0] };
-}
-
-async function handleAutoStartState(ctx: IpcContext): Promise<ReturnType<AutoStartService['getState']>> {  return ctx.autoStart.getState();
-}
-
-async function handleAutoStartApply(ctx: IpcContext, enabled: boolean): Promise<ReturnType<AutoStartService['apply']>> {
-  return ctx.autoStart.apply(enabled);
 }

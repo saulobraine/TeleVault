@@ -9,11 +9,13 @@ Thumbs.db
 apps/desktop/dist/
 apps/desktop/node_modules/
 apps/desktop/vendor/televault-cfapi/target/
+apps/desktop/vendor/televault-shellext/target/
 
 # tsc output (electron-builder packs after `npm run compile`; sources are the .ts files)
 apps/desktop/main.js
 apps/desktop/preload.js
 apps/desktop/src/**/*.js
+apps/desktop/scripts/*.js
 apps/desktop/build/*.js
 apps/desktop/renderer/**/*.js
 
@@ -21,3 +23,6 @@ apps/android/.gradle/
 apps/android/app/build/
 apps/android/local.properties
 .asar_ref/
+
+# capturas de paridade visual (geradas por npm run visual)
+apps/desktop/.visual/

@@ -46,9 +46,12 @@ namespace TeleVaultUI {
       const label = state.user ? (state.user.name || state.user.phone || '') : 'Não conectado';
       this._renderSidebarUser(label, loggedIn);
       const t: TelemetryState = state.telemetry || {};
+      const meta = `ID: ${(state.user && state.user.id) || '—'} · DataCenter: ${t.dcLabel || '—'}`;
       this._dom.setText('optAccountUser', label);
-      this._dom.setText('optAccountMeta', `ID: ${(state.user && state.user.id) || '—'} · DataCenter: ${t.dcLabel || '—'}`);
+      this._dom.setText('optAccountMeta', meta);
       this._dom.setText('optAccountPing', `PING ${t.pingMs != null ? t.pingMs + 'ms' : '—'}`);
+      this._dom.setText('profilePopName', label || 'Desconectado');
+      this._dom.setText('profilePopMeta', meta);
     }
 
     private _renderSidebarUser(label: string, loggedIn: boolean): void {
