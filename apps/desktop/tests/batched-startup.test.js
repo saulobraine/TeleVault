@@ -141,6 +141,9 @@ test('walkDiskRawEntries nao faz recursao em diretorios ReparsePoint desidratado
     },
     statSync: () => ({ size: 123, mtimeMs: 1000 }),
     isReparseDir: (fullPath) => fullPath.endsWith('CloudOnlyFolder'),
+    // Default isCloudFilesDir shells out to fsutil (see 64a5623); stub it so the
+    // test exercises only the reparse-skip logic, not the host's real reparse tags.
+    isCloudFilesDir: () => false,
   });
 
   assert.equal(readdirCalls.includes(path.join(root, 'CloudOnlyFolder')), false);

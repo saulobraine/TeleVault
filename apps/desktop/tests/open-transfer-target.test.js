@@ -138,28 +138,37 @@ async function loadMainIpcHandlers({ mountedLetter = 'T' } = {}) {
     },
   };
 
+  // IPC handlers now live in ApplicationBootstrap._registerIpc() -> setupIpcHandlers
+  // (main.ts only bootstraps). Exercise the real registration path with a mock ipcMain
+  // instead of assuming main.js registers them synchronously.
   const origLoad = Module._load;
-  delete require.cache[mainPath];
+  const ipcPath = path.join(ROOT, 'src/main/ipc/ipc-handlers.js');
+  const openerPath = path.join(ROOT, 'src/main/drive-target-opener.js');
+  delete require.cache[ipcPath];
+  delete require.cache[openerPath];
   Module._load = function patchedLoad(request, parent, isMain) {
     if (request === 'electron') return mockElectron;
-    if (request === './src/engine' || request.endsWith('\\src\\engine') || request.endsWith('/src/engine')) {
-      return {
-        Engine: function MockEngine() {
-          return mockEngine;
-        },
-      };
-    }
     return origLoad.apply(this, arguments);
   };
-
+  let setupIpcHandlers;
+  let DriveTargetOpener;
   try {
-    require(mainPath);
-    await new Promise((r) => setImmediate(r));
-    await new Promise((r) => setImmediate(r));
+    ({ setupIpcHandlers } = require(ipcPath));
+    ({ DriveTargetOpener } = require(openerPath));
   } finally {
     Module._load = origLoad;
-    delete require.cache[mainPath];
+    delete require.cache[ipcPath];
+    delete require.cache[openerPath];
   }
+
+  setupIpcHandlers(
+    mockElectron.ipcMain,
+    mockEngine,
+    new DriveTargetOpener(mockEngine),
+    { getState: async () => ({ enabled: false }), apply: async () => ({ ok: true }) },
+    {},
+    () => {},
+  );
 
   const cleanup = () => {
     fs.rmSync(userDataDir, { recursive: true, force: true });

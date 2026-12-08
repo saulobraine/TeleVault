@@ -25,7 +25,12 @@ function makeFastPool(sender) {
   });
 }
 
-test('P0: _uploadParts clamps MTProto partSize to <= 512 KiB even when tuning.partSizeKib is 2048', async () => {
+// Behavior changed on purpose in d0d3d92: SaveBigFilePart parts are no longer
+// clamped to 512 KiB. Telegram caps an upload at 4000 parts, so 512 KiB could
+// not carry a file above ~2 GB; _uploadParts now keeps the configured larger
+// part size for big files (STATS.partSize = configured 2 MiB here) and only
+// raises it further when needed to stay under 4000 parts. See AGENTS.md §Rules.
+test('P0: _uploadParts keeps the configured 2 MiB part size for a big file that fits in 4000 parts', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tv-p0-clamp-'));
   try {
     const size = 11 * 1024 * 1024; // > LARGE_FILE_THRESHOLD -> SaveBigFilePart
@@ -43,11 +48,13 @@ test('P0: _uploadParts clamps MTProto partSize to <= 512 KiB even when tuning.pa
     const stats = {};
     const handle = await tg._uploadParts(filePath, size, 'big2048.bin', null, stats);
     assert.ok(handle instanceof Api.InputFileBig);
-    assert.equal(stats.partSize, UPLOAD_PART_SIZE);
-    assert.equal(stats.partCount, Math.ceil(size / UPLOAD_PART_SIZE));
+    const configured = 2048 * 1024;
+    assert.equal(stats.partSize, configured, 'grande arquivo mantém a parte configurada de 2 MiB');
+    assert.ok(stats.partCount <= 4000, 'nunca excede o limite de 4000 partes do Telegram');
+    assert.equal(stats.partCount, Math.ceil(size / configured));
     assert.ok(requests.length === stats.partCount);
     assert.ok(requests.every((r) => r instanceof Api.upload.SaveBigFilePart));
-    assert.ok(requests.every((r) => r.bytes.length <= UPLOAD_PART_SIZE));
+    assert.ok(requests.every((r) => r.bytes.length <= configured));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

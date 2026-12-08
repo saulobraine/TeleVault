@@ -251,7 +251,12 @@ test('runtime watcher probe treats stale exists:false as unknown then uploads af
   });
   watcher.start();
   callbacks.get(root)('rename', 'new-local.txt');
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  // Poll for the probe instead of a fixed 30ms: debounce + fs work can exceed the
+  // budget when the suite runs other files in parallel.
+  {
+    const probeDeadline = Date.now() + 2000;
+    while (probes === 0 && Date.now() < probeDeadline) await new Promise((resolve) => setTimeout(resolve, 5));
+  }
   assert.equal(probes >= 1, true);
   assert.deepEqual(events, [], 'exists:false must remain unknown and only schedule a retry');
   assert.deepEqual(uploads, []);

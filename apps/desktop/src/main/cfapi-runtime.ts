@@ -736,7 +736,11 @@ export class CfApiRuntime {
     await syncJobs?.shutdown();
     await this._periodicScanner?.stop();
     this._periodicScanner = null;
-    this._manager?.cancelPendingCommands('Runtime shutdown');
+    try {
+      this._manager?.cancelPendingCommands('Runtime shutdown');
+    } catch {
+      // Shutdown is best-effort.
+    }
     await this._bootDiscoveryPromise?.catch(() => {});
     this._folderStatus?.dispose();
     this._folderStatus = null;

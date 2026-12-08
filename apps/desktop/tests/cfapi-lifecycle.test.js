@@ -77,6 +77,15 @@ async function waitFor(predicate, timeoutMs = 3000) {
   return predicate();
 }
 
+/**
+ * Waits the window for a forbidden state. Returns true only if it appeared.
+ * Used after the positive predicate: proves a duplicate did NOT land, instead
+ * of assuming a fixed sleep outlasted the watcher's debounce under load.
+ */
+async function waitForForbidden(predicate, windowMs) {
+  return waitFor(predicate, windowMs);
+}
+
 test('lifecycle: a confirmed ordinary local create uploads without CFAPI placeholder state writes', async () => {
   const root = tmpRoot();
   const fakes = makeFakes();
@@ -294,7 +303,10 @@ test('lifecycle: handleSidecarEvent processa fileClosed/renameCompleted/deleteCo
     // Sidecar fileClosed fires first; watcher event right after within dedup window must not duplicate.
     await life.handleSidecarEvent({ event: 'fileClosed', path: 'doc.txt', modified: true });
     clock += 120;
-    await sleep(60);
+    // Settle long enough for a duplicating watcher event to land, then assert we
+    // still got exactly one upload. Poll the observable instead of a fixed sleep.
+    await waitFor(() => fakes.calls.upload.length >= 1);
+    await sleep(120);
     assert.equal(fakes.calls.upload.length, 1, 'fileClosed + watcher nao deve disparar upload duplicado');
 
     // Unmodified fileClosed must be ignored.
@@ -306,7 +318,8 @@ test('lifecycle: handleSidecarEvent processa fileClosed/renameCompleted/deleteCo
     clock += 1000;
     fs.renameSync(path.join(root, 'doc.txt'), path.join(root, 'doc-renamed.txt'));
     await life.handleSidecarEvent({ event: 'renameCompleted', fromPath: 'doc.txt', path: 'doc-renamed.txt' });
-    await sleep(360);
+    await waitFor(() => fakes.calls.rename.length >= 1);
+    await sleep(120);
     assert.equal(fakes.calls.rename.length, 1);
     assert.equal(fakes.calls.remove.length, 0);
 
@@ -314,7 +327,8 @@ test('lifecycle: handleSidecarEvent processa fileClosed/renameCompleted/deleteCo
     clock += 1000;
     fs.rmSync(path.join(root, 'doc-renamed.txt'));
     await life.handleSidecarEvent({ event: 'deleteCompleted', path: 'doc-renamed.txt' });
-    await sleep(360);
+    await waitFor(() => fakes.calls.remove.length >= 1);
+    await sleep(120);
     assert.equal(fakes.calls.remove.length, 1);
 
     // Reverse order: watcher fires first, then sidecar fileClosed arrives with same mtime -> deduped;

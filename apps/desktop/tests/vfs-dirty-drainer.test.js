@@ -139,8 +139,12 @@ test('VfsDirtyDrainer reprograma batch falhado apos PUT transitorio sem novo log
   assert.equal(drainer.getRemainingCount(), 2, 'falhas nao devem ser reportadas como fila vazia');
 
   failBatch = false;
+  // Poll the observable state, not the attempts counter: attempts is incremented at
+  // the START of uploadFile, before markVfsEntryCleanAsync has rewritten Dirty:false,
+  // so polling attempts can observe the retry before the metadata write lands.
+  const allClean = () => items.every((item) => JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty === false);
   const deadline = Date.now() + 2000;
-  while (attempts < 4 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  while (!allClean() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(attempts, 4, 'retry deve ocorrer sem depender de um novo trigger externo');
   for (const item of items) assert.equal(JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty, false);
   assert.equal(drainer.getRemainingCount(), 0);

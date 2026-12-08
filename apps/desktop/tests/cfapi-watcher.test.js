@@ -181,7 +181,14 @@ test('watcher: mover uma árvore externa descobre arquivos aninhados como create
   const targetDir = path.join(root, 'Imported');
   fs.renameSync(sourceDir, targetDir);
   manual.notify(root, 'Imported');
-  await sleep(80);
+  // Poll until both nested files have been discovered instead of a fixed 80ms:
+  // a parallel suite can delay the watcher's recursive walk past that budget.
+  {
+    const deadline = Date.now() + 2000;
+    const found = () => events.filter((event) => event.kind === 'create').length >= 2;
+    while (!found() && Date.now() < deadline) await sleep(10);
+    await sleep(20);
+  }
 
   const created = events.filter((event) => event.kind === 'create').map((event) => event.path.replace(/\\/g, '/'));
   assert.deepEqual(created.sort(), [
@@ -204,7 +211,11 @@ test('watcher: notificações repetidas e anteriores à conclusão do move ainda
   const target = path.join(root, 'ordered.txt');
   fs.renameSync(source, target);
   manual.notify(root, 'ordered.txt', 'change');
-  await sleep(60);
+  // Poll the observable event list instead of a fixed sleep: under a loaded
+  // parallel suite a 60ms wait is not guaranteed to outlast debounce + retry.
+  const deadline = Date.now() + 2000;
+  while (events.length === 0 && Date.now() < deadline) await sleep(10);
+  await sleep(15);
 
   assert.deepEqual(events.map((event) => event.kind), ['create']);
   assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
