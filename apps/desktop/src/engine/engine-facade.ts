@@ -386,6 +386,25 @@ export class Engine {
       // The updater reports its own failures through the status channel.
     }
   }
+  /**
+   * Persists whether automatic updates may run. Turning it off stops the live
+   * updater immediately (no further check, download or install) instead of
+   * waiting for a restart.
+   */
+  setAtualizacaoAutomatica(ligado: unknown): void {
+    const enabled = ligado !== false;
+    this.config.atualizacaoAutomatica = enabled;
+    this.saveConfig(this.config);
+    const controller = this._updateController;
+    if (controller) {
+      if (enabled) {
+        controller.enable?.();
+      } else {
+        controller.disable?.();
+      }
+    }
+    this._emit();
+  }
   setBotTokens(tokens: string[]): void {
     const next = Array.isArray(tokens) ? [...tokens] : [];
     this.config.botTokens = next;

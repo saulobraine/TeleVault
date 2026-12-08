@@ -29,6 +29,8 @@ export interface EngineConfig {
   miniaturas?: boolean;
   /** Consider dev/pre-release tags in the updater feed too. */
   receberPreRelease?: boolean;
+  /** Automatic update checks. Absent means enabled; only an explicit false disables. */
+  atualizacaoAutomatica?: boolean;
   transfersSimultaneas?: unknown;
   webdavPort?: number;
   webdavToken?: string;
@@ -108,6 +110,10 @@ export interface UpdateStatus {
 export interface UpdateController {
   setAllowPrerelease(enabled: boolean): boolean;
   checkForUpdates(): Promise<UpdateStatus>;
+  /** Stops every future check/download/install. */
+  disable?(): void;
+  /** Re-arms after {@link disable}. */
+  enable?(): void;
 }
 
 /** Authenticated Telegram user summary. */

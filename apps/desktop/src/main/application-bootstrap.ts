@@ -432,6 +432,12 @@ export class ApplicationBootstrap {
       this._log('Updater desativado: build portable (a atualização seria descartada no diretório temporário).');
       return;
     }
+    // Explicit opt-out: never instantiate the updater, so nothing is checked,
+    // downloaded or installed. Absent means enabled.
+    if (this._engine?.config.atualizacaoAutomatica === false) {
+      this._log('Updater desativado pela opção do usuário.');
+      return;
+    }
     // `electron-builder --dir` (and dev runs) ship no app-update.yml;
     // electron-updater throws on a missing feed, so only arm it when it exists.
     const feed = process.resourcesPath ? path.join(process.resourcesPath, 'app-update.yml') : '';
