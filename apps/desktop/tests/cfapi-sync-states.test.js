@@ -15,6 +15,7 @@ const {
   toCfInSyncState,
   decideDuringUpload,
   resolveRenameRace,
+  LOCAL_EDIT_EPSILON_MS,
 } = require('../src/cfapi/sync-state');
 
 const { CfApiSyncBridge, joinSyncRoot } = require('../src/cfapi/sync-bridge');
@@ -122,6 +123,35 @@ test('conflict: local and remote edit at once becomes a conflict copy', () => {
 
 test('conflict: remote-only edit keeps the remote version', () => {
   assert.equal(decideDuringUpload({ localChangedAt: null, remoteChangedAt: 170, uploadStartedAt: 100, hasOpenHandle: false }), 'keep-remote');
+});
+
+// A file written and discovered in the same tick must still ship: the observed
+// mtime is the write we are uploading, not an edit that landed after we started.
+// Regression for cfapi-periodic-scan.test.js:106 failing under CI timestamp skew.
+test('conflict: mtime identical to upload start is NOT a local edit (must upload)', () => {
+  assert.equal(decideDuringUpload({ localChangedAt: 100, remoteChangedAt: null, uploadStartedAt: 100, hasOpenHandle: false }), 'noop');
+});
+
+test('conflict: mtime inside the granularity epsilon is NOT a local edit', () => {
+  for (const skew of [1, LOCAL_EDIT_EPSILON_MS]) {
+    assert.equal(
+      decideDuringUpload({ localChangedAt: 100 + skew, remoteChangedAt: null, uploadStartedAt: 100, hasOpenHandle: false }),
+      'noop',
+      `skew of ${skew}ms must be absorbed`,
+    );
+  }
+});
+
+test('conflict: mtime past the epsilon IS a local edit (must requeue)', () => {
+  assert.equal(
+    decideDuringUpload({ localChangedAt: 100 + LOCAL_EDIT_EPSILON_MS + 1, remoteChangedAt: null, uploadStartedAt: 100, hasOpenHandle: false }),
+    'requeue',
+  );
+  assert.equal(decideDuringUpload({ localChangedAt: 105, remoteChangedAt: null, uploadStartedAt: 100, hasOpenHandle: false }), 'requeue');
+});
+
+test('conflict: mtime before upload start is NOT a local edit', () => {
+  assert.equal(decideDuringUpload({ localChangedAt: 50, remoteChangedAt: null, uploadStartedAt: 100, hasOpenHandle: false }), 'noop');
 });
 
 test('conflict: rename race with same target applies local', () => {

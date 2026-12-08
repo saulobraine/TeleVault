@@ -53,12 +53,34 @@ function aggregateStates(states: FileSyncVisualState[]): FolderAggregatedState {
   return 'online-only';
 }
 
+/** Same precedence as {@link aggregateStates}, in O(1) over a per-state tally. */
+function aggregateCounts(counts: Map<FileSyncVisualState, number>): FolderAggregatedState {
+  if (counts.has('error')) return 'error';
+  if (counts.has('conflict')) return 'conflict';
+  if (counts.has('syncing')) return 'syncing';
+  if (counts.has('pending')) return 'pending';
+  let total = 0;
+  for (const count of counts.values()) total += count;
+  const pinned = counts.get('pinned') ?? 0;
+  const active = total - (counts.get('ignored') ?? 0);
+  if (active > 0 && pinned === active) return 'pinned-all';
+  if (pinned > 0 || (counts.get('hydrated') ?? 0) > 0) return 'hydrated-any';
+  return 'online-only';
+}
+
 export class FolderStatusAggregator {
   private readonly _opts: FolderStatusOptions;
   private readonly _debounceMs: number;
   private readonly _fileStates = new Map<string, FileSyncVisualState>();
   private readonly _folderStates = new Map<string, FolderAggregatedState>();
   private readonly _timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /**
+   * Per-folder tally of the child states, kept incrementally. Recomputing from a
+   * scan of every known file is O(files) per bumped folder, which turns a burst
+   * of N file updates into O(N²) and freezes the main thread for seconds on a
+   * 13k-file vault.
+   */
+  private readonly _counts = new Map<string, Map<FileSyncVisualState, number>>();
 
   constructor(opts: FolderStatusOptions) {
     this._opts = opts;
@@ -68,16 +90,21 @@ export class FolderStatusAggregator {
   setFileState(relPath: string, state: FileSyncVisualState): void {
     const key = normalizeRelPath(relPath);
     if (!key || isExcludedPath(key) || state === 'ignored') return;
+    const previous = this._fileStates.get(key);
+    if (previous === state) return;
     this._fileStates.set(key, state);
     for (const folder of ancestorFolders(key)) {
+      this._adjustFolder(folder, previous, state);
       this._recomputeFolder(folder);
     }
   }
 
   removeFile(relPath: string): void {
     const key = normalizeRelPath(relPath);
-    if (!this._fileStates.delete(key)) return;
+    const previous = this._fileStates.get(key);
+    if (previous === undefined || !this._fileStates.delete(key)) return;
     for (const folder of ancestorFolders(key)) {
+      this._adjustFolder(folder, previous, null);
       this._recomputeFolder(folder);
     }
   }
@@ -91,13 +118,24 @@ export class FolderStatusAggregator {
     this._timers.clear();
   }
 
-  private _recomputeFolder(folderPath: string): void {
-    const prefix = `${folderPath}/`;
-    const childStates: FileSyncVisualState[] = [];
-    for (const [filePath, state] of this._fileStates.entries()) {
-      if (filePath.startsWith(prefix)) childStates.push(state);
+  /** Adds `next` and removes `prev` from a folder's tally. */
+  private _adjustFolder(folderPath: string, prev: FileSyncVisualState | undefined, next: FileSyncVisualState | null): void {
+    let counts = this._counts.get(folderPath);
+    if (!counts) {
+      counts = new Map();
+      this._counts.set(folderPath, counts);
     }
-    const nextState = aggregateStates(childStates);
+    if (prev !== undefined) {
+      const remaining = (counts.get(prev) ?? 0) - 1;
+      if (remaining > 0) counts.set(prev, remaining);
+      else counts.delete(prev);
+    }
+    if (next !== null) counts.set(next, (counts.get(next) ?? 0) + 1);
+  }
+
+  private _recomputeFolder(folderPath: string): void {
+    const counts = this._counts.get(folderPath);
+    const nextState = counts && counts.size > 0 ? aggregateCounts(counts) : 'online-only';
     const prevState = this._folderStates.get(folderPath);
     this._folderStates.set(folderPath, nextState);
     if (prevState === nextState) return;

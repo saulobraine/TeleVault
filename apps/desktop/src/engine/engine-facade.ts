@@ -32,7 +32,7 @@ import { OptionsManager } from './options-manager';
 import type { RuntimeOptions } from './options-manager';
 import { createLogger, createVaultManager, createSyncCoordinator, createOptionsManager } from './engine-wiring';
 import { normalizePhone } from './engine-helpers';
-import type { BotConfigEntry, EngineConfig, EngineOptions, EngineUser, NativeMountController, QrPayload, QrCancel, UpdateStatus } from './engine-types';
+import type { BotConfigEntry, EngineConfig, EngineOptions, EngineUser, NativeMountController, QrPayload, QrCancel, UpdateController, UpdateStatus } from './engine-types';
 import {
   afterLoginFlow,
   applyInitialRemoteIndex,
@@ -84,6 +84,7 @@ export class Engine {
   index: IndexStore;
   mounter: Mounter;
   _nativeMount: NativeMountController | null;
+  _updateController: UpdateController | null;
   miniaturas: MiniaturasType;
   pastas: FolderChannelSync;
 
@@ -173,6 +174,7 @@ export class Engine {
     const initialCacheDir = this.config.pastaCache || this.config.cacheDir || path.join(this.dataDir, 'cache');
     this.mounter = new Mounter({ rclonePath: options.rclonePath, cacheDir: initialCacheDir, log: this.log });
     this._nativeMount = options.nativeMount ?? null;
+    this._updateController = options.updateController ?? null;
     this.mounter.onUnexpectedExit = () => { this.miniaturas.parar(); this.log('A unidade foi desmontada inesperadamente.'); this._emit(); };
     this.miniaturas = new Miniaturas({
       dir: this.dataDir,
@@ -219,6 +221,8 @@ export class Engine {
 
   _api(): { apiId: string; apiHash: string; source: string } | null { return resolveApiCredentials(this.config); }
   setNativeMount(controller: NativeMountController | null): void { this._nativeMount = controller; }
+  /** Wires the updater so the pre-release toggle can take effect without a restart. */
+  setUpdateController(controller: UpdateController | null): void { this._updateController = controller; }
   _configuredMountMode(): string { return process.platform === 'win32' ? 'cfapi' : String(this.config.modoMontagem || this.config.mountMode || 'auto'); }
   _isNativeMounted(): boolean { return Boolean(this._nativeMount && this._nativeMount.running); }
   _isNativeStarting(): boolean { return Boolean(this._nativeMount && this._nativeMount.starting); }
@@ -359,6 +363,28 @@ export class Engine {
     if (!ligado) this.miniaturas.parar();
     if (ligado && this.mounter.mode === 'rclone') this.miniaturas.iniciar(2000);
     this._emit();
+  }
+  /**
+   * Persists the pre-release preference and applies it to the live updater.
+   * `checkAfter` triggers an immediate check so enabling the toggle shows a
+   * dev build without waiting for the next scheduled pass.
+   */
+  async setReceberPreRelease(ligado: unknown): Promise<void> {
+    const enabled = ligado === true;
+    this.config.receberPreRelease = enabled;
+    this.saveConfig(this.config);
+    const controller = this._updateController;
+    if (!controller) {
+      this._emit();
+      return;
+    }
+    controller.setAllowPrerelease(enabled);
+    this._emit();
+    try {
+      await controller.checkForUpdates();
+    } catch {
+      // The updater reports its own failures through the status channel.
+    }
   }
   setBotTokens(tokens: string[]): void {
     const next = Array.isArray(tokens) ? [...tokens] : [];

@@ -117,6 +117,17 @@ export class SyncStateTracker {
 /** What an upload in flight should do when the file changes under it. */
 export type DuringUploadAction = 'noop' | 'requeue' | 'conflict-copy' | 'keep-remote';
 
+/**
+ * Filesystem mtimes and `Date.now()` are read through different clocks at
+ * different instants, so the same write can be observed a millisecond or two
+ * apart — and coarse-granularity volumes (FAT's 2 s buckets, SMB, an NTP
+ * correction) can report them as identical. Without slack, a file written and
+ * discovered in the same tick looks "edited during the upload" and is dropped
+ * instead of shipped. 2 ms absorbs that skew while staying far below any real
+ * write duration, so a genuine mid-upload rewrite still requeues.
+ */
+export const LOCAL_EDIT_EPSILON_MS = 2;
+
 export interface DuringUploadInput {
   /** mtime of the last local write, or null if the file was not touched. */
   readonly localChangedAt: number | null;
@@ -135,7 +146,8 @@ export interface DuringUploadInput {
  * An open handle forces a requeue so half-written bytes never ship.
  */
 export function decideDuringUpload(input: DuringUploadInput): DuringUploadAction {
-  const localEdited = input.localChangedAt !== null && input.localChangedAt >= input.uploadStartedAt;
+  const localEdited = input.localChangedAt !== null
+    && input.localChangedAt > input.uploadStartedAt + LOCAL_EDIT_EPSILON_MS;
   const remoteEdited = input.remoteChangedAt !== null && input.remoteChangedAt > input.uploadStartedAt;
   if (input.hasOpenHandle && !remoteEdited) return 'requeue';
   if (localEdited && remoteEdited) return 'conflict-copy';

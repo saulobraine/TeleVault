@@ -17,6 +17,7 @@ import { logStartupEvent, measureStartupSync, monotonicNowMs, observeStartupProm
 import { observeRendererReadyNotice } from './renderer-ready-notice';
 import { setupCrashGuard } from './crash-guard';
 import { TrayService } from './tray-service';
+import { loopWatchEnabled, startLoopWatch } from './loop-watch';
 import * as brand from '../brand';
 import { loadConfig, saveConfig, getConfigPath, recoverLegacyDataDir, isEncryptionAvailable } from './config-store';
 import { buildWindowOptions } from './window-options';
@@ -49,6 +50,7 @@ export class ApplicationBootstrap {
   private _cfapi: CfApiRuntime | null = null;
   private _logger: FileLogger | null = null;
   private _tray: TrayService | null = null;
+  private _stopLoopWatch: (() => void) | null = null;
   private _legacyUserDataPath: string | null = null;
   private _legacyRecoveryMessage = 'Configurações e índice locais ainda não foram importados; o perfil antigo permanece intacto para recuperação manual.';
   private readonly _quitState: QuitLifecycleState = { isQuitting: false, cleanupDone: false };
@@ -85,6 +87,17 @@ export class ApplicationBootstrap {
     };
     const bootstrapStartedAt = monotonicNowMs();
     logStartupEvent(earlyLog, 'app-bootstrap', 'start', bootstrapStartedAt);
+
+    // Opt-in: records real event-loop stalls with a stack sample, so a blocked
+    // main thread is attributed instead of guessed. TELEVAULT_LOOP_WATCH=1.
+    if (loopWatchEnabled()) {
+      this._stopLoopWatch = startLoopWatch({
+        intervalMs: 10,
+        thresholdMs: 50,
+        log: (line) => this._log(line),
+      });
+      this._log('[loop-watch] ativo (TELEVAULT_LOOP_WATCH=1)');
+    }
     const readyPromise = observeStartupPromise('app-when-ready', earlyLog, app.whenReady());
     await readyPromise;
     app.setAppUserModelId(brand.appId);
@@ -410,7 +423,16 @@ export class ApplicationBootstrap {
   }
 
   private _initAutoUpdater(): void {
-    // `electron-builder --dir` (and portable/dev runs) ship no app-update.yml;
+    // Portable builds unpack into %TEMP%\<guid> on every launch: process.resourcesPath
+    // points there, the NSIS installer writes to Programs\TeleVault (never over the
+    // portable copy), and the temp directory is wiped on exit. The download is
+    // therefore always discarded, so the updater is never armed for portable.
+    // Same convention as resolveDataDir() in bootstrap-paths.ts.
+    if (process.env.PORTABLE_EXECUTABLE_DIR) {
+      this._log('Updater desativado: build portable (a atualização seria descartada no diretório temporário).');
+      return;
+    }
+    // `electron-builder --dir` (and dev runs) ship no app-update.yml;
     // electron-updater throws on a missing feed, so only arm it when it exists.
     const feed = process.resourcesPath ? path.join(process.resourcesPath, 'app-update.yml') : '';
     if (!feed || !fs.existsSync(feed)) {
@@ -419,12 +441,14 @@ export class ApplicationBootstrap {
     }
 
     this._autoUpdater = new AutoUpdaterService();
+    this._engine?.setUpdateController(this._autoUpdater);
     // The updater is optional: a broken feed must never take the app down.
     try {
       initAutoUpdater({
         app,
         Notification: require('electron').Notification,
         log: (line: string) => this._log(`[updater] ${line}`),
+        allowPrerelease: this._engine?.config.receberPreRelease === true,
         onStatus: (status: { state: string; version: string | null; error: string | null }) => {
           this._engine?.setUpdateStatus(status);
         },

@@ -28,10 +28,22 @@ export interface UpdaterOptions {
   Notification?: { isSupported?: () => boolean; new (options: { title: string; body: string }): { show: () => void } } | null;
   log?: (line: string) => void;
   onStatus?: (status: UpdateStatus) => void;
+  /** Consider dev/pre-release tags too (picks the highest version overall). */
+  allowPrerelease?: boolean;
+}
+
+/** Narrow surface of electron-updater's autoUpdater that this service drives. */
+export interface AutoUpdaterLike {
+  allowPrerelease: boolean;
+  autoDownload: boolean;
+  autoInstallOnAppQuit: boolean;
+  checkForUpdatesAndNotify: () => Promise<void>;
+  quitAndInstall: () => void;
+  on: (event: string, listener: (...args: unknown[]) => void) => void;
 }
 
 class AutoUpdaterService {
-  private _autoUpdater: { autoDownload: boolean; autoInstallOnAppQuit: boolean; checkForUpdatesAndNotify: () => Promise<void>; quitAndInstall: () => void; on: (event: string, listener: (...args: unknown[]) => void) => void } | null = null;
+  private _autoUpdater: AutoUpdaterLike | null = null;
   private _app: { isPackaged?: boolean; getVersion?: () => string } | null = null;
   private _notificationClass: { isSupported?: () => boolean; new (options: { title: string; body: string }): { show: () => void } } | null = null;
   private _log: (line: string) => void = () => {};
@@ -40,15 +52,34 @@ class AutoUpdaterService {
   private _initialized = false;
   private _unavailable = false;
   private _repositoryVerified: boolean | null = null;
+  private _allowPrerelease = false;
 
-  getAutoUpdater(): { autoDownload: boolean; autoInstallOnAppQuit: boolean; checkForUpdatesAndNotify: () => Promise<void>; quitAndInstall: () => void; on: (event: string, listener: (...args: unknown[]) => void) => void } {
+  getAutoUpdater(): AutoUpdaterLike {
     if (!this._autoUpdater) {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const loaded = require('electron-updater').autoUpdater as NonNullable<typeof this._autoUpdater>;
+      const loaded = require('electron-updater').autoUpdater as AutoUpdaterLike;
+      // A flag set before load must survive until the module is actually bound.
+      loaded.allowPrerelease = this._allowPrerelease;
       this._autoUpdater = loaded;
       return loaded;
     }
     return this._autoUpdater;
+  }
+
+  /** Current pre-release preference; survives a lazily loaded electron-updater. */
+  getAllowPrerelease(): boolean {
+    return this._allowPrerelease;
+  }
+
+  /**
+   * Includes (or excludes) pre-release tags. Electron-updater ignores every
+   * pre-release while `allowPrerelease` is false, so a dev build can never be
+   * discovered without this. Safe to call before the updater is loaded.
+   */
+  setAllowPrerelease(enabled: boolean): boolean {
+    this._allowPrerelease = enabled === true;
+    if (this._autoUpdater) this._autoUpdater.allowPrerelease = this._allowPrerelease;
+    return this._allowPrerelease;
   }
 
   emitStatus(patch: Partial<UpdateStatus>): void {
@@ -263,6 +294,7 @@ class AutoUpdaterService {
     this._notificationClass = options.Notification || null;
     this._log = typeof options.log === 'function' ? options.log : () => {};
     this._onStatus = typeof options.onStatus === 'function' ? options.onStatus : () => {};
+    if (typeof options.allowPrerelease === 'boolean') this._allowPrerelease = options.allowPrerelease;
     if (this._initialized) return;
     this._initialized = true;
     this._setupUpdater();
@@ -273,6 +305,7 @@ class AutoUpdaterService {
       const autoUpdater = this.getAutoUpdater();
       autoUpdater.autoDownload = true;
       autoUpdater.autoInstallOnAppQuit = true;
+      this.setAllowPrerelease(this._allowPrerelease);
       this.attachUpdaterEvents(autoUpdater);
       this._triggerStartupCheck();
     } catch (err) {
@@ -291,6 +324,8 @@ const defaultAutoUpdaterService = new AutoUpdaterService();
 
 export const initAutoUpdater = (options: UpdaterOptions): void => defaultAutoUpdaterService.initialize(options);
 export const checkForUpdates = (): Promise<UpdateStatus> => defaultAutoUpdaterService.checkForUpdates();
+export const setAllowPrerelease = (enabled: boolean): boolean => defaultAutoUpdaterService.setAllowPrerelease(enabled);
+export const getAllowPrerelease = (): boolean => defaultAutoUpdaterService.getAllowPrerelease();
 export const installUpdate = (): void => defaultAutoUpdaterService.installUpdate();
 export const sanitizarErro = (err: unknown): string => defaultAutoUpdaterService.sanitizeError(err);
 export const repositorioExiste = (owner: string, repo: string): Promise<boolean> => defaultAutoUpdaterService.checkRepositoryExists(owner, repo);

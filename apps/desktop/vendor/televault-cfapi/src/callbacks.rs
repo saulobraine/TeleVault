@@ -1077,7 +1077,11 @@ unsafe extern "system" fn fetch_placeholders(
         let rpc_reply = match global_rpc().call_rpc(
             "fetchPlaceholders",
             json!({ "dir": dir_rel, "pattern": pattern }),
-            Duration::from_secs(15),
+            // Short watchdog: a blocked host must fail the enumeration fast so
+            // Explorer re-asks later, instead of freezing the folder view for 15s.
+            // Same shape as NextCloud's cfApiFetchPlaceHolders, which cancels
+            // rather than waiting on a client that cannot answer.
+            Duration::from_millis(2000),
             Some(&cancelled),
         ) {
             Ok(reply) => reply,

@@ -76,9 +76,11 @@ test('arquivo aberto para escrita é requisitado, nunca enviado pela metade', as
 
 test('edição local concorrente com remota gera cópia de conflito, sem perder lado', async () => {
   const p = `${ROOT_PATH}/doc.txt`;
-  const { bridge, calls, tracker } = makeHarness({ [p]: { mtimeMs: 2500, open: false } });
-  // Remote edit lands strictly after the local write started: both sides moved.
-  tracker.observeRemoteChange(p, 2600);
+  // The local write must land strictly after the upload began — an mtime equal to
+  // `at` is the very write being uploaded, not a newer edit (see sync-state.ts
+  // LOCAL_EDIT_EPSILON_MS). Both sides moving is what makes this a conflict.
+  const { bridge, calls, tracker } = makeHarness({ [p]: { mtimeMs: 2600, open: false } });
+  tracker.observeRemoteChange(p, 2700);
 
   const state = await bridge.handle({ kind: 'change', path: p, at: 2500 });
 
