@@ -11,6 +11,7 @@
     "url": "https://github.com/saulobraine/TeleVault.git"
   },
   "scripts": {
+    "build:cfapi": "cargo build --manifest-path vendor/televault-cfapi/Cargo.toml --release && node -e \"const fs=require('fs'),p=require('path'),n=process.platform==='win32'?'televault-cfapi.exe':'televault-cfapi';fs.copyFileSync(p.join('vendor/televault-cfapi/target/release',n),p.join('vendor/televault-cfapi/bin',n))\"",
     "compile": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json",
     "start": "npm run compile && electron .",
     "pack": "npm run compile && electron-builder --dir",
