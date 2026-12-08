@@ -87,6 +87,8 @@ export interface DriveServerOptions {
   getPartSizeMib?: () => number;
   maxUploads?: unknown;
   checkpointDir?: string;
+  /** Headless CLI can defer deletion of old parts until encrypted index publication is confirmed. */
+  preserveReplacedParts?: boolean;
 }
 
 /** Per-part upload progress state for the Transferências accordion. */
@@ -189,6 +191,7 @@ export interface DriveContext {
   hooks: DriveHooks;
   tmpDir: string;
   checkpointDir?: string;
+  preserveReplacedParts?: boolean;
   token: string | null;
   log: (...args: unknown[]) => void;
   onActivity: () => void;

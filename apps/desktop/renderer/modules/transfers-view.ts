@@ -256,8 +256,8 @@ namespace TeleVaultUI {
 
     private async _togglePauseTransfer(item: TransferActivityItem, pause: boolean): Promise<void> {
       if (item.id == null) return;
-      const res = await this._ipc.call<{ ok?: boolean }>(null, pause ? 'pausarTransferencia' : 'retomarTransferencia', String(item.id));
-      if (!res || !res.ok) {
+      const res = await this._ipc.call(null, pause ? 'pausarTransferencia' : 'retomarTransferencia', String(item.id));
+      if (res === null) {
         this._toast.show(pause ? 'Não foi possível pausar esta transferência.' : 'Não foi possível retomar esta transferência.', true);
         return;
       }
@@ -267,12 +267,12 @@ namespace TeleVaultUI {
 
     private async _cancelTransfer(item: TransferActivityItem): Promise<void> {
       if (item.id == null) return;
-      this._tracker.markCancelled(item.id);
-      const res = await this._ipc.call<{ ok?: boolean }>(null, 'cancelarTransferencia', String(item.id));
-      if (!res || !res.ok) {
+      const res = await this._ipc.call(null, 'cancelarTransferencia', String(item.id));
+      if (res === null) {
         this._toast.show('Não foi possível cancelar esta transferência.', true);
         return;
       }
+      this._tracker.markCancelled(item.id);
       this._toast.show('Transferência cancelada.');
       await this._pollState();
     }

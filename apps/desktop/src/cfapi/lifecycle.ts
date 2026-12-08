@@ -9,7 +9,7 @@ import { SyncStateTracker, toCfInSyncState } from './sync-state';
 import { SyncRootWatcher } from './watcher';
 
 export type SidecarLifecycleEvent =
-  | { event: 'fileClosed'; path: string; modified?: boolean; deleted?: boolean }
+  | { event: 'fileClosed'; path: string; modified?: boolean; deleted?: boolean; isPlaceholder?: boolean }
   | { event: 'deleteCompleted'; path: string; isDir?: boolean }
   | { event: 'renameCompleted'; fromPath: string; path: string; isDir?: boolean };
 
@@ -26,6 +26,7 @@ export interface CfApiLifecycleConfig {
   dedupWindowMs?: number;
   maxDepth?: number;
   debounceMs?: number;
+  isPlaceholder?: (filePath: string) => Promise<boolean | null>;
   suppressed?: { isSuppressed(relPath: string): boolean };
 }
 
@@ -40,7 +41,7 @@ function resolveSyncPath(syncRootPath: string, candidatePath: string): string {
 
 function toLocalEvent(syncRootPath: string, event: SidecarLifecycleEvent, at: number): LocalEvent | null {
   if (event.event === 'fileClosed' && (event.modified === false || event.deleted === true)) return null;
-  if (event.event === 'fileClosed') return { kind: 'change', path: resolveSyncPath(syncRootPath, event.path), at };
+  if (event.event === 'fileClosed') return { kind: 'change', path: resolveSyncPath(syncRootPath, event.path), isPlaceholder: event.isPlaceholder ?? true, at };
   if (event.event === 'deleteCompleted') return { kind: 'delete', path: resolveSyncPath(syncRootPath, event.path), at };
   return {
     kind: 'rename',
@@ -55,6 +56,7 @@ export interface CfApiLifecycleStatus {
   readonly watching: number;
   readonly pendingOps: number;
   readonly lastRetry: number | null;
+  readonly busy: boolean;
 }
 
 /** Owns the watcher, the bridge and the retry timer for one mounted SyncRoot. */
@@ -70,6 +72,8 @@ export class CfApiLifecycle {
   private _retryTimer: ReturnType<typeof setInterval> | null = null;
   private _lastRetry: number | null = null;
   private _running = false;
+  private _scanExclusive = false;
+  private readonly _deferredEvents: Array<{ event: LocalEvent; fromSidecar: boolean }> = [];
 
   constructor(cfg: CfApiLifecycleConfig) {
     this._cfg = cfg;
@@ -92,6 +96,7 @@ export class CfApiLifecycle {
       log: cfg.log,
       maxDepth: cfg.maxDepth,
       debounceMs: cfg.debounceMs,
+      isPlaceholder: cfg.isPlaceholder,
       now: cfg.now,
       suppressed: cfg.suppressed,
     });
@@ -110,11 +115,12 @@ export class CfApiLifecycle {
     if (!this._running) return;
     this._running = false;
     this._watcher.stop();
+    this._deferredEvents.length = 0;
     if (this._retryTimer) {
       clearInterval(this._retryTimer);
       this._retryTimer = null;
     }
-    if (this._inFlight.size) await Promise.allSettled([...this._inFlight]);
+    while (this._inFlight.size) await Promise.allSettled([...this._inFlight]);
   }
 
   status(): CfApiLifecycleStatus {
@@ -123,7 +129,47 @@ export class CfApiLifecycle {
       watching: this._watcher.watching,
       pendingOps: this._tracker.pendingPaths().length,
       lastRetry: this._lastRetry,
+      busy: this.hasInFlightWork(),
     };
+  }
+
+  hasInFlightWork(): boolean {
+    // Dirty-but-idle paths are handled by retryPending and must not starve the
+    // periodic reconciliation of unrelated files.
+    return this._inFlight.size > 0 || this._scanExclusive;
+  }
+
+  hasPendingPath(path: string): boolean {
+    return this._bridge.hasPendingPath(path);
+  }
+
+  consumeIndexVersionConflict(path: string): boolean {
+    return this._bridge.consumeIndexVersionConflict(path);
+  }
+
+  async retryPendingPath(path: string): Promise<boolean> {
+    if (!this._running || this._scanExclusive || this._inFlight.size > 0) return false;
+    const task = this._bridge.retryPath(path)
+      .then((state) => state === 'in-sync')
+      .catch((error: unknown) => {
+        this._cfg.log('CfApi sync retry:', path, (error as Error).message);
+        return false;
+      })
+      .finally(() => { this._inFlight.delete(task); });
+    this._inFlight.add(task);
+    return task;
+  }
+
+  async runExclusiveScan<T>(work: () => Promise<T>): Promise<{ acquired: false } | { acquired: true; value: T }> {
+    if (!this._running || this.hasInFlightWork()) return { acquired: false };
+    this._scanExclusive = true;
+    try {
+      return { acquired: true, value: await work() };
+    } finally {
+      this._scanExclusive = false;
+      const deferred = this._deferredEvents.splice(0);
+      for (const item of deferred) void this._dispatch(item.event, item.fromSidecar);
+    }
   }
 
   handleSidecarEvent(event: SidecarLifecycleEvent): Promise<void> {
@@ -131,7 +177,12 @@ export class CfApiLifecycle {
     const now = (this._cfg.now ?? Date.now)();
     const localEvent = toLocalEvent(this._cfg.syncRootPath, event, now);
     if (!localEvent) return Promise.resolve();
-    return this._dispatch(localEvent, true);
+    return this._dispatch(localEvent, true).then(() => undefined);
+  }
+
+  handlePeriodicEvent(event: LocalEvent): Promise<boolean> {
+    if (!this._running || this._bridge.hasPendingPath(event.path)) return Promise.resolve(false);
+    return this._dispatch(event, false);
   }
 
   private _onLocalEvent(event: LocalEvent): void {
@@ -172,9 +223,16 @@ export class CfApiLifecycle {
     }
   }
 
-  private _dispatch(event: LocalEvent, fromSidecar: boolean): Promise<void> {
+  private _dispatch(event: LocalEvent, fromSidecar: boolean): Promise<boolean> {
+    if (!this._running) return Promise.resolve(false);
+    if (this._scanExclusive) {
+      this._deferredEvents.push({ event, fromSidecar });
+      return Promise.resolve(false);
+    }
     const mtimeMs = event.kind === 'create' || event.kind === 'change' ? this._readMtimeMs(event.path) : null;
-    if (this._isDuplicateEvent(event, mtimeMs)) return Promise.resolve();
+    if (this._isDuplicateEvent(event, mtimeMs)) {
+      return Promise.resolve(this._tracker.stateOf(event.path) === 'in-sync');
+    }
     this._recordEvent(event, mtimeMs);
     if (fromSidecar && event.kind !== 'create') {
       this._watcher.acknowledgeExternalEvent(event.kind, event.path, event.fromPath);
@@ -183,12 +241,13 @@ export class CfApiLifecycle {
   }
 
   /** Runs one bridge pass; a failure is logged and the path stays dirty. */
-  private _track(event: LocalEvent): Promise<void> {
+  private _track(event: LocalEvent): Promise<boolean> {
     const task = this._bridge
       .handle(event)
-      .then(() => undefined)
+      .then((state) => state === 'in-sync')
       .catch((e: unknown) => {
         this._cfg.log('CfApi sync:', event.kind, event.path, (e as Error).message);
+        return false;
       })
       .finally(() => { this._inFlight.delete(task); });
     this._inFlight.add(task);
@@ -196,7 +255,7 @@ export class CfApiLifecycle {
   }
 
   private _retry(): void {
-    if (!this._running || this._inFlight.size > 0) return;
+    if (!this._running || this._scanExclusive || this._inFlight.size > 0) return;
     this._lastRetry = (this._cfg.now ?? Date.now)();
     const task = this._bridge
       .retryPending()

@@ -21,12 +21,29 @@ export interface LocalEvent {
   readonly kind: LocalEventKind;
   readonly path: string;
   readonly fromPath?: string;
+  /** True only for a confirmed CFAPI placeholder. False means ordinary local file. */
+  readonly isPlaceholder?: boolean;
+  /** Job-only local IndexStore CAS: null means the indexed path must still be absent. */
+  readonly expectedIndexVersion?: string | null;
   readonly at: number;
+}
+
+export interface UploadConditions {
+  /** Opaque local IndexStore version token; null means create-only. */
+  readonly expectedIndexVersion?: string | null;
+  /**
+   * Optional single-use stream factory bound to an already-opened, identity-checked
+   * file handle. When supplied, the uploader never reopens the path by name, so a
+   * post-check path swap cannot redirect the read. Returns the declared size. The
+   * stream may withhold EOF until an internal verification passes; the uploader must
+   * not treat EOF as success until it is received.
+   */
+  readonly openStream?: () => Promise<{ stream: import('node:stream').Readable; size: number }>;
 }
 
 /** DriveServer call surface used by the bridge (a subset of the real class). */
 export interface UploadBridge {
-  uploadFile(path: string): Promise<{ fileId: string; encSize: number; size: number }>;
+  uploadFile(path: string, conditions?: UploadConditions): Promise<{ fileId: string; encSize: number; size: number }>;
   deleteFile(path: string): Promise<void>;
   renameFile(from: string, to: string): Promise<void>;
   /** Uploads a local file as a sibling with the conflict-copy suffix. */
@@ -65,6 +82,8 @@ interface PendingOp {
   readonly kind: LocalEventKind;
   readonly path: string;
   readonly fromPath?: string;
+  readonly isPlaceholder?: boolean;
+  readonly expectedIndexVersion?: string | null;
   readonly startPath: string;
   readonly at: number;
 }
@@ -93,17 +112,29 @@ export class CfApiSyncBridge {
   private _seq = 0;
   private readonly _pathSeq = new Map<string, number>();
   private readonly _pendingOps = new Map<string, PendingOp>();
+  private readonly _indexVersionConflicts = new Set<string>();
 
   constructor(cfg: SyncBridgeConfig) {
     this._cfg = cfg;
     this._now = cfg.now ?? (() => Date.now());
   }
 
+  hasPendingPath(path: string): boolean {
+    return this._pendingOps.has(path);
+  }
+
+  consumeIndexVersionConflict(path: string): boolean {
+    return this._indexVersionConflicts.delete(path);
+  }
+
   async handle(event: LocalEvent): Promise<SyncState> {
     if (isExcludedPath(event.path)) return 'in-sync';
     const paths = touchedPaths(event);
     const seq = ++this._seq;
-    for (const p of paths) this._pathSeq.set(p, seq);
+    for (const p of paths) {
+      this._pathSeq.set(p, seq);
+      this._indexVersionConflicts.delete(p);
+    }
     if (event.kind === 'rename') return this._handleRename(event, paths, seq);
     if (event.kind === 'delete') return this._handleDelete(event, paths, seq);
     return this._handleUpload(event, paths, seq);
@@ -123,7 +154,10 @@ export class CfApiSyncBridge {
       if (action === 'conflict-copy') {
         return this._writeConflictCopy(event.path, at);
       }
-      await this._cfg.uploads.uploadFile(event.path);
+      const conditions = event.expectedIndexVersion === undefined
+        ? undefined
+        : { expectedIndexVersion: event.expectedIndexVersion };
+      await this._cfg.uploads.uploadFile(event.path, conditions);
       return event.path;
     });
   }
@@ -202,10 +236,19 @@ export class CfApiSyncBridge {
     forward: (at: number) => Promise<ForwardResult>,
   ): Promise<SyncState> {
     const startPath = event.kind === 'rename' && event.fromPath ? event.fromPath : event.path;
-    const op: PendingOp = { kind: event.kind, path: event.path, fromPath: event.fromPath, startPath, at };
+    const op: PendingOp = {
+      kind: event.kind,
+      path: event.path,
+      fromPath: event.fromPath,
+      isPlaceholder: event.isPlaceholder,
+      expectedIndexVersion: event.expectedIndexVersion,
+      startPath,
+      at,
+    };
+    const shouldWritePlaceholderState = event.isPlaceholder !== false;
     try {
       if (this._isStale(paths, seq)) return 'not-in-sync';
-      await this._writePlaceholder(startPath, 'not-in-sync');
+      if (shouldWritePlaceholderState) await this._writePlaceholder(startPath, 'not-in-sync');
       this._cfg.tracker.mark(startPath, 'not-in-sync', at);
       this._pendingOps.set(startPath, op);
       const finalPath = await forward(at);
@@ -221,15 +264,24 @@ export class CfApiSyncBridge {
       }
       // The forward may have been overtaken: only the newest owner goes green.
       if (this._isStale(paths, seq)) return 'not-in-sync';
-      await this._writePlaceholder(finalPath, 'in-sync');
+      if (shouldWritePlaceholderState) await this._writePlaceholder(finalPath, 'in-sync');
       this._cfg.tracker.mark(finalPath, 'in-sync', this._now());
       this._pendingOps.delete(startPath);
       return 'in-sync';
     } catch (e) {
+      const code = e && typeof e === 'object' && 'code' in e ? String((e as { code?: unknown }).code) : '';
+      const indexVersionConflict = event.expectedIndexVersion !== undefined && code === 'EINDEXVERSIONCONFLICT';
       this._cfg.log('CfApi sync: operação falhou:', event.kind, event.path, (e as Error).message);
       if (!this._isStale(paths, seq)) {
         this._cfg.tracker.mark(startPath, 'not-in-sync', this._now());
-        this._pendingOps.set(startPath, op);
+        if (indexVersionConflict) {
+          // The job's local IndexStore version changed during transfer; do not
+          // retry with the stale compare token.
+          this._pendingOps.delete(startPath);
+          this._indexVersionConflicts.add(startPath);
+        } else {
+          this._pendingOps.set(startPath, op);
+        }
       }
       return 'not-in-sync';
     }
@@ -238,7 +290,33 @@ export class CfApiSyncBridge {
   /** Writes the placeholder state; a rejection here must leave the path dirty. */
   private async _writePlaceholder(path: string, state: SyncState): Promise<void> {
     if (state === 'unknown') return;
-    await this._cfg.placeholders.setInSyncState(path, this._cfg.toCfInSyncState(state));
+    try {
+      await this._cfg.placeholders.setInSyncState(path, this._cfg.toCfInSyncState(state));
+    } catch (e) {
+      // 0x80070178 (ERROR_NOT_A_CLOUD_FILE): the path stopped being a placeholder
+      // between observation and write. Nothing to mark; not a failure.
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes('80070178') || /arquivo n[ãa]o [ée]/i.test(msg) || /not a cloud file/i.test(msg)) {
+        this._cfg.log('CfApi sync: setInSyncState ignorado (não é placeholder):', path, msg);
+        return;
+      }
+      throw e;
+    }
+  }
+
+  /** Replays one dirty path with its original operation kind for a foreground job retry. */
+  async retryPath(path: string): Promise<SyncState> {
+    const op = this._pendingOps.get(path);
+    if (!op) return this._cfg.tracker.stateOf(path);
+    if (this._cfg.tracker.stateOf(op.startPath) !== 'not-in-sync') return this._cfg.tracker.stateOf(op.startPath);
+    return this.handle({
+      kind: op.kind,
+      path: op.path,
+      fromPath: op.fromPath,
+      isPlaceholder: op.isPlaceholder,
+      expectedIndexVersion: op.expectedIndexVersion,
+      at: this._now(),
+    });
   }
 
   /** Replays every dirty path with its original operation kind. */
@@ -248,7 +326,14 @@ export class CfApiSyncBridge {
     for (const op of [...this._pendingOps.values()]) {
       if (this._cfg.tracker.stateOf(op.startPath) !== 'not-in-sync') continue;
       retried++;
-      const state = await this.handle({ kind: op.kind, path: op.path, fromPath: op.fromPath, at: this._now() });
+      const state = await this.handle({
+        kind: op.kind,
+        path: op.path,
+        fromPath: op.fromPath,
+        isPlaceholder: op.isPlaceholder,
+        expectedIndexVersion: op.expectedIndexVersion,
+        at: this._now(),
+      });
       if (state === 'in-sync') recovered++;
     }
     return { retried, recovered };

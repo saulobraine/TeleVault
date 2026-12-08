@@ -32,6 +32,8 @@ export type CfApiSidecarEvent =
 
 export interface CfApiConfig {
   syncRootPath: string;
+  /** Explicit temporary sidecar build used only by startReadOnly; normal start ignores this. */
+  readOnlySidecarPath?: string;
   driveServer: DriveServer;
   telegramStorage: TelegramStorage;
   indexStore: TypedIndexStore;

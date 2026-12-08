@@ -159,8 +159,7 @@ namespace TeleVaultUI {
 
     private _resolvePartitionLabel(state: RendererState, mounted: MountedInfo | null | undefined): string {
       if (this._isNativeMode(state, mounted)) {
-        const syncPath = this._resolveSyncRootPath(state, mounted);
-        return syncPath ? `PASTA ${syncPath}` : 'CLOUD FILES API (NATIVO)';
+        return 'TeleVault Drive';
       }
       const letter = (mounted && mounted.letter) || state.letter || 'T';
       return `PARTIÇÃO ${letter}:\\WINFSP`;

@@ -237,7 +237,8 @@ test('DriveView em modo cfapi renderiza status nativo, subtitulo Cloud Files/Exp
   assert.doesNotMatch(ids.get('driveStatusTxt').textContent, /Montado em\s*:\\/i);
   assert.match(ids.get('driveSub').textContent, /Cloud Files/i);
   assert.match(ids.get('driveSub').textContent, /Explorer|Explorador/i);
-  assert.equal(ids.get('optPartitionLabel').textContent, `PASTA ${syncPath}`);
+  assert.equal(ids.get('optPartitionLabel').textContent, 'TeleVault Drive');
+  assert.equal(ids.get('optPartitionLabel').textContent.includes(syncPath), false);
   assert.doesNotMatch(ids.get('optPartitionLabel').textContent, /PARTIÇÃO|WINFSP/i);
   assert.equal(ids.get('nMountMode').textContent, 'Nativo');
   assert.equal(ids.get('driveLetterSelect').disabled, true);
@@ -266,7 +267,8 @@ test('DriveView em modo cfapi desmontado ou conectando nao exibe letra de unidad
 
   assert.doesNotMatch(ids.get('driveStatusTxt').textContent, /Montando\s+[A-Z]:/i);
   assert.doesNotMatch(ids.get('mountOverlayTitle').textContent, /unidade\s+[A-Z]:/i);
-  assert.equal(ids.get('optPartitionLabel').textContent, `PASTA ${syncPath}`);
+  assert.equal(ids.get('optPartitionLabel').textContent, 'TeleVault Drive');
+  assert.equal(ids.get('optPartitionLabel').textContent.includes(syncPath), false);
   assert.equal(ids.get('nMountMode').textContent, 'Nativo');
   assert.equal(ids.get('driveLetterSelect').disabled, true);
   assert.equal(ids.get('winfspNotice').classList.contains('hidden'), true);

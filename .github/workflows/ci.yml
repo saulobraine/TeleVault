@@ -13,7 +13,11 @@ permissions:
 jobs:
   test:
     name: Test
-    runs-on: ubuntu-latest
+    # TeleVault is Windows-only (Cloud Files API, WinFSP, drive letters). Running the
+    # suite on ubuntu produced false reds: CFAPI probes, UNC-path validation and
+    # Cloud Files profile selection cannot pass on Linux. Test where the product runs,
+    # same runner as release.yml.
+    runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7

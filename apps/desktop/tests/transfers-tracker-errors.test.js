@@ -18,6 +18,24 @@ function loadTrackerAndView() {
   return sandbox.TeleVaultUI;
 }
 
+test('TransferHistoryTracker mantém mais de 50 transferências concluídas no histórico da sessão', () => {
+  const { TransferHistoryTracker } = loadTrackerAndView();
+  const tracker = new TransferHistoryTracker();
+  const serverHistory = Array.from({ length: 75 }, (_, i) => ({
+    id: `transfer-${i + 1}`,
+    type: 'concluído',
+    name: `arquivo-${i + 1}.bin`,
+    path: `/arquivo-${i + 1}.bin`,
+    total: i + 1,
+  }));
+
+  const history = tracker.mergedHistory(serverHistory);
+
+  assert.equal(history.length, 75);
+  assert.equal(history[0].id, 'transfer-1');
+  assert.equal(history[74].id, 'transfer-75');
+});
+
 test('TransferHistoryTracker envia item com error para errorHistory e nunca para Concluidas (doneFlag: true)', () => {
   const { TransferHistoryTracker } = loadTrackerAndView();
   const tracker = new TransferHistoryTracker();

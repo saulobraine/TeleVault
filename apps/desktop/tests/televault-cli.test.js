@@ -14,6 +14,8 @@ const {
   parseCliArgs,
   loadHeadlessConfig,
   executeCommand,
+  executeBidirectionalSyncCommand,
+  runCli,
 } = require('../scripts/televault-cli');
 
 function createFakeStorage(masterKey) {
@@ -97,8 +99,200 @@ test('parseCliArgs valida subcomandos upload, download, ls e sync', () => {
   assert.equal(sync.localDir, './local');
   assert.equal(sync.remoteDir, '/backup');
 
+  const dryRun = parseCliArgs(['sync-bidirectional', 'C:\\SyncRoot', 'docs/a.txt', '--direction', 'cloud-to-local']);
+  assert.equal(dryRun.command, 'sync-bidirectional');
+  assert.equal(dryRun.request.direction, 'cloud-to-local');
+  assert.deepEqual(dryRun.request.scope, { kind: 'selected', paths: ['docs/a.txt'] });
+  assert.equal(dryRun.request.hydrate, false);
+  assert.equal(dryRun.execute, false, 'preview is the default');
+
+  const hydrate = parseCliArgs(['sync-bidirectional', 'C:\\SyncRoot', '--all', '--direction', 'cloud-to-local', '--hydrate', '--execute']);
+  assert.deepEqual(hydrate.request.scope, { kind: 'all' });
+  assert.equal(hydrate.request.hydrate, true);
+  assert.equal(hydrate.execute, true);
+  assert.throws(() => parseCliArgs(['sync-bidirectional', 'C:\\SyncRoot']), /caminhos relativos|--all/);
+  assert.throws(() => parseCliArgs(['sync-bidirectional', 'C:\\SyncRoot', '--all', 'a.txt']), /--all/);
+  assert.throws(() => parseCliArgs(['sync-bidirectional', 'C:\\SyncRoot', '--hydrate', 'a.txt']), /cloud-to-local/);
+
   assert.throws(() => parseCliArgs(['upload', 'only-one']), /upload/i);
   assert.throws(() => parseCliArgs(['unknown']), /comando/i);
+});
+
+test('sync-bidirectional defaults to planner preview and returns explicit item classifications', async () => {
+  const calls = [];
+  const output = [];
+  const command = parseCliArgs(['sync-bidirectional', 'C:\\SyncRoot', 'a.txt']);
+  const result = await executeBidirectionalSyncCommand(command, {
+    stdout: (line) => output.push(JSON.parse(line)),
+    runtime: {
+      syncRootPath: command.syncRoot,
+      async close() {},
+      async previewDryRun(request) {
+        calls.push(['dry-run', request]);
+        return { status: 'ready', items: [
+          { path: 'a.txt', status: 'upload-eligible', reason: 'local-change' },
+          { path: 'b.txt', status: 'conflict', reason: 'diverged' },
+        ] };
+      },
+    },
+  });
+  assert.equal(result.mode, 'preview');
+  assert.deepEqual(calls, [['dry-run', command.request]]);
+  assert.deepEqual(output[0].items.map(({ path, status, reason }) => [path, status, reason]), [
+    ['a.txt', 'upload-eligible', 'local-change'], ['b.txt', 'conflict', 'diverged'],
+  ]);
+});
+
+test('sync-bidirectional execute requires explicit runtime and uses preview/start/status/cancel job API', async () => {
+  const command = parseCliArgs(['sync-bidirectional', 'C:\\SyncRoot', '--all', '--direction', 'cloud-to-local', '--hydrate', '--execute']);
+  const calls = [];
+  const output = [];
+  let poll = 0;
+  let interrupt;
+  const result = await executeBidirectionalSyncCommand(command, {
+    stdout: (line) => output.push(JSON.parse(line)),
+    pollIntervalMs: 1,
+    installSigint(handler) { interrupt = handler; return () => {}; },
+    runtime: {
+      syncRootPath: command.syncRoot,
+      async close() {},
+      async preview(request) {
+        calls.push(['preview', request]);
+        return { status: 'ready', planId: 'plan', planRevision: 5, eligibleItems: 1 };
+      },
+      async start(planId, revision) { calls.push(['start', planId, revision]); return { status: 'started', jobId: 'job' }; },
+      getStatus(jobId) {
+        calls.push(['status', jobId]);
+        poll++;
+        return {
+          jobId, state: poll === 1 ? 'running' : 'partial', currentPath: 'cloud.bin',
+          finishedItems: poll === 1 ? 0 : 1, totalItems: 1, bytesDone: 0, bytesTotal: 10,
+          items: [{ path: 'cloud.bin', state: 'conflict', reason: 'remote-diverged' }],
+        };
+      },
+      cancel(jobId) { calls.push(['cancel', jobId]); return null; },
+      async finalize() { calls.push(['finalize']); return { status: 'published', msgId: 1, touchedPaths: [] }; },
+    },
+  });
+  assert.equal(result.state, 'partial');
+  assert.equal(calls[0][0], 'preview');
+  assert.equal(calls[1][0], 'start');
+  assert.ok(calls.some(([op]) => op === 'status'));
+  assert.equal(typeof interrupt, 'function');
+  assert.ok(output.some((record) => record.mode === 'progress'));
+  assert.ok(output.some((record) => record.mode === 'result' && record.items[0].reason === 'remote-diverged'));
+});
+
+test('sync-bidirectional rejects a runtime bound to another SyncRoot before preview/start', async () => {
+  const command = parseCliArgs(['sync-bidirectional', 'C:\\RequestedRoot', '--all']);
+  let previewCalls = 0;
+  await assert.rejects(() => executeBidirectionalSyncCommand(command, {
+    runtime: {
+      syncRootPath: 'C:\\DifferentRoot',
+      async close() {},
+      async previewDryRun() { previewCalls++; return { status: 'ready', items: [] }; },
+    },
+  }), /outro SyncRoot/);
+  assert.equal(previewCalls, 0);
+});
+
+test('runCli returns nonzero for partial/failed/cancelled jobs and zero only for completed', async () => {
+  const originalExitCode = process.exitCode;
+  const command = ['sync-bidirectional', 'C:\\SyncRoot', '--all', '--execute'];
+  const makeRuntime = (state) => {
+    let statusCalls = 0;
+    return {
+      syncRootPath: 'C:\\SyncRoot',
+      async close() {},
+      async preview() { return { status: 'ready', planId: 'p', planRevision: 1, eligibleItems: 1 }; },
+      async start() { return { status: 'started', jobId: 'j' }; },
+      getStatus() {
+        statusCalls++;
+        return { jobId: 'j', state, currentPath: null, finishedItems: 1, totalItems: 1, bytesDone: 1, bytesTotal: 1, items: [] };
+      },
+      cancel() { return null; },
+      async finalize() { return { status: 'published', msgId: 1, touchedPaths: [] }; },
+    };
+  };
+  try {
+    for (const state of ['partial', 'failed', 'cancelled']) {
+      process.exitCode = 0;
+      await runCli(command, { runtime: makeRuntime(state), stdout() {}, pollIntervalMs: 1 });
+      assert.equal(process.exitCode, 1, `${state} must not report shell success`);
+    }
+    process.exitCode = 0;
+    await runCli(command, { runtime: makeRuntime('completed'), stdout() {}, pollIntervalMs: 1 });
+    assert.equal(process.exitCode, 0);
+  } finally {
+    process.exitCode = originalExitCode;
+  }
+});
+
+test('sync-bidirectional Ctrl-C requests cooperative job cancellation and waits for terminal state', async () => {
+  const command = parseCliArgs(['sync-bidirectional', 'C:\\SyncRoot', 'file.bin', '--execute']);
+  let cancelCalls = 0;
+  let interrupt;
+  let statusPolls = 0;
+  const promise = executeBidirectionalSyncCommand(command, {
+    stdout() {},
+    pollIntervalMs: 1,
+    installSigint(handler) { interrupt = handler; return () => {}; },
+    runtime: {
+      syncRootPath: command.syncRoot,
+      async close() {},
+      async preview() { return { status: 'ready', planId: 'plan', planRevision: 1, eligibleItems: 1 }; },
+      async start() { return { status: 'started', jobId: 'job-cancel' }; },
+      getStatus() {
+        statusPolls++;
+        return {
+          jobId: 'job-cancel', state: statusPolls < 3 ? 'cancelling' : 'cancelled', currentPath: 'file.bin',
+          finishedItems: 0, totalItems: 1, bytesDone: 0, bytesTotal: 5, items: [],
+        };
+      },
+      cancel() { cancelCalls++; return null; },
+    },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  interrupt();
+  const result = await promise;
+  assert.equal(result.state, 'cancelled');
+  assert.ok(cancelCalls >= 1);
+  assert.ok(statusPolls >= 3, 'CLI waits until the active job truthfully drains to cancelled');
+});
+
+test('runCli factory receives canonical root and closes its injected runtime deterministically', async () => {
+  const originalExitCode = process.exitCode;
+  let factoryRoot = null;
+  let closed = 0;
+  try {
+    process.exitCode = 0;
+    await runCli(['sync-bidirectional', 'C:\\SyncRoot', 'file.bin'], {
+      stdout() {},
+      async createRuntime(root) {
+        factoryRoot = root;
+        return {
+          syncRootPath: root,
+          async close() { closed++; },
+          async previewDryRun() { return { status: 'ready', items: [{ path: 'file.bin', status: 'upload-eligible', reason: 'changed' }] }; },
+        };
+      },
+    });
+    assert.equal(factoryRoot, path.resolve('C:\\SyncRoot'));
+    assert.equal(closed, 1);
+  } finally {
+    process.exitCode = originalExitCode;
+  }
+});
+
+test('sync-bidirectional refuses preview or execute without a safe runtime and runCli does not connect Telegram', async () => {
+  const dryRunCommand = parseCliArgs(['sync-bidirectional', 'C:\\SyncRoot', 'file.bin']);
+  const executeCommandParsed = parseCliArgs(['sync-bidirectional', 'C:\\SyncRoot', 'file.bin', '--execute']);
+  await assert.rejects(() => executeBidirectionalSyncCommand(dryRunCommand), /Runtime (seguro|headless).*nenhum arquivo foi transferido/);
+  await assert.rejects(() => executeBidirectionalSyncCommand(executeCommandParsed), /Runtime (seguro|headless).*nenhum arquivo foi transferido/);
+  await assert.rejects(
+    () => runCli(['sync-bidirectional', 'C:\\SyncRoot', 'file.bin', '--execute']),
+    /Runtime (seguro|headless).*nenhum arquivo foi transferido/,
+  );
 });
 
 test('loadHeadlessConfig carrega credenciais de env e config.json sem Electron', () => {
@@ -204,8 +398,73 @@ test('televault-cli upload (com retomada e SetHistoryTTL), ls e download funcion
   }
 });
 
-test('televault-cli sync envia arquivos novos e pula arquivos ja sincronizados', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-cli-sync-'));
+test('sync-bidirectional runCli publishes after a completed job and fails the run on conflict/ambiguous/missing finalize', async () => {
+  const originalExitCode = process.exitCode;
+  const command = ['sync-bidirectional', 'C:\\SyncRoot', '--all', '--execute'];
+  const makeRuntime = (state, publication, withFinalize = true) => {
+    const events = [];
+    const runtime = {
+      events,
+      syncRootPath: 'C:\\SyncRoot',
+      async close() { events.push('close'); },
+      async preview() { events.push('preview'); return { status: 'ready', planId: 'p', planRevision: 1, eligibleItems: 1 }; },
+      async start() { events.push('start'); return { status: 'started', jobId: 'j' }; },
+      getStatus() {
+        events.push('status');
+        return { jobId: 'j', state, currentPath: null, finishedItems: 1, totalItems: 1, bytesDone: 1, bytesTotal: 1, items: [] };
+      },
+      cancel() { return null; },
+    };
+    if (withFinalize) runtime.finalize = async () => { events.push('finalize'); return publication; };
+    return runtime;
+  };
+  try {
+    const completed = makeRuntime('completed', { status: 'published', msgId: 1, touchedPaths: ['/a.txt'] });
+    const out = [];
+    process.exitCode = 0;
+    await runCli(command, { runtime: completed, stdout: (line) => out.push(JSON.parse(line)), pollIntervalMs: 1 });
+    assert.equal(process.exitCode, 0);
+    assert.equal(completed.events[completed.events.length - 1], 'close');
+    assert.ok(completed.events.indexOf('finalize') > completed.events.indexOf('status'));
+    assert.ok(out.some((record) => record.mode === 'publication' && record.status === 'published'));
+
+    const cancelled = makeRuntime('cancelled', { status: 'published', msgId: 1, touchedPaths: [] });
+    process.exitCode = 0;
+    await runCli(command, { runtime: cancelled, stdout() {}, pollIntervalMs: 1 });
+    assert.ok(!cancelled.events.includes('finalize'), 'cancelled job must not publish');
+    assert.equal(process.exitCode, 1);
+
+    for (const publication of [
+      { status: 'conflict', path: 'a.txt', reason: 'remote-changed-elsewhere' },
+      { status: 'ambiguous', reason: 'E500' },
+      { status: 'published' },                          // missing msgId/touchedPaths
+      { status: 'published', msgId: 0, touchedPaths: [] }, // non-positive msgId
+      { status: 'published', msgId: 1 },                // missing touchedPaths
+    ]) {
+      process.exitCode = 0;
+      await assert.rejects(
+        () => runCli(command, { runtime: makeRuntime('completed', publication), stdout() {}, pollIntervalMs: 1 }),
+        /Publicação do índice não confirmada/,
+      );
+    }
+
+    // `no-uploads` is legitimate only when the job uploaded nothing (items empty).
+    process.exitCode = 0;
+    await runCli(command, { runtime: makeRuntime('completed', { status: 'no-uploads' }), stdout() {}, pollIntervalMs: 1 });
+    assert.equal(process.exitCode, 0);
+
+    // --execute with a runtime that exposes no finalize must fail closed, not exit 0.
+    process.exitCode = 0;
+    await assert.rejects(
+      () => runCli(command, { runtime: makeRuntime('completed', null, false), stdout() {}, pollIntervalMs: 1 }),
+      /finalize/,
+    );
+  } finally {
+    process.exitCode = originalExitCode;
+  }
+});
+
+test('televault-cli sync envia arquivos novos e pula arquivos ja sincronizados', async () => {  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-cli-sync-'));
   const syncRoot = path.join(dir, 'local-sync');
   fs.mkdirSync(path.join(syncRoot, 'sub'), { recursive: true });
   fs.writeFileSync(path.join(syncRoot, 'a.txt'), 'alpha');

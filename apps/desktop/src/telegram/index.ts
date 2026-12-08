@@ -11,11 +11,12 @@ import './index-backup';
 import { findPeIconRegion, extractMediaInfo } from './media-info';
 
 export { TelegramStorage } from './storage';
-export { ensureNoAutoDelete } from './channel-ttl';
+export { ensureNoAutoDelete, inspectAutoDelete } from './channel-ttl';
 export type {
   TtlClient,
   TtlLogger,
   AutoDeleteWarning,
+  AutoDeleteState,
   EnsureNoAutoDeleteOptions,
   EnsureNoAutoDeleteResult,
 } from './channel-ttl';

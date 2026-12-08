@@ -2,6 +2,7 @@
 import crypto = require('node:crypto');
 import * as cryptoMod from '../crypto';
 import { baseOf } from '../index-store';
+import { indexNodeVersionToken } from '../index-store/version';
 import { validatePutTarget, receiveAndEncryptPut, cleanupPutParts } from './put-receive';
 import { uploadEncryptedParts, rollbackUploadedParts, createCheckpointStore } from './put-upload';
 import { checkpointPartsToIndexParts } from './upload-checkpoint';
@@ -12,6 +13,24 @@ import type { DriveContext, ErrorLike, IsCancelledFn, PutState } from './types';
 function isCancellationFailure(err: unknown, isCancelled: IsCancelledFn): boolean {
   if (isCancelled()) return true;
   return (err as ErrorLike)?.code === 'ECONNABORTED';
+}
+
+interface ExpectedIndexVersion {
+  readonly supplied: boolean;
+  readonly value: string | null;
+}
+
+function expectedIndexVersion(req: IncomingMessage): ExpectedIndexVersion {
+  const header = req.headers['x-televault-expected-index-version'];
+  if (header === undefined) return { supplied: false, value: null };
+  if (typeof header !== 'string' || header.length > 80) throw Object.assign(new Error('Precondição de versão inválida.'), { code: 'EINVAL' });
+  if (header === 'absent') return { supplied: true, value: null };
+  if (!/^tv1:[0-9a-f]{64}$/i.test(header)) throw Object.assign(new Error('Precondição de versão inválida.'), { code: 'EINVAL' });
+  return { supplied: true, value: header.toLowerCase() };
+}
+
+function putVersionMatches(ctx: DriveContext, reqPath: string, expected: ExpectedIndexVersion): boolean {
+  return !expected.supplied || indexNodeVersionToken(ctx.index.get(reqPath)) === expected.value;
 }
 
 async function handlePutFailure(
@@ -39,6 +58,22 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
   const check = validatePutTarget(ctx, req, res, reqPath);
   if (!check.ok) return;
 
+  let expectedVersion: ExpectedIndexVersion;
+  try {
+    expectedVersion = expectedIndexVersion(req);
+  } catch {
+    req.resume();
+    res.writeHead(400);
+    res.end('Precondição de versão inválida.');
+    return;
+  }
+  if (!putVersionMatches(ctx, reqPath, expectedVersion)) {
+    req.resume();
+    res.writeHead(412);
+    res.end('A versão remota mudou; gere uma nova prévia.');
+    return;
+  }
+
   const masterKey = ctx.getMasterKey()!;
   const startEpoch = ctx.getVaultEpoch();
   const fileId = crypto.randomUUID();
@@ -64,6 +99,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
   };
 
   let aborted = false;
+  let indexCommitted = false;
   const abortListeners = new Set<() => void>();
   const triggerAbort = (destroySocket = false): void => {
     if (!aborted) {
@@ -115,14 +151,30 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     if (ctx.getVaultEpoch() !== startEpoch || !ctx.getMasterKey()) {
       throw Object.assign(new Error('O cofre foi bloqueado ou alterado durante o envio.'), { code: 'ELOCKED' });
     }
+    // The initial check avoids needless uploads; this second check is the
+    // compare-and-swap point. No await occurs between it and putFile, so another
+    // main-process index mutation cannot interleave before the commit. This CAS
+    // covers the current in-process IndexStore; Telegram has no server-side
+    // conditional-index commit, so an external write not yet fetched locally
+    // remains a documented residual race.
+    if (!putVersionMatches(ctx, reqPath, expectedVersion)) {
+      await createCheckpointStore(ctx).remove(reqPath);
+      if (state.uploadedParts.length > 0) await rollbackUploadedParts(ctx, state.uploadedParts, state.ref);
+      res.writeHead(412);
+      res.end('A versão remota mudou durante o envio; a cópia local foi mantida como conflito.');
+      return;
+    }
     const oldParts = ctx.index.putFile(reqPath, {
       size: state.totalPlain,
       parts: state.uploadedParts,
       fileId: state.fileId,
       wrappedKey: state.wrappedKey!,
     });
+    indexCommitted = true;
     await createCheckpointStore(ctx).remove(reqPath);
-    await deleteOrphanParts(ctx.storage!, ctx.index, ctx.log, oldParts);
+    if (!ctx.preserveReplacedParts) {
+      await deleteOrphanParts(ctx.storage!, ctx.index, ctx.log, oldParts);
+    }
     ctx.onTransferComplete({
       id: transfer.id,
       type: 'concluído',
@@ -138,7 +190,11 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     res.writeHead(check.existing ? 204 : 201);
     res.end();
   } catch (e) {
-    await handlePutFailure(ctx, reqPath, state, isCancelled, e);
+    if (indexCommitted) {
+      ctx.log(`PUT ${reqPath} ja foi commitado; preservando partes apesar da falha na resposta: ${(e as ErrorLike)?.message || String(e)}`);
+    } else {
+      await handlePutFailure(ctx, reqPath, state, isCancelled, e);
+    }
     throw e;
   } finally {
     fileKey.fill(0);

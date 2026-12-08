@@ -18,6 +18,10 @@ export interface VfsDirtyDrainerOptions {
   uploadFile: (entry: DirtyVfsEntry) => Promise<void>;
   scanEntries?: (cacheDir: string, maxEntries?: number) => Promise<DirtyVfsEntry[]>;
   batchSize?: number;
+  /** Delay before retrying dirty entries after a failed PUT. */
+  retryBaseMs?: number;
+  /** Upper bound for exponential retry backoff. */
+  retryMaxMs?: number;
   getMaxConcurrent?: () => number;
   maxConcurrent?: number;
   log?: (...args: unknown[]) => void;
@@ -169,6 +173,9 @@ export class VfsDirtyDrainer {
   private _remainingCount: number | null = null;
   private _cleanedTotal = 0;
   private _spawnMore: (() => void) | null = null;
+  private _retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private _retryAttempt = 0;
+  private _failedInRun = false;
 
   constructor(opts: VfsDirtyDrainerOptions) {
     this._opts = opts;
@@ -189,12 +196,25 @@ export class VfsDirtyDrainer {
   trigger(): Promise<void> {
     if (this._stopped) return Promise.resolve();
     if (this._runningPromise) return this._runningPromise;
+    if (this._retryTimer) {
+      clearTimeout(this._retryTimer);
+      this._retryTimer = null;
+    }
+    this._failedInRun = false;
     this._draining = true;
-    this._runningPromise = this._drain().finally(() => {
-      this._draining = false;
-      this._runningPromise = null;
-      this._spawnMore = null;
-    });
+    this._runningPromise = this._drain()
+      .catch((err: unknown) => {
+        this._failedInRun = true;
+        const msg = err instanceof Error ? err.message : String(err);
+        this._opts.log?.(`[vfs-drain] lote falhou; permanecem Dirty para retry: ${msg}`);
+      })
+      .finally(() => {
+        this._draining = false;
+        this._runningPromise = null;
+        this._spawnMore = null;
+        if (this._failedInRun && !this._stopped) this._scheduleRetry();
+        else this._retryAttempt = 0;
+      });
     return this._runningPromise;
   }
 
@@ -204,6 +224,24 @@ export class VfsDirtyDrainer {
 
   stop(): void {
     this._stopped = true;
+    if (this._retryTimer) {
+      clearTimeout(this._retryTimer);
+      this._retryTimer = null;
+    }
+  }
+
+  private _scheduleRetry(): void {
+    if (this._retryTimer || this._stopped) return;
+    const baseMs = Math.max(1, Math.floor(this._opts.retryBaseMs ?? 30_000));
+    const maxMs = Math.max(baseMs, Math.floor(this._opts.retryMaxMs ?? 5 * 60_000));
+    const delayMs = Math.min(maxMs, baseMs * (2 ** Math.min(this._retryAttempt, 10)));
+    this._retryAttempt++;
+    this._opts.log?.(`[vfs-drain] retry agendado em ${Math.ceil(delayMs / 1000)}s; os itens permanecem pendentes.`);
+    this._retryTimer = setTimeout(() => {
+      this._retryTimer = null;
+      void this.trigger();
+    }, delayMs);
+    if (typeof this._retryTimer.unref === 'function') this._retryTimer.unref();
   }
 
   private _targetConcurrency(): number {
@@ -248,8 +286,9 @@ export class VfsDirtyDrainer {
       if (this._remainingCount !== null) this._remainingCount = Math.max(0, this._remainingCount - 1);
       this._opts.onProgress?.();
     } catch (err) {
+      this._failedInRun = true;
       const msg = err instanceof Error ? err.message : String(err);
-      this._opts.log?.(`[vfs-drain] falha ao enviar ${entry.remotePath}: ${msg}`);
+      this._opts.log?.(`[vfs-drain] falha ao enviar ${entry.remotePath}: ${msg}; item mantido Dirty para retry.`);
     }
   }
 
@@ -281,7 +320,6 @@ export class VfsDirtyDrainer {
     this._remainingCount = state.queue.length;
     this._opts.log?.(`[vfs-drain] lote de ${initialFresh.length} arquivo(s) pendente(s) em vfsMeta; iniciando envio.`);
     await this._runSlidingWindow(state);
-    this._remainingCount = 0;
   }
 
   private _runSlidingWindow(state: DrainWindowState): Promise<void> {

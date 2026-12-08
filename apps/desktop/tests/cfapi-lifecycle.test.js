@@ -58,6 +58,9 @@ function makeLifecycle(root, fakes, extra = {}) {
     uploads: fakes.uploads,
     placeholders: fakes.placeholders,
     log: () => {},
+    // This lifecycle harness models ordinary local files; production CFAPI
+    // runtime injects the sidecar probe, and dedicated tests cover omitted probes.
+    isPlaceholder: async () => false,
     maxDepth: 4,
     debounceMs: 20,
     retryIntervalMs: 50,
@@ -74,7 +77,16 @@ async function waitFor(predicate, timeoutMs = 3000) {
   return predicate();
 }
 
-test('lifecycle: a local create reaches uploads with the two state transitions', async () => {
+/**
+ * Waits the window for a forbidden state. Returns true only if it appeared.
+ * Used after the positive predicate: proves a duplicate did NOT land, instead
+ * of assuming a fixed sleep outlasted the watcher's debounce under load.
+ */
+async function waitForForbidden(predicate, windowMs) {
+  return waitFor(predicate, windowMs);
+}
+
+test('lifecycle: a confirmed ordinary local create uploads without CFAPI placeholder state writes', async () => {
   const root = tmpRoot();
   const fakes = makeFakes();
   const life = makeLifecycle(root, fakes);
@@ -86,8 +98,77 @@ test('lifecycle: a local create reaches uploads with the two state transitions',
     const rel = fakes.calls.upload[0].replace(/\\/g, '/');
     assert.ok(rel.endsWith('/novo.txt'), `unexpected upload path: ${rel}`);
     const states = fakes.calls.inSync.filter(([p]) => p.replace(/\\/g, '/').endsWith('/novo.txt'));
-    assert.deepEqual(states.map(([, s]) => s), [2, 1], 'expected NOT_IN_SYNC (2) then IN_SYNC (1)');
+    assert.deepEqual(states, [], 'ordinary local file has no placeholder state to update');
     assert.equal(life.status().pendingOps, 0);
+  } finally {
+    await life.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('confirmed CFAPI placeholder still receives NOT_IN_SYNC and IN_SYNC state transitions', async () => {
+  const root = tmpRoot();
+  const fakes = makeFakes();
+  const life = makeLifecycle(root, fakes);
+  life.start();
+  try {
+    const target = path.join(root, 'placeholder.txt').replace(/\\/g, '/');
+    const complete = await life.handleSidecarEvent({ event: 'fileClosed', path: target, modified: true });
+    assert.equal(complete, undefined);
+    assert.deepEqual(fakes.calls.inSync.map(([, state]) => state), [2, 1]);
+    assert.deepEqual(fakes.calls.upload, [target]);
+  } finally {
+    await life.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('lifecycle reports a conditional PUT version conflict without scheduling an unsafe retry', async () => {
+  const root = tmpRoot();
+  const fakes = makeFakes();
+  const uploaded = [];
+  fakes.uploads.uploadFile = async (filePath, conditions) => {
+    uploaded.push({ filePath, conditions });
+    throw Object.assign(new Error('412 version changed'), { code: 'EINDEXVERSIONCONFLICT' });
+  };
+  const life = makeLifecycle(root, fakes, { retryIntervalMs: 40 });
+  life.start();
+  try {
+    const target = path.join(root, 'cas.txt').replace(/\\/g, '/');
+    const result = await life.handlePeriodicEvent({
+      kind: 'create', path: target, isPlaceholder: false, expectedIndexVersion: null, at: Date.now(),
+    });
+    assert.equal(result, false);
+    assert.deepEqual(uploaded, [{ filePath: target, conditions: { expectedIndexVersion: null } }]);
+    assert.equal(life.hasPendingPath(target), false, 'CAS conflict must not be retried with the stale expected version');
+    assert.equal(life.consumeIndexVersionConflict(target), true);
+    assert.equal(life.consumeIndexVersionConflict(target), false, 'conflict outcome is consumed once');
+    await sleep(90);
+    assert.equal(uploaded.length, 1, 'retry timer must not replay the conflicting PUT');
+  } finally {
+    await life.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('confirmed ordinary local files skip CfSetInSyncState before and after upload, including retry', async () => {
+  const root = tmpRoot();
+  const fakes = makeFakes();
+  let writes = 0;
+  const placeholders = { async setInSyncState() { writes++; throw new Error('ordinary local file has no CFAPI placeholder handle'); } };
+  const life = makeLifecycle(root, fakes, { placeholders, retryIntervalMs: 100 });
+  const target = path.join(root, 'ordinary.txt').replace(/\\/g, '/');
+  fakes.fail.upload.add(target);
+  life.start();
+  try {
+    fs.writeFileSync(target, 'local only');
+    const failed = await life.handlePeriodicEvent({ kind: 'create', path: target, isPlaceholder: false, at: Date.now() });
+    assert.equal(failed, false);
+    assert.equal(writes, 0, 'no NOT_IN_SYNC call for a confirmed ordinary file');
+    fakes.fail.upload.delete(target);
+    assert.ok(await waitFor(() => life.status().pendingOps === 0), 'ordinary-file retry did not recover');
+    assert.equal(writes, 0, 'retry must preserve ordinary-file provenance and skip state writes');
+    assert.ok(fakes.calls.upload.some((p) => p.replace(/\\/g, '/') === target));
   } finally {
     await life.stop();
     fs.rmSync(root, { recursive: true, force: true });
@@ -111,6 +192,29 @@ test('lifecycle: a failed upload stays dirty and the retry timer recovers it', a
     assert.ok(fakes.calls.upload.filter((p) => p.endsWith('instavel.txt')).length >= 1,
       'recovered upload never reached the bridge');
     assert.equal(life.status().lastRetry !== null, true, 'lastRetry should be set after a retry pass');
+  } finally {
+    await life.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('lifecycle: idle dirty path does not block periodic scan, and that same path is not duplicated', async () => {
+  const root = tmpRoot();
+  const fakes = makeFakes();
+  const life = makeLifecycle(root, fakes);
+  const target = path.join(root, 'dirty.txt').replace(/\\/g, '/');
+  fakes.fail.upload.add(target);
+  life.start();
+  try {
+    fs.writeFileSync(target, 'bad');
+    assert.ok(await waitFor(() => life.status().pendingOps === 1));
+    assert.equal(life.hasInFlightWork(), false, 'idle dirty state is not active work');
+    let scans = 0;
+    const scan = await life.runExclusiveScan(async () => { scans++; return ['other.txt']; });
+    assert.deepEqual(scan, { acquired: true, value: ['other.txt'] });
+    assert.equal(scans, 1);
+    const duplicate = await life.handlePeriodicEvent({ kind: 'create', path: target, at: Date.now() });
+    assert.equal(duplicate, false, 'do not dispatch the already-dirty path again');
   } finally {
     await life.stop();
     fs.rmSync(root, { recursive: true, force: true });
@@ -199,7 +303,10 @@ test('lifecycle: handleSidecarEvent processa fileClosed/renameCompleted/deleteCo
     // Sidecar fileClosed fires first; watcher event right after within dedup window must not duplicate.
     await life.handleSidecarEvent({ event: 'fileClosed', path: 'doc.txt', modified: true });
     clock += 120;
-    await sleep(60);
+    // Settle long enough for a duplicating watcher event to land, then assert we
+    // still got exactly one upload. Poll the observable instead of a fixed sleep.
+    await waitFor(() => fakes.calls.upload.length >= 1);
+    await sleep(120);
     assert.equal(fakes.calls.upload.length, 1, 'fileClosed + watcher nao deve disparar upload duplicado');
 
     // Unmodified fileClosed must be ignored.
@@ -211,7 +318,8 @@ test('lifecycle: handleSidecarEvent processa fileClosed/renameCompleted/deleteCo
     clock += 1000;
     fs.renameSync(path.join(root, 'doc.txt'), path.join(root, 'doc-renamed.txt'));
     await life.handleSidecarEvent({ event: 'renameCompleted', fromPath: 'doc.txt', path: 'doc-renamed.txt' });
-    await sleep(360);
+    await waitFor(() => fakes.calls.rename.length >= 1);
+    await sleep(120);
     assert.equal(fakes.calls.rename.length, 1);
     assert.equal(fakes.calls.remove.length, 0);
 
@@ -219,7 +327,8 @@ test('lifecycle: handleSidecarEvent processa fileClosed/renameCompleted/deleteCo
     clock += 1000;
     fs.rmSync(path.join(root, 'doc-renamed.txt'));
     await life.handleSidecarEvent({ event: 'deleteCompleted', path: 'doc-renamed.txt' });
-    await sleep(360);
+    await waitFor(() => fakes.calls.remove.length >= 1);
+    await sleep(120);
     assert.equal(fakes.calls.remove.length, 1);
 
     // Reverse order: watcher fires first, then sidecar fileClosed arrives with same mtime -> deduped;

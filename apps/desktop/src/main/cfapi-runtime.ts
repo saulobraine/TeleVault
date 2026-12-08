@@ -4,13 +4,22 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { Engine } from '../engine';
+import type { IndexNode, IndexJson } from '../index-store';
+import { indexNodeVersionToken } from '../index-store/version';
 import { CfApiManager } from '../cfapi';
 import type { CfApiSidecarEvent } from '../cfapi';
 import { CfApiLifecycle } from '../cfapi/lifecycle';
+import { SyncJobBusyError, SyncJobService } from '../cfapi/sync-jobs';
+import type { SyncJobDryRunResult, SyncJobPreviewResult, SyncJobSnapshot, SyncJobStartResult } from '../cfapi/sync-jobs';
+import { joinSyncRoot } from '../cfapi/sync-bridge';
+import type { LocalEventKind } from '../cfapi/sync-bridge';
+import { createSyncPlan } from '../cfapi/sync-planner';
+import type { SyncMetadataProbe, SyncPlanRequest, SyncPlannerSnapshot, SyncSnapshotEntry } from '../cfapi/sync-planner';
 import type { SidecarLifecycleEvent } from '../cfapi/lifecycle';
 import { CfApiRemoteBridge } from '../cfapi/upload-bridge';
 import { createWatchFs } from '../cfapi/watch-fs';
 import { SyncJournalStore } from '../cfapi/sync-journal';
+import { PeriodicLocalScanner } from '../cfapi/periodic-scan';
 import { SuppressedPaths, CfApiReconciler } from '../cfapi/reconciler';
 import { isExcludedPath } from '../cfapi/sync-exclude';
 import { FolderStatusAggregator } from '../cfapi/folder-status';
@@ -80,6 +89,8 @@ export type {
 export interface CfApiRuntimeConfig {
   /** Absolute NTFS folder Windows shows as the synced folder. */
   syncRootPath: string;
+  /** Periodic missed-file verification interval; defaults to five minutes. */
+  periodicScanIntervalMs?: number;
   log: (...args: unknown[]) => void;
   onStateChange?: () => void;
   onHydrationProgress?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationProgress' }>) => void;
@@ -105,6 +116,11 @@ export class CfApiRuntime {
   private _starting = false;
   private _stopRequested = false;
   private _startPromise: Promise<boolean> | null = null;
+  private _periodicScanner: PeriodicLocalScanner | null = null;
+  private _syncJobs: SyncJobService | null = null;
+  private _remoteSyncIndexCache: { tg: NonNullable<Engine['tg']>; peer: unknown; msgId: number; nodes: IndexNode[] } | null = null;
+  private _periodicBaselineSeeded = false;
+  private _bootDiscoveryPromise: Promise<void> | null = null;
 
   constructor(engine: Engine, cfg: CfApiRuntimeConfig) {
     this._engine = engine;
@@ -213,7 +229,10 @@ export class CfApiRuntime {
       onDeleteCompleted: (event) => this._forwardLifecycleEvent(event),
       onRenameCompleted: (event) => this._forwardLifecycleEvent(event),
       onDehydrateCompleted: (event) => this._cfg.log(`Desidratação concluída: ${event.path}`),
-      onHydrationProgress: (event) => this._cfg.onHydrationProgress?.(event),
+      onHydrationProgress: (event) => {
+        this._syncJobs?.reportHydrationProgress(event.path, event.bytesDone, event.bytesTotal);
+        this._cfg.onHydrationProgress?.(event);
+      },
       onHydrationError: (event) => {
         this._cfg.log(`Erro de hidratação (${event.path}): ${event.error}`);
         this._cfg.onHydrationError?.(event);
@@ -261,11 +280,48 @@ export class CfApiRuntime {
       fs: createWatchFs(),
       uploads: bridge,
       placeholders: bridge,
+      isPlaceholder: async (absPath: string) => {
+        const relPath = normalizeRelPath(path.relative(this._cfg.syncRootPath, absPath));
+        if (!relPath) return null;
+        return this.isPlaceholder(relPath);
+      },
       suppressed: suppressedPaths,
       log: this._cfg.log,
     });
     this._running = true;
+    this._syncJobs = new SyncJobService({
+      getSnapshot: (request, dryRun) => this._buildSyncPlannerSnapshot(request, dryRun === true),
+      uploadLocal: (relPath, kind, expectedIndexVersion) => this._dispatchSyncJobUpload(relPath, kind, expectedIndexVersion),
+      hasPendingLocalUpload: (relPath) => this._lifecycle?.hasPendingPath(joinSyncRoot(this._cfg.syncRootPath, relPath)) === true,
+      retryLocalUpload: async (relPath) => ({
+        ok: await (this._lifecycle?.retryPendingPath(joinSyncRoot(this._cfg.syncRootPath, relPath)) ?? Promise.resolve(false)),
+        error: 'lifecycle-retry-not-completed',
+      }),
+      getPlaceholder: (relPath) => this.getPlaceholderMetadata(relPath),
+      hydratePlaceholder: (relPath) => this._hydrateSyncJobPlaceholder(relPath, send),
+      getUploadProgress: (relPath) => this._getSyncJobUploadProgress(relPath),
+    });
     this._cfg.log(`CfApi ativo: observando ${this._cfg.syncRootPath}`);
+    this._periodicScanner = new PeriodicLocalScanner({
+      syncRootPath: this._cfg.syncRootPath,
+      intervalMs: this._cfg.periodicScanIntervalMs,
+      scan: (signal) => scanDiskEntries(this._cfg.syncRootPath, send, undefined, signal),
+      shutdownTimeoutMs: 2500,
+      getIndexNode: (indexPath) => {
+        const node = this._engine.index.get(indexPath);
+        return node ? { type: node.type, size: node.size } : null;
+      },
+      isBusy: () => !this._running || this._starting || this._lifecycle?.hasInFlightWork() === true,
+      runExclusiveScan: <T>(work: () => Promise<T>) => {
+        if (!this._running || this._starting || this._bootDiscoveryPromise) {
+          return Promise.resolve({ acquired: false as const });
+        }
+        return this._lifecycle?.runExclusiveScan(work) ?? Promise.resolve({ acquired: false as const });
+      },
+      dispatch: (event) => this._lifecycle?.handlePeriodicEvent(event) ?? Promise.resolve(false),
+      log: this._cfg.log,
+    });
+    this._periodicScanner.start();
     setImmediate(() => {
       if (!this._running || this._stopRequested) return;
       this._lifecycle?.start();
@@ -312,6 +368,308 @@ export class CfApiRuntime {
     return true;
   }
 
+  async forceLocalScan(): Promise<'completed' | 'busy' | 'failed' | 'stopped' | 'unavailable'> {
+    if (!this._running || !this._periodicScanner) return 'unavailable';
+    return this._periodicScanner.runOnce();
+  }
+
+  async previewDriveSync(request: SyncPlanRequest): Promise<SyncJobPreviewResult> {
+    if (!this._running || !this._syncJobs) throw new Error('Serviço de jobs CFAPI indisponível.');
+    return this._syncJobs.preview(request);
+  }
+
+  async previewDriveSyncDryRun(request: SyncPlanRequest): Promise<SyncJobDryRunResult> {
+    if (!this._running || !this._syncJobs) throw new Error('Serviço de jobs CFAPI indisponível.');
+    return this._syncJobs.previewDryRun(request);
+  }
+
+  async startDriveSyncJob(planId: string, planRevision: number): Promise<SyncJobStartResult> {
+    if (!this._running || !this._syncJobs) throw new Error('Serviço de jobs CFAPI indisponível.');
+    return this._syncJobs.start(planId, planRevision);
+  }
+
+  getDriveSyncJob(jobId: string): SyncJobSnapshot | null {
+    return this._syncJobs?.getStatus(jobId) ?? null;
+  }
+
+  cancelDriveSyncJob(jobId: string): SyncJobSnapshot | null {
+    return this._syncJobs?.cancel(jobId) ?? null;
+  }
+
+  async getPlaceholderMetadata(relPath: string): Promise<SyncMetadataProbe | null> {
+    const manager = this._manager;
+    if (!this._running || !manager) return null;
+    const cleanPath = normalizeRelPath(relPath);
+    if (!cleanPath) return null;
+    try {
+      const info = await manager.sendCommand({ action: 'getPlaceholderInfo', path: cleanPath }) as {
+        exists?: unknown; isPlaceholder?: unknown; hydrated?: unknown; inSync?: unknown;
+      } | null;
+      if (!info || typeof info !== 'object') return null;
+      const probe: { path: string; exists?: boolean; isPlaceholder?: boolean; hydrated?: boolean; inSync?: boolean } = { path: cleanPath };
+      if (typeof info.exists === 'boolean') probe.exists = info.exists;
+      if (typeof info.isPlaceholder === 'boolean') probe.isPlaceholder = info.isPlaceholder;
+      if (typeof info.hydrated === 'boolean') probe.hydrated = info.hydrated;
+      if (typeof info.inSync === 'boolean') probe.inSync = info.inSync;
+      return probe;
+    } catch {
+      return null;
+    }
+  }
+
+  async isPlaceholder(relPath: string): Promise<boolean | null> {
+    const info = await this.getPlaceholderMetadata(relPath);
+    return info?.exists === true && typeof info.isPlaceholder === 'boolean' ? info.isPlaceholder : null;
+  }
+
+  private async _fetchSyncJobRemoteIndexSnapshot(): Promise<{ nodes: IndexNode[]; msgId: number }> {
+    const tg = this._engine.tg;
+    const key = this._engine._masterKey;
+    if (!tg?.peer || !key || this._engine.vaultStatus() !== 'desbloqueado') {
+      throw new Error('Telegram e cofre desbloqueado são necessários para validar o índice remoto.');
+    }
+    const cache = this._remoteSyncIndexCache;
+    const cacheMatchesPeer = cache?.tg === tg && cache.peer === tg.peer;
+    const knownMsgId = cacheMatchesPeer ? cache.msgId : this._engine.config.lastBackupMsgId;
+    // findLatestIndex is read-only; unlike buscarMudancas(), this path never applies
+    // or persists the remote snapshot into the user's local IndexStore/base/config.
+    const remote = await tg.findLatestIndex(knownMsgId, key);
+    if (!remote) {
+      if (knownMsgId) throw new Error('Índice remoto previamente conhecido não foi encontrado; falha fechada.');
+      const empty = { nodes: [], msgId: 0 };
+      this._remoteSyncIndexCache = null;
+      return empty;
+    }
+    if (remote.locked) throw new Error('Índice remoto bloqueado; sincronização não planejada.');
+    let nodes: IndexNode[];
+    if (remote.same) {
+      if (!Number.isSafeInteger(remote.msgId) || remote.msgId <= 0) throw new Error('Resposta same do índice remoto inválida.');
+      if (cacheMatchesPeer && cache?.msgId === remote.msgId) {
+        nodes = cache.nodes;
+      } else {
+        const base: IndexJson | null = this._engine.syncCoordinator.readBase();
+        if (!base || !Array.isArray(base.nodes)) {
+          throw new Error('Snapshot remoto não está em memória e o índice base local não está disponível.');
+        }
+        nodes = base.nodes;
+      }
+      this._remoteSyncIndexCache = { tg, peer: tg.peer, msgId: remote.msgId, nodes };
+      return { nodes, msgId: remote.msgId };
+    }
+    if (!Number.isSafeInteger(remote.msgId) || remote.msgId <= 0 || !remote.data || !Array.isArray(remote.data.nodes)) {
+      throw new Error('Snapshot recente do índice remoto é inválido; sincronização não planejada.');
+    }
+    nodes = remote.data.nodes;
+    this._remoteSyncIndexCache = { tg, peer: tg.peer, msgId: remote.msgId, nodes };
+    return { nodes, msgId: remote.msgId };
+  }
+
+  private async _buildSyncPlannerSnapshot(request: SyncPlanRequest, dryRun = false): Promise<SyncPlannerSnapshot> {
+    const lifecycle = this._lifecycle;
+    const manager = this._manager;
+    if (!this._running || this._starting || this._bootDiscoveryPromise || !manager || (!dryRun && !lifecycle)) throw new SyncJobBusyError();
+    const remoteIndex = await this._fetchSyncJobRemoteIndexSnapshot();
+
+    const scanWork = () => scanDiskEntries(
+      this._cfg.syncRootPath,
+      (command) => manager.sendCommand(command),
+    );
+    let scanEntries: Awaited<ReturnType<typeof scanDiskEntries>>;
+    if (dryRun) {
+      // Do not enter lifecycle's exclusive-scan/deferred-event path for a dry run.
+      scanEntries = await scanWork();
+    } else {
+      const scanResult = await lifecycle!.runExclusiveScan(scanWork);
+      if (!scanResult.acquired) throw new SyncJobBusyError();
+      scanEntries = scanResult.value;
+    }
+
+    const indexNodes = remoteIndex.nodes;
+    const remoteEntries: SyncSnapshotEntry[] = indexNodes.map((node) => {
+      const parts = Array.isArray(node.parts) ? node.parts : [];
+      const partSizesValid = parts.every((part) => Number.isSafeInteger(part.msgId) && part.msgId > 0
+        && !!part.chat && typeof part.chat.type === 'string'
+        && typeof part.size === 'number' && Number.isFinite(part.size) && part.size >= 0);
+      const size = typeof node.size === 'number' && Number.isFinite(node.size) && node.size >= 0
+        ? node.size
+        : parts.reduce((sum, part) => sum + (Number(part.size) || 0), 0);
+      const mtimeMs = typeof node.mtime === 'number' && Number.isFinite(node.mtime) && node.mtime >= 0 ? node.mtime : undefined;
+      const encryptedParts = parts.some((part) => typeof part.encSize === 'number' && part.encSize > (part.size || 0));
+      const metadataKnown = node.type === 'dir' || (mtimeMs !== undefined && partSizesValid
+        && (size === 0 || parts.length > 0)
+        && (!encryptedParts || (!!node.wrappedKey && typeof node.fileId === 'string' && node.fileId.length > 0)));
+      return {
+        path: node.path,
+        type: node.type === 'dir' ? 'dir' : 'file',
+        exists: true,
+        size,
+        mtimeMs,
+        fileId: node.fileId,
+        remoteVersion: indexNodeVersionToken(node),
+        metadataKnown,
+      };
+    });
+
+    const localEntries: SyncSnapshotEntry[] = scanEntries.map((entry) => ({
+      path: entry.path,
+      type: entry.type,
+      exists: true,
+      size: entry.size,
+      mtimeMs: entry.mtimeMs,
+      metadataKnown: entry.placeholderKnown === true,
+    }));
+    const localIndexEntries: SyncSnapshotEntry[] = [...this._engine.index.nodes.values()].map((node) => ({
+      path: node.path,
+      type: node.type === 'dir' ? 'dir' : 'file',
+      exists: true,
+      size: typeof node.size === 'number' && Number.isFinite(node.size) ? node.size : undefined,
+      mtimeMs: typeof node.mtime === 'number' && Number.isFinite(node.mtime) ? node.mtime : undefined,
+      fileId: node.fileId,
+      remoteVersion: indexNodeVersionToken(node),
+      metadataKnown: true,
+    }));
+    const probesByPath = new Map<string, SyncMetadataProbe>();
+    for (const entry of scanEntries) {
+      const probe: SyncMetadataProbe = {
+        path: entry.path,
+        ...(entry.placeholderKnown === true ? { exists: true } : {}),
+        ...(typeof entry.isPlaceholder === 'boolean' ? { isPlaceholder: entry.isPlaceholder } : {}),
+        ...(entry.placeholderKnown === true ? { hydrated: entry.hydrated } : {}),
+      };
+      probesByPath.set(entry.path.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase(), probe);
+    }
+
+    const baseEntries: SyncSnapshotEntry[] = (this._journal?.list() || [])
+      .filter((entry) => entry.inSync && entry.type === 'file')
+      .map((entry) => ({
+        path: entry.path,
+        type: 'file',
+        exists: true,
+        size: entry.size,
+        mtimeMs: entry.remoteMtimeMs,
+        fileId: entry.remoteFileId || undefined,
+        localBase: { size: entry.size, mtimeMs: entry.localMtimeMs },
+        remoteBase: { size: entry.size, mtimeMs: entry.remoteMtimeMs },
+      }));
+
+    const initialSnapshot: SyncPlannerSnapshot = {
+      syncRootPath: this._cfg.syncRootPath,
+      indexRevision: this._engine.index.rev + remoteIndex.msgId,
+      remoteEntries,
+      localEntries,
+      localIndexEntries,
+      baseEntries,
+      probes: [...probesByPath.values()],
+      // The bundled sidecar uses CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE; until it has
+      // an atomic no-overwrite create operation, absent cloud paths are blocked.
+      placeholderCreateAtomic: false,
+    };
+    // Planner validation/expansion happens before any additional sidecar query, so
+    // untrusted selected paths are rejected without being sent to the sidecar.
+    const initialPlan = createSyncPlan(initialSnapshot, request);
+    const remoteByPath = new Map(indexNodes.map((node) => [
+      normalizeRelPath(node.path).toLowerCase(),
+      node,
+    ]));
+    const probePaths = new Set<string>();
+    for (const item of initialPlan.items) {
+      const key = item.path.toLowerCase();
+      const currentProbe = probesByPath.get(key);
+      if (!currentProbe || typeof currentProbe.exists !== 'boolean' || typeof currentProbe.isPlaceholder !== 'boolean') {
+        probePaths.add(item.path);
+      }
+      const remoteNode = remoteByPath.get(key);
+      if (remoteNode?.type === 'file') {
+        const segments = item.path.split('/');
+        for (let count = 1; count < segments.length; count++) {
+          const parent = segments.slice(0, count).join('/');
+          const parentProbe = probesByPath.get(parent.toLowerCase());
+          if (!parentProbe || typeof parentProbe.exists !== 'boolean' || typeof parentProbe.isPlaceholder !== 'boolean') probePaths.add(parent);
+        }
+      }
+    }
+    const requestedProbePaths = [...probePaths];
+    let nextProbe = 0;
+    await Promise.all(Array.from({ length: Math.min(8, requestedProbePaths.length) }, async () => {
+      while (nextProbe < requestedProbePaths.length) {
+        const relPath = requestedProbePaths[nextProbe++];
+        const key = relPath.toLowerCase();
+        const value = await this.getPlaceholderMetadata(relPath);
+        probesByPath.set(key, value ?? { path: relPath });
+      }
+    }));
+
+    const probes = [...probesByPath.values()].map((probe): SyncMetadataProbe => {
+      let parentChainKnown = true;
+      const segments = probe.path.split('/').filter(Boolean);
+      for (let count = 1; count < segments.length; count++) {
+        const parent = segments.slice(0, count).join('/');
+        const parentNode = remoteByPath.get(parent.toLowerCase());
+        const parentProbe = probesByPath.get(parent.toLowerCase());
+        if (parentNode?.type !== 'dir' || !parentProbe
+          || typeof parentProbe.exists !== 'boolean' || typeof parentProbe.isPlaceholder !== 'boolean'
+          || (parentProbe.exists === false && parentProbe.isPlaceholder !== false)) {
+          parentChainKnown = false;
+          break;
+        }
+      }
+      return { ...probe, parentChainKnown };
+    });
+    return { ...initialSnapshot, probes };
+  }
+
+  private async _dispatchSyncJobUpload(
+    relPath: string,
+    kind: Extract<LocalEventKind, 'create' | 'change'>,
+    expectedIndexVersion: string | null,
+  ): Promise<{ ok: boolean; error?: string; conflict?: boolean }> {
+    const lifecycle = this._lifecycle;
+    if (!this._running || !lifecycle) return { ok: false, error: 'lifecycle-unavailable' };
+    const probe = await this.getPlaceholderMetadata(relPath);
+    if (!probe || probe.exists !== true || probe.isPlaceholder !== false) {
+      return { ok: false, error: probe?.exists === false ? 'local-path-vanished' : 'ordinary-local-metadata-unconfirmed' };
+    }
+    const accepted = await lifecycle.handlePeriodicEvent({
+      kind,
+      path: joinSyncRoot(this._cfg.syncRootPath, relPath),
+      isPlaceholder: false,
+      expectedIndexVersion,
+      at: Date.now(),
+    });
+    if (accepted) return { ok: true };
+    const absolutePath = joinSyncRoot(this._cfg.syncRootPath, relPath);
+    if (lifecycle.consumeIndexVersionConflict(absolutePath)) {
+      return { ok: false, conflict: true, error: 'remote-version-conflict-at-put-commit' };
+    }
+    return { ok: false, error: lifecycle.hasPendingPath(absolutePath) ? 'upload-pending-retry' : 'lifecycle-busy-or-rejected' };
+  }
+
+  private async _hydrateSyncJobPlaceholder(relPath: string, send: SidecarSender): Promise<void> {
+    const cleanPath = normalizeRelPath(relPath);
+    const probe = await this.getPlaceholderMetadata(cleanPath);
+    if (!probe || probe.exists !== true || probe.isPlaceholder !== true || probe.hydrated !== false) {
+      throw new Error('placeholder-hydration-precondition-unconfirmed');
+    }
+    await send({ action: 'hydratePlaceholder', path: cleanPath });
+    this._folderStatus?.setFileState(cleanPath, 'pinned');
+  }
+
+  private async _getSyncJobUploadProgress(relPath: string): Promise<{ fraction: number } | null> {
+    const server = this._engine.server as unknown as { active?: Map<string, { path?: string; type?: string; done?: number; total?: number }> } | null;
+    if (!server?.active) return null;
+    const key = relPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+    let fraction: number | null = null;
+    for (const transfer of server.active.values()) {
+      const pathKey = String(transfer.path || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+      if (pathKey !== key || !['recebendo', 'enviando'].includes(String(transfer.type))) continue;
+      const total = Number(transfer.total) || 0;
+      if (total <= 0) continue;
+      const current = Math.max(0, Math.min(1, (Number(transfer.done) || 0) / total));
+      fraction = fraction === null ? current : Math.max(fraction, current);
+    }
+    return fraction === null ? null : { fraction };
+  }
+
   setVaultLocked(locked: boolean): void {
     this._shellSocket?.setVaultLocked(locked);
   }
@@ -330,7 +688,8 @@ export class CfApiRuntime {
     send: SidecarSender,
     cacheEvictor: CacheQuotaEvictor,
   ): Promise<void> {
-    await runBackgroundBootDiscovery({
+    if (this._bootDiscoveryPromise) return this._bootDiscoveryPromise;
+    const work = runBackgroundBootDiscovery({
       syncRootPath: this._cfg.syncRootPath,
       indexStore: this._engine.index,
       journal,
@@ -338,8 +697,15 @@ export class CfApiRuntime {
       cacheEvictor,
       folderStatus: this._folderStatus,
       forwardEvent: (event) => this._forwardLifecycleEvent(event),
+      onDiskSnapshot: (entries) => {
+        if (this._periodicBaselineSeeded) return;
+        this._periodicScanner?.seedBaseline(entries);
+        this._periodicBaselineSeeded = true;
+      },
       log: this._cfg.log,
     });
+    this._bootDiscoveryPromise = work.finally(() => { this._bootDiscoveryPromise = null; });
+    return this._bootDiscoveryPromise;
   }
 
   private async _startImpl(): Promise<boolean> {
@@ -365,6 +731,17 @@ export class CfApiRuntime {
 
   private async _cleanup(): Promise<void> {
     this._running = false;
+    const syncJobs = this._syncJobs;
+    this._syncJobs = null;
+    await syncJobs?.shutdown();
+    await this._periodicScanner?.stop();
+    this._periodicScanner = null;
+    try {
+      this._manager?.cancelPendingCommands('Runtime shutdown');
+    } catch {
+      // Shutdown is best-effort.
+    }
+    await this._bootDiscoveryPromise?.catch(() => {});
     this._folderStatus?.dispose();
     this._folderStatus = null;
     try {
@@ -374,7 +751,7 @@ export class CfApiRuntime {
     }
     this._shellSocket = null;
     try {
-      this._lifecycle?.stop();
+      await this._lifecycle?.stop();
     } catch {
       // Shutdown is best-effort.
     }

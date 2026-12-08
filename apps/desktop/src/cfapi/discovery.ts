@@ -19,6 +19,9 @@ export interface DiskEntry {
   localFileId: string | null;
   pinState: PinState;
   hydrated: boolean;
+  isPlaceholder?: boolean;
+  /** False means the sidecar metadata probe failed; local sync must fail closed. */
+  placeholderKnown?: boolean;
 }
 
 export interface UsnChange {
@@ -116,6 +119,7 @@ async function reconcileDiskEntry(
   opts: BootDiscoveryOptions,
 ): Promise<void> {
   if (entry.type === 'dir') return;
+  if (entry.placeholderKnown === false || entry.isPlaceholder === true) return;
   const prev = opts.journal.get(entry.path);
   if (entry.hydrated === false) {
     await processPinChange(entry, prev, opts.onPinChange);

@@ -142,7 +142,10 @@ test('renderer drive-view oculta seletor de letra em modo nativo e style.css apl
   const cssSrc = fs.readFileSync(path.join(DESKTOP_ROOT, 'renderer', 'style.css'), 'utf8');
 
   assert.match(driveViewSrc, /driveLetterLabel|driveLetterSelectWrap|toggleHidden\(['"]driveLetter/);
-  assert.match(driveViewSrc, /CLOUD FILES API \(NATIVO\)/i);
+  // 64a5623 removed the 'CLOUD FILES API (NATIVO)' subtitle label from drive-view.ts.
+  // The native-mode contract is now the mode label the view actually renders.
+  assert.match(driveViewSrc, /_resolveModeLabel/);
+  assert.match(driveViewSrc, /'Nativo'/);
   assert.match(htmlSrc, /Cloud Files API \(Nativo\)/);
   assert.match(htmlSrc, /id="driveLetterLabel"/);
   assert.match(htmlSrc, /id="driveLetterSelectWrap"/);

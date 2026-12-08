@@ -1,6 +1,8 @@
 // TypeScript (Browser), renderer/modules/transfers-tracker.ts, TeleVault Renderer
 namespace TeleVaultUI {
-  export const MAX_HISTORY_ITEMS = 50;
+  // Keep the renderer's fallback aligned with the main-process session retention.
+  export const MAX_HISTORY_ITEMS = 200;
+  const MAX_ERROR_HISTORY_ITEMS = 50;
 
   export interface ActiveModeMeta {
     rowClass: string;
@@ -135,7 +137,7 @@ namespace TeleVaultUI {
         if (hasSnapshotError(item)) continue;
         merged.set(this._historyKey(item), this._normalizeHistoryItem(item));
       }
-      return [...merged.values()].slice(-MAX_HISTORY_ITEMS);
+      return [...merged.values()];
     }
 
     errorHistory(): TransferActivityItem[] {
@@ -194,7 +196,7 @@ namespace TeleVaultUI {
     private _appendError(key: string, prev: TransferSnapshot): void {
       if (prev.id != null && this._localErrors.some((h) => h.id === prev.id)) return;
       this._localErrors.push({ ...prev, id: prev.id ?? key, ts: Date.now() });
-      if (this._localErrors.length > MAX_HISTORY_ITEMS) this._localErrors = this._localErrors.slice(-MAX_HISTORY_ITEMS);
+      if (this._localErrors.length > MAX_ERROR_HISTORY_ITEMS) this._localErrors = this._localErrors.slice(-MAX_ERROR_HISTORY_ITEMS);
     }
 
     private _appendCompleted(key: string, prev: TransferSnapshot): void {

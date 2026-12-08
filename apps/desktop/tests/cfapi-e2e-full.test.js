@@ -123,6 +123,7 @@ test('CfApiRuntime export graph integrity and clean stop() with no pending timer
 
   let disconnected = 0;
   const fakeManager = {
+    cancelPendingCommands: () => {},
     disconnectSyncRoot: async () => { disconnected++; },
   };
 

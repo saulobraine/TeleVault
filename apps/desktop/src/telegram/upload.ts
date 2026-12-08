@@ -15,6 +15,7 @@ import type { PartCheckpointTracker } from './upload-part-checkpoint';
 import type { TgMessage, UploadStats, UploadState, UploadCtx, ChatRef } from './protocol';
 import {
   UPLOAD_PART_SIZE,
+  UPLOAD_MAX_PARTS,
   LARGE_FILE_THRESHOLD,
   KB,
   TRANSIENT_NET_RE,
@@ -28,7 +29,7 @@ import {
   sendPartWithTimeout, acquireOwnerLane, releaseOwnerLane, resolveOwnerPeer,
   extractTelegramErrorText, prefetchNextSlice, takeSlice,
 } from './upload-helpers';
-import { normalizePartSizeKib } from '../tuning';
+import { normalizePartSizeKib, VALID_PART_SIZES_KIB } from '../tuning';
 
 const PREFETCH_BUFFERS = new WeakMap<UploadCtx, Map<number, Promise<Buffer>>>();
 const PART_RESUME_STATE = new WeakMap<UploadCtx, { completed: Set<number>; tracker: PartCheckpointTracker | null }>();
@@ -232,7 +233,17 @@ TelegramStorage.prototype._uploadParts = async function (
   const t0 = Date.now();
   const botPool = this._botPoolFor();
   const isLarge = size > LARGE_FILE_THRESHOLD;
-  const partSize = Math.min(UPLOAD_PART_SIZE, normalizePartSizeKib(this.tuning.partSizeKib) * KB);
+  const configuredPartSize = normalizePartSizeKib(this.tuning.partSizeKib) * KB;
+  const requestedPartSize = isLarge ? configuredPartSize : Math.min(UPLOAD_PART_SIZE, configuredPartSize);
+  let partSize = requestedPartSize;
+  if (Math.ceil(size / partSize) > UPLOAD_MAX_PARTS) {
+    const requiredPartSize = Math.ceil(size / UPLOAD_MAX_PARTS);
+    const upgradedKib = VALID_PART_SIZES_KIB.find((kib) => kib * KB >= Math.max(requiredPartSize, requestedPartSize));
+    if (upgradedKib === undefined) {
+      throw new Error(`Arquivo excede o limite do Telegram de ${UPLOAD_MAX_PARTS} partes.`);
+    }
+    partSize = upgradedKib * KB;
+  }
   const partCount = Math.max(1, Math.ceil(size / partSize));
   const workerCount = Math.min(partCount, owner ? owner.pool.laneCount : botPool.laneCount);
   this.log(`Upload iniciado: ${name} (${(size / KB).toFixed(0)} KiB, ${partCount} parte(s) de ${(partSize / KB).toFixed(0)} KiB, ${workerCount} worker(s))`);

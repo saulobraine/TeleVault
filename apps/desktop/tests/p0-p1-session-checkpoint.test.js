@@ -240,3 +240,68 @@ test('TelegramStorage.setBotTokens normaliza tokens e _uploadParts retoma mensag
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('_uploadParts retoma do ultimo RPC confirmado com parte maior que 512 KiB para ficar abaixo de 4000 partes', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-tg-large-resume-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const filePath = path.join(dir, 'large-over-2gb.bin');
+  fs.writeFileSync(filePath, crypto.randomBytes(1024));
+  const storage = new TelegramStorage({
+    apiId: 12345,
+    apiHash: 'hash',
+    partCheckpointDir: path.join(dir, 'checkpoints'),
+    log: () => {},
+  });
+  const largeSize = Math.ceil(2.1 * 1024 ** 3);
+  const sentParts = [];
+  const sentFileIds = [];
+  let failPart = 5;
+  storage._readFileSlice = async (_fh, _localPath, _begin, len) => Buffer.alloc(len);
+  storage._botPool = {
+    laneCount: 1,
+    async acquire() {
+      return { bot: { id: 'primary', pool: { isConnected: () => true } }, lane: { index: 0 } };
+    },
+    async senderFor() {
+      return {
+        async send(req) {
+          if (req.filePart === failPart) {
+            throw Object.assign(new Error('ETIMEDOUT'), { code: 'ECONNABORTED' });
+          }
+          sentParts.push(req.filePart);
+          sentFileIds.push(req.fileId.toString());
+        },
+      };
+    },
+    reportSuccess() {},
+    reportFlood() {},
+    release() {},
+  };
+
+  const firstStats = {};
+  await assert.rejects(
+    () => storage._uploadParts(filePath, largeSize, path.basename(filePath), null, firstStats),
+    /ETIMEDOUT/
+  );
+  assert.equal(firstStats.partSize, undefined, 'stats só são concluídos quando o upload termina');
+  assert.deepEqual(sentParts, [0, 1, 2, 3, 4]);
+  const checkpointFiles = fs.readdirSync(path.join(dir, 'checkpoints'));
+  assert.equal(checkpointFiles.length, 1);
+  const checkpoint = JSON.parse(fs.readFileSync(path.join(dir, 'checkpoints', checkpointFiles[0]), 'utf8'));
+  assert.deepEqual(checkpoint.completedParts, [0, 1, 2, 3, 4]);
+  assert.equal(checkpoint.partBytes, 1024 * 1024);
+
+  failPart = -1;
+  const resumedStats = {};
+  const handle = await storage._uploadParts(filePath, largeSize, path.basename(filePath), null, resumedStats);
+  const expectedParts = Math.ceil(largeSize / (1024 * 1024));
+  assert.equal(resumedStats.partSize, 1024 * 1024, 'a parte cresce só o necessário para caber em 4000 partes');
+  assert.equal(resumedStats.partCount, expectedParts);
+  assert.ok(resumedStats.partCount <= 4000);
+  assert.equal(handle.parts, expectedParts);
+  assert.deepEqual(sentParts.slice(0, 5), [0, 1, 2, 3, 4], 'partes confirmadas antes da falha não devem ser reenviadas');
+  assert.deepEqual(sentParts.slice(5), Array.from({ length: expectedParts - 5 }, (_, i) => i + 5));
+  assert.equal(new Set(sentFileIds).size, 1, 'retomada deve reutilizar o mesmo fileId MTProto');
+  assert.equal(fs.readdirSync(path.join(dir, 'checkpoints')).length, 0, 'checkpoint é removido após sucesso');
+});

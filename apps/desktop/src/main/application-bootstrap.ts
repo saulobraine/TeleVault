@@ -1,7 +1,7 @@
 'use strict';
 // Application bootstrap: single-instance enforcement, config directory, Engine wiring, IPC registration.
 
-import { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, Menu } from 'electron';
+import { app, BrowserWindow, ipcMain, shell, nativeTheme, Menu } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import { Engine } from '../engine';
@@ -11,6 +11,10 @@ import { DriveTargetOpener } from './drive-target-opener';
 import { AutoStartService } from './auto-start-service';
 import { CfApiRuntime, defaultSyncRootPath } from './cfapi-runtime';
 import { FileLogger } from './file-logger';
+import { probeCloudFilesAncestorAsync } from './electron-user-data';
+import { recoverSafeProfileFiles, shouldRunGenericLegacyDataRecovery } from './profile-recovery';
+import { logStartupEvent, measureStartupSync, monotonicNowMs, observeStartupPromise, observeStartupSignal, type StartupLog } from './startup-timing';
+import { observeRendererReadyNotice } from './renderer-ready-notice';
 import { setupCrashGuard } from './crash-guard';
 import { TrayService } from './tray-service';
 import * as brand from '../brand';
@@ -45,11 +49,25 @@ export class ApplicationBootstrap {
   private _cfapi: CfApiRuntime | null = null;
   private _logger: FileLogger | null = null;
   private _tray: TrayService | null = null;
+  private _legacyUserDataPath: string | null = null;
+  private _legacyRecoveryMessage = 'Configurações e índice locais ainda não foram importados; o perfil antigo permanece intacto para recuperação manual.';
   private readonly _quitState: QuitLifecycleState = { isQuitting: false, cleanupDone: false };
+  private readonly _earlyStartupLogs: string[];
+  private readonly _clearStartupFallback: () => void;
+  private readonly _writeStartupFallback: StartupLog;
 
-  constructor(baseDir: string, engineCtor: typeof Engine) {
+  constructor(
+    baseDir: string,
+    engineCtor: typeof Engine,
+    earlyStartupLogs: string[] = [],
+    clearStartupFallback: () => void = () => {},
+    writeStartupFallback: StartupLog = () => {},
+  ) {
     this._baseDir = baseDir;
     this._engineCtor = engineCtor;
+    this._earlyStartupLogs = earlyStartupLogs;
+    this._clearStartupFallback = clearStartupFallback;
+    this._writeStartupFallback = writeStartupFallback;
     this._rclonePath = this._resolveRclonePath(baseDir);
     this._iconPath = this._resolveIconPath(baseDir);
     this._wireAppEvents();
@@ -61,7 +79,14 @@ export class ApplicationBootstrap {
    * decrypting too early silently drops every stored secret.
    */
   async start(): Promise<void> {
-    await app.whenReady();
+    const earlyLog = (line: string): void => {
+      this._earlyStartupLogs.push(line);
+      this._writeStartupFallback(line);
+    };
+    const bootstrapStartedAt = monotonicNowMs();
+    logStartupEvent(earlyLog, 'app-bootstrap', 'start', bootstrapStartedAt);
+    const readyPromise = observeStartupPromise('app-when-ready', earlyLog, app.whenReady());
+    await readyPromise;
     app.setAppUserModelId(brand.appId);
 
     this._dataDir = resolveDataDir(app.getPath('userData'));
@@ -70,25 +95,43 @@ export class ApplicationBootstrap {
     // Diagnostics must exist before anything else can fail.
     const logDir = path.join(this._dataDir, 'logs');
     this._logger = new FileLogger({ logDir, prefix: 'main', retentionDays: 14 });
+    for (const line of this._earlyStartupLogs.splice(0)) this._log(line);
+    try { this._clearStartupFallback(); } catch { /* fallback cleanup is best-effort */ }
     setupCrashGuard(
       (line: string) => { this._logger?.log(line); this._logger?.flush(); },
       path.join(this._dataDir, 'crash-reports'),
     );
     app.on('before-quit', () => this._logger?.flush());
 
-    const migration = recoverLegacyDataDir();
+    const legacyCloudFilesSource = process.env.TELEVAULT_LEGACY_USER_DATA_DIR;
+    const redirectedFromLegacyProfile = !shouldRunGenericLegacyDataRecovery(legacyCloudFilesSource);
+    const migration = redirectedFromLegacyProfile ? [] : recoverLegacyDataDir();
+    if (redirectedFromLegacyProfile) {
+      this._log('[startup] Migração genérica desativada para perfil de origem Cloud Files; apenas allowlist verificada será considerada.');
+    }
     if (migration.length) this._log(`Dados recuperados de TeleVault/: ${migration.join(', ')}`);
-
-    this._log(`--- Iniciando ${brand.appName} v${brand.appVersion} dados=${this._dataDir} cifra=${isEncryptionAvailable()}`);
-
-    this._createEngine();
-    if (!this._mainWindow) this._createWindow();
+    // Set the preserved-source warning before recovery so every outcome has visible UI.
     this._warnAboutLegacyUserData();
+    try {
+      await observeStartupPromise('legacy-profile-safe-recovery', (line) => this._log(line), this._recoverLegacyProfileMetadata(), 10_000);
+    } catch (error) {
+      this._legacyRecoveryMessage = 'A recuperação automática falhou; nenhum arquivo não comprovado foi importado. O perfil antigo foi preservado para recuperação manual.';
+      this._log(`[startup] Recuperação seletiva falhou; perfil antigo preservado; errorName=${error instanceof Error ? error.name : 'Error'}`);
+    }
+
+    this._log(`--- Iniciando ${brand.appName} v${brand.appVersion} cifra=${isEncryptionAvailable()}`);
+
+    measureStartupSync('engine-create', (line) => this._log(line), () => this._createEngine());
+    if (!this._mainWindow) this._createWindow();
     this._createTray();
-    this._engine?.resume().catch((err: unknown) => {
-      this._log(`Falha ao retomar sessão: ${err instanceof Error ? err.message : String(err)}`);
-    });
+    const resumePromise = this._engine?.resume();
+    if (resumePromise) {
+      void observeStartupPromise('engine-resume-reconnect', (line) => this._log(line), resumePromise, 30_000).catch((err: unknown) => {
+        this._log(`Falha ao retomar sessão: ${err instanceof Error ? err.name : 'Error'}`);
+      });
+    }
     this._initAutoUpdater();
+    logStartupEvent((line) => this._log(line), 'app-bootstrap', 'end', bootstrapStartedAt);
   }
 
   /** Tray is optional sugar: a failure here must never stop the app booting. */
@@ -137,25 +180,46 @@ export class ApplicationBootstrap {
     this._logger.flush();
   }
 
+  private async _recoverLegacyProfileMetadata(): Promise<void> {
+    const originalUserData = process.env.TELEVAULT_LEGACY_USER_DATA_DIR;
+    if (!originalUserData) return;
+    const sourceDataDir = resolveDataDir(originalUserData);
+    const result = await recoverSafeProfileFiles(
+      sourceDataDir,
+      this._dataDir,
+      [
+        { name: 'config.json', maxBytes: 2 * 1024 * 1024 },
+        { name: brand.localIndexFileName, maxBytes: 64 * 1024 * 1024 },
+        { name: brand.baseIndexFileName, maxBytes: 64 * 1024 * 1024 },
+      ],
+      {
+        probe: (filePath) => probeCloudFilesAncestorAsync(filePath),
+        onCleanupResidual: (name, code) => this._log(`[startup] Limpeza de staging de recuperação pendente para allowlist=${name} error=${code}`),
+      },
+    );
+    if (result.copied.length) {
+      this._legacyRecoveryMessage = `Importados sem sobrescrever ${result.copied.join(', ')} após confirmar que eram arquivos locais comuns.`;
+      this._log(`[startup] Recuperação seletiva do perfil: copiados=${result.copied.join(',')}`);
+    }
+    if (result.cleanupResidual?.length) {
+      this._legacyRecoveryMessage += ` A limpeza de temporários locais ficou pendente (${result.cleanupResidual.join(', ')}); a cópia final já foi publicada atomicamente.`;
+      this._log(`[startup] Limpeza de staging pendente; allowlist=${result.cleanupResidual.join(',')}`);
+    }
+    if (result.skipped.length) {
+      const counts = result.skipped.reduce<Record<string, number>>((all, item) => {
+        all[item.status] = (all[item.status] || 0) + 1;
+        return all;
+      }, {});
+      this._legacyRecoveryMessage += ` Itens não importados (${Object.entries(counts).map(([status, count]) => `${status}:${count}`).join(', ')}); origem preservada para recuperação manual.`;
+      this._log(`[startup] Recuperação seletiva incompleta; origem preservada; motivos=${Object.entries(counts).map(([status, count]) => `${status}:${count}`).join(',')}`);
+    }
+  }
+
   private _warnAboutLegacyUserData(): void {
     const originalPath = process.env.TELEVAULT_LEGACY_USER_DATA_DIR;
     if (!originalPath) return;
-
-    const window = this._mainWindow;
-    if (!window) return;
-
-    const message = 'O perfil antigo do TeleVault está marcado como uma pasta de provedor Cloud Files e não pode ser usado com segurança para iniciar o aplicativo.';
-    const detail = `O app abriu um perfil local separado. Os dados antigos continuam preservados em:\n${originalPath}\n\nA sessão talvez precise ser iniciada novamente. Não apague a pasta antiga; ela ainda precisa ser recuperada.`;
-    this._log(`[startup] Perfil Cloud Files preservado em ${originalPath}; usando perfil local ${app.getPath('userData')}.`);
-    window.once('ready-to-show', () => {
-      void dialog.showMessageBox(window, {
-        type: 'warning',
-        title: `${brand.appName} — perfil antigo inacessível`,
-        message,
-        detail,
-        buttons: ['Continuar'],
-      });
-    });
+    this._legacyUserDataPath = originalPath;
+    this._log('[startup] Perfil de origem não foi comprovado como local; usando perfil local alternativo. Dados antigos preservados.');
   }
 
   private _createEngine(): void {
@@ -267,12 +331,23 @@ export class ApplicationBootstrap {
   }
 
   private _createWindow(): void {
+    const windowStartedAt = monotonicNowMs();
+    const log = (line: string): void => this._log(line);
+    logStartupEvent(log, 'create-window', 'start', windowStartedAt);
     // The renderer draws its own titlebar, so the native menu bar must not exist.
     Menu.setApplicationMenu(null);
     this._mainWindow = new BrowserWindow(buildWindowOptions({
       icon: this._iconPath,
       preload: path.join(__dirname, '..', '..', 'preload.js'),
     }));
+    observeStartupSignal('window-ready-to-show', log, (done) => { this._mainWindow?.once('ready-to-show', done); }, 45_000);
+    observeStartupSignal('window-did-finish-load', log, (done) => { this._mainWindow?.webContents.once('did-finish-load', done); }, 45_000);
+    const targetContents = this._mainWindow.webContents;
+    const disposeRendererReadySignal = observeRendererReadyNotice((onReady) => {
+      const listener = (event: Electron.IpcMainEvent): void => onReady(event.sender);
+      ipcMain.on('renderer-startup-ready', listener);
+      return () => ipcMain.removeListener('renderer-startup-ready', listener);
+    }, targetContents, () => this._sendLegacyProfileWarning(), log, 45_000);
 
     attachWindowShowHandlers(this._mainWindow, 300, () => {
       if (process.env.NODE_ENV === 'development') {
@@ -281,6 +356,7 @@ export class ApplicationBootstrap {
     });
 
     this._mainWindow.on('closed', () => {
+      disposeRendererReadySignal();
       this._mainWindow = null;
     });
 
@@ -289,7 +365,20 @@ export class ApplicationBootstrap {
       return { action: 'deny' };
     });
 
-    this._mainWindow.loadFile(path.join(__dirname, '..', '..', 'renderer', 'index.html'));
+    const loadPromise = this._mainWindow.loadFile(path.join(__dirname, '..', '..', 'renderer', 'index.html'));
+    void observeStartupPromise('renderer-load-file', log, loadPromise, 30_000);
+    logStartupEvent(log, 'create-window', 'end', windowStartedAt);
+  }
+
+  private _sendLegacyProfileWarning(): void {
+    const legacyPath = this._legacyUserDataPath;
+    if (!legacyPath || !this._mainWindow || this._mainWindow.isDestroyed()) return;
+    this._mainWindow.webContents.send('legacy-profile-warning', {
+      originalPath: legacyPath,
+      dataPath: path.join(legacyPath, brand.dataFolderName),
+      activeDataPath: this._dataDir,
+      message: `${this._legacyRecoveryMessage} Se este cofre já existia, não crie outro nem redefina a senha. Recupere primeiro o perfil/chave. Não apague nem mova arquivos online-only.`,
+    });
   }
 
   private _sendState(state: unknown): void {
@@ -301,6 +390,10 @@ export class ApplicationBootstrap {
     return this._cfapi;
   }
 
+  getLegacyUserDataPath(): string | null {
+    return this._legacyUserDataPath;
+  }
+
   private async _handleLoggedIn(): Promise<void> {
     const engine = this._engine;
     if (!engine) return;
@@ -308,10 +401,11 @@ export class ApplicationBootstrap {
     // Never run twice: CfApi and the letter mount are alternatives.
     if (this._cfapi?.running || engine.mounter.letter) return;
 
-    engine.mount().then(() => {
+    const mountPromise = observeStartupPromise('engine-mount', (line) => this._log(line), engine.mount(), 30_000);
+    mountPromise.then(() => {
       if (process.platform !== 'win32' && engine.mounter.letter) return engine.refreshLetters();
     }).catch((err: unknown) => {
-      this._log(`Falha ao montar: ${err instanceof Error ? err.message : String(err)}`);
+      this._log(`Falha ao montar: ${err instanceof Error ? err.name : 'Error'}`);
     });
   }
 

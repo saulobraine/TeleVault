@@ -116,3 +116,24 @@ export async function ensureNoAutoDelete(
   }
   return { ttlPeriod: reportedTtl, disabled: false, warning };
 }
+
+/** Read-only auto-delete state; never mutates channel settings. */
+export interface AutoDeleteState {
+  /** True when the channel has a positive auto-delete period. */
+  readonly active: boolean;
+  /** Observed period in seconds, or null when the read failed (unknown). */
+  readonly ttlPeriod: number | null;
+}
+
+/**
+ * Reads whether auto-delete is active without ever calling SetHistoryTTL. A transient
+ * read failure yields `ttlPeriod: null` so the caller can fail closed for destructive flows.
+ */
+export async function inspectAutoDelete(
+  client: TtlClient,
+  peer: unknown,
+  log: TtlLogger = () => {}
+): Promise<AutoDeleteState> {
+  const ttlPeriod = await readChannelTtlPeriod(client, peer, log);
+  return { active: ttlPeriod !== null && ttlPeriod > 0, ttlPeriod };
+}

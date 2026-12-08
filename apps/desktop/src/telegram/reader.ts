@@ -37,6 +37,7 @@ declare module './storage' {
     _readSeqCursor?: Map<string, number>;
     _downloadLimiterFor(): ChunkRateLimiter;
     _getMessage(part: IndexPart, fresh: boolean): Promise<TgMessage>;
+    getCachedThumbnail(part: IndexPart, signal?: AbortSignal): Promise<{ data: Buffer; mime: string } | null>;
     _fileLocation(msg: TgMessage, part: IndexPart): { dcId?: number; loc: Api.InputDocumentFileLocation | Api.InputPhotoFileLocation };
     _handleChunkError(err: unknown, attempt: number, state: ChunkState): Promise<void>;
     _getChunk(part: IndexPart, offset: number, state: ChunkState): Promise<Buffer>;
@@ -136,6 +137,84 @@ TelegramStorage.prototype._getMessage = async function (this: TelegramStorage, p
   }
   this._msgCache.set(cacheKey, { msg, at: Date.now() });
   return msg;
+};
+
+const MAX_CACHED_THUMBNAIL_BYTES = 256 * 1024;
+const thumbnailBytesCache = new Map<string, { data: Buffer; mime: string; at: number }>();
+const THUMBNAIL_CACHE_TTL_MS = 30 * 60 * 1000;
+const pendingThumbnailMetadata = new WeakMap<TelegramStorage, Map<string, Promise<TgMessage>>>();
+
+function abortableThumbnail<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T | null> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.resolve(null);
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => { signal.removeEventListener('abort', onAbort); resolve(null); };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then((value) => { signal.removeEventListener('abort', onAbort); resolve(value); }, (error) => {
+      signal.removeEventListener('abort', onAbort);
+      reject(error);
+    });
+  });
+}
+
+function sniffThumbnailMime(data: Buffer): string | null {
+  if (data.length < 12 || data.length > MAX_CACHED_THUMBNAIL_BYTES) return null;
+  if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'image/jpeg';
+  if (data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
+  if (data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  if (data.toString('ascii', 0, 6) === 'GIF87a' || data.toString('ascii', 0, 6) === 'GIF89a') return 'image/gif';
+  return null;
+}
+
+TelegramStorage.prototype.getCachedThumbnail = async function (
+  this: TelegramStorage,
+  part: IndexPart,
+  signal?: AbortSignal,
+): Promise<{ data: Buffer; mime: string } | null> {
+  if (signal?.aborted || !part.chat || !Number.isInteger(part.msgId)) return null;
+  const key = `${partCacheScope(part.chat)}:${part.msgId}`;
+  const cached = thumbnailBytesCache.get(key);
+  if (cached && Date.now() - cached.at < THUMBNAIL_CACHE_TTL_MS) {
+    cached.at = Date.now();
+    return { data: Buffer.from(cached.data), mime: cached.mime };
+  }
+  try {
+    // getMessages fetches only Telegram metadata; we intentionally accept only
+    // PhotoCachedSize bytes already embedded in that metadata, never GetFile or
+    // downloadMedia (which could fetch original content). GramJS getMessages has
+    // no AbortSignal support: cancellation stops this waiter, while the shared
+    // metadata request is allowed to finish and populate the existing message cache.
+    let pendingByKey = pendingThumbnailMetadata.get(this);
+    if (!pendingByKey) {
+      pendingByKey = new Map();
+      pendingThumbnailMetadata.set(this, pendingByKey);
+    }
+    let messagePromise = pendingByKey.get(key);
+    if (!messagePromise) {
+      messagePromise = this._getMessage(part, false);
+      pendingByKey.set(key, messagePromise);
+      const clear = (): void => { if (pendingByKey!.get(key) === messagePromise) pendingByKey!.delete(key); };
+      void messagePromise.then(clear, clear);
+    }
+    const message = await abortableThumbnail(messagePromise, signal);
+    if (!message || signal?.aborted) return null;
+    const media = message.media;
+    const sizes = media?.photo?.sizes ?? media?.document?.thumbs ?? [];
+    const cachedSizes = sizes
+      .filter((size) => size instanceof Api.PhotoCachedSize && Buffer.isBuffer(size.bytes) && size.bytes.length <= MAX_CACHED_THUMBNAIL_BYTES)
+      .sort((a, b) => (b.bytes?.length || 0) - (a.bytes?.length || 0));
+    for (const size of cachedSizes) {
+      const data = Buffer.from(size.bytes!);
+      const mime = sniffThumbnailMime(data);
+      if (!mime) continue;
+      thumbnailBytesCache.set(key, { data, mime, at: Date.now() });
+      while (thumbnailBytesCache.size > 128) thumbnailBytesCache.delete(thumbnailBytesCache.keys().next().value!);
+      return { data: Buffer.from(data), mime };
+    }
+  } catch {
+    return null;
+  }
+  return null;
 };
 
 TelegramStorage.prototype._fileLocation = function (this: TelegramStorage, msg: TgMessage, part: IndexPart): { dcId?: number; loc: Api.InputDocumentFileLocation | Api.InputPhotoFileLocation } {

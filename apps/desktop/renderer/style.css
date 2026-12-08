@@ -319,6 +319,17 @@ code {
 body.win-maximized #btnWinMax .ico-max { display: none; }
 body.win-maximized #btnWinMax .ico-restore { display: block; }
 
+.legacy-profile-notice { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 20px; background: rgba(255, 190, 75, .1); border-bottom: 1px solid rgba(255, 190, 75, .28); color: var(--texto); }
+.legacy-profile-notice p { margin: 4px 0; color: var(--suave); font-size: 12px; }
+.legacy-profile-notice small { display: block; margin: 4px 0; color: var(--suave); font-size: 11px; }
+.legacy-profile-notice code { display: block; color: var(--ciano); font-size: 11px; overflow-wrap: anywhere; }
+
+.startup-diagnostic-page { align-items: center; justify-content: center; padding: 24px; }
+.startup-diagnostic-card { width: min(680px, 100%); padding: 28px; border: 1px solid var(--outline-var); border-radius: 16px; background: var(--base); box-shadow: 0 18px 56px rgba(0,0,0,.35); }
+.startup-diagnostic-card h1 { margin: 18px 0 8px; font-size: 23px; }
+.startup-diagnostic-card p { color: var(--suave); }
+.startup-diagnostic-card section { margin: 24px 0; padding: 16px; border-radius: 10px; background: var(--low); }
+
 /* 2. Workspace */
 .workspace {
   flex: 1;
@@ -440,6 +451,8 @@ nav { display: flex; flex-direction: column; gap: 4px; }
 .user-avatar.av-40 { width: 40px; height: 40px; box-shadow: 0 0 12px -2px rgba(34, 225, 255, 0.3); }
 .user-avatar svg { width: 15px; height: 15px; }
 .user-avatar.av-40 svg { width: 20px; height: 20px; }
+.user-avatar-image { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.user-avatar.has-photo > svg { display: none; }
 .user-dot {
   position: absolute;
   bottom: -1px;
@@ -1001,6 +1014,9 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 }
 .file-grid-card:hover { background: var(--surface); border-color: rgba(34, 225, 255, 0.45); }
 .file-grid-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.file-grid-preview { min-height: 124px; display: grid; place-items: center; overflow: hidden; border-radius: var(--radius-sm); background: rgba(8, 17, 22, 0.56); color: var(--cyan); }
+.file-grid-preview.is-folder { color: var(--amber); }
+.file-grid-thumbnail { display: block; width: 100%; height: 124px; object-fit: cover; }
 
 .drive-drop-overlay {
   position: absolute;
@@ -1880,7 +1896,9 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .sb-sep { opacity: 0.45; color: var(--outline); }
 .sb-white { color: var(--texto); font-weight: 600; }
 .sb-green { color: var(--verde); font-weight: 600; }
-.sb-sync { display: inline-flex; align-items: center; gap: 5px; color: var(--ciano); }
+.sb-sync { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; color: var(--ciano); white-space: normal; }
+.sb-github-link { appearance: none; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.sb-github-link:focus-visible { outline: 2px solid var(--ciano); outline-offset: 2px; border-radius: 2px; }
 .status-dot { display: inline-flex; align-items: center; gap: 6px; color: var(--verde); }
 .status-dot::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 6px currentColor; }
 .status-dot.off { color: var(--amber); }
@@ -1890,6 +1908,12 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
   .grid-categories { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .sync-grid-5-7, .vault-options-grid, .audit-grid, .reg-3cards, .api-3cols, .account-2cols { grid-template-columns: 1fr; }
   .qr-layout { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 720px) {
+  .statusbar { height: auto; min-height: 24px; flex: 0 0 auto; flex-wrap: wrap; gap: 4px 12px; padding: 4px 14px; }
+  .statusbar-left, .statusbar-right { min-width: 0; flex-wrap: wrap; white-space: normal; }
+  .statusbar-right { margin-left: auto; }
 }
 
 /* Toasts (estilo shadcn/ui). Folha externa de proposito: a CSP do renderer

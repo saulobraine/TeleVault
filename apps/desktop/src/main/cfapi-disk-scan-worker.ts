@@ -11,17 +11,24 @@ export interface RawDiskEntry {
   type: 'dir' | 'file';
   size: number;
   mtimeMs: number;
+  cloudFilesReparsePoint?: boolean;
 }
 
 export interface DiskScanFsOps {
   readdirSync: (dir: string, opts: { withFileTypes: true }) => fs.Dirent[];
   statSync: (targetPath: string) => fs.Stats;
   isReparseDir?: (targetPath: string, item: fs.Dirent) => boolean;
+  isCloudFilesDir?: (targetPath: string, item: fs.Dirent) => boolean;
 }
 
-function defaultIsReparseDir(targetPath: string, item: fs.Dirent): boolean {
-  if (typeof item.isSymbolicLink === 'function' && item.isSymbolicLink()) return true;
-  return process.platform === 'win32' && hasCloudFilesReparsePoint(targetPath);
+function defaultIsReparseDir(_targetPath: string, item: fs.Dirent): boolean {
+  return typeof item.isSymbolicLink === 'function' && item.isSymbolicLink();
+}
+
+function defaultIsCloudFilesDir(targetPath: string): boolean {
+  // The worker must remain cancellable if fsutil stalls; startup profile detection
+  // uses the unbounded default and keeps its existing fail-safe behavior.
+  return process.platform === 'win32' && hasCloudFilesReparsePoint(targetPath, undefined, 1000);
 }
 
 /**
@@ -38,6 +45,7 @@ export function walkDiskRawEntries(
   },
 ): RawDiskEntry[] {
   const isReparseDir = fsOps.isReparseDir ?? defaultIsReparseDir;
+  const isCloudFilesDir = fsOps.isCloudFilesDir ?? ((targetPath: string) => defaultIsCloudFilesDir(targetPath));
   const entries: RawDiskEntry[] = [];
   const walk = (dir: string): void => {
     let items: fs.Dirent[];
@@ -51,8 +59,13 @@ export function walkDiskRawEntries(
       const relPath = path.relative(syncRootPath, full).replace(/\\/g, '/');
       if (isExcludedPath(relPath)) continue;
       if (item.isDirectory()) {
-        entries.push({ path: relPath, type: 'dir', size: 0, mtimeMs: 0 });
-        if (!isReparseDir(full, item)) walk(full);
+        if (item.isSymbolicLink?.()) continue;
+        const cloudFilesReparsePoint = isCloudFilesDir(full, item) || isReparseDir(full, item);
+        entries.push({ path: relPath, type: 'dir', size: 0, mtimeMs: 0, cloudFilesReparsePoint });
+        // Do not walk a Cloud Files directory on the worker: it may be dehydrated.
+        // Main-process async discovery checks directory metadata before enumerating
+        // names. It never requests CfHydratePlaceholder or reads file contents.
+        if (!cloudFilesReparsePoint) walk(full);
         continue;
       }
       try {

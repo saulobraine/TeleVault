@@ -434,6 +434,10 @@ test('carregamento de renderer/app.js sobre renderer/index.html e renders inicia
 
   const apiMock = {
     aoMudarEstado(cb) { stateCallback = cb; },
+    // a6f9128 added the preserved-profile warning channel; app.ts:71 subscribes to it.
+    aoAvisoPerfilAntigo() {},
+    // preload.buildApi() always exposes rendererStartupReady (app.ts:74 calls it).
+    rendererStartupReady() {},
     aoErro() {},
     aoIntegridade() {},
     async estado() {

@@ -132,6 +132,38 @@ test('scanDiskEntries roda em worker_threads sem chamar readdirSync/statSync na 
   assert.equal(entries.some((e) => e.path === 'Sub/doc.txt' && e.type === 'file' && e.size === 3), true);
 });
 
+test('spawnDiskScanWorker termina worker ao abortar durante scan', async () => {
+  const controller = new AbortController();
+  const pending = spawnDiskScanWorker('C:\\unlikely-scan-root-for-abort-test', controller.signal);
+  controller.abort();
+  await assert.rejects(pending, /aborted/i);
+});
+
+test('scanDiskEntries enumera reparse directory Cloud Files somente se sidecar confirmar diretório já hidratado', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-scan-cloud-dir-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'Docs'));
+  fs.writeFileSync(path.join(dir, 'Docs', 'local.txt'), 'abc');
+  const calls = [];
+  const send = async (cmd) => {
+    calls.push(cmd.path);
+    // scanDiskEntries now gates on info.exists === true (a6f9128, cfapi-materialize.ts:79-81)
+    // before enumerating a reparse directory or marking a file placeholder-known.
+    if (cmd.path === 'Docs') return { exists: true, isDir: true, isPlaceholder: true, hydrated: true };
+    return { exists: true, isDir: false, isPlaceholder: false, hydrated: true, fileId: 'local' };
+  };
+  const entries = await scanDiskEntries(dir, send, async () => [
+    { path: 'Docs', type: 'dir', size: 0, mtimeMs: 0, cloudFilesReparsePoint: true },
+  ]);
+  assert.deepEqual(calls, ['Docs', 'Docs/local.txt']);
+  assert.ok(entries.some((entry) => entry.path === 'Docs/local.txt' && entry.placeholderKnown && entry.isPlaceholder === false));
+
+  const offline = await scanDiskEntries(dir, async () => ({ exists: true, isDir: true, isPlaceholder: true, hydrated: false }), async () => [
+    { path: 'Docs', type: 'dir', size: 0, mtimeMs: 0, cloudFilesReparsePoint: true },
+  ]);
+  assert.deepEqual(offline, [], 'não enumerar/hidratar diretório offline');
+});
+
 test('resolveAppIconPath faz fallback para resourcesPath/assets quando app.asar/assets nao existe', () => {
   const baseDir = 'C:\\Program Files\\TeleVault\\resources\\app.asar\\src\\main';
   const resourcesPath = 'C:\\Program Files\\TeleVault\\resources';

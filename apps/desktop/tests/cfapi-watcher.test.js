@@ -33,6 +33,43 @@ function rmrf(p) {
   try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* best effort */ }
 }
 
+/** Deterministic fs.watch substitute; disk operations remain real. */
+function createManualWatcher(root, onEvent, options = {}) {
+  const callbacks = new Map();
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent,
+    recursive: false,
+    debounceMs: 15,
+    now: () => Date.now(),
+    isPlaceholder: async () => false,
+    fsOps: {
+      watch(dir, _opts, callback) {
+        callbacks.set(dir.replace(/\\/g, '/'), callback);
+        return { close() { callbacks.delete(dir.replace(/\\/g, '/')); } };
+      },
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+    },
+    ...options,
+  });
+  return {
+    watcher,
+    notify(dir, name, eventType = 'rename') {
+      const callback = callbacks.get(dir.replace(/\\/g, '/'));
+      assert.ok(callback, `no watcher attached to ${dir}`);
+      callback(eventType, name);
+    },
+    callbacks,
+  };
+}
+
+function externalFile(root, name, content = 'external payload') {
+  const source = path.join(path.dirname(root), `${path.basename(root)}-outside-${name}`);
+  fs.writeFileSync(source, content);
+  return source;
+}
+
 // ---- RenamePairer ------------------------------------------------------
 
 test('pairer: same-name arrival in another directory pairs into a rename', () => {
@@ -75,7 +112,7 @@ test('watcher: cross-directory rename emits rename and no delete for the old pat
   fs.mkdirSync(path.join(root, 'dirB'));
   fs.writeFileSync(path.join(root, 'dirA', 'a.txt'), 'payload');
   const { events, onEvent } = collect();
-  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, now: () => Date.now() });
+  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, now: () => Date.now(), isPlaceholder: async () => false });
   watcher.start();
   try {
     fs.renameSync(path.join(root, 'dirA', 'a.txt'), path.join(root, 'dirB', 'a.txt'));
@@ -92,12 +129,133 @@ test('watcher: cross-directory rename emits rename and no delete for the old pat
   }
 });
 
+test('watcher: arquivo movido de fora para a raiz chega como create sem exigir rename pareado', async (t) => {
+  const root = tmpRoot();
+  const source = externalFile(root, 'root.txt');
+  const { events, onEvent } = collect();
+  const manual = createManualWatcher(root, onEvent);
+  t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
+  manual.watcher.start();
+
+  const target = path.join(root, 'root.txt');
+  fs.renameSync(source, target);
+  manual.notify(root, 'root.txt');
+  await sleep(60);
+
+  assert.deepEqual(events.map((event) => event.kind), ['create']);
+  assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
+  assert.equal(events[0].fromPath, undefined, 'chegada externa não deve inventar origem dentro da SyncRoot');
+});
+
+test('watcher: arquivo movido de fora para subpasta observada chega como create', async (t) => {
+  const root = tmpRoot();
+  const destinationDir = path.join(root, 'Documentos');
+  fs.mkdirSync(destinationDir);
+  const source = externalFile(root, 'subfolder.txt');
+  const { events, onEvent } = collect();
+  const manual = createManualWatcher(root, onEvent);
+  t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
+  manual.watcher.start();
+  await sleep(20); // initial async traversal attaches the existing subfolder watcher
+
+  const target = path.join(destinationDir, 'subfolder.txt');
+  fs.renameSync(source, target);
+  manual.notify(destinationDir, 'subfolder.txt');
+  await sleep(60);
+
+  assert.deepEqual(events.map((event) => event.kind), ['create']);
+  assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
+});
+
+test('watcher: mover uma árvore externa descobre arquivos aninhados como creates', async (t) => {
+  const root = tmpRoot();
+  const sourceDir = path.join(path.dirname(root), `${path.basename(root)}-outside-tree`);
+  fs.mkdirSync(path.join(sourceDir, 'nested', 'deeper'), { recursive: true });
+  fs.writeFileSync(path.join(sourceDir, 'top.txt'), 'top');
+  fs.writeFileSync(path.join(sourceDir, 'nested', 'deeper', 'inside.txt'), 'inside');
+  const { events, onEvent } = collect();
+  const manual = createManualWatcher(root, onEvent);
+  t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(sourceDir); });
+  manual.watcher.start();
+
+  const targetDir = path.join(root, 'Imported');
+  fs.renameSync(sourceDir, targetDir);
+  manual.notify(root, 'Imported');
+  // Poll until both nested files have been discovered instead of a fixed 80ms:
+  // a parallel suite can delay the watcher's recursive walk past that budget.
+  {
+    const deadline = Date.now() + 2000;
+    const found = () => events.filter((event) => event.kind === 'create').length >= 2;
+    while (!found() && Date.now() < deadline) await sleep(10);
+    await sleep(20);
+  }
+
+  const created = events.filter((event) => event.kind === 'create').map((event) => event.path.replace(/\\/g, '/'));
+  assert.deepEqual(created.sort(), [
+    path.join(targetDir, 'nested', 'deeper', 'inside.txt'),
+    path.join(targetDir, 'top.txt'),
+  ].map((p) => p.replace(/\\/g, '/')).sort());
+});
+
+test('watcher: notificações repetidas e anteriores à conclusão do move ainda emitem um create', async (t) => {
+  const root = tmpRoot();
+  const source = externalFile(root, 'ordered.txt');
+  const { events, onEvent } = collect();
+  const manual = createManualWatcher(root, onEvent);
+  t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
+  manual.watcher.start();
+
+  // Simula notification-before-rename seguida por outra notificação (com tipo
+  // diferente) depois que o arquivo já está visível no destino.
+  manual.notify(root, 'ordered.txt', 'rename');
+  const target = path.join(root, 'ordered.txt');
+  fs.renameSync(source, target);
+  manual.notify(root, 'ordered.txt', 'change');
+  // Poll the observable event list instead of a fixed sleep: under a loaded
+  // parallel suite a 60ms wait is not guaranteed to outlast debounce + retry.
+  const deadline = Date.now() + 2000;
+  while (events.length === 0 && Date.now() < deadline) await sleep(10);
+  await sleep(15);
+
+  assert.deepEqual(events.map((event) => event.kind), ['create']);
+  assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
+});
+
+test('integração: create do watcher encaminhado à bridge dispara upload do caminho movido', async (t) => {
+  const root = tmpRoot();
+  const source = externalFile(root, 'uploaded.txt', 'payload');
+  const uploaded = [];
+  const uploads = {
+    async uploadFile(filePath) { uploaded.push(filePath); return { fileId: 'f', encSize: 1, size: 7 }; },
+    async deleteFile() {},
+    async renameFile() {},
+  };
+  const bridge = makeBridge(uploads, { async setInSyncState() {} });
+  const handled = [];
+  const { onEvent } = collect();
+  const manual = createManualWatcher(root, (event) => {
+    onEvent(event);
+    handled.push(bridge.handle(event));
+  }, { now: () => 1000 });
+  t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
+  manual.watcher.start();
+
+  const target = path.join(root, 'uploaded.txt');
+  fs.renameSync(source, target);
+  manual.notify(root, 'uploaded.txt');
+  await sleep(60); // wait for the watcher's debounce to emit and dispatch the event
+  await Promise.all(handled);
+
+  assert.deepEqual(uploaded, [target.replace(/\\/g, '/')]);
+  assert.equal(path.relative(root, uploaded[0].replace(/\\/g, path.sep)).replace(/\\/g, '/'), 'uploaded.txt');
+});
+
 // ---- SyncRootWatcher: bulk tree creation -------------------------------
 
 test('watcher: a directory created with files inside is attached immediately and its files emitted', async () => {
   const root = tmpRoot();
   const { events, onEvent } = collect();
-  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, now: () => Date.now() });
+  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, now: () => Date.now(), isPlaceholder: async () => false });
   watcher.start();
   try {
     // Built in one shot, before any debounce could fire.
@@ -120,7 +278,7 @@ test('watcher: a directory created with files inside is attached immediately and
 test('watcher: maxDepth caps dynamic directory descent', async () => {
   const root = tmpRoot();
   const { events, onEvent } = collect();
-  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, maxDepth: 1, recursive: false, now: () => Date.now() });
+  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, maxDepth: 1, recursive: false, now: () => Date.now(), isPlaceholder: async () => false });
   watcher.start();
   try {
     // Created level by level with a pause, so each directory is attached
@@ -150,7 +308,7 @@ test('watcher: maxDepth caps dynamic directory descent', async () => {
 test('watcher: a create then a delete emit one of each, no rename', async () => {
   const root = tmpRoot();
   const { events, onEvent } = collect();
-  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, now: () => Date.now() });
+  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, now: () => Date.now(), isPlaceholder: async () => false });
   watcher.start();
   try {
     const p = path.join(root, 'solo.txt');
@@ -407,4 +565,130 @@ test('watcher win32: abre apenas 1 watch recursivo na raiz e faz zero readdirSyn
   assert.equal(watchCalls.length, 1);
   assert.equal(watchCalls[0].opts.recursive, true);
   assert.equal(readdirCalls.length, 0);
+});
+
+test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eventos dos filhos', async (t) => {
+  const root = tmpRoot();
+  const source = path.join(path.dirname(root), `${path.basename(root)}-outside-recursive`);
+  fs.mkdirSync(path.join(source, 'nested', 'deeper'), { recursive: true });
+  fs.writeFileSync(path.join(source, 'root.txt'), 'root');
+  fs.writeFileSync(path.join(source, 'nested', 'deeper', 'inside.txt'), 'payload');
+  const watchCallbacks = new Map();
+  const events = [];
+  let asyncReads = 0;
+  let syncReads = 0;
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    recursive: true,
+    debounceMs: 10,
+    dedupWindowMs: 1000,
+    onEvent: (event) => events.push(event),
+    isPlaceholder: async () => false,
+    fsOps: {
+      watch(dir, _opts, callback) {
+        watchCallbacks.set(dir.replace(/\\/g, '/'), callback);
+        return { close() { watchCallbacks.delete(dir.replace(/\\/g, '/')); } };
+      },
+      readdirSync() { syncReads++; throw new Error('sync traversal forbidden'); },
+      statSync() { throw new Error('sync stat forbidden'); },
+      async readdir(dir, opts) { asyncReads++; return fs.promises.readdir(dir, opts); },
+      stat: fs.promises.stat.bind(fs.promises),
+      lstat: fs.promises.lstat.bind(fs.promises),
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); rmrf(source); });
+  watcher.start();
+  fs.renameSync(source, path.join(root, 'Imported'));
+  watchCallbacks.get(root.replace(/\\/g, '/'))('rename', 'Imported');
+  await sleep(100);
+  // Simulate descendant notifications arriving after the directory scan.
+  watchCallbacks.get(root.replace(/\\/g, '/'))('rename', 'Imported/root.txt');
+  watchCallbacks.get(root.replace(/\\/g, '/'))('rename', 'Imported/nested/deeper/inside.txt');
+  await sleep(40);
+
+  assert.deepEqual(events.map((event) => event.kind), ['create', 'create']);
+  assert.deepEqual(events.map((event) => path.relative(root, event.path).replace(/\\/g, '/')).sort(), [
+    'Imported/nested/deeper/inside.txt',
+    'Imported/root.txt',
+  ]);
+  assert.ok(asyncReads >= 3, `expected async tree reads, got ${asyncReads}`);
+  assert.equal(syncReads, 0, 'recursive directory discovery must not use sync filesystem calls');
+});
+
+test('watcher without placeholder probe fails closed and retries instead of emitting ordinary creates', async (t) => {
+  const root = tmpRoot();
+  const callbacks = new Map();
+  const events = [];
+  let reads = 0;
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    recursive: true,
+    debounceMs: 5,
+    placeholderRetryMs: 10,
+    onEvent: (event) => events.push(event),
+    fsOps: {
+      watch(dir, _opts, callback) {
+        callbacks.set(dir.replace(/\\/g, '/'), callback);
+        return { close() { callbacks.delete(dir.replace(/\\/g, '/')); } };
+      },
+      readdirSync() { throw new Error('async scan required'); },
+      statSync() { throw new Error('async stat required'); },
+      async readdir(dir, opts) { reads++; return fs.promises.readdir(dir, opts); },
+      stat: fs.promises.stat.bind(fs.promises),
+      lstat: fs.promises.lstat.bind(fs.promises),
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); });
+  watcher.start();
+  fs.writeFileSync(path.join(root, 'unprobed.txt'), 'local');
+  callbacks.get(root.replace(/\\/g, '/'))('rename', 'unprobed.txt');
+
+  const deadline = Date.now() + 1000;
+  while (reads < 2 && Date.now() < deadline) await sleep(5);
+  assert.ok(reads >= 2, 'unknown placeholder status should reschedule a scan');
+  assert.deepEqual(events, [], 'absence of a probe is unknown, not confirmed ordinary local');
+});
+
+test('watcher recursivo: probe placeholder indisponível adia e repete scan sem emitir create prematuro', async (t) => {
+  const root = tmpRoot();
+  const source = path.join(path.dirname(root), `${path.basename(root)}-outside-probe-retry`);
+  fs.mkdirSync(source);
+  fs.writeFileSync(path.join(source, 'maybe-placeholder.bin'), 'payload');
+  const callbacks = new Map();
+  const events = [];
+  let probes = 0;
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    recursive: true,
+    debounceMs: 5,
+    placeholderRetryMs: 10,
+    onEvent: (event) => events.push(event),
+    isPlaceholder: async () => {
+      probes++;
+      return probes === 1 ? null : false;
+    },
+    fsOps: {
+      watch(dir, _opts, callback) {
+        callbacks.set(dir.replace(/\\/g, '/'), callback);
+        return { close() { callbacks.delete(dir.replace(/\\/g, '/')); } };
+      },
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+      readdir: fs.promises.readdir.bind(fs.promises),
+      stat: fs.promises.stat.bind(fs.promises),
+      lstat: fs.promises.lstat.bind(fs.promises),
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); rmrf(source); });
+  watcher.start();
+  const targetDir = path.join(root, 'Imported');
+  fs.renameSync(source, targetDir);
+  callbacks.get(root.replace(/\\/g, '/'))('rename', 'Imported');
+
+  const deadline = Date.now() + 1000;
+  while (events.length === 0 && Date.now() < deadline) await sleep(10);
+  assert.equal(probes >= 2, true, 'failed probe must be retried');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].kind, 'create');
+  assert.equal(path.basename(events[0].path), 'maybe-placeholder.bin');
 });

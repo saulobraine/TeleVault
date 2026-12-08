@@ -6,10 +6,11 @@
 // this module cannot create a cycle with src/cfapi.ts.
 
 import fs = require('node:fs');
+import { pipeline, type Readable } from 'node:stream';
 import http = require('node:http');
 import crypto = require('node:crypto');
 import { encryptedSizeForPlain } from '../crypto';
-import type { UploadBridge, PlaceholderStateApi } from './sync-bridge';
+import type { UploadBridge, PlaceholderStateApi, UploadConditions } from './sync-bridge';
 
 export interface CfApiRemoteBridgeConfig {
   /** Absolute SyncRoot path (e.g. C:\TeleDrive). */
@@ -68,10 +69,23 @@ function assertOk(status: number, method: string, remotePath: string): void {
   if (status === 409) {
     throw new Error(`DriveServer recusou ${method} ${remotePath} (409): pasta pai inexistente ou destino em uso.`);
   }
+  if (status === 412) {
+    throw Object.assign(new Error(`DriveServer recusou ${method} ${remotePath} (412): versão do índice mudou durante a operação.`), { code: 'EINDEXVERSIONCONFLICT' });
+  }
   if (status === 507) {
     throw new Error(`DriveServer sem espaço (507) ao enviar ${remotePath}.`);
   }
   throw new Error(`DriveServer respondeu ${status} a ${method} ${remotePath}.`);
+}
+
+/** Floor used to size a per-request timeout: 2 MB/s. */
+export const MIN_TRANSFER_BPS = 2 * 1024 * 1024;
+
+/** Request timeout grows with the body so a large file is not cut mid-upload. */
+export function requestTimeoutMs(configuredMs: number | undefined, contentLength: number | undefined): number {
+  const base = configuredMs ?? 120_000;
+  if (!contentLength || contentLength <= 0) return base;
+  return Math.max(base, Math.ceil(contentLength / MIN_TRANSFER_BPS) * 1000);
 }
 
 /** WebDAV client for the loopback DriveServer: upload, delete, move, state. */
@@ -84,12 +98,21 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
     this._timeoutMs = cfg.timeoutMs ?? 120_000;
   }
 
-  async uploadFile(absPath: string): Promise<{ fileId: string; encSize: number; size: number }> {
+  async uploadFile(absPath: string, conditions?: UploadConditions): Promise<{ fileId: string; encSize: number; size: number }> {
     const remote = toRemotePath(this._cfg.syncRootPath, absPath);
-    const size = this._statSize(absPath);
+    // When the caller already opened and identity-checked the file, stream from that
+    // same handle: never reopen by path, so a name swap after the check cannot divert.
+    const opened = conditions?.openStream ? await conditions.openStream() : null;
+    const size = opened ? opened.size : await this._statSize(absPath);
+    await this._ensureParentDirectories(remote);
+    const headers: Record<string, string | number> = { 'Content-Length': size };
+    if (conditions && Object.prototype.hasOwnProperty.call(conditions, 'expectedIndexVersion')) {
+      headers['X-TeleVault-Expected-Index-Version'] = conditions.expectedIndexVersion ?? 'absent';
+    }
     const res = await this._send('PUT', remote, {
-      stream: fs.createReadStream(absPath),
-      headers: { 'Content-Length': size },
+      stream: opened ? opened.stream : fs.createReadStream(absPath),
+      headers,
+      contentLength: size,
     });
     assertOk(res.status, 'PUT', remote);
     return { fileId: stableFileId(remote), encSize: encryptedSizeForPlain(size), size };
@@ -104,6 +127,7 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
   async renameFile(from: string, to: string): Promise<void> {
     const fromRemote = toRemotePath(this._cfg.syncRootPath, from);
     const toRemote = toRemotePath(this._cfg.syncRootPath, to);
+    await this._ensureParentDirectories(toRemote);
     const destination = new URL(encodeRemotePath(toRemote), this._cfg.baseUrl).toString();
     const res = await this._send('MOVE', fromRemote, {
       headers: { Destination: destination, Overwrite: 'T' },
@@ -117,10 +141,12 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
    */
   async conflictCopy(localPath: string, remoteName: string): Promise<{ fileId: string; encSize: number; size: number }> {
     const remote = toRemotePath(this._cfg.syncRootPath, remoteName);
-    const size = this._statSize(localPath);
+    const size = await this._statSize(localPath);
+    await this._ensureParentDirectories(remote);
     const res = await this._send('PUT', remote, {
       stream: fs.createReadStream(localPath),
       headers: { 'Content-Length': size },
+      contentLength: size,
     });
     assertOk(res.status, 'PUT', remote);
     return { fileId: stableFileId(remote), encSize: encryptedSizeForPlain(size), size };
@@ -128,36 +154,93 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
 
   /** CF_IN_SYNC_STATE_* for one placeholder; the sidecar owns the cldapi call. */
   async setInSyncState(absPath: string, state: number): Promise<void> {
-    await this._cfg.send({ action: 'setInSyncState', path: absPath, state });
+    try {
+      await this._cfg.send({ action: 'setInSyncState', path: absPath, state });
+    } catch (e) {
+      // 0x80070178 (ERROR_NOT_A_CLOUD_FILE): path is no longer a placeholder,
+      // which is not an error for us. Swallow it, surface everything else.
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes('80070178') || /arquivo n[ãa]o [ée]/i.test(msg) || /not a cloud file/i.test(msg)) {
+        this._cfg.log?.('CfApi: setInSyncState ignorado (não é placeholder):', absPath, msg);
+        return;
+      }
+      throw e;
+    }
   }
 
-  private _statSize(absPath: string): number {
+  private async _statSize(absPath: string): Promise<number> {
     try {
-      return fs.statSync(absPath).size;
+      return (await fs.promises.stat(absPath)).size;
     } catch (e) {
       throw new Error(`Arquivo local indisponível para upload: ${absPath} (${(e as Error).message})`);
+    }
+  }
+
+  /**
+   * Ensures every parent is a remote collection before PUT. MKCOL is attempted
+   * only after a depth-zero PROPFIND reports 404; an existing file at that path
+   * is never treated as a directory or overwritten. Concurrent creators are
+   * resolved by re-checking a 405 response with PROPFIND.
+   */
+  private async _ensureParentDirectories(remotePath: string): Promise<void> {
+    const segments = remotePath.split('/').filter(Boolean).slice(0, -1);
+    let current = '';
+    for (const segment of segments) {
+      current += `/${segment}`;
+      const existing = await this._send('PROPFIND', current, { headers: { Depth: '0' } });
+      if (existing.status === 207) {
+        this._assertCollection(existing.body, current);
+        continue;
+      }
+      if (existing.status !== 404) {
+        throw new Error(`DriveServer respondeu ${existing.status} a PROPFIND ${current}.`);
+      }
+
+      const created = await this._send('MKCOL', current);
+      if (created.status >= 200 && created.status < 300) continue;
+      if (created.status === 405) {
+        const raced = await this._send('PROPFIND', current, { headers: { Depth: '0' } });
+        if (raced.status === 207) {
+          this._assertCollection(raced.body, current);
+          continue;
+        }
+        if (raced.status === 404) {
+          throw new Error(`MKCOL ${current} falhou (405), mas o destino não existe após a verificação.`);
+        }
+        throw new Error(`DriveServer respondeu ${raced.status} ao verificar MKCOL ${current}.`);
+      }
+      assertOk(created.status, 'MKCOL', current);
+    }
+  }
+
+  private _assertCollection(body: string, remotePath: string): void {
+    if (!/<(?:[A-Za-z0-9_-]+:)?collection(?:\s*\/?>)/i.test(body)) {
+      throw new Error(`Destino pai existe e não é diretório: ${remotePath}`);
     }
   }
 
   private _send(
     method: string,
     remotePath: string,
-    opts: { stream?: fs.ReadStream; headers?: Record<string, string | number> } = {},
+    opts: { stream?: Readable; headers?: Record<string, string | number>; contentLength?: number } = {},
   ): Promise<HttpResult> {
     const url = new URL(encodeRemotePath(remotePath), this._cfg.baseUrl);
-    const timeoutMs = this._timeoutMs;
+    const timeoutMs = requestTimeoutMs(this._timeoutMs, opts.contentLength);
     return new Promise<HttpResult>((resolve, reject) => {
       let settled = false;
       const finish = (fn: (v: HttpResult) => void, value: HttpResult): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        if (opts.stream) opts.stream.destroy();
         fn(value);
       };
       const fail = (err: Error): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        // A destroyed request must also release the file handle behind the body.
+        if (opts.stream) opts.stream.destroy();
         reject(err);
       };
       const timer = setTimeout(() => {
@@ -184,8 +267,10 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         req.end();
         return;
       }
-      opts.stream.on('error', (e) => req.destroy(e));
-      opts.stream.pipe(req);
+      // pipeline destroys both ends on either error, so a timeout never leaks the fd.
+      pipeline(opts.stream, req, (err) => {
+        if (err) fail(err instanceof Error ? err : new Error(String(err)));
+      });
     });
   }
 }

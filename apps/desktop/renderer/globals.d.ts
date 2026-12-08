@@ -39,6 +39,7 @@ interface UserState {
   id?: string | number;
   name?: string;
   phone?: string;
+  photoDataUrl?: string | null;
 }
 
 interface CategoryCounts {

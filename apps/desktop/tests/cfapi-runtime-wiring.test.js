@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const {
+  CfApiRuntime,
   createSidecarPlaceholderOps,
   createSidecarUsnSource,
   scanDiskEntries,
@@ -20,7 +21,9 @@ const { ShellExtRegistrar } = require('../src/cfapi/shell-ext-registrar');
 const { SyncRootWatcher } = require('../src/cfapi/watcher');
 const { SuppressedPaths } = require('../src/cfapi/reconciler');
 const { SyncJournalStore } = require('../src/cfapi/sync-journal');
+const { CfApiLifecycle } = require('../src/cfapi/lifecycle');
 const { runBootDiscovery } = require('../src/cfapi/discovery');
+const { runBackgroundBootDiscovery } = require('../src/main/cfapi-helpers');
 
 function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'televault-wiring-'));
@@ -82,7 +85,7 @@ test('createSidecarUsnSource and scanDiskEntries feed runBootDiscovery', async (
       assert.equal(cmd.sinceUsn, undefined);
       return { wrapped: false, nextUsn: 12, changes: [{ usn: 11, path: 'doc.txt', reasonFlags: 0x00000001 }] };
     }
-    if (cmd.action === 'getPlaceholderInfo') return { fileId: 'loc-1', pinState: 'pinned', hydrated: true };
+    if (cmd.action === 'getPlaceholderInfo') return { exists: true, isPlaceholder: false, fileId: 'loc-1', pinState: 'pinned', hydrated: true };
     return {};
   };
 
@@ -112,6 +115,159 @@ test('createSidecarUsnSource and scanDiskEntries feed runBootDiscovery', async (
   assert.equal(journal.lastUsn, 12);
 
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('runBackgroundBootDiscovery fail-closes stale USN create/edit but uploads an existing ordinary local file', async (t) => {
+  const staleRoot = makeTempDir();
+  const staleJournal = new SyncJournalStore(path.join(staleRoot, 'journal.json'));
+  staleJournal.setJournalMeta('journal-stale', 5);
+  const staleEvents = [];
+  const staleCommands = [];
+  const staleSend = async (cmd) => {
+    staleCommands.push(cmd);
+    if (cmd.action === 'queryUsnJournal') return { journalId: 'journal-stale', nextUsn: 10 };
+    if (cmd.action === 'readUsnChanges') return {
+      wrapped: false,
+      nextUsn: 12,
+      changes: [
+        { usn: 11, path: 'vanished.txt', reason: 'create' },
+        { usn: 12, path: 'vanished-edit.txt', reason: 'edit' },
+      ],
+    };
+    if (cmd.action === 'getPlaceholderInfo') return { exists: false, isPlaceholder: false, hydrated: false };
+    if (cmd.action === 'getDiskAllocationStats') return { hydratedFiles: [] };
+    return {};
+  };
+  await runBackgroundBootDiscovery({
+    syncRootPath: staleRoot,
+    indexStore: { nodes: new Map() },
+    journal: staleJournal,
+    send: staleSend,
+    cacheEvictor: { async evictIfNeeded() { return []; } },
+    folderStatus: null,
+    forwardEvent: async (event) => staleEvents.push(event),
+    log: () => {},
+  });
+  assert.deepEqual(staleEvents, [], 'USN entries whose paths vanished must not enter create/edit lifecycle');
+  assert.equal(staleCommands.filter((cmd) => cmd.action === 'getPlaceholderInfo').length, 2);
+  fs.rmSync(staleRoot, { recursive: true, force: true });
+
+  const localRoot = makeTempDir();
+  t.after(() => fs.rmSync(localRoot, { recursive: true, force: true }));
+  const localPath = path.join(localRoot, 'local.txt');
+  fs.writeFileSync(localPath, 'ordinary local payload');
+  const localJournal = new SyncJournalStore(path.join(localRoot, 'journal.json'));
+  localJournal.setJournalMeta('journal-local', 5);
+  const uploaded = [];
+  const stateCalls = [];
+  const lifecycle = new CfApiLifecycle({
+    syncRootPath: localRoot,
+    fs: { exists: fs.existsSync, stat: fs.statSync },
+    uploads: {
+      async uploadFile(filePath) { uploaded.push(filePath.replace(/\\/g, '/')); return { fileId: 'id', encSize: 1, size: 22 }; },
+      async deleteFile() {}, async renameFile() {}, async conflictCopy() { return { fileId: 'copy', encSize: 1, size: 1 }; },
+    },
+    placeholders: { async setInSyncState(filePath, state) { stateCalls.push([filePath, state]); throw new Error('ordinary file has no CFAPI handle'); } },
+    log: () => {},
+  });
+  lifecycle.start();
+  t.after(() => lifecycle.stop());
+  const localSend = async (cmd) => {
+    if (cmd.action === 'queryUsnJournal') return { journalId: 'journal-local', nextUsn: 10 };
+    if (cmd.action === 'readUsnChanges') return { wrapped: false, nextUsn: 11, changes: [{ usn: 11, path: 'local.txt', reason: 'create' }] };
+    if (cmd.action === 'getPlaceholderInfo') return { exists: true, isPlaceholder: false, hydrated: true };
+    if (cmd.action === 'getDiskAllocationStats') return { hydratedFiles: [] };
+    return {};
+  };
+  await runBackgroundBootDiscovery({
+    syncRootPath: localRoot,
+    indexStore: { nodes: new Map() },
+    journal: localJournal,
+    send: localSend,
+    cacheEvictor: { async evictIfNeeded() { return []; } },
+    folderStatus: null,
+    forwardEvent: (event) => lifecycle.handleSidecarEvent(event),
+    log: () => {},
+  });
+  assert.deepEqual(uploaded, [localPath.replace(/\\/g, '/')], 'confirmed ordinary local file reaches lifecycle upload');
+  assert.deepEqual(stateCalls, [], 'ordinary file upload never calls CfSetInSyncState');
+});
+
+test('runtime watcher probe treats stale exists:false as unknown then uploads after exists:true ordinary file', async (t) => {
+  const root = makeTempDir().replace(/\\/g, '/');
+  const target = path.join(root, 'new-local.txt');
+  fs.writeFileSync(target, 'local fixture');
+  let existsInSidecar = false;
+  let probes = 0;
+  const runtime = Object.create(CfApiRuntime.prototype);
+  runtime._running = true;
+  runtime._cfg = { syncRootPath: root };
+  runtime._manager = {
+    async sendCommand(cmd) {
+      assert.equal(cmd.action, 'getPlaceholderInfo');
+      assert.equal(cmd.path, 'new-local.txt');
+      probes++;
+      return { exists: existsInSidecar, isPlaceholder: false, isDir: false, hydrated: existsInSidecar };
+    },
+  };
+  const uploads = [];
+  const stateWrites = [];
+  const lifecycle = new CfApiLifecycle({
+    syncRootPath: root,
+    fs: { exists: fs.existsSync, stat: fs.statSync },
+    uploads: {
+      async uploadFile(filePath) { uploads.push(filePath.replace(/\\/g, '/')); return { fileId: 'local-id', encSize: 1, size: 13 }; },
+      async deleteFile() {}, async renameFile() {}, async conflictCopy() { return { fileId: 'copy-id', encSize: 1, size: 1 }; },
+    },
+    placeholders: { async setInSyncState(filePath, state) { stateWrites.push([filePath, state]); } },
+    log: () => {},
+  });
+  lifecycle._running = true; // Drive only the public periodic dispatch contract; no real fs.watch/CFAPI.
+  const callbacks = new Map();
+  const events = [];
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    recursive: true,
+    debounceMs: 2,
+    placeholderRetryMs: 10,
+    isPlaceholder: (absPath) => runtime.isPlaceholder(path.relative(root, absPath).replace(/\\/g, '/')),
+    onEvent: (event) => { events.push(event); return lifecycle.handlePeriodicEvent(event); },
+    fsOps: {
+      watch(dir, _opts, cb) {
+        callbacks.set(dir.replace(/\\/g, '/'), cb);
+        return { close() { callbacks.delete(dir.replace(/\\/g, '/')); } };
+      },
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+      readdir: fs.promises.readdir.bind(fs.promises),
+      stat: fs.promises.stat.bind(fs.promises),
+      lstat: fs.promises.lstat.bind(fs.promises),
+    },
+  });
+  t.after(async () => {
+    watcher.stop();
+    await lifecycle.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  watcher.start();
+  callbacks.get(root)('rename', 'new-local.txt');
+  // Poll for the probe instead of a fixed 30ms: debounce + fs work can exceed the
+  // budget when the suite runs other files in parallel.
+  {
+    const probeDeadline = Date.now() + 2000;
+    while (probes === 0 && Date.now() < probeDeadline) await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.equal(probes >= 1, true);
+  assert.deepEqual(events, [], 'exists:false must remain unknown and only schedule a retry');
+  assert.deepEqual(uploads, []);
+  assert.deepEqual(stateWrites, []);
+
+  existsInSidecar = true;
+  const deadline = Date.now() + 1000;
+  while (uploads.length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(uploads, [target.replace(/\\/g, '/')], 'confirmed exists:true/isPlaceholder:false reaches lifecycle upload');
+  assert.equal(events[0].isPlaceholder, false);
+  assert.deepEqual(stateWrites, [], 'ordinary local file must not call CfSetInSyncState');
 });
 
 test('createFolderStatusCallbacks sends setInSyncState (1/2) and notifyShellItem with isDir', async () => {

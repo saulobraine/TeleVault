@@ -148,6 +148,8 @@ export interface VisibleActivityItem {
   total: number;
   started: number;
   speedBps: number;
+  paused?: boolean;
+  manualPaused?: boolean;
   botName?: string;
   error?: string;
   partsState?: PartProgressState[];
@@ -172,6 +174,8 @@ export function projectVisibleActivity(
         started: a.started as number || 0,
         speedBps: a.speedBps as number || 0,
       };
+      if (typeof a.paused === 'boolean') projected.paused = a.paused;
+      if (typeof a.manualPaused === 'boolean') projected.manualPaused = a.manualPaused;
       if (a.botName) projected.botName = a.botName;
       if (a.error) projected.error = a.error;
       if (Array.isArray(a.partsState)) {

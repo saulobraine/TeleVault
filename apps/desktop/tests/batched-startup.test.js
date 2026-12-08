@@ -141,12 +141,27 @@ test('walkDiskRawEntries nao faz recursao em diretorios ReparsePoint desidratado
     },
     statSync: () => ({ size: 123, mtimeMs: 1000 }),
     isReparseDir: (fullPath) => fullPath.endsWith('CloudOnlyFolder'),
+    // Default isCloudFilesDir shells out to fsutil (see 64a5623); stub it so the
+    // test exercises only the reparse-skip logic, not the host's real reparse tags.
+    isCloudFilesDir: () => false,
   });
 
   assert.equal(readdirCalls.includes(path.join(root, 'CloudOnlyFolder')), false);
   assert.equal(readdirCalls.includes(path.join(root, 'HydratedFolder')), true);
   assert.ok(entries.some((e) => e.path === 'CloudOnlyFolder' && e.type === 'dir'));
   assert.ok(entries.some((e) => e.path === 'HydratedFolder/inside.txt' && e.type === 'file'));
+});
+
+test('worker marca Cloud Files directory sem recursar no reparse point', () => {
+  const root = 'C:\\FakeSyncRoot';
+  const entries = walkDiskRawEntries(root, {
+    readdirSync: (dir) => dir === root ? [{
+      name: 'CloudDir', isDirectory: () => true, isSymbolicLink: () => false,
+    }] : (() => { throw new Error('must not enumerate Cloud Files directory in worker'); })(),
+    statSync: () => ({ size: 0, mtimeMs: 0 }),
+    isCloudFilesDir: (p) => p.endsWith('CloudDir'),
+  });
+  assert.deepEqual(entries, [{ path: 'CloudDir', type: 'dir', size: 0, mtimeMs: 0, cloudFilesReparsePoint: true }]);
 });
 
 test('DEFAULT_VFS_DRAIN_BATCH_SIZE e 20 quando batchSize e maxEntries nao sao informados', async (t) => {

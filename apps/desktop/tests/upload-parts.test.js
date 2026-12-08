@@ -10,7 +10,7 @@ const { Api } = require('telegram');
 const { CustomFile } = require('telegram/client/uploads');
 const { TelegramStorage } = require('../src/telegram');
 const { MediaDcConnectionPool } = require('../src/telegram/media-dc-pool');
-const { UPLOAD_CONCURRENCY } = require('../src/telegram/protocol');
+const { UPLOAD_CONCURRENCY, UPLOAD_PART_SIZE, LARGE_FILE_THRESHOLD } = require('../src/telegram/protocol');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -162,21 +162,29 @@ test('uploadFile re-tenta a mídia com o MESMO handle e não re-sobe o arquivo',
   }
 });
 
-test('_uploadParts blinda partSize MTProto em no maximo 512 KiB mesmo com tuning 1024/2048', async () => {
+test('_uploadParts limita SaveFilePart a 512 KiB mesmo com tuning 1024/2048', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tdc-up-'));
   try {
     const size = 2 * 1024 * 1024 + 17;
-    const p = path.join(dir, 'cap.bin');
+    assert.ok(size <= LARGE_FILE_THRESHOLD);
+    const p = path.join(dir, 'small.bin');
     await writeFile(p, randomBytes(size));
     const tg = new TelegramStorage({ apiId: 1, apiHash: 'x', log() {} });
-    tg.tuning = { ...tg.tuning, partSizeKib: 1024 };
     const recebidas = [];
     installPool(tg, { isConnected: () => true, async send(req) { recebidas.push(req); } });
-    const stats = {};
-    await tg._uploadParts(p, size, 'cap.bin', null, stats);
-    assert.equal(stats.partSize, 512 * 1024);
-    assert.equal(recebidas.length, 5);
-    assert.ok(recebidas.every((r) => r.bytes.length <= 512 * 1024));
+
+    for (const partSizeKib of [1024, 2048]) {
+      tg.tuning = { ...tg.tuning, partSizeKib };
+      recebidas.length = 0;
+      const stats = {};
+      await tg._uploadParts(p, size, 'small.bin', null, stats);
+      assert.equal(stats.partSize, UPLOAD_PART_SIZE);
+      assert.equal(stats.partCount, Math.ceil(size / UPLOAD_PART_SIZE));
+      assert.equal(recebidas.length, stats.partCount);
+      assert.ok(recebidas.every((req) => req instanceof Api.upload.SaveFilePart), 'small files must use SaveFilePart');
+      assert.ok(recebidas.every((req) => req.bytes.length <= UPLOAD_PART_SIZE));
+      assert.ok(recebidas.every((req) => !(req instanceof Api.upload.SaveBigFilePart)));
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

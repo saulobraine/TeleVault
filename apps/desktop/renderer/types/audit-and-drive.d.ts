@@ -84,6 +84,8 @@ interface DriveEntry {
   type: string;
   size: number;
   mtime: number | null;
+  /** Opaque SHA-256 revision for thumbnail cache invalidation; excludes key material. */
+  thumbnailVersion?: string;
   itemCount?: number;
   cached?: boolean;
   sha256?: string;

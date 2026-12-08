@@ -5,7 +5,7 @@ import fs = require('node:fs');
 import path = require('node:path');
 
 export const LARGE_MESSAGE_THRESHOLD_BYTES = 10 * 1024 * 1024;
-export const DEFAULT_FLUSH_PART_INTERVAL = 16;
+export const DEFAULT_FLUSH_PART_INTERVAL = 1;
 export const DEFAULT_FLUSH_TIME_MS = 1000;
 export const PREFIX_HASH_BYTES = 1024 * 1024;
 
@@ -95,7 +95,7 @@ export async function computePrefixSha256(filePath: string, maxBytes = PREFIX_HA
 
 /**
  * Atomic JSON store for intra-message upload part progress (`>= 10 MiB`),
- * flushing every 16 parts or 1 second and invalidating on `prefixSha256` drift.
+ * flushing each confirmed part (or after `flushTimeMs`) and invalidating on `prefixSha256` drift.
  */
 export class UploadPartCheckpointStore {
   readonly checkpointDir: string;
@@ -170,20 +170,30 @@ export class UploadPartCheckpointStore {
     const completed = new Set<number>(initial.completedParts ?? []);
     let pendingSinceFlush = 0;
     let lastFlushAt = this.now();
+    let persistQueue: Promise<void> = Promise.resolve();
 
     const flush = async (): Promise<void> => {
       if (pendingSinceFlush === 0) return;
-      await this.save({
-        v: 1,
+      pendingSinceFlush = 0;
+      const snapshot = {
+        v: 1 as const,
         fileId: initial.fileId,
         totalParts: initial.totalParts,
         partBytes: initial.partBytes,
         completedParts: [...completed],
         prefixSha256: initial.prefixSha256,
         updatedAt: this.now(),
-      });
-      pendingSinceFlush = 0;
+      };
       lastFlushAt = this.now();
+      const persist = persistQueue.catch(() => {}).then(() => this.save(snapshot));
+      persistQueue = persist;
+      try {
+        await persist;
+      } catch (err) {
+        // Keep a pending marker so the final flush can retry a failed checkpoint write.
+        pendingSinceFlush++;
+        throw err;
+      }
     };
 
     const markCompleted = async (partIndex: number): Promise<void> => {
