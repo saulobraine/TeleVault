@@ -36,6 +36,10 @@ import {
   handleAutoStartApply,
   handleListarArquivos,
   handleForceLocalCloudSync,
+  handlePreviewDriveSync,
+  handleStartDriveSyncJob,
+  handleGetDriveSyncJob,
+  handleCancelDriveSyncJob,
   handleOpenLegacyProfileFolder,
   handleFileThumbnail,
   handleAbrirDados,
@@ -170,6 +174,10 @@ export function setupIpcHandlers(
   register('letras', async () => handleLetras(ctx));
   register('listarArquivos', async (dir?: string) => handleListarArquivos(ctx, dir));
   register('forceLocalCloudSync', async () => handleForceLocalCloudSync(ctx));
+  register('previewDriveSync', async (request: import('../../cfapi/sync-planner').SyncPlanRequest & { dryRun?: boolean }) => handlePreviewDriveSync(ctx, request));
+  register('startDriveSyncJob', async (request: { planId?: unknown; planRevision?: unknown }) => handleStartDriveSyncJob(ctx, request));
+  register('getDriveSyncJob', async (jobId: string) => handleGetDriveSyncJob(ctx, jobId));
+  register('cancelDriveSyncJob', async (jobId: string) => handleCancelDriveSyncJob(ctx, jobId));
   register('openLegacyProfileFolder', async () => handleOpenLegacyProfileFolder(ctx));
   if (typeof ipc.on === 'function') {
     ipc.removeListener?.('cancelFileThumbnail', thumbnailCancelListener);

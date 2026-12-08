@@ -36,6 +36,7 @@ async function startServer(handler) {
         auth: req.headers.authorization,
         contentLength: req.headers['content-length'],
         destination: req.headers.destination,
+        expectedIndexVersion: req.headers['x-televault-expected-index-version'],
         bytes: Buffer.concat(chunks).length,
       };
       seen.push(record);
@@ -96,6 +97,28 @@ test('upload-bridge: uploadFile PUTs the file with Bearer and exact Content-Leng
     assert.equal(res.size, 11);
     assert.ok(res.encSize > res.size, 'encSize must include per-block overhead');
     assert.match(res.fileId, /^[0-9a-f]{32}$/);
+  } finally {
+    await srv.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('upload-bridge: forwards index CAS token and surfaces 412 as a remote version conflict', async () => {
+  let calls = 0;
+  const srv = await startServer(() => ({ status: ++calls === 1 ? 201 : 412 }));
+  const dir = tmpDir();
+  try {
+    const file = path.join(dir, 'cas.txt');
+    fs.writeFileSync(file, 'cas fixture');
+    const bridge = makeBridge(srv.baseUrl, { syncRootPath: dir });
+    const token = `tv1:${'a'.repeat(64)}`;
+    await bridge.uploadFile(file, { expectedIndexVersion: token });
+    assert.equal(srv.seen[0].expectedIndexVersion, token);
+    await assert.rejects(
+      () => bridge.uploadFile(file, { expectedIndexVersion: null }),
+      (error) => error.code === 'EINDEXVERSIONCONFLICT',
+    );
+    assert.equal(srv.seen[1].expectedIndexVersion, 'absent');
   } finally {
     await srv.close();
     fs.rmSync(dir, { recursive: true, force: true });

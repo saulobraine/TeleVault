@@ -72,5 +72,7 @@ fn main() {
     drop(cmd_tx);
     let _ = cmd_worker.join();
     #[cfg(windows)]
-    let _ = callbacks::execute_command(&json!({ "action": "disconnectSyncRoot" }));
+    if std::env::var_os("TELEVAULT_CFAPI_READ_ONLY").as_deref() != Some(std::ffi::OsStr::new("1")) {
+        let _ = callbacks::execute_command(&json!({ "action": "disconnectSyncRoot" }));
+    }
 }

@@ -34,6 +34,64 @@ interface AppViews {
   files: TeleVaultUI.FilesView;
 }
 
+type DriveSyncDirection = 'local-to-cloud' | 'cloud-to-local';
+type DriveSyncScope = { kind: 'selected'; paths: string[] } | { kind: 'all' };
+interface DriveSyncRequest { direction: DriveSyncDirection; scope: DriveSyncScope; hydrate?: boolean; dryRun?: boolean }
+interface DriveSyncPlanItem {
+  path: string;
+  type: 'file' | 'dir' | 'unknown';
+  status: 'upload-eligible' | 'download-placeholder-eligible' | 'hydrate-explicit-only' | 'unchanged' | 'conflict' | 'skipped-unknown' | 'vanished';
+  reason: string;
+  size: number | null;
+}
+interface DriveSyncDryRunItem {
+  path: string;
+  status: DriveSyncPlanItem['status'];
+  reason: string;
+}
+interface DriveSyncDryRunResult { status: 'ready'; items: DriveSyncDryRunItem[] }
+interface DriveSyncPreview {
+  status: 'ready';
+  planId: string;
+  planRevision: number;
+  expiresAt: number;
+  direction: DriveSyncDirection;
+  scope: DriveSyncScope;
+  hydrate: boolean;
+  eligibleItems: number;
+  eligibleBytes: number;
+  plan: { items: DriveSyncPlanItem[]; indexRevision: number };
+}
+interface DriveSyncJobItem {
+  path: string;
+  direction: DriveSyncDirection;
+  planStatus: DriveSyncPlanItem['status'];
+  state: 'queued' | 'running' | 'retrying' | 'done' | 'placeholder-created' | 'unchanged' | 'conflict' | 'skipped-unknown' | 'vanished' | 'hydrate-explicit-only' | 'failed' | 'cancelled';
+  reason: string;
+  attempts: number;
+  bytesDone: number;
+  bytesTotal: number;
+  error?: string;
+}
+interface DriveSyncJobSnapshot {
+  jobId: string;
+  planId: string;
+  planRevision: number;
+  direction: DriveSyncDirection;
+  scope: DriveSyncScope;
+  state: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'completed' | 'partial' | 'failed';
+  createdAt: number;
+  updatedAt: number;
+  currentPath: string | null;
+  totalItems: number;
+  finishedItems: number;
+  bytesDone: number;
+  bytesTotal: number;
+  stalePaths: string[];
+  items: DriveSyncJobItem[];
+  error?: string;
+}
+
 interface TeleVaultRendererApi {
   rendererStartupReady(): void;
   aoMudarEstado(callback: (state: RendererState) => void): void;
@@ -59,6 +117,10 @@ interface TeleVaultRendererApi {
   vaultImportarChave(payload?: KeyImportPayload): Promise<ApiEnvelope<KeyImportResult>>;
   listarArquivos(dir?: string): Promise<ApiEnvelope<DriveListing>>;
   forceLocalCloudSync(): Promise<ApiEnvelope<{ status: 'completed' | 'busy' }>>;
+  previewDriveSync(request: DriveSyncRequest): Promise<ApiEnvelope<DriveSyncPreview | DriveSyncDryRunResult | { status: 'busy' }>>;
+  startDriveSyncJob(request: { planId: string; planRevision: number }): Promise<ApiEnvelope<{ status: 'started' | 'busy' | 'failed'; jobId?: string; error?: string; stalePaths?: string[] }>>;
+  getDriveSyncJob(jobId: string): Promise<ApiEnvelope<DriveSyncJobSnapshot | null>>;
+  cancelDriveSyncJob(jobId: string): Promise<ApiEnvelope<DriveSyncJobSnapshot | null>>;
   getFileThumbnail(path: string, requestId: string): Promise<ApiEnvelope<{ found: boolean; version?: string; dataUrl?: string; source?: string; reason?: string }>>;
   cancelFileThumbnail?(requestId: string): void;
   checkForUpdates(): Promise<ApiEnvelope<UpdateStatusState>>;

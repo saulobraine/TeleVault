@@ -1,0 +1,654 @@
+'use strict';
+
+import { randomUUID } from 'node:crypto';
+import type { LocalEventKind } from './sync-bridge';
+import {
+  createSyncPlan,
+  revalidateSyncPlan,
+  type SyncMetadataProbe,
+  type SyncPlan,
+  type SyncPlanDirection,
+  type SyncPlanItem,
+  type SyncPlanRequest,
+  type SyncPlanScope,
+  type SyncPlannerSnapshot,
+} from './sync-planner';
+
+export type SyncJobState = 'queued' | 'running' | 'cancelling' | 'cancelled' | 'completed' | 'partial' | 'failed';
+export type SyncJobItemState =
+  | 'queued' | 'running' | 'retrying' | 'done' | 'placeholder-created'
+  | 'unchanged' | 'conflict' | 'skipped-unknown' | 'vanished'
+  | 'hydrate-explicit-only' | 'failed' | 'cancelled';
+
+export interface SyncJobProgressItem {
+  readonly path: string;
+  readonly direction: SyncPlanDirection;
+  readonly planStatus: SyncPlanItem['status'];
+  readonly state: SyncJobItemState;
+  readonly reason: string;
+  readonly attempts: number;
+  readonly bytesDone: number;
+  readonly bytesTotal: number;
+  readonly error?: string;
+}
+
+export interface SyncJobSnapshot {
+  readonly jobId: string;
+  readonly planId: string;
+  readonly planRevision: number;
+  readonly direction: SyncPlanDirection;
+  readonly scope: SyncPlan['scope'];
+  readonly state: SyncJobState;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly currentPath: string | null;
+  readonly totalItems: number;
+  readonly finishedItems: number;
+  readonly bytesDone: number;
+  readonly bytesTotal: number;
+  readonly stalePaths: readonly string[];
+  readonly items: readonly SyncJobProgressItem[];
+  readonly error?: string;
+}
+
+export interface SyncJobDryRunItem {
+  readonly path: string;
+  readonly status: SyncPlanItem['status'];
+  readonly reason: string;
+}
+
+export interface SyncJobDryRunPreview {
+  readonly status: 'ready';
+  readonly items: readonly SyncJobDryRunItem[];
+}
+
+export interface SyncJobPreview {
+  readonly status: 'ready';
+  readonly planId: string;
+  readonly planRevision: number;
+  readonly expiresAt: number;
+  readonly direction: SyncPlanDirection;
+  readonly scope: SyncPlan['scope'];
+  readonly hydrate: boolean;
+  readonly eligibleItems: number;
+  readonly eligibleBytes: number;
+  readonly plan: SyncPlan;
+}
+
+export type SyncJobPreviewResult = SyncJobPreview | { readonly status: 'busy' };
+export type SyncJobDryRunResult = SyncJobDryRunPreview | { readonly status: 'busy' };
+export type SyncJobStartResult =
+  | { readonly status: 'started'; readonly jobId: string }
+  | { readonly status: 'busy'; readonly activeJobId?: string }
+  | { readonly status: 'failed'; readonly jobId?: string; readonly error: string; readonly stalePaths?: readonly string[] };
+
+export interface SyncJobOperationResult {
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly conflict?: boolean;
+}
+
+export interface SyncJobUploadProgress {
+  /** Fraction of this file's plaintext bytes sent, in [0,1]. */
+  readonly fraction: number;
+}
+
+export class SyncJobBusyError extends Error {
+  constructor() {
+    super('SyncRoot is busy with another scan or job.');
+    this.name = 'SyncJobBusyError';
+  }
+}
+
+export interface SyncJobServiceAdapters {
+  readonly getSnapshot: (request: SyncPlanRequest, dryRun?: boolean) => Promise<SyncPlannerSnapshot>;
+  /** Must recheck exists:true/isPlaceholder:false immediately before normal lifecycle dispatch. */
+  readonly uploadLocal: (relativePath: string, kind: Extract<LocalEventKind, 'create' | 'change'>, expectedIndexVersion: string | null) => Promise<SyncJobOperationResult>;
+  readonly hasPendingLocalUpload?: (relativePath: string) => boolean;
+  readonly retryLocalUpload?: (relativePath: string) => Promise<SyncJobOperationResult>;
+  readonly getPlaceholder: (relativePath: string) => Promise<SyncMetadataProbe | null>;
+  /** Present only when the provider has an atomic no-overwrite placeholder-create implementation. */
+  readonly materializePlaceholder?: (relativePath: string) => Promise<void>;
+  /** Uses the CFAPI hydrate command; this is called only when request.hydrate === true. */
+  readonly hydratePlaceholder: (relativePath: string) => Promise<void>;
+  readonly getUploadProgress?: (relativePath: string) => Promise<SyncJobUploadProgress | null>;
+  readonly onUpdate?: (job: SyncJobSnapshot) => void;
+  readonly now?: () => number;
+  readonly newId?: () => string;
+  readonly previewTtlMs?: number;
+  readonly maxRememberedPlans?: number;
+  readonly maxRememberedJobs?: number;
+}
+
+interface StoredPlan {
+  readonly preview: SyncJobPreview;
+  readonly plan: SyncPlan;
+}
+
+interface MutableJobItem {
+  path: string;
+  direction: SyncPlanDirection;
+  planStatus: SyncPlanItem['status'];
+  state: SyncJobItemState;
+  reason: string;
+  attempts: number;
+  bytesDone: number;
+  bytesTotal: number;
+  error?: string;
+}
+
+interface MutableJob {
+  jobId: string;
+  planId: string;
+  planRevision: number;
+  direction: SyncPlanDirection;
+  scope: SyncPlan['scope'];
+  state: SyncJobState;
+  createdAt: number;
+  updatedAt: number;
+  currentPath: string | null;
+  stalePaths: string[];
+  items: MutableJobItem[];
+  error?: string;
+  cancelRequested: boolean;
+  runPromise: Promise<void> | null;
+}
+
+const DEFAULT_PREVIEW_TTL_MS = 10 * 60_000;
+const DEFAULT_MAX_PLANS = 32;
+const DEFAULT_MAX_JOBS = 32;
+const MAX_LOCAL_JOB_RETRIES = 2;
+const TERMINAL_ITEM_STATES = new Set<SyncJobItemState>([
+  'done', 'placeholder-created', 'unchanged', 'conflict', 'skipped-unknown',
+  'vanished', 'hydrate-explicit-only', 'failed', 'cancelled',
+]);
+const ELIGIBLE_STATUSES = new Set<SyncPlanItem['status']>(['upload-eligible', 'download-placeholder-eligible']);
+
+function cloneScope(scope: SyncPlan['scope']): SyncPlan['scope'] {
+  return scope.kind === 'all' ? { kind: 'all' } : { kind: 'selected', paths: [...(scope.paths || [])] };
+}
+
+function isTerminalJob(state: SyncJobState): boolean {
+  return state === 'cancelled' || state === 'completed' || state === 'partial' || state === 'failed';
+}
+
+function safeErrorCode(error: unknown): string {
+  const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+  return code.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 48) || (error instanceof Error ? error.name : 'Error');
+}
+
+/** In-memory, single-runner job orchestration. All operations are injected and testable without I/O. */
+export class SyncJobService {
+  private readonly _deps: SyncJobServiceAdapters;
+  private readonly _plans = new Map<string, StoredPlan>();
+  private readonly _jobs = new Map<string, MutableJob>();
+  private readonly _pathLocks = new Set<string>();
+  private _planRevision = 0;
+  private _activeJobId: string | null = null;
+  private _starting = false;
+  private _stopping = false;
+
+  constructor(deps: SyncJobServiceAdapters) {
+    this._deps = deps;
+  }
+
+  async preview(request: SyncPlanRequest): Promise<SyncJobPreviewResult> {
+    if (this._stopping || this._starting) return { status: 'busy' };
+    let snapshot: SyncPlannerSnapshot;
+    try {
+      snapshot = await this._deps.getSnapshot(request);
+    } catch (error) {
+      if (safeErrorCode(error) === 'SyncJobBusyError') return { status: 'busy' };
+      throw error;
+    }
+    const plan = createSyncPlan(snapshot, request);
+    const now = (this._deps.now ?? Date.now)();
+    const planId = (this._deps.newId ?? randomUUID)();
+    const planRevision = ++this._planRevision;
+    const expiresAt = now + Math.max(1000, Math.floor(this._deps.previewTtlMs ?? DEFAULT_PREVIEW_TTL_MS));
+    const eligible = plan.items.filter((item) => ELIGIBLE_STATUSES.has(item.status));
+    const eligibleBytes = eligible.reduce((sum, item) => {
+      if (plan.direction === 'cloud-to-local' && !plan.hydrate) return sum;
+      return sum + (item.size ?? 0);
+    }, 0);
+    const preview: SyncJobPreview = {
+      status: 'ready', planId, planRevision, expiresAt,
+      direction: plan.direction, scope: cloneScope(plan.scope), hydrate: plan.hydrate,
+      eligibleItems: eligible.length, eligibleBytes, plan,
+    };
+    this._plans.set(planId, { preview, plan });
+    this._trimPlans();
+    return preview;
+  }
+
+  /** Read-only path classification: does not allocate a plan id or store anything for start(). */
+  async previewDryRun(request: SyncPlanRequest): Promise<SyncJobDryRunResult> {
+    if (this._stopping || this._starting || this._activeJobId) return { status: 'busy' };
+    let snapshot: SyncPlannerSnapshot;
+    try {
+      snapshot = await this._deps.getSnapshot(request, true);
+    } catch (error) {
+      if (safeErrorCode(error) === 'SyncJobBusyError') return { status: 'busy' };
+      throw error;
+    }
+    const plan = createSyncPlan(snapshot, request);
+    return {
+      status: 'ready',
+      items: plan.items.map(({ path, status, reason }) => ({ path, status, reason })),
+    };
+  }
+
+  async start(planId: string, planRevision: number): Promise<SyncJobStartResult> {
+    if (this._stopping || this._starting || this._activeJobId) {
+      return { status: 'busy', ...(this._activeJobId ? { activeJobId: this._activeJobId } : {}) };
+    }
+    const stored = this._plans.get(planId);
+    if (!stored || stored.preview.planRevision !== planRevision || stored.preview.expiresAt <= (this._deps.now ?? Date.now)()) {
+      return { status: 'failed', error: 'preview-expired-or-unknown' };
+    }
+
+    this._starting = true;
+    try {
+      const current = await this._deps.getSnapshot({
+        direction: stored.plan.direction,
+        scope: stored.plan.scope,
+        hydrate: stored.plan.hydrate,
+      });
+      const validation = revalidateSyncPlan(stored.plan, current);
+      const job = this._createJob(stored.preview);
+      this._jobs.set(job.jobId, job);
+      if (!validation.valid) {
+        job.state = 'failed';
+        job.error = `preview-stale:${validation.reason || 'snapshot-changed'}`;
+        job.stalePaths = [...validation.stalePaths];
+        for (const item of job.items) if (item.state === 'queued') { item.state = 'failed'; item.error = 'preview-stale'; }
+        this._touch(job);
+        return { status: 'failed', jobId: job.jobId, error: job.error, stalePaths: job.stalePaths };
+      }
+      this._activeJobId = job.jobId;
+      job.state = 'queued';
+      this._touch(job);
+      job.runPromise = this._run(job, stored.plan).finally(() => {
+        if (this._activeJobId === job.jobId) this._activeJobId = null;
+        job.runPromise = null;
+        this._trimJobs();
+      });
+      return { status: 'started', jobId: job.jobId };
+    } catch (error) {
+      if (safeErrorCode(error) === 'SyncJobBusyError') return { status: 'busy' };
+      return { status: 'failed', error: `snapshot-failed:${safeErrorCode(error)}` };
+    } finally {
+      this._starting = false;
+    }
+  }
+
+  getStatus(jobId: string): SyncJobSnapshot | null {
+    const job = this._jobs.get(jobId);
+    return job ? this._snapshot(job) : null;
+  }
+
+  cancel(jobId: string): SyncJobSnapshot | null {
+    const job = this._jobs.get(jobId);
+    if (!job) return null;
+    if (isTerminalJob(job.state)) return this._snapshot(job);
+    job.cancelRequested = true;
+    job.state = job.currentPath ? 'cancelling' : 'cancelled';
+    if (job.state === 'cancelled') this._markQueuedCancelled(job);
+    this._touch(job);
+    return this._snapshot(job);
+  }
+
+  /** Called by CfApiRuntime from sidecar hydration progress events. */
+  reportHydrationProgress(relativePath: string, bytesDone: number, bytesTotal: number): void {
+    const job = this._activeJobId ? this._jobs.get(this._activeJobId) : null;
+    if (!job || job.direction !== 'cloud-to-local') return;
+    const item = job.items.find((candidate) => candidate.path.toLowerCase() === relativePath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase()
+      && candidate.state === 'running');
+    if (!item) return;
+    item.bytesTotal = Math.max(item.bytesTotal, Math.max(0, Math.floor(bytesTotal)));
+    item.bytesDone = Math.max(item.bytesDone, Math.min(item.bytesTotal, Math.max(0, Math.floor(bytesDone))));
+    this._touch(job);
+  }
+
+  async shutdown(): Promise<void> {
+    this._stopping = true;
+    const job = this._activeJobId ? this._jobs.get(this._activeJobId) : null;
+    if (!job) return;
+    job.cancelRequested = true;
+    job.state = 'cancelling';
+    this._touch(job);
+    await job.runPromise?.catch(() => {});
+  }
+
+  private _createJob(preview: SyncJobPreview): MutableJob {
+    const now = (this._deps.now ?? Date.now)();
+    const plan = preview.plan;
+    const items = plan.items.map((item): MutableJobItem => {
+      let state: SyncJobItemState;
+      if (item.status === 'upload-eligible' || item.status === 'download-placeholder-eligible') state = 'queued';
+      else if (item.status === 'hydrate-explicit-only') state = 'hydrate-explicit-only';
+      else state = item.status;
+      const transfersBytes = state === 'queued'
+        && (plan.direction === 'local-to-cloud' || plan.hydrate);
+      return {
+        path: item.path,
+        direction: plan.direction,
+        planStatus: item.status,
+        state,
+        reason: item.reason,
+        attempts: 0,
+        bytesDone: 0,
+        bytesTotal: transfersBytes ? (item.size ?? 0) : 0,
+      };
+    });
+    return {
+      jobId: (this._deps.newId ?? randomUUID)(),
+      planId: preview.planId,
+      planRevision: preview.planRevision,
+      direction: plan.direction,
+      scope: cloneScope(plan.scope),
+      state: 'queued',
+      createdAt: now,
+      updatedAt: now,
+      currentPath: null,
+      stalePaths: [],
+      items,
+      cancelRequested: false,
+      runPromise: null,
+    };
+  }
+
+  private async _run(job: MutableJob, plan: SyncPlan): Promise<void> {
+    job.state = job.cancelRequested ? 'cancelling' : 'running';
+    this._touch(job);
+    for (const item of job.items) {
+      if (item.state !== 'queued') continue;
+      if (job.cancelRequested || this._stopping) {
+        this._markQueuedCancelled(job);
+        break;
+      }
+      const key = item.path.toLowerCase();
+      if (this._pathLocks.has(key)) {
+        item.state = 'failed';
+        item.error = 'path-busy';
+        this._touch(job);
+        continue;
+      }
+      this._pathLocks.add(key);
+      job.currentPath = item.path;
+      item.state = 'running';
+      item.attempts = 1;
+      this._touch(job);
+      try {
+        if (job.direction === 'local-to-cloud') await this._runLocalUpload(job, item, plan);
+        else await this._runCloudDownload(job, item, plan);
+      } catch (error) {
+        item.state = 'failed';
+        item.error = safeErrorCode(error);
+        this._touch(job);
+      } finally {
+        this._pathLocks.delete(key);
+        job.currentPath = null;
+        this._touch(job);
+      }
+    }
+    if (job.cancelRequested || this._stopping) {
+      this._markQueuedCancelled(job);
+      job.state = 'cancelled';
+    } else {
+      const successes = job.items.filter((item) => item.state === 'done' || item.state === 'placeholder-created' || item.state === 'unchanged').length;
+      const failures = job.items.some((item) => item.state === 'failed');
+      const skipped = job.items.some((item) => ['conflict', 'skipped-unknown', 'vanished', 'hydrate-explicit-only'].includes(item.state));
+      job.state = failures && successes === 0 ? 'failed' : failures || skipped ? 'partial' : 'completed';
+    }
+    this._touch(job);
+  }
+
+  private async _revalidatePlannedItem(job: MutableJob, item: MutableJobItem, plan: SyncPlan): Promise<boolean> {
+    const request: SyncPlanRequest = {
+      direction: job.direction,
+      scope: { kind: 'selected', paths: [item.path] },
+      hydrate: plan.hydrate,
+    };
+    let currentPlan: SyncPlan;
+    try {
+      currentPlan = createSyncPlan(await this._deps.getSnapshot(request), request);
+    } catch (error) {
+      item.state = safeErrorCode(error) === 'SyncJobBusyError' ? 'failed' : 'skipped-unknown';
+      item.error = `item-revalidation-${safeErrorCode(error)}`;
+      item.reason = 'snapshot-could-not-be-revalidated';
+      this._touch(job);
+      return false;
+    }
+    const expected = plan.items.find((candidate) => candidate.path.toLowerCase() === item.path.toLowerCase());
+    const actual = currentPlan.items.find((candidate) => candidate.path.toLowerCase() === item.path.toLowerCase());
+    if (!expected || !actual) {
+      item.state = 'vanished';
+      item.reason = 'item-missing-from-current-snapshot';
+      this._touch(job);
+      return false;
+    }
+    if (actual.status === 'unchanged') {
+      item.state = 'unchanged';
+      item.reason = 'item-became-unchanged-after-preview';
+      item.bytesDone = 0;
+      item.bytesTotal = 0;
+      this._touch(job);
+      return false;
+    }
+    const sameSnapshot = actual.snapshot.remoteFingerprint === expected.snapshot.remoteFingerprint
+      && actual.snapshot.remoteVersion === expected.snapshot.remoteVersion
+      && actual.snapshot.localIndexVersion === expected.snapshot.localIndexVersion
+      && actual.snapshot.localFingerprint === expected.snapshot.localFingerprint
+      && actual.snapshot.baseFingerprint === expected.snapshot.baseFingerprint
+      && actual.snapshot.probe === expected.snapshot.probe;
+    if (!sameSnapshot || actual.status !== item.planStatus) {
+      if (actual.status === 'vanished') item.state = 'vanished';
+      else if (actual.status === 'skipped-unknown') item.state = 'skipped-unknown';
+      else if (actual.status === 'hydrate-explicit-only') item.state = 'hydrate-explicit-only';
+      else item.state = 'conflict';
+      item.reason = 'snapshot-changed-after-preview';
+      this._touch(job);
+      return false;
+    }
+    return true;
+  }
+
+  private async _runLocalUpload(job: MutableJob, item: MutableJobItem, plan: SyncPlan): Promise<void> {
+    if (!await this._revalidatePlannedItem(job, item, plan)) return;
+    const probe = await this._deps.getPlaceholder(item.path);
+    if (!probe || probe.exists !== true || probe.isPlaceholder !== false) {
+      item.state = probe?.exists === false ? 'vanished' : 'skipped-unknown';
+      item.reason = probe?.exists === false ? 'local-path-vanished-before-upload' : 'ordinary-local-proof-lost';
+      return;
+    }
+    const planItem = plan.items.find((candidate) => candidate.path.toLowerCase() === item.path.toLowerCase());
+    if (!planItem) {
+      item.state = 'conflict';
+      item.reason = 'plan-item-missing-before-upload';
+      return;
+    }
+    const kind: Extract<LocalEventKind, 'create' | 'change'> = planItem.snapshot.remoteVersion !== null ? 'change' : 'create';
+    const expectedIndexVersion = planItem.snapshot.localIndexVersion;
+    let result = await this._dispatchLocalWithProgress(item, kind, expectedIndexVersion);
+    let retries = 0;
+    while (!result.ok && retries < MAX_LOCAL_JOB_RETRIES
+      && this._deps.hasPendingLocalUpload?.(item.path)
+      && this._deps.retryLocalUpload) {
+      if (job.cancelRequested || this._stopping) {
+        item.state = 'cancelled';
+        item.reason = 'cancelled-with-normal-lifecycle-retry-pending';
+        return;
+      }
+      retries++;
+      item.attempts++;
+      item.state = 'retrying';
+      this._touch(job);
+      result = await this._deps.retryLocalUpload(item.path);
+    }
+    if (!result.ok && result.conflict) {
+      item.state = 'conflict';
+      item.reason = result.error || 'remote-version-conflict-at-put-commit';
+      return;
+    }
+    if (!result.ok) throw new Error(result.error || 'Local lifecycle did not confirm upload');
+    item.state = 'done';
+    item.bytesDone = item.bytesTotal;
+  }
+
+  private async _dispatchLocalWithProgress(
+    item: MutableJobItem,
+    kind: Extract<LocalEventKind, 'create' | 'change'>,
+    expectedIndexVersion: string | null,
+  ): Promise<SyncJobOperationResult> {
+    let settled = false;
+    let result: SyncJobOperationResult | null = null;
+    let thrown: unknown;
+    const promise = this._deps.uploadLocal(item.path, kind, expectedIndexVersion).then((value) => {
+      result = value;
+      settled = true;
+    }, (error) => {
+      thrown = error;
+      settled = true;
+    });
+    while (!settled) {
+      const progress = this._deps.getUploadProgress
+        ? await this._deps.getUploadProgress(item.path).catch(() => null)
+        : null;
+      if (progress && Number.isFinite(progress.fraction)) {
+        const fraction = Math.max(0, Math.min(1, progress.fraction));
+        item.bytesDone = Math.max(item.bytesDone, Math.floor(item.bytesTotal * fraction));
+        const job = this._jobs.get(this._activeJobId || '');
+        if (job) this._touch(job);
+      }
+      await Promise.race([promise, delay(150)]);
+    }
+    await promise;
+    if (thrown) throw thrown;
+    return result || { ok: false, error: 'local-upload-no-result' };
+  }
+
+  private async _runCloudDownload(job: MutableJob, item: MutableJobItem, plan: SyncPlan): Promise<void> {
+    if (!await this._revalidatePlannedItem(job, item, plan)) return;
+    let probe = await this._deps.getPlaceholder(item.path);
+    if (!probe || typeof probe.isPlaceholder !== 'boolean') {
+      item.state = 'skipped-unknown';
+      item.reason = 'placeholder-metadata-unknown-before-create';
+      return;
+    }
+    if (probe.exists === false) {
+      if (item.planStatus !== 'download-placeholder-eligible') {
+        item.state = 'vanished';
+        item.reason = 'absent-path-not-planned-for-materialization';
+        return;
+      }
+      if (!plan.placeholderCreateAtomic || !this._deps.materializePlaceholder) {
+        item.state = 'skipped-unknown';
+        item.reason = 'atomic-placeholder-create-unavailable';
+        return;
+      }
+      await this._deps.materializePlaceholder(item.path);
+      probe = await this._deps.getPlaceholder(item.path);
+      if (!probe || probe.exists !== true || probe.isPlaceholder !== true) {
+        item.state = probe?.exists === false ? 'vanished' : probe?.exists === true && probe.isPlaceholder === false ? 'conflict' : 'skipped-unknown';
+        item.reason = item.state === 'conflict' ? 'ordinary-local-path-appeared-during-materialization' : 'materialized-placeholder-not-confirmed';
+        return;
+      }
+      item.state = 'placeholder-created';
+      this._touch(job);
+    } else if (probe.exists === true && probe.isPlaceholder === false) {
+      item.state = 'conflict';
+      item.reason = 'refuse-to-overwrite-ordinary-local-file';
+      return;
+    } else if (probe.exists !== true || probe.isPlaceholder !== true) {
+      item.state = 'skipped-unknown';
+      item.reason = 'placeholder-state-not-confirmed';
+      return;
+    }
+
+    if (!plan.hydrate) {
+      item.state = 'placeholder-created';
+      item.bytesTotal = 0;
+      item.bytesDone = 0;
+      return;
+    }
+    if (job.cancelRequested || this._stopping) return;
+    probe = await this._deps.getPlaceholder(item.path);
+    if (!probe || probe.exists !== true || probe.isPlaceholder !== true) {
+      item.state = probe?.exists === false ? 'vanished' : 'skipped-unknown';
+      item.reason = 'hydrate-precondition-not-confirmed';
+      return;
+    }
+    if (probe.hydrated === true) {
+      item.state = 'done';
+      item.bytesDone = item.bytesTotal;
+      return;
+    }
+    if (probe.hydrated !== false) {
+      item.state = 'skipped-unknown';
+      item.reason = 'placeholder-hydration-state-unknown';
+      return;
+    }
+    await this._deps.hydratePlaceholder(item.path);
+    const after = await this._deps.getPlaceholder(item.path);
+    if (!after || after.exists !== true || after.isPlaceholder !== true || after.hydrated !== true) {
+      item.state = 'failed';
+      item.error = 'hydration-not-confirmed';
+      return;
+    }
+    item.state = 'done';
+    item.bytesDone = item.bytesTotal;
+  }
+
+  private _markQueuedCancelled(job: MutableJob): void {
+    for (const item of job.items) if (item.state === 'queued') item.state = 'cancelled';
+  }
+
+  private _snapshot(job: MutableJob): SyncJobSnapshot {
+    const items = job.items.map((item) => ({ ...item }));
+    return {
+      jobId: job.jobId,
+      planId: job.planId,
+      planRevision: job.planRevision,
+      direction: job.direction,
+      scope: cloneScope(job.scope),
+      state: job.state,
+      createdAt: job.createdAt,
+      updatedAt: job.updatedAt,
+      currentPath: job.currentPath,
+      totalItems: items.length,
+      finishedItems: items.filter((item) => TERMINAL_ITEM_STATES.has(item.state)).length,
+      bytesDone: items.reduce((sum, item) => sum + item.bytesDone, 0),
+      bytesTotal: items.reduce((sum, item) => sum + item.bytesTotal, 0),
+      stalePaths: [...job.stalePaths],
+      items,
+      ...(job.error ? { error: job.error } : {}),
+    };
+  }
+
+  private _touch(job: MutableJob): void {
+    job.updatedAt = (this._deps.now ?? Date.now)();
+    try { this._deps.onUpdate?.(this._snapshot(job)); } catch { /* job state must not depend on renderer listeners */ }
+  }
+
+  private _trimPlans(): void {
+    const max = Math.max(1, Math.floor(this._deps.maxRememberedPlans ?? DEFAULT_MAX_PLANS));
+    for (const [id, record] of this._plans) {
+      if (record.preview.expiresAt <= (this._deps.now ?? Date.now)()) this._plans.delete(id);
+    }
+    while (this._plans.size > max) this._plans.delete(this._plans.keys().next().value!);
+  }
+
+  private _trimJobs(): void {
+    const max = Math.max(1, Math.floor(this._deps.maxRememberedJobs ?? DEFAULT_MAX_JOBS));
+    while (this._jobs.size > max) {
+      const candidate = [...this._jobs.values()].find((job) => isTerminalJob(job.state) && job.jobId !== this._activeJobId);
+      if (!candidate) return;
+      this._jobs.delete(candidate.jobId);
+    }
+  }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

@@ -78,6 +78,70 @@ test('local-to-cloud classifies equal metadata unchanged and a local-only change
   assert.equal(item(plan, 'local-change.txt').status, 'upload-eligible');
 });
 
+test('planner permits absent-path placeholder creation only when provider declares atomic no-overwrite support', () => {
+  const current = snapshot({
+    remoteEntries: [entry('remote-only.bin', { size: 50, mtimeMs: 500, metadataKnown: true })],
+    localEntries: [],
+    probes: [probe('remote-only.bin', { exists: false, isPlaceholder: false, hydrated: false, parentChainKnown: true })],
+    placeholderCreateAtomic: true,
+  });
+  const metadataOnly = createSyncPlan(current, { direction: 'cloud-to-local', scope: { kind: 'all' } });
+  const explicitHydrate = createSyncPlan(current, { direction: 'cloud-to-local', scope: { kind: 'all' }, hydrate: true });
+  const unknown = createSyncPlan(snapshot({
+    remoteEntries: current.remoteEntries,
+    localEntries: [],
+    probes: [{ path: 'remote-only.bin', exists: false }],
+  }), { direction: 'cloud-to-local', scope: { kind: 'all' }, hydrate: true });
+
+  assert.equal(item(metadataOnly, 'remote-only.bin').status, 'download-placeholder-eligible');
+  assert.equal(metadataOnly.hydrate, false, 'placeholder materialization does not imply fetching bytes');
+  assert.equal(item(explicitHydrate, 'remote-only.bin').status, 'download-placeholder-eligible');
+  assert.equal(explicitHydrate.hydrate, true, 'only an explicit flag authorizes byte hydration');
+  assert.equal(item(unknown, 'remote-only.bin').status, 'skipped-unknown');
+  const sidecarWithoutAtomicCreate = createSyncPlan({ ...current, placeholderCreateAtomic: false }, {
+    direction: 'cloud-to-local', scope: { kind: 'all' }, hydrate: true,
+  });
+  assert.equal(item(sidecarWithoutAtomicCreate, 'remote-only.bin').status, 'skipped-unknown');
+  assert.equal(item(sidecarWithoutAtomicCreate, 'remote-only.bin').reason, 'atomic-placeholder-create-unavailable');
+});
+
+test('local-to-cloud never treats a CFAPI placeholder as an ordinary upload source', () => {
+  const plan = createSyncPlan(snapshot({
+    remoteEntries: [entry('hydrated-placeholder.txt')],
+    localEntries: [entry('hydrated-placeholder.txt')],
+    probes: [probe('hydrated-placeholder.txt', { isPlaceholder: true, hydrated: true })],
+  }), { direction: 'local-to-cloud', scope: { kind: 'all' } });
+  assert.equal(item(plan, 'hydrated-placeholder.txt').status, 'skipped-unknown');
+  assert.equal(item(plan, 'hydrated-placeholder.txt').reason, 'local-source-is-not-confirmed-ordinary-file');
+});
+
+test('separate local and remote journal baselines distinguish one-sided changes', () => {
+  const plan = createSyncPlan(snapshot({
+    remoteEntries: [
+      entry('local-side.txt', { size: 10, mtimeMs: 100 }),
+      entry('remote-side.txt', { size: 10, mtimeMs: 120 }),
+    ],
+    localEntries: [
+      entry('local-side.txt', { size: 20, mtimeMs: 200 }),
+      entry('remote-side.txt', { size: 10, mtimeMs: 100 }),
+    ],
+    baseEntries: [
+      entry('local-side.txt', {
+        localBase: { size: 10, mtimeMs: 90 },
+        remoteBase: { size: 10, mtimeMs: 100 },
+      }),
+      entry('remote-side.txt', {
+        localBase: { size: 10, mtimeMs: 100 },
+        remoteBase: { size: 10, mtimeMs: 100 },
+      }),
+    ],
+    probes: [probe('local-side.txt'), probe('remote-side.txt')],
+  }), { direction: 'local-to-cloud', scope: { kind: 'all' } });
+
+  assert.equal(item(plan, 'local-side.txt').status, 'upload-eligible');
+  assert.equal(item(plan, 'remote-side.txt').status, 'unchanged');
+});
+
 test('cloud-to-local requires explicit hydrate true for an unhydrated placeholder', () => {
   const current = snapshot({
     remoteEntries: [entry('cloud.bin', { size: 50, mtimeMs: 500 })],

@@ -38,6 +38,11 @@ export interface SyncSnapshotEntry extends SyncFingerprintInput {
   readonly type: 'file' | 'dir';
   readonly exists?: boolean;
   readonly fileId?: string | null;
+  /** Opaque version token for the corresponding IndexNode, when available. */
+  readonly remoteVersion?: string | null;
+  /** Optional last-common fingerprints when local and remote mtimes differ by design. */
+  readonly localBase?: SyncFingerprintInput;
+  readonly remoteBase?: SyncFingerprintInput;
   /** False means required source metadata (for example Telegram parts) is incomplete. */
   readonly metadataKnown?: boolean;
 }
@@ -48,6 +53,8 @@ export interface SyncMetadataProbe {
   readonly isPlaceholder?: boolean;
   readonly hydrated?: boolean;
   readonly inSync?: boolean;
+  /** True only when every parent is a known directory or the SyncRoot itself. */
+  readonly parentChainKnown?: boolean;
 }
 
 export interface SyncPlannerSnapshot {
@@ -55,14 +62,20 @@ export interface SyncPlannerSnapshot {
   readonly indexRevision: number;
   readonly remoteEntries: readonly SyncSnapshotEntry[];
   readonly localEntries: readonly SyncSnapshotEntry[];
+  /** Current in-process IndexStore versions, distinct from the remote Telegram snapshot. */
+  readonly localIndexEntries?: readonly SyncSnapshotEntry[];
   /** Last common version, when available, for three-way conflict decisions. */
   readonly baseEntries?: readonly SyncSnapshotEntry[];
   /** Missing, null, or incomplete probes are unknown and fail closed. */
   readonly probes: readonly (SyncMetadataProbe | null)[];
+  /** True only if the sidecar atomically refuses to replace an ordinary file during placeholder creation. */
+  readonly placeholderCreateAtomic?: boolean;
 }
 
 export interface SyncPlanItemSnapshot {
   readonly remoteFingerprint: string | null;
+  readonly remoteVersion: string | null;
+  readonly localIndexVersion: string | null;
   readonly localFingerprint: string | null;
   readonly baseFingerprint: string | null;
   readonly probe: string;
@@ -90,6 +103,7 @@ export interface SyncPlan {
   readonly hydrate: boolean;
   readonly syncRootPath: string;
   readonly indexRevision: number;
+  readonly placeholderCreateAtomic: boolean;
   /** Canonical membership of remote/local paths included by the scope at preview time. */
   readonly scopeFingerprint: string;
   readonly scopeMembers: readonly SyncPlanScopeMember[];
@@ -113,6 +127,7 @@ interface NormalizedSnapshot {
   readonly root: string;
   readonly remote: Map<string, SyncSnapshotEntry>;
   readonly local: Map<string, SyncSnapshotEntry>;
+  readonly localIndex: Map<string, SyncSnapshotEntry>;
   readonly base: Map<string, SyncSnapshotEntry>;
   readonly probes: Map<string, SyncMetadataProbe | null>;
 }
@@ -194,13 +209,13 @@ function fingerprint(entry: SyncFingerprintInput | undefined): string | null {
 
 function snapshotFingerprint(entry: SyncSnapshotEntry | undefined): string | null {
   if (!entry) return null;
-  return `${fingerprint(entry) ?? 'unknown'}|type:${entry.type}|exists:${entry.exists === true ? '1' : entry.exists === false ? '0' : '?'}|fileId:${entry.fileId || ''}|metadata:${entry.metadataKnown === false ? '0' : entry.metadataKnown === true ? '1' : '?'}`;
+  return `${fingerprint(entry) ?? 'unknown'}|type:${entry.type}|exists:${entry.exists === true ? '1' : entry.exists === false ? '0' : '?'}|fileId:${entry.fileId || ''}|remoteVersion:${entry.remoteVersion || ''}|metadata:${entry.metadataKnown === false ? '0' : entry.metadataKnown === true ? '1' : '?'}|localBase:${fingerprint(entry.localBase) || ''}|remoteBase:${fingerprint(entry.remoteBase) || ''}`;
 }
 
 function probeToken(probe: SyncMetadataProbe | null | undefined): string {
   if (!probe) return 'unknown';
   const tri = (value: boolean | undefined): string => value === true ? '1' : value === false ? '0' : '?';
-  return `exists=${tri(probe.exists)};placeholder=${tri(probe.isPlaceholder)};hydrated=${tri(probe.hydrated)};inSync=${tri(probe.inSync)}`;
+  return `exists=${tri(probe.exists)};placeholder=${tri(probe.isPlaceholder)};hydrated=${tri(probe.hydrated)};inSync=${tri(probe.inSync)};parents=${tri(probe.parentChainKnown)}`;
 }
 
 function addEntries(
@@ -226,6 +241,7 @@ function normalizeSnapshot(snapshot: SyncPlannerSnapshot): NormalizedSnapshot {
   const root = normalizeRoot(snapshot.syncRootPath);
   const remote = addEntries(root, snapshot.remoteEntries, 'remoto');
   const local = addEntries(root, snapshot.localEntries, 'local');
+  const localIndex = addEntries(root, snapshot.localIndexEntries || [], 'índice local');
   const base = addEntries(root, snapshot.baseEntries || [], 'base');
   const probes = new Map<string, SyncMetadataProbe | null>();
   for (const probe of snapshot.probes) {
@@ -236,7 +252,7 @@ function normalizeSnapshot(snapshot: SyncPlannerSnapshot): NormalizedSnapshot {
     if (probes.has(key)) throw new SyncPlanInputError('Snapshot de probes contém caminho duplicado após normalização.');
     probes.set(key, { ...probe, path: rel });
   }
-  return { root, remote, local, base, probes };
+  return { root, remote, local, localIndex, base, probes };
 }
 
 function relativeWithin(parent: string, child: string): boolean {
@@ -303,6 +319,7 @@ function probeFor(snapshot: NormalizedSnapshot, key: string): SyncMetadataProbe 
 function classify(
   direction: SyncPlanDirection,
   hydrate: boolean,
+  placeholderCreateAtomic: boolean,
   remote: SyncSnapshotEntry | undefined,
   local: SyncSnapshotEntry | undefined,
   base: SyncSnapshotEntry | undefined,
@@ -311,8 +328,8 @@ function classify(
   if (remote?.exists === false) {
     return { status: 'vanished', reason: 'remote-entry-missing-at-snapshot' };
   }
-  if (local?.exists === false || probe?.exists === false) {
-    return { status: 'vanished', reason: 'local-path-missing-at-snapshot-or-probe' };
+  if (local?.exists === false) {
+    return { status: 'vanished', reason: 'local-path-missing-at-snapshot' };
   }
   const presentEntries = [remote, local, base].filter((entry): entry is SyncSnapshotEntry => Boolean(entry && entry.exists !== false));
   if (presentEntries.some((entry) => entry.type !== presentEntries[0]?.type)) {
@@ -320,12 +337,24 @@ function classify(
   }
   const type = remote?.type ?? local?.type ?? base?.type ?? 'file';
   if (type === 'dir') return { status: 'unchanged', reason: 'directory-container' };
-  if (!probe || probe.exists !== true || typeof probe.isPlaceholder !== 'boolean') {
+  if (!probe || typeof probe.isPlaceholder !== 'boolean') {
     return { status: 'skipped-unknown', reason: 'placeholder-metadata-unknown' };
   }
-  if (!local || local.exists !== true) {
-    return { status: 'skipped-unknown', reason: 'local-snapshot-missing' };
+  if (probe.exists === false) {
+    // A complete local snapshot with no row plus a conclusive sidecar absence is
+    // the one supported metadata-only placeholder creation case. If a local row
+    // existed, this is a vanished-after-scan race and must never mutate.
+    if (direction === 'cloud-to-local' && !local && probe.isPlaceholder === false) {
+      if (!placeholderCreateAtomic) return { status: 'skipped-unknown', reason: 'atomic-placeholder-create-unavailable' };
+      if (probe.parentChainKnown !== true) return { status: 'skipped-unknown', reason: 'parent-directory-metadata-unknown' };
+      if (!remote || remote.type !== 'file' || remote.metadataKnown !== true || !fingerprint(remote)) {
+        return { status: 'skipped-unknown', reason: 'remote-content-metadata-incomplete' };
+      }
+      return { status: 'download-placeholder-eligible', reason: 'remote-only-file-needs-metadata-placeholder' };
+    }
+    return { status: 'vanished', reason: 'local-path-missing-at-snapshot-or-probe' };
   }
+  if (probe.exists !== true) return { status: 'skipped-unknown', reason: 'placeholder-existence-unknown' };
   if (remote?.metadataKnown === false) {
     return { status: 'skipped-unknown', reason: 'remote-content-metadata-incomplete' };
   }
@@ -333,18 +362,19 @@ function classify(
   const localFp = fingerprint(local);
   const remoteFp = fingerprint(remote);
   const baseFp = base?.exists === false ? null : fingerprint(base);
+  const localBaseFp = base?.exists === false ? null : fingerprint(base?.localBase) ?? baseFp;
+  const remoteBaseFp = base?.exists === false ? null : fingerprint(base?.remoteBase) ?? baseFp;
 
   if (direction === 'local-to-cloud') {
+    if (!local || local.exists !== true) return { status: 'skipped-unknown', reason: 'local-snapshot-missing' };
+    if (probe.isPlaceholder !== false) return { status: 'skipped-unknown', reason: 'local-source-is-not-confirmed-ordinary-file' };
     if (!localFp) return { status: 'skipped-unknown', reason: 'local-fingerprint-incomplete' };
-    if (probe.isPlaceholder === true && probe.hydrated !== true) {
-      return { status: 'hydrate-explicit-only', reason: 'placeholder-not-hydrated' };
-    }
     if (!remote) return { status: 'upload-eligible', reason: 'remote-entry-absent' };
     if (!remoteFp) return { status: 'skipped-unknown', reason: 'remote-fingerprint-incomplete' };
     if (localFp === remoteFp) return { status: 'unchanged', reason: 'local-and-remote-fingerprint-match' };
-    if (!baseFp) return { status: 'conflict', reason: 'different-sides-without-common-base' };
-    const localChanged = localFp !== baseFp;
-    const remoteChanged = remoteFp !== baseFp;
+    if (!localBaseFp || !remoteBaseFp) return { status: 'conflict', reason: 'different-sides-without-common-base' };
+    const localChanged = localFp !== localBaseFp;
+    const remoteChanged = remoteFp !== remoteBaseFp;
     if (localChanged && remoteChanged) return { status: 'conflict', reason: 'both-sides-changed-from-base' };
     if (localChanged) return { status: 'upload-eligible', reason: 'local-changed-remote-still-at-base' };
     if (remoteChanged) return { status: 'unchanged', reason: 'remote-only-change-not-uploaded-in-this-direction' };
@@ -352,6 +382,7 @@ function classify(
   }
 
   if (!remote) return { status: 'skipped-unknown', reason: 'remote-index-entry-absent' };
+  if (!local || local.exists !== true) return { status: 'skipped-unknown', reason: 'local-snapshot-missing' };
   if (!remoteFp) return { status: 'skipped-unknown', reason: 'remote-fingerprint-incomplete' };
   if (probe.isPlaceholder === false) {
     if (!localFp) return { status: 'skipped-unknown', reason: 'local-fingerprint-incomplete' };
@@ -403,15 +434,17 @@ export function createSyncPlan(snapshot: SyncPlannerSnapshot, request: SyncPlanR
     }
   }
   const scopeMembers = collectScopeMembers(normalized, canonicalScope);
+  const placeholderCreateAtomic = snapshot.placeholderCreateAtomic === true;
 
   const items: SyncPlanItem[] = [...paths.entries()]
     .sort((a, b) => a[0].localeCompare(b[0], 'en'))
     .map(([key, relPath]) => {
       const remote = normalized.remote.get(key);
       const local = normalized.local.get(key);
+      const localIndexEntry = normalized.localIndex.get(key);
       const base = normalized.base.get(key);
       const probe = probeFor(normalized, key);
-      const outcome = classify(request.direction, request.hydrate === true, remote, local, base, probe);
+      const outcome = classify(request.direction, request.hydrate === true, placeholderCreateAtomic, remote, local, base, probe);
       const type = remote?.type ?? local?.type ?? 'unknown';
       const size = remote?.size ?? local?.size ?? null;
       return {
@@ -422,6 +455,8 @@ export function createSyncPlan(snapshot: SyncPlannerSnapshot, request: SyncPlanR
         size: typeof size === 'number' && Number.isFinite(size) && size >= 0 ? size : null,
         snapshot: {
           remoteFingerprint: snapshotFingerprint(remote),
+          remoteVersion: remote?.remoteVersion ?? (remote ? snapshotFingerprint(remote) : null),
+          localIndexVersion: localIndexEntry?.remoteVersion ?? (localIndexEntry ? snapshotFingerprint(localIndexEntry) : null),
           localFingerprint: snapshotFingerprint(local),
           baseFingerprint: snapshotFingerprint(base),
           probe: probeToken(probe),
@@ -438,6 +473,7 @@ export function createSyncPlan(snapshot: SyncPlannerSnapshot, request: SyncPlanR
     hydrate: request.hydrate === true,
     syncRootPath: normalized.root,
     indexRevision: snapshot.indexRevision,
+    placeholderCreateAtomic,
     scopeFingerprint: scopeFingerprint(scopeMembers),
     scopeMembers,
     items,
@@ -461,15 +497,26 @@ export function revalidateSyncPlan(plan: SyncPlan, current: SyncPlannerSnapshot)
   const currentScopeMembers = collectScopeMembers(normalized, plan.scope);
   const currentScopeFingerprint = scopeFingerprint(currentScopeMembers);
   const stalePaths = new Set(changedScopePaths(plan.scopeMembers, currentScopeMembers));
+  if ((current.placeholderCreateAtomic === true) !== plan.placeholderCreateAtomic) {
+    for (const item of plan.items) {
+      if (item.status === 'download-placeholder-eligible') stalePaths.add(item.path);
+    }
+  }
   for (const item of plan.items) {
     const key = pathKey(item.path);
+    const currentRemote = normalized.remote.get(key);
+    const currentLocalIndex = normalized.localIndex.get(key);
     const currentState: SyncPlanItemSnapshot = {
-      remoteFingerprint: snapshotFingerprint(normalized.remote.get(key)),
+      remoteFingerprint: snapshotFingerprint(currentRemote),
+      remoteVersion: currentRemote?.remoteVersion ?? (currentRemote ? snapshotFingerprint(currentRemote) : null),
+      localIndexVersion: currentLocalIndex?.remoteVersion ?? (currentLocalIndex ? snapshotFingerprint(currentLocalIndex) : null),
       localFingerprint: snapshotFingerprint(normalized.local.get(key)),
       baseFingerprint: snapshotFingerprint(normalized.base.get(key)),
       probe: probeToken(probeFor(normalized, key)),
     };
     if (currentState.remoteFingerprint !== item.snapshot.remoteFingerprint
+      || currentState.remoteVersion !== item.snapshot.remoteVersion
+      || currentState.localIndexVersion !== item.snapshot.localIndexVersion
       || currentState.localFingerprint !== item.snapshot.localFingerprint
       || currentState.baseFingerprint !== item.snapshot.baseFingerprint
       || currentState.probe !== item.snapshot.probe) stalePaths.add(item.path);

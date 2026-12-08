@@ -61,13 +61,52 @@ export class CfApiManager {
     this.config.log('CfApi manager started, SyncRoot registered');
   }
 
+  /** Read-only probe mode: initialize an in-process root path, never register/disconnect a SyncRoot. */
+  async startReadOnly(): Promise<void> {
+    if (process.platform !== 'win32') throw new Error('Read-only CFAPI probes are only supported on Windows.');
+    await this.launchSidecar(true);
+    await this.waitForReady(5000);
+    const response = await this.sendCommand({ action: 'setReadOnlyRoot', path: this.config.syncRootPath }) as { readOnly?: boolean };
+    if (response?.readOnly !== true) throw new Error('readonly-sidecar-capability-unavailable');
+    const registration = await this.sendCommand({ action: 'querySyncRootRegistration', path: this.config.syncRootPath }) as { registered?: boolean };
+    if (registration?.registered === true) throw new Error('readonly-syncroot-registered');
+    if (registration?.registered !== false) throw new Error('readonly-syncroot-registration-unknown');
+  }
+
+  /** Closes a read-only sidecar without issuing a CFAPI disconnect or unregister command. */
+  async shutdownReadOnly(): Promise<void> {
+    const proc = this.sidecar;
+    if (proc) {
+      await new Promise<void>((resolve) => {
+        let finished = false;
+        const done = (): void => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          try { proc.kill(); } catch {}
+          done();
+        }, 1500);
+        proc.once('exit', done);
+        try { proc.stdin?.end(); } catch { done(); }
+      });
+      this.sidecar = null;
+    }
+    this.isReady = false;
+  }
+
   /** Launch televault-cfapi.exe sidecar process. */
-  private async launchSidecar(): Promise<void> {
-    const exePath = this.resolveSidecarPath();
+  private async launchSidecar(readOnly = false): Promise<void> {
+    const exePath = this.resolveSidecarPath(readOnly);
     if (!fs.existsSync(exePath)) {
       throw new Error(`Sidecar not found: ${exePath}`);
     }
-    const proc = spawn(exePath, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const env = { ...process.env };
+    if (readOnly) env.TELEVAULT_CFAPI_READ_ONLY = '1';
+    else delete env.TELEVAULT_CFAPI_READ_ONLY;
+    const proc = spawn(exePath, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env });
     this.attachSidecarListeners(proc);
   }
 
@@ -125,7 +164,14 @@ export class CfApiManager {
     return Boolean(stdin && stdin.writable && !stdin.destroyed);
   }
 
-  private resolveSidecarPath(): string {
+  private resolveSidecarPath(readOnly = false): string {
+    if (readOnly) {
+      const override = this.config.readOnlySidecarPath;
+      if (!override || !path.isAbsolute(override) || !fs.existsSync(override) || !fs.statSync(override).isFile()) {
+        throw new Error('Read-only mode requires a separately built sidecar path; packaged vendor sidecar is never used.');
+      }
+      return path.resolve(override);
+    }
     const rel = path.join('vendor', 'televault-cfapi', 'bin', 'televault-cfapi.exe');
     const found = resolvePackagedResourcePath(rel, __dirname);
     if (found) return found;

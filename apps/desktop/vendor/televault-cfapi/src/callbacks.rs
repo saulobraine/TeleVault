@@ -9,6 +9,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+fn read_only_action_allowed(action: &str) -> bool {
+    matches!(action, "setReadOnlyRoot" | "querySyncRootRegistration" | "getPlaceholderInfo")
+}
+
 #[cfg(windows)]
 use crate::desktop_ini::ensure_root_desktop_ini;
 #[cfg(windows)]
@@ -317,7 +321,39 @@ fn existing_sync_root(path: &[u16]) -> Option<(String, Vec<u8>)> {
 }
 
 #[cfg(windows)]
+fn read_only_probe_mode() -> bool {
+    std::env::var_os("TELEVAULT_CFAPI_READ_ONLY").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
+#[cfg(windows)]
+fn set_read_only_root(cmd: &Value) -> Result<Value, String> {
+    if !read_only_probe_mode() {
+        return Err("read-only probe root is available only in read-only sidecar mode".into());
+    }
+    let root = PathBuf::from(field_string(cmd, "path")?);
+    if !root.is_absolute() || !root.is_dir() || root.to_string_lossy().starts_with("\\\\") {
+        return Err("read-only probe root must be an existing local directory".into());
+    }
+    let mut current = registered().lock().map_err(|_| "registration lock poisoned")?;
+    if current.is_some() {
+        return Err("a root is already configured in this sidecar".into());
+    }
+    *current = Some(RegisteredRoot {
+        connection: None,
+        _config: Box::new(CallbackConfig {
+            root: root.clone(),
+            base_url: String::new(),
+            token: String::new(),
+        }),
+    });
+    Ok(json!({ "readOnly": true }))
+}
+
+#[cfg(windows)]
 fn register(cmd: &Value) -> Result<Value, String> {
+    if read_only_probe_mode() {
+        return Err("read-only sidecar refuses SyncRoot registration".into());
+    }
     let root = PathBuf::from(field_string(cmd, "path")?);
     let base_url = field_string(cmd, "driveServerUrl")?.trim_end_matches('/').to_owned();
     let token = field_string(cmd, "token")?.to_owned();
@@ -586,7 +622,12 @@ fn with_registered_root<T>(f: impl FnOnce(&Path) -> Result<T, String>) -> Result
 /// Dispatches an inbound host JSON command to the appropriate CFAPI handler.
 #[cfg(windows)]
 pub fn execute_command(cmd: &Value) -> Result<Value, String> {
-    match field_string(cmd, "action")? {
+    let action = field_string(cmd, "action")?;
+    if read_only_probe_mode() && !read_only_action_allowed(action) {
+        return Err("read-only sidecar rejects mutating or unrelated commands".into());
+    }
+    match action {
+        "setReadOnlyRoot" => set_read_only_root(cmd),
         "registerSyncRoot" => register(cmd),
         "disconnectSyncRoot" | "unregisterSyncRoot" => disconnect(),
         "querySyncRootRegistration" => query_sync_root(cmd),
@@ -1385,6 +1426,19 @@ fn report_sync_status(cmd: &Value) -> Result<Value, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn readonly_probe_policy_rejects_registration_and_mutating_placeholder_commands() {
+        assert!(read_only_action_allowed("setReadOnlyRoot"));
+        assert!(read_only_action_allowed("getPlaceholderInfo"));
+        assert!(read_only_action_allowed("querySyncRootRegistration"));
+        for action in [
+            "registerSyncRoot", "disconnectSyncRoot", "createPlaceholder", "hydratePlaceholder",
+            "dehydratePlaceholder", "setInSyncState", "setPinState", "deletePlaceholder", "renamePlaceholder",
+        ] {
+            assert!(!read_only_action_allowed(action), "read-only mode must reject {action}");
+        }
+    }
 
     #[test]
     fn cancel_fetch_placeholders_marks_only_the_matching_request() {

@@ -114,6 +114,34 @@ test('confirmed CFAPI placeholder still receives NOT_IN_SYNC and IN_SYNC state t
   }
 });
 
+test('lifecycle reports a conditional PUT version conflict without scheduling an unsafe retry', async () => {
+  const root = tmpRoot();
+  const fakes = makeFakes();
+  const uploaded = [];
+  fakes.uploads.uploadFile = async (filePath, conditions) => {
+    uploaded.push({ filePath, conditions });
+    throw Object.assign(new Error('412 version changed'), { code: 'EINDEXVERSIONCONFLICT' });
+  };
+  const life = makeLifecycle(root, fakes, { retryIntervalMs: 40 });
+  life.start();
+  try {
+    const target = path.join(root, 'cas.txt').replace(/\\/g, '/');
+    const result = await life.handlePeriodicEvent({
+      kind: 'create', path: target, isPlaceholder: false, expectedIndexVersion: null, at: Date.now(),
+    });
+    assert.equal(result, false);
+    assert.deepEqual(uploaded, [{ filePath: target, conditions: { expectedIndexVersion: null } }]);
+    assert.equal(life.hasPendingPath(target), false, 'CAS conflict must not be retried with the stale expected version');
+    assert.equal(life.consumeIndexVersionConflict(target), true);
+    assert.equal(life.consumeIndexVersionConflict(target), false, 'conflict outcome is consumed once');
+    await sleep(90);
+    assert.equal(uploaded.length, 1, 'retry timer must not replay the conflicting PUT');
+  } finally {
+    await life.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('confirmed ordinary local files skip CfSetInSyncState before and after upload, including retry', async () => {
   const root = tmpRoot();
   const fakes = makeFakes();

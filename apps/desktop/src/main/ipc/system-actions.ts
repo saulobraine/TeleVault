@@ -7,6 +7,8 @@ import type { Engine } from '../../engine';
 import type { AutoStartService } from '../auto-start-service';
 import { isValidSyncRoot, type ApplicationBootstrap } from '../application-bootstrap';
 import type { DriveTargetOpener } from '../drive-target-opener';
+import type { SyncPlanRequest } from '../../cfapi/sync-planner';
+import type { SyncJobDryRunResult, SyncJobSnapshot, SyncJobStartResult, SyncJobPreviewResult } from '../../cfapi/sync-jobs';
 import { ThumbnailService, resolveLocalThumbnailPath, thumbnailVersion } from '../thumbnail-service';
 
 export interface IpcContext {
@@ -211,6 +213,46 @@ export async function handleForceLocalCloudSync(ctx: IpcContext): Promise<{ stat
   if (status === 'failed') throw new Error('A verificação local falhou; nenhum snapshot incompleto foi marcado como concluído.');
   if (status === 'stopped') throw new Error('A verificação local foi cancelada antes de concluir.');
   return { status };
+}
+
+export async function handlePreviewDriveSync(
+  ctx: IpcContext,
+  request: SyncPlanRequest & { dryRun?: boolean },
+): Promise<SyncJobPreviewResult | SyncJobDryRunResult> {
+  const runtime = ctx.bootstrap.getCfApiRuntime();
+  if (!runtime) throw new Error('O serviço Cloud Files ainda não está pronto.');
+  const planRequest: SyncPlanRequest = {
+    direction: request.direction,
+    scope: request.scope,
+    hydrate: request.hydrate,
+  };
+  return request.dryRun === true
+    ? runtime.previewDriveSyncDryRun(planRequest)
+    : runtime.previewDriveSync(planRequest);
+}
+
+export async function handleStartDriveSyncJob(
+  ctx: IpcContext,
+  request: { planId?: unknown; planRevision?: unknown },
+): Promise<SyncJobStartResult> {
+  const planId = typeof request?.planId === 'string' ? request.planId : '';
+  const planRevision = request?.planRevision;
+  if (!planId || planId.length > 128 || typeof planRevision !== 'number' || !Number.isSafeInteger(planRevision) || planRevision < 1) {
+    throw new Error('Plano de sincronização inválido ou expirado. Gere uma nova prévia.');
+  }
+  const runtime = ctx.bootstrap.getCfApiRuntime();
+  if (!runtime) throw new Error('O serviço Cloud Files ainda não está pronto.');
+  return runtime.startDriveSyncJob(planId, Number(planRevision));
+}
+
+export async function handleGetDriveSyncJob(ctx: IpcContext, jobId: string): Promise<SyncJobSnapshot | null> {
+  if (typeof jobId !== 'string' || !jobId || jobId.length > 128) throw new Error('Identificador de job inválido.');
+  return ctx.bootstrap.getCfApiRuntime()?.getDriveSyncJob(jobId) ?? null;
+}
+
+export async function handleCancelDriveSyncJob(ctx: IpcContext, jobId: string): Promise<SyncJobSnapshot | null> {
+  if (typeof jobId !== 'string' || !jobId || jobId.length > 128) throw new Error('Identificador de job inválido.');
+  return ctx.bootstrap.getCfApiRuntime()?.cancelDriveSyncJob(jobId) ?? null;
 }
 
 export async function handleListarArquivos(ctx: IpcContext, dir?: string): Promise<{

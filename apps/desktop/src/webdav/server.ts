@@ -48,6 +48,7 @@ export class DriveServer implements DriveContext {
   storage: WebdavStorage | null;
   tmpDir: string;
   checkpointDir: string;
+  preserveReplacedParts: boolean;
   token: string | null;
   log: (...args: unknown[]) => void;
   onActivity: () => void;
@@ -77,12 +78,14 @@ export class DriveServer implements DriveContext {
     getPartSizeMib,
     maxUploads,
     checkpointDir,
+    preserveReplacedParts,
   }: DriveServerOptions) {
     this.index = index;
     this.hooks = hooks || {};
     this.storage = storage || null;
     this.tmpDir = tmpDir;
     this.checkpointDir = checkpointDir || path.join(tmpDir, 'checkpoints');
+    this.preserveReplacedParts = preserveReplacedParts === true;
     this.token = token || null;
     this.log = log || (() => {});
     this.onActivity = onActivity || (() => {});

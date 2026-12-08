@@ -6,10 +6,11 @@
 // this module cannot create a cycle with src/cfapi.ts.
 
 import fs = require('node:fs');
+import type { Readable } from 'node:stream';
 import http = require('node:http');
 import crypto = require('node:crypto');
 import { encryptedSizeForPlain } from '../crypto';
-import type { UploadBridge, PlaceholderStateApi } from './sync-bridge';
+import type { UploadBridge, PlaceholderStateApi, UploadConditions } from './sync-bridge';
 
 export interface CfApiRemoteBridgeConfig {
   /** Absolute SyncRoot path (e.g. C:\TeleDrive). */
@@ -68,6 +69,9 @@ function assertOk(status: number, method: string, remotePath: string): void {
   if (status === 409) {
     throw new Error(`DriveServer recusou ${method} ${remotePath} (409): pasta pai inexistente ou destino em uso.`);
   }
+  if (status === 412) {
+    throw Object.assign(new Error(`DriveServer recusou ${method} ${remotePath} (412): versão do índice mudou durante a operação.`), { code: 'EINDEXVERSIONCONFLICT' });
+  }
   if (status === 507) {
     throw new Error(`DriveServer sem espaço (507) ao enviar ${remotePath}.`);
   }
@@ -84,13 +88,20 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
     this._timeoutMs = cfg.timeoutMs ?? 120_000;
   }
 
-  async uploadFile(absPath: string): Promise<{ fileId: string; encSize: number; size: number }> {
+  async uploadFile(absPath: string, conditions?: UploadConditions): Promise<{ fileId: string; encSize: number; size: number }> {
     const remote = toRemotePath(this._cfg.syncRootPath, absPath);
-    const size = await this._statSize(absPath);
+    // When the caller already opened and identity-checked the file, stream from that
+    // same handle: never reopen by path, so a name swap after the check cannot divert.
+    const opened = conditions?.openStream ? await conditions.openStream() : null;
+    const size = opened ? opened.size : await this._statSize(absPath);
     await this._ensureParentDirectories(remote);
+    const headers: Record<string, string | number> = { 'Content-Length': size };
+    if (conditions && Object.prototype.hasOwnProperty.call(conditions, 'expectedIndexVersion')) {
+      headers['X-TeleVault-Expected-Index-Version'] = conditions.expectedIndexVersion ?? 'absent';
+    }
     const res = await this._send('PUT', remote, {
-      stream: fs.createReadStream(absPath),
-      headers: { 'Content-Length': size },
+      stream: opened ? opened.stream : fs.createReadStream(absPath),
+      headers,
     });
     assertOk(res.status, 'PUT', remote);
     return { fileId: stableFileId(remote), encSize: encryptedSizeForPlain(size), size };
@@ -188,7 +199,7 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
   private _send(
     method: string,
     remotePath: string,
-    opts: { stream?: fs.ReadStream; headers?: Record<string, string | number> } = {},
+    opts: { stream?: Readable; headers?: Record<string, string | number> } = {},
   ): Promise<HttpResult> {
     const url = new URL(encodeRemotePath(remotePath), this._cfg.baseUrl);
     const timeoutMs = this._timeoutMs;

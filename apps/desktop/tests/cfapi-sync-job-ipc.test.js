@@ -1,0 +1,372 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const Module = require('node:module');
+const { CfApiRuntime } = require('../src/main/cfapi-runtime');
+const { SyncJobService } = require('../src/cfapi/sync-jobs');
+const { indexNodeVersionToken } = require('../src/index-store/version');
+const diskMaterialize = require('../src/main/cfapi-materialize');
+
+async function waitFor(predicate, timeoutMs = 1000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  return predicate();
+}
+
+function loadSystemActions(t) {
+  const systemActionsPath = path.join(__dirname, '../src/main/ipc/system-actions.js');
+  const originalLoad = Module._load;
+  const mockElectron = { app: {}, dialog: {}, shell: {} };
+  delete require.cache[systemActionsPath];
+  Module._load = function(request) {
+    if (request === 'electron') return mockElectron;
+    return originalLoad.apply(this, arguments);
+  };
+  t.after(() => {
+    Module._load = originalLoad;
+    delete require.cache[systemActionsPath];
+  });
+  return require(systemActionsPath);
+}
+
+test('sync job IPC handlers forward preview/start/status/cancel and validate start revisions', async (t) => {
+  const actions = loadSystemActions(t);
+  const calls = [];
+  const runtime = {
+    async previewDriveSync(request) { calls.push(['preview', request]); return { status: 'busy' }; },
+    async previewDriveSyncDryRun(request) { calls.push(['dry-run', request]); return { status: 'ready', items: [{ path: 'file.txt', status: 'upload-eligible', reason: 'local-only-change' }] }; },
+    async startDriveSyncJob(planId, planRevision) { calls.push(['start', planId, planRevision]); return { status: 'started', jobId: 'job-1' }; },
+    getDriveSyncJob(jobId) { calls.push(['status', jobId]); return { jobId, state: 'running', bytesDone: 2, bytesTotal: 10 }; },
+    cancelDriveSyncJob(jobId) { calls.push(['cancel', jobId]); return { jobId, state: 'cancelling' }; },
+  };
+  const ctx = { bootstrap: { getCfApiRuntime: () => runtime } };
+  const request = { direction: 'cloud-to-local', scope: { kind: 'selected', paths: ['docs/a.bin'] }, hydrate: true };
+
+  assert.deepEqual(await actions.handlePreviewDriveSync(ctx, request), { status: 'busy' });
+  const dryRunRequest = { ...request, dryRun: true };
+  assert.deepEqual(await actions.handlePreviewDriveSync(ctx, dryRunRequest), {
+    status: 'ready', items: [{ path: 'file.txt', status: 'upload-eligible', reason: 'local-only-change' }],
+  });
+  assert.deepEqual(await actions.handleStartDriveSyncJob(ctx, { planId: 'plan-1', planRevision: 3 }), { status: 'started', jobId: 'job-1' });
+  assert.deepEqual(await actions.handleGetDriveSyncJob(ctx, 'job-1'), { jobId: 'job-1', state: 'running', bytesDone: 2, bytesTotal: 10 });
+  assert.deepEqual(await actions.handleCancelDriveSyncJob(ctx, 'job-1'), { jobId: 'job-1', state: 'cancelling' });
+  await assert.rejects(() => actions.handleStartDriveSyncJob(ctx, { planId: 'bad', planRevision: '3' }), /Plano de sincronização inválido/);
+  assert.deepEqual(calls, [
+    ['preview', request],
+    ['dry-run', { direction: request.direction, scope: request.scope, hydrate: request.hydrate }],
+    ['start', 'plan-1', 3], ['status', 'job-1'], ['cancel', 'job-1'],
+  ]);
+});
+
+test('runtime local adapter forwards only a confirmed ordinary file as isPlaceholder:false', async () => {
+  const runtime = Object.create(CfApiRuntime.prototype);
+  runtime._running = true;
+  runtime._cfg = { syncRootPath: 'C:\\SyncRoot' };
+  let metadata = { exists: true, isPlaceholder: true, hydrated: true };
+  const events = [];
+  runtime._manager = { async sendCommand(command) { assert.equal(command.action, 'getPlaceholderInfo'); return metadata; } };
+  runtime._lifecycle = { async handlePeriodicEvent(event) { events.push(event); return true; } };
+
+  assert.deepEqual(await runtime._dispatchSyncJobUpload('file.txt', 'create'), { ok: false, error: 'ordinary-local-metadata-unconfirmed' });
+  assert.deepEqual(events, [], 'placeholder upload must not enter lifecycle');
+  metadata = { exists: false, isPlaceholder: false, hydrated: false };
+  assert.deepEqual(await runtime._dispatchSyncJobUpload('file.txt', 'create'), { ok: false, error: 'local-path-vanished' });
+  assert.deepEqual(events, [], 'vanished path must not enter lifecycle');
+  metadata = { exists: true, isPlaceholder: false, hydrated: false };
+  const expectedVersion = `tv1:${'b'.repeat(64)}`;
+  assert.deepEqual(await runtime._dispatchSyncJobUpload('file.txt', 'change', expectedVersion), { ok: true });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].kind, 'change');
+  assert.equal(events[0].isPlaceholder, false);
+  assert.equal(events[0].expectedIndexVersion, expectedVersion);
+  assert.equal(events[0].path, 'C:/SyncRoot/file.txt');
+});
+
+test('runtime dry-run scans metadata without acquiring lifecycle exclusivity or mutating CFAPI', async () => {
+  const runtime = Object.create(CfApiRuntime.prototype);
+  let exclusiveCalls = 0;
+  let scanCalls = 0;
+  let sidecarCalls = 0;
+  const originalScan = diskMaterialize.scanDiskEntries;
+  diskMaterialize.scanDiskEntries = async () => { scanCalls++; return []; };
+  runtime._running = true;
+  runtime._starting = false;
+  runtime._bootDiscoveryPromise = null;
+  runtime._cfg = { syncRootPath: 'C:\\SyncRoot' };
+  runtime._remoteSyncIndexCache = null;
+  runtime._manager = { async sendCommand() { sidecarCalls++; return null; } };
+  runtime._lifecycle = { async runExclusiveScan() { exclusiveCalls++; throw new Error('dry-run must not enter lifecycle'); } };
+  runtime._journal = { list: () => [] };
+  runtime._engine = {
+    tg: { peer: {}, async findLatestIndex() { return { msgId: 4, data: { nodes: [] } }; } },
+    config: { lastBackupMsgId: 3 },
+    _masterKey: Buffer.alloc(32, 1),
+    vaultStatus: () => 'desbloqueado',
+    index: { rev: 1, nodes: new Map() },
+    syncCoordinator: { readBase() { return null; } },
+  };
+  try {
+    const result = await runtime._buildSyncPlannerSnapshot({ direction: 'local-to-cloud', scope: { kind: 'all' } }, true);
+    assert.equal(result.localEntries.length, 0);
+    assert.equal(result.placeholderCreateAtomic, false);
+    assert.equal(scanCalls, 1);
+    assert.equal(exclusiveCalls, 0);
+    assert.equal(sidecarCalls, 0, 'empty metadata scan requires no follow-up CFAPI reads');
+  } finally {
+    diskMaterialize.scanDiskEntries = originalScan;
+  }
+});
+
+test('runtime reads latest Telegram index into memory without applying it to local IndexStore', async () => {
+  const runtime = Object.create(CfApiRuntime.prototype);
+  const localNode = { path: '/docs/file.bin', type: 'file', size: 10, mtime: 100, fileId: 'local-stale', parts: [] };
+  const latestRemoteNode = { path: '/docs/file.bin', type: 'file', size: 30, mtime: 300, fileId: 'telegram-latest', parts: [] };
+  const localNodes = new Map([[localNode.path, localNode]]);
+  const calls = [];
+  runtime._remoteSyncIndexCache = null;
+  runtime._engine = {
+    tg: {
+      peer: {},
+      async findLatestIndex(knownMsgId, key) {
+        calls.push({ knownMsgId, key });
+        return { msgId: 44, data: { nodes: [latestRemoteNode] } };
+      },
+    },
+    config: { lastBackupMsgId: 43 },
+    _masterKey: Buffer.alloc(32, 9),
+    vaultStatus: () => 'desbloqueado',
+    index: { nodes: localNodes },
+    syncCoordinator: { readBase() { assert.fail('changed remote index should be returned in memory'); } },
+  };
+
+  const remote = await runtime._fetchSyncJobRemoteIndexSnapshot();
+  assert.deepEqual(remote.nodes, [latestRemoteNode]);
+  assert.equal(remote.msgId, 44);
+  assert.deepEqual(calls, [{ knownMsgId: 43, key: runtime._engine._masterKey }]);
+  assert.equal(localNodes.get(localNode.path), localNode, 'remote refresh must not replace or persist the local IndexStore');
+  assert.equal(localNode.fileId, 'local-stale');
+});
+
+test('remote-only change absent from local IndexStore becomes a conflict before any local PUT', async () => {
+  const runtime = Object.create(CfApiRuntime.prototype);
+  const localNode = { path: '/remote.bin', type: 'file', size: 10, mtime: 100, fileId: 'local-old', parts: [] };
+  const remoteOld = { path: '/remote.bin', type: 'file', size: 10, mtime: 100, fileId: 'remote-old', parts: [] };
+  let remoteCurrent = remoteOld;
+  let latestLookupCount = 0;
+  let releaseLatest;
+  const latestGate = new Promise((resolve) => { releaseLatest = resolve; });
+  runtime._remoteSyncIndexCache = null;
+  runtime._engine = {
+    tg: {
+      peer: {},
+      async findLatestIndex(knownMsgId) {
+        latestLookupCount++;
+        if (latestLookupCount === 1) return { msgId: 44, data: { nodes: [remoteOld] } };
+        if (latestLookupCount === 2) return { msgId: 44, same: true };
+        if (latestLookupCount === 3) {
+          await latestGate;
+          return { msgId: 45, data: { nodes: [remoteCurrent] } };
+        }
+        throw new Error(`unexpected remote lookup ${knownMsgId}`);
+      },
+    },
+    config: { lastBackupMsgId: 43 },
+    _masterKey: Buffer.alloc(32, 7),
+    vaultStatus: () => 'desbloqueado',
+    index: { rev: 1, nodes: new Map([[localNode.path, localNode]]) },
+    syncCoordinator: { readBase() { assert.fail('in-memory cache should satisfy same result'); } },
+  };
+  const remoteEntry = (node) => ({
+    path: node.path, type: 'file', exists: true, size: node.size, mtimeMs: node.mtime,
+    fileId: node.fileId, remoteVersion: indexNodeVersionToken(node), metadataKnown: true,
+  });
+  const localEntry = { path: 'remote.bin', type: 'file', exists: true, size: 20, mtimeMs: 200, metadataKnown: true };
+  const baseEntry = {
+    path: 'remote.bin', type: 'file', exists: true, size: 10, mtimeMs: 100, fileId: 'remote-old',
+    localBase: { size: 10, mtimeMs: 100 }, remoteBase: { size: 10, mtimeMs: 100 },
+  };
+  const probe = { path: 'remote.bin', exists: true, isPlaceholder: false, hydrated: true };
+  let uploads = 0;
+  const service = new SyncJobService({
+    async getSnapshot() {
+      const remote = await runtime._fetchSyncJobRemoteIndexSnapshot();
+      return {
+        syncRootPath: 'C:\\SyncRoot', indexRevision: runtime._engine.index.rev + remote.msgId,
+        remoteEntries: remote.nodes.map(remoteEntry), localEntries: [localEntry], baseEntries: [baseEntry], probes: [probe],
+      };
+    },
+    async uploadLocal() { uploads++; return { ok: true }; },
+    async getPlaceholder() { return probe; },
+    async hydratePlaceholder() { assert.fail('local-to-cloud job must not hydrate'); },
+  });
+  const preview = await service.preview({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['remote.bin'] } });
+  assert.equal(preview.eligibleItems, 1);
+  const started = await service.start(preview.planId, preview.planRevision);
+  assert.equal(started.status, 'started');
+  assert.ok(await waitFor(() => latestLookupCount === 3));
+  remoteCurrent = { path: '/remote.bin', type: 'file', size: 30, mtime: 300, fileId: 'telegram-new', parts: [] };
+  releaseLatest();
+  assert.ok(await waitFor(() => service.getStatus(started.jobId).state === 'partial'));
+  const job = service.getStatus(started.jobId);
+  assert.equal(job.items[0].state, 'conflict');
+  assert.equal(uploads, 0, 'fresh Telegram-only change must stop the PUT');
+  assert.equal(runtime._engine.index.nodes.get(localNode.path), localNode, 'refresh must leave local IndexStore untouched');
+});
+
+test('unavailable Telegram index refresh fails preview closed and dispatches no transfer', async () => {
+  const runtime = Object.create(CfApiRuntime.prototype);
+  runtime._remoteSyncIndexCache = null;
+  runtime._engine = {
+    tg: { peer: {}, async findLatestIndex() { throw new Error('fake-remote-index-unavailable'); } },
+    config: { lastBackupMsgId: 43 },
+    _masterKey: Buffer.alloc(32, 7),
+    vaultStatus: () => 'desbloqueado',
+    syncCoordinator: { readBase() { return null; } },
+  };
+  let uploads = 0;
+  const service = new SyncJobService({
+    async getSnapshot() { return runtime._fetchSyncJobRemoteIndexSnapshot(); },
+    async uploadLocal() { uploads++; return { ok: true }; },
+    async getPlaceholder() { return null; },
+    async hydratePlaceholder() {},
+  });
+  await assert.rejects(
+    () => service.preview({ direction: 'local-to-cloud', scope: { kind: 'all' } }),
+    /fake-remote-index-unavailable/,
+  );
+  assert.equal(uploads, 0);
+});
+
+test('runtime cloud adapter hydrates only a confirmed placeholder and delegates bytes to sidecar', async () => {
+  const runtime = Object.create(CfApiRuntime.prototype);
+  runtime._running = true;
+  let metadata = { exists: true, isPlaceholder: true, hydrated: false };
+  runtime._manager = { async sendCommand(command) { assert.equal(command.action, 'getPlaceholderInfo'); return metadata; } };
+  const sent = [];
+  const folderStates = [];
+  runtime._folderStatus = { setFileState: (...args) => folderStates.push(args) };
+  await runtime._hydrateSyncJobPlaceholder('remote.bin', async (command) => { sent.push(command); return {}; });
+  assert.deepEqual(sent, [{ action: 'hydratePlaceholder', path: 'remote.bin' }]);
+  assert.deepEqual(folderStates, [['remote.bin', 'pinned']]);
+
+  metadata = { exists: true, isPlaceholder: false, hydrated: true };
+  sent.length = 0;
+  await assert.rejects(() => runtime._hydrateSyncJobPlaceholder('ordinary.bin', async (command) => { sent.push(command); return {}; }), /precondition/);
+  assert.deepEqual(sent, [], 'ordinary files must never be sent to hydratePlaceholder');
+});
+
+test('main IPC registry exposes all four sync-job handler routes', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/ipc/ipc-handlers.js'), 'utf8');
+  for (const channel of ['previewDriveSync', 'startDriveSyncJob', 'getDriveSyncJob', 'cancelDriveSyncJob']) {
+    assert.match(source, new RegExp(`register\\('${channel}'`), `missing IPC route ${channel}`);
+  }
+});
+
+test('preload exposes all four sync-job invoke channels', async (t) => {
+  const preloadPath = path.join(__dirname, '../preload.js');
+  const originalLoad = Module._load;
+  let exposed;
+  const calls = [];
+  const renderer = {
+    invoke(channel, ...args) { calls.push([channel, ...args]); return Promise.resolve({ ok: true, data: { status: 'busy' } }); },
+    send() {}, on() {}, removeListener() {},
+  };
+  const mockElectron = {
+    contextBridge: { exposeInMainWorld(name, api) { exposed = { name, api }; } },
+    ipcRenderer: renderer,
+    webUtils: { getPathForFile: () => '' },
+  };
+  delete require.cache[preloadPath];
+  Module._load = function(request) {
+    if (request === 'electron') return mockElectron;
+    return originalLoad.apply(this, arguments);
+  };
+  t.after(() => {
+    Module._load = originalLoad;
+    delete require.cache[preloadPath];
+  });
+  require(preloadPath);
+  assert.equal(exposed.name, 'api');
+  assert.equal(typeof exposed.api.previewDriveSync, 'function');
+  assert.equal(typeof exposed.api.startDriveSyncJob, 'function');
+  assert.equal(typeof exposed.api.getDriveSyncJob, 'function');
+  assert.equal(typeof exposed.api.cancelDriveSyncJob, 'function');
+  await exposed.api.previewDriveSync({ direction: 'local-to-cloud', scope: { kind: 'all' } });
+  await exposed.api.startDriveSyncJob({ planId: 'p', planRevision: 2 });
+  await exposed.api.getDriveSyncJob('j');
+  await exposed.api.cancelDriveSyncJob('j');
+  assert.deepEqual(calls.map(([channel]) => channel), [
+    'previewDriveSync', 'startDriveSyncJob', 'getDriveSyncJob', 'cancelDriveSyncJob',
+  ]);
+});
+
+test('FilesView sends selected/all preview intent, explicit hydrate, and starts only the displayed plan', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => `${value} B` } },
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    Map,
+    Set,
+    Date,
+    document: { createElement: () => ({ textContent: '', className: '', append() {}, replaceChildren() {}, classList: { add() {}, remove() {} } }) },
+    console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  const calls = [];
+  const localRadio = { value: 'local-to-cloud', checked: false };
+  const cloudRadio = { value: 'cloud-to-local', checked: true };
+  const hydrateInput = { checked: true };
+  const button = { disabled: false, textContent: '', setAttribute() {} };
+  view._dom = {
+    byId(selector) {
+      if (selector.includes('input[name="drive-sync-direction"]')) return cloudRadio;
+      if (selector === 'drive-sync-hydrate') return hydrateInput;
+      if (selector === 'btn-preview-drive-sync' || selector === 'btn-start-drive-sync') return button;
+      return null;
+    },
+    query(selector) {
+      return selector.includes('drive-sync-direction') ? cloudRadio : null;
+    },
+    setText() {},
+    toggleHidden() {},
+  };
+  view._ipc = { raw: {
+    async previewDriveSync(request) {
+      calls.push(['preview', request]);
+      return { ok: true, data: {
+        status: 'ready', planId: 'plan', planRevision: 9, expiresAt: Date.now() + 60_000,
+        direction: 'cloud-to-local', scope: request.scope, hydrate: true, eligibleItems: 1, eligibleBytes: 10,
+        plan: { version: 1, indexRevision: 3, items: [] },
+      } };
+    },
+    async startDriveSyncJob(payload) { calls.push(['start', payload]); return { ok: true, data: { status: 'started', jobId: 'job' } }; },
+  } };
+  view._renderDriveSyncPreview = () => {};
+  view._pollDriveSyncJob = async () => {};
+  view._driveSyncScope = { kind: 'selected', paths: ['/docs/a.bin'] };
+  const request = view._driveSyncRequest();
+  assert.equal(request.direction, 'cloud-to-local');
+  assert.equal(request.scope.kind, 'selected');
+  assert.deepEqual(Array.from(request.scope.paths), ['/docs/a.bin']);
+  assert.equal(request.hydrate, true);
+  await view._previewDriveSync();
+  assert.equal(calls[0][0], 'preview');
+  assert.equal(JSON.stringify(calls[0][1]), JSON.stringify(request));
+  assert.equal(view._driveSyncPreview.planRevision, 9);
+  await view._startDriveSyncJob();
+  assert.equal(calls[1][0], 'start');
+  assert.equal(JSON.stringify(calls[1][1]), JSON.stringify({ planId: 'plan', planRevision: 9 }));
+  assert.equal(view._driveSyncJobId, 'job');
+  assert.equal(view._driveSyncJobActive, true);
+});

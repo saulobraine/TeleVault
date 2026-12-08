@@ -754,6 +754,9 @@
               <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9A7 7 0 0 1 18 6l2 2M4 16l2 2a7 7 0 0 0 12.5-3"/></svg>
               <span>Verificar arquivos locais</span>
             </button>
+            <button type="button" class="sec" id="btn-open-drive-sync-all" title="Pré-visualizar e sincronizar na direção escolhida">
+              <span>Sincronizar tudo</span>
+            </button>
             <button type="button" class="sec" id="btnFilesOpenExplorer">
               <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
               <span>Abrir no Explorador</span>
@@ -826,6 +829,7 @@
           <div class="files-selection-bar hidden" id="files-selection-bar">
             <span class="mono-xs text-cyan" id="files-selection-count">0 selecionados</span>
             <div class="actions-row">
+              <button type="button" class="sec" id="btn-open-drive-sync-selected">Sincronizar selecionados</button>
               <button type="button" class="sec" id="btn-bulk-pin">Manter offline</button>
               <button type="button" class="sec" id="btn-bulk-copy">Copiar caminhos</button>
               <button type="button" class="sec" id="btn-bulk-clear">Limpar seleção</button>
@@ -868,6 +872,47 @@
           </div>
         </div>
       </div>
+
+      <dialog id="drive-sync-dialog" aria-labelledby="drive-sync-title">
+        <section>
+          <header>
+            <h2 id="drive-sync-title">Sincronizar arquivos</h2>
+            <button type="button" id="btn-close-drive-sync" aria-label="Fechar diálogo">Fechar</button>
+          </header>
+          <p id="drive-sync-scope-label">Escopo: tudo</p>
+          <fieldset id="drive-sync-direction-options">
+            <legend>Direção</legend>
+            <label><input type="radio" name="drive-sync-direction" value="local-to-cloud" checked> Local → nuvem</label>
+            <label><input type="radio" name="drive-sync-direction" value="cloud-to-local"> Nuvem → local</label>
+          </fieldset>
+          <div id="drive-sync-hydrate-wrap" class="hidden">
+            <label><input type="checkbox" id="drive-sync-hydrate"> Baixar arquivos online-only e mantê-los offline (usa espaço local)</label>
+          </div>
+          <button type="button" id="btn-preview-drive-sync">Analisar alterações</button>
+          <section id="drive-sync-preview" class="hidden" aria-live="polite">
+            <h3>Prévia — nada foi alterado</h3>
+            <p id="drive-sync-preview-summary"></p>
+            <ul id="drive-sync-preview-counts"></ul>
+            <details>
+              <summary>Ver itens e motivos</summary>
+              <ul id="drive-sync-preview-items"></ul>
+              <p id="drive-sync-preview-truncated" class="hidden"></p>
+            </details>
+            <p id="drive-sync-preview-message" role="status"></p>
+            <button type="button" id="btn-start-drive-sync" disabled>Iniciar sincronização</button>
+          </section>
+          <section id="drive-sync-job" class="hidden" aria-live="polite">
+            <h3 id="drive-sync-job-title">Sincronização</h3>
+            <p id="drive-sync-job-status"></p>
+            <progress id="drive-sync-job-progress" max="100" value="0"></progress>
+            <p id="drive-sync-job-counts"></p>
+            <p id="drive-sync-job-bytes" class="hidden"></p>
+            <p id="drive-sync-job-current"></p>
+            <ul id="drive-sync-job-issues"></ul>
+            <button type="button" id="btn-cancel-drive-sync">Cancelar</button>
+          </section>
+        </section>
+      </dialog>
 
       <div id="upload-drop-modal" class="upload-modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Enviar arquivos ou pastas">
         <div class="upload-modal-card">

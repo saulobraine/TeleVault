@@ -139,6 +139,27 @@ export class CfApiLifecycle {
     return this._inFlight.size > 0 || this._scanExclusive;
   }
 
+  hasPendingPath(path: string): boolean {
+    return this._bridge.hasPendingPath(path);
+  }
+
+  consumeIndexVersionConflict(path: string): boolean {
+    return this._bridge.consumeIndexVersionConflict(path);
+  }
+
+  async retryPendingPath(path: string): Promise<boolean> {
+    if (!this._running || this._scanExclusive || this._inFlight.size > 0) return false;
+    const task = this._bridge.retryPath(path)
+      .then((state) => state === 'in-sync')
+      .catch((error: unknown) => {
+        this._cfg.log('CfApi sync retry:', path, (error as Error).message);
+        return false;
+      })
+      .finally(() => { this._inFlight.delete(task); });
+    this._inFlight.add(task);
+    return task;
+  }
+
   async runExclusiveScan<T>(work: () => Promise<T>): Promise<{ acquired: false } | { acquired: true; value: T }> {
     if (!this._running || this.hasInFlightWork()) return { acquired: false };
     this._scanExclusive = true;

@@ -8,6 +8,19 @@ if (process.argv.includes('--startup-diagnostic')) {
   void startElectronStartupDiagnostic(process.env.TELEVAULT_DIAGNOSTIC_SOURCE_PROFILE).catch(() => {
     app.quit();
   });
+} else if (process.argv.includes('--sync-preview-only')) {
+  // This branch intentionally precedes profile selection, Engine construction, and resume().
+  const { startElectronSyncPreviewOnly } = require('./src/main/sync-preview-only') as typeof import('./src/main/sync-preview-only');
+  void startElectronSyncPreviewOnly(process.env.TELEVAULT_SYNC_PREVIEW_SOURCE_PROFILE).catch(() => {
+    app.quit();
+  });
+} else if (process.argv.includes('--profile-read-only')) {
+  // Minimal read-only profile-reader mode for the headless CLI: isolated userData, no
+  // Engine/bootstrap/resume/mount/CFAPI, decrypt via safeStorage after ready, JSON stdout.
+  const { startElectronProfileRead } = require('./src/main/profile-read-electron') as typeof import('./src/main/profile-read-electron');
+  void startElectronProfileRead(process.env.TELEVAULT_PROFILE_READ_SOURCE).catch(() => {
+    app.quit();
+  });
 } else {
   void bootstrapNormalApp().catch(() => app.quit());
 }
