@@ -25,6 +25,7 @@ export interface MaskedBotEntry {
 export interface RuntimeOptions {
   autoMount: boolean; autoStart: boolean; cacheSizeGB: number; cacheMaxGb: number;
   pastaCache: string; letraPreferida: string; modoMontagem: string; miniaturas: boolean;
+  receberPreRelease: boolean;
   transfersSimultaneas: number; syncRootPath: string; partSizeMib: number; tuning: SerializableTuning;
   botTokenCount: number; botTokensMasked: string[]; bots: MaskedBotEntry[];
 }
@@ -41,6 +42,8 @@ interface OptionsManagerDeps {
   getVaultStatus: () => string;
   hasApi: () => boolean;
   setMiniaturas: (enabled: boolean) => void;
+  /** Applies the pre-release preference to the updater and re-checks immediately. */
+  setReceberPreRelease?: (enabled: boolean) => void;
   setTuning?: (tuning: Tuning) => void;
   setBotTokens?: (tokens: string[]) => void;
   setBots?: (bots: BotConfigEntry[]) => void;
@@ -181,6 +184,7 @@ export class OptionsManager {
       letraPreferida: letter,
       modoMontagem: mountMode,
       miniaturas: cfg.miniaturas !== false,
+      receberPreRelease: cfg.receberPreRelease === true,
       transfersSimultaneas: resolvedTuning.transfers,
       syncRootPath,
       partSizeMib: resolvedTuning.logicalPartMib,
@@ -209,6 +213,17 @@ export class OptionsManager {
     if ('autoMount' in o) cfg.autoMount = !!o.autoMount;
     if ('autoStart' in o) cfg.autoStart = !!o.autoStart;
     if ('miniaturas' in o) this.deps.setMiniaturas(!!o.miniaturas);
+    if ('receberPreRelease' in o) {
+      const enabled = o.receberPreRelease === true;
+      // Only act on a real change: every form save repeats the current value and
+      // must not kick off an update check each time.
+      if (enabled !== (cfg.receberPreRelease === true)) {
+        cfg.receberPreRelease = enabled;
+        this.deps.setReceberPreRelease?.(enabled);
+      } else {
+        cfg.receberPreRelease = enabled;
+      }
+    }
     const rawTransfers = 'transfersSimultaneas' in o
       ? o.transfersSimultaneas
       : ('transfers' in o ? o.transfers : undefined);

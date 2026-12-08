@@ -410,7 +410,16 @@ export class ApplicationBootstrap {
   }
 
   private _initAutoUpdater(): void {
-    // `electron-builder --dir` (and portable/dev runs) ship no app-update.yml;
+    // Portable builds unpack into %TEMP%\<guid> on every launch: process.resourcesPath
+    // points there, the NSIS installer writes to Programs\TeleVault (never over the
+    // portable copy), and the temp directory is wiped on exit. The download is
+    // therefore always discarded, so the updater is never armed for portable.
+    // Same convention as resolveDataDir() in bootstrap-paths.ts.
+    if (process.env.PORTABLE_EXECUTABLE_DIR) {
+      this._log('Updater desativado: build portable (a atualização seria descartada no diretório temporário).');
+      return;
+    }
+    // `electron-builder --dir` (and dev runs) ship no app-update.yml;
     // electron-updater throws on a missing feed, so only arm it when it exists.
     const feed = process.resourcesPath ? path.join(process.resourcesPath, 'app-update.yml') : '';
     if (!feed || !fs.existsSync(feed)) {
@@ -419,12 +428,14 @@ export class ApplicationBootstrap {
     }
 
     this._autoUpdater = new AutoUpdaterService();
+    this._engine?.setUpdateController(this._autoUpdater);
     // The updater is optional: a broken feed must never take the app down.
     try {
       initAutoUpdater({
         app,
         Notification: require('electron').Notification,
         log: (line: string) => this._log(`[updater] ${line}`),
+        allowPrerelease: this._engine?.config.receberPreRelease === true,
         onStatus: (status: { state: string; version: string | null; error: string | null }) => {
           this._engine?.setUpdateStatus(status);
         },

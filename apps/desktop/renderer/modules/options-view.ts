@@ -60,6 +60,8 @@ namespace TeleVaultUI {
       this._dom.byId<HTMLInputElement>('optAutoStart')!.checked = !!opts.autoStart;
       this._updateAutoStartNotice(opts.autoStartBloqueadoPeloWindows === true);
       this._dom.byId<HTMLInputElement>('optThumbnails')!.checked = !!opts.miniaturas;
+      const prerelease = this._dom.byId<HTMLInputElement>('optPrerelease');
+      if (prerelease) prerelease.checked = opts.receberPreRelease === true;
       this._updateCacheVisual(opts.cacheSizeGB);
       const transfers = OptionsView.clampTransfers(opts.transfersSimultaneas);
       this._dom.byId<HTMLInputElement>('optTransfers')!.value = String(transfers);
@@ -141,6 +143,7 @@ namespace TeleVaultUI {
         this.saveCurrent({ silent: true });
       });
       this._dom.byId('optThumbnails')!.addEventListener('change', () => this.saveCurrent({ silent: true }));
+      this._dom.byId('optPrerelease')?.addEventListener('change', () => this.saveCurrent({ silent: true }));
     }
 
     private _bindCacheControls(): void {
@@ -305,6 +308,7 @@ namespace TeleVaultUI {
         autoStart: this._dom.byId<HTMLInputElement>('optAutoStart')!.checked,
         cacheSizeGB: Math.max(1, Math.min(500, Number(this._dom.byId<HTMLInputElement>('optCache')!.value) || 10)),
         miniaturas: this._dom.byId<HTMLInputElement>('optThumbnails')!.checked,
+        receberPreRelease: this._dom.byId<HTMLInputElement>('optPrerelease')?.checked === true,
         transfersSimultaneas,
         modoMontagem: this._mountMode,
         partSizeMib: this._partSizeMib,

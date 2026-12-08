@@ -345,6 +345,7 @@ interface OptionsPayload {
   autoMount?: boolean;
   autoStart?: boolean;
   miniaturas?: boolean;
+  receberPreRelease?: boolean;
   cacheSizeGB?: number;
   transfersSimultaneas?: number;
   tuning?: Record<string, unknown>;

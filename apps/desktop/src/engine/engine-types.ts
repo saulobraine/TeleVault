@@ -27,6 +27,8 @@ export interface EngineConfig {
   autoMount?: boolean;
   autoStart?: boolean;
   miniaturas?: boolean;
+  /** Consider dev/pre-release tags in the updater feed too. */
+  receberPreRelease?: boolean;
   transfersSimultaneas?: unknown;
   webdavPort?: number;
   webdavToken?: string;
@@ -92,6 +94,7 @@ export interface EngineOptions {
   onIntegrityEvent?: ((result: IntegrityResult) => void) | null;
   appVersion?: string;
   nativeMount?: NativeMountController | null;
+  updateController?: UpdateController | null;
 }
 
 /** UI-facing update status. */
@@ -99,6 +102,12 @@ export interface UpdateStatus {
   state: string;
   version: string | null;
   error: string | null;
+}
+
+/** Updater surface the engine drives when the pre-release toggle changes. */
+export interface UpdateController {
+  setAllowPrerelease(enabled: boolean): boolean;
+  checkForUpdates(): Promise<UpdateStatus>;
 }
 
 /** Authenticated Telegram user summary. */

@@ -92,6 +92,7 @@ export function createOptionsManager(engine: Engine): OptionsManager {
     getVaultStatus: () => engine.vaultStatus(),
     hasApi: () => Boolean(engine._api()),
     setMiniaturas: (enabled) => engine.setMiniaturas(enabled),
+    setReceberPreRelease: (enabled) => { void engine.setReceberPreRelease(enabled); },
     setTuning: (tuning) => { if (engine.tg) engine.tg.tuning = tuning; },
     setBotTokens: (tokens) => engine.setBotTokens(tokens),
     setBots: (bots) => engine.setBots(bots),
