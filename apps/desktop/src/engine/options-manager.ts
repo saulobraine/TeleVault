@@ -26,6 +26,7 @@ export interface RuntimeOptions {
   autoMount: boolean; autoStart: boolean; cacheSizeGB: number; cacheMaxGb: number;
   pastaCache: string; letraPreferida: string; modoMontagem: string; miniaturas: boolean;
   receberPreRelease: boolean;
+  atualizacaoAutomatica: boolean;
   transfersSimultaneas: number; syncRootPath: string; partSizeMib: number; tuning: SerializableTuning;
   botTokenCount: number; botTokensMasked: string[]; bots: MaskedBotEntry[];
 }
@@ -44,6 +45,8 @@ interface OptionsManagerDeps {
   setMiniaturas: (enabled: boolean) => void;
   /** Applies the pre-release preference to the updater and re-checks immediately. */
   setReceberPreRelease?: (enabled: boolean) => void;
+  /** Applies the automatic-update switch to the live updater. */
+  setAtualizacaoAutomatica?: (enabled: boolean) => void;
   setTuning?: (tuning: Tuning) => void;
   setBotTokens?: (tokens: string[]) => void;
   setBots?: (bots: BotConfigEntry[]) => void;
@@ -185,6 +188,7 @@ export class OptionsManager {
       modoMontagem: mountMode,
       miniaturas: cfg.miniaturas !== false,
       receberPreRelease: cfg.receberPreRelease === true,
+      atualizacaoAutomatica: cfg.atualizacaoAutomatica !== false,
       transfersSimultaneas: resolvedTuning.transfers,
       syncRootPath,
       partSizeMib: resolvedTuning.logicalPartMib,
@@ -222,6 +226,17 @@ export class OptionsManager {
         this.deps.setReceberPreRelease?.(enabled);
       } else {
         cfg.receberPreRelease = enabled;
+      }
+    }
+    if ('atualizacaoAutomatica' in o) {
+      const enabled = o.atualizacaoAutomatica !== false;
+      // Same guard as the pre-release toggle: a routine form save repeats the
+      // current value and must not re-apply anything.
+      if (enabled !== (cfg.atualizacaoAutomatica !== false)) {
+        cfg.atualizacaoAutomatica = enabled;
+        this.deps.setAtualizacaoAutomatica?.(enabled);
+      } else {
+        cfg.atualizacaoAutomatica = enabled;
       }
     }
     const rawTransfers = 'transfersSimultaneas' in o

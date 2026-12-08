@@ -53,6 +53,7 @@ class AutoUpdaterService {
   private _unavailable = false;
   private _repositoryVerified: boolean | null = null;
   private _allowPrerelease = false;
+  private _disabled = false;
 
   getAutoUpdater(): AutoUpdaterLike {
     if (!this._autoUpdater) {
@@ -80,6 +81,34 @@ class AutoUpdaterService {
     this._allowPrerelease = enabled === true;
     if (this._autoUpdater) this._autoUpdater.allowPrerelease = this._allowPrerelease;
     return this._allowPrerelease;
+  }
+
+  /** True when the user turned automatic updates off. */
+  isDisabled(): boolean {
+    return this._disabled;
+  }
+
+  /**
+   * Stops every future check, download and install. An electron-updater download
+   * already in flight cannot be aborted through its public API, so the events it
+   * later emits are ignored instead and nothing reaches the user; turning the
+   * toggle back on picks up from the next check.
+   */
+  disable(): void {
+    this._disabled = true;
+    const updater = this._autoUpdater;
+    if (!updater) return;
+    updater.autoDownload = false;
+    updater.autoInstallOnAppQuit = false;
+  }
+
+  /** Re-arms updates after {@link disable}, restoring the previous download policy. */
+  enable(): void {
+    this._disabled = false;
+    const updater = this._autoUpdater;
+    if (!updater) return;
+    updater.autoDownload = true;
+    updater.autoInstallOnAppQuit = true;
   }
 
   emitStatus(patch: Partial<UpdateStatus>): void {
@@ -230,7 +259,7 @@ class AutoUpdaterService {
   }
 
   async checkForUpdates(): Promise<UpdateStatus> {
-    if (this._unavailable) return this._currentStatus;
+    if (this._unavailable || this._disabled) return this._currentStatus;
     this.emitStatus({ state: 'checking' });
     if (!this._app || !this._app.isPackaged) {
       this.scheduleDevIdleReset();
@@ -250,7 +279,7 @@ class AutoUpdaterService {
   }
 
   installUpdate(): void {
-    if (this._unavailable) return;
+    if (this._unavailable || this._disabled) return;
     this.getAutoUpdater().quitAndInstall();
   }
 
@@ -277,12 +306,14 @@ class AutoUpdaterService {
   }
 
   private _onUpdateAvailable(info: { version?: string }): void {
+    if (this._disabled) return;
     const version = info && info.version ? info.version : null;
     this.emitStatus({ state: 'downloading', version });
     this._log(`Nova versão do ${brand.appName} disponível (v${version}). Baixando atualização automaticamente...`);
   }
 
   private _onUpdateDownloaded(info: { version?: string }): void {
+    if (this._disabled) return;
     const version = info && info.version ? info.version : null;
     this.emitStatus({ state: 'downloaded', version });
     this._log(`Atualização v${version} baixada e pronta para instalação. Será aplicada ao reiniciar o ${brand.appName}.`);

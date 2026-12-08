@@ -62,6 +62,11 @@ namespace TeleVaultUI {
       this._dom.byId<HTMLInputElement>('optThumbnails')!.checked = !!opts.miniaturas;
       const prerelease = this._dom.byId<HTMLInputElement>('optPrerelease');
       if (prerelease) prerelease.checked = opts.receberPreRelease === true;
+      const autoUpdate = this._dom.byId<HTMLInputElement>('optAutoUpdate');
+      if (autoUpdate) {
+        autoUpdate.checked = opts.atualizacaoAutomatica !== false;
+        this._applyPrereleaseAvailability(autoUpdate.checked);
+      }
       this._updateCacheVisual(opts.cacheSizeGB);
       const transfers = OptionsView.clampTransfers(opts.transfersSimultaneas);
       this._dom.byId<HTMLInputElement>('optTransfers')!.value = String(transfers);
@@ -144,6 +149,20 @@ namespace TeleVaultUI {
       });
       this._dom.byId('optThumbnails')!.addEventListener('change', () => this.saveCurrent({ silent: true }));
       this._dom.byId('optPrerelease')?.addEventListener('change', () => this.saveCurrent({ silent: true }));
+      this._dom.byId('optAutoUpdate')?.addEventListener('change', () => {
+        // No automatic check means no channel to pick: keep the two toggles coherent.
+        this._applyPrereleaseAvailability(this._dom.byId<HTMLInputElement>('optAutoUpdate')!.checked);
+        this.saveCurrent({ silent: true });
+      });
+    }
+
+    /** The pre-release channel is meaningless while automatic updates are off. */
+    private _applyPrereleaseAvailability(autoUpdateEnabled: boolean): void {
+      const prerelease = this._dom.byId<HTMLInputElement>('optPrerelease');
+      if (!prerelease) return;
+      prerelease.disabled = !autoUpdateEnabled;
+      // .switch-row-base.disabled already exists in style.css (opacity + not-allowed).
+      prerelease.closest('.switch-row-base')?.classList.toggle('disabled', !autoUpdateEnabled);
     }
 
     private _bindCacheControls(): void {
@@ -309,6 +328,7 @@ namespace TeleVaultUI {
         cacheSizeGB: Math.max(1, Math.min(500, Number(this._dom.byId<HTMLInputElement>('optCache')!.value) || 10)),
         miniaturas: this._dom.byId<HTMLInputElement>('optThumbnails')!.checked,
         receberPreRelease: this._dom.byId<HTMLInputElement>('optPrerelease')?.checked === true,
+        atualizacaoAutomatica: this._dom.byId<HTMLInputElement>('optAutoUpdate')?.checked !== false,
         transfersSimultaneas,
         modoMontagem: this._mountMode,
         partSizeMib: this._partSizeMib,
