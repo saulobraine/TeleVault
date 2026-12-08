@@ -17,6 +17,7 @@ import { logStartupEvent, measureStartupSync, monotonicNowMs, observeStartupProm
 import { observeRendererReadyNotice } from './renderer-ready-notice';
 import { setupCrashGuard } from './crash-guard';
 import { TrayService } from './tray-service';
+import { loopWatchEnabled, startLoopWatch } from './loop-watch';
 import * as brand from '../brand';
 import { loadConfig, saveConfig, getConfigPath, recoverLegacyDataDir, isEncryptionAvailable } from './config-store';
 import { buildWindowOptions } from './window-options';
@@ -49,6 +50,7 @@ export class ApplicationBootstrap {
   private _cfapi: CfApiRuntime | null = null;
   private _logger: FileLogger | null = null;
   private _tray: TrayService | null = null;
+  private _stopLoopWatch: (() => void) | null = null;
   private _legacyUserDataPath: string | null = null;
   private _legacyRecoveryMessage = 'Configurações e índice locais ainda não foram importados; o perfil antigo permanece intacto para recuperação manual.';
   private readonly _quitState: QuitLifecycleState = { isQuitting: false, cleanupDone: false };
@@ -85,6 +87,17 @@ export class ApplicationBootstrap {
     };
     const bootstrapStartedAt = monotonicNowMs();
     logStartupEvent(earlyLog, 'app-bootstrap', 'start', bootstrapStartedAt);
+
+    // Opt-in: records real event-loop stalls with a stack sample, so a blocked
+    // main thread is attributed instead of guessed. TELEVAULT_LOOP_WATCH=1.
+    if (loopWatchEnabled()) {
+      this._stopLoopWatch = startLoopWatch({
+        intervalMs: 10,
+        thresholdMs: 50,
+        log: (line) => this._log(line),
+      });
+      this._log('[loop-watch] ativo (TELEVAULT_LOOP_WATCH=1)');
+    }
     const readyPromise = observeStartupPromise('app-when-ready', earlyLog, app.whenReady());
     await readyPromise;
     app.setAppUserModelId(brand.appId);

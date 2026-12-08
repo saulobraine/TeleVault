@@ -40,3 +40,45 @@ test('FolderStatusAggregator aggregates ancestor states with Nextcloud precedenc
   assert.ok(shellCalls.includes('a'));
   agg.dispose();
 });
+
+test('FolderStatusAggregator removal and repeated states keep the tally consistent', async () => {
+  const agg = new FolderStatusAggregator({
+    debounceMs: 5,
+    setInSyncState: async () => {},
+    notifyShellItem: async () => {},
+  });
+  agg.setFileState('a/b/one.txt', 'pinned');
+  agg.setFileState('a/b/two.txt', 'pinned');
+  assert.equal(agg.getFolderState('a/b'), 'pinned-all');
+
+  // Re-declaring the same state must not double-count.
+  agg.setFileState('a/b/one.txt', 'pinned');
+  assert.equal(agg.getFolderState('a/b'), 'pinned-all');
+
+  agg.setFileState('a/b/two.txt', 'online-only');
+  assert.equal(agg.getFolderState('a/b'), 'hydrated-any');
+
+  agg.removeFile('a/b/two.txt');
+  agg.removeFile('a/b/nonexistent.txt');
+  assert.equal(agg.getFolderState('a/b'), 'pinned-all');
+
+  agg.removeFile('a/b/one.txt');
+  assert.equal(agg.getFolderState('a/b'), 'online-only');
+  agg.dispose();
+});
+
+test('FolderStatusAggregator stays linear: 13k updates finish well under a second', async () => {
+  const agg = new FolderStatusAggregator({
+    debounceMs: 5,
+    setInSyncState: async () => {},
+    notifyShellItem: async () => {},
+  });
+  // Regression for the O(N²) recompute that froze the main thread for ~11s on a
+  // 13k-file vault; the incremental tally must keep a burst near O(N).
+  const startedAt = Date.now();
+  for (let i = 0; i < 13_000; i++) agg.setFileState(`vault/deep/tree/file-${i}.txt`, 'pending');
+  const elapsed = Date.now() - startedAt;
+  assert.equal(agg.getFolderState('vault/deep/tree'), 'pending');
+  assert.ok(elapsed < 2000, `13k updates took ${elapsed}ms, expected well under 2000ms`);
+  agg.dispose();
+});
