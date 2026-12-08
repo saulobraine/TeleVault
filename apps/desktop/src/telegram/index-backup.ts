@@ -11,26 +11,29 @@ import { ENC_INDEX_FILE_NAME, INDEX_FILE_NAME, CHANNEL_MARK, parseKdfTag } from 
 
 declare module './storage' {
   interface TelegramStorage {
-    _uploadAndPinIndex(filePath: string, fileName: string, caption: string): Promise<number>;
-    backupIndex(json: IndexJson, tmpDir: string, masterKey?: Buffer | null): Promise<number>;
+    _uploadAndPinIndex(filePath: string, fileName: string, caption: string, oldMsgId?: number | null): Promise<number>;
+    backupIndex(json: IndexJson, tmpDir: string, masterKey?: Buffer | null, oldMsgId?: number | null): Promise<number>;
     _findLatestIndexMessage(): Promise<TgMessage | null>;
     findLatestIndex(knownMsgId?: number | null, masterKey?: Buffer | null): Promise<FindIndexResult | null>;
   }
 }
 
-TelegramStorage.prototype._uploadAndPinIndex = async function (this: TelegramStorage, filePath: string, fileName: string, caption: string): Promise<number> {
+TelegramStorage.prototype._uploadAndPinIndex = async function (this: TelegramStorage, filePath: string, fileName: string, caption: string, oldMsgId?: number | null): Promise<number> {
   try {
     const { msgId } = await this.uploadFile(filePath, fileName, caption);
     try {
       await this.client.invoke(new Api.messages.UpdatePinnedMessage({ peer: this.peer!, id: msgId, silent: true }));
     } catch {}
+    // Invariant: at most one index message in the channel. Delete the previous
+    // one only after the new index is uploaded and pinned.
+    if (oldMsgId && oldMsgId !== msgId) await this.deleteMessages([oldMsgId]).catch(() => {});
     return msgId;
   } finally {
     try { fs.unlinkSync(filePath); } catch {}
   }
 };
 
-TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, json: IndexJson, tmpDir: string, masterKey?: Buffer | null): Promise<number> {
+TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, json: IndexJson, tmpDir: string, masterKey?: Buffer | null, oldMsgId?: number | null): Promise<number> {
   if (json?.meta?.vault && !masterKey) {
     throw new Error('Recusado backup em texto claro com cofre configurado (masterKey ausente).');
   }
@@ -42,11 +45,11 @@ TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, j
       const kdfTag = Buffer.from(JSON.stringify({ s: json.meta.vault.salt, p: json.meta.vault.scryptParams })).toString('base64url');
       caption += ` kdf:${kdfTag}`;
     }
-    return this._uploadAndPinIndex(filePath, ENC_INDEX_FILE_NAME, caption);
+    return this._uploadAndPinIndex(filePath, ENC_INDEX_FILE_NAME, caption, oldMsgId);
   }
   const filePath = path.join(tmpDir, INDEX_FILE_NAME);
   fs.writeFileSync(filePath, JSON.stringify(json));
-  return this._uploadAndPinIndex(filePath, INDEX_FILE_NAME, `${CHANNEL_MARK} índice rev ${json.rev}`);
+  return this._uploadAndPinIndex(filePath, INDEX_FILE_NAME, `${CHANNEL_MARK} índice rev ${json.rev}`, oldMsgId);
 };
 
 TelegramStorage.prototype._findLatestIndexMessage = async function (this: TelegramStorage): Promise<TgMessage | null> {
@@ -67,11 +70,21 @@ TelegramStorage.prototype.findLatestIndex = async function (this: TelegramStorag
   const best = await this._findLatestIndexMessage();
   if (!best) return null;
   if (knownMsgId && best.id === knownMsgId) return { msgId: best.id, same: true };
-  const buf = Buffer.from(await this.client.downloadMedia(best, {}));
   const kdf = parseKdfTag(best.message);
-  if (cryptoMod.isEncryptedIndexPayload(buf)) {
-    if (!masterKey) return { msgId: best.id, locked: true, rawBuf: buf, kdf };
-    return { msgId: best.id, data: cryptoMod.decryptIndexPayload(masterKey, buf), encrypted: true };
+  // A truncated download has no magic and fails JSON.parse. Retry the download
+  // once; if the payload is still unreadable, return null so callers degrade
+  // gracefully (ambiguous / false) instead of throwing every sync cycle.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const buf = Buffer.from(await this.client.downloadMedia(best, {}));
+    if (cryptoMod.isEncryptedIndexPayload(buf)) {
+      if (!masterKey) return { msgId: best.id, locked: true, rawBuf: buf, kdf };
+      return { msgId: best.id, data: cryptoMod.decryptIndexPayload(masterKey, buf), encrypted: true };
+    }
+    try {
+      return { msgId: best.id, data: JSON.parse(buf.toString('utf8')) as IndexJson, encrypted: false };
+    } catch {
+      if (attempt === 1) return null;
+    }
   }
-  return { msgId: best.id, data: JSON.parse(buf.toString('utf8')) as IndexJson, encrypted: false };
+  return null;
 };

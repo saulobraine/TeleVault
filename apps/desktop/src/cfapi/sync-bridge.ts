@@ -290,7 +290,18 @@ export class CfApiSyncBridge {
   /** Writes the placeholder state; a rejection here must leave the path dirty. */
   private async _writePlaceholder(path: string, state: SyncState): Promise<void> {
     if (state === 'unknown') return;
-    await this._cfg.placeholders.setInSyncState(path, this._cfg.toCfInSyncState(state));
+    try {
+      await this._cfg.placeholders.setInSyncState(path, this._cfg.toCfInSyncState(state));
+    } catch (e) {
+      // 0x80070178 (ERROR_NOT_A_CLOUD_FILE): the path stopped being a placeholder
+      // between observation and write. Nothing to mark; not a failure.
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes('80070178') || /arquivo n[ãa]o [ée]/i.test(msg) || /not a cloud file/i.test(msg)) {
+        this._cfg.log('CfApi sync: setInSyncState ignorado (não é placeholder):', path, msg);
+        return;
+      }
+      throw e;
+    }
   }
 
   /** Replays one dirty path with its original operation kind for a foreground job retry. */

@@ -123,11 +123,11 @@ export function runBackupNow(engine: Engine): Promise<void> {
       }
       const oldMsgId = engine.config.lastBackupMsgId;
       const json = engine.index.toJSON();
-      const newMsgId = await engine.tg!.backupIndex(json, path.join(engine.dataDir, 'temp'), key);
+      // backupIndex deletes the previous index message after pinning the new one.
+      const newMsgId = await engine.tg!.backupIndex(json, path.join(engine.dataDir, 'temp'), key, oldMsgId);
       engine.config.lastBackupMsgId = newMsgId;
       engine.saveConfig(engine.config);
       engine.syncCoordinator.writeBase(json);
-      if (oldMsgId && oldMsgId !== newMsgId) await engine.tg!.deleteMessages([oldMsgId]).catch(() => {});
       engine.log('Índice salvo no Telegram (rev', `${engine.index.rev}).`);
     } finally {
       engine._backingUp = false;

@@ -77,7 +77,7 @@ export interface LocalFileEntry {
 /** Minimal Telegram surface used by the runtime (real TelegramStorage matches). */
 export interface HeadlessTelegram {
   findLatestIndex(knownMsgId: number | null, masterKey: Buffer): Promise<FindIndexResult | null>;
-  backupIndex(json: IndexJson, tmpDir: string, masterKey: Buffer): Promise<number>;
+  backupIndex(json: IndexJson, tmpDir: string, masterKey: Buffer, oldMsgId?: number | null): Promise<number>;
   disconnect(): Promise<void>;
 }
 
@@ -457,7 +457,7 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
 
     let msgId: number;
     try {
-      msgId = await opts.telegram.backupIndex(plan.json, opts.tempDir, masterKey);
+      msgId = await opts.telegram.backupIndex(plan.json, opts.tempDir, masterKey, remoteCache ? remoteCache.msgId : null);
     } catch (error) {
       // Ambiguous: the new index may or may not have published. Keep every part.
       return { status: 'ambiguous', reason: errorCode(error) };

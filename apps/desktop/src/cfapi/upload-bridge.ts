@@ -6,7 +6,7 @@
 // this module cannot create a cycle with src/cfapi.ts.
 
 import fs = require('node:fs');
-import type { Readable } from 'node:stream';
+import { pipeline, type Readable } from 'node:stream';
 import http = require('node:http');
 import crypto = require('node:crypto');
 import { encryptedSizeForPlain } from '../crypto';
@@ -78,6 +78,16 @@ function assertOk(status: number, method: string, remotePath: string): void {
   throw new Error(`DriveServer respondeu ${status} a ${method} ${remotePath}.`);
 }
 
+/** Floor used to size a per-request timeout: 2 MB/s. */
+export const MIN_TRANSFER_BPS = 2 * 1024 * 1024;
+
+/** Request timeout grows with the body so a large file is not cut mid-upload. */
+export function requestTimeoutMs(configuredMs: number | undefined, contentLength: number | undefined): number {
+  const base = configuredMs ?? 120_000;
+  if (!contentLength || contentLength <= 0) return base;
+  return Math.max(base, Math.ceil(contentLength / MIN_TRANSFER_BPS) * 1000);
+}
+
 /** WebDAV client for the loopback DriveServer: upload, delete, move, state. */
 export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
   private readonly _cfg: CfApiRemoteBridgeConfig;
@@ -102,6 +112,7 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
     const res = await this._send('PUT', remote, {
       stream: opened ? opened.stream : fs.createReadStream(absPath),
       headers,
+      contentLength: size,
     });
     assertOk(res.status, 'PUT', remote);
     return { fileId: stableFileId(remote), encSize: encryptedSizeForPlain(size), size };
@@ -135,6 +146,7 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
     const res = await this._send('PUT', remote, {
       stream: fs.createReadStream(localPath),
       headers: { 'Content-Length': size },
+      contentLength: size,
     });
     assertOk(res.status, 'PUT', remote);
     return { fileId: stableFileId(remote), encSize: encryptedSizeForPlain(size), size };
@@ -142,7 +154,18 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
 
   /** CF_IN_SYNC_STATE_* for one placeholder; the sidecar owns the cldapi call. */
   async setInSyncState(absPath: string, state: number): Promise<void> {
-    await this._cfg.send({ action: 'setInSyncState', path: absPath, state });
+    try {
+      await this._cfg.send({ action: 'setInSyncState', path: absPath, state });
+    } catch (e) {
+      // 0x80070178 (ERROR_NOT_A_CLOUD_FILE): path is no longer a placeholder,
+      // which is not an error for us. Swallow it, surface everything else.
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes('80070178') || /arquivo n[ãa]o [ée]/i.test(msg) || /not a cloud file/i.test(msg)) {
+        this._cfg.log?.('CfApi: setInSyncState ignorado (não é placeholder):', absPath, msg);
+        return;
+      }
+      throw e;
+    }
   }
 
   private async _statSize(absPath: string): Promise<number> {
@@ -199,22 +222,25 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
   private _send(
     method: string,
     remotePath: string,
-    opts: { stream?: Readable; headers?: Record<string, string | number> } = {},
+    opts: { stream?: Readable; headers?: Record<string, string | number>; contentLength?: number } = {},
   ): Promise<HttpResult> {
     const url = new URL(encodeRemotePath(remotePath), this._cfg.baseUrl);
-    const timeoutMs = this._timeoutMs;
+    const timeoutMs = requestTimeoutMs(this._timeoutMs, opts.contentLength);
     return new Promise<HttpResult>((resolve, reject) => {
       let settled = false;
       const finish = (fn: (v: HttpResult) => void, value: HttpResult): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        if (opts.stream) opts.stream.destroy();
         fn(value);
       };
       const fail = (err: Error): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        // A destroyed request must also release the file handle behind the body.
+        if (opts.stream) opts.stream.destroy();
         reject(err);
       };
       const timer = setTimeout(() => {
@@ -241,8 +267,10 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         req.end();
         return;
       }
-      opts.stream.on('error', (e) => req.destroy(e));
-      opts.stream.pipe(req);
+      // pipeline destroys both ends on either error, so a timeout never leaks the fd.
+      pipeline(opts.stream, req, (err) => {
+        if (err) fail(err instanceof Error ? err : new Error(String(err)));
+      });
     });
   }
 }
