@@ -54,6 +54,13 @@ async function handlePutFailure(
   }
 }
 
+function sourceMtimeMs(req: IncomingMessage): number | undefined {
+  const header = req.headers['x-televault-source-mtime-ms'];
+  if (typeof header !== 'string') return undefined;
+  const value = Number(header);
+  return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
 export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: ServerResponse, reqPath: string): Promise<void> {
   const check = validatePutTarget(ctx, req, res, reqPath);
   if (!check.ok) return;
@@ -169,6 +176,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
       parts: state.uploadedParts,
       fileId: state.fileId,
       wrappedKey: state.wrappedKey!,
+      mtime: sourceMtimeMs(req),
     });
     indexCommitted = true;
     await createCheckpointStore(ctx).remove(reqPath);
@@ -200,5 +208,15 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     fileKey.fill(0);
     state.fileKey.fill(0);
     cleanupPutParts(ctx, state.partsMeta);
+    // Content is safely in the cloud, so the local copy may now be dehydrated
+    // if it no longer fits cacheSizeGB. Only a committed upload asks for this;
+    // a failed one leaves the file untouched.
+    if (indexCommitted) {
+      try {
+        ctx.requestCacheReclaim?.('upload');
+      } catch {
+        // Never let space accounting fail a completed upload.
+      }
+    }
   }
 }

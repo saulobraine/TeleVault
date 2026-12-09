@@ -139,8 +139,10 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
     // same handle: never reopen by path, so a name swap after the check cannot divert.
     const opened = conditions?.openStream ? await conditions.openStream() : null;
     const size = opened ? opened.size : await this._statSize(absPath);
+    const sourceMtimeMs = await this._statMtimeMs(absPath);
     await this._ensureParentDirectories(remote);
     const headers: Record<string, string | number> = { 'Content-Length': size };
+    if (sourceMtimeMs !== undefined) headers['X-TeleVault-Source-Mtime-Ms'] = sourceMtimeMs;
     if (conditions && Object.prototype.hasOwnProperty.call(conditions, 'expectedIndexVersion')) {
       headers['X-TeleVault-Expected-Index-Version'] = conditions.expectedIndexVersion ?? 'absent';
     }
@@ -200,6 +202,15 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         return;
       }
       throw e;
+    }
+  }
+
+  private async _statMtimeMs(absPath: string): Promise<number | undefined> {
+    try {
+      const value = Math.trunc((await fs.promises.stat(absPath)).mtimeMs);
+      return Number.isFinite(value) && value >= 0 ? value : undefined;
+    } catch {
+      return undefined;
     }
   }
 

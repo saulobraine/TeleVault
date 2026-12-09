@@ -10,6 +10,9 @@ import { cleanupTempFiles as cleanupOrphanTempFiles } from './temp-files';
 import { deleteOrphanParts } from './orphans';
 import { createTracker } from './tracker';
 import { dispatchMethod } from './router';
+
+/** Quiet window after the last transfer before the cache is re-evaluated. */
+const DEFAULT_RECLAIM_DEBOUNCE_MS = 8000;
 import { isAuthorized, rawPathname, stripTokenPrefix } from './paths';
 import { ERROR_STATUS_MAP } from './constants';
 import type {
@@ -63,6 +66,11 @@ export class DriveServer implements DriveContext {
   server: http.Server | null;
   port: number;
   lastRequestAt: number;
+  /** Coalesced post-transfer cache reclaim (see requestCacheReclaim). */
+  requestCacheReclaim?: (reason: 'upload' | 'download') => void;
+  private _reclaimTimer: ReturnType<typeof setTimeout> | null;
+  private _reclaimHook: ((reason: 'upload' | 'download') => void) | null;
+  private _reclaimDebounceMs: number;
 
   constructor({
     index,
@@ -79,6 +87,7 @@ export class DriveServer implements DriveContext {
     maxUploads,
     checkpointDir,
     preserveReplacedParts,
+    reclaimDebounceMs,
   }: DriveServerOptions) {
     this.index = index;
     this.hooks = hooks || {};
@@ -90,6 +99,10 @@ export class DriveServer implements DriveContext {
     this.log = log || (() => {});
     this.onActivity = onActivity || (() => {});
     this.onTransferComplete = typeof onTransferComplete === 'function' ? onTransferComplete : () => {};
+    this._reclaimTimer = null;
+    this._reclaimHook = null;
+    this._reclaimDebounceMs = Math.max(0, Number(reclaimDebounceMs) || DEFAULT_RECLAIM_DEBOUNCE_MS);
+    this.requestCacheReclaim = (reason: 'upload' | 'download'): void => this._scheduleReclaim(reason);
     this.getMasterKey = typeof getMasterKey === 'function' ? getMasterKey : () => null;
     this.getVaultEpoch = typeof getVaultEpoch === 'function' ? getVaultEpoch : () => 0;
     this.getPartSizeMib = typeof getPartSizeMib === 'function' ? getPartSizeMib : () => 20;
@@ -118,6 +131,31 @@ export class DriveServer implements DriveContext {
 
   cleanupTempFiles(): { arquivos: number; bytes: number } {
     return cleanupOrphanTempFiles(this.tmpDir, this._tmpInUse, this.log);
+  }
+
+  /** Registers the callback that actually reclaims cache space. */
+  setCacheReclaimHook(hook: ((reason: 'upload' | 'download') => void) | null): void {
+    this._reclaimHook = hook;
+  }
+
+  /**
+   * Debounces the post-transfer reclaim. A 300-file batch fires hundreds of
+   * completions; one evaluation after the last is enough and keeps the dehydrate
+   * RPCs from competing with the transfers themselves.
+   */
+  private _scheduleReclaim(reason: 'upload' | 'download'): void {
+    if (!this._reclaimHook) return;
+    if (this._reclaimTimer) clearTimeout(this._reclaimTimer);
+    this._reclaimTimer = setTimeout(() => {
+      this._reclaimTimer = null;
+      try {
+        this._reclaimHook?.(reason);
+      } catch (err) {
+        // Cache housekeeping must never surface as a transfer failure.
+        this.log('Falha ao liberar espaço em disco:', (err as Error).message);
+      }
+    }, this._reclaimDebounceMs);
+    if (typeof this._reclaimTimer.unref === 'function') this._reclaimTimer.unref();
   }
 
   /** Drops Telegram parts no longer referenced by the index (coordinator contract). */

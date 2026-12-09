@@ -396,7 +396,10 @@ function classify(
     if (localChanged && remoteChanged) return { status: 'conflict', reason: 'both-sides-changed-from-base' };
     if (localChanged) return { status: 'upload-eligible', reason: 'local-changed-remote-still-at-base' };
     if (remoteChanged) return { status: 'unchanged', reason: 'remote-only-change-not-uploaded-in-this-direction' };
-    return { status: 'conflict', reason: 'fingerprints-disagree-with-base' };
+    // Neither side moved from its own recorded base: the fingerprint
+    // divergence is the known base divergence (e.g. legacy nodes carrying
+    // commit-time mtime instead of source mtime), not a new conflict.
+    return { status: 'unchanged', reason: 'both-sides-at-recorded-bases' };
   }
 
   if (!remote) return { status: 'skipped-unknown', reason: 'remote-index-entry-absent' };

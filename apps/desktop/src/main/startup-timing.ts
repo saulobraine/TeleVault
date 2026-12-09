@@ -16,7 +16,8 @@ export function createBoundedStartupFallback(filePath: string, maxBytes = 16 * 1
   return {
     log: (line) => {
       try {
-        const safeLine = `${line.replace(/[\r\n]/g, ' ').slice(0, 512)}\n`;
+        const flatLine = line.replace(/[\r\n]/g, ' ').replaceAll('[...truncated...]', '[..truncated..]');
+        const safeLine = `${flatLine.length > 512 ? `${flatLine.slice(0, 340)} [...truncated...] ${flatLine.slice(-127)}` : flatLine}\n`;
         try {
           if (fs.statSync(filePath).size + Buffer.byteLength(safeLine, 'utf8') > limit) fs.writeFileSync(filePath, '', { mode: 0o600 });
         } catch {
@@ -28,16 +29,26 @@ export function createBoundedStartupFallback(filePath: string, maxBytes = 16 * 1
       }
     },
     clear: () => {
+      // O pid é a identidade do arquivo: sob pid reciclado, o clear do boot seguinte bem-sucedido apaga o diagnóstico do boot anterior — resíduo aceito (teste 'fallback de boot com pid reciclado soma ao diagnostico anterior e o clear do novo boot o remove' em startup-timing.test.js).
       try { fs.rmSync(filePath, { force: true }); } catch { /* best-effort cleanup */ }
     },
     archiveAndClear: (destinationPath) => {
       try {
         const diagnostics = fs.readFileSync(filePath);
         fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
-        // Never replace another diagnostic, even if a destination already exists.
-        fs.writeFileSync(destinationPath, diagnostics, { flag: 'wx', mode: 0o600 });
-        fs.rmSync(filePath, { force: true });
-        return true;
+        let candidate = destinationPath;
+        for (let attempt = 1; attempt <= 100; attempt += 1) {
+          try {
+            fs.writeFileSync(candidate, diagnostics, { flag: 'wx', mode: 0o600 });
+            fs.rmSync(filePath, { force: true });
+            return true;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+            candidate = destinationPath.replace(/\.log$/, `-${attempt + 1}.log`);
+            if (candidate === destinationPath) candidate = `${destinationPath}-${attempt + 1}`;
+          }
+        }
+        return false;
       } catch {
         // Preserve the fallback when it could not be archived safely.
         return false;

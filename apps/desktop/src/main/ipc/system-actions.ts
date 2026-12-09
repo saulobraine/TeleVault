@@ -60,7 +60,11 @@ export async function handleOpenLegacyProfileFolder(ctx: IpcContext): Promise<{ 
   const legacyPath = ctx.bootstrap.getLegacyUserDataPath();
   if (!legacyPath) return { opened: false, error: 'Nenhum perfil anterior foi redirecionado.' };
   const openError = await shell.openPath(legacyPath);
-  return openError ? { opened: false, error: openError } : { opened: true };
+  if (openError) {
+    ctx.engine.log('openLegacyProfileFolder: ' + openError);
+    return { opened: false, error: 'Não foi possível abrir a pasta do perfil anterior.' };
+  }
+  return { opened: true };
 }
 
 export async function handleWinMinimize(ctx: IpcContext): Promise<{ ok: boolean }> {
@@ -134,7 +138,8 @@ export async function handleExportarLogs(ctx: IpcContext): Promise<{ ok: boolean
     await fs.promises.writeFile(filePath, logs.join('\n'), 'utf8');
     return { ok: true, path: filePath };
   } catch (err: unknown) {
-    return { ok: false, error: String(err) };
+    ctx.engine.log('exportarLogs: ' + String(err));
+    return { ok: false, error: 'Não foi possível exportar os logs.' };
   }
 }
 
@@ -167,7 +172,8 @@ export async function handleAuditoriaExportar(
     await fs.promises.writeFile(filePath, JSON.stringify(events, null, 2), 'utf8');
     return { ok: true, path: filePath };
   } catch (err: unknown) {
-    return { ok: false, error: String(err) };
+    ctx.engine.log('auditoriaExportar: ' + String(err));
+    return { ok: false, error: 'Não foi possível exportar a auditoria.' };
   }
 }
 
@@ -316,7 +322,8 @@ export async function handleAbrirDados(ctx: IpcContext): Promise<{ ok: boolean; 
     await shell.openPath(dataDir);
     return { ok: true };
   } catch (err: unknown) {
-    return { ok: false, error: String(err) };
+    ctx.engine.log('abrirDados: ' + String(err));
+    return { ok: false, error: 'Não foi possível abrir a pasta de dados.' };
   }
 }
 

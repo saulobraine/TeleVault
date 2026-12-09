@@ -268,6 +268,11 @@ function mapBaseEntries(base: IndexJson | null): SyncSnapshotEntry[] {
   });
 }
 
+/** True when the module is running out of a packaged app.asar tree. */
+export function isPackagedAppPath(appPath: string): boolean {
+  return appPath.split(/[\\/]/).some((segment) => segment.endsWith('.asar'));
+}
+
 export function buildReadOnlySidecarWithDeps(
   isolatedUserDataPath: string,
   runBuild: (args: { crateDir: string; manifestPath: string; cargoTargetDir: string }) => { status: number | null; error?: unknown },
@@ -275,6 +280,7 @@ export function buildReadOnlySidecarWithDeps(
   sourceDir = path.resolve(__dirname, '..', '..', 'vendor', 'televault-cfapi'),
 ): string {
   const crateDir = path.resolve(sourceDir);
+  if (isPackagedAppPath(crateDir)) throw new Error('preview-only-dev-only');
   const manifestPath = path.join(crateDir, 'Cargo.toml');
   const cargoTargetDir = path.join(isolatedUserDataPath, `cargo-target-${process.pid}-${randomUUID()}`);
   const outputExe = path.join(cargoTargetDir, 'release', 'televault-cfapi.exe');

@@ -37,6 +37,7 @@ async function startServer(handler) {
         contentLength: req.headers['content-length'],
         destination: req.headers.destination,
         expectedIndexVersion: req.headers['x-televault-expected-index-version'],
+        sourceMtimeMs: req.headers['x-televault-source-mtime-ms'],
         bytes: Buffer.concat(chunks).length,
       };
       seen.push(record);
@@ -367,4 +368,21 @@ test('upload-bridge: a stalled server hits the configured timeout', async () => 
     stuck.close(resolve);
   });
   await srv.close();
+});
+
+test('upload-bridge envia o mtime do arquivo-fonte no header X-TeleVault-Source-Mtime-Ms', async () => {
+  const srv = await startServer(() => ({ status: 201 }));
+  const dir = tmpDir();
+  try {
+    const file = path.join(dir, 'dated.txt');
+    fs.writeFileSync(file, 'dated');
+    const when = new Date(1700000000000);
+    fs.utimesSync(file, when, when);
+    const bridge = makeBridge(srv.baseUrl, { syncRootPath: dir });
+    await bridge.uploadFile(file);
+    assert.equal(srv.seen[0].sourceMtimeMs, '1700000000000');
+  } finally {
+    await srv.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

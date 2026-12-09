@@ -98,6 +98,38 @@ function resolveNodeSize(node: IndexNode): number {
   return (node.parts ?? []).reduce((sum, part) => sum + (part.size ?? 0), 0);
 }
 
+/**
+ * Classifies one indexed file against what is on disk.
+ *
+ * - `absent`:     not on disk; a normal placeholder must be created.
+ * - `placeholder`: already a CFAPI placeholder; nothing to do.
+ * - `loose`:      on disk as an ordinary file but the index already lists it.
+ *                 It must be CONVERTED, never overwritten, or its Explorer
+ *                 status icon can never be correct.
+ */
+export type DiskPlaceholderState = 'absent' | 'placeholder' | 'loose';
+
+/**
+ * Build a file's placeholder, or report that the on-disk copy needs converting.
+ *
+ * `exists` and `isPlaceholder` are injected so the decision is testable without
+ * a Windows mount. A file absent from the index never reaches this function, so
+ * a genuinely new local file is never converted by mistake.
+ */
+export function classifyDiskPlaceholder(
+  ph: PlaceholderInfo,
+  exists: (relPath: string) => boolean,
+  isPlaceholder: (relPath: string) => boolean,
+): DiskPlaceholderState {
+  if (ph.isDir) return 'absent';
+  if (!exists(ph.path)) return 'absent';
+  return isPlaceholder(ph.path) ? 'placeholder' : 'loose';
+}
+
+export function toConvertPlaceholderCommand(ph: PlaceholderInfo): Record<string, unknown> {
+  return { action: 'convertFileToPlaceholder', path: ph.path };
+}
+
 export function toFetchPlaceholderEntry(node: IndexNode): FetchPlaceholderEntry {
   const name = node.path.split('/').filter(Boolean).pop() ?? '';
   const mtimeMs = typeof node.mtime === 'number' && Number.isFinite(node.mtime) ? node.mtime : 0;
@@ -246,12 +278,37 @@ export function toCreatePlaceholderCommand(ph: PlaceholderInfo): Record<string, 
   };
 }
 
-/** Build level-1 placeholders only; deep subdirectories populate via fetchPlaceholders RPC. */
+/**
+ * Build placeholders for the WHOLE tree, parents before children.
+ *
+ * Only the root used to be enumerated, so the 8 top-level entries got
+ * placeholders and the other ~14k nodes stayed invisible: Windows only asks for
+ * fetchPlaceholders inside a directory it already recognises as a placeholder,
+ * so a directory without one never gets populated.
+ *
+ * Depth-first, level by level, keeps parents ahead of their children. Files are
+ * skipped when they carry no parts (nothing to hydrate) — their parent directory
+ * placeholder is still emitted, so the folder shows up in Explorer.
+ */
 export function buildPlaceholdersFromIndex(indexStore: TypedIndexStore): PlaceholderInfo[] {
   const result: PlaceholderInfo[] = [];
-  for (const node of indexStore.list('/')) {
-    const placeholder = toTopLevelPlaceholder(node);
-    if (placeholder) result.push(placeholder);
-  }
+  const visited = new Set<string>();
+  const walk = (dirPath: string): void => {
+    const key = dirPath.replace(/[\\/]+$/, '') || '/';
+    if (visited.has(key)) return;
+    visited.add(key);
+    for (const node of indexStore.list(key)) {
+      if (node.type === 'dir') {
+        // Emit the directory first, then descend: parents before children.
+        const placeholder = toTopLevelPlaceholder(node);
+        if (placeholder) result.push(placeholder);
+        walk(node.path);
+        continue;
+      }
+      const placeholder = toTopLevelPlaceholder(node);
+      if (placeholder) result.push(placeholder);
+    }
+  };
+  walk('/');
   return result;
 }

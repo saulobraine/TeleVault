@@ -55,6 +55,36 @@ function err(error: string): { ok: false; error: string } {
   return { ok: false, error };
 }
 
+/** Fixed short UI copy for known error codes/names; anything else is generic. */
+const UI_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  SyncPausedError: 'Sincronização pausada.',
+  HeadlessSyncBlockedError: 'Operação bloqueada pela sincronização headless.',
+  IndexCorruptedError: 'Índice corrompido. Restaure o backup para continuar.',
+  INDEX_CORRUPTED: 'Índice corrompido. Restaure o backup para continuar.',
+  ELOCKED: 'Recurso ocupado por outra operação. Tente novamente.',
+  EINVAL: 'Dados inválidos para esta operação.',
+  SyncJobBusyError: 'Sincronização ocupada no momento. Tente novamente.',
+  IndexDecompressTooLargeError: 'Índice excede o limite de processamento.',
+  ERR_INDEX_DECOMPRESS_TOO_LARGE: 'Índice excede o limite de processamento.',
+  SyncPlanInputError: 'Dados inválidos para o plano de sincronização.',
+};
+
+const GENERIC_UI_ERROR = 'Erro na operação.';
+
+/**
+ * Sanitizes the UI copy of a thrown error. Raw messages routinely embed
+ * absolute paths and internal detail that must never reach the renderer —
+ * the full message is already preserved in the server log line below.
+ * Catalog texts returned as { ok: false, error } never reach this function.
+ */
+export function uiErrorMessage(error: unknown): string {
+  const code = error && typeof error === 'object' && 'code' in error
+    ? String((error as { code?: unknown }).code).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 48)
+    : '';
+  const name = error instanceof Error ? error.name : '';
+  return UI_ERROR_MESSAGES[name] ?? UI_ERROR_MESSAGES[code] ?? GENERIC_UI_ERROR;
+}
+
 /** Fields whose values must never reach a log file. */
 const thumbnailRequests = new Map<string, AbortController>();
 const thumbnailCancelListener = (_event: Electron.IpcMainEvent, requestId: unknown): void => {
@@ -108,7 +138,7 @@ export function registerEnveloped<T>(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       log(`[IPC] ← ${channel} erro ${Date.now() - startedAt}ms: ${message}`);
-      return err(message);
+      return err(uiErrorMessage(error));
     }
   });
 }
@@ -185,7 +215,7 @@ export function setupIpcHandlers(
     ipc.removeListener?.('cancelFileThumbnail', thumbnailCancelListener);
     ipc.on('cancelFileThumbnail', thumbnailCancelListener);
   }
-  ipc.handle('getFileThumbnail', async (_event: IpcMainInvokeEvent, rawPath: string, requestId: string) => {
+  register('getFileThumbnail', async (rawPath: string, requestId: string) => {
     const startedAt = Date.now();
     log('[IPC] → getFileThumbnail [path redacted]');
     if (typeof requestId !== 'string' || requestId.length > 128) {
@@ -349,14 +379,17 @@ async function handleInstalarWinfsp(ctx: IpcContext): Promise<{ ok: boolean; err
       await shell.openExternal('https://winfsp.dev/rel/');
       return { ok: true };
     } catch (err: unknown) {
-      return { ok: false, error: String(err) };
+      ctx.engine.log('instalarWinfsp fallback: ' + String(err));
+      return { ok: false, error: 'Não foi possível abrir a página do WinFsp.' };
     }
   }
   try {
     const res = await runCommand('msiexec', ['/i', msiPath, '/qb', '/norestart']);
-    return res.ok ? { ok: true } : { ok: false, error: res.out.trim() || 'msiexec falhou.' };
+    if (!res.ok) ctx.engine.log('instalarWinfsp msiexec: ' + res.out);
+    return res.ok ? { ok: true } : { ok: false, error: 'msiexec falhou.' };
   } catch (err: unknown) {
-    return { ok: false, error: String(err) };
+    ctx.engine.log('instalarWinfsp: ' + String(err));
+    return { ok: false, error: 'Não foi possível instalar o WinFsp.' };
   }
 }
 

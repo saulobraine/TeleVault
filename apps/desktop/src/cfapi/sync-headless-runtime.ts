@@ -42,6 +42,7 @@ import type { SyncJobOperationResult, SyncJobSnapshot, SyncJobStartResult } from
 import type { SyncMetadataProbe, SyncPlan, SyncPlanRequest, SyncPlannerSnapshot, SyncSnapshotEntry } from './sync-planner';
 import { isExcludedPath } from './sync-exclude';
 import { planPublication } from './sync-publish';
+import { baseEntryFromIndexNode, diskEntryToSnapshotEntry, indexNodeEntry, localIndexEntryFromNode } from './sync-snapshot';
 import type { TouchedUpload } from './sync-publish';
 import { readInstalledProfileReadOnly } from './sync-profile-read';
 import { probeCloudFilesAncestorAsync, probeProfileFileSafetyAsync } from '../main/electron-user-data';
@@ -118,7 +119,10 @@ export function gateStreamUntilVerified(source: Readable, verify: () => Promise<
     if (sourceEnded) return;
     sourceEnded = true;
     verify().then(
-      (ok) => { if (ok) out.push(null); else out.destroy(Object.assign(new Error('local-file-mutated-during-upload'), { code: 'EVERIFYFAILED' })); },
+      (ok) => {
+        if (ok) { out.push(null); return; }
+        out.destroy(Object.assign(new Error('local-file-mutated-during-upload'), { code: 'EVERIFYFAILED' }));
+      },
       (err) => out.destroy(err instanceof Error ? err : new Error(String(err))),
     );
   });
@@ -263,30 +267,6 @@ function boundedJson(filePath: string): IndexJson | null {
   }
 }
 
-function indexNodeEntry(node: IndexNode): SyncSnapshotEntry {
-  const parts = Array.isArray(node.parts) ? node.parts : [];
-  const partSizesValid = parts.every((part) => Number.isSafeInteger(part.msgId) && part.msgId > 0
-    && !!part.chat && typeof part.chat.type === 'string'
-    && typeof part.size === 'number' && Number.isFinite(part.size) && part.size >= 0);
-  const size = typeof node.size === 'number' && Number.isFinite(node.size) && node.size >= 0
-    ? node.size
-    : parts.reduce((sum, part) => sum + (Number(part.size) || 0), 0);
-  const mtimeMs = typeof node.mtime === 'number' && Number.isFinite(node.mtime) && node.mtime >= 0 ? node.mtime : undefined;
-  const encryptedParts = parts.some((part) => typeof part.encSize === 'number' && part.encSize > (part.size || 0));
-  return {
-    path: node.path,
-    type: node.type === 'dir' ? 'dir' : 'file',
-    exists: true,
-    size,
-    mtimeMs,
-    fileId: node.fileId,
-    remoteVersion: indexNodeVersionToken(node),
-    metadataKnown: node.type === 'dir' || (mtimeMs !== undefined && partSizesValid
-      && (size === 0 || parts.length > 0)
-      && (!encryptedParts || (!!node.wrappedKey && typeof node.fileId === 'string' && node.fileId.length > 0))),
-  };
-}
-
 /**
  * Builds the headless runtime from already-provisioned deps. Kept side-effect free
  * beyond the injected adapters so tests can drive it with fakes (no network/FS).
@@ -328,6 +308,11 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
   })();
   let remoteCache: { msgId: number; json: IndexJson } | null = null;
   const touched = new Map<string, TouchedUpload>();
+  // Single-entry snapshot cache. The key proves every input that feeds the
+  // snapshot (root identity, proven remote msgId/rev, disk scan fingerprints,
+  // local index content, base nodes). Any missing proof disables the cache
+  // entirely and falls back to rebuilding exactly like before (fail-closed).
+  let snapshotCache: { key: string; snapshot: SyncPlannerSnapshot } | null = null;
 
   async function fetchRemote(): Promise<{ msgId: number; json: IndexJson }> {
     const result = await opts.telegram.findLatestIndex(remoteCache ? remoteCache.msgId : null, masterKey);
@@ -356,51 +341,76 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
     }
   }
 
+  function hashEntryList(label: string, lines: Iterable<string>): string {
+    const hash = crypto.createHash('sha256');
+    hash.update(label);
+    for (const line of lines) {
+      hash.update(line);
+      hash.update('\n');
+    }
+    return hash.digest('hex');
+  }
+
+  function snapshotCacheKey(
+    remote: { msgId: number; json: IndexJson },
+    disk: LocalFileEntry[],
+  ): string | null {
+    if (!opts.rootIdentity) return null;
+    try {
+      const diskHash = hashEntryList('disk', disk.map((entry) => `${entry.path}|${entry.size}|${entry.mtimeMs}`));
+      const indexHash = hashEntryList('index', [...opts.index.nodes.values()].map(
+        (node) => `${node.path}|${node.size}|${node.mtime}|${node.fileId ?? ''}|${indexNodeVersionToken(node)}`,
+      ));
+      const baseHash = hashEntryList('base', baseNodes.map(
+        (node) => `${node.path}|${node.size}|${node.mtime}|${node.fileId ?? ''}|${indexNodeVersionToken(node)}`,
+      ));
+      return [
+        root,
+        `${opts.rootIdentity.dev}:${opts.rootIdentity.ino}`,
+        String(remote.msgId),
+        String(remote.json.rev ?? ''),
+        diskHash,
+        indexHash,
+        baseHash,
+      ].join('|');
+    } catch {
+      return null;
+    }
+  }
+
   async function buildSnapshot(): Promise<SyncPlannerSnapshot> {
     await assertRootIdentity();
     const remote = await fetchRemote();
     const disk = await opts.scanLocal(root);
+    const cacheKey = snapshotCacheKey(remote, disk);
+    if (cacheKey && snapshotCache && snapshotCache.key === cacheKey) {
+      log('[headless] snapshot cache hit');
+      return snapshotCache.snapshot;
+    }
 
     const remoteEntries: SyncSnapshotEntry[] = (remote.json.nodes || [])
       .filter((node) => node.path !== '/')
       .map(indexNodeEntry);
-    const localEntries: SyncSnapshotEntry[] = disk.map((entry) => ({
+    const localEntries: SyncSnapshotEntry[] = disk.map((entry) => diskEntryToSnapshotEntry({
       path: entry.path,
       type: 'file',
-      exists: true,
       size: entry.size,
       mtimeMs: entry.mtimeMs,
       metadataKnown: true,
     }));
     const localIndexEntries: SyncSnapshotEntry[] = [...opts.index.nodes.values()]
       .filter((node) => node.path !== '/')
-      .map((node): SyncSnapshotEntry => ({
-        path: node.path,
-        type: node.type === 'dir' ? 'dir' : 'file',
-        exists: true,
-        size: typeof node.size === 'number' && Number.isFinite(node.size) ? node.size : undefined,
-        mtimeMs: typeof node.mtime === 'number' && Number.isFinite(node.mtime) ? node.mtime : undefined,
-        fileId: node.fileId,
-        remoteVersion: indexNodeVersionToken(node),
-        metadataKnown: true,
-      }));
+      .map(localIndexEntryFromNode);
     const baseEntries: SyncSnapshotEntry[] = baseNodes
       .filter((node) => node.path !== '/')
-      .map((node) => {
-        const entry = indexNodeEntry(node);
-        return {
-          ...entry,
-          localBase: { size: entry.size, mtimeMs: entry.mtimeMs },
-          remoteBase: { size: entry.size, mtimeMs: entry.mtimeMs },
-        };
-      });
+      .map(baseEntryFromIndexNode);
     const probes: SyncMetadataProbe[] = disk.map((entry) => ({
       path: entry.path,
       exists: true,
       isPlaceholder: false,
     }));
 
-    return {
+    const snapshot: SyncPlannerSnapshot = {
       syncRootPath: root,
       indexRevision: remote.msgId,
       remoteEntries,
@@ -411,6 +421,8 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
       // No registered CFAPI provider outside the app: absent cloud paths are never materialized.
       placeholderCreateAtomic: false,
     };
+    if (cacheKey) snapshotCache = { key: cacheKey, snapshot };
+    return snapshot;
   }
 
   async function getPlaceholder(relPath: string): Promise<SyncMetadataProbe | null> {
@@ -496,43 +508,69 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
   async function finalize(): Promise<PublicationReport> {
     if (touched.size === 0) return { status: 'no-uploads' };
     const touchedList = [...touched.values()];
-    let remoteJson: IndexJson;
+    let remoteJson: IndexJson = { nodes: [], meta: JSON.parse(JSON.stringify(seedMeta)) as IndexJson['meta'] };
     try {
       const latest = await opts.telegram.findLatestIndex(remoteCache ? remoteCache.msgId : null, masterKey);
       if (!latest) {
         if (baseNodes.length > 0) return { status: 'ambiguous', reason: 'remote-index-disappeared' };
         // First publication: keep the known vault identity rather than dropping it.
         remoteJson = { nodes: [], meta: JSON.parse(JSON.stringify(seedMeta)) as IndexJson['meta'] };
-      } else if (latest.locked) {
+      }
+      if (latest?.locked) {
         return { status: 'ambiguous', reason: 'remote-index-locked' };
-      } else if (latest.same) {
+      }
+      if (latest?.same) {
         if (!remoteCache) return { status: 'ambiguous', reason: 'remote-snapshot-unavailable' };
         remoteJson = remoteCache.json;
-      } else if (!latest.data || !Array.isArray(latest.data.nodes)) {
-        return { status: 'ambiguous', reason: 'remote-snapshot-invalid' };
-      } else {
-        remoteJson = latest.data;
+      }
+      if (latest && !latest.same) {
+        const data = latest.data;
+        if (!data || !Array.isArray(data.nodes)) {
+          return { status: 'ambiguous', reason: 'remote-snapshot-invalid' };
+        }
+        remoteJson = data;
       }
     } catch (error) {
       return { status: 'ambiguous', reason: errorCode(error) };
     }
 
-    const plan = planPublication(remoteJson, touchedList);
-    if (plan.status === 'conflict') return { status: 'conflict', path: plan.path, reason: plan.reason };
+    // Optimistic CAS: publish, then re-read the remote. If another writer
+    // landed after our upload, re-plan onto their index and publish again
+    // instead of silently winning by message-id order.
+    let currentRemoteJson = remoteJson;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const plan = planPublication(currentRemoteJson, touchedList);
+      if (plan.status === 'conflict') return { status: 'conflict', path: plan.path, reason: plan.reason };
 
-    let msgId: number;
-    try {
-      // oldMsgId null on purpose: headless publication only adds a new index and
-      // never deletes the previous one (see the single-writer note at the top).
-      msgId = await opts.telegram.backupIndex(plan.json, opts.tempDir, masterKey, null);
-    } catch (error) {
-      // Ambiguous: the new index may or may not have published. Keep every part.
-      return { status: 'ambiguous', reason: errorCode(error) };
+      let msgId: number;
+      try {
+        // oldMsgId null on purpose: headless publication only adds a new index and
+        // never deletes the previous one (see the single-writer note at the top).
+        msgId = await opts.telegram.backupIndex(plan.json, opts.tempDir, masterKey, null);
+      } catch (error) {
+        // Ambiguous: the new index may or may not have published. Keep every part.
+        return { status: 'ambiguous', reason: errorCode(error) };
+      }
+
+      let verify: Awaited<ReturnType<typeof opts.telegram.findLatestIndex>>;
+      try {
+        verify = await opts.telegram.findLatestIndex(msgId, masterKey);
+      } catch (error) {
+        return { status: 'ambiguous', reason: errorCode(error) };
+      }
+      if (!verify || verify.same) {
+        // Publication succeeded: this run must never publish the same touched set twice.
+        remoteCache = { msgId, json: plan.json };
+        touched.clear();
+        return { status: 'published', msgId, touchedPaths: plan.touchedPaths };
+      }
+      if (verify.locked || !verify.data || !Array.isArray(verify.data.nodes)) {
+        return { status: 'ambiguous', reason: 'remote-changed-after-publish-unreadable' };
+      }
+      currentRemoteJson = verify.data;
+      remoteCache = { msgId: verify.msgId, json: verify.data };
     }
-    // Publication succeeded: this run must never publish the same touched set twice.
-    remoteCache = { msgId, json: plan.json };
-    touched.clear();
-    return { status: 'published', msgId, touchedPaths: plan.touchedPaths };
+    return { status: 'conflict', path: touchedList[0].path, reason: 'remote-changed-after-publish' };
   }
 
   let closed = false;

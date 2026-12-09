@@ -475,7 +475,9 @@ test('backupNow serializado aguarda execução em andamento e aborta sem sobresc
   gate.resolve();
   await Promise.all([first, second]);
 
-  assert.equal(findCalls, 2);
+  // A terceira chamada é a verificação CAS pós-publish: ela falha (mock
+  // lança) e o backup fecha como inconclusivo-válido, sem sobrescrever.
+  assert.equal(findCalls, 3);
   assert.equal(publish.mock.callCount(), 1);
   assert.equal(engine.config.lastBackupMsgId, 1);
   assert.equal(storage.messages.size, 1);

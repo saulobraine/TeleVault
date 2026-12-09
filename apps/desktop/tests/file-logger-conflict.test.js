@@ -97,3 +97,38 @@ test('redactArgs mascara segredos em IPC e preserva campos de debug', () => {
   const clone = {}; clone.self = clone;
   assert.doesNotThrow(() => redactArgs([clone]), 'estrutura circular não pode quebrar o log');
 });
+
+test('FileLogger poda diagnosticos arquivados alem da retencao pela mesma janela', () => {
+  const dir = tempDir('tv-retention-archived-');
+  const now = new Date(2026, 11, 4, 12, 0, 0);
+  const old = now.getTime() - 20 * 86_400_000;
+  const recent = now.getTime() - 86_400_000;
+  const writeAged = (name, mtimeMs) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, 'arquivado\n');
+    fs.utimesSync(file, new Date(mtimeMs), new Date(mtimeMs));
+  };
+  writeAged('startup-lock-111.log', old);
+  writeAged('startup-lock-222.log', recent);
+  writeAged('startup-diagnostics-333.log', old);
+  writeAged('startup-diagnostics-444.log', now.getTime());
+  writeAged('televault-startup-diagnostics-555.log', old);
+  writeAged('outro-arquivo.log', old);
+  const staleMain = path.join(dir, 'main-2026-11-01.log');
+  fs.writeFileSync(staleMain, 'velho\n');
+  const freshMain = path.join(dir, 'main-2026-12-04.log');
+  fs.writeFileSync(freshMain, 'hoje\n');
+
+  new FileLogger({ logDir: dir, prefix: 'main', retentionDays: 7, now: () => now });
+
+  assert.equal(fs.existsSync(path.join(dir, 'startup-lock-111.log')), false, 'startup-lock antigo podado');
+  assert.equal(fs.existsSync(path.join(dir, 'startup-lock-222.log')), true, 'startup-lock recente fica');
+  assert.equal(fs.existsSync(path.join(dir, 'startup-diagnostics-333.log')), false, 'diagnostics antigo podado');
+  assert.equal(fs.existsSync(path.join(dir, 'startup-diagnostics-444.log')), true, 'diagnostics do boot atual nunca podado no proprio boot');
+  assert.equal(fs.existsSync(path.join(dir, 'televault-startup-diagnostics-555.log')), false, 'diagnostics arquivado com nome real podado');
+  assert.equal(fs.existsSync(path.join(dir, 'outro-arquivo.log')), true, 'fora dos prefixos arquivados nao toca');
+  assert.equal(fs.existsSync(staleMain), false, 'main- antigo continua podado');
+  assert.equal(fs.existsSync(freshMain), true, 'main- de hoje intocado');
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});

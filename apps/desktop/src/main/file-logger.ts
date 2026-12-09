@@ -83,10 +83,15 @@ export class FileLogger {
     try {
       const cutoff = this._now().getTime() - this._retentionDays * 86_400_000;
       for (const name of fs.readdirSync(this._dir)) {
-        if (!name.startsWith(`${this._prefix}-`) || !name.endsWith('.log')) continue;
-        const stamp = name.slice(this._prefix.length + 1, -4);
-        const when = Date.parse(`${stamp}T00:00:00`);
-        if (Number.isNaN(when) || when >= cutoff) continue;
+        if (!name.endsWith('.log')) continue;
+        if (name.startsWith(`${this._prefix}-`)) {
+          const stamp = name.slice(this._prefix.length + 1, -4);
+          const when = Date.parse(`${stamp}T00:00:00`);
+          if (Number.isNaN(when) || when >= cutoff) continue;
+          fs.rmSync(path.join(this._dir, name), { force: true });
+          continue;
+        }
+        if (!this._isStaleArchivedDiagnostic(name, cutoff)) continue;
         fs.rmSync(path.join(this._dir, name), { force: true });
       }
     } catch {
@@ -94,7 +99,20 @@ export class FileLogger {
     }
   }
 
+  private _isStaleArchivedDiagnostic(name: string, cutoff: number): boolean {
+    if (!isArchivedDiagnosticName(name)) return false;
+    try {
+      return fs.statSync(path.join(this._dir, name)).mtimeMs < cutoff;
+    } catch {
+      return false;
+    }
+  }
+
   private _pathFor(stamp: string): string {
     return path.join(this._dir, `${this._prefix}-${stamp}.log`);
   }
+}
+
+function isArchivedDiagnosticName(name: string): boolean {
+  return name.startsWith('startup-lock-') || name.startsWith('startup-diagnostics-') || name.startsWith('televault-startup-diagnostics-');
 }

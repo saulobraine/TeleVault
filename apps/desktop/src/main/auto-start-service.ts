@@ -12,10 +12,12 @@ const DESKTOP_ENTRY_NAME = 'televault.desktop';
 export class AutoStartService {
   private readonly _linuxAutostartDir: string;
   private readonly _desktopFilePath: string;
+  private readonly _log: (line: string) => void;
 
-  constructor() {
+  constructor(log?: (line: string) => void) {
     this._linuxAutostartDir = path.join(app.getPath('home'), '.config', 'autostart');
     this._desktopFilePath = path.join(this._linuxAutostartDir, DESKTOP_ENTRY_NAME);
+    this._log = log ?? (() => undefined);
   }
 
   getState(): { enabled: boolean; error?: string } {
@@ -61,7 +63,8 @@ export class AutoStartService {
       execSync(`reg delete "${key}" /v "${REG_VALUE_NAME}" /f`, { windowsHide: true });
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: String(err) };
+      this._log('autoStart Win32: ' + String(err));
+      return { ok: false, error: 'Não foi possível atualizar o auto-início.' };
     }
   }
 
@@ -94,7 +97,8 @@ X-GNOME-Autostart-enabled=true
       }
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: String(err) };
+      this._log('autoStart Linux: ' + String(err));
+      return { ok: false, error: 'Não foi possível atualizar o auto-início.' };
     }
   }
 }

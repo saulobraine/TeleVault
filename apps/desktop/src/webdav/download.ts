@@ -152,6 +152,12 @@ async function streamDownload(
       finishedAt: Date.now(),
       ts: Date.now(),
     });
+    // A download adds bytes to the local cache, so re-evaluate the budget too.
+    try {
+      ctx.requestCacheReclaim?.('download');
+    } catch {
+      // Never let space accounting fail a completed read.
+    }
   } catch (e) {
     ctx.log('Falha ao ler', node.path, (e as ErrorLike).message);
     res.destroy(e instanceof Error ? e : new Error(String(e)));

@@ -2,8 +2,6 @@
 // Main process constants.
 export const IPC_CHANNELS = {
   ENGINE_STATE: 'engine:state',
-  ENGINE_ACTION: 'engine:action',
-  ENGINE_LOG: 'engine:log',
   UPDATE_STATUS: 'update:status',
 } as const;
 

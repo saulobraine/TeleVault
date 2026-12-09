@@ -128,6 +128,21 @@ export function runBackupNow(engine: Engine): Promise<void> {
       const json = engine.index.toJSON();
       // backupIndex deletes the previous index message after pinning the new one.
       const newMsgId = await engine.tg!.backupIndex(json, path.join(engine.dataDir, 'temp'), key, oldMsgId);
+      // CAS otimista: reler o remoto apos publicar. Se outro escritor entrou
+      // depois do nosso upload, mesclar o indice dele agora (proximo backup
+      // publica o resultado) em vez de aceitar a sobrescrita silenciosa.
+      // Single-writer continua sendo o modelo suportado: isto apenas expoe
+      // a corrida e converge pelo merge, nao finge exclusividade.
+      const verify = await engine.tg!.findLatestIndex(newMsgId, key).catch(() => null);
+      if (verify && !verify.same && verify.data) {
+        engine.log('Conflito de publicação: outro escritor publicou um índice mais novo; mesclando em vez de sobrescrever.');
+        engine.syncCoordinator.applyRemote(verify);
+        return;
+      }
+      if (verify && !verify.same && verify.locked) {
+        engine.log('Conflito de publicação: índice mais novo está bloqueado e não pôde ser mesclado; backup local não registrado como remoto.');
+        return;
+      }
       engine.config.lastBackupMsgId = newMsgId;
       engine.saveConfig(engine.config);
       engine.syncCoordinator.writeBase(json);

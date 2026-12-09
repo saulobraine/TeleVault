@@ -11,6 +11,7 @@ import {
   parseSidecarEvent,
   resolvePackagedResourcePath,
   toCreatePlaceholderCommand,
+  toConvertPlaceholderCommand,
   toFetchPlaceholderEntry,
 } from './cfapi/protocol';
 import type {
@@ -22,6 +23,7 @@ import type {
   PlaceholderInfo,
 } from './cfapi/protocol';
 import { hydrateRangeFromDriveServer } from './cfapi/hydrate-range';
+import { SHELL_EXT_CLSIDS } from './cfapi/shell-ext-registrar';
 
 export { matchesWildcardPattern };
 export type {
@@ -337,6 +339,8 @@ export class CfApiManager {
       iconResource: this.resolveIconResource(),
       hydrationPolicy: 'full',
       version: '1.0.0',
+      thumbnailProviderClsid: SHELL_EXT_CLSIDS.thumbnailProvider,
+      customStateHandlerClsid: SHELL_EXT_CLSIDS.customStateProvider,
     });
   }
 
@@ -361,9 +365,42 @@ export class CfApiManager {
    */
   async createPlaceholdersFromIndex(): Promise<void> {
     const placeholders = buildPlaceholdersFromIndex(this.config.indexStore);
+    const rootPath = this.config.syncRootPath;
+    const { existsSync } = fs;
+    const exists = (relPath: string): boolean => {
+      try {
+        return existsSync(path.join(rootPath, relPath));
+      } catch {
+        return false;
+      }
+    };
     let created = 0;
+    let converted = 0;
+    let already = 0;
     const failures: string[] = [];
     for (const ph of placeholders) {
+      // A directory always needs its placeholder chain; a file may already exist
+      // on disk as a plain file, in which case it is CONVERTED (bytes kept) so
+      // Windows can track and icon its state.
+      if (!ph.isDir) {
+        const onDisk = exists(ph.path);
+        if (onDisk) {
+          try {
+            await this.sendCommand(toConvertPlaceholderCommand(ph));
+            converted++;
+            continue;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            // 0x80070178 means it is already a cloud file: not a failure.
+            if (/80070178|not a cloud file|não é um arquivo em nuvem/i.test(msg)) {
+              already++;
+              continue;
+            }
+            if (failures.length < 5) failures.push(`${ph.path}: ${msg}`);
+            continue;
+          }
+        }
+      }
       try {
         await this.createPlaceholder(ph);
         created++;
@@ -372,8 +409,11 @@ export class CfApiManager {
         if (failures.length < 5) failures.push(`${ph.path}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    const failed = placeholders.length - created;
-    this.config.log(`Placeholders: ${created}/${placeholders.length} criados${failed ? `, ${failed} falharam` : ''}`);
+    const failed = placeholders.length - created - converted - already;
+    this.config.log(
+      `Placeholders: ${created} criado(s), ${converted} convertido(s) de arquivo solto, ${already} já em nuvem`
+      + `${failed ? `, ${failed} falharam` : ''} (total ${placeholders.length}).`,
+    );
     if (failures.length) this.config.log(`Falhas: ${failures.join(' | ')}`);
   }
 

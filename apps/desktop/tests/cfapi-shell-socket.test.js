@@ -35,7 +35,7 @@ test('ShellSocketServer handles getState, locked, path traversal, getThumbnail, 
   const invoked = [];
   const server = new ShellSocketServer({
     pipeName,
-    syncRootPath: 'C:\\Users\\admin\\TeleVault',
+    syncRootPath: 'C:\\Users\\testuser\\TeleVault',
     getState: async (relPath) => ({ status: 'synced', inSync: true, message: `ok:${relPath}` }),
     getThumbnail: async (relPath) => ({ ok: true, mime: 'image/jpeg', dataBase64: Buffer.from(relPath).toString('base64') }),
     invokeCommand: async (command, relPath) => { invoked.push([command, relPath]); },
@@ -43,7 +43,7 @@ test('ShellSocketServer handles getState, locked, path traversal, getThumbnail, 
   await server.start();
 
   try {
-    const okState = await sendNdjson(pipeName, { id: '1', op: 'getState', path: 'C:\\Users\\admin\\TeleVault\\docs\\a.txt' });
+    const okState = await sendNdjson(pipeName, { id: '1', op: 'getState', path: 'C:\\Users\\testuser\\TeleVault\\docs\\a.txt' });
     assert.equal(okState.ok, true);
     assert.equal(okState.status, 'synced');
 
@@ -51,17 +51,53 @@ test('ShellSocketServer handles getState, locked, path traversal, getThumbnail, 
     assert.equal(traversal.ok, false);
 
     server.setVaultLocked(true);
-    const locked = await sendNdjson(pipeName, { id: '3', op: 'getState', path: 'C:\\Users\\admin\\TeleVault\\docs\\a.txt' });
+    const locked = await sendNdjson(pipeName, { id: '3', op: 'getState', path: 'C:\\Users\\testuser\\TeleVault\\docs\\a.txt' });
     assert.equal(locked.ok, true);
     assert.equal(locked.status, 'locked');
 
-    const thumb = await sendNdjson(pipeName, { id: '4', op: 'getThumbnail', path: 'C:\\Users\\admin\\TeleVault\\img.jpg' });
+    const thumb = await sendNdjson(pipeName, { id: '4', op: 'getThumbnail', path: 'C:\\Users\\testuser\\TeleVault\\img.jpg' });
     assert.equal(thumb.ok, true);
     assert.equal(thumb.mime, 'image/jpeg');
 
-    const cmd = await sendNdjson(pipeName, { id: '5', op: 'invokeCommand', command: 'pin', path: 'C:\\Users\\admin\\TeleVault\\docs\\a.txt' });
+    const cmd = await sendNdjson(pipeName, { id: '5', op: 'invokeCommand', command: 'pin', path: 'C:\\Users\\testuser\\TeleVault\\docs\\a.txt' });
     assert.equal(cmd.ok, true);
     assert.deepEqual(invoked, [['pin', 'docs/a.txt']]);
+  } finally {
+    await server.stop();
+  }
+});
+
+test('ShellSocketServer rejeita linha maior que o cap sem buffer infinito', async () => {
+  const pipeName = `\\\\.\\pipe\\TeleVaultShellExt-cap-${process.pid}-${Date.now()}`;
+  const server = new ShellSocketServer({
+    pipeName,
+    syncRootPath: 'C:\\Users\\testuser\\TeleVault',
+    getState: async () => ({ status: 'synced', inSync: true }),
+    getThumbnail: async () => ({ ok: false, reason: 'not-cached' }),
+    invokeCommand: async () => {},
+  });
+  await server.start();
+  try {
+    const response = await new Promise((resolve) => {
+      const client = net.connect(pipeName, () => {
+        client.write('a'.repeat(80 * 1024));
+      });
+      let buf = '';
+      const done = (value) => { client.destroy(); resolve(value); };
+      const timer = setTimeout(() => done(null), 2500);
+      client.on('data', (chunk) => {
+        buf += chunk.toString('utf8');
+        const idx = buf.indexOf('\n');
+        if (idx !== -1) { clearTimeout(timer); done(JSON.parse(buf.slice(0, idx))); }
+      });
+      client.on('close', () => { clearTimeout(timer); done(buf ? JSON.parse(buf.split('\n')[0]) : null); });
+      client.on('error', () => { clearTimeout(timer); done(buf ? JSON.parse(buf.split('\n')[0]) : null); });
+    });
+    assert.ok(response, 'oversized line must get a response, not silence');
+    assert.equal(response.ok, false);
+    assert.equal(response.reason, 'request-too-large');
+    const alive = await sendNdjson(pipeName, { id: '9', op: 'getState', path: 'C:\\Users\\testuser\\TeleVault\\docs\\a.txt' });
+    assert.equal(alive.ok, true, 'server stays alive after rejecting an oversized line');
   } finally {
     await server.stop();
   }

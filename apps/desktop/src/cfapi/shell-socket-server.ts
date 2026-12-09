@@ -32,6 +32,18 @@ interface ShellRequest {
   command?: ShellCommandName;
 }
 
+/** Requests are tiny NDJSON lines (a path + op); anything past this is abuse. */
+export const MAX_SHELL_PIPE_LINE_BYTES = 64 * 1024;
+
+/**
+ * The pipe name is deterministic per username by design: the shell-extension
+ * DLL derives the same name from USERNAME (pipe_client.rs) and there is no
+ * other discovery channel, so a per-process random suffix would break every
+ * Explorer client. Documented residue: a process in the same logon session
+ * can predict the name, squat it (availability) or connect as a client
+ * (state spoofing within the same user). A randomized name published through
+ * the registry is the upgrade path if this threat model ever matters.
+ */
 export function defaultShellPipeName(username: string = os.userInfo().username): string {
   const hash = crypto.createHash('sha256').update(username.toLowerCase()).digest('hex').slice(0, 16);
   return `\\\\.\\pipe\\TeleVaultShellExt-${hash}`;
@@ -92,6 +104,12 @@ export class ShellSocketServer {
     let buffer = '';
     socket.on('data', (chunk) => {
       buffer += chunk.toString('utf8');
+      if (buffer.length > MAX_SHELL_PIPE_LINE_BYTES) {
+        socket.write(`${JSON.stringify({ id: null, ok: false, reason: 'request-too-large' })}\n`);
+        socket.destroy();
+        buffer = '';
+        return;
+      }
       buffer = this._drainLines(socket, buffer);
     });
   }

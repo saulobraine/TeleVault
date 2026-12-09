@@ -1,6 +1,8 @@
 'use strict';
 // Core TelegramStorage class: MTProto client lifecycle, login and channel discovery.
-// Feature areas are attached to the prototype from sibling modules in this folder.
+// Dialog/channel methods live on the class below; preview prewarm lives in its
+// own coordinator module (prewarm.ts); reader, upload and index-backup still
+// attach to the prototype from sibling modules.
 import { TelegramClient, Api } from 'telegram';
 import { computeCheck } from 'telegram/Password';
 import { PreviewCache } from '../previews';
@@ -12,6 +14,9 @@ import type { BotPool } from './bot-pool';
 import type { BotSessionManager } from './bot-sessions';
 import { PersistentDcSession, patchGramJsRequestState } from './session-store';
 import { instrumentRpc, type RpcInstrumentable } from './rpc-logger';
+import { extractMediaInfo } from './media-info';
+import { PrewarmCoordinator } from './prewarm';
+import type { IndexNode, IndexPart } from '../index-store';
 
 export { PersistentDcSession, patchGramJsRequestState, instrumentRpc, type RpcInstrumentable };
 import type {
@@ -26,8 +31,11 @@ import type {
   QrState,
   QrToken,
   PrewarmItem,
+  ChatRef,
+  DialogEntry,
+  ExtractedMediaInfo,
 } from './protocol';
-import { bigIntOf, CHANNEL_TITLE, CHANNEL_MARK, SESSION_REVOKED_RE } from './protocol';
+import { bigIntOf, CHANNEL_TITLE, CHANNEL_MARK, CHANNEL_MISSING_RE, FOLDER_CHANNEL_MARK, SESSION_REVOKED_RE } from './protocol';
 import { ensureNoAutoDelete } from './channel-ttl';
 import { UploadPartCheckpointStore } from './upload-part-checkpoint';
 
@@ -52,9 +60,7 @@ export class TelegramStorage {
   lastPingMs: number | null;
   _msgCache: Map<string, { msg: TgMessage; at: number }>;
   _login: { phone: string; hash: string } | null;
-  _prewarmQueue: PrewarmItem[];
-  _queuedPreviewKeys: Set<string>;
-  _prewarmActive: number;
+  _prewarm: PrewarmCoordinator;
   _peRegions: Map<string, Set<number>>;
   /** Dedicated upload transport (one sender + N lanes). Lazily created. */
   _mediaPool: MediaDcConnectionPool | null;
@@ -85,9 +91,16 @@ export class TelegramStorage {
     this._msgCache = new Map();
     this._login = null;
     this.previews = cacheDir ? new PreviewCache(cacheDir) : null;
-    this._prewarmQueue = [];
-    this._queuedPreviewKeys = new Set();
-    this._prewarmActive = 0;
+    this._prewarm = new PrewarmCoordinator({
+      hasPreviews: () => this.previews !== null,
+      getTuning: () => this.tuning,
+      msgCache: this._msgCache,
+      peerFor: (ref) => this._peerFor(ref),
+      getMessages: (peer, ids) => this.client.getMessages(peer as never, { ids }) as unknown as Promise<TgMessage[]>,
+      downloadChunk: (part, offset, enc) => this._trecho(part, offset, {}, enc),
+      recordPeRegion: (part, buf) => this._recordPeRegion(part, buf),
+      previewKey: (part, enc) => this._previewKey(part, enc),
+    });
     this._peRegions = new Map();
     this.lastPingMs = null;
     this._mediaPool = null;
@@ -400,8 +413,180 @@ export class TelegramStorage {
     return ensured;
   }
 
+  _collectPrewarmTargets(file: IndexNode): Array<{ part: IndexPart; o: number; enc: boolean }> {
+    return this._prewarm.collectTargets(file);
+  }
+
+  prewarm(files: IndexNode[]): void {
+    this._prewarm.prewarm(files);
+  }
+
+  async _warmMessageCache(parts: IndexPart[]): Promise<void> {
+    return this._prewarm.warmMessageCache(parts);
+  }
+
+  async _fetchMessageBatch(ref: ChatRef | null, ids: number[]): Promise<void> {
+    return this._prewarm.fetchMessageBatch(ref, ids);
+  }
+
+  async _processPrewarmItem(item: PrewarmItem): Promise<void> {
+    return this._prewarm.processItem(item);
+  }
+
+  _drainPrewarmQueue(): void {
+    this._prewarm.drainQueue();
+  }
+
   async disconnect(): Promise<void> {
     await this._botSessionManager?.disposeAll().catch(() => {});
     try { await this.client.disconnect(); } catch {}
   }
+
+async deleteMessages(ids: number[], ref?: ChatRef | null): Promise<void> {
+  const uniqueIds = [...new Set(ids)].filter((x) => Number.isInteger(x));
+  if (ref && ref.type !== 'channel') return;
+  const channel = ref ? new Api.InputChannel({ channelId: bigIntOf(ref.id!), accessHash: bigIntOf(ref.hash || 0) }) : this.peer;
+  const prefix = ref ? `channel${ref.id}` : 'tdc';
+  for (let i = 0; i < uniqueIds.length; i += 100) {
+    const slice = uniqueIds.slice(i, i + 100);
+    await this.client.invoke(new Api.channels.DeleteMessages({ channel: channel!, id: slice }));
+    slice.forEach((id) => this._msgCache.delete(`${prefix}:${id}`));
+  }
+}
+
+async createChannel(title: string): Promise<{ type: string; id: string; hash: string }> {
+  const res = await this.client.invoke(new Api.channels.CreateChannel({
+    title: String(title).slice(0, 128),
+    about: `${brand.folderChannelAbout} ${FOLDER_CHANNEL_MARK}`,
+    broadcast: true,
+  })) as { chats: unknown[] };
+  const ch = res.chats.find((c) => c instanceof Api.Channel) as Api.Channel | undefined;
+  const peer = new Api.InputPeerChannel({ channelId: ch!.id, accessHash: ch!.accessHash! });
+  await ensureNoAutoDelete(this.client, peer, (...args) => this.log(...args), {
+    isNew: true,
+    onAutoDeleteWarning: this.onAutoDeleteWarning,
+  });
+  return { type: 'channel', id: ch!.id.toString(), hash: ch!.accessHash!.toString() };
+}
+
+async ensureChannelNoAutoDelete(ref: ChatRef): Promise<void> {
+  if (ref.type !== 'channel') return;
+  await ensureNoAutoDelete(this.client, this._peerFor(ref), (...args) => this.log(...args), {
+    onAutoDeleteWarning: this.onAutoDeleteWarning,
+  });
+}
+
+async renameChannel(ref: ChatRef, title: string): Promise<void> {
+  await this.client.invoke(new Api.channels.EditTitle({
+    channel: new Api.InputChannel({ channelId: bigIntOf(ref.id!), accessHash: bigIntOf(ref.hash || 0) }),
+    title: String(title).slice(0, 128),
+  }));
+}
+
+async forwardMessages(fromRef: ChatRef | null, ids: number[], toRef: ChatRef): Promise<Array<number | null>> {
+  const res = await this.client.forwardMessages(this._peerFor(toRef), {
+    messages: ids,
+    fromPeer: fromRef ? this._peerFor(fromRef) : this.peer,
+    dropAuthor: true,
+    silent: true,
+  });
+  return ids.map((_, i) => (res[i] && res[i].id) || null);
+}
+
+async messagesExist(ref: ChatRef, ids: number[]): Promise<boolean[]> {
+  const msgs = await this.client.getMessages(this._peerFor(ref), { ids });
+  return ids.map((_, i) => !!(msgs[i] && msgs[i].media && !(msgs[i] instanceof Api.MessageEmpty)));
+}
+
+async channelExists(ref: ChatRef): Promise<boolean> {
+  try {
+    const input = new Api.InputChannel({ channelId: bigIntOf(ref.id!), accessHash: bigIntOf(ref.hash || 0) });
+    const res = await this.client.invoke(new Api.channels.GetChannels({ id: [input] })) as { chats?: unknown[] };
+    const ch = res.chats && res.chats[0];
+    return !!ch && !(ch instanceof Api.ChannelForbidden) && !(ch as { left?: boolean }).left;
+  } catch (e) {
+    const err = e as { errorMessage?: string };
+    return !CHANNEL_MISSING_RE.test(err.errorMessage || '');
+  }
+}
+
+async listOwnChannels(): Promise<Array<{ id: string; hash: string; title: string }>> {
+  const mainId = this.peer?.channelId ? this.peer.channelId.toString() : null;
+  const list: Array<{ id: string; hash: string; title: string }> = [];
+  for await (const dialog of this.client.iterDialogs({ limit: 2000 })) {
+    const e = dialog.entity;
+    if (!(e instanceof Api.Channel) || !e.broadcast || !e.creator || e.username || e.left) continue;
+    if (e.id.toString() === mainId) continue;
+    list.push({ id: e.id.toString(), hash: e.accessHash!.toString(), title: e.title || 'Canal' });
+  }
+  return list;
+}
+
+async *scanChannel(ref: ChatRef, minId: number): AsyncGenerator<{ msg: TgMessage; info: ExtractedMediaInfo | null }> {
+  for await (const msg of this.client.iterMessages(this._peerFor(ref), { minId: minId || 0, waitTime: 1 })) {
+    if (!msg || !msg.media) continue;
+    yield { msg, info: extractMediaInfo(msg) };
+  }
+}
+
+_peerFor(ref: ChatRef | null | undefined): unknown {
+  if (!ref) return this.peer;
+  if (ref.type === 'self') return new Api.InputPeerSelf();
+  if (ref.type === 'channel') return new Api.InputPeerChannel({ channelId: bigIntOf(ref.id!), accessHash: bigIntOf(ref.hash || 0) });
+  if (ref.type === 'chat') return new Api.InputPeerChat({ chatId: bigIntOf(ref.id!) });
+  if (ref.type === 'user') return new Api.InputPeerUser({ userId: bigIntOf(ref.id!), accessHash: bigIntOf(ref.hash || 0) });
+  throw new Error('Conversa desconhecida');
+}
+
+_formatDialogEntry(entity: unknown, mainChannelId: string | null): DialogEntry | null {
+  if (entity instanceof Api.Channel) {
+    if (entity.left || entity.id.toString() === mainChannelId) return null;
+    return {
+      key: 'c' + String(entity.id),
+      title: entity.title || 'Sem nome',
+      kind: entity.megagroup ? 'grupo' : 'canal',
+      ref: { type: 'channel', id: entity.id.toString(), hash: entity.accessHash!.toString() },
+      criador: !!entity.creator,
+      admin: !!entity.adminRights,
+      privado: !entity.username,
+    };
+  }
+  if (!(entity instanceof Api.Chat) || entity.deactivated || entity.left || entity.migratedTo) return null;
+  return {
+    key: 'g' + String(entity.id),
+    title: entity.title || 'Sem nome',
+    kind: 'grupo',
+    ref: { type: 'chat', id: entity.id.toString() },
+    criador: !!entity.creator,
+    admin: !!entity.adminRights,
+    privado: true,
+  };
+}
+
+async listDialogs(): Promise<DialogEntry[]> {
+  const mainChannelId = this.peer?.channelId ? this.peer.channelId.toString() : null;
+  const list: DialogEntry[] = [{ key: 'self', title: 'Mensagens Salvas', kind: 'salvas', ref: { type: 'self' }, criador: true }];
+  for await (const dialog of this.client.iterDialogs({ limit: 2000 })) {
+    const entry = this._formatDialogEntry(dialog.entity, mainChannelId);
+    if (entry) list.push(entry);
+  }
+  return list;
+}
+
+async *scanMedia(ref: ChatRef, minId: number): AsyncGenerator<{ msg: TgMessage; info: ExtractedMediaInfo | null }> {
+  const peer = ref.type === 'self' ? 'me' : this._peerFor(ref);
+  const seen = new Set<number>();
+  const filters = [
+    new Api.InputMessagesFilterPhotoVideo(),
+    new Api.InputMessagesFilterDocument(),
+    new Api.InputMessagesFilterMusic(),
+  ];
+  for (const filter of filters) {
+    for await (const msg of this.client.iterMessages(peer, { filter, minId: minId || 0, waitTime: 1 })) {
+      if (!msg || seen.has(msg.id)) continue;
+      seen.add(msg.id);
+      yield { msg, info: extractMediaInfo(msg) };
+    }
+  }
+}
 }

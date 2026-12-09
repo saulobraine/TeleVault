@@ -230,3 +230,17 @@ test('preview-only removes the isolated user-data dir on success and on block', 
     assert.equal(fs.existsSync(isolated), false, `isolated dir must be removed (${mode})`);
   }
 });
+
+
+test('preview-only e dev-only: caminho empacotado (.asar) e recusado antes de qualquer build', () => {
+  const { isPackagedAppPath, buildReadOnlySidecarWithDeps } = require('../src/main/sync-preview-only');
+  assert.equal(typeof isPackagedAppPath, 'function');
+  assert.equal(isPackagedAppPath(path.join('resources', 'app.asar', 'src', 'main')), true);
+  assert.equal(isPackagedAppPath(path.join('repo', 'apps', 'desktop', 'src', 'main')), false);
+  let builds = 0;
+  assert.throws(
+    () => buildReadOnlySidecarWithDeps(os.tmpdir(), () => { builds++; return { status: 0 }; }, () => true, path.join('resources', 'app.asar', 'vendor', 'televault-cfapi')),
+    /preview-only-dev-only/,
+  );
+  assert.equal(builds, 0);
+});

@@ -14,6 +14,7 @@ import type { SyncJobDryRunResult, SyncJobPreviewResult, SyncJobSnapshot, SyncJo
 import { joinSyncRoot } from '../cfapi/sync-bridge';
 import type { LocalEventKind } from '../cfapi/sync-bridge';
 import { createSyncPlan } from '../cfapi/sync-planner';
+import { diskEntryToSnapshotEntry, indexNodeEntry, localIndexEntryFromNode } from '../cfapi/sync-snapshot';
 import type { SyncMetadataProbe, SyncPlanRequest, SyncPlannerSnapshot, SyncSnapshotEntry } from '../cfapi/sync-planner';
 import type { SidecarLifecycleEvent } from '../cfapi/lifecycle';
 import { CfApiRemoteBridge } from '../cfapi/upload-bridge';
@@ -26,7 +27,6 @@ import { FolderStatusAggregator } from '../cfapi/folder-status';
 import { CacheQuotaEvictor } from '../cfapi/cache-evictor';
 import { NavigationPaneHelper, deriveNamespaceClsid } from '../cfapi/navigation-pane';
 import { ShellSocketServer } from '../cfapi/shell-socket-server';
-import { ShellExtRegistrar } from '../cfapi/shell-ext-registrar';
 import * as brand from '../brand';
 import {
   clearSidecarCache,
@@ -254,6 +254,9 @@ export class CfApiRuntime {
       dehydratePlaceholder: async (relPath) => {
         await send({ action: 'dehydratePlaceholder', path: relPath });
       },
+      onDehydrateError: (relPath, err) => {
+        this._cfg.log('Falha ao desidratar para liberar espaço:', relPath, err instanceof Error ? err.message : String(err));
+      },
     });
     this._journal = journal;
     this._suppressedPaths = suppressedPaths;
@@ -334,6 +337,14 @@ export class CfApiRuntime {
       this._lifecycle?.start();
     });
 
+    // Every finished upload/download asks for a cache re-evaluation. The server
+    // debounces it; here we only run the evictor.
+    server.setCacheReclaimHook?.((reason: 'upload' | 'download') => {
+      void this._reclaimCache(reason).catch((err: unknown) => {
+        this._cfg.log('Falha ao liberar espaço em disco:', err instanceof Error ? err.message : String(err));
+      });
+    });
+
     // Run placeholder population, boot discovery, and Explorer integration asynchronously so start() and IPC estado never block.
     void manager.createPlaceholdersFromIndex().catch((err) => {
       this._cfg.log('createPlaceholdersFromIndex falhou:', err instanceof Error ? err.message : String(err));
@@ -362,7 +373,7 @@ export class CfApiRuntime {
     });
     void registerShellExtensionIfPresent({
       dllPath,
-      syncRootId: `${brand.rootDisplayName}!default`,
+      enableOverlays: true,
       log: this._cfg.log,
     });
     void registerExplorerIntegration({
@@ -500,49 +511,16 @@ export class CfApiRuntime {
     }
 
     const indexNodes = remoteIndex.nodes;
-    const remoteEntries: SyncSnapshotEntry[] = indexNodes.map((node) => {
-      const parts = Array.isArray(node.parts) ? node.parts : [];
-      const partSizesValid = parts.every((part) => Number.isSafeInteger(part.msgId) && part.msgId > 0
-        && !!part.chat && typeof part.chat.type === 'string'
-        && typeof part.size === 'number' && Number.isFinite(part.size) && part.size >= 0);
-      const size = typeof node.size === 'number' && Number.isFinite(node.size) && node.size >= 0
-        ? node.size
-        : parts.reduce((sum, part) => sum + (Number(part.size) || 0), 0);
-      const mtimeMs = typeof node.mtime === 'number' && Number.isFinite(node.mtime) && node.mtime >= 0 ? node.mtime : undefined;
-      const encryptedParts = parts.some((part) => typeof part.encSize === 'number' && part.encSize > (part.size || 0));
-      const metadataKnown = node.type === 'dir' || (mtimeMs !== undefined && partSizesValid
-        && (size === 0 || parts.length > 0)
-        && (!encryptedParts || (!!node.wrappedKey && typeof node.fileId === 'string' && node.fileId.length > 0)));
-      return {
-        path: node.path,
-        type: node.type === 'dir' ? 'dir' : 'file',
-        exists: true,
-        size,
-        mtimeMs,
-        fileId: node.fileId,
-        remoteVersion: indexNodeVersionToken(node),
-        metadataKnown,
-      };
-    });
+    const remoteEntries: SyncSnapshotEntry[] = indexNodes.map(indexNodeEntry);
 
-    const localEntries: SyncSnapshotEntry[] = scanEntries.map((entry) => ({
+    const localEntries: SyncSnapshotEntry[] = scanEntries.map((entry) => diskEntryToSnapshotEntry({
       path: entry.path,
       type: entry.type,
-      exists: true,
       size: entry.size,
       mtimeMs: entry.mtimeMs,
       metadataKnown: entry.placeholderKnown === true,
     }));
-    const localIndexEntries: SyncSnapshotEntry[] = [...this._engine.index.nodes.values()].map((node) => ({
-      path: node.path,
-      type: node.type === 'dir' ? 'dir' : 'file',
-      exists: true,
-      size: typeof node.size === 'number' && Number.isFinite(node.size) ? node.size : undefined,
-      mtimeMs: typeof node.mtime === 'number' && Number.isFinite(node.mtime) ? node.mtime : undefined,
-      fileId: node.fileId,
-      remoteVersion: indexNodeVersionToken(node),
-      metadataKnown: true,
-    }));
+    const localIndexEntries: SyncSnapshotEntry[] = [...this._engine.index.nodes.values()].map(localIndexEntryFromNode);
     const probesByPath = new Map<string, SyncMetadataProbe>();
     for (const entry of scanEntries) {
       const probe: SyncMetadataProbe = {
@@ -689,10 +667,6 @@ export class CfApiRuntime {
     this._shellSocket?.setVaultLocked(locked);
   }
 
-  async unregisterShellExtension(): Promise<void> {
-    await new ShellExtRegistrar().unregister({ syncRootId: `${brand.rootDisplayName}!default` });
-  }
-
   async unregisterNavigationPane(): Promise<void> {
     const clsid = deriveNamespaceClsid(this._cfg.syncRootPath);
     await new NavigationPaneHelper().unregister(clsid);
@@ -721,6 +695,28 @@ export class CfApiRuntime {
     });
     this._bootDiscoveryPromise = work.finally(() => { this._bootDiscoveryPromise = null; });
     return this._bootDiscoveryPromise;
+  }
+
+  /**
+   * Post-transfer cache reclaim: dehydrate whatever no longer fits the budget.
+   * Never deletes; a dehydrated file stays visible and returns from the cloud on
+   * open. Errors are logged, never thrown into the transfer path.
+   */
+  private async _reclaimCache(reason: 'upload' | 'download'): Promise<void> {
+    const manager = this._manager;
+    const journal = this._journal;
+    const evictor = this._cacheEvictor;
+    if (!manager || !journal || !evictor) return;
+    const send = (cmd: Record<string, unknown>) => manager.sendCommand(cmd);
+    const entries = await collectEvictableEntries(this._cfg.syncRootPath, journal, send, this._cfg.log);
+    const evicted = await evictor.evictIfNeeded(entries);
+    if (evicted.length) {
+      this._cfg.log(
+        `[cache] ${reason}: ${evicted.length} arquivo(s) desidratado(s) para respeitar ${this._engine.config?.cacheSizeGB ?? 10} GB.`,
+      );
+      for (const relPath of evicted) this._folderStatus?.setFileState(relPath, 'online-only');
+      this._cfg.onStateChange?.();
+    }
   }
 
   private async _startImpl(): Promise<boolean> {

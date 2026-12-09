@@ -400,10 +400,10 @@ export class SyncJobService {
     const now = (this._deps.now ?? Date.now)();
     const plan = preview.plan;
     const items = plan.items.map((item): MutableJobItem => {
-      let state: SyncJobItemState;
-      if (item.status === 'upload-eligible' || item.status === 'download-placeholder-eligible') state = 'queued';
-      else if (item.status === 'hydrate-explicit-only') state = 'hydrate-explicit-only';
-      else state = item.status;
+      let state: SyncJobItemState = (item.status === 'upload-eligible' || item.status === 'download-placeholder-eligible')
+        ? 'queued'
+        : item.status;
+      if (item.status === 'hydrate-explicit-only') state = 'hydrate-explicit-only';
       const transfersBytes = state === 'queued'
         && (plan.direction === 'local-to-cloud' || plan.hydrate);
       return {
@@ -465,7 +465,7 @@ export class SyncJobService {
       this._touch(job);
       try {
         if (job.direction === 'local-to-cloud') await this._runLocalUpload(job, item, plan, revalidation);
-        else await this._runCloudDownload(job, item, plan, revalidation);
+        if (job.direction !== 'local-to-cloud') await this._runCloudDownload(job, item, plan, revalidation);
       } catch (error) {
         item.state = 'failed';
         item.error = safeErrorCode(error);
@@ -485,7 +485,8 @@ export class SyncJobService {
     if (job.cancelRequested || this._stopping) {
       this._markQueuedCancelled(job);
       job.state = 'cancelled';
-    } else {
+    }
+    if (!job.cancelRequested && !this._stopping) {
       const successes = job.items.filter((item) => item.state === 'done' || item.state === 'placeholder-created' || item.state === 'unchanged').length;
       const failures = job.items.some((item) => item.state === 'failed');
       const skipped = job.items.some((item) => ['conflict', 'skipped-unknown', 'vanished', 'hydrate-explicit-only'].includes(item.state));
@@ -541,10 +542,11 @@ export class SyncJobService {
       && actual.snapshot.baseFingerprint === expected.snapshot.baseFingerprint
       && actual.snapshot.probe === expected.snapshot.probe;
     if (!sameSnapshot || actual.status !== item.planStatus) {
-      if (actual.status === 'vanished') item.state = 'vanished';
-      else if (actual.status === 'skipped-unknown') item.state = 'skipped-unknown';
-      else if (actual.status === 'hydrate-explicit-only') item.state = 'hydrate-explicit-only';
-      else item.state = 'conflict';
+      let nextState: SyncJobItemState = 'conflict';
+      if (actual.status === 'vanished') nextState = 'vanished';
+      if (actual.status === 'skipped-unknown') nextState = 'skipped-unknown';
+      if (actual.status === 'hydrate-explicit-only') nextState = 'hydrate-explicit-only';
+      item.state = nextState;
       item.reason = 'snapshot-changed-after-preview';
       this._touch(job);
       return false;
@@ -658,11 +660,13 @@ export class SyncJobService {
       }
       item.state = 'placeholder-created';
       this._touch(job);
-    } else if (probe.exists === true && probe.isPlaceholder === false) {
+    }
+    if (probe.exists === true && probe.isPlaceholder === false) {
       item.state = 'conflict';
       item.reason = 'refuse-to-overwrite-ordinary-local-file';
       return;
-    } else if (probe.exists !== true || probe.isPlaceholder !== true) {
+    }
+    if (probe.exists !== true || probe.isPlaceholder !== true) {
       item.state = 'skipped-unknown';
       item.reason = 'placeholder-state-not-confirmed';
       return;

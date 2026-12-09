@@ -339,6 +339,55 @@ test('collectEvictableEntries queries getDiskAllocationStats and merges journal 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+
+test('collectEvictableEntries mapeia pinState inherit do sidecar para unspecified (evictor nunca tinha candidatos)', async () => {
+  const dir = makeTempDir();
+  const journal = new SyncJournalStore(path.join(dir, '.sync_journal.db'));
+
+  const entries = await collectEvictableEntries(dir, journal, async () => ({
+    totalAllocatedBytes: 12288,
+    hydratedFiles: [
+      // Real sidecar shape: pin_state_label ends in "inherit" for
+      // CF_PIN_STATE_UNSPECIFIED; it never sends the TS label 'unspecified'.
+      { path: 'a.bin', allocatedBytes: 4096, lastAccessMs: 999, pinState: 'inherit', inSync: true },
+      { path: 'b.bin', allocatedBytes: 8192, lastAccessMs: 500, pinState: 'bogus-label', inSync: true },
+    ],
+  }));
+
+  assert.equal(entries[0].pinState, 'unspecified', 'inherit must become evictable');
+  assert.equal(entries[1].pinState, 'pinned', 'an unrecognized label fails closed: never dehydrate');
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('boot discovery marca arquivo desidratado como online-only no folderStatus (icone)', async () => {
+  const root = makeTempDir();
+  const journal = new SyncJournalStore(path.join(root, 'journal.json'));
+  const states = [];
+  const send = async (cmd) => {
+    if (cmd.action === 'queryUsnJournal') return { journalId: 'journal-icon', nextUsn: 10 };
+    if (cmd.action === 'readUsnChanges') return { wrapped: false, nextUsn: 10, changes: [] };
+    if (cmd.action === 'getDiskAllocationStats') return { hydratedFiles: [{ path: 'Photos/old.bin', allocatedBytes: 4096, lastAccessMs: 1, pinState: 'inherit', inSync: true }] };
+    return {};
+  };
+  await runBackgroundBootDiscovery({
+    syncRootPath: root,
+    indexStore: { nodes: new Map() },
+    journal,
+    send,
+    cacheEvictor: { async evictIfNeeded() { return ['Photos/old.bin']; } },
+    folderStatus: {
+      setFileState: (relPath, state) => states.push([relPath, state]),
+      removeFile: () => {},
+    },
+    forwardEvent: async () => {},
+    log: () => {},
+  });
+  assert.deepEqual(states.filter(([, state]) => state === 'online-only'), [['Photos/old.bin', 'online-only']]);
+
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('registerExplorerIntegration chama ensureRootDesktopIni e remove CLSID legado sem duplicar NavigationPane', async () => {
   const sent = [];
   const regCalls = [];
@@ -350,7 +399,7 @@ test('registerExplorerIntegration chama ensureRootDesktopIni e remove CLSID lega
   });
 
   await registerExplorerIntegration({
-    syncRootPath: 'C:\\Users\\admin\\TeleVault',
+    syncRootPath: 'C:\\Users\\testuser\\TeleVault',
     iconPath: 'C:\\Program Files\\TeleVault\\icon.ico',
     send: async (cmd) => { sent.push(cmd); return {}; },
     navPane: fakeNav,
@@ -358,7 +407,7 @@ test('registerExplorerIntegration chama ensureRootDesktopIni e remove CLSID lega
   });
 
   assert.equal(sent[0].action, 'ensureRootDesktopIni');
-  assert.equal(sent[0].path, 'C:\\Users\\admin\\TeleVault');
+  assert.equal(sent[0].path, 'C:\\Users\\testuser\\TeleVault');
   assert.equal(sent[0].syncRootPath, undefined);
   assert.equal(sent[0].iconPath, 'C:\\Program Files\\TeleVault\\icon.ico');
   assert.equal(regCalls.length, 0, 'Nao deve chamar NavigationPaneHelper.register para nao duplicar com WinRT');
@@ -391,4 +440,33 @@ test('registerShellExtensionIfPresent skips when DLL is missing and registers wh
   });
   assert.equal(registered, true);
   assert.ok(regCalls.length > 0);
+});
+
+test('registerShellExtensionIfPresent repassa enableOverlays ao registrar (runtime liga overlays)', async () => {
+  const calls = [];
+  const registrar = { register: async (opts) => { calls.push(opts); } };
+  const ok = await registerShellExtensionIfPresent({
+    dllPath: 'C:\\present\\televault_shellext.dll',
+    enableOverlays: true,
+    registrar,
+    existsSync: () => true,
+  });
+  assert.equal(ok, true);
+  assert.equal(calls[0].enableOverlays, true);
+});
+
+test('runtime CfApi liga enableOverlays ao registrar a shell extension no boot', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/cfapi-runtime.ts'), 'utf8');
+  assert.match(source, /registerShellExtensionIfPresent\(\{[\s\S]*?enableOverlays:\s*true/);
+});
+
+test('registerSyncRoot envia CLSIDs de thumbnail/customState ao sidecar (dono das chaves SyncRootManager)', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/cfapi.ts'), 'utf8');
+  assert.match(source, /thumbnailProviderClsid:\s*SHELL_EXT_CLSIDS\.thumbnailProvider/);
+  assert.match(source, /customStateHandlerClsid:\s*SHELL_EXT_CLSIDS\.customStateProvider/);
+});
+
+test('unregisterShellExtension foi removido do CfApiRuntime (sem chamadores)', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/main/cfapi-runtime.ts'), 'utf8');
+  assert.doesNotMatch(source, /unregisterShellExtension/);
 });

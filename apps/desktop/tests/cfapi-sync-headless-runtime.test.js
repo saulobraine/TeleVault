@@ -92,7 +92,7 @@ function coreWith(overrides) {
     disposeResources: overrides.disposeResources ?? (async () => {}),
     allowUploads: overrides.allowUploads ?? true,
     rootIdentity,
-    log: () => {},
+    log: overrides.log ?? (() => {}),
   });
   return { runtime, index, dir };
 }
@@ -778,5 +778,190 @@ test('finalize publishes with oldMsgId null and never deletes the previous index
   assert.equal(publication.status, 'published');
   assert.equal(telegram.calls.backup.length, 1);
   assert.equal(telegram.calls.backup[0].oldMsgId, null, 'headless publication only adds an index; it never deletes one');
+  await runtime.close();
+});
+
+
+async function waitJob(runtime, jobId) {
+  let job;
+  for (let i = 0; i < 200; i++) {
+    job = runtime.getStatus(jobId);
+    if (job && !['queued', 'running', 'cancelling'].includes(job.state)) break;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  return job;
+}
+
+test('headless: segunda execucao converge (unchanged) quando o PUT preserva o mtime do arquivo-fonte', async () => {
+  const tg = fakeTelegram({ msgId: 10, json: { rev: 1, nodes: [], meta: {} } });
+  const first = coreWith({
+    telegram: tg,
+    scanLocal: async () => [diskEntry('a.txt', 20, 200)],
+    put: async (_abs, _expected, opened) => {
+      opened.stream.destroy();
+      first.index.putFile('/a.txt', { size: 20, parts: [{ msgId: 7, size: 20, chat: { type: 'channel', id: 1 } }], mtime: 200 });
+    },
+  });
+  const preview1 = await first.runtime.preview({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(preview1.eligibleItems, 1);
+  const started = await first.runtime.start(preview1.planId, preview1.planRevision);
+  assert.equal((await waitJob(first.runtime, started.jobId)).state, 'completed');
+  const publication = await first.runtime.finalize();
+  assert.equal(publication.status, 'published');
+  await first.runtime.close();
+  const publishedJson = tg.calls.backupJson;
+
+  const tg2 = fakeTelegram({ msgId: 999, json: publishedJson });
+  const second = coreWith({
+    telegram: tg2,
+    baseJson: publishedJson,
+    scanLocal: async () => [diskEntry('a.txt', 20, 200)],
+  });
+  second.index.fromJSON(publishedJson);
+  const dry = await second.runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(dry.status, 'ready');
+  assert.equal(dry.items.length, 1);
+  assert.equal(dry.items[0].status, 'unchanged', 'segunda execucao nao pode re-selecionar o mesmo arquivo');
+  await second.runtime.close();
+});
+
+test('headless finalize verifica pos-publish e republica mesclado se outro escritor entrou', async () => {
+  const otherNode = node('/other.txt', { size: 3, mtime: 50 });
+  let current = { msgId: 10, json: { rev: 1, nodes: [], meta: {} } };
+  const backupJsons = [];
+  const tg = {
+    calls: { backupJsons },
+    async findLatestIndex(knownMsgId) {
+      if (!current) return null;
+      if (knownMsgId && knownMsgId === current.msgId) return { msgId: current.msgId, same: true };
+      return { msgId: current.msgId, data: current.json };
+    },
+    async backupIndex(json) {
+      backupJsons.push(json);
+      if (backupJsons.length === 1) {
+        // Outro escritor publica depois do nosso upload e antes da verificacao.
+        current = { msgId: 1000, json: { rev: 5, nodes: [otherNode], meta: {} } };
+        return 999;
+      }
+      current = { msgId: 1001, json };
+      return 1001;
+    },
+    async disconnect() {},
+  };
+  const { runtime, index } = coreWith({
+    telegram: tg,
+    scanLocal: async () => [diskEntry('a.txt', 20, 200)],
+    put: async (_abs, _expected, opened) => {
+      opened.stream.destroy();
+      index.putFile('/a.txt', { size: 20, parts: [{ msgId: 7, size: 20, chat: { type: 'channel', id: 1 } }], mtime: 200 });
+    },
+  });
+  const preview = await runtime.preview({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(preview.eligibleItems, 1);
+  const started = await runtime.start(preview.planId, preview.planRevision);
+  assert.equal((await waitJob(runtime, started.jobId)).state, 'completed');
+  const publication = await runtime.finalize();
+  assert.equal(publication.status, 'published');
+  assert.equal(backupJsons.length, 2, 'publicacao deve ser refeita sobre o indice do outro escritor');
+  const finalPaths = backupJsons[1].nodes.map((n) => n.path).sort();
+  assert.deepEqual(finalPaths, ['/a.txt', '/other.txt']);
+  await runtime.close();
+});
+
+test('snapshot cache: preview identico reaproveita o snapshot (hit observavel no log)', async () => {
+  const logs = [];
+  const { runtime } = coreWith({
+    telegram: fakeTelegram({ msgId: 10, json: { rev: 1, nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} } }),
+    baseJson: { nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} },
+    scanLocal: async () => [diskEntry('a.txt', 20, 100)],
+    log: (...args) => logs.push(args.join(' ')),
+  });
+  const first = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(first.items[0].status, 'unchanged');
+  const second = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(second.items[0].status, 'unchanged');
+  assert.ok(logs.some((line) => line.includes('snapshot cache hit')), JSON.stringify(logs));
+  await runtime.close();
+});
+
+test('snapshot cache fail-closed: sem identidade da raiz nunca ha hit', async () => {
+  const logs = [];
+  const { runtime } = coreWith({
+    telegram: fakeTelegram({ msgId: 10, json: { rev: 1, nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} } }),
+    baseJson: { nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} },
+    scanLocal: async () => [diskEntry('a.txt', 20, 100)],
+    rootIdentity: null,
+    log: (...args) => logs.push(args.join(' ')),
+  });
+  await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.ok(!logs.some((line) => line.includes('snapshot cache hit')), JSON.stringify(logs));
+  await runtime.close();
+});
+
+test('snapshot cache invalida quando o disco muda entre previews', async () => {
+  const state = { mtimeMs: 100 };
+  const { runtime } = coreWith({
+    telegram: fakeTelegram({ msgId: 10, json: { rev: 1, nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} } }),
+    baseJson: { nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} },
+    scanLocal: async () => [diskEntry('a.txt', 20, state.mtimeMs)],
+  });
+  const first = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(first.items[0].status, 'unchanged');
+  state.mtimeMs = 200;
+  const second = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(second.items[0].status, 'upload-eligible', 'mutacao de mtime no disco deve aparecer no segundo preview');
+  await runtime.close();
+});
+
+test('snapshot cache invalida quando o remoto muda entre previews', async () => {
+  let current = { msgId: 10, json: { rev: 1, nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} } };
+  const tg = {
+    async findLatestIndex(knownMsgId) {
+      if (knownMsgId && knownMsgId === current.msgId) return { msgId: current.msgId, same: true };
+      return { msgId: current.msgId, data: current.json };
+    },
+    async backupIndex() { return 999; },
+    async disconnect() {},
+  };
+  const { runtime } = coreWith({
+    telegram: tg,
+    scanLocal: async () => [diskEntry('a.txt', 20, 100)],
+  });
+  const first = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(first.items[0].status, 'unchanged');
+  current = { msgId: 11, json: { rev: 2, nodes: [], meta: {} } };
+  const second = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(second.items[0].status, 'upload-eligible', 'remocao remota deve aparecer no segundo preview');
+  await runtime.close();
+});
+
+test('snapshot cache invalida quando a base muda in-place entre previews', async () => {
+  const baseJson = { nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} };
+  const { runtime } = coreWith({
+    telegram: fakeTelegram({ msgId: 10, json: { rev: 1, nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} } }),
+    baseJson,
+    scanLocal: async () => [diskEntry('a.txt', 20, 200)],
+  });
+  const first = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(first.items[0].status, 'upload-eligible');
+  baseJson.nodes[0] = { ...baseJson.nodes[0], mtime: 200 };
+  const second = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(second.items[0].status, 'unchanged', 'mutacao in-place da base deve aparecer no segundo preview');
+  await runtime.close();
+});
+
+test('snapshot cache invalida quando o indice local muda entre previews', async () => {
+  const disk = [];
+  const { runtime, index } = coreWith({
+    telegram: fakeTelegram({ msgId: 10, json: { rev: 1, nodes: [], meta: {} } }),
+    scanLocal: async () => [...disk],
+  });
+  const first = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'all' } });
+  assert.equal(first.items.length, 0);
+  index.putFile('/b.txt', { size: 5, parts: [{ msgId: 3, size: 5, chat: { type: 'channel', id: 1 } }] });
+  disk.push(diskEntry('b.txt', 5, 100));
+  const second = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'all' } });
+  assert.ok(second.items.some((item) => item.path.includes('b.txt')), 'arquivo novo no indice/disco deve aparecer no segundo preview');
   await runtime.close();
 });

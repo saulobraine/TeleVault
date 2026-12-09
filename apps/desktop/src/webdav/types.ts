@@ -89,6 +89,8 @@ export interface DriveServerOptions {
   checkpointDir?: string;
   /** Headless CLI can defer deletion of old parts until encrypted index publication is confirmed. */
   preserveReplacedParts?: boolean;
+  /** Debounce (ms) before the post-transfer cache reclaim runs. Default 8000. */
+  reclaimDebounceMs?: number;
 }
 
 /** Per-part upload progress state for the Transferências accordion. */
@@ -212,4 +214,9 @@ export interface DriveContext {
   _track(type: string, name: string, total: number, relPath?: string): TransferTracker;
   _untrack(tracker: TransferTracker): void;
   registerTransferControl(id: string, control: TransferControl): void;
+  /**
+   * Asks for a cache re-evaluation after a transfer finishes. Debounced by the
+   * server and wired to the CfApi evictor; must never throw.
+   */
+  requestCacheReclaim?(reason: 'upload' | 'download'): void;
 }

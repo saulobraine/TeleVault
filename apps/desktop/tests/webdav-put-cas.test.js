@@ -141,3 +141,34 @@ test('PUT rejects a stale expected version before receive/encrypt/upload begins'
   assert.equal(uploadWork, 0);
   assert.equal(req.resumed, true);
 });
+
+test('PUT grava no indice o mtime do arquivo-fonte do header, nao a hora do commit', async (t) => {
+  const seen = [];
+  const handlePut = loadPutWithFakes(t, {
+    putReceive: {
+      validatePutTarget: () => ({ ok: true, existing: null }),
+      async receiveAndEncryptPut(_ctx, _req, state) { state.totalPlain = 7; state.totalEnc = 7; },
+      cleanupPutParts() {},
+    },
+    putUpload: {
+      async uploadEncryptedParts(_ctx, _path, state) {
+        state.uploadedParts = [{ msgId: 42, size: 7, chat: { type: 'channel', id: 7 } }];
+        state.totalPlain = 7;
+        state.totalEnc = 7;
+        return { id: 'upload-1', started: Date.now() };
+      },
+      async rollbackUploadedParts() {},
+      createCheckpointStore: () => ({ async remove() {}, async load() { return null; } }),
+    },
+    orphans: { async deleteOrphanParts() {} },
+  });
+  const ctx = makeContext(() => null, (_path, args) => { seen.push(args); return []; });
+  await handlePut(ctx, makeRequest({ 'content-length': '7', 'x-televault-source-mtime-ms': '1700000000000' }), makeResponse(), '/doc.bin');
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].mtime, 1700000000000);
+
+  seen.length = 0;
+  await handlePut(ctx, makeRequest({ 'content-length': '7', 'x-televault-source-mtime-ms': 'abc' }), makeResponse(), '/doc.bin');
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].mtime, undefined, 'header invalido e ignorado (fallback para a hora do commit)');
+});

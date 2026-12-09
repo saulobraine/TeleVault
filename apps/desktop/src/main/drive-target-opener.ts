@@ -29,7 +29,8 @@ export class DriveTargetOpener {
       await shell.openPath(fullPath);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      this._engine.log('openDriveFile: ' + (err instanceof Error ? err.message : String(err)));
+      return { ok: false, error: 'Não foi possível abrir o arquivo.' };
     }
   }
 
@@ -43,7 +44,8 @@ export class DriveTargetOpener {
       shell.showItemInFolder(fullPath);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      this._engine.log('openDriveFolder: ' + (err instanceof Error ? err.message : String(err)));
+      return { ok: false, error: 'Não foi possível mostrar a pasta.' };
     }
   }
 
@@ -56,7 +58,8 @@ export class DriveTargetOpener {
       await shell.openPath(fullPath);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      this._engine.log('openMountPoint: ' + (err instanceof Error ? err.message : String(err)));
+      return { ok: false, error: 'Não foi possível abrir a unidade.' };
     }
   }
 

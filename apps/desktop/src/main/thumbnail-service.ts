@@ -30,18 +30,22 @@ export interface ThumbnailServiceDeps {
 
 interface CachedThumb { fingerprint: string; dataUrl: string; at: number }
 
+function stringified(value: unknown): unknown {
+  return value == null ? value : String(value);
+}
+
 export function thumbnailVersion(node: { parts?: IndexPart[]; fileId?: string; size?: number; mtime?: number }): string {
   const parts = (node.parts ?? []).map((part) => ({
-    msgId: part.msgId,
-    size: part.size,
-    encSize: part.encSize,
+    msgId: stringified(part.msgId),
+    size: stringified(part.size),
+    encSize: stringified(part.encSize),
     thumb: part.thumb,
     chat: part.chat ? { type: part.chat.type, id: String(part.chat.id ?? ''), hash: String(part.chat.hash ?? '') } : null,
   }));
   return crypto.createHash('sha256').update(JSON.stringify({
     fileId: node.fileId ?? null,
-    size: node.size ?? null,
-    mtime: node.mtime ?? null,
+    size: node.size == null ? null : String(node.size),
+    mtime: node.mtime == null ? null : String(node.mtime),
     parts,
   })).digest('hex');
 }
@@ -93,7 +97,9 @@ export class ThumbnailService {
     const fingerprint = thumbnailVersion(node);
     const cached = this._cache.get(indexPath);
     if (cached && cached.fingerprint === fingerprint && now - cached.at < CACHE_TTL_MS) {
-      cached.at = now;
+      // No TTL slide on hit: the window is absolute from the cache write, so a
+      // local source changed outside the index can serve stale for at most
+      // CACHE_TTL_MS. Only the LRU insertion order is refreshed.
       // Refresh Map insertion order for LRU eviction.
       this._cache.delete(indexPath);
       this._cache.set(indexPath, cached);
