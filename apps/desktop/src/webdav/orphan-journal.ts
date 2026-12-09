@@ -87,6 +87,60 @@ export class OrphanDeleteJournal {
     return this._partsFromParsedEntries(parsed);
   }
 
+  /** Boot sweep: removes this journal's orphaned *.tmp files left by a crashed write; main and shadow are never touched. */
+  async sweepOrphanTmpFiles(): Promise<{ arquivos: number; bytes: number }> {
+    return this._serialized(() => this._sweepOrphanTmpFiles());
+  }
+
+  private async _sweepOrphanTmpFiles(): Promise<{ arquivos: number; bytes: number }> {
+    let files = 0;
+    let bytes = 0;
+    let failures = 0;
+    let entries: string[];
+    try {
+      entries = await fs.promises.readdir(this.journalDir);
+    } catch {
+      return { arquivos: files, bytes };
+    }
+    for (const name of entries) {
+      if (!this._isJournalTmpName(name)) continue;
+      const removedBytes = await this._removeJournalTmp(name);
+      if (removedBytes < 0) {
+        failures++;
+        continue;
+      }
+      if (removedBytes > 0) {
+        files++;
+        bytes += removedBytes;
+      }
+    }
+    if (failures) this.corruptionLog?.(`Não consegui remover ${failures} temporário(s) órfão(s) do journal na limpeza de boot; o próximo boot tenta de novo.`);
+    if (files) this.corruptionLog?.(`Limpeza de temporários do journal: ${files} órfão(s) removido(s), ${bytes} byte(s) liberado(s).`);
+    return { arquivos: files, bytes };
+  }
+
+  private _isJournalTmpName(name: string): boolean {
+    return name.startsWith('orphan-deletes.json') && name.endsWith('.tmp');
+  }
+
+  private async _removeJournalTmp(name: string): Promise<number> {
+    const fullPath = path.join(this.journalDir, name);
+    let size = 0;
+    try {
+      const fileStat = await fs.promises.stat(fullPath);
+      if (!fileStat.isFile()) return 0;
+      size = fileStat.size;
+    } catch {
+      return 0;
+    }
+    try {
+      await fs.promises.rm(fullPath, { force: true });
+    } catch {
+      return -1;
+    }
+    return size;
+  }
+
   private _partsFromParsedEntries(parsed: unknown[]): IndexPart[] {
     const parts: IndexPart[] = [];
     const seenTags = new Set<string>();
@@ -173,7 +227,7 @@ export class OrphanDeleteJournal {
 
   private static lastGoodPayloads = new Map<string, string>();
 
-  private async _serialized(operation: () => Promise<void>): Promise<void> {
+  private async _serialized<T>(operation: () => Promise<T>): Promise<T> {
     const chainKey = path.resolve(this.filePath);
     const previousChain = OrphanDeleteJournal.writeChains.get(chainKey) ?? Promise.resolve();
     let releaseCurrentChain!: () => void;
@@ -184,7 +238,7 @@ export class OrphanDeleteJournal {
     OrphanDeleteJournal.writeChains.set(chainKey, queuedChain);
     await previousChain.catch(() => {});
     try {
-      await operation();
+      return await operation();
     } finally {
       releaseCurrentChain();
       if (OrphanDeleteJournal.writeChains.get(chainKey) === queuedChain) {

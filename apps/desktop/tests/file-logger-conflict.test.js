@@ -144,12 +144,13 @@ test('redactArgs mascara botTokens e nomes com substring de segredo', () => {
   assert.ok(!upper.includes('outro-mock'), 'campo Password capitalizado nunca pode aparecer no log');
 });
 
-test('registerEnveloped mascara segredos posicionais de entrar/senha/vaultExportarChave no log', async () => {
+test('registerEnveloped mascara segredos posicionais de entrar/senha/vaultExportarChave/enviarCodigo no log', async () => {
   const { registerEnveloped } = require(path.join(ROOT, 'src/main/ipc/ipc-handlers.js'));
   const cases = [
     ['entrar', 'codigo-mock-999'],
     ['senha', 'senha-2fa-mock'],
     ['vaultExportarChave', 'export-pw-mock'],
+    ['enviarCodigo', '+55001198765-mock'],
   ];
   for (const [channel, secret] of cases) {
     let handler = null;

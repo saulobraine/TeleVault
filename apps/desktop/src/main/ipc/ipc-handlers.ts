@@ -132,6 +132,7 @@ export function redactArgs(args: unknown[]): string {
 /** Positional (non-object) secret arguments per channel, masked before logging. */
 const POSITIONAL_REDACTED_ARGS: Record<string, number[]> = {
   entrar: [0],
+  enviarCodigo: [0],
   senha: [0],
   vaultExportarChave: [0],
 };

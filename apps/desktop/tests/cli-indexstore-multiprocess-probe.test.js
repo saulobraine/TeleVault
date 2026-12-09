@@ -155,10 +155,15 @@ test('sonda: dois processos saveNow no mesmo índice perdem update ou colidem no
         + `statuses=${probe.statuses.join(',')} final=${JSON.stringify(probe.finalPaths)} `
         + `outputs=${JSON.stringify(probe.outputs)} files=${probe.roundFiles.join(',')}`,
       );
-      assert.notEqual(
+      assert.equal(
         probe.outcome,
         'both-survived',
-        `round=${round}: saveNow atual não pode preservar os dois updates concorrentes`,
+        `round=${round}: lock+reload/merge deve preservar os dois updates concorrentes`,
+      );
+      assert.deepEqual(
+        probe.finalPaths,
+        ['/', '/a.txt', '/b.txt', '/seed.txt'],
+        `round=${round}: índice final deve conter seed e os dois updates`,
       );
       if (probe.finalPaths) {
         assert.ok(
