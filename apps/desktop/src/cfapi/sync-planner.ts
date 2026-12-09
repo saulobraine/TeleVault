@@ -324,6 +324,7 @@ function classify(
   local: SyncSnapshotEntry | undefined,
   base: SyncSnapshotEntry | undefined,
   probe: SyncMetadataProbe | null,
+  localIndex: SyncSnapshotEntry | undefined,
 ): { status: SyncPlanStatus; reason: string } {
   if (remote?.exists === false) {
     return { status: 'vanished', reason: 'remote-entry-missing-at-snapshot' };
@@ -380,6 +381,10 @@ function classify(
     if (probe.isPlaceholder !== false) return { status: 'skipped-unknown', reason: 'local-source-is-not-confirmed-ordinary-file' };
     if (!localFp) return { status: 'skipped-unknown', reason: 'local-fingerprint-incomplete' };
     if (!remote) {
+      const localIndexFp = fingerprint(localIndex);
+      if (localIndexFp && localIndexFp === localFp) {
+        return { status: 'unchanged', reason: 'local-index-matches-disk-remote-unpublished' };
+      }
       // A real common base changes the meaning of absence: the remote entry was
       // deleted or renamed since base. Local edits then conflict instead of
       // silently resurrecting the old path; unchanged local stays unchanged.
@@ -465,7 +470,7 @@ export function createSyncPlan(snapshot: SyncPlannerSnapshot, request: SyncPlanR
       const localIndexEntry = normalized.localIndex.get(key);
       const base = normalized.base.get(key);
       const probe = probeFor(normalized, key);
-      const outcome = classify(request.direction, request.hydrate === true, placeholderCreateAtomic, remote, local, base, probe);
+      const outcome = classify(request.direction, request.hydrate === true, placeholderCreateAtomic, remote, local, base, probe, localIndexEntry);
       const type = remote?.type ?? local?.type ?? 'unknown';
       const size = remote?.size ?? local?.size ?? null;
       return {
