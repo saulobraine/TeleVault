@@ -631,7 +631,7 @@ fun ProgressRing(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = label ?: "${(progress * 100).roundToInt()}%",
-                style = TeleVaultTypography.HeadlineMedium.copy(fontFamily = FontFamily.Monospace),
+                style = TeleVaultTypography.HeadlineLarge.copy(fontFamily = TeleVaultTypography.FontFamilyMono),
                 color = MaterialTheme.colorScheme.onSurface,
             )
             sublabel?.let {

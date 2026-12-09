@@ -71,6 +71,7 @@ import com.televault.ui.model.TransferStatus
 import com.televault.ui.theme.TeleVaultColors
 import com.televault.ui.theme.TeleVaultShapes
 import com.televault.ui.theme.TeleVaultTypography
+import com.televault.ui.theme.TeleVaultSpacing
 
 /** 05 — TransfersScreen. Spec: 05-TransfersScreen Spec. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -137,8 +138,8 @@ fun TransfersScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(TeleVaultSpacing.ScreenPadding),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(list, key = { it.id }) { transfer ->
                         val swipeAction = transferSwipeAction(transfer.status)
@@ -187,8 +188,8 @@ private fun TransferCard(
     onRemove: () -> Unit,
 ) {
     SubCard(onClick = onToggle) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(
                         progress = { transfer.progress },
@@ -210,7 +211,7 @@ private fun TransferCard(
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(transfer.name, style = TeleVaultTypography.BodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(transfer.name, style = TeleVaultTypography.TitleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         "${formatBytes((transfer.totalBytes * transfer.progress).toLong())} de ${formatBytes(transfer.totalBytes)}",
                         style = TeleVaultTypography.BodySmall,
@@ -319,7 +320,7 @@ private fun SwipeActionBackground(action: TransferSwipeAction) {
             .fillMaxSize()
             .clip(TeleVaultShapes.Medium)
             .background(color.copy(alpha = 0.18f))
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = TeleVaultSpacing.ScreenPadding),
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
