@@ -1,6 +1,23 @@
 package com.televault.ui.preview
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import com.google.android.exoplayer2.MediaItem
+import com.google.android.exoplayer2.Player
+import com.google.android.exoplayer2.ExoPlayer
+import com.google.android.exoplayer2.ui.AspectRatioFrameLayout
+import com.google.android.exoplayer2.ui.PlayerView
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,9 +29,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -35,24 +54,33 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.televault.ui.components.DemoFileActions
 import com.televault.ui.components.ErrorState
 import com.televault.ui.components.InfoRow
 import com.televault.ui.components.StatusChip
@@ -73,13 +101,26 @@ fun PreviewScreen(
     msgId: Long,
     name: String?,
     mime: String?,
+    part: Long = 0,
     onClose: () -> Unit,
     viewModel: PreviewViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(msgId, name, mime) {
-        viewModel.load(msgId, name, mime)
+    LaunchedEffect(msgId, name, mime, part) {
+        viewModel.load(msgId, name, mime, part)
+    }
+
+    fun shareItem(item: PreviewItem) {
+        DemoFileActions.share(context, materializeDemoFile(context, item), item.mimeType)
+    }
+
+    fun downloadItem(item: PreviewItem) {
+        val saved = DemoFileActions.download(context, materializeDemoFile(context, item))
+        scope.launch { snackbar.showSnackbar("Download concluído: " + saved.name) }
     }
 
     Box(
@@ -87,6 +128,10 @@ fun PreviewScreen(
             .fillMaxSize()
             .background(Color(0xFF000000)),
     ) {
+        SnackbarHost(
+            hostState = snackbar,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp),
+        )
         when {
             state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -112,6 +157,9 @@ fun PreviewScreen(
                     togglePlaying = viewModel::togglePlaying,
                     toggleChrome = viewModel::toggleChrome,
                     seek = viewModel::seek,
+                    onPinch = { dx, dy, factor -> viewModel.panBy(dx, dy); viewModel.pinchZoom(factor) },
+                    onShare = { shareItem(state.item!!) },
+                    onDownload = { downloadItem(state.item!!) },
                     onClose = onClose,
                 )
             }
@@ -132,11 +180,21 @@ private fun PreviewChrome(
     togglePlaying: () -> Unit,
     toggleChrome: () -> Unit,
     seek: (Float) -> Unit,
+    onPinch: (Float, Float, Float) -> Unit,
+    onShare: () -> Unit,
+    onDownload: () -> Unit,
     onClose: () -> Unit,
 ) {
+    var showInfo by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize()) {
         if (state.showChrome) {
-            PreviewTopBar(item, onClose)
+            PreviewTopBar(item, onClose, onInfo = { showInfo = !showInfo }, onShare = onShare, onDownload = onDownload)
+        }
+
+        if (showInfo) {
+            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                PreviewInfoCard(item, state)
+            }
         }
 
         Box(
@@ -144,12 +202,16 @@ private fun PreviewChrome(
                 .weight(1f)
                 .fillMaxWidth()
                 .pointerInput(Unit) {
-                    // Wrap em gestures simples para zoom/rotação via um toque duplo seria ideal;
-                    // aqui reproduzimos o maior valor visual: pan+zoom determinístico por controles.
+                    detectTapGestures { toggleChrome() }
+                }
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoomChange, _ ->
+                        onPinch(pan.x, pan.y, zoomChange)
+                    }
                 },
             contentAlignment = Alignment.Center,
         ) {
-            PreviewCanvas(item = item, zoom = state.zoom, rotation = state.rotation, onClick = toggleChrome)
+            PreviewCanvas(item = item, state = state, onClick = toggleChrome)
         }
 
         if (state.showChrome) {
@@ -170,7 +232,13 @@ private fun PreviewChrome(
 }
 
 @Composable
-private fun PreviewTopBar(item: PreviewItem, onClose: () -> Unit) {
+private fun PreviewTopBar(
+    item: PreviewItem,
+    onClose: () -> Unit,
+    onInfo: () -> Unit,
+    onShare: () -> Unit,
+    onDownload: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -189,17 +257,24 @@ private fun PreviewTopBar(item: PreviewItem, onClose: () -> Unit) {
                 color = TeleVaultColors.OnBackgroundSecondary,
             )
         }
-        IconButton(onClick = {}) { Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = TeleVaultColors.OnBackground) }
-        IconButton(onClick = {}) { Icon(Icons.Default.Download, contentDescription = "Baixar", tint = TeleVaultColors.OnBackground) }
+        IconButton(onClick = onInfo) { Icon(Icons.Default.Info, contentDescription = "Informações do arquivo", tint = TeleVaultColors.OnBackground) }
+        IconButton(onClick = onShare) { Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = TeleVaultColors.OnBackground) }
+        IconButton(onClick = onDownload) { Icon(Icons.Default.Download, contentDescription = "Baixar", tint = TeleVaultColors.OnBackground) }
     }
 }
 
 @Composable
-private fun PreviewCanvas(item: PreviewItem, zoom: Float, rotation: Int, onClick: () -> Unit) {
+private fun PreviewCanvas(item: PreviewItem, state: PreviewViewModel.State, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer(scaleX = zoom, scaleY = zoom, rotationZ = rotation.toFloat()),
+            .graphicsLayer(
+                scaleX = state.zoom,
+                scaleY = state.zoom,
+                rotationZ = state.rotation.toFloat(),
+                translationX = state.panX,
+                translationY = state.panY,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         when (item.kind) {
@@ -213,9 +288,9 @@ private fun PreviewCanvas(item: PreviewItem, zoom: Float, rotation: Int, onClick
                     Text("Prévia decifrada localmente", style = TeleVaultTypography.BodySmall, color = TeleVaultColors.OnBackgroundTertiary)
                 }
             }
-            PreviewKind.Video -> VideoSurface(item)
-            PreviewKind.Pdf -> PdfSurface(item)
-            PreviewKind.Audio -> AudioSurface(item)
+            PreviewKind.Video -> VideoSurface(item, playing = state.playing, seekRequest = state.progress)
+            PreviewKind.Pdf -> PdfSurface(item, page = state.page)
+            PreviewKind.Audio -> AudioSurface(item, playing = state.playing, seekRequest = state.progress)
             PreviewKind.Other -> Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -225,37 +300,143 @@ private fun PreviewCanvas(item: PreviewItem, zoom: Float, rotation: Int, onClick
             }
         }
     }
-    // onClick mantido no contrato para alternar chrome via toque (futuro).
 }
 
 @Composable
-private fun VideoSurface(item: PreviewItem) {
-    Box(
-        modifier = Modifier.fillMaxWidth().height(240.dp).clip(TeleVaultShapes.Medium).background(Color.Black),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(Icons.Default.Movie, contentDescription = null, tint = TeleVaultColors.AccentCyan.copy(alpha = 0.35f), modifier = Modifier.size(120.dp))
+private fun VideoSurface(item: PreviewItem, playing: Boolean, seekRequest: Float) {
+    val context = LocalContext.current
+    var failed by remember { mutableStateOf(false) }
+    val player = remember {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.parse("asset:///demo.mp4")))
+            prepare()
+            addListener(object : Player.Listener {
+                override fun onPlayerError(error: com.google.android.exoplayer2.PlaybackException) {
+                    failed = true
+                }
+            })
+        }
+    }
+    LaunchedEffect(playing) {
+        if (playing) player.play() else player.pause()
+    }
+    LaunchedEffect(seekRequest) {
+        val duration = player.duration
+        if (duration > 0) player.seekTo((seekRequest * duration).toLong())
+    }
+    DisposableEffect(Unit) {
+        onDispose { player.release() }
+    }
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (failed) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Default.Movie, contentDescription = null, tint = TeleVaultColors.AccentCyan.copy(alpha = 0.35f), modifier = Modifier.size(96.dp))
+                Text(
+                    "ExoPlayer: mídia demo indisponível neste aparelho",
+                    style = TeleVaultTypography.BodySmall,
+                    color = TeleVaultColors.OnBackgroundSecondary,
+                )
+            }
+        } else {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        this.player = player
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }
 
 @Composable
-private fun PdfSurface(item: PreviewItem) {
-    Box(
-        modifier = Modifier.fillMaxWidth().padding(24.dp).height(400.dp).clip(TeleVaultShapes.Small).background(Color.White.copy(alpha = 0.92f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = TeleVaultColors.Error, modifier = Modifier.size(72.dp))
+private fun PdfSurface(item: PreviewItem, page: Int) {
+    val context = LocalContext.current
+    var bitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(page) {
+        failed = false
+        val rendered = withContext(Dispatchers.IO) {
+            runCatching {
+                val cacheFile = File(context.cacheDir, "demo.pdf")
+                if (!cacheFile.exists()) {
+                    context.assets.open("demo.pdf").use { input -> cacheFile.outputStream().use { input.copyTo(it) } }
+                }
+                var result: Bitmap? = null
+                ParcelFileDescriptor.open(cacheFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    PdfRenderer(pfd).use { renderer ->
+                        val index = (page - 1).coerceIn(0, renderer.pageCount - 1)
+                        renderer.openPage(index).use { pdfPage ->
+                            val bmp = Bitmap.createBitmap(1224, 1584, Bitmap.Config.ARGB_8888)
+                            Canvas(bmp).drawColor(android.graphics.Color.WHITE)
+                            pdfPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            result = bmp
+                        }
+                    }
+                }
+                result
+            }.getOrNull()
+        }
+        if (rendered != null) {
+            bitmap = rendered.asImageBitmap()
+        } else {
+            failed = true
+        }
+    }
+    Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+        when {
+            failed -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = TeleVaultColors.Error, modifier = Modifier.size(72.dp))
+                Text(
+                    "PdfRenderer: documento demo inválido",
+                    style = TeleVaultTypography.BodySmall,
+                    color = TeleVaultColors.OnBackgroundSecondary,
+                )
+            }
+            bitmap != null -> Image(
+                bitmap = bitmap!!,
+                contentDescription = "Página " + page + " do PDF",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+            )
+            else -> CircularProgressIndicator(color = TeleVaultColors.AccentCyan)
+        }
     }
 }
 
 @Composable
-private fun AudioSurface(item: PreviewItem) {
+private fun AudioSurface(item: PreviewItem, playing: Boolean, seekRequest: Float) {
+    val context = LocalContext.current
+    val player = remember {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.parse("asset:///demo.mp3")))
+            prepare()
+        }
+    }
+    LaunchedEffect(playing) {
+        if (playing) player.play() else player.pause()
+    }
+    LaunchedEffect(seekRequest) {
+        val duration = player.duration
+        if (duration > 0) player.seekTo((seekRequest * duration).toLong())
+    }
+    DisposableEffect(Unit) {
+        onDispose { player.release() }
+    }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(Icons.Default.MusicNote, contentDescription = null, tint = TeleVaultColors.AccentMint, modifier = Modifier.size(96.dp))
         Text(item.name, style = TeleVaultTypography.TitleSmall, color = TeleVaultColors.OnBackground)
+        Text(
+            if (playing) "Reproduzindo (demo)" else "Pausado",
+            style = TeleVaultTypography.BodySmall,
+            color = TeleVaultColors.OnBackgroundSecondary,
+        )
     }
 }
 
@@ -333,4 +514,40 @@ private fun kindTone(kind: PreviewKind): Tone = when (kind) {
     PreviewKind.Pdf -> Tone.Error
     PreviewKind.Audio -> Tone.Success
     PreviewKind.Other -> Tone.Neutral
+}
+
+@Composable
+private fun PreviewInfoCard(item: PreviewItem, state: PreviewViewModel.State) {
+    SubCard(containerColor = TeleVaultColors.Surface) {
+        Column {
+            InfoRow("Nome", item.name)
+            InfoRow("Tipo", item.mimeType.ifBlank { item.kind.label() })
+            InfoRow("Tamanho", formatBytes(item.sizeBytes))
+            when (item.kind) {
+                PreviewKind.Image, PreviewKind.Video -> InfoRow("Dimensões", item.width.toString() + "×" + item.height)
+                PreviewKind.Pdf -> InfoRow("Páginas", item.pages.toString())
+                PreviewKind.Audio -> if (item.durationSeconds > 0) InfoRow("Duração", formatDuration(item.durationSeconds))
+                PreviewKind.Other -> Unit
+            }
+            InfoRow("Parte", state.partIndex.toString())
+            InfoRow("Canal", item.chatTitle)
+            InfoRow("Data", formatDate(item.date))
+        }
+    }
+}
+
+private fun materializeDemoFile(context: Context, item: PreviewItem): File {
+    val asset = when (item.kind) {
+        PreviewKind.Video -> "demo.mp4"
+        PreviewKind.Pdf -> "demo.pdf"
+        PreviewKind.Audio -> "demo.mp3"
+        else -> null
+    }
+    if (asset == null) return DemoFileActions.writeDemoFile(context, item.name, item.mimeType)
+    val dir = File(context.cacheDir, "demo-files").apply { mkdirs() }
+    val target = File(dir, item.name)
+    if (!target.exists()) {
+        context.assets.open(asset).use { input -> target.outputStream().use { input.copyTo(it) } }
+    }
+    return target
 }

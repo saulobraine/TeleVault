@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -53,11 +55,17 @@ import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import com.televault.ui.components.DemoFileActions
+import com.televault.ui.components.InfoRow
+import com.televault.ui.components.formatDate
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -79,7 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.televault.ui.components.AppBottomBar
+import com.televault.ui.components.TeleVaultAdaptiveScaffold
 import com.televault.ui.components.ButtonVariant
 import com.televault.ui.components.EmptyState
 import com.televault.ui.components.SkeletonCard
@@ -100,6 +108,7 @@ import com.televault.ui.theme.TeleVaultTypography
  * 03 — DriveScreen. Spec: 03-DriveScreen Spec.
  * Árvore lateral, grid/lista, breadcrumbs, busca, seleção e menu contextual.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DriveScreen(
     onOpenFolder: (String) -> Unit,
@@ -110,6 +119,7 @@ fun DriveScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
     var showNewFolder by rememberSaveable { mutableStateOf(false) }
     var showSort by rememberSaveable { mutableStateOf(false) }
     var pendingDelete by rememberSaveable { mutableStateOf(false) }
@@ -126,8 +136,9 @@ fun DriveScreen(
 
     val items = remember(state.items, state.query, state.sort) { viewModel.visibleItems() }
 
-    Scaffold(
-        containerColor = TeleVaultColors.Background,
+    TeleVaultAdaptiveScaffold(
+        currentRoute = "drive",
+        onNavigate = onNavigate,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             DriveTopBar(
@@ -145,9 +156,6 @@ fun DriveScreen(
                 onDelete = { pendingDelete = true },
             )
         },
-        bottomBar = {
-            AppBottomBar(currentRoute = "drive", onNavigate = onNavigate)
-        },
         floatingActionButton = {
             if (!state.inSelection && !state.searchActive) {
                 androidx.compose.material3.ExtendedFloatingActionButton(
@@ -160,8 +168,8 @@ fun DriveScreen(
             }
         },
     ) { padding ->
-        BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding)) {
-            val screenWidth = maxWidth
+        val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             val expanded = screenWidth >= 840.dp
             val showRail = screenWidth >= 600.dp
             Row(modifier = Modifier.fillMaxSize()) {
@@ -195,6 +203,11 @@ fun DriveScreen(
                         Breadcrumbs(state.breadcrumbs) { index -> viewModel.navigateCrumb(index) }
                     }
 
+                    PullToRefreshBox(
+                        isRefreshing = state.refreshing,
+                        onRefresh = viewModel::refresh,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
                     when {
                         state.loading -> Column(
                             modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -237,6 +250,20 @@ fun DriveScreen(
                             onRename = { item, name -> viewModel.rename(item, name) },
                             onDelete = { viewModel.startSelection(it.id); pendingDelete = true },
                             onToggleSelect = { viewModel.toggleSelection(it.id) },
+                            onOpenItem = { item ->
+                                if (state.inSelection) viewModel.toggleSelection(item.id)
+                                else handleOpen(item, viewModel, onOpenFolder, onOpenPreview)
+                            },
+                            onDownloadItem = { item ->
+                                val file = DemoFileActions.writeDemoFile(context, item.name, item.mimeType)
+                                DemoFileActions.download(context, file)
+                                viewModel.showToast("Download concluído: ${item.name}")
+                            },
+                            onShareItem = { item ->
+                                val file = DemoFileActions.writeDemoFile(context, item.name, item.mimeType)
+                                DemoFileActions.share(context, file, item.mimeType)
+                            },
+                            scrollResetKey = state.path + "|" + state.query + "|" + state.sort,
                         )
 
                         else -> DriveList(
@@ -250,7 +277,22 @@ fun DriveScreen(
                             onRename = { item, name -> viewModel.rename(item, name) },
                             onDelete = { viewModel.startSelection(it.id); pendingDelete = true },
                             onToggleSelect = { viewModel.toggleSelection(it.id) },
+                            onOpenItem = { item ->
+                                if (state.inSelection) viewModel.toggleSelection(item.id)
+                                else handleOpen(item, viewModel, onOpenFolder, onOpenPreview)
+                            },
+                            onDownloadItem = { item ->
+                                val file = DemoFileActions.writeDemoFile(context, item.name, item.mimeType)
+                                DemoFileActions.download(context, file)
+                                viewModel.showToast("Download concluído: ${item.name}")
+                            },
+                            onShareItem = { item ->
+                                val file = DemoFileActions.writeDemoFile(context, item.name, item.mimeType)
+                                DemoFileActions.share(context, file, item.mimeType)
+                            },
+                            scrollResetKey = state.path + "|" + state.query + "|" + state.sort,
                         )
+                    }
                     }
                 }
             }
@@ -486,8 +528,17 @@ private fun DriveGrid(
     onRename: (DriveItem, String) -> Unit,
     onDelete: (DriveItem) -> Unit,
     onToggleSelect: (DriveItem) -> Unit,
+    onOpenItem: (DriveItem) -> Unit,
+    onDownloadItem: (DriveItem) -> Unit,
+    onShareItem: (DriveItem) -> Unit,
+    scrollResetKey: String,
 ) {
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(scrollResetKey) {
+        if (items.isNotEmpty()) gridState.scrollToItem(0)
+    }
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(columns),
         contentPadding = PaddingValues(16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -503,6 +554,9 @@ private fun DriveGrid(
                 onRename = onRename,
                 onDelete = onDelete,
                 onToggleSelect = { onToggleSelect(item) },
+                onOpenItem = onOpenItem,
+                onDownloadItem = onDownloadItem,
+                onShareItem = onShareItem,
             )
         }
     }
@@ -518,9 +572,12 @@ private fun GridCard(
     onRename: (DriveItem, String) -> Unit,
     onDelete: (DriveItem) -> Unit,
     onToggleSelect: () -> Unit,
+    onOpenItem: (DriveItem) -> Unit,
+    onDownloadItem: (DriveItem) -> Unit,
+    onShareItem: (DriveItem) -> Unit,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
     var renameOpen by remember { mutableStateOf(false) }
+    var infoOpen by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .clip(TeleVaultShapes.Medium)
@@ -552,15 +609,16 @@ private fun GridCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box {
-                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "Mais opções", tint = MaterialTheme.colorScheme.onSurface)
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(text = { Text("Renomear") }, onClick = { menuOpen = false; renameOpen = true })
-                        DropdownMenuItem(text = { Text("Apagar", color = TeleVaultColors.Error) }, onClick = { menuOpen = false; onDelete(item) })
-                    }
-                }
+                ItemActionMenu(
+                    item = item,
+                    buttonModifier = Modifier.size(26.dp),
+                    onOpen = { onOpenItem(item) },
+                    onDownload = { onDownloadItem(item) },
+                    onShare = { onShareItem(item) },
+                    onRename = { renameOpen = true },
+                    onInfo = { infoOpen = true },
+                    onDelete = { onDelete(item) },
+                )
                 if (selected) {
                     Icon(Icons.Default.Check, contentDescription = "Selecionado", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                 }
@@ -580,6 +638,9 @@ private fun GridCard(
             onConfirm = { renameOpen = false; onRename(item, it) },
         )
     }
+    if (infoOpen) {
+        ItemInfoDialog(item = item, onDismiss = { infoOpen = false })
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -592,8 +653,17 @@ private fun DriveList(
     onRename: (DriveItem, String) -> Unit,
     onDelete: (DriveItem) -> Unit,
     onToggleSelect: (DriveItem) -> Unit,
+    onOpenItem: (DriveItem) -> Unit,
+    onDownloadItem: (DriveItem) -> Unit,
+    onShareItem: (DriveItem) -> Unit,
+    scrollResetKey: String,
 ) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollResetKey) {
+        if (items.isNotEmpty()) listState.scrollToItem(0)
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -606,6 +676,9 @@ private fun DriveList(
                 onLongClick = { onLongClick(item) },
                 onRename = onRename,
                 onDelete = onDelete,
+                onOpenItem = onOpenItem,
+                onDownloadItem = onDownloadItem,
+                onShareItem = onShareItem,
             )
         }
     }
@@ -620,9 +693,12 @@ private fun ListRow(
     onLongClick: () -> Unit,
     onRename: (DriveItem, String) -> Unit,
     onDelete: (DriveItem) -> Unit,
+    onOpenItem: (DriveItem) -> Unit,
+    onDownloadItem: (DriveItem) -> Unit,
+    onShareItem: (DriveItem) -> Unit,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
     var renameOpen by remember { mutableStateOf(false) }
+    var infoOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -643,13 +719,15 @@ private fun ListRow(
             Text(item.name, style = TeleVaultTypography.BodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(item.meta(), style = TeleVaultTypography.BodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Box {
-            IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Mais opções") }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(text = { Text("Renomear") }, onClick = { menuOpen = false; renameOpen = true })
-                DropdownMenuItem(text = { Text("Apagar", color = TeleVaultColors.Error) }, onClick = { menuOpen = false; onDelete(item) })
-            }
-        }
+        ItemActionMenu(
+            item = item,
+            onOpen = { onOpenItem(item) },
+            onDownload = { onDownloadItem(item) },
+            onShare = { onShareItem(item) },
+            onRename = { renameOpen = true },
+            onInfo = { infoOpen = true },
+            onDelete = { onDelete(item) },
+        )
     }
     if (renameOpen) {
         TextPromptDialog(
@@ -661,6 +739,62 @@ private fun ListRow(
             onConfirm = { renameOpen = false; onRename(item, it) },
         )
     }
+    if (infoOpen) {
+        ItemInfoDialog(item = item, onDismiss = { infoOpen = false })
+    }
+}
+
+@Composable
+private fun ItemActionMenu(
+    item: DriveItem,
+    onOpen: () -> Unit,
+    onDownload: () -> Unit,
+    onShare: () -> Unit,
+    onRename: () -> Unit,
+    onInfo: () -> Unit,
+    onDelete: () -> Unit,
+    buttonModifier: Modifier = Modifier,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = buttonModifier) {
+            Icon(Icons.Default.MoreVert, contentDescription = "Mais opções")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("Abrir") }, onClick = { open = false; onOpen() })
+            if (item.kind != DriveKind.Folder) {
+                DropdownMenuItem(text = { Text("Baixar") }, onClick = { open = false; onDownload() })
+                DropdownMenuItem(text = { Text("Compartilhar") }, onClick = { open = false; onShare() })
+            }
+            DropdownMenuItem(text = { Text("Renomear") }, onClick = { open = false; onRename() })
+            DropdownMenuItem(text = { Text("Informações") }, onClick = { open = false; onInfo() })
+            DropdownMenuItem(text = { Text("Apagar", color = TeleVaultColors.Error) }, onClick = { open = false; onDelete() })
+        }
+    }
+}
+
+@Composable
+private fun ItemInfoDialog(item: DriveItem, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Informações") },
+        text = {
+            Column {
+                InfoRow("Nome", item.name)
+                if (item.kind == DriveKind.Folder) {
+                    InfoRow("Itens", item.childCount.toString())
+                } else {
+                    InfoRow("Tamanho", formatBytes(item.sizeBytes))
+                    if (item.mimeType.isNotBlank()) InfoRow("Tipo", item.mimeType)
+                }
+                InfoRow("Modificado", formatDate(item.modifiedAt))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("OK") }
+        },
+        containerColor = TeleVaultColors.Surface,
+    )
 }
 
 @Composable

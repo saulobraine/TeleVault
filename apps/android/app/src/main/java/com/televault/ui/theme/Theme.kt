@@ -84,7 +84,7 @@ val TeleVaultDarkScheme = darkColorScheme(
     surfaceContainer = TeleVaultColors.Tonal1,
     surfaceContainerLow = TeleVaultColors.Tonal0,
     surfaceContainerHigh = TeleVaultColors.Tonal2,
-    surfaceContainerHighest = TeleVaultColors.Tonal3,
+    surfaceContainerHighest = TeleVaultColors.Tonal4,
 )
 
 /** Fallback claro — só usado em previews. */

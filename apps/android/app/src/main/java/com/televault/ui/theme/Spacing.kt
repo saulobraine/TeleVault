@@ -59,7 +59,7 @@ object TeleVaultSpacing {
     val CardPadding = GapMedium      // 16dp
 
     /** Padding de tela (margens laterais) */
-    val ScreenPadding = GapLarge     // 24dp
+    val ScreenPadding = Space4       // 16dp (spec fichario C3)
 
     /** Padding de BottomSheet / Modal */
     val SheetPadding = GapLarge      // 24dp

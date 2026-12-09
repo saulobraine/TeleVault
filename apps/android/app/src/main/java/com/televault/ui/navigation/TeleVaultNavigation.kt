@@ -65,8 +65,9 @@ sealed interface TeleVaultRoute {
         val msgId: Long,
         val name: String? = null,
         val mime: String? = null,
+        val part: Long = 0,
     ) : TeleVaultRoute {
-        override val route = "preview/$msgId?name=${Uri.encode(name ?: "")}&mime=${Uri.encode(mime ?: "")}"
+        override val route = "preview/$msgId?name=${Uri.encode(name ?: "")}&mime=${Uri.encode(mime ?: "")}&part=$part"
     }
 }
 
@@ -74,7 +75,7 @@ sealed interface TeleVaultRoute {
 val TopLevelRoutes = setOf("drive", "sync", "transfers", "audit", "settings")
 
 private const val DRIVE_ROUTE = "drive?path={path}"
-private const val PREVIEW_ROUTE = "preview/{msgId}?name={name}&mime={mime}"
+private const val PREVIEW_ROUTE = "preview/{msgId}?name={name}&mime={mime}&part={part}"
 
 @Composable
 fun TeleVaultNavHost(
@@ -132,12 +133,14 @@ fun TeleVaultNavHost(
                 navArgument("msgId") { type = NavType.LongType; defaultValue = 1L },
                 navArgument("name") { type = NavType.StringType; defaultValue = "" },
                 navArgument("mime") { type = NavType.StringType; defaultValue = "" },
+                navArgument("part") { type = NavType.LongType; defaultValue = 0L },
             ),
         ) { entry ->
             PreviewScreen(
                 msgId = entry.arguments?.getLong("msgId") ?: 1L,
                 name = entry.arguments?.getString("name").orEmpty().ifBlank { null },
                 mime = entry.arguments?.getString("mime").orEmpty().ifBlank { null },
+                part = entry.arguments?.getLong("part") ?: 0L,
                 onClose = { navController.popBackStack() },
             )
         }
@@ -199,7 +202,14 @@ object TeleVaultDeepLinks {
         "login" -> TeleVaultRoute.Login.route
         "vault" -> TeleVaultRoute.Vault.route
         "drive" -> TeleVaultRoute.Drive.route
-        "preview" -> uri.pathSegments.firstOrNull()?.toLongOrNull()?.let { TeleVaultRoute.Preview(it, uri.getQueryParameter("name"), uri.getQueryParameter("mime")).route }
+        "preview" -> uri.pathSegments.firstOrNull()?.toLongOrNull()?.let {
+            TeleVaultRoute.Preview(
+                msgId = it,
+                name = uri.getQueryParameter("name"),
+                mime = uri.getQueryParameter("mime"),
+                part = (uri.getQueryParameter("part")?.toLongOrNull() ?: 0L).coerceAtLeast(0L),
+            ).route
+        }
         "sync" -> TeleVaultRoute.Sync.route
         "transfers" -> TeleVaultRoute.Transfers.route
         "audit" -> TeleVaultRoute.Audit.route

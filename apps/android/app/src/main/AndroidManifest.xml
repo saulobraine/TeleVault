@@ -34,6 +34,7 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:theme="@style/Theme.TeleVault"
+            android:enableOnBackInvokedCallback="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -48,7 +49,7 @@
                 <data android:scheme="televault" android:host="login" />
                 <data android:scheme="televault" android:host="vault" />
                 <data android:scheme="televault" android:host="drive" />
-                <data android:scheme="televault" android:host="preview" android:pathPattern="/.*" />
+                <data android:scheme="televault" android:host="preview" />
                 <data android:scheme="televault" android:host="sync" />
                 <data android:scheme="televault" android:host="transfers" />
                 <data android:scheme="televault" android:host="settings" />
@@ -56,6 +57,17 @@
                 <data android:scheme="televault" android:host="logs" />
             </intent-filter>
         </activity>
+
+        <!-- FileProvider: compartilhar arquivos do modo demo -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="com.televault.app.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- DocumentsProvider (SAF) - "Unidade T:" no Android -->
         <provider

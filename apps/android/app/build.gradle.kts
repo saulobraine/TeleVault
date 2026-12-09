@@ -130,9 +130,7 @@ dependencies {
     implementation(libs.exoplayer.core)
     implementation(libs.exoplayer.ui)
 
-    // Accompanist
-    implementation(libs.accompanist.permissions)
-    implementation(libs.accompanist.systemuicontroller)
+    // Accompanist removido: sem uso no código e napier-android release fora do cache offline.
 
     // Biometric
     implementation(libs.androidx.biometric)

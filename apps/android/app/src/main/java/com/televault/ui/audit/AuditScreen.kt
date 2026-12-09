@@ -29,7 +29,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -49,7 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.televault.ui.components.AppBottomBar
+import com.televault.ui.components.TeleVaultAdaptiveScaffold
 import com.televault.ui.components.ButtonVariant
 import com.televault.ui.components.EmptyState
 import com.televault.ui.components.InfoRow
@@ -85,15 +84,16 @@ fun AuditScreen(
         state.toast?.let { snackbar.showSnackbar(it); viewModel.consumeToast() }
     }
 
-    val filtered = remember(state.events, state.categories, state.query) {
-        state.events.filter { event ->
+    val filtered = remember(state.events, state.categories, state.query, state.period) {
+        filterEventsByPeriod(state.events, state.period, System.currentTimeMillis()).filter { event ->
             (state.categories.isEmpty() || event.category in state.categories) &&
                 (state.query.isBlank() || event.message.contains(state.query, ignoreCase = true) || event.path?.contains(state.query, ignoreCase = true) == true)
         }
     }
 
-    Scaffold(
-        containerColor = TeleVaultColors.Background,
+    TeleVaultAdaptiveScaffold(
+        currentRoute = "audit",
+        onNavigate = onNavigate,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TeleVaultTopBar(
@@ -108,7 +108,6 @@ fun AuditScreen(
                 },
             )
         },
-        bottomBar = { AppBottomBar(currentRoute = "audit", onNavigate = onNavigate) },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             VerifyBanner(state = state, onVerify = viewModel::verifyAll)
@@ -140,6 +139,22 @@ fun AuditScreen(
                         label = category.label(),
                         selected = category in state.categories,
                         onClick = { viewModel.toggleCategory(category) },
+                    )
+                }
+                item {
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .width(1.dp)
+                            .height(24.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant),
+                    )
+                }
+                items(AuditPeriod.entries) { period ->
+                    TeleVaultFilterChip(
+                        label = period.label,
+                        selected = state.period == period,
+                        onClick = { viewModel.setPeriod(period) },
                     )
                 }
             }
