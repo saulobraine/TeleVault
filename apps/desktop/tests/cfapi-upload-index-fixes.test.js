@@ -72,14 +72,16 @@ test('fix 1: no timeout o ReadStream de origem é destruído (fd não vaza)', as
     token: 'tok',
     send: async () => ({ ok: true }),
     log: () => {},
-    timeoutMs: 200,
+    // A streaming body is bounded by INACTIVITY, so the stale-writer case injects
+    // a short idle window. idleTimeoutMs is the knob that aborts a stalled PUT.
+    idleTimeoutMs: 200,
+    backstopMs: 20_000,
   });
 
   let error = null;
   try {
     // openStream supplies the body directly; no on-disk file or stat is needed.
-    // Small body keeps the body-scaled timeout below the server's 60s
-    // headersTimeout, so the client timer is what aborts the request.
+    // A stream that never emits is a stalled transfer: the idle timer aborts it.
     await bridge.uploadFile('C:\\Sync\\big.bin', {
       openStream: async () => ({ size: 1000, stream: source }),
     });
