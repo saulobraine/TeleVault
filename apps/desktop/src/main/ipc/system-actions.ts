@@ -229,7 +229,7 @@ export async function handleAutoStartApply(
   ctx: IpcContext,
   enabled: boolean,
 ): Promise<ReturnType<AutoStartService['apply']>> {
-  return ctx.autoStart.apply(enabled);
+  return ctx.autoStart.apply(enabled === true);
 }
 
 /** Lists one directory of the drive index for the file browser. */
