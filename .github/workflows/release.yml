@@ -143,6 +143,17 @@ jobs:
             if ($tag -match '-') { $createArgs += '--prerelease' }
             gh release create @createArgs
           }
+          # electron-updater derives the channel file from the prerelease identifier:
+          # with allowPrerelease=true it asks for "dev.yml", not "latest.yml". electron-builder
+          # only emits latest.yml, so a prerelease build was invisible to the updater and it
+          # fell back to the stable latest.yml (offering an older version instead).
+          if ($tag -match '-') {
+            $latest = Join-Path 'apps/desktop/dist' 'latest.yml'
+            if (Test-Path $latest) {
+              Copy-Item $latest (Join-Path 'apps/desktop/dist' 'dev.yml') -Force
+              Write-Host "dev.yml criado a partir de latest.yml para a prerelease $tag"
+            }
+          }
           $files = @()
           $files += Get-ChildItem -Path apps/desktop/dist -Filter "TeleVault-*.exe" | ForEach-Object { $_.FullName }
           $files += Get-ChildItem -Path apps/desktop/dist -Filter "*.blockmap" | ForEach-Object { $_.FullName }
