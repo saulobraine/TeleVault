@@ -614,14 +614,22 @@ export function createDeltaCheckpointPort(
     },
   };
 }
+async function digestPlaintextRange(localPath: string, plan: UploadPartPlan): Promise<string> {
+  const hash = crypto.createHash('sha256');
+  const stream = fs.createReadStream(localPath, { start: plan.plainStart, end: plan.plainEnd - 1 });
+  for await (const chunk of stream) hash.update(chunk as Buffer);
+  return hash.digest('hex');
+}
+
 /** Reads one planned range from disk and encrypts it; the core only ever sees ciphertext bytes. */
-function createCliPartReader(deps: CliRuntimeDeps, localPath: string, session: UploadSession, signal?: AbortSignal): PartReader {
+function createCliPartReader(deps: CliRuntimeDeps, localPath: string, session: UploadSession, plaintextDigests: Map<number, string>, signal?: AbortSignal): PartReader {
   return {
     async readPart(plan: UploadPartPlan): Promise<Uint8Array> {
       if (signal?.aborted) throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
       const tmpPartPath = path.join(deps.tmpDir, `tv-cli-read-${process.pid}-${plan.partIndex}-${crypto.randomBytes(4).toString('hex')}.bin`);
       try {
         const cryptoCtx = session.fileKey ? { fileKey: session.fileKey, fileId: session.fileId } : null;
+        if (cryptoCtx) plaintextDigests.set(plan.partIndex, await digestPlaintextRange(localPath, plan));
         await writePartTempFile(localPath, plan, tmpPartPath, cryptoCtx);
         return fs.promises.readFile(tmpPartPath);
       } finally {
@@ -631,9 +639,40 @@ function createCliPartReader(deps: CliRuntimeDeps, localPath: string, session: U
   };
 }
 
-/** Sends one part payload through TelegramStorage; AbortSignal maps to its isCancelled callback. */
-function createCliPartSender(deps: CliRuntimeDeps, remotePath: string, totalParts: number, signal?: AbortSignal): PartSender {
+function integrityVerificationError(partIndex: number): Error {
+  return Object.assign(
+    new Error(`Verificação de integridade falhou na parte ${partIndex + 1}: os bytes relidos divergem do envio`),
+    { code: 'integrity-verification-failed', retryable: false },
+  );
+}
+
+/**
+ * A read-back can also be simply unavailable (e.g. a discarding fake storage
+ * that never retained the bytes, surfaced as an AssertionError from its
+ * readRange). Native GCM failures carry no stable code on this Node build
+ * (observed: code undefined), so classification is by exclusion: anything
+ * that is not the unavailable signal fails closed as an integrity error
+ * (checkpoint keeps prior parts; the part is re-sent on resume).
+ */
+function isReadbackUnavailable(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AssertionError';
+}
+
+/**
+ * Sends one part payload through TelegramStorage; AbortSignal maps to its
+ * isCancelled callback. verifyPart reads the part back (decrypting when the
+ * session is encrypted, which also authenticates the GCM tag) and compares
+ * the plaintext digest before the core persists or commits anything.
+ */
+function createCliPartSender(deps: CliRuntimeDeps, remotePath: string, totalParts: number, session: UploadSession, plaintextDigests: Map<number, string>, signal?: AbortSignal): PartSender {
   const baseName = baseOf(remotePath);
+  const discardCorrupt = async (msgId: number): Promise<void> => {
+    try {
+      await deps.storage.deleteMessages([msgId]);
+    } catch {
+      // Best-effort cleanup; the typed integrity error below is the outcome.
+    }
+  };
   return {
     async sendPart(plan: UploadPartPlan, payload: Uint8Array): Promise<{ msgId: number }> {
       const tmpPartPath = path.join(deps.tmpDir, `tv-cli-send-${process.pid}-${plan.partIndex}-${crypto.randomBytes(4).toString('hex')}.bin`);
@@ -643,6 +682,33 @@ function createCliPartSender(deps: CliRuntimeDeps, remotePath: string, totalPart
         return await deps.storage.uploadFile(tmpPartPath, partName, '', undefined, null, () => signal?.aborted ?? false);
       } finally {
         await fs.promises.rm(tmpPartPath, { force: true }).catch(() => {});
+      }
+    },
+    async verifyPart(plan: UploadPartPlan, payload: Uint8Array, msgId: number): Promise<void> {
+      if (typeof deps.storage.readRange !== 'function' || plan.plainSize <= 0) return;
+      const expected = session.fileKey
+        ? plaintextDigests.get(plan.partIndex)
+        : crypto.createHash('sha256').update(payload).digest('hex');
+      if (expected === undefined) return;
+      const cryptoCtx = session.fileKey
+        ? { fileKey: session.fileKey, fileId: session.fileId, partIndex: plan.partIndex }
+        : null;
+      let actual: string;
+      try {
+        const hash = crypto.createHash('sha256');
+        const descriptor = { msgId, size: plan.plainSize, encSize: plan.encSize };
+        for await (const chunk of deps.storage.readRange(descriptor, 0, plan.plainSize - 1, cryptoCtx)) {
+          hash.update(chunk);
+        }
+        actual = hash.digest('hex');
+      } catch (error) {
+        if (isReadbackUnavailable(error)) return;
+        await discardCorrupt(msgId);
+        throw integrityVerificationError(plan.partIndex);
+      }
+      if (actual !== expected) {
+        await discardCorrupt(msgId);
+        throw integrityVerificationError(plan.partIndex);
       }
     },
   };
@@ -699,9 +765,10 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
   });
   const session = await prepareUploadSession(deps, remotePath, stat.size, contentSha256, partSizeMib);
   const signal = deps.signal;
+  const plaintextDigests = new Map<number, string>();
   const uploadCore = new UploadCore({
-    reader: createCliPartReader(deps, localPath, session, signal),
-    sender: createCliPartSender(deps, remotePath, plans.length, signal),
+    reader: createCliPartReader(deps, localPath, session, plaintextDigests, signal),
+    sender: createCliPartSender(deps, remotePath, plans.length, session, plaintextDigests, signal),
     deleter: createCliPartDeleter(deps),
     ...(session.wrappedKey ? { checkpointDeltaStore: createDeltaCheckpointPort(deps, session) } : {}),
     encryptedSizeForPlain: cryptoMod.encryptedSizeForPlain,

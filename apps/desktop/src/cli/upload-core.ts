@@ -35,7 +35,11 @@ export interface UploadCheckpointRecord { version: 1; checkpointKey: string; tot
 /** Reads the payload bytes for one planned part (post-encryption length). */
 export interface PartReader { readPart(plan: UploadPartPlan): Promise<Uint8Array>; }
 /** Sends one part payload and returns the remote message id. */
-export interface PartSender { sendPart(plan: UploadPartPlan, payload: Uint8Array): Promise<{ msgId: number }>; }
+export interface PartSender {
+  sendPart(plan: UploadPartPlan, payload: Uint8Array): Promise<{ msgId: number }>;
+  /** Optional post-send integrity check (e.g. read-back digest); throwing rejects the part before checkpoint/commit. */
+  verifyPart?(plan: UploadPartPlan, payload: Uint8Array, msgId: number): Promise<void>;
+}
 /** Lazy payload handle for one part; the sender consumes it incrementally and must never buffer the whole part. */
 export interface StreamingPartPayload {
   readonly byteLength: number;
@@ -564,6 +568,7 @@ export class UploadCore {
     if (typeof msgId !== 'number' || !Number.isSafeInteger(msgId) || msgId <= 0) {
       throw nonRetryableError('Sender devolveu msgId invalido na parte ' + plan.partIndex + ': ' + msgId);
     }
+    if (this.sender!.verifyPart) await this.sender!.verifyPart(plan, payload, msgId);
     return { partIndex: plan.partIndex, msgId, plainSize: plan.plainSize, encSize: plan.encSize };
   }
 
