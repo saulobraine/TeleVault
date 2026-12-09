@@ -94,6 +94,7 @@ import com.televault.ui.model.PreviewKind
 import com.televault.ui.theme.TeleVaultColors
 import com.televault.ui.theme.TeleVaultShapes
 import com.televault.ui.theme.TeleVaultTypography
+import com.televault.ui.theme.TeleVaultSpacing
 
 /** 09 — PreviewScreen. Spec: 09-PreviewScreen Spec. */
 @Composable
@@ -192,7 +193,7 @@ private fun PreviewChrome(
         }
 
         if (showInfo) {
-            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = TeleVaultSpacing.ScreenPadding, vertical = 8.dp)) {
                 PreviewInfoCard(item, state)
             }
         }
@@ -386,7 +387,7 @@ private fun PdfSurface(item: PreviewItem, page: Int) {
             failed = true
         }
     }
-    Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.fillMaxSize().padding(TeleVaultSpacing.ScreenPadding), contentAlignment = Alignment.Center) {
         when {
             failed -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = TeleVaultColors.Error, modifier = Modifier.size(72.dp))
@@ -530,6 +531,7 @@ private fun PreviewInfoCard(item: PreviewItem, state: PreviewViewModel.State) {
                 PreviewKind.Other -> Unit
             }
             InfoRow("Parte", state.partIndex.toString())
+            InfoRow("MsgId", item.msgId.toString(), mono = true)
             InfoRow("Canal", item.chatTitle)
             InfoRow("Data", formatDate(item.date))
         }
