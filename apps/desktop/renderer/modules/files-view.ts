@@ -61,6 +61,8 @@ namespace TeleVaultUI {
     private _collapsedTreeChild: { parentPath: string; childKey: string } | null = null;
     private _pendingTreeAnnouncement: string | null = null;
     private _treeAnnouncementQueued = false;
+    private _treeAnnouncementGeneration = 0;
+    private _treePaneSectionHidden: boolean | null = null;
     private _folderForestCache: { pastas: FolderInfo[]; entries: DriveEntry[]; forest: TreeFolderNode[] } | null = null;
     private _prevFolderErrorMessages = new Map<string, string>();
     private _folderErrorSnapshotSeen = false;
@@ -94,6 +96,7 @@ namespace TeleVaultUI {
       this._dom.byId('folder-tree')?.addEventListener('focusin', (event) => {
         this._lastPaneFocusKey = this._focusKeyOf(event.target as HTMLElement);
       });
+      this._bindTreeAnnouncementVisibilityGuard();
       this._dom.byId('file-search')?.addEventListener('input', (event) => {
         this._filter = (event.target as HTMLInputElement).value.trim().toLowerCase();
         this._renderEntries();
@@ -962,6 +965,7 @@ namespace TeleVaultUI {
       const restoreOnReturn = paneReturning && !focusKey && !driveSyncDialogOpen;
       const restoreKey = focusKey || (restoreOnReturn ? this._lastPaneFocusKey : null);
       if (restoreOnReturn) this._lastPaneFocusKey = null;
+      if (paneReturning) this._treeAnnouncementGeneration = (this._treeAnnouncementGeneration || 0) + 1;
       this._renderFolderPaneRootline();
       treeHost.replaceChildren();
       if (this._listingError) {
@@ -1013,17 +1017,39 @@ namespace TeleVaultUI {
     // Tree expand/collapse is a state change screen readers do not hear from
     // the rebuilt rows alone; announce it once per toggle through its own
     // polite region (never the error announcer, never on plain re-renders).
+    private _bindTreeAnnouncementVisibilityGuard(): void {
+      const paneSection = this._dom.byId('folder-tree')?.parentElement;
+      if (!paneSection || typeof MutationObserver !== 'function') return;
+      this._treePaneSectionHidden = paneSection.classList.contains('hidden');
+      new MutationObserver(() => {
+        const nowHidden = paneSection.classList.contains('hidden');
+        if (nowHidden === this._treePaneSectionHidden) return;
+        this._treePaneSectionHidden = nowHidden;
+        this._treeAnnouncementGeneration = (this._treeAnnouncementGeneration || 0) + 1;
+      }).observe(paneSection, { attributes: true, attributeFilter: ['class', 'hidden'] });
+    }
+
     private _announceFolderTreeState(path: string, expanded: boolean): void {
+      const paneSection = this._dom.byId('folder-tree')?.parentElement;
+      if (paneSection) {
+        const nowHidden = paneSection.classList.contains('hidden');
+        if (this._treePaneSectionHidden !== null && nowHidden !== this._treePaneSectionHidden) {
+          this._treeAnnouncementGeneration = (this._treeAnnouncementGeneration || 0) + 1;
+        }
+        this._treePaneSectionHidden = nowHidden;
+      }
       const name = path.slice(path.lastIndexOf('/') + 1) || path;
       this._pendingTreeAnnouncement = `${name} ${expanded ? 'expandida' : 'recolhida'}.`;
       if (this._treeAnnouncementQueued) return;
       this._treeAnnouncementQueued = true;
       const announcer = this._dom.byId('folder-tree-announcer');
+      const generation = this._treeAnnouncementGeneration || 0;
       setTimeout(() => {
         this._treeAnnouncementQueued = false;
         const text = this._pendingTreeAnnouncement;
         this._pendingTreeAnnouncement = null;
         if (!text || !announcer || announcer !== this._dom.byId('folder-tree-announcer')) return;
+        if (generation !== (this._treeAnnouncementGeneration || 0)) return;
         if (!announcer.isConnected || announcer.closest?.('.hidden')) return;
         announcer.textContent = text;
       }, 0);
