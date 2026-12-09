@@ -146,7 +146,7 @@ test('safe-open: spawn real do helper aterrissado com argv errado rejeita tipado
   const helperPath = path.resolve(__dirname, '../vendor/televault-safe-open/televault-safe-open-helper.exe');
   if (!fsModule.existsSync(helperPath)) { t.skip('binário do helper não aterrissado nesta árvore'); return; }
   const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
-  const dir = fsModule.realpathSync(fsModule.mkdtempSync(path.join(osModule.tmpdir(), 'tv-safeopen-real-')));
+  const dir = fsModule.mkdtempSync(path.join(__dirname, 'tv-safeopen-real-'));
   try {
     const wrongArgvOpen = createNativeSafeOpen({
       helperPath,
@@ -168,7 +168,7 @@ test('safe-open: spawn real do helper aterrissado com argv errado rejeita tipado
     assert.equal((await collectStream(opened.stream)).toString('utf8'), 'synthetic-body');
     assert.equal(await opened.verifyUnchanged(), true);
   } finally {
-    fsModule.rmSync(dir, { recursive: true, force: true });
+    fsModule.rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 
@@ -548,7 +548,7 @@ test('stdio lock (a): override bogus cai no fallback e o cliente rejeita helper-
         && !error.message.includes('does-not-exist'),
     );
   } finally {
-    fsModule.rmSync(dir, { recursive: true, force: true });
+    fsModule.rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 
@@ -573,7 +573,7 @@ test('stdio lock (b): arquivo existente não-executável via override rejeita he
         && !error.message.includes(dir),
     );
   } finally {
-    fsModule.rmSync(dir, { recursive: true, force: true });
+    fsModule.rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 
@@ -619,7 +619,7 @@ test('stdio lock (d): override para diretório existente cai no fallback sem vaz
         && !error.message.includes('helper-dir'),
     );
   } finally {
-    fsModule.rmSync(dir, { recursive: true, force: true });
+    fsModule.rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 
@@ -645,7 +645,7 @@ test('stdio lock (e): override para arquivo vazio (0 bytes) rejeita tipado (help
         && !error.message.includes(dir),
     );
   } finally {
-    fsModule.rmSync(dir, { recursive: true, force: true });
+    fsModule.rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 
@@ -655,7 +655,7 @@ test('toctou lock (f): apagar o helper entre o gate existsSync e o spawn rejeita
   const { spawn } = require('node:child_process');
   const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
   const landedHelper = path.resolve(__dirname, '../vendor/televault-safe-open/televault-safe-open-helper.exe');
-  const dir = fsModule.realpathSync(fsModule.mkdtempSync(path.join(osModule.tmpdir(), 'tv-stdio-toctou-')));
+  const dir = fsModule.mkdtempSync(path.join(__dirname, 'tv-stdio-toctou-'));
   try {
     const helperCopy = path.join(dir, 'televault-safe-open-helper.exe');
     fsModule.copyFileSync(landedHelper, helperCopy);
@@ -698,7 +698,7 @@ test('toctou lock (f): apagar o helper entre o gate existsSync e o spawn rejeita
       'nenhum filho vivo vaza no caminho TOCTOU',
     );
   } finally {
-    fsModule.rmSync(dir, { recursive: true, force: true });
+    fsModule.rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 
@@ -710,7 +710,7 @@ test('symlink lock (g): override por symlink para binário válido é honrado e 
   const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
   const landedHelper = path.resolve(__dirname, '../vendor/televault-safe-open/televault-safe-open-helper.exe');
   if (!fsModule.existsSync(landedHelper)) { t.skip('binário do helper não aterrissado nesta árvore'); return; }
-  const dir = fsModule.realpathSync(fsModule.mkdtempSync(path.join(osModule.tmpdir(), 'tv-stdio-symlink-')));
+  const dir = fsModule.mkdtempSync(path.join(__dirname, 'tv-stdio-symlink-'));
   try {
     const realBinary = path.join(dir, 'real-helper.exe');
     fsModule.copyFileSync(landedHelper, realBinary);
@@ -739,7 +739,7 @@ test('symlink lock (h): override por symlink para diretório cai no fallback hel
   const osModule = require('node:os');
   const { resolveSafeOpenHelperPath } = require('../scripts/televault-cli');
   const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
-  const dir = fsModule.realpathSync(fsModule.mkdtempSync(path.join(osModule.tmpdir(), 'tv-stdio-symlink-')));
+  const dir = fsModule.mkdtempSync(path.join(__dirname, 'tv-stdio-symlink-'));
   try {
     const realDir = path.join(dir, 'real-dir');
     fsModule.mkdirSync(realDir);
@@ -765,7 +765,7 @@ test('symlink lock (h): override por symlink para diretório cai no fallback hel
         && !error.message.includes('linked-dir'),
     );
   } finally {
-    fsModule.rmSync(dir, { recursive: true, force: true });
+    fsModule.rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 
@@ -774,7 +774,7 @@ test('symlink lock (i): symlink quebrado resolve helper-missing limpo', async (t
   const osModule = require('node:os');
   const { resolveSafeOpenHelperPath } = require('../scripts/televault-cli');
   const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
-  const dir = fsModule.realpathSync(fsModule.mkdtempSync(path.join(osModule.tmpdir(), 'tv-stdio-symlink-')));
+  const dir = fsModule.mkdtempSync(path.join(__dirname, 'tv-stdio-symlink-'));
   try {
     const linkPath = path.join(dir, 'broken-helper.exe');
     try {
@@ -796,6 +796,6 @@ test('symlink lock (i): symlink quebrado resolve helper-missing limpo', async (t
         && !error.message.includes('broken-helper'),
     );
   } finally {
-    fsModule.rmSync(dir, { recursive: true, force: true });
+    fsModule.rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
