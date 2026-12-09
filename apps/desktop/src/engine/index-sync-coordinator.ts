@@ -220,10 +220,11 @@ export class IndexSyncCoordinator {
   }
 
   saveSync(opts: { conversas?: SyncDialogEntry[]; auto?: boolean }): Record<string, unknown> {
+    const conversas = validateSyncDialogEntries(opts.conversas);
     const meta = this.deps.index.meta;
     meta.sync = meta.sync || {};
     meta.sync.chats = meta.sync.chats || {};
-    for (const c of opts.conversas || []) {
+    for (const c of conversas) {
       const old = meta.sync.chats[c.key];
       if (old && !!old.on === !!c.on && old.title === c.title) continue;
       if (!old && !c.on) continue;
@@ -363,4 +364,27 @@ function validateFolderChannelName(name: unknown): string {
     throw new Error('O nome "Telegram" é reservado pelo sistema.');
   }
   return clean;
+}
+
+function validateSyncDialogEntries(entries: unknown): SyncDialogEntry[] {
+  if (entries === undefined) return [];
+  if (!Array.isArray(entries)) throw new Error('Lista de conversas inválida.');
+  for (const entry of entries) validateSyncDialogEntry(entry);
+  return entries as SyncDialogEntry[];
+}
+
+function validateSyncDialogEntry(entry: unknown): void {
+  if (!entry || typeof entry !== 'object') throw new Error('Conversa inválida na lista de sincronização.');
+  const dialog = entry as Partial<SyncDialogEntry>;
+  if (typeof dialog.key !== 'string' || dialog.key === '') throw new Error('Conversa inválida na lista de sincronização.');
+  if (typeof dialog.title !== 'string') throw new Error('Conversa inválida na lista de sincronização.');
+  if (typeof dialog.kind !== 'string') throw new Error('Conversa inválida na lista de sincronização.');
+  validateSyncChatRef(dialog.ref);
+}
+
+function validateSyncChatRef(ref: unknown): void {
+  if (!ref || typeof ref !== 'object') throw new Error('Conversa inválida na lista de sincronização.');
+  const chatRef = ref as ChatRef;
+  if (typeof chatRef.type !== 'string') throw new Error('Conversa inválida na lista de sincronização.');
+  if (typeof chatRef.id !== 'string' && typeof chatRef.id !== 'number') throw new Error('Conversa inválida na lista de sincronização.');
 }
