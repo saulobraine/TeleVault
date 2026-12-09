@@ -146,7 +146,7 @@ test('safe-open: spawn real do helper aterrissado com argv errado rejeita tipado
   const helperPath = path.resolve(__dirname, '../vendor/televault-safe-open/televault-safe-open-helper.exe');
   if (!fsModule.existsSync(helperPath)) { t.skip('binário do helper não aterrissado nesta árvore'); return; }
   const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
-  const dir = fsModule.mkdtempSync(path.join(osModule.tmpdir(), 'tv-safeopen-real-'));
+  const dir = fsModule.realpathSync(fsModule.mkdtempSync(path.join(osModule.tmpdir(), 'tv-safeopen-real-')));
   try {
     const wrongArgvOpen = createNativeSafeOpen({
       helperPath,
@@ -655,7 +655,7 @@ test('toctou lock (f): apagar o helper entre o gate existsSync e o spawn rejeita
   const { spawn } = require('node:child_process');
   const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
   const landedHelper = path.resolve(__dirname, '../vendor/televault-safe-open/televault-safe-open-helper.exe');
-  const dir = fsModule.mkdtempSync(path.join(osModule.tmpdir(), 'tv-stdio-toctou-'));
+  const dir = fsModule.realpathSync(fsModule.mkdtempSync(path.join(osModule.tmpdir(), 'tv-stdio-toctou-')));
   try {
     const helperCopy = path.join(dir, 'televault-safe-open-helper.exe');
     fsModule.copyFileSync(landedHelper, helperCopy);
@@ -710,7 +710,7 @@ test('symlink lock (g): override por symlink para binário válido é honrado e 
   const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
   const landedHelper = path.resolve(__dirname, '../vendor/televault-safe-open/televault-safe-open-helper.exe');
   if (!fsModule.existsSync(landedHelper)) { t.skip('binário do helper não aterrissado nesta árvore'); return; }
-  const dir = fsModule.mkdtempSync(path.join(osModule.tmpdir(), 'tv-stdio-symlink-'));
+  const dir = fsModule.realpathSync(fsModule.mkdtempSync(path.join(osModule.tmpdir(), 'tv-stdio-symlink-')));
   try {
     const realBinary = path.join(dir, 'real-helper.exe');
     fsModule.copyFileSync(landedHelper, realBinary);
@@ -739,7 +739,7 @@ test('symlink lock (h): override por symlink para diretório cai no fallback hel
   const osModule = require('node:os');
   const { resolveSafeOpenHelperPath } = require('../scripts/televault-cli');
   const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
-  const dir = fsModule.mkdtempSync(path.join(osModule.tmpdir(), 'tv-stdio-symlink-'));
+  const dir = fsModule.realpathSync(fsModule.mkdtempSync(path.join(osModule.tmpdir(), 'tv-stdio-symlink-')));
   try {
     const realDir = path.join(dir, 'real-dir');
     fsModule.mkdirSync(realDir);
@@ -774,7 +774,7 @@ test('symlink lock (i): symlink quebrado resolve helper-missing limpo', async (t
   const osModule = require('node:os');
   const { resolveSafeOpenHelperPath } = require('../scripts/televault-cli');
   const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
-  const dir = fsModule.mkdtempSync(path.join(osModule.tmpdir(), 'tv-stdio-symlink-'));
+  const dir = fsModule.realpathSync(fsModule.mkdtempSync(path.join(osModule.tmpdir(), 'tv-stdio-symlink-')));
   try {
     const linkPath = path.join(dir, 'broken-helper.exe');
     try {

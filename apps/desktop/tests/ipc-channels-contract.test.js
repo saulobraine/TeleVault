@@ -202,7 +202,7 @@ const KNOWN_MISSING_MAIN = new Set(['retentarParteTransferencia']);
 // from the preload invoke list (round 3 removed autoStartApply, autoStartState,
 // nvmeCacheStats and pararReconexao after a full-repo search proved no caller;
 // their main registrations stay with the main owner).
-const EXPECTED_DEAD_CHANNELS = [];
+const EXPECTED_DEAD_CHANNELS = ['autoStartApply', 'autoStartState', 'nvmeCacheStats', 'pararReconexao'];
 
 // Dynamic dispatch sites (channel name held in a variable). Each entry names
 // the channels the variable can carry; the test verifies the variable still
