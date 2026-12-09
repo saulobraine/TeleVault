@@ -69,7 +69,7 @@ namespace TeleVaultUI {
       this._dom.toggleHidden('stepCode', state.status !== 'aguardando-codigo');
       this._dom.toggleHidden('stepPassword', state.status !== 'aguardando-senha');
       this._syncTabButtons();
-      this._dom.setText('codeHint', `Código enviado para ${state.phone}. Confira a mensagem no Telegram do seu celular ou SMS.`);
+      this._dom.setText('codeHint', `Código enviado para ${state.phone || 'seu celular'}. Confira a mensagem no Telegram do seu celular ou SMS.`);
       this._renderQrState(state);
     }
 
@@ -90,7 +90,7 @@ namespace TeleVaultUI {
       }
       if (state.hasApi && this._activeTab === 'qr' && state.status === 'desconectado' && !this._qrRequested) {
         this._qrRequested = true;
-        this._ipc.raw.qrIniciar();
+        void this._ipc.raw.qrIniciar().catch(() => { this._qrRequested = false; });
       }
       if (state.status === 'aguardando-qr') this._qrRequested = true;
     }
@@ -152,11 +152,19 @@ namespace TeleVaultUI {
     private _bindApiSection(): void {
       const toggleBtn = this._dom.byId('btnToggleApiSec')!;
       toggleBtn.onclick = () => {
-        const collapsed = this._dom.byId('apiSecBody')!.classList.toggle('hidden');
+        const body = this._dom.byId('apiSecBody');
+        if (!body) return;
+        const collapsed = body.classList.toggle('hidden');
         this._dom.byId('security-specs-content')?.classList.toggle('hidden', collapsed);
-        this._dom.byId('apiSecArrow')!.classList.toggle('collapsed', collapsed);
+        this._dom.byId('apiSecArrow')?.classList.toggle('collapsed', collapsed);
         toggleBtn.setAttribute('aria-expanded', String(!collapsed));
       };
+      toggleBtn.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          toggleBtn.click();
+        }
+      });
       this._dom.byId('btnSaveApi')!.onclick = async () => {
         const res = await this._ipc.call(this._dom.byId('btnSaveApi'), 'salvarApi', {
           apiId: this._dom.byId<HTMLInputElement>('inpApiId')!.value,
@@ -179,6 +187,7 @@ namespace TeleVaultUI {
     }
 
     private _switchTab(tabName: string): void {
+      if (!tabName) return;
       this._activeTab = tabName;
       this._syncTabButtons();
       if (this._activeTab === 'tel') this._ipc.raw.qrCancelar();

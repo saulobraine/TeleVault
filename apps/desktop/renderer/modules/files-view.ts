@@ -145,8 +145,8 @@ namespace TeleVaultUI {
     }
 
     private _bindFiltersAndCache(): void {
-      for (const btn of this._dom.queryAll('#category-filters .cat-btn')) {
-        btn.addEventListener('click', () => this._selectCategory(btn));
+      for (const button of this._dom.queryAll('#category-filters .cat-btn')) {
+        button.addEventListener('click', () => this._selectCategory(button));
       }
       this._dom.byId('btn-clear-nvme-cache')?.addEventListener('click', () => void this._clearNvmeCache());
       this._dom.byId('filesList')?.addEventListener('scroll', () => this._closeContextMenu());
@@ -310,8 +310,8 @@ namespace TeleVaultUI {
 
     private _renderCallbacks(): FilesRenderCallbacks {
       return {
-        isSelected: (p) => this._selectedPaths.has(p),
-        isExpanded: (p) => this._expandedFolders.has(p),
+        isSelected: (path) => this._selectedPaths.has(path),
+        isExpanded: (path) => this._expandedFolders.has(path),
         onNavigate: (dir) => void this.load(dir),
         onOpenFile: (p) => void this._openFile(p),
         onToggleSelect: (p, checked) => this._toggleSelect(p, checked),
@@ -322,7 +322,7 @@ namespace TeleVaultUI {
           this._announceFolderTreeState(p, !wasExpanded);
           this._renderFolderTree();
         },
-        onOpenContextMenu: (ev, entry, fromMenu) => this._openContextMenu(ev, entry, fromMenu),
+        onOpenContextMenu: (event, entry, fromContextMenu) => this._openContextMenu(event, entry, fromContextMenu),
         onExecuteAction: (entry, action) => void this._executeContextAction(entry, action),
         onThumbnail: (entry, target) => this._loadThumbnail(entry, target),
       };
@@ -472,9 +472,9 @@ namespace TeleVaultUI {
           if (itemHost) {
             itemHost.replaceChildren();
             for (const item of response.data.items.slice(0, 200)) {
-              const li = document.createElement('li');
-              li.textContent = `${this._safeDriveSyncRelativePath(item.path)} — ${this._driveSyncPlanStatusLabel(item.status)} (${this._driveSyncPlanReasonLabel(item.reason) || item.reason})`;
-              itemHost.append(li);
+              const listItem = document.createElement('li');
+              listItem.textContent = `${this._safeDriveSyncRelativePath(item.path)} — ${this._driveSyncPlanStatusLabel(item.status)} (${this._driveSyncPlanReasonLabel(item.reason) || item.reason})`;
+              itemHost.append(listItem);
             }
           }
           this._dom.setText('drive-sync-preview-message', 'Dry-run somente leitura concluído. Nenhum plano foi armazenado e nenhuma ação foi iniciada.');
@@ -514,9 +514,9 @@ namespace TeleVaultUI {
       if (countsHost) {
         countsHost.replaceChildren();
         for (const [status, label] of labels) {
-          const li = document.createElement('li');
-          li.textContent = `${label}: ${counts.get(status) || 0}`;
-          countsHost.append(li);
+          const listItem = document.createElement('li');
+          listItem.textContent = `${label}: ${counts.get(status) || 0}`;
+          countsHost.append(listItem);
         }
       }
       const directionText = preview.direction === 'local-to-cloud' ? 'Local → nuvem' : 'Nuvem → local';
@@ -842,10 +842,10 @@ namespace TeleVaultUI {
       if (issueList) {
         issueList.replaceChildren();
         for (const item of (job.items || []).filter((entry) => issues.includes(entry.state as typeof issues[number])).slice(0, 50)) {
-          const li = document.createElement('li');
+          const listItem = document.createElement('li');
           const reason = this._driveSyncPlanReasonLabel(item.reason);
-          li.textContent = `${this._safeDriveSyncRelativePath(item.path)} — ${this._driveSyncJobItemLabel(item.state)}${reason ? ` (${reason})` : ''}`;
-          issueList.append(li);
+          listItem.textContent = `${this._safeDriveSyncRelativePath(item.path)} — ${this._driveSyncJobItemLabel(item.state)}${reason ? ` (${reason})` : ''}`;
+          issueList.append(listItem);
         }
       }
       const cancel = this._dom.byId<HTMLButtonElement>('btn-cancel-drive-sync');
@@ -917,11 +917,11 @@ namespace TeleVaultUI {
     }
 
     private async _clearNvmeCache(): Promise<void> {
-      const btn = this._dom.byId('btn-clear-nvme-cache');
+      const button = this._dom.byId('btn-clear-nvme-cache');
       const rawApi = this._ipc.raw;
       const method = rawApi.nvmeCacheClear ? 'nvmeCacheClear' : 'limparPrevias';
-      const res = await this._ipc.call(btn, method);
-      if (res !== null) this._applyCacheClearedUi();
+      const result = await this._ipc.call(button, method);
+      if (result !== null) this._applyCacheClearedUi();
     }
 
     private _applyCacheClearedUi(): void {
@@ -1428,7 +1428,7 @@ namespace TeleVaultUI {
 
     private _selectCategory(activeBtn: HTMLElement): void {
       this._category = activeBtn.dataset.cat || 'Todos';
-      for (const btn of this._dom.queryAll('#category-filters .cat-btn')) btn.classList.toggle('active', btn === activeBtn);
+      for (const button of this._dom.queryAll('#category-filters .cat-btn')) button.classList.toggle('active', button === activeBtn);
       this._renderEntries();
     }
 
@@ -1437,12 +1437,12 @@ namespace TeleVaultUI {
       const isGrid = mode === 'grid';
       this._dom.toggleHidden('list-view-container', isGrid);
       this._dom.toggleHidden('grid-view-container', !isGrid);
-      const listBtn = this._dom.byId('btn-view-list');
-      const gridBtn = this._dom.byId('btn-view-grid');
-      listBtn?.classList.toggle('active', !isGrid);
-      gridBtn?.classList.toggle('active', isGrid);
-      listBtn?.setAttribute('aria-pressed', String(!isGrid));
-      gridBtn?.setAttribute('aria-pressed', String(isGrid));
+      const listButton = this._dom.byId('btn-view-list');
+      const gridButton = this._dom.byId('btn-view-grid');
+      listButton?.classList.toggle('active', !isGrid);
+      gridButton?.classList.toggle('active', isGrid);
+      listButton?.setAttribute('aria-pressed', String(!isGrid));
+      gridButton?.setAttribute('aria-pressed', String(isGrid));
       this._persistViewMode(mode);
       if (this._entries.length > 0 || this._listingError) this._renderEntries();
     }
@@ -1569,7 +1569,7 @@ namespace TeleVaultUI {
         const matchesSearch = !this._filter || entry.name.toLowerCase().includes(this._filter);
         return matchesCat && matchesSearch;
       });
-      const cb = this._renderCallbacks();
+      const callbacks = this._renderCallbacks();
       const sorted = sortDriveEntries(visible, this._sortKey, this._sortDirection);
       this._applySortHeaders();
       const emptyText = this._filter || this._category !== 'Todos' ? 'Nenhum arquivo corresponde ao filtro.' : 'Pasta vazia.';
@@ -1630,7 +1630,7 @@ namespace TeleVaultUI {
     private _closeContextMenu(): void {
       const menu = this._dom.byId('file-context-menu');
       menu?.classList.add('hidden');
-      for (const btn of this._dom.queryAll('[data-row-menu-btn]')) btn.setAttribute('aria-expanded', 'false');
+      for (const button of this._dom.queryAll('[data-row-menu-btn]')) button.setAttribute('aria-expanded', 'false');
       const trigger = this._contextMenuTrigger;
       this._contextMenuTrigger = null;
       const active = document.activeElement;
@@ -1650,8 +1650,8 @@ namespace TeleVaultUI {
         return;
       }
       if (this._ipc.raw.fileContextAction) {
-        const res = await this._ipc.call<{ message?: string }>(null, 'fileContextAction', payload);
-        if (res !== null) this._showFileToast((res && res.message) || `Ação ${action} aplicada em ${entry.name}.`);
+        const result = await this._ipc.call<{ message?: string }>(null, 'fileContextAction', payload);
+        if (result !== null) this._showFileToast((result && result.message) || `Ação ${action} aplicada em ${entry.name}.`);
         return;
       }
       if (action === 'openInExplorer') { await (entry.type === 'dir' ? this.load(entry.path) : this._openFile(entry.path)); return; }
@@ -1693,8 +1693,8 @@ namespace TeleVaultUI {
       }
     }
     private _syncUploadDestinations(): void {
-      const dest = formatFilesDisplayPath(this._lastState, this._currentDir);
-      for (const el of this._dom.queryAll('[data-drop-dest]')) el.textContent = dest;
+      const destination = formatFilesDisplayPath(this._lastState, this._currentDir);
+      for (const destElement of this._dom.queryAll('[data-drop-dest]')) destElement.textContent = destination;
     }
 
     private _resolveLocalPath(file: File): string {
@@ -1738,7 +1738,7 @@ namespace TeleVaultUI {
 
     private _queueFolderUpload(files: File[], stripFolderPrefix: boolean): void {
       const folderName = (files[0].webkitRelativePath || files[0].name).split('/')[0] || 'Nova_Pasta';
-      const totalBytes = files.reduce((acc, file) => acc + (file.size || 0), 0);
+      const totalBytes = files.reduce((accumulatedBytes, file) => accumulatedBytes + (file.size || 0), 0);
       const mapped = files
         .map((file) => {
           const fullRelative = file.webkitRelativePath || `${folderName}/${file.name}`;
@@ -1754,15 +1754,15 @@ namespace TeleVaultUI {
     private _renderUploadQueue(): void {
       const list = this._dom.byId('upload-queue-list');
       const empty = this._dom.byId('upload-queue-empty');
-      const startBtn = this._dom.byId<HTMLButtonElement>('btn-start-upload');
-      if (!list || !empty || !startBtn) return;
+      const startButton = this._dom.byId<HTMLButtonElement>('btn-start-upload');
+      if (!list || !empty || !startButton) return;
       const hasItems = this._pendingUploads.length > 0;
       empty.classList.toggle('hidden', hasItems);
       list.classList.toggle('hidden', !hasItems);
-      startBtn.disabled = !hasItems;
+      startButton.disabled = !hasItems;
       list.replaceChildren();
-      this._pendingUploads.forEach((item, idx) => list.append(buildUploadQueueRowEl(item, () => {
-        this._pendingUploads.splice(idx, 1);
+      this._pendingUploads.forEach((item, index) => list.append(buildUploadQueueRowEl(item, () => {
+        this._pendingUploads.splice(index, 1);
         this._renderUploadQueue();
       })));
     }
@@ -1771,8 +1771,8 @@ namespace TeleVaultUI {
       if (this._pendingUploads.length === 0) return;
       const items = flattenPendingFileUploads(this._currentDir, this._pendingUploads);
       if (items.length === 0) { this._toast.show('Não foi possível localizar os arquivos selecionados no disco.', true); return; }
-      const startBtn = this._dom.byId<HTMLButtonElement>('btn-start-upload');
-      const result = await this._ipc.call<UploadQueueResult>(startBtn, 'uploadArquivos', items);
+      const startButton = this._dom.byId<HTMLButtonElement>('btn-start-upload');
+      const result = await this._ipc.call<UploadQueueResult>(startButton, 'uploadArquivos', items);
       if (!result) return;
       this._pendingUploads = [];
       this._renderUploadQueue();
@@ -1783,13 +1783,13 @@ namespace TeleVaultUI {
     }
 
     private _showFileToast(message: string): void {
-      const toastEl = this._dom.byId('file-action-toast');
-      if (!toastEl) { this._toast.show(message); return; }
-      const textEl = this._dom.query('[data-toast-text]', toastEl);
-      if (textEl) textEl.textContent = message;
-      toastEl.classList.remove('hidden');
+      const toastElement = this._dom.byId('file-action-toast');
+      if (!toastElement) { this._toast.show(message); return; }
+      const textElement = this._dom.query('[data-toast-text]', toastElement);
+      if (textElement) textElement.textContent = message;
+      toastElement.classList.remove('hidden');
       if (this._toastTimer) clearTimeout(this._toastTimer);
-      this._toastTimer = setTimeout(() => toastEl.classList.add('hidden'), 2600);
+      this._toastTimer = setTimeout(() => toastElement.classList.add('hidden'), 2600);
     }
 
     private async _copyText(value: string): Promise<void> {
@@ -1801,8 +1801,8 @@ namespace TeleVaultUI {
       if (!(await this._ipc.call<{ ok: boolean }>(null, 'abrirUnidade'))) this._toast.show('A unidade não está montada.', true);
     }
 
-    private async _openFile(p: string): Promise<void> {
-      if (!(await this._ipc.call<{ ok: boolean }>(null, 'openDriveFile', p))) this._toast.show('Não foi possível abrir o arquivo.', true);
+    private async _openFile(path: string): Promise<void> {
+      if (!(await this._ipc.call<{ ok: boolean }>(null, 'openDriveFile', path))) this._toast.show('Não foi possível abrir o arquivo.', true);
     }
   }
 }

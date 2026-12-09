@@ -13,10 +13,10 @@ namespace TeleVaultUI {
   }
 
   export function syncEmptyParagraph(text: string): HTMLElement {
-    const p = document.createElement('p');
-    p.className = 'empty-state';
-    p.textContent = text;
-    return p;
+    const paragraph = document.createElement('p');
+    paragraph.className = 'empty-state';
+    paragraph.textContent = text;
+    return paragraph;
   }
 
   export function buildPendingRow(item: PendingFileItem, rateBps = 0): HTMLElement {
@@ -25,9 +25,9 @@ namespace TeleVaultUI {
 
     const left = document.createElement('div');
     left.className = 'pending-left';
-    const ico = document.createElement('div');
-    ico.className = 'pending-ico';
-    ico.appendChild(resolveCategoryIcon(item.category));
+    const iconBox = document.createElement('div');
+    iconBox.className = 'pending-ico';
+    iconBox.appendChild(resolveCategoryIcon(item.category));
     const info = document.createElement('div');
     info.className = 'pending-info';
     const name = document.createElement('span');
@@ -37,7 +37,7 @@ namespace TeleVaultUI {
     source.className = 'pending-source';
     source.textContent = `${item.conversa || item.title || 'Conversa'} · ${item.category || 'Outros'}`;
     info.append(name, source);
-    left.append(ico, info);
+    left.append(iconBox, info);
 
     const right = document.createElement('div');
     right.className = 'pending-right';
@@ -46,10 +46,10 @@ namespace TeleVaultUI {
     size.textContent = Formatters.bytes(item.size || 0);
     right.append(size);
     if (rateBps > 0) {
-      const eta = document.createElement('span');
-      eta.className = 'pending-eta';
-      eta.textContent = `~${Formatters.eta((item.size || 0) / rateBps)}`;
-      right.append(eta);
+      const etaLabel = document.createElement('span');
+      etaLabel.className = 'pending-eta';
+      etaLabel.textContent = `~${Formatters.eta((item.size || 0) / rateBps)}`;
+      right.append(etaLabel);
     }
     const status = document.createElement('span');
     status.className = 'pending-status';
@@ -74,28 +74,28 @@ namespace TeleVaultUI {
   export function buildFolderCard(
     folder: FolderInfo,
     onOpenDrive: () => void,
-    onReactivate: (btn: HTMLElement, key: string) => void,
+    onReactivate: (button: HTMLElement, key: string) => void,
   ): HTMLElement {
     const card = document.createElement('div');
     card.className = 'folder-card';
 
     const left = document.createElement('div');
     left.className = 'folder-card-left';
-    const ico = document.createElement('div');
-    ico.className = 'folder-ico';
-    ico.appendChild(Icons.shieldLock());
+    const iconBox = document.createElement('div');
+    iconBox.className = 'folder-ico';
+    iconBox.appendChild(Icons.shieldLock());
     const info = document.createElement('div');
     info.className = 'folder-info';
     const title = document.createElement('b');
     title.textContent = folder.path.slice(1) + (folder.title && folder.title !== folder.path.slice(1) ? ` (${folder.title})` : '');
-    const idSub = document.createElement('small');
-    idSub.textContent = `ID: ${folder.chave || folder.channelId || 'canal'} · Canal E2EE`;
-    const cnt = document.createElement('small');
-    cnt.className = 'folder-cnt';
+    const idLabel = document.createElement('small');
+    idLabel.textContent = `ID: ${folder.chave || folder.channelId || 'canal'} · Canal E2EE`;
+    const countLabel = document.createElement('small');
+    countLabel.className = 'folder-cnt';
     const size = typeof folder.bytes === 'number' && folder.bytes > 0 ? ` (${Formatters.bytes(folder.bytes)})` : '';
-    cnt.textContent = `${folder.arquivos || 0} arquivo(s)${size}`;
-    info.append(title, idSub, cnt);
-    left.append(ico, info);
+    countLabel.textContent = `${folder.arquivos || 0} arquivo(s)${size}`;
+    info.append(title, idLabel, countLabel);
+    left.append(iconBox, info);
 
     const pill = document.createElement('span');
     pill.className = folder.apagado ? 'badge-err-sm' : 'badge-green-sm';
@@ -104,22 +104,22 @@ namespace TeleVaultUI {
       dot.className = 'dot-green-sm';
       pill.appendChild(dot);
     }
-    const txt = document.createElement('span');
-    txt.textContent = folder.apagado ? 'Canal apagado' : (folder.off ? 'Fora da unidade' : 'Sincronizado');
-    pill.appendChild(txt);
+    const statusText = document.createElement('span');
+    statusText.textContent = folder.apagado ? 'Canal apagado' : (folder.off ? 'Fora da unidade' : 'Sincronizado');
+    pill.appendChild(statusText);
 
-    const acts = document.createElement('div');
-    acts.className = 'folder-actions';
+    const actions = document.createElement('div');
+    actions.className = 'folder-actions';
     if (folder.off && !folder.apagado) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'sec';
-      btn.textContent = 'Trazer de volta';
-      btn.onclick = () => onReactivate(btn, folder.chave);
-      acts.appendChild(btn);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'sec';
+      button.textContent = 'Trazer de volta';
+      button.onclick = () => onReactivate(button, folder.chave);
+      actions.appendChild(button);
     }
     if (!folder.off || folder.apagado) {
-      acts.append(
+      actions.append(
         buildSmallIconBtn('Abrir pasta no Windows', Icons.folder('ico-15'), onOpenDrive),
         buildSmallIconBtn('Detalhes do canal', Icons.moreVert('ico-15')),
       );
@@ -127,7 +127,7 @@ namespace TeleVaultUI {
 
     const right = document.createElement('div');
     right.className = 'folder-card-right';
-    right.append(pill, acts);
+    right.append(pill, actions);
     card.append(left, right);
     return card;
   }
@@ -139,43 +139,43 @@ namespace TeleVaultUI {
   ): HTMLElement {
     const label = document.createElement('label');
     label.className = 'chat-item' + (chat.on ? '' : ' unselected');
-    const dirLbl = document.createElement('span');
-    dirLbl.className = 'chat-right-lbl';
-    dirLbl.textContent = chat.kind === 'salvas' ? 'E2EE' : (chat.on ? 'Ativo' : 'Pausado');
+    const directionLabel = document.createElement('span');
+    directionLabel.className = 'chat-right-lbl';
+    directionLabel.textContent = chat.kind === 'salvas' ? 'E2EE' : (chat.on ? 'Ativo' : 'Pausado');
 
     const left = document.createElement('div');
     left.className = 'chat-left';
-    const chk = document.createElement('input');
-    chk.type = 'checkbox';
-    chk.checked = !!chat.on;
-    chk.onchange = (e) => onToggle(chat, label, (e.target as HTMLInputElement).checked);
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = !!chat.on;
+    checkbox.onchange = (event) => onToggle(chat, label, (event.target as HTMLInputElement).checked);
 
-    const av = document.createElement('div');
+    const avatar = document.createElement('div');
     const suffix = chat.kind === 'grupo' ? ' group' : (chat.kind === 'canal' ? ' channel' : '');
-    av.className = `chat-avatar${suffix}`;
-    if (chat.kind === 'grupo') av.appendChild(Icons.groups());
-    if (chat.kind === 'canal') av.appendChild(Icons.lan());
-    if (chat.kind !== 'grupo' && chat.kind !== 'canal') av.textContent = initials(chat.title);
+    avatar.className = `chat-avatar${suffix}`;
+    if (chat.kind === 'grupo') avatar.appendChild(Icons.groups());
+    if (chat.kind === 'canal') avatar.appendChild(Icons.lan());
+    if (chat.kind !== 'grupo' && chat.kind !== 'canal') avatar.textContent = initials(chat.title);
 
     const info = document.createElement('div');
     info.className = 'chat-info';
     const topRow = document.createElement('div');
     topRow.className = 'chat-top-row';
-    const titleEl = document.createElement('span');
-    titleEl.className = 't';
-    titleEl.textContent = chat.title;
+    const titleElement = document.createElement('span');
+    titleElement.className = 't';
+    titleElement.textContent = chat.title;
     const badge = document.createElement('span');
     badge.className = 'chat-badge' + (chat.kind === 'salvas' ? ' prio' : '');
     badge.textContent = chat.kind === 'salvas' ? 'Prioritário' : (KIND_LABELS[chat.kind] || 'Chat');
-    topRow.append(titleEl, badge);
-    const sub = document.createElement('span');
-    sub.className = 'chat-sub';
+    topRow.append(titleElement, badge);
+    const subtitle = document.createElement('span');
+    subtitle.className = 'chat-sub';
     const parts = [KIND_LABELS[chat.kind] || 'Chat', chat.kind !== 'salvas' && chat.criador ? 'seu' : '', chat.jaSincronizada ? 'sincronizada' : 'pronta para sync'].filter(Boolean);
-    sub.textContent = parts.join(' · ');
-    info.append(topRow, sub);
+    subtitle.textContent = parts.join(' · ');
+    info.append(topRow, subtitle);
 
-    left.append(chk, av, info);
-    label.append(left, dirLbl);
+    left.append(checkbox, avatar, info);
+    label.append(left, directionLabel);
     return label;
   }
 }
