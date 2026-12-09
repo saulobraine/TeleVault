@@ -91,8 +91,14 @@ export async function readInstalledProfileReadOnly(dataDir: string, deps: Profil
   if (!dataDir || !path.isAbsolute(dataDir) || dataDir.startsWith('\\\\')) {
     return { ok: false, reason: 'explicit-absolute-local-profile-required' };
   }
-  const safe = async (target: string): Promise<boolean> =>
-    !deps.probeSafety || (await deps.probeSafety(target)) === 'safe-local';
+  const safe = async (target: string): Promise<boolean> => {
+    if (!deps.probeSafety) return true;
+    try {
+      return (await deps.probeSafety(target)) === 'safe-local';
+    } catch {
+      return false; // a throwing probe fails closed; it must not escape the result union
+    }
+  };
   if (!(await safe(dataDir))) return { ok: false, reason: 'profile-not-safe-local' };
 
   const configPath = path.join(dataDir, 'config.json');
