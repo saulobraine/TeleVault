@@ -580,7 +580,8 @@ test('stdio lock (b): arquivo existente não-executável via override rejeita he
 test('stdio lock (c): ramo stdio-unavailable só dispara para spawn injetado com stdio nulo', async () => {
   const child = {
     stdin: null, stdout: null, stderr: null,
-    kill() { return true; },
+    killCalls: 0,
+    kill() { this.killCalls++; return true; },
     on() { return this; },
   };
   await assert.rejects(
@@ -593,6 +594,7 @@ test('stdio lock (c): ramo stdio-unavailable só dispara para spawn injetado com
     (error) => error.code === 'headless-safe-open-capability-unavailable'
       && error.message === 'safe-open helper unavailable: stdio-unavailable',
   );
+  assert.equal(child.killCalls, 1, 'o ramo stdio-unavailable mata o filho injetado antes de rejeitar');
 });
 
 test('stdio lock (d): override para diretório existente cai no fallback sem vazar caminho', async () => {

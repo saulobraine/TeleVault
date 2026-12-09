@@ -96,6 +96,7 @@ export function openSafeFileViaHelper(cfg: SafeOpenHelperConfig, absPath: string
       return;
     }
     if (!child.stdout || !child.stdin || !child.stderr) {
+      try { child.kill(); } catch { /* already gone */ }
       reject(new SafeOpenHelperUnavailableError('stdio-unavailable'));
       return;
     }
