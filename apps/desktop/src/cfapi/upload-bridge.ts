@@ -22,6 +22,10 @@ export interface CfApiRemoteBridgeConfig {
   /** Sends a command to the cfapi sidecar (bound to CfApiManager.sendCommand). */
   send: (cmd: Record<string, unknown>) => Promise<unknown>;
   timeoutMs?: number;
+  /** Milliseconds without a byte before a streaming body is declared dead. */
+  idleTimeoutMs?: number;
+  /** Absolute cap for a streaming body; defaults to {@link backstopTimeoutMs}. */
+  backstopMs?: number;
   log?: (...args: unknown[]) => void;
 }
 
@@ -81,11 +85,42 @@ function assertOk(status: number, method: string, remotePath: string): void {
 /** Floor used to size a per-request timeout: 2 MB/s. */
 export const MIN_TRANSFER_BPS = 2 * 1024 * 1024;
 
-/** Request timeout grows with the body so a large file is not cut mid-upload. */
+/**
+ * A request timeout grows with the body so a large file is not cut mid-upload.
+ * Used for requests without a body stream (PROPFIND, MKCOL, DELETE, MOVE), where
+ * the whole exchange is short and a single deadline is the right shape.
+ */
 export function requestTimeoutMs(configuredMs: number | undefined, contentLength: number | undefined): number {
   const base = configuredMs ?? 120_000;
   if (!contentLength || contentLength <= 0) return base;
   return Math.max(base, Math.ceil(contentLength / MIN_TRANSFER_BPS) * 1000);
+}
+
+/**
+ * No byte may move for this long before the transfer is declared dead. Two
+ * minutes is far above any single 512 KiB chunk round-trip, so a slow link keeps
+ * going while a genuinely stuck socket fails quickly.
+ */
+export const IDLE_TIMEOUT_MS = 120_000;
+
+/** Pessimistic floor for the total cap: half the throughput requestTimeoutMs assumes. */
+export const BACKSTOP_MIN_BPS = 512 * 1024;
+
+/** Extra slack on top of the pessimistic transfer time. */
+export const BACKSTOP_GRACE_MS = 300_000;
+
+/**
+ * Total cap for a streaming body, used only as a hang backstop. It is never
+ * stricter than the current per-request value and adds a pessimistic estimate
+ * (0.5 MB/s, a quarter of the 2 MB/s the old total timeout assumed) plus five
+ * minutes of slack. A healthy transfer never trips it; the real failure
+ * detector is {@link IDLE_TIMEOUT_MS}.
+ */
+export function backstopTimeoutMs(configuredMs: number | undefined, contentLength: number | undefined): number {
+  const current = requestTimeoutMs(configuredMs, contentLength);
+  if (!contentLength || contentLength <= 0) return current;
+  const pessimistic = Math.ceil(contentLength / BACKSTOP_MIN_BPS) * 1000 + BACKSTOP_GRACE_MS;
+  return Math.max(current, pessimistic);
 }
 
 /** WebDAV client for the loopback DriveServer: upload, delete, move, state. */
@@ -225,35 +260,64 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
     opts: { stream?: Readable; headers?: Record<string, string | number>; contentLength?: number } = {},
   ): Promise<HttpResult> {
     const url = new URL(encodeRemotePath(remotePath), this._cfg.baseUrl);
-    const timeoutMs = requestTimeoutMs(this._timeoutMs, opts.contentLength);
+    // A body stream is judged by inactivity; a bodiless request by one deadline.
+    const idleTimeoutMs = this._cfg.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
+    const totalCapMs = opts.stream
+      ? (this._cfg.backstopMs ?? backstopTimeoutMs(this._timeoutMs, opts.contentLength))
+      : requestTimeoutMs(this._timeoutMs, opts.contentLength);
     return new Promise<HttpResult>((resolve, reject) => {
       let settled = false;
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
+      let capTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearTimers = (): void => {
+        if (idleTimer) clearTimeout(idleTimer);
+        if (capTimer) clearTimeout(capTimer);
+        idleTimer = null;
+        capTimer = null;
+      };
       const finish = (fn: (v: HttpResult) => void, value: HttpResult): void => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        clearTimers();
         if (opts.stream) opts.stream.destroy();
         fn(value);
       };
       const fail = (err: Error): void => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        clearTimers();
         // A destroyed request must also release the file handle behind the body.
         if (opts.stream) opts.stream.destroy();
         reject(err);
       };
-      const timer = setTimeout(() => {
-        req.destroy(new Error(`${method} ${remotePath}: tempo esgotado (${timeoutMs} ms)`));
-      }, timeoutMs);
-      if (typeof timer.unref === 'function') timer.unref();
+      // Restarts the inactivity deadline; a request that is still moving resets it.
+      const armIdle = (): void => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          const seconds = Math.round(idleTimeoutMs / 1000);
+          req.destroy(new Error(
+            `${method} ${remotePath}: tempo esgotado — sem progresso há ${seconds}s (idle timeout)`,
+          ));
+        }, idleTimeoutMs);
+        if (typeof idleTimer.unref === 'function') idleTimer.unref();
+      };
+      const armCap = (): void => {
+        capTimer = setTimeout(() => {
+          req.destroy(new Error(`${method} ${remotePath}: tempo esgotado (limite total de ${totalCapMs} ms)`));
+        }, totalCapMs);
+        if (typeof capTimer.unref === 'function') capTimer.unref();
+      };
 
       const req = http.request(
         url,
         { method, headers: { Authorization: `Bearer ${this._cfg.token}`, ...opts.headers } },
         (res) => {
           const chunks: Buffer[] = [];
-          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('data', (chunk: Buffer) => {
+            // A response arriving also proves the exchange is alive.
+            if (opts.stream) armIdle();
+            chunks.push(chunk);
+          });
           res.on('end', () => finish(resolve, {
             status: res.statusCode ?? 0,
             body: Buffer.concat(chunks).toString('utf8'),
@@ -264,11 +328,19 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
       );
       req.on('error', (e) => fail(e instanceof Error ? e : new Error(String(e))));
       if (!opts.stream) {
+        armCap();
         req.end();
         return;
       }
+      armCap();
+      armIdle();
+      // Bytes leaving the readable prove progress. Counting here does not touch
+      // the pipeline's backpressure: 'data' listeners only observe.
+      const onProgress = (): void => { armIdle(); };
+      opts.stream.on('data', onProgress);
       // pipeline destroys both ends on either error, so a timeout never leaks the fd.
       pipeline(opts.stream, req, (err) => {
+        opts.stream!.removeListener('data', onProgress);
         if (err) fail(err instanceof Error ? err : new Error(String(err)));
       });
     });
