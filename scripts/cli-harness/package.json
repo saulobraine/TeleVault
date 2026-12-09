@@ -1,0 +1,15 @@
+{
+  "name": "televault-cli-harness",
+  "version": "1.0.0",
+  "private": true,
+  "description": "E2E harness for the TeleVault CLI cores (UploadCore, SyncCore, entrypoint download, native safe-open) with injected fakes, TEMP profiles, no network, no Electron.",
+  "scripts": {
+    "run": "node run.js",
+    "bench": "node run.js --bench",
+    "perf2": "node run.js --perf2",
+    "v3": "node run.js --v3"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
