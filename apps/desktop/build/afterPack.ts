@@ -8,6 +8,7 @@ import type { AfterPackContext } from 'electron-builder';
 const REQUIRED_WIN32_RESOURCES = [
   ['resources', 'vendor', 'televault-cfapi', 'bin', 'televault-cfapi.exe'],
   ['resources', 'vendor', 'televault-shellext', 'bin', 'televault_shellext.dll'],
+  ['resources', 'vendor', 'televault-safe-open', 'televault-safe-open-helper.exe'],
   ['resources', 'assets', 'icon.ico'],
 ] as const;
 

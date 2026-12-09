@@ -63,6 +63,7 @@ test('verifyPackedResources validates required Windows binaries and icon', () =>
     const required = [
       path.join(tmpDir, 'resources', 'vendor', 'televault-cfapi', 'bin', 'televault-cfapi.exe'),
       path.join(tmpDir, 'resources', 'vendor', 'televault-shellext', 'bin', 'televault_shellext.dll'),
+      path.join(tmpDir, 'resources', 'vendor', 'televault-safe-open', 'televault-safe-open-helper.exe'),
       path.join(tmpDir, 'resources', 'assets', 'icon.ico'),
     ];
     for (const file of required) {
