@@ -56,7 +56,7 @@ export class PrewarmCoordinator {
       }
     }
     if (!fresh.length) return;
-    this.queue = fresh.concat(this.queue).slice(0, tuning.prewarmMaxQueue);
+    this.enqueue(fresh);
     this.warmMessageCache(fresh.map((item) => item.part)).catch(() => {}).finally(() => this.drainQueue());
   }
 
@@ -96,7 +96,15 @@ export class PrewarmCoordinator {
       .map((o) => ({ part: item.part, o, enc: false, k: this.deps.previewKey(item.part, false) + '@' + o }))
       .filter((y) => !this.queuedKeys.has(y.k));
     extra.forEach((y) => this.queuedKeys.add(y.k));
-    this.queue = extra.concat(this.queue);
+    this.enqueue(extra);
+  }
+
+  enqueue(items: PrewarmItem[]): void {
+    const combined = items.concat(this.queue);
+    this.queue = combined.slice(0, this.deps.getTuning().prewarmMaxQueue);
+    for (const dropped of combined.slice(this.queue.length)) {
+      this.queuedKeys.delete(dropped.k);
+    }
   }
 
   drainQueue(): void {

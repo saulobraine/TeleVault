@@ -17,7 +17,6 @@ namespace TeleVaultUI {
     private _pollInFlight = false;
     private _partSizeMib = DEFAULT_PART_SIZE_MIB;
     private _expandedIds = new Set<string>();
-    private _allPaused = false;
 
     constructor({ dom, ipc, toast, store }: RendererViewDeps) {
       this._dom = dom;
@@ -38,6 +37,7 @@ namespace TeleVaultUI {
 
     onStateChange(state: RendererState): void {
       this._partSizeMib = state.partSizeMib || DEFAULT_PART_SIZE_MIB;
+      this._syncPauseAllControl(state);
       const changed = this._tracker.track(state.activity);
       this._updateSidebarUploadSpeed(state);
       this._syncPolling(state);
@@ -65,22 +65,45 @@ namespace TeleVaultUI {
       this._toast.show('Histórico de transferências limpo.');
     }
 
+    private _pausableItems(state: RendererState): TransferActivityItem[] {
+      return (state.activity || []).filter((item) => item.id != null);
+    }
+
+    private _isAllPaused(items: TransferActivityItem[]): boolean {
+      return items.length > 0 && items.every((item) => item.manualPaused === true);
+    }
+
+    private _syncPauseAllControl(state: RendererState): void {
+      const btn = this._dom.byId<HTMLButtonElement>('pauseAllBtn');
+      if (!btn) return;
+      const items = this._pausableItems(state);
+      const allPaused = this._isAllPaused(items);
+      this._dom.setText('pauseAllLabel', allPaused ? 'Retomar tudo' : 'Pausar tudo');
+      btn.setAttribute('aria-pressed', String(allPaused));
+      btn.disabled = items.length === 0;
+    }
+
     private async _togglePauseAll(): Promise<void> {
-      const active = this._store.state?.activity || [];
-      if (active.length === 0) return;
-      const shouldPause = !this._allPaused;
-      const method = shouldPause ? 'pausarTransferencia' : 'retomarTransferencia';
-      let failed = false;
-      for (const item of active) {
-        if (item.id != null && (await this._ipc.call(null, method, String(item.id))) === null) failed = true;
+      const state = this._store.state;
+      if (!state) return;
+      const items = this._pausableItems(state);
+      if (!items.length) return;
+      const allPaused = this._isAllPaused(items);
+      const method = allPaused ? 'retomarTransferencia' : 'pausarTransferencia';
+      let succeeded = 0;
+      for (const item of items) {
+        const res = await this._ipc.call<{ ok?: boolean }>(null, method, String(item.id));
+        if (res && res.ok !== false) succeeded += 1;
       }
-      if (failed) {
-        this._toast.show(shouldPause ? 'Não foi possível pausar todas as transferências.' : 'Não foi possível retomar todas as transferências.', true);
-        return;
+      if (succeeded === 0) {
+        this._toast.show(allPaused ? 'Não foi possível retomar as transferências.' : 'Não foi possível pausar as transferências.', true);
       }
-      this._allPaused = shouldPause;
-      this._dom.setText('pauseAllLabel', shouldPause ? 'Retomar tudo' : 'Pausar tudo');
-      this._toast.show(shouldPause ? 'Todas as transferências pausadas.' : 'Transferências retomadas.');
+      if (succeeded > 0 && succeeded < items.length) {
+        this._toast.show(allPaused ? 'Algumas transferências não foram retomadas.' : 'Algumas transferências não foram pausadas.', true);
+      }
+      if (succeeded === items.length) {
+        this._toast.show(allPaused ? 'Transferências retomadas.' : 'Transferências pausadas.');
+      }
       await this._pollState();
     }
 
@@ -270,8 +293,8 @@ namespace TeleVaultUI {
 
     private async _togglePauseTransfer(item: TransferActivityItem, pause: boolean): Promise<void> {
       if (item.id == null) return;
-      const res = await this._ipc.call(null, pause ? 'pausarTransferencia' : 'retomarTransferencia', String(item.id));
-      if (res === null) {
+      const res = await this._ipc.call<{ ok?: boolean }>(null, pause ? 'pausarTransferencia' : 'retomarTransferencia', String(item.id));
+      if (!res || res.ok === false) {
         this._toast.show(pause ? 'Não foi possível pausar esta transferência.' : 'Não foi possível retomar esta transferência.', true);
         return;
       }

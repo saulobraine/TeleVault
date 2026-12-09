@@ -1560,7 +1560,7 @@
                 </div>
                 <div class="stepper-box stepper-pm">
                   <button type="button" class="pm-btn" data-step="-10" data-target="optMinInterval" aria-label="Diminuir intervalo mínimo">−</button>
-                  <input id="optMinInterval" type="number" min="0" max="60000" step="10" value="170" aria-label="Intervalo mínimo em ms">
+                  <input id="optMinInterval" type="number" min="0" max="10000" step="10" value="170" aria-label="Intervalo mínimo em ms">
                   <span class="calib-unit">ms</span>
                   <button type="button" class="pm-btn" data-step="10" data-target="optMinInterval" aria-label="Aumentar intervalo mínimo">+</button>
                 </div>
@@ -1575,7 +1575,7 @@
                 </div>
                 <div class="stepper-box stepper-pm">
                   <button type="button" class="pm-btn" data-step="-10" data-target="optStartInterval" aria-label="Diminuir intervalo inicial">−</button>
-                  <input id="optStartInterval" type="number" min="0" max="60000" step="10" value="250" aria-label="Intervalo inicial em ms">
+                  <input id="optStartInterval" type="number" min="0" max="10000" step="10" value="250" aria-label="Intervalo inicial em ms">
                   <span class="calib-unit">ms</span>
                   <button type="button" class="pm-btn" data-step="10" data-target="optStartInterval" aria-label="Aumentar intervalo inicial">+</button>
                 </div>
@@ -1635,7 +1635,7 @@
                 </div>
                 <div class="stepper-box stepper-pm">
                   <button type="button" class="pm-btn" data-step="-10" data-target="optJitter" aria-label="Diminuir jitter">−</button>
-                  <input id="optJitter" type="number" min="0" max="60000" step="10" value="100" aria-label="Jitter em ms">
+                  <input id="optJitter" type="number" min="0" max="5000" step="10" value="100" aria-label="Jitter em ms">
                   <span class="calib-unit">ms</span>
                   <button type="button" class="pm-btn" data-step="10" data-target="optJitter" aria-label="Aumentar jitter">+</button>
                 </div>
@@ -1650,7 +1650,7 @@
                 </div>
                 <div class="stepper-box stepper-pm">
                   <button type="button" class="pm-btn" data-step="-500" data-target="optCooldown" aria-label="Diminuir tempo de recuperação">−</button>
-                  <input id="optCooldown" type="number" min="0" max="600000" step="500" value="5000" aria-label="Recuperação em ms">
+                  <input id="optCooldown" type="number" min="0" max="120000" step="500" value="5000" aria-label="Recuperação em ms">
                   <span class="calib-unit">ms</span>
                   <button type="button" class="pm-btn" data-step="500" data-target="optCooldown" aria-label="Aumentar tempo de recuperação">+</button>
                 </div>
@@ -1659,28 +1659,28 @@
                 <div class="calib-row-main">
                   <div class="flex-ico-gap8">
                     <b>Fator de recuo</b>
-                    <span class="badge-green-sm">Sugerido: 2</span>
+                    <span class="badge-green-sm">Sugerido: 1.5</span>
                   </div>
                   <small class="hint">Multiplica o intervalo a cada bloqueio.</small>
                 </div>
                 <div class="stepper-box stepper-pm">
-                  <button type="button" class="pm-btn" data-step="-1" data-target="optIncreaseFactor" aria-label="Diminuir fator de recuo">−</button>
-                  <input id="optIncreaseFactor" type="number" min="1" max="10" step="1" value="2" aria-label="Fator de recuo">
+                  <button type="button" class="pm-btn" data-step="-0.25" data-target="optIncreaseFactor" aria-label="Diminuir fator de recuo">−</button>
+                  <input id="optIncreaseFactor" type="number" min="1" max="10" step="0.25" value="1.5" aria-label="Fator de recuo">
                   <span class="calib-unit">×</span>
-                  <button type="button" class="pm-btn" data-step="1" data-target="optIncreaseFactor" aria-label="Aumentar fator de recuo">+</button>
+                  <button type="button" class="pm-btn" data-step="0.25" data-target="optIncreaseFactor" aria-label="Aumentar fator de recuo">+</button>
                 </div>
               </div>
               <div class="calib-row">
                 <div class="calib-row-main">
                   <div class="flex-ico-gap8">
                     <b>Fator de aceleração</b>
-                    <span class="badge-green-sm">Sugerido: 0.85</span>
+                    <span class="badge-green-sm">Sugerido: 0.5</span>
                   </div>
                   <small class="hint">Quanto o intervalo encolhe a cada sequência limpa.</small>
                 </div>
                 <div class="stepper-box stepper-pm">
                   <button type="button" class="pm-btn" data-step="-0.05" data-target="optDecayFactor" aria-label="Diminuir fator de aceleração">−</button>
-                  <input id="optDecayFactor" type="number" min="0.5" max="1" step="0.05" value="0.85" aria-label="Fator de aceleração">
+                  <input id="optDecayFactor" type="number" min="0" max="1" step="0.05" value="0.5" aria-label="Fator de aceleração">
                   <span class="calib-unit">×</span>
                   <button type="button" class="pm-btn" data-step="0.05" data-target="optDecayFactor" aria-label="Aumentar fator de aceleração">+</button>
                 </div>
@@ -1689,13 +1689,13 @@
                 <div class="calib-row-main">
                   <div class="flex-ico-gap8">
                     <b>Envios limpos p/ acelerar</b>
-                    <span class="badge-green-sm">Sugerido: 6</span>
+                    <span class="badge-green-sm">Sugerido: 10</span>
                   </div>
                   <small class="hint">Quantos envios sem erro antes de tentar acelerar.</small>
                 </div>
                 <div class="stepper-box stepper-pm">
                   <button type="button" class="pm-btn" data-step="-1" data-target="optDecayEvery" aria-label="Diminuir envios limpos">−</button>
-                  <input id="optDecayEvery" type="number" min="1" max="1000" step="1" value="6" aria-label="Envios limpos antes de acelerar">
+                  <input id="optDecayEvery" type="number" min="1" max="100" step="1" value="10" aria-label="Envios limpos antes de acelerar">
                   <button type="button" class="pm-btn" data-step="1" data-target="optDecayEvery" aria-label="Aumentar envios limpos">+</button>
                 </div>
               </div>
@@ -1708,7 +1708,7 @@
               <div>
                 <div class="flex-ico-gap8">
                   <b>Leitura (download)</b>
-                  <span class="badge-green-sm">2 AJUSTES</span>
+                  <span class="badge-green-sm">3 AJUSTES</span>
                 </div>
                 <small class="hint">Downloads simultâneos e tempo de vida das referências de mensagem.</small>
               </div>
@@ -1727,6 +1727,20 @@
                   <button type="button" class="pm-btn" data-step="-1" data-target="optReadParallelism" aria-label="Diminuir paralelismo de leitura">−</button>
                   <input id="optReadParallelism" type="number" min="1" max="16" step="1" value="4" aria-label="Paralelismo de leitura">
                   <button type="button" class="pm-btn" data-step="1" data-target="optReadParallelism" aria-label="Aumentar paralelismo de leitura">+</button>
+                </div>
+              </div>
+              <div class="calib-row">
+                <div class="calib-row-main">
+                  <div class="flex-ico-gap8">
+                    <b>Paralelismo de escrita</b>
+                    <span class="badge-green-sm">Sugerido: 4</span>
+                  </div>
+                  <small class="hint">Envios simultâneos ao gravar arquivos. Alto = rajadas que também gastam a cota.</small>
+                </div>
+                <div class="stepper-box stepper-pm">
+                  <button type="button" class="pm-btn" data-step="-1" data-target="optWriteParallelism" aria-label="Diminuir paralelismo de escrita">−</button>
+                  <input id="optWriteParallelism" type="number" min="1" max="16" step="1" value="4" aria-label="Paralelismo de escrita">
+                  <button type="button" class="pm-btn" data-step="1" data-target="optWriteParallelism" aria-label="Aumentar paralelismo de escrita">+</button>
                 </div>
               </div>
               <div class="calib-row">
@@ -1764,13 +1778,13 @@
                 <div class="calib-row-main">
                   <div class="flex-ico-gap8">
                     <b>Workers</b>
-                    <span class="badge-green-sm">Sugerido: 1 (conservador)</span>
+                    <span class="badge-green-sm">Sugerido: 2 (conservador)</span>
                   </div>
                   <small class="hint">Quantos lotes de pré-carregamento em paralelo. <b>0 = desliga.</b></small>
                 </div>
                 <div class="stepper-box stepper-pm">
                   <button type="button" class="pm-btn" data-step="-1" data-target="optPrewarmWorkers" aria-label="Diminuir workers de pré-carregamento">−</button>
-                  <input id="optPrewarmWorkers" type="number" min="0" max="8" step="1" value="3" aria-label="Workers de pré-carregamento">
+                  <input id="optPrewarmWorkers" type="number" min="0" max="32" step="1" value="8" aria-label="Workers de pré-carregamento">
                   <button type="button" class="pm-btn" data-step="1" data-target="optPrewarmWorkers" aria-label="Aumentar workers de pré-carregamento">+</button>
                 </div>
               </div>
@@ -1778,13 +1792,13 @@
                 <div class="calib-row-main">
                   <div class="flex-ico-gap8">
                     <b>Arquivos por listagem</b>
-                    <span class="badge-green-sm">Sugerido: 300</span>
+                    <span class="badge-green-sm">Sugerido: 200</span>
                   </div>
                   <small class="hint">Quantos arquivos entram na fila a cada listagem de pasta.</small>
                 </div>
                 <div class="stepper-box stepper-pm">
                   <button type="button" class="pm-btn" data-step="-50" data-target="optPrewarmMaxFiles" aria-label="Diminuir arquivos por listagem">−</button>
-                  <input id="optPrewarmMaxFiles" type="number" min="0" max="5000" step="50" value="300" aria-label="Arquivos por listagem">
+                  <input id="optPrewarmMaxFiles" type="number" min="0" max="800" step="50" value="200" aria-label="Arquivos por listagem">
                   <button type="button" class="pm-btn" data-step="50" data-target="optPrewarmMaxFiles" aria-label="Aumentar arquivos por listagem">+</button>
                 </div>
               </div>
@@ -1792,13 +1806,13 @@
                 <div class="calib-row-main">
                   <div class="flex-ico-gap8">
                     <b>Tamanho da fila</b>
-                    <span class="badge-green-sm">Sugerido: 600</span>
+                    <span class="badge-green-sm">Sugerido: 400</span>
                   </div>
                   <small class="hint">Limite da fila de pré-carregamento.</small>
                 </div>
                 <div class="stepper-box stepper-pm">
                   <button type="button" class="pm-btn" data-step="-50" data-target="optPrewarmMaxQueue" aria-label="Diminuir tamanho da fila">−</button>
-                  <input id="optPrewarmMaxQueue" type="number" min="0" max="20000" step="50" value="600" aria-label="Tamanho da fila de pré-carregamento">
+                  <input id="optPrewarmMaxQueue" type="number" min="0" max="1600" step="50" value="400" aria-label="Tamanho da fila de pré-carregamento">
                   <button type="button" class="pm-btn" data-step="50" data-target="optPrewarmMaxQueue" aria-label="Aumentar tamanho da fila">+</button>
                 </div>
               </div>
@@ -1812,7 +1826,7 @@
                 </div>
                 <div class="stepper-box stepper-pm">
                   <button type="button" class="pm-btn" data-step="-5" data-target="optPrewarmBatch" aria-label="Diminuir IDs por consulta">−</button>
-                  <input id="optPrewarmBatch" type="number" min="1" max="100" step="5" value="100" aria-label="IDs por consulta">
+                  <input id="optPrewarmBatch" type="number" min="1" max="200" step="5" value="100" aria-label="IDs por consulta">
                   <button type="button" class="pm-btn" data-step="5" data-target="optPrewarmBatch" aria-label="Aumentar IDs por consulta">+</button>
                 </div>
               </div>

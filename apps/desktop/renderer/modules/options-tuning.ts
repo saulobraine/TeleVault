@@ -17,21 +17,23 @@ namespace TeleVaultUI {
     { id: 'optFloodMargin', key: 'floodMarginMs', def: 2500 },
     { id: 'optJitter', key: 'jitterMs', def: 100 },
     { id: 'optCooldown', key: 'cooldownMs', def: 5000 },
-    { id: 'optIncreaseFactor', key: 'increaseFactor', def: 2 },
-    { id: 'optDecayFactor', key: 'decayFactor', def: 0.85 },
-    { id: 'optDecayEvery', key: 'decayEvery', def: 6 },
+    { id: 'optIncreaseFactor', key: 'increaseFactor', def: 1.5 },
+    { id: 'optDecayFactor', key: 'decayFactor', def: 0.5 },
+    { id: 'optDecayEvery', key: 'decayEvery', def: 10 },
     { id: 'optReadParallelism', key: 'readParallelism', def: 4 },
+    { id: 'optWriteParallelism', key: 'writeParallelism', def: 4 },
     { id: 'optMsgCacheTtl', key: 'msgCacheTtlMs', def: 30, scale: 60000 },
-    { id: 'optPrewarmWorkers', key: 'prewarmWorkers', def: 3 },
-    { id: 'optPrewarmMaxFiles', key: 'prewarmMaxFiles', def: 300 },
-    { id: 'optPrewarmMaxQueue', key: 'prewarmMaxQueue', def: 600 },
+    // Espelham derivePrewarm(4) de src/tuning.ts: 2x transfers simultâneas (8 workers, 200/400).
+    { id: 'optPrewarmWorkers', key: 'prewarmWorkers', def: 8 },
+    { id: 'optPrewarmMaxFiles', key: 'prewarmMaxFiles', def: 200 },
+    { id: 'optPrewarmMaxQueue', key: 'prewarmMaxQueue', def: 400 },
     { id: 'optPrewarmBatch', key: 'prewarmBatch', def: 100 },
   ];
 
   export const OPTIONS_PROFILES: Record<string, Record<string, number>> = {
-    conservador: { uploadLanes: 1, minIntervalMs: 600, prewarmWorkers: 1, prewarmBatch: 25 },
+    conservador: { uploadLanes: 1, minIntervalMs: 600, prewarmWorkers: 2, prewarmBatch: 25 },
     padrao: {},
-    agressivo: { uploadLanes: 4, minIntervalMs: 170, prewarmWorkers: 3, prewarmBatch: 100 },
+    agressivo: { uploadLanes: 4, minIntervalMs: 170, prewarmWorkers: 8, prewarmBatch: 100 },
   };
 
   export const OPTIONS_TUNING_GROUPS: Record<string, string[]> = {
@@ -40,7 +42,7 @@ namespace TeleVaultUI {
       'optMinInterval', 'optStartInterval', 'optMaxInterval', 'optFloodInterval', 'optFloodMargin',
       'optJitter', 'optCooldown', 'optIncreaseFactor', 'optDecayFactor', 'optDecayEvery',
     ],
-    leitura: ['optReadParallelism', 'optMsgCacheTtl'],
+    leitura: ['optReadParallelism', 'optWriteParallelism', 'optMsgCacheTtl'],
     prewarm: ['optPrewarmWorkers', 'optPrewarmMaxFiles', 'optPrewarmMaxQueue', 'optPrewarmBatch'],
   };
 
@@ -54,9 +56,20 @@ namespace TeleVaultUI {
   }
 
   export function clampOptionsTransfers(value: number | string | undefined | null): number {
-    const parsed = Number(value);
-    const base = Number.isFinite(parsed) && parsed !== 0 ? parsed : 4;
-    return Math.max(1, Math.min(100, Math.round(base)));
+    // Espelha clampTransfers de src/tuning.ts: trunca, vazio/NaN viram 4, faixa 1..100.
+    if (value === undefined || value === null || value === '') return 4;
+    const parsed = Math.trunc(Number(value));
+    if (!Number.isFinite(parsed)) return 4;
+    return Math.max(1, Math.min(100, parsed));
+  }
+
+  // Espelha derivePrewarm de src/tuning.ts: workers = 2x transfers (teto 32),
+  // arquivos = 25 por worker (teto 800), fila = 2x arquivos (teto 1600).
+  export function derivePrewarmFields(transfers: number): { prewarmWorkers: number; prewarmMaxFiles: number; prewarmMaxQueue: number } {
+    const workers = Math.min(32, clampOptionsTransfers(transfers) * 2);
+    const maxFiles = Math.min(2000, Math.max(25, workers * 25));
+    const maxQueue = Math.min(4000, maxFiles * 2);
+    return { prewarmWorkers: workers, prewarmMaxFiles: maxFiles, prewarmMaxQueue: maxQueue };
   }
 
   export function clampOptionsPartSizeMib(value: number | string | undefined | null): number {
@@ -119,22 +132,28 @@ namespace TeleVaultUI {
     const out: Record<string, number> = {};
     for (const field of OPTIONS_TUNING_FIELDS) {
       const el = dom.byId<HTMLInputElement>(field.id);
-      const raw = el ? Number(el.value) : NaN;
+      const raw = el && el.value.trim() !== '' ? Number(el.value) : NaN;
       const value = Number.isFinite(raw) ? raw : field.def;
-      out[field.key] = field.scale ? value * field.scale : value;
+      const min = el && el.min !== '' ? Number(el.min) : NaN;
+      const max = el && el.max !== '' ? Number(el.max) : NaN;
+      const clamped = Math.min(Number.isFinite(max) ? max : value, Math.max(Number.isFinite(min) ? min : value, value));
+      out[field.key] = field.scale ? clamped * field.scale : clamped;
     }
     return out;
   }
 
-  export function applyTuningProfileToDom(dom: DomHelper, name: string): boolean {
+  export function applyTuningProfileToDom(dom: DomHelper, name: string, transfers?: number): boolean {
     const overrides = OPTIONS_PROFILES[name];
     if (!overrides) return false;
+    const derivedRecord: Record<string, number> = derivePrewarmFields(transfers ?? 4);
     for (const field of OPTIONS_TUNING_FIELDS) {
+      if (field.id === 'optPartSize') continue;
       const el = dom.byId<HTMLInputElement>(field.id);
       if (!el) continue;
+      const derivedValue = derivedRecord[field.key];
       const inputValue = field.key in overrides
         ? (field.scale ? overrides[field.key] / field.scale : overrides[field.key])
-        : field.def;
+        : (derivedValue !== undefined ? derivedValue : field.def);
       el.value = formatTuningNumber(inputValue);
     }
     for (const el of dom.queryAll('#optProfile .calib-profile-btn')) {
@@ -145,14 +164,16 @@ namespace TeleVaultUI {
     return true;
   }
 
-  export function resetTuningGroupInDom(dom: DomHelper, group: string): boolean {
+  export function resetTuningGroupInDom(dom: DomHelper, group: string, transfers?: number): boolean {
     const ids = OPTIONS_TUNING_GROUPS[group];
     if (!ids) return false;
+    const derivedRecord: Record<string, number> = derivePrewarmFields(transfers ?? 4);
     for (const id of ids) {
       const field = OPTIONS_TUNING_FIELDS.find((f) => f.id === id);
       const el = dom.byId<HTMLInputElement>(id);
       if (!el || !field) continue;
-      el.value = formatTuningNumber(field.def);
+      const derivedValue = derivedRecord[field.key];
+      el.value = formatTuningNumber(derivedValue !== undefined ? derivedValue : field.def);
     }
     return true;
   }
