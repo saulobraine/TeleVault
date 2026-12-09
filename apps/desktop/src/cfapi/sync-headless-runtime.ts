@@ -28,7 +28,7 @@ import path = require('node:path');
 import * as brand from '../brand';
 import * as cryptoMod from '../crypto';
 import { IndexStore } from '../index-store';
-import type { IndexJson, IndexNode } from '../index-store';
+import type { ChatRef, IndexJson, IndexNode, IndexPart } from '../index-store';
 import { indexNodeVersionToken } from '../index-store/version';
 import { mergeIndex } from '../index-store/merge';
 import { TelegramStorage, inspectAutoDelete } from '../telegram';
@@ -44,6 +44,8 @@ import { isExcludedPath } from './sync-exclude';
 import { planPublication } from './sync-publish';
 import { baseEntryFromIndexNode, diskEntryToSnapshotEntry, indexNodeEntry, localIndexEntryFromNode } from './sync-snapshot';
 import type { TouchedUpload } from './sync-publish';
+import { deleteOrphanParts } from '../webdav/orphans';
+import type { WebdavStorage } from '../webdav/types';
 import { readInstalledProfileReadOnly } from './sync-profile-read';
 import { probeCloudFilesAncestorAsync, probeProfileFileSafetyAsync } from '../main/electron-user-data';
 

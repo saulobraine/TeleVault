@@ -1575,8 +1575,8 @@ namespace TeleVaultUI {
       const emptyText = this._filter || this._category !== 'Todos' ? 'Nenhum arquivo corresponde ao filtro.' : 'Pasta vazia.';
       const tableBody = this._dom.byId('file-table-body');
       const gridBody = this._dom.byId('file-grid-body');
-      if (this._viewMode === 'list' && tableBody) renderFileTableRows(tableBody, sorted, emptyText, cb);
-      if (this._viewMode === 'grid' && gridBody) renderFileGridCards(gridBody, sorted, cb);
+      if (this._viewMode === 'list' && tableBody) renderFileTableRows(tableBody, sorted, emptyText, callbacks);
+      if (this._viewMode === 'grid' && gridBody) renderFileGridCards(gridBody, sorted, callbacks);
     }
 
     private _toggleSelect(entryPath: string, checked: boolean): void {
