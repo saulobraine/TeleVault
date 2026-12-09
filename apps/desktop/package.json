@@ -101,6 +101,7 @@
     },
     "nsis": {
       "oneClick": false,
+      "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "include": "build/installer.nsh",
       "artifactName": "TeleVault-${version}.${ext}"

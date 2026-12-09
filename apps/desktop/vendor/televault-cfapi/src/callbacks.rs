@@ -24,7 +24,7 @@ use crate::hydration_pool::{
 use crate::ipc::global_rpc;
 #[cfg(windows)]
 use crate::placeholders::{
-    create_placeholder, dehydrate_placeholder, dehydrate_recursive, delete_placeholder,
+    create_placeholder, convert_file_to_placeholder, dehydrate_placeholder, dehydrate_recursive, delete_placeholder,
     get_disk_allocation_stats, get_placeholder_info, hydrate_placeholder, hydrate_recursive,
     notify_shell_item, online_only_placeholder_attributes, placeholder_metadata,
     rename_placeholder, set_in_sync_state, set_pin_state, update_placeholder,
@@ -368,6 +368,16 @@ fn register(cmd: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .unwrap_or("1.0.0")
         .to_owned();
+    let thumbnail_provider_clsid = cmd
+        .get("thumbnailProviderClsid")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let custom_state_handler_clsid = cmd
+        .get("customStateHandlerClsid")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
     validate_local_url(&base_url)?;
     std::fs::create_dir_all(&root).map_err(|e| format!("create SyncRoot: {e}"))?;
 
@@ -437,6 +447,8 @@ fn register(cmd: &Value) -> Result<Value, String> {
         icon_resource,
         version: version_str,
         identity: SYNC_ROOT_IDENTITY.to_vec(),
+        thumbnail_provider_clsid,
+        custom_state_handler_clsid,
     }) {
         eprintln!("WinRT sync root registration failed: {err}");
     }
@@ -633,6 +645,7 @@ pub fn execute_command(cmd: &Value) -> Result<Value, String> {
         "querySyncRootRegistration" => query_sync_root(cmd),
         "removeSyncRoot" => remove_sync_root(cmd),
         "createPlaceholder" => with_registered_root(|root| create_placeholder(root, cmd)),
+        "convertFileToPlaceholder" => with_registered_root(|root| convert_file_to_placeholder(root, cmd)),
         "setInSyncState" => with_registered_root(|root| set_in_sync_state(root, cmd)),
         "setPinState" | "pin" | "unpin" => with_registered_root(|root| set_pin_state(root, cmd)),
         "hydratePlaceholder" | "pinFile" => {
@@ -1547,13 +1560,13 @@ mod tests {
 
     #[test]
     fn derives_new_relative_path_and_identity_for_rename_completion() {
-        let root = Path::new(r"C:\Users\Baggute\TeleVault");
+        let root = Path::new(r"C:\Users\testuser\TeleVault");
         assert_eq!(
-            relative_path_from_callback(root, "C:", r"\Users\Baggute\TeleVault\Docs\Novo Nome.txt"),
+            relative_path_from_callback(root, "C:", r"\Users\testuser\TeleVault\Docs\Novo Nome.txt"),
             Some("Docs/Novo Nome.txt".to_string())
         );
         assert_eq!(
-            relative_path_from_callback(root, "", r"c:\users\baggute\televault\Foto.jpg"),
+            relative_path_from_callback(root, "", r"c:\users\testuser\televault\Foto.jpg"),
             Some("Foto.jpg".to_string())
         );
         assert_eq!(

@@ -37,6 +37,8 @@ pub struct WinrtSyncRootConfig {
     pub icon_resource: String,
     pub version: String,
     pub identity: Vec<u8>,
+    pub thumbnail_provider_clsid: String,
+    pub custom_state_handler_clsid: String,
 }
 
 /// Property definition metadata exposed in Explorer for TeleVault status badges.
@@ -53,6 +55,89 @@ pub fn build_sync_root_id(user_sid: &str) -> Result<String, String> {
         return Err("user SID cannot be empty".into());
     }
     Ok(format!("TeleVault!{trimmed}!TeleVaultSyncRoot"))
+}
+
+/// Registry values Explorer reads under the real SyncRootManager id:
+    /// (subkey, value name, value). Empty CLSIDs are skipped.
+    pub fn sync_root_shell_values(
+        sync_root_id: &str,
+        thumbnail_provider_clsid: &str,
+        custom_state_handler_clsid: &str,
+    ) -> Vec<(String, String, String)> {
+        let subkey = format!(
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager\{sync_root_id}"
+        );
+        let mut values = Vec::new();
+        if !thumbnail_provider_clsid.is_empty() {
+            values.push((
+                subkey.clone(),
+                "ThumbnailProvider".to_string(),
+                thumbnail_provider_clsid.to_string(),
+            ));
+        }
+        if !custom_state_handler_clsid.is_empty() {
+            values.push((
+                subkey,
+                "CustomStateHandler".to_string(),
+                custom_state_handler_clsid.to_string(),
+            ));
+        }
+        values
+    }
+
+#[cfg(windows)]
+fn wide_null(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(windows)]
+fn write_hkcu_string(subkey: &str, name: &str, value: &str) -> Result<(), String> {
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
+        REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+    let subkey_wide = wide_null(subkey);
+    let name_wide = wide_null(name);
+    let mut value_wide: Vec<u16> = value.encode_utf16().collect();
+    value_wide.push(0);
+    let value_bytes: Vec<u8> = value_wide.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+    unsafe {
+        let mut key = HKEY::default();
+        let status = RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            windows::core::PCWSTR::from_raw(subkey_wide.as_ptr()),
+            Some(0),
+            windows::core::PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut key,
+            None,
+        );
+        if status.0 != 0 {
+            return Err(format!("RegCreateKeyExW {subkey}: {}", status.0));
+        }
+        let set_status = RegSetValueExW(
+            key,
+            windows::core::PCWSTR::from_raw(name_wide.as_ptr()),
+            Some(0),
+            REG_SZ,
+            Some(&value_bytes[..]),
+        );
+        let _ = RegCloseKey(key);
+        if set_status.0 != 0 {
+            return Err(format!("RegSetValueExW {subkey}: {}", set_status.0));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn write_sync_root_shell_values(values: &[(String, String, String)]) -> Result<(), String> {
+    for (subkey, name, value) in values {
+        write_hkcu_string(subkey, name, value)?;
+    }
+    Ok(())
 }
 
 /// Returns the default custom item property definitions registered for TeleVault.
@@ -245,7 +330,13 @@ pub fn register_winrt_sync_root(config: &WinrtSyncRootConfig) -> Result<(), Stri
 
     let _ = StorageProviderSyncRootManager::Unregister(&HSTRING::from(&sync_root_id));
     StorageProviderSyncRootManager::Register(&info)
-        .map_err(|e| format!("StorageProviderSyncRootManager::Register: {e}"))
+        .map_err(|e| format!("StorageProviderSyncRootManager::Register: {e}"))?;
+    let shell_values = sync_root_shell_values(
+        &sync_root_id,
+        &config.thumbnail_provider_clsid,
+        &config.custom_state_handler_clsid,
+    );
+    write_sync_root_shell_values(&shell_values)
 }
 
 /// Unregisters the TeleVault WinRT SyncRoot entry for the current user, if present.
@@ -276,6 +367,24 @@ mod tests {
         let id = build_sync_root_id("S-1-5-21-100-200-300-1001").unwrap();
         assert_eq!(id, "TeleVault!S-1-5-21-100-200-300-1001!TeleVaultSyncRoot");
         assert!(build_sync_root_id("").is_err());
+    }
+
+    #[test]
+    fn sync_root_shell_values_write_thumbnail_and_custom_state_under_real_id() {
+        let values = sync_root_shell_values(
+            "TeleVault!S-1-5-21-100-200-300-1001!TeleVaultSyncRoot",
+            "{A1B2C3D4-7E1E-4A01-9001-000000000002}",
+            "{A1B2C3D4-7E1E-4A01-9001-000000000006}",
+        );
+        assert_eq!(values.len(), 2);
+        assert_eq!(
+            values[0].0,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager\TeleVault!S-1-5-21-100-200-300-1001!TeleVaultSyncRoot"
+        );
+        assert_eq!(values[0].1, "ThumbnailProvider");
+        assert_eq!(values[0].2, "{A1B2C3D4-7E1E-4A01-9001-000000000002}");
+        assert_eq!(values[1].1, "CustomStateHandler");
+        assert!(sync_root_shell_values("TeleVault!S-1!TeleVaultSyncRoot", "", "").is_empty());
     }
 
     #[test]

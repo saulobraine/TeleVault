@@ -429,6 +429,39 @@ pub fn create_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
     Ok(json!({ "created": true, "path": rel, "processed": processed }))
 }
 
+/// Converts an existing ordinary file into a CFAPI placeholder, keeping its
+/// bytes. Used when a file was written locally before a placeholder could be
+/// created: without the conversion it never becomes a cloud file and its
+/// Explorer status icon can never be correct.
+#[cfg(windows)]
+pub fn convert_file_to_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
+    let rel = field_string(cmd, "path")?;
+    let (full, identity) = resolve_item_path(root, rel, false)?;
+    if !full.exists() {
+        return Err(format!("cannot convert a missing file: {}", full.display()));
+    }
+    let is_dir = std::fs::metadata(&full).map(|m| m.is_dir()).unwrap_or(false);
+    if is_dir {
+        return Err("convertFileToPlaceholder refuses a directory".into());
+    }
+    let identity_bytes = identity.as_bytes();
+    let handle = open_metadata_handle(&full)?;
+    unsafe {
+        CfConvertToPlaceholder(
+            handle.0,
+            Some(identity_bytes.as_ptr().cast()),
+            identity_bytes.len() as u32,
+            // Keep the local bytes; mark it in sync because the index already
+            // holds this exact file (verified by the caller before calling).
+            CF_CONVERT_FLAG_MARK_IN_SYNC,
+            None,
+            None,
+        )
+        .map_err(|e| format!("CfConvertToPlaceholder {}: {e}", full.display()))?;
+    }
+    Ok(json!({ "converted": true, "path": rel }))
+}
+
 #[cfg(windows)]
 pub fn set_in_sync_state(root: &Path, cmd: &Value) -> Result<Value, String> {
     let rel = field_string(cmd, "path")?;
@@ -1160,7 +1193,7 @@ mod tests {
         assert!(parent_directory_chain(r"C:\Windows\System32\cmd.exe").is_err());
         #[cfg(windows)]
         {
-            let root = Path::new(r"C:\Users\admin\TeleVault");
+            let root = Path::new(r"C:\Temp\TeleVault");
             assert!(resolve_item_path(root, r"C:\Windows\System32", false).is_err());
             assert!(resolve_item_path(root, "C:foo", false).is_err());
             assert!(resolve_item_path(root, r"\\server\share\file", false).is_err());
