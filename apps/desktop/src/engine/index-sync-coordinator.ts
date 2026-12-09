@@ -385,6 +385,10 @@ function validateSyncDialogEntry(entry: unknown): void {
 function validateSyncChatRef(ref: unknown): void {
   if (!ref || typeof ref !== 'object') throw new Error('Conversa inválida na lista de sincronização.');
   const chatRef = ref as ChatRef;
-  if (typeof chatRef.type !== 'string') throw new Error('Conversa inválida na lista de sincronização.');
+  if (typeof chatRef.type !== 'string' || chatRef.type === '') throw new Error('Conversa inválida na lista de sincronização.');
+  if (chatRef.type === 'self') {
+    if (chatRef.id !== undefined && typeof chatRef.id !== 'string' && typeof chatRef.id !== 'number') throw new Error('Conversa inválida na lista de sincronização.');
+    return;
+  }
   if (typeof chatRef.id !== 'string' && typeof chatRef.id !== 'number') throw new Error('Conversa inválida na lista de sincronização.');
 }
