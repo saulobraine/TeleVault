@@ -2,15 +2,16 @@
 // Deterministic seam proof: IndexStore accepts an injected in-memory fs via
 // constructor(file, { fs }) and saveNow writes a unique tmp per save. Two
 // stores sharing one fake fs simulate concurrent saves without torn JSON
-// and without tmp collisions. Multi-process locking is out of scope (named
-// design only): last-writer-wins whole-file semantics remain pinned below.
+// and without tmp collisions. saveNow now also takes the lockfile
+// (busy/stale below) and reloads-merges disk state under lock, so simulated
+// concurrent saves preserve both updates instead of last-writer-wins.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { IndexStore } = require('../src/index-store');
+const { IndexStore, IndexLockBusyError } = require('../src/index-store');
 
 function enoent(filePath) {
   return Object.assign(
@@ -25,6 +26,7 @@ class MemoryFs {
     this.dirs = new Set();
     this.writePaths = [];
     this.renamePairs = [];
+    this.exclusiveWrites = [];
   }
 
   mkdirSync(dirPath) {
@@ -40,6 +42,17 @@ class MemoryFs {
   writeFileSync(filePath, data) {
     this.writePaths.push(filePath);
     this.files.set(filePath, String(data));
+  }
+
+  writeFileExclusiveSync(filePath, data) {
+    this.exclusiveWrites.push(filePath);
+    if (this.files.has(filePath)) throw Object.assign(new Error(`EEXIST ${filePath}`), { code: 'EEXIST' });
+    this.files.set(filePath, String(data));
+  }
+
+  unlinkSync(filePath) {
+    if (!this.files.has(filePath)) throw enoent(filePath);
+    this.files.delete(filePath);
   }
 
   renameSync(fromPath, toPath) {
@@ -108,9 +121,9 @@ test('seam: dois stores com fs fake compartilham save concorrente simulado sem t
     const parsed = JSON.parse(fake.files.get(indexFile));
     const finalPaths = parsed.nodes.map((node) => node.path).sort();
     assert.ok(finalPaths.includes('/seed.txt'), 'seed deve sobreviver ao save concorrente');
-    // Semântica atual sem lock (fora de escopo): último save vence o arquivo
-    // inteiro, então /b.txt (storeB, último) fica e /a.txt se perde.
-    assert.deepEqual(finalPaths, ['/', '/b.txt', '/seed.txt']);
+    // Com lock + reload/merge sob lock: os dois updates sobrevivem.
+    assert.deepEqual(finalPaths, ['/', '/a.txt', '/b.txt', '/seed.txt']);
+    assert.equal(fake.files.has(`${indexFile}.lock`), false, 'lock deve ser liberado ao fim do save');
   } finally {
     fs.rmSync(baseDir, { recursive: true, force: true });
   }
@@ -132,4 +145,59 @@ test('seam: default sem deps continua usando fs real em TEMP', () => {
   } finally {
     fs.rmSync(baseDir, { recursive: true, force: true });
   }
+});
+
+function seededFakeIndex() {
+  const fake = new MemoryFs();
+  const indexFile = 'indice.json';
+  const seed = new IndexStore(indexFile, { fs: fake });
+  seed.putFile('/seed.txt', { size: 1, parts: [], mtime: 1 });
+  seed.saveNow();
+  return { fake, indexFile };
+}
+
+function lockDeps(fake, clock) {
+  return {
+    fs: fake,
+    now: () => clock.t,
+    waitForLockRetry: (ms) => { clock.t += ms; },
+  };
+}
+
+test('lock: lock fresco de outro dono faz saveNow falhar index-lock-busy nomeado sem tocar o índice', () => {
+  const { fake, indexFile } = seededFakeIndex();
+  const clock = { t: 1000000 };
+  fake.writeFileExclusiveSync(`${indexFile}.lock`, `999:uuid-externo:${clock.t}`);
+  const contentBefore = fake.files.get(indexFile);
+  const store = new IndexStore(indexFile, lockDeps(fake, clock));
+  assert.equal(store.load(), true);
+  store.putFile('/blocked.txt', { size: 5, parts: [], mtime: 50 });
+
+  let thrown;
+  try {
+    store.saveNow();
+  } catch (error) {
+    thrown = error;
+  }
+  assert.ok(thrown instanceof IndexLockBusyError, `esperava IndexLockBusyError, veio ${thrown}`);
+  assert.equal(thrown.code, 'index-lock-busy');
+  assert.equal(fake.files.get(indexFile), contentBefore, 'índice não pode mudar sob busy');
+  assert.equal(fake.files.has(`${indexFile}.lock`), true, 'lock alheio fresco não pode ser roubado/apagado');
+});
+
+test('lock: lock órfão além do stale é assumido, save persiste e lock é liberado ao fim', () => {
+  const { fake, indexFile } = seededFakeIndex();
+  const clock = { t: 10000000 };
+  fake.writeFileExclusiveSync(`${indexFile}.lock`, `999:uuid-orfa:${clock.t - 60000}`);
+  const store = new IndexStore(indexFile, lockDeps(fake, clock));
+  assert.equal(store.load(), true);
+  store.putFile('/saved.txt', { size: 5, parts: [], mtime: 50 });
+
+  store.saveNow();
+
+  assert.ok(fake.exclusiveWrites.includes(`${indexFile}.lock`), 'saveNow deve tentar o lockfile');
+  assert.equal(fake.files.has(`${indexFile}.lock`), false, 'lock assumido deve ser liberado ao fim');
+  const parsed = JSON.parse(fake.files.get(indexFile));
+  const finalPaths = parsed.nodes.map((node) => node.path).sort();
+  assert.deepEqual(finalPaths, ['/', '/saved.txt', '/seed.txt']);
 });

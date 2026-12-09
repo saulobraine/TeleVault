@@ -25,11 +25,86 @@ export interface IndexStoreFs {
   mkdirSync(dirPath: string, options?: { readonly recursive?: boolean }): void;
   readFileSync(filePath: string, encoding: 'utf8'): string;
   writeFileSync(filePath: string, data: string): void;
+  writeFileExclusiveSync(filePath: string, data: string): void;
   renameSync(fromPath: string, toPath: string): void;
+  unlinkSync(filePath: string): void;
 }
 
 export interface IndexStoreDeps {
   readonly fs?: IndexStoreFs;
+  readonly lockTimeoutMs?: number;
+  readonly lockRetryIntervalMs?: number;
+  readonly lockStaleMs?: number;
+  readonly now?: () => number;
+  readonly waitForLockRetry?: (milliseconds: number) => void;
+}
+
+export class IndexLockBusyError extends Error {
+  readonly code = 'index-lock-busy';
+  constructor() {
+    super('index-lock-busy');
+    this.name = 'IndexLockBusyError';
+  }
+}
+
+const DEFAULT_LOCK_TIMEOUT_MS = 100;
+const DEFAULT_LOCK_RETRY_INTERVAL_MS = 25;
+const DEFAULT_LOCK_STALE_MS = 30000;
+
+const nodeIndexStoreFs: IndexStoreFs = {
+  mkdirSync: (dirPath, options) => { fs.mkdirSync(dirPath, options); },
+  readFileSync: (filePath, encoding) => fs.readFileSync(filePath, encoding),
+  writeFileSync: (filePath, data) => { fs.writeFileSync(filePath, data); },
+  writeFileExclusiveSync: (filePath, data) => { fs.writeFileSync(filePath, data, { flag: 'wx' }); },
+  renameSync: (fromPath, toPath) => { fs.renameSync(fromPath, toPath); },
+  unlinkSync: (filePath) => { fs.unlinkSync(filePath); },
+};
+
+function sleepSync(milliseconds: number): void {
+  const until = Date.now() + milliseconds;
+  while (Date.now() < until) {}
+}
+
+function cloneIndexJson(value: IndexJson): IndexJson {
+  return JSON.parse(JSON.stringify(value)) as IndexJson;
+}
+
+function nodeFingerprint(node: IndexNode): string {
+  return JSON.stringify(node);
+}
+
+function mergeIndexMeta(baseJson: IndexJson, memoryJson: IndexJson, diskJson: IndexJson): IndexMeta {
+  const mergedMeta: IndexMeta = { ...(diskJson.meta || {}) };
+  const baseMeta = baseJson.meta || {};
+  for (const [metaKey, metaValue] of Object.entries(memoryJson.meta || {})) {
+    if (JSON.stringify(baseMeta[metaKey]) !== JSON.stringify(metaValue)) {
+      mergedMeta[metaKey] = metaValue;
+    }
+  }
+  return mergedMeta;
+}
+
+function mergeIndexJsons(baseJson: IndexJson, memoryJson: IndexJson, diskJson: IndexJson): IndexJson {
+  const baseByPath = new Map((baseJson.nodes || []).map((node) => [keyOf(node.path), node]));
+  const memoryByPath = new Map((memoryJson.nodes || []).map((node) => [keyOf(node.path), node]));
+  const mergedByPath = new Map((diskJson.nodes || []).map((node) => [keyOf(node.path), node]));
+  for (const [nodeKey, memoryNode] of memoryByPath) {
+    const baseNode = baseByPath.get(nodeKey);
+    if (!baseNode || nodeFingerprint(baseNode) !== nodeFingerprint(memoryNode)) {
+      mergedByPath.set(nodeKey, memoryNode);
+    }
+  }
+  for (const [nodeKey, baseNode] of baseByPath) {
+    if (memoryByPath.has(nodeKey)) continue;
+    const diskNode = mergedByPath.get(nodeKey);
+    if (diskNode && nodeFingerprint(diskNode) === nodeFingerprint(baseNode)) mergedByPath.delete(nodeKey);
+  }
+  return {
+    ...diskJson,
+    rev: Math.max(memoryJson.rev || 0, diskJson.rev || 0),
+    nodes: [...mergedByPath.values()],
+    meta: mergeIndexMeta(baseJson, memoryJson, diskJson),
+  };
 }
 
 export class IndexStore {
@@ -40,11 +115,22 @@ export class IndexStore {
   meta: IndexMeta;
   onChange: (() => void) | null;
   private readonly _fs: IndexStoreFs;
+  private readonly _lockTimeoutMs: number;
+  private readonly _lockRetryIntervalMs: number;
+  private readonly _lockStaleMs: number;
+  private readonly _now: () => number;
+  private readonly _waitForLockRetry: (milliseconds: number) => void;
+  private _baseJson: IndexJson = { nodes: [], meta: {} };
   private _saveTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(file: string, deps?: IndexStoreDeps) {
     this.file = file;
-    this._fs = deps?.fs ?? fs;
+    this._fs = deps?.fs ?? nodeIndexStoreFs;
+    this._lockTimeoutMs = deps?.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
+    this._lockRetryIntervalMs = deps?.lockRetryIntervalMs ?? DEFAULT_LOCK_RETRY_INTERVAL_MS;
+    this._lockStaleMs = deps?.lockStaleMs ?? DEFAULT_LOCK_STALE_MS;
+    this._now = deps?.now ?? Date.now;
+    this._waitForLockRetry = deps?.waitForLockRetry ?? sleepSync;
     this.nodes = new Map();
     this.children = new Map();
     this.rev = 0;
@@ -88,6 +174,7 @@ export class IndexStore {
 
   fromJSON(data: IndexJson): void {
     applyIndexJson(this, data);
+    this._baseJson = cloneIndexJson(data);
   }
 
   toJSON(): IndexJson {
@@ -106,17 +193,90 @@ export class IndexStore {
 
   changed(): void {
     this.rev++;
-    clearTimeout(this._saveTimer);
-    this._saveTimer = setTimeout(() => this.saveNow(), 500);
+    this._scheduleSave();
     if (this.onChange) this.onChange();
+  }
+
+  private _scheduleSave(): void {
+    clearTimeout(this._saveTimer);
+    this._saveTimer = setTimeout(() => {
+      try {
+        this.saveNow();
+      } catch (error) {
+        if (error instanceof IndexLockBusyError) this._scheduleSave();
+        else throw error;
+      }
+    }, 500);
   }
 
   saveNow(): void {
     clearTimeout(this._saveTimer);
     this._fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmpFilePath = `${this.file}.tmp-${process.pid}-${randomUUID()}`;
-    this._fs.writeFileSync(tmpFilePath, JSON.stringify(this.toJSON()));
-    this._fs.renameSync(tmpFilePath, this.file);
+    const lockHandle = this._acquireIndexLock();
+    try {
+      this._reloadAndMergeDiskState();
+      const tmpFilePath = `${this.file}.tmp-${process.pid}-${randomUUID()}`;
+      this._fs.writeFileSync(tmpFilePath, JSON.stringify(this.toJSON()));
+      this._fs.renameSync(tmpFilePath, this.file);
+      this._baseJson = cloneIndexJson(this.toJSON());
+    } finally {
+      this._releaseIndexLock(lockHandle);
+    }
+  }
+
+  private _acquireIndexLock(): { lockPath: string; token: string } {
+    const lockPath = `${this.file}.lock`;
+    const deadline = this._now() + this._lockTimeoutMs;
+    for (;;) {
+      const token = `${process.pid}:${randomUUID()}:${this._now()}`;
+      try {
+        this._fs.writeFileExclusiveSync(lockPath, token);
+        return { lockPath, token };
+      } catch (error) {
+        if ((error as { code?: unknown }).code !== 'EEXIST') throw error;
+        if (this._takeOverStaleLock(lockPath)) continue;
+        if (this._now() >= deadline) throw new IndexLockBusyError();
+        this._waitForLockRetry(this._lockRetryIntervalMs);
+      }
+    }
+  }
+
+  private _takeOverStaleLock(lockPath: string): boolean {
+    let holderToken: string;
+    try {
+      holderToken = this._fs.readFileSync(lockPath, 'utf8');
+    } catch {
+      return false;
+    }
+    const holderTimestamp = Number(holderToken.slice(holderToken.lastIndexOf(':') + 1));
+    if (!Number.isFinite(holderTimestamp)) return false;
+    if (this._now() - holderTimestamp <= this._lockStaleMs) return false;
+    try {
+      this._fs.unlinkSync(lockPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private _releaseIndexLock(handle: { lockPath: string; token: string }): void {
+    try {
+      if (this._fs.readFileSync(handle.lockPath, 'utf8') === handle.token) {
+        this._fs.unlinkSync(handle.lockPath);
+      }
+    } catch {
+      // Lock already gone or taken over: releasing must never throw.
+    }
+  }
+
+  private _reloadAndMergeDiskState(): void {
+    let diskJson: IndexJson;
+    try {
+      diskJson = JSON.parse(this._fs.readFileSync(this.file, 'utf8')) as IndexJson;
+    } catch {
+      return;
+    }
+    this.fromJSON(mergeIndexJsons(this._baseJson, this.toJSON(), diskJson));
   }
 
   get(p: unknown): IndexNode | null {
