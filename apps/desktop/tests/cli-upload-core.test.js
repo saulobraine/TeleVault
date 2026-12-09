@@ -1399,17 +1399,22 @@ function buildChildScript() {
     "const crypto = require('node:crypto');",
     "const corePath = process.argv[2];",
     "const workdir = process.argv[3];",
+    "function sweepStaleTemps(dir) {",
+    "  for (const name of fs.readdirSync(dir)) {",
+    "    const isPartTemp = name.indexOf('part-') === 0 && name.endsWith('.tmp');",
+    "    if (isPartTemp || name.endsWith('.json.tmp')) fs.rmSync(path.join(dir, name), { force: true });",
+    "  }",
+    "}",
+    "if (corePath === 'sweep') { sweepStaleTemps(workdir); process.exit(0); }",
     "const totalParts = Number(process.argv[4]);",
     "const chunkDelayMs = Number(process.argv[5]);",
     "const killAfter = Number(process.argv[6]);",
+    "const pauseEnabled = process.argv[7] !== '0';",
     "const { UploadCore } = require(corePath);",
     "const checkpointPath = path.join(workdir, 'checkpoint.json');",
     "const remotePath = path.join(workdir, 'remote.jsonl');",
     "const sleep = (ms) => new Promise((r) => setTimeout(r, ms));",
-    "for (const name of fs.readdirSync(workdir)) {",
-    "  const isPartTemp = name.indexOf('part-') === 0 && name.endsWith('.tmp');",
-    "  if (isPartTemp || name.endsWith('.json.tmp')) fs.rmSync(path.join(workdir, name), { force: true });",
-    "}",
+    "sweepStaleTemps(workdir);",
     "function patternChunk(partIndex, startOffset, length) {",
     "  const chunk = Buffer.allocUnsafe(length);",
     "  for (let i = 0; i < length; i++) chunk[i] = (startOffset + i + partIndex * 7) % 256;",
@@ -1425,8 +1430,9 @@ function buildChildScript() {
     "  async clearCheckpoint() { fs.rmSync(checkpointPath, { force: true }); }",
     "}",
     "class Payload {",
-    "  constructor(filePath, byteLength) { this.filePath = filePath; this.byteLength = byteLength; this.bytesRead = 0; }",
+    "  constructor(filePath, byteLength, partIndex) { this.filePath = filePath; this.byteLength = byteLength; this.partIndex = partIndex; this.bytesRead = 0; this.created = false; }",
     "  async *openStream() {",
+    "    if (!this.created) { fs.writeFileSync(this.filePath, patternChunk(this.partIndex, 0, this.byteLength)); this.created = true; }",
     "    const stream = fs.createReadStream(this.filePath, { highWaterMark: 65536 });",
     "    for await (const c of stream) { this.bytesRead += c.length; yield c; }",
     "  }",
@@ -1438,8 +1444,7 @@ function buildChildScript() {
     "  async openPart(plan) {",
     "    const filePath = path.join(workdir, 'part-' + plan.partIndex + '-' + process.pid + '-' + this.counter + '.tmp');",
     "    this.counter += 1;",
-    "    fs.writeFileSync(filePath, patternChunk(plan.partIndex, 0, plan.encSize));",
-    "    return new Payload(filePath, plan.encSize);",
+    "    return new Payload(filePath, plan.encSize, plan.partIndex);",
     "  }",
     "}",
     "class RemoteSender {",
@@ -1472,7 +1477,7 @@ function buildChildScript() {
     "    maxAttempts: 1,",
     "    onProgress: (p) => {",
     "      console.log('DONE ' + p.completedParts);",
-    "      if (killAfter > 0 && p.completedParts === killAfter) pauseArmed = true;",
+    "      if (pauseEnabled && killAfter > 0 && p.completedParts === killAfter) pauseArmed = true;",
     "    },",
     "  });",
     "  console.log('FINISHED');",
@@ -1481,12 +1486,12 @@ function buildChildScript() {
   ].join('\n');
 }
 
-async function runChildUpload(workdir, corePath, killAfterTarget) {
+async function runChildUpload(workdir, corePath, killAfterTarget, pauseEnabled = true) {
   const scriptPath = path.join(workdir, 'child-upload.js');
   fs.writeFileSync(scriptPath, buildChildScript());
   const child = spawn(
     process.execPath,
-    [scriptPath, corePath, workdir, '40', '3', String(killAfterTarget)],
+    [scriptPath, corePath, workdir, '40', '3', String(killAfterTarget), pauseEnabled ? '1' : '0'],
     { stdio: ['ignore', 'pipe', 'pipe'] },
   );
   let doneSeen = 0;
@@ -1519,7 +1524,7 @@ async function runChildUpload(workdir, corePath, killAfterTarget) {
                 killSent = true;
                 child.kill('SIGKILL');
               }
-            }, 3000);
+            }, 1500);
           }
         }
       }
@@ -1607,3 +1612,309 @@ for (const killAfter of [5, 12, 20, 28, 35]) {
     });
   });
 }
+async function runChildSweep(workdir) {
+  const scriptPath = path.join(workdir, 'child-upload.js');
+  const child = spawn(process.execPath, [scriptPath, 'sweep', workdir], { stdio: ['ignore', 'pipe', 'pipe'] });
+  return new Promise((resolve) => {
+    const guard = setTimeout(() => child.kill('SIGKILL'), 10000);
+    child.on('exit', (code, signal) => {
+      clearTimeout(guard);
+      resolve({ code, signal });
+    });
+  });
+}
+
+for (const killAfter of [8, 24]) {
+  test('filho morto no meio do consumo apos ' + killAfter + ': residuo 1 limitado, sweep zera, rerun sem duplicar', { timeout: 30000 }, async () => {
+    await withWorkdir(async (workdir) => {
+      const corePath = path.join(__dirname, '..', 'src', 'cli', 'upload-core.js');
+      const first = await runChildUpload(workdir, corePath, killAfter, false);
+      assert.equal(first.signal, 'SIGKILL');
+
+      const afterKill = await readTrialState(workdir);
+      assert.equal(afterKill.tempResidue, 1, 'residuais apos a morte: ' + afterKill.tempNames.join(','));
+      assert.equal(afterKill.checkpointCount, killAfter);
+      assert.deepEqual(afterKill.checkpointIndexes, [...Array(killAfter).keys()]);
+      assert.equal(afterKill.remoteCount, killAfter);
+      assert.equal(afterKill.remoteUnique, afterKill.remoteCount);
+
+      const sweep = await runChildSweep(workdir);
+      assert.equal(sweep.code, 0);
+      assert.equal((await readTrialState(workdir)).tempResidue, 0);
+
+      const second = await runChildUpload(workdir, corePath, 0, false);
+      assert.equal(second.code, 0);
+      const afterRerun = await readTrialState(workdir);
+      assert.equal(afterRerun.tempResidue, 0);
+      assert.equal(afterRerun.checkpointCount, 0);
+      assert.equal(afterRerun.remoteCount, 40);
+      assert.equal(afterRerun.remoteUnique, 40);
+      assert.deepEqual(
+        afterRerun.remoteIndexes.slice().sort((a, b) => a - b),
+        [...Array(40).keys()],
+      );
+      for (const line of afterRerun.remoteLines) {
+        const expectedHash = nodeCrypto.createHash('sha256');
+        expectedHash.update(patternChunk(line.partIndex, 0, line.encSize));
+        assert.equal(line.sha256, expectedHash.digest('hex'));
+      }
+    });
+  });
+}
+const { SyncJournalStore } = require('../src/cfapi/sync-journal');
+
+function buildJobChildScript() {
+  return [
+    "'use strict';",
+    "const fs = require('node:fs');",
+    "const path = require('node:path');",
+    "const jobsLibPath = process.argv[2];",
+    "const journalLibPath = process.argv[3];",
+    "const workdir = process.argv[4];",
+    "const totalItems = Number(process.argv[5]);",
+    "const killAfter = Number(process.argv[6]);",
+    "const mode = process.argv[7];",
+    "function sweepStaleTemps(dir) {",
+    "  for (const name of fs.readdirSync(dir)) {",
+    "    if (name.endsWith('.tmp')) fs.rmSync(path.join(dir, name), { force: true });",
+    "  }",
+    "}",
+    "sweepStaleTemps(workdir);",
+    "if (mode === 'sweep') process.exit(0);",
+    "const { SyncJobService } = require(jobsLibPath);",
+    "const { SyncJournalStore } = require(journalLibPath);",
+    "const sleep = (ms) => new Promise((r) => setTimeout(r, ms));",
+    "const executedPath = path.join(workdir, 'executed.jsonl');",
+    "const journal = new SyncJournalStore(path.join(workdir, 'journal.json'));",
+    "function executedSet() {",
+    "  const set = new Set();",
+    "  try {",
+    "    for (const line of fs.readFileSync(executedPath, 'utf8').split('\\n')) {",
+    "      if (line.length > 0) set.add(line.trim());",
+    "    }",
+    "  } catch { }",
+    "  return set;",
+    "}",
+    "function itemNames() {",
+    "  const names = [];",
+    "  for (let i = 0; i < totalItems; i++) names.push('item-' + String(i).padStart(2, '0') + '.txt');",
+    "  return names;",
+    "}",
+    "function probeFor(p) { return { path: p, exists: true, isPlaceholder: false, hydrated: true }; }",
+    "function entryFor(p) { return { path: p, type: 'file', exists: true, size: 10, mtimeMs: 100, metadataKnown: true }; }",
+    "let pauseArmed = false;",
+    "let executedCount = executedSet().size;",
+    "const service = new SyncJobService({",
+    "  async getSnapshot() {",
+    "    const names = itemNames();",
+    "    return {",
+    "      syncRootPath: 'C:\\\\SyncRoot',",
+    "      indexRevision: 4,",
+    "      remoteEntries: [],",
+    "      baseEntries: [],",
+    "      localEntries: names.map(entryFor),",
+    "      probes: names.map(probeFor),",
+    "    };",
+    "  },",
+    "  async uploadLocal(relPath) {",
+    "    if (executedSet().has(relPath)) return { ok: true };",
+    "    if (pauseArmed) { pauseArmed = false; await sleep(3000); }",
+    "    const tmpFile = path.join(workdir, 'item-' + relPath + '.tmp');",
+    "    fs.writeFileSync(tmpFile, 'payload:' + relPath);",
+    "    await sleep(25);",
+    "    fs.appendFileSync(executedPath, relPath + '\\n');",
+    "    executedCount += 1;",
+    "    journal.upsert({ path: relPath, type: 'file', remoteFileId: 'rem-' + relPath, size: 10, remoteMtimeMs: 100, localFileId: 'loc-' + relPath, lastUsn: 0, localMtimeMs: 100, pinState: 'unspecified', hydrated: true, inSync: true, lastError: null, conflictOrigin: null });",
+    "    journal.save();",
+    "    await fs.promises.rm(tmpFile, { force: true });",
+    "    if (mode === 'pause' && killAfter > 0 && executedCount === killAfter) pauseArmed = true;",
+    "    return { ok: true };",
+    "  },",
+    "  async getPlaceholder(p) { return probeFor(p); },",
+    "  async materializePlaceholder() { },",
+    "  async hydratePlaceholder() { },",
+    "  newId: (() => { let n = 0; return () => 'job-' + (++n); })(),",
+    "});",
+    "(async () => {",
+    "  console.log('GHOST ' + (service.getStatus('job-1') === null ? 'null' : 'found'));",
+    "  const preview = await service.preview({ direction: 'local-to-cloud', scope: { kind: 'all' } });",
+    "  if (preview.status !== 'ready') { console.log('PREVIEW ' + preview.status); process.exitCode = 2; return; }",
+    "  console.log('PREVIEW ready ' + preview.eligibleItems);",
+    "  const started = await service.start(preview.planId, preview.planRevision);",
+    "  if (started.status !== 'started') { console.log('START ' + started.status); process.exitCode = 2; return; }",
+    "  console.log('STARTED ' + started.jobId);",
+    "  for (;;) {",
+    "    const snap = service.getStatus(started.jobId);",
+    "    if (!snap) break;",
+    "    if (snap.state === 'completed' || snap.state === 'partial' || snap.state === 'failed' || snap.state === 'cancelled') {",
+    "      console.log('JOB_STATE ' + snap.state);",
+    "      break;",
+    "    }",
+    "    await sleep(10);",
+    "  }",
+    "})().catch((err) => { console.error('CHILD_ERROR ' + err.message); process.exitCode = 1; });",
+    "",
+  ].join('\n');
+}
+
+function readExecutedLines(workdir) {
+  try {
+    return fs.readFileSync(path.join(workdir, 'executed.jsonl'), 'utf8')
+      .split('\n').filter((line) => line.length > 0).map((line) => line.trim());
+  } catch {
+    return [];
+  }
+}
+
+function readJournalCount(workdir) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(workdir, 'journal.json'), 'utf8'));
+    return Object.keys(parsed.entries || {}).length;
+  } catch {
+    return 0;
+  }
+}
+
+function loadJournalPaths(workdir) {
+  const store = new SyncJournalStore(path.join(workdir, 'journal.json'));
+  return store.list().map((entry) => entry.path).sort();
+}
+
+async function runJobChild(workdir, mode, killAfterTarget) {
+  const scriptPath = path.join(workdir, 'child-jobs.js');
+  fs.writeFileSync(scriptPath, buildJobChildScript());
+  const jobsLib = path.join(__dirname, '..', 'src', 'cfapi', 'sync-jobs.js');
+  const journalLib = path.join(__dirname, '..', 'src', 'cfapi', 'sync-journal.js');
+  const child = spawn(
+    process.execPath,
+    [scriptPath, jobsLib, journalLib, workdir, '20', String(killAfterTarget), mode],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  const lines = [];
+  let buffer = '';
+  let killSent = false;
+  const poll = setInterval(() => {
+    if (killAfterTarget <= 0 || killSent) return;
+    const executedCountNow = readExecutedLines(workdir).length;
+    const journalCountNow = readJournalCount(workdir);
+    const reached = mode === 'pause'
+      ? executedCountNow >= killAfterTarget && journalCountNow >= killAfterTarget
+      : executedCountNow >= killAfterTarget;
+    if (reached) {
+      killSent = true;
+      child.kill('SIGKILL');
+    }
+  }, 5);
+  const exitPromise = new Promise((resolve) => {
+    child.stdout.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      const parts = buffer.split('\n');
+      buffer = parts.pop() || '';
+      for (const line of parts) {
+        if (line.length > 0) lines.push(line);
+      }
+    });
+    child.on('exit', (code, signal) => resolve({ code, signal, lines }));
+  });
+  const guard = setTimeout(() => {
+    if (!killSent) {
+      killSent = true;
+      child.kill('SIGKILL');
+    }
+  }, 20000);
+  const outcome = await exitPromise;
+  clearTimeout(guard);
+  clearInterval(poll);
+  return outcome;
+}
+
+async function runJobSweep(workdir) {
+  const scriptPath = path.join(workdir, 'child-jobs.js');
+  const jobsLib = path.join(__dirname, '..', 'src', 'cfapi', 'sync-jobs.js');
+  const journalLib = path.join(__dirname, '..', 'src', 'cfapi', 'sync-journal.js');
+  const child = spawn(
+    process.execPath,
+    [scriptPath, jobsLib, journalLib, workdir, '0', '0', 'sweep'],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  return new Promise((resolve) => {
+    const guard = setTimeout(() => child.kill('SIGKILL'), 10000);
+    child.on('exit', (code, signal) => {
+      clearTimeout(guard);
+      resolve({ code, signal });
+    });
+  });
+}
+test('syncjobs: filho morto na pausa nao deixa job fantasma nem residuo e rerun conclui sem duplicar', { timeout: 30000 }, async () => {
+  await withWorkdir(async (workdir) => {
+    const first = await runJobChild(workdir, 'pause', 8);
+    assert.equal(first.signal, 'SIGKILL');
+    assert.ok(first.lines.includes('GHOST null'));
+    assert.ok(first.lines.some((line) => line.startsWith('PREVIEW ready 20')));
+
+    const executedAfterKill = readExecutedLines(workdir);
+    assert.equal(executedAfterKill.length, 8);
+    assert.equal(new Set(executedAfterKill).size, 8);
+    assert.deepEqual(loadJournalPaths(workdir), executedAfterKill.slice().sort());
+    assert.deepEqual(
+      (await listWorkdir(workdir)).filter((name) => name.endsWith('.tmp')),
+      [],
+    );
+
+    const second = await runJobChild(workdir, 'pause', 0);
+    assert.equal(second.code, 0);
+    assert.ok(second.lines.includes('GHOST null'));
+    assert.ok(second.lines.includes('JOB_STATE completed'));
+    const executedFinal = readExecutedLines(workdir);
+    assert.equal(executedFinal.length, 20);
+    assert.equal(new Set(executedFinal).size, 20);
+    assert.equal(loadJournalPaths(workdir).length, 20);
+    assert.deepEqual(
+      (await listWorkdir(workdir)).filter((name) => name.endsWith('.tmp')),
+      [],
+    );
+  });
+});
+
+test('syncjobs: filho morto no meio do item deixa temporarios limitados, sweep zera e rerun conclui sem duplicar', { timeout: 30000 }, async () => {
+  await withWorkdir(async (workdir) => {
+    const first = await runJobChild(workdir, 'miditem', 14);
+    assert.equal(first.signal, 'SIGKILL');
+    assert.ok(first.lines.includes('GHOST null'));
+
+    const executedAfterKill = readExecutedLines(workdir);
+    assert.ok(
+      executedAfterKill.length >= 14 && executedAfterKill.length <= 16,
+      'executados apos a morte: ' + executedAfterKill.length,
+    );
+    assert.equal(new Set(executedAfterKill).size, executedAfterKill.length);
+    const journalAfterKill = loadJournalPaths(workdir);
+    assert.ok(
+      journalAfterKill.length === executedAfterKill.length
+        || journalAfterKill.length === executedAfterKill.length - 1,
+      'journal=' + journalAfterKill.length + ' executados=' + executedAfterKill.length,
+    );
+    const tmpAfterKill = (await listWorkdir(workdir)).filter((name) => name.endsWith('.tmp'));
+    assert.ok(tmpAfterKill.length <= 2, 'temporarios apos a morte: ' + tmpAfterKill.join(','));
+
+    const sweep = await runJobSweep(workdir);
+    assert.equal(sweep.code, 0);
+    assert.deepEqual(
+      (await listWorkdir(workdir)).filter((name) => name.endsWith('.tmp')),
+      [],
+    );
+
+    const second = await runJobChild(workdir, 'pause', 0);
+    assert.equal(second.code, 0);
+    assert.ok(second.lines.includes('GHOST null'));
+    assert.ok(second.lines.includes('JOB_STATE completed'));
+    const executedFinal = readExecutedLines(workdir);
+    assert.equal(executedFinal.length, 20);
+    assert.equal(new Set(executedFinal).size, 20);
+    assert.equal(loadJournalPaths(workdir).length, 20);
+    assert.deepEqual(
+      (await listWorkdir(workdir)).filter((name) => name.endsWith('.tmp')),
+      [],
+    );
+  });
+});

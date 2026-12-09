@@ -212,12 +212,12 @@ test('pausar tudo com IPC ok anuncia sucesso e inverte o estado', async () => {
   view._store = { state: { activity: [{ id: 7 }] } };
   view._ipc = { call: async () => true, raw: {} };
   view._allPaused = false;
-  view._pollState = async () => {};
+  view._pollState = async () => { view._store.state.activity[0].manualPaused = true; };
 
   await view._togglePauseAll();
 
   assert.ok(toast.shown.some((t) => t.message.includes('pausadas')), 'toast de sucesso quando o IPC responde');
-  assert.equal(view._allPaused, true);
+  assert.equal(view._isAllPaused(view._pausableItems(view._store.state)), true, 'estado derivado reflete a pausa apos o poll');
 });
 
 test('thumbnail: falha transitória do IPC não envenena o cache (retenta na próxima renderização)', async () => {

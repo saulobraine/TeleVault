@@ -132,7 +132,6 @@ export function openSafeFileViaHelper(cfg: SafeOpenHelperConfig, absPath: string
     const armIdleTimer = (): void => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => fail('timeout'), timeoutMs);
-      timer.unref?.();
     };
     armIdleTimer();
 

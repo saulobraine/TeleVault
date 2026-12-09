@@ -175,7 +175,7 @@ test('retry de parte sem canal no preload não anuncia sucesso falso', async () 
     call: async () => { throw new Error('call não deve acontecer sem canal'); },
   };
   await view._retryPart({ id: '7' }, { partIndex: 2, displayNumber: 3 });
-  assert.deepEqual(toasts, [['Reenvio de parte indisponível no momento.', true]]);
+  assert.deepEqual(toasts, [['Reenvio de parte não disponível nesta versão.', true]]);
 });
 
 test('retry de parte reflete falha do backend em vez de anunciar sucesso', async () => {
@@ -188,5 +188,5 @@ test('retry de parte reflete falha do backend em vez de anunciar sucesso', async
     call: async () => null,
   };
   await view._retryPart({ id: '7' }, { partIndex: 2, displayNumber: 3 });
-  assert.deepEqual(toasts, [['Não foi possível solicitar o reenvio da parte.', true]]);
+  assert.deepEqual(toasts, [['Não foi possível reenviar esta parte.', true]]);
 });

@@ -174,7 +174,7 @@ test('saveOptions durante prewarm em andamento não ressuscita trio ecoado e o d
   }));
   tg.prewarm(files);
   for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(tg._prewarmActive, 8, 'drain em andamento com os 8 workers de transfers=4');
+  assert.equal(tg._prewarm.activeCount, 8, 'drain em andamento com os 8 workers de transfers=4');
 
   const saved = await engine.saveOptions({ transfersSimultaneas: 10, tuning: { ...engine.opcoes().tuning } });
   assert.equal(saved.tuning.prewarmWorkers, 20, 'eco + transfers mudou deriva mesmo durante o prewarm');
@@ -182,14 +182,14 @@ test('saveOptions durante prewarm em andamento não ressuscita trio ecoado e o d
   assert.equal(tg.tuning.prewarmMaxFiles, 500);
 
   releaseGate();
-  for (let i = 0; i < 1000 && (tg._prewarmQueue.length > 0 || tg._prewarmActive > 0); i++) {
+  for (let i = 0; i < 1000 && (tg._prewarm.queue.length > 0 || tg._prewarm.activeCount > 0); i++) {
     await new Promise((resolve) => setImmediate(resolve));
   }
-  assert.equal(tg._prewarmQueue.length, 0);
-  assert.equal(tg._prewarmActive, 0);
+  assert.equal(tg._prewarm.queue.length, 0);
+  assert.equal(tg._prewarm.activeCount, 0);
   assert.ok(maxConcurrent > 8, `drain deve ultrapassar os 8 workers antigos após o save (max=${maxConcurrent})`);
   assert.equal(tg.tuning.prewarmWorkers, 20, 'trio antigo ecoado não ressuscita depois do drain');
-  assert.equal(tg._queuedPreviewKeys.size, 0);
+  assert.equal(tg._prewarm.queuedKeys.size, 0);
 });
 
 test('save+load de opções com 13 mil arquivos sintéticos em memória mantém trio derivado e serializa limpo', async (t) => {

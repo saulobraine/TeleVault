@@ -194,7 +194,7 @@ export class OrphanDeleteJournal {
   }
 
   private async _renameWithRetry(tmpPath: string, targetPath: string): Promise<void> {
-    const retryDelaysMs = [10, 30, 90];
+    const retryDelaysMs = [10, 30, 90, 180, 360];
     for (let attempt = 0; ; attempt++) {
       try {
         await fs.promises.rename(tmpPath, targetPath);

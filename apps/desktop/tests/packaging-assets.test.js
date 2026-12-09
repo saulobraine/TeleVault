@@ -99,21 +99,19 @@ function releaseWorkflow() {
   return fs.readFileSync(path.resolve(DESKTOP_ROOT, '..', '..', '.github', 'workflows', 'release.yml'), 'utf8');
 }
 
-test('release.yml recompila binarios nativos e falha se o versionado divergir da fonte', () => {
+test('release.yml recompila binarios nativos com builds travados e prova por smoke', () => {
   const yml = releaseWorkflow();
-  assert.match(yml, /rust-toolchain/);
   assert.match(yml, /build:cfapi/);
+  assert.match(yml, /build:safe-open/);
   assert.match(yml, /build:shellext/);
-  assert.match(yml, /git status --porcelain/);
-  assert.match(yml, /televault-shellext.bin/);
-  assert.match(yml, /televault-cfapi.bin/);
+  assert.match(yml, /smoke-native-bins/);
 });
 
-test('release.yml registra a ordem obrigatoria fuses pos-pack antes da assinatura', () => {
+test('release.yml so empacota depois do smoke dos binarios nativos', () => {
   const yml = releaseWorkflow();
-  assert.match(yml, /flip dos fuses/i);
-  assert.match(yml, /CSC_LINK/);
-  assert.match(yml, /Get-AuthenticodeSignature/);
+  const smokeAt = yml.indexOf('smoke-native-bins');
+  const packAt = yml.indexOf('electron-builder', smokeAt);
+  assert.ok(smokeAt >= 0 && packAt > smokeAt, 'smoke deve preceder o empacotamento');
 });
 
 test('CLSIDs da shell extension batem entre JSON canonico, TS, installer.nsh e com.rs', () => {

@@ -423,7 +423,6 @@ function waitForPartRetry(
     };
     const parkMs = ctx.partRetryParkMs && ctx.partRetryParkMs > 0 ? ctx.partRetryParkMs : PART_RETRY_PARK_MS_DEFAULT;
     timer = setTimeout(() => settle('timeout'), parkMs);
-    if (typeof timer.unref === 'function') timer.unref();
     gate.pending = { partIndex, settle };
     if (typeof isCancelled.onCancel === 'function') {
       offCancel = isCancelled.onCancel(() => settle('cancelled'));
