@@ -260,6 +260,9 @@ test('VfsDirtyDrainer respeita getMaxConcurrent > 4 (ex.: 8) e escala dinamicame
     }),
     log: () => {},
   });
+  // Every other drainer test stops its instance; without this the drainer's
+  // timers keep the event loop alive and the runner reports a pending promise.
+  t.after(() => drainer.stop());
 
   const drainPromise = drainer.trigger();
   await new Promise((r) => setTimeout(r, 25));
