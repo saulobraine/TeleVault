@@ -3,6 +3,7 @@
 
 import fs = require('fs');
 import path = require('path');
+import { randomUUID } from 'node:crypto';
 import { keyOf, normalizePath, parentOf } from './paths';
 import { applyIndexJson, serializeIndex } from './serialization';
 import {
@@ -19,6 +20,18 @@ import type { IndexJson, IndexMeta, IndexNode, IndexPart, IndexStats } from './t
 
 export type { IndexJson, IndexMeta, IndexNode, IndexPart, IndexStats };
 
+/** Minimal fs surface load/saveNow need; inject an in-memory fake in tests. */
+export interface IndexStoreFs {
+  mkdirSync(dirPath: string, options?: { readonly recursive?: boolean }): void;
+  readFileSync(filePath: string, encoding: 'utf8'): string;
+  writeFileSync(filePath: string, data: string): void;
+  renameSync(fromPath: string, toPath: string): void;
+}
+
+export interface IndexStoreDeps {
+  readonly fs?: IndexStoreFs;
+}
+
 export class IndexStore {
   file: string;
   nodes: Map<string, IndexNode>;
@@ -26,10 +39,12 @@ export class IndexStore {
   rev: number;
   meta: IndexMeta;
   onChange: (() => void) | null;
+  private readonly _fs: IndexStoreFs;
   private _saveTimer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(file: string) {
+  constructor(file: string, deps?: IndexStoreDeps) {
     this.file = file;
+    this._fs = deps?.fs ?? fs;
     this.nodes = new Map();
     this.children = new Map();
     this.rev = 0;
@@ -52,7 +67,7 @@ export class IndexStore {
     let startedAt = process.hrtime.bigint();
     timing('index-file-read-parse', 'start', 0);
     try {
-      data = JSON.parse(fs.readFileSync(this.file, 'utf8')) as IndexJson;
+      data = JSON.parse(this._fs.readFileSync(this.file, 'utf8')) as IndexJson;
       timing('index-file-read-parse', 'end', Number(process.hrtime.bigint() - startedAt) / 1_000_000);
     } catch {
       timing('index-file-read-parse', 'error', Number(process.hrtime.bigint() - startedAt) / 1_000_000);
@@ -98,10 +113,10 @@ export class IndexStore {
 
   saveNow(): void {
     clearTimeout(this._saveTimer);
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.toJSON()));
-    fs.renameSync(tmp, this.file);
+    this._fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    const tmpFilePath = `${this.file}.tmp-${process.pid}-${randomUUID()}`;
+    this._fs.writeFileSync(tmpFilePath, JSON.stringify(this.toJSON()));
+    this._fs.renameSync(tmpFilePath, this.file);
   }
 
   get(p: unknown): IndexNode | null {

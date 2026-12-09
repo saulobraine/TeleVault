@@ -95,8 +95,17 @@ const thumbnailCancelListener = (_event: Electron.IpcMainEvent, requestId: unkno
 
 const REDACTED_FIELDS = new Set([
   'password', 'currentPassword', 'newPassword', 'exportPassword', 'payload',
-  'apiHash', 'session', 'masterKey', 'webdavToken', 'token', 'hint',
+  'apiHash', 'session', 'masterKey', 'webdavToken', 'token', 'hint', 'botTokens',
 ]);
+
+const REDACTED_NAME_PARTS = ['password', 'senha', 'token'];
+
+/** True when a field name is itself a secret carrier, matched case-insensitively by substring. */
+function isRedactedField(key: string): boolean {
+  if (REDACTED_FIELDS.has(key)) return true;
+  const lowerKey = key.toLowerCase();
+  return REDACTED_NAME_PARTS.some((part) => lowerKey.includes(part));
+}
 
 /** Masks secrets in logged IPC arguments; keys stay visible for debugging. */
 export function redactArgs(args: unknown[]): string {
@@ -109,7 +118,7 @@ export function redactArgs(args: unknown[]): string {
     if (Array.isArray(value)) return value.map(walk);
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = REDACTED_FIELDS.has(k) ? '[redacted]' : walk(v);
+      out[k] = isRedactedField(k) ? '[redacted]' : walk(v);
     }
     return out;
   };
@@ -118,6 +127,19 @@ export function redactArgs(args: unknown[]): string {
   } catch {
     return '[unserializable]';
   }
+}
+
+/** Positional (non-object) secret arguments per channel, masked before logging. */
+const POSITIONAL_REDACTED_ARGS: Record<string, number[]> = {
+  entrar: [0],
+  senha: [0],
+  vaultExportarChave: [0],
+};
+
+function maskPositionalArgs(channel: string, args: unknown[]): unknown[] {
+  const indexes = POSITIONAL_REDACTED_ARGS[channel];
+  if (!indexes) return args;
+  return args.map((value, index) => (indexes.includes(index) ? '[redacted]' : value));
 }
 
 /** Registers a channel that always answers with the { ok, data } / { ok, error } envelope. */
@@ -131,7 +153,7 @@ export function registerEnveloped<T>(
   // Drop the IpcMainInvokeEvent: registered handlers take only business arguments.
   ipc.handle(channel, async (_event: IpcMainInvokeEvent, ...args: unknown[]) => {
     const startedAt = Date.now();
-    log(`[IPC] → ${channel} ${redactArgs(args)}`);
+    log(`[IPC] → ${channel} ${redactArgs(maskPositionalArgs(channel, args))}`);
     try {
       const value = await call(...args);
       log(`[IPC] ← ${channel} ok ${Date.now() - startedAt}ms`);
