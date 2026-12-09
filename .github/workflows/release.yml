@@ -125,6 +125,22 @@ jobs:
         working-directory: apps/desktop
         run: npm test
 
+      # Native gate (bytes -> smoke decision): locked rebuilds are not
+      # byte-identical to the versioned blobs (embedded paths/timestamps),
+      # so parity is proven by executing each fresh binary's minimum smoke
+      # instead of diffing bytes. See scripts/smoke-native-bins.js.
+      - name: Build native binaries (locked)
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          npm run build:cfapi
+          npm run build:safe-open
+          npm run build:shellext
+
+      - name: Smoke-test native binaries
+        working-directory: apps/desktop
+        run: node scripts/smoke-native-bins.js
+
       - name: Build Windows Artifacts
         working-directory: apps/desktop
         run: |

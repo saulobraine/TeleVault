@@ -16,6 +16,7 @@ apps/desktop/main.js
 apps/desktop/preload.js
 apps/desktop/src/**/*.js
 apps/desktop/scripts/*.js
+!apps/desktop/scripts/smoke-native-bins.js
 apps/desktop/build/*.js
 apps/desktop/renderer/**/*.js
 
