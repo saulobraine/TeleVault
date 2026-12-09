@@ -1,4 +1,5 @@
 // Request path decoding, token-prefix stripping and authorization checks.
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { norm } from '../index-store';
 import type { IncomingMessage } from 'node:http';
 import type { StrippedPath } from './types';
@@ -21,8 +22,14 @@ export function stripTokenPrefix(token: string | null, pathname: string): Stripp
   return { matched: false, path: norm(pathname) };
 }
 
+function bearerMatches(authorization: string, token: string): boolean {
+  const providedDigest = createHash('sha256').update(authorization, 'utf8').digest();
+  const expectedDigest = createHash('sha256').update(`Bearer ${token}`, 'utf8').digest();
+  return timingSafeEqual(providedDigest, expectedDigest);
+}
+
 export function isAuthorized(token: string | null, req: IncomingMessage, stripped: StrippedPath): boolean {
   if (!token) return true;
   const auth = req.headers.authorization || '';
-  return auth === `Bearer ${token}` || stripped.matched;
+  return bearerMatches(auth, token) || stripped.matched;
 }

@@ -158,7 +158,7 @@ namespace TeleVaultUI {
         if (res && res.ok && res.data) return res.data;
         return { state: 'error', version: null, error: (res && res.error) || 'Falha ao verificar atualizações.' };
       } catch (err) {
-        return { state: 'error', version: null, error: err instanceof Error ? err.message : 'Erro de comunicação.' };
+        return { state: 'error', version: null, error: 'Erro de comunicação.' };
       } finally {
         btn.disabled = false;
       }
@@ -193,6 +193,7 @@ namespace TeleVaultUI {
         .replace(/\s+/g, ' ')
         .trim();
       if (!clean) return fallback;
+      if (/(?:https?:\/\/|[a-z]:\\|\\{2})/i.test(clean)) return fallback;
       return clean.length > 200 ? `${clean.slice(0, 197).trimEnd()}...` : clean;
     }
 

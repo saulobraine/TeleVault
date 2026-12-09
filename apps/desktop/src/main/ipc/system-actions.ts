@@ -257,11 +257,17 @@ export async function handleCancelDriveSyncJob(ctx: IpcContext, jobId: string): 
 
 export async function handleListarArquivos(ctx: IpcContext, dir?: string): Promise<{
   path: string;
-  entries: Array<{ name: string; path: string; type: string; size: number; mtime: number | null; thumbnailVersion?: string }>;
+  entries: Array<{ name: string; path: string; type: string; size: number; mtime: number | null; thumbnailVersion?: string; state?: string; cached?: boolean }>;
 }> {
   const base = typeof dir === 'string' && dir.startsWith('/') ? dir : '/';
   const nodes = ctx.engine.index.list(base);
-  const entries = nodes.map((node) => ({
+  const runtime = ctx.bootstrap.getCfApiRuntime();
+  const entries = nodes.map((node) => {
+    const aggregated = node.type === 'dir' ? runtime?.getFolderVisualState(node.path) ?? null : null;
+    const visualState = node.type === 'dir'
+      ? (aggregated === 'pinned-all' ? 'pinned' : aggregated === 'hydrated-any' ? 'hydrated' : aggregated ?? undefined)
+      : runtime?.getFileVisualState(node.path) ?? undefined;
+    return {
     name: node.path.split('/').filter(Boolean).pop() || '',
     path: node.path,
     type: node.type,
@@ -273,9 +279,35 @@ export async function handleListarArquivos(ctx: IpcContext, dir?: string): Promi
       mtime: node.mtime,
       parts: node.parts,
     }) : undefined,
-  }));
+    state: visualState,
+    cached: node.type === 'file' && (visualState === 'hydrated' || visualState === 'pinned') ? true : undefined,
+    };
+  });
   entries.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, 'pt-BR') : a.type === 'dir' ? -1 : 1));
   return { path: base, entries };
+}
+
+export async function handleCriarPastaDrive(ctx: IpcContext, relPath: unknown): Promise<{ path: string }> {
+  if (typeof relPath !== 'string' || !relPath.startsWith('/') || relPath.includes('\\') || relPath.length > 240) {
+    throw new Error('Caminho de pasta inválido.');
+  }
+  const normalized = relPath.replace(/\/+$/, '');
+  const segments = normalized.split('/').filter(Boolean);
+  const invalid = segments.length === 0 || segments.some((segment) => segment === '.' || segment === '..' || segment.includes(':'));
+  if (invalid) throw new Error('Nome de pasta inválido.');
+  const node = ctx.engine.index.mkdir(normalized);
+  const mount = ctx.engine._resolveMountedState();
+  const base = mount?.mountPath || (mount?.letter ? `${mount.letter}:\\` : '');
+  if (base) {
+    const physicalPath = path.join(base, ...segments);
+    try {
+      fs.mkdirSync(physicalPath, { recursive: false });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EEXIST') throw error;
+    }
+  }
+  return { path: node.path };
 }
 
 export async function handleAbrirDados(ctx: IpcContext): Promise<{ ok: boolean; error?: string }> {

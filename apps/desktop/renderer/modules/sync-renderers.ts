@@ -65,6 +65,7 @@ namespace TeleVaultUI {
     btn.type = 'button';
     btn.className = 'ico-btn-sm';
     btn.title = title;
+    btn.setAttribute('aria-label', title);
     btn.appendChild(icon);
     if (onClick) btn.onclick = onClick;
     return btn;

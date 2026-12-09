@@ -85,6 +85,7 @@ namespace TeleVaultUI {
         const toggleBtn = document.createElement('button');
         toggleBtn.type = 'button';
         toggleBtn.className = 'tree-chevron-btn';
+        toggleBtn.dataset.path = node.path;
         toggleBtn.setAttribute('aria-expanded', String(isExpanded));
         toggleBtn.setAttribute('aria-label', isExpanded ? 'Recolher subpastas' : 'Expandir subpastas');
         toggleBtn.append(isExpanded ? Icons.chevronDown('ico-13') : Icons.chevronRight('ico-13'));
@@ -96,6 +97,8 @@ namespace TeleVaultUI {
       btn.className = 'folder-btn';
       btn.dataset.path = node.path;
       btn.append(Icons.folder('ico-15'), filesMakeSpan(node.name, 'tree-label'));
+      const dotClass = resolveSyncTreeDotClass(node.state);
+      if (dotClass) btn.append(filesMakeSpan('', dotClass));
       if (node.count > 0) btn.append(filesMakeSpan(String(node.count), 'tree-count'));
       btn.addEventListener('click', () => cb.onNavigate(node.path));
       row.append(btn);
@@ -128,6 +131,7 @@ namespace TeleVaultUI {
     btn.title = 'Mais opções';
     btn.setAttribute('aria-label', `Mais opções para ${entry.name}`);
     btn.setAttribute('data-row-menu-btn', entry.name);
+    btn.dataset.path = entry.path;
     btn.setAttribute('aria-haspopup', 'menu');
     btn.setAttribute('aria-expanded', 'false');
     btn.append(Icons.moreVert('ico-15'));
@@ -178,6 +182,13 @@ namespace TeleVaultUI {
       pill.className = isDir ? 'file-state-pill folder' : (entry.cached ? 'file-state-pill local' : 'file-state-pill cloud');
       pill.textContent = isDir ? 'Pasta Mapeada' : (entry.cached ? 'Em cache local' : 'Nuvem Telegram');
       stateTd.append(pill);
+      const overlay = resolveFileSyncOverlay(entry.state);
+      if (overlay) {
+        const overlayPill = document.createElement('span');
+        overlayPill.className = `${overlay.pillClass} file-sync-overlay`;
+        overlayPill.textContent = overlay.label;
+        stateTd.append(overlayPill);
+      }
 
       const actTd = document.createElement('td');
       actTd.className = 'files-actions-cell';
@@ -227,7 +238,15 @@ namespace TeleVaultUI {
       const leftTop = document.createElement('div');
       leftTop.className = 'flex-ico-gap8';
       leftTop.append(buildSelectCheckbox(entry, cb), isDir ? Icons.folder('ico-18 text-amber') : entryIcon(entry));
-      top.append(leftTop, buildMenuTriggerBtn(entry, cb));
+      top.append(leftTop);
+      const gridOverlay = resolveFileSyncOverlay(entry.state);
+      if (gridOverlay) {
+        const seal = document.createElement('span');
+        seal.className = gridOverlay.pillClass;
+        seal.textContent = gridOverlay.label;
+        top.append(seal);
+      }
+      top.append(buildMenuTriggerBtn(entry, cb));
       const title = document.createElement('button');
       title.type = 'button';
       title.className = 'file-name';
@@ -316,6 +335,7 @@ namespace TeleVaultUI {
     }
     menu.style.left = `${Math.min(Math.max(12, left), Math.max(12, (window.innerWidth || 1280) - 256))}px`;
     menu.style.top = `${Math.min(Math.max(48, top), Math.max(48, (window.innerHeight || 800) - 280))}px`;
+    menu.querySelector<HTMLButtonElement>('button')?.focus();
   }
 
   export function renderNvmeCacheState(dom: DomHelper, state: RendererState): void {

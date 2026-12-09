@@ -85,3 +85,10 @@ test('clampLogicalPartMib aceita 1..2048 MB e resolveTuning respeita teto de 400
   assert.equal(resolved.transfers, 100);
   assert.ok((resolved.logicalPartMib * 1024) / resolved.partSizeKib <= TELEGRAM_MAX_PARTS);
 });
+
+
+test('DEFAULT_TUNING.log nunca é o console global', () => {
+  assert.equal(typeof DEFAULT_TUNING.log, 'function');
+  assert.notEqual(DEFAULT_TUNING.log, console.log);
+  assert.doesNotThrow(() => DEFAULT_TUNING.log('sonda'));
+});

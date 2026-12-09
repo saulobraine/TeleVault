@@ -295,6 +295,13 @@ export class Engine {
   sincronizar(): Promise<number> { return this.syncCoordinator.syncNow(); }
   cicloPastas(completo: boolean): Promise<void> { return this.syncCoordinator.runFolderCycle(completo); }
   reativarPasta(chave: string): Record<string, unknown> { return this.syncCoordinator.reactivateFolder(chave); }
+  pausarPasta(chave: string): Record<string, unknown> { return this.syncCoordinator.pauseFolder(chave); }
+  definirPausaGlobal(pausado: boolean): Record<string, unknown> {
+    this.config.syncPaused = !!pausado;
+    this.saveConfig(this.config);
+    this._emit();
+    return this._syncInfo();
+  }
   criarCanalPasta(nome: unknown): Promise<Record<string, unknown>> { return this.syncCoordinator.createFolderChannel(nome); }
   apagarOrfas(partes: IndexPart[]): Promise<void> { return this.syncCoordinator.deleteOrphans(partes); }
   deleteOrphanFolders(partes: IndexPart[]): Promise<void> { return this.apagarOrfas(partes); }

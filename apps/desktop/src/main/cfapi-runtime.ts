@@ -300,6 +300,13 @@ export class CfApiRuntime {
       getPlaceholder: (relPath) => this.getPlaceholderMetadata(relPath),
       hydratePlaceholder: (relPath) => this._hydrateSyncJobPlaceholder(relPath, send),
       getUploadProgress: (relPath) => this._getSyncJobUploadProgress(relPath),
+      isSyncPaused: () => this._engine.config?.syncPaused === true,
+      onFolderItemOutcome: (itemPath, token) => {
+        const coordinator = this._engine.syncCoordinator;
+        const chave = coordinator.folderChaveForPath(itemPath);
+        if (token === null) coordinator.clearFolderError(chave);
+        else coordinator.recordFolderToken(chave, token);
+      },
     });
     this._cfg.log(`CfApi ativo: observando ${this._cfg.syncRootPath}`);
     this._periodicScanner = new PeriodicLocalScanner({
@@ -394,6 +401,14 @@ export class CfApiRuntime {
 
   cancelDriveSyncJob(jobId: string): SyncJobSnapshot | null {
     return this._syncJobs?.cancel(jobId) ?? null;
+  }
+
+  getFileVisualState(relPath: string): string | null {
+    return this._folderStatus?.getFileState(relPath) ?? null;
+  }
+
+  getFolderVisualState(folderPath: string): string | null {
+    return this._folderStatus?.getFolderState(folderPath) ?? null;
   }
 
   async getPlaceholderMetadata(relPath: string): Promise<SyncMetadataProbe | null> {

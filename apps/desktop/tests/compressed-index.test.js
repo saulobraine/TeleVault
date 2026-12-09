@@ -9,6 +9,9 @@ const {
   isCompressedIndexPayload,
   compressIndexPayload,
   decompressIndexPayload,
+  decompressIndexPayloadAsync,
+  MAX_DECOMPRESSED_INDEX_BYTES,
+  IndexDecompressTooLargeError,
 } = require('../src/compressed-index');
 const {
   encryptIndexPayload,
@@ -104,4 +107,37 @@ test('representative index JSON compresses well below the raw size', () => {
   const ratio = raw.length / compressed.length;
 
   assert.ok(ratio > 3, `expected ratio > 3x, got ${ratio.toFixed(2)}x`);
+});
+
+
+test('payload descompactado acima do teto falha tipado sem descompactar', () => {
+  const oversized = Buffer.alloc(MAX_DECOMPRESSED_INDEX_BYTES + 1, 0x61);
+  const wrapped = compressIndexPayload(oversized);
+  assert.ok(isCompressedIndexPayload(wrapped));
+  assert.throws(
+    () => decompressIndexPayload(wrapped),
+    (error) => error instanceof IndexDecompressTooLargeError
+      && error.code === 'ERR_INDEX_DECOMPRESS_TOO_LARGE'
+      && error.declaredSize === MAX_DECOMPRESSED_INDEX_BYTES + 1,
+  );
+});
+
+test('payload exatamente no teto descompacta normalmente', () => {
+  const exact = Buffer.alloc(MAX_DECOMPRESSED_INDEX_BYTES, 0x62);
+  const wrapped = compressIndexPayload(exact);
+  assert.deepEqual(decompressIndexPayload(wrapped), exact);
+});
+
+test('decompress assíncrono acima do teto rejeita com o mesmo erro tipado', async () => {
+  const oversized = Buffer.alloc(MAX_DECOMPRESSED_INDEX_BYTES + 1, 0x63);
+  const wrapped = compressIndexPayload(oversized);
+  await assert.rejects(
+    decompressIndexPayloadAsync(wrapped),
+    (error) => error instanceof IndexDecompressTooLargeError && error.code === 'ERR_INDEX_DECOMPRESS_TOO_LARGE',
+  );
+});
+
+test('índice TVLT1 com payload descompactado acima do teto é rejeitado na abertura', () => {
+  const sealed = encryptIndexPayload(MASTER_KEY, { nodes: [], blob: 'a'.repeat(MAX_DECOMPRESSED_INDEX_BYTES + 1) });
+  assert.throws(() => decryptIndexPayload(MASTER_KEY, sealed), IndexDecompressTooLargeError);
 });

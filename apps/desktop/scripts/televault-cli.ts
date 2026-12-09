@@ -5,18 +5,16 @@ import fs = require('node:fs');
 import os = require('node:os');
 import path = require('node:path');
 import { pipeline } from 'node:stream/promises';
+import { once } from 'node:events';
 import * as cryptoMod from '../src/crypto';
 import * as brand from '../src/brand';
 import type { EncryptedEnvelope } from '../src/crypto';
 import { IndexStore, baseOf, normalizePath, parentOf } from '../src/index-store';
 import type { ChatRef, IndexJson, IndexNode, IndexPart } from '../src/index-store';
-import { DEFAULT_TUNING, TelegramStorage, ensureNoAutoDelete } from '../src/telegram';
 import type { CryptoContext, EnsuredChannel, SavedChannel, TtlClient } from '../src/telegram';
 import { UploadCheckpointStore, checkpointPartsToIndexParts } from '../src/webdav/upload-checkpoint';
 import type { CheckpointPart, UploadCheckpoint } from '../src/webdav/upload-checkpoint';
-import { SyncJobService } from '../src/cfapi/sync-jobs';
-import type { SyncJobSnapshot, SyncJobStartResult } from '../src/cfapi/sync-jobs';
-import { createHeadlessUploadRuntime } from '../src/cfapi/sync-headless-runtime';
+import type { SyncJobDryRunResult, SyncJobPreviewResult, SyncJobSnapshot, SyncJobStartResult } from '../src/cfapi/sync-jobs';
 import {
   defaultUserDataDir,
   readInstalledProfileViaHelper,
@@ -24,6 +22,12 @@ import {
   resolveInstalledDataDir,
 } from './profile-helper-client';
 import type { SyncPlanDirection, SyncPlanRequest, SyncPlanScope } from '../src/cfapi/sync-planner';
+import { SyncCore, SyncCoreBlockedError } from '../src/cli/sync-core';
+import type { SyncCoreRuntime } from '../src/cli/sync-core';
+import { UploadCore, UploadFailedError, planLogicalParts } from '../src/cli/upload-core';
+import type { CheckpointDeltaStorePort, CompletedPart, PartDeleter, PartReader, PartSender, UploadCheckpointDelta, UploadCheckpointRecord, UploadPartPlan } from '../src/cli/upload-core';
+import { probeCloudFilesAncestorAsync, probeProfileFileSafetyAsync } from '../src/main/electron-user-data';
+import { DEFAULT_TUNING, clampLogicalPartMib } from '../src/tuning';
 
 export type CliCommand =
   | { command: 'ls'; remotePath: string }
@@ -55,7 +59,7 @@ export interface CliStorage {
   peer: unknown;
   client: TtlClient;
   ensureChannel(saved: SavedChannel | null | undefined): Promise<EnsuredChannel>;
-  uploadFile(localPath: string, fileName: string, caption: string, chatRef?: ChatRef | null): Promise<{ msgId: number }>;
+  uploadFile(localPath: string, fileName: string, caption: string, onProgress?: ((progress: number) => void) | null, chatRef?: ChatRef | null, isCancelled?: () => boolean): Promise<{ msgId: number }>;
   readRange(part: IndexPart, start: number, end: number, cryptoCtx?: CryptoContext | null): AsyncIterable<Buffer>;
   deleteMessages(ids: number[], ref?: ChatRef | null): Promise<void>;
   backupIndex(json: IndexJson, tmpDir: string, masterKey?: Buffer | null): Promise<number>;
@@ -67,10 +71,12 @@ export interface SyncJobCliRuntime {
   /** Canonical local SyncRoot this runtime is bound to; must match CLI --syncRoot. */
   readonly syncRootPath: string;
   previewDryRun(request: SyncPlanRequest): Promise<{ status: 'ready'; items: Array<{ path: string; status: string; reason: string }> } | { status: 'busy' }>;
-  preview?(request: SyncPlanRequest): Promise<{ status: 'ready'; planId: string; planRevision: number; eligibleItems: number } | { status: 'busy' }>;
+  preview?(request: SyncPlanRequest): Promise<SyncJobPreviewResult | { status: 'ready'; planId: string; planRevision: number; eligibleItems: number } | { status: 'busy' }>;
   start?(planId: string, planRevision: number): Promise<SyncJobStartResult>;
   getStatus?(jobId: string): SyncJobSnapshot | null;
   cancel?(jobId: string): SyncJobSnapshot | null;
+  /** Current proven remote version token; absent means SyncCore.start fails closed. */
+  currentRemoteVersion?(): Promise<string | number | null>;
   /**
    * Publishes the merged result of executed uploads (encrypted index backup).
    * Optional: preview-only runtimes omit it. Must never delete old parts/index.
@@ -97,16 +103,20 @@ export interface SyncJobCliOptions {
   readonly stderr?: (line: string) => void;
   readonly installSigint?: (handler: () => void) => () => void;
   readonly pollIntervalMs?: number;
+  /** Root-safety proof for SyncCore; defaults to the Cloud Files ancestor probe. */
+  readonly probeRootSafety?: (syncRootPath: string) => Promise<'safe-local' | 'cloud-files' | 'unknown'>;
 }
 
 export interface CliRuntimeDeps {
   storage: CliStorage;
   index: IndexStore;
   checkpointStore: UploadCheckpointStore;
+  checkpointDir?: string;
   masterKey: Buffer | null;
   tmpDir: string;
   partSizeMib: number;
   log?: (...args: unknown[]) => void;
+  signal?: AbortSignal;
 }
 
 export interface LsResult {
@@ -131,12 +141,26 @@ export interface SyncResult {
   skipped: number;
 }
 
-interface PartPlan {
-  partIndex: number;
-  plainStart: number;
-  plainEnd: number;
-  plainSize: number;
-  encSize: number;
+export const CLI_USAGE = `TeleVault CLI (headless, sem Electron)
+Uso: televault-cli [--data-dir DIR] [--config ARQ] [--index ARQ] [--checkpoint-dir DIR] [--part-size-mib N] <comando> [...]
+Comandos:
+  ls <remotePath>                  Lista entradas remotas
+  upload <localPath> <remotePath>  Envia um arquivo (cifrado se houver masterKey)
+  download <remotePath> <localPath>  Baixa um arquivo remoto
+  sync <localDir> [remoteDir]      Envia arquivos locais novos ou alterados
+  sync-bidirectional <syncRoot> [relativePath ...] [--all] [--direction local-to-cloud|cloud-to-local] [--hydrate] [--execute]
+                                   Sincroniza nos dois sentidos via runtime headless (preview por padrao)
+Flags globais:
+  --data-dir DIR          Diretorio de dados do perfil (default: perfil instalado)
+  --config ARQ            config.json (default: <data-dir>/config.json)
+  --index ARQ             indice local (default: <data-dir>/indice.json)
+  --checkpoint-dir DIR    checkpoints de upload (default: <data-dir>/upload-checkpoints)
+  --part-size-mib N       tamanho da parte logica em MiB
+  --help                  Mostra este uso e sai 0 (nao exige perfil nem helper)`;
+
+/** True only for a help request in first position; never requires profile/helper. */
+export function isCliHelpRequest(argv: string[]): boolean {
+  return argv[0] === '--help' || argv[0] === '-h' || argv[0] === 'help';
 }
 
 function defaultDataDir(): string {
@@ -150,7 +174,7 @@ function defaultDataDir(): string {
 
 function readNextFlagValue(argv: string[], index: number, flag: string): string {
   const val = argv[index + 1];
-  if (!val || val.startsWith('--')) throw new Error(`Falta valor para ${flag}`);
+  if (!val || val.startsWith('--')) throw userError(`Falta valor para ${flag}`);
   return val;
 }
 
@@ -161,29 +185,30 @@ function parseCommandArgs(positional: string[], options: {
   execute: boolean;
 }): CliCommand {
   const cmd = positional[0];
-  if (!cmd) throw new Error('Informe um comando: upload, download, ls ou sync.');
+  if (!cmd) throw userError('Informe um comando: upload, download, ls, sync ou sync-bidirectional. Use --help para ver o uso.');
   if (cmd === 'ls') {
+    if (positional.length > 2) throw userError('Uso: televault-cli ls [remotePath]');
     return { command: 'ls', remotePath: positional[1] || '/' };
   }
   if (cmd === 'upload') {
-    if (!positional[1] || !positional[2]) throw new Error('Uso: televault-cli upload <localPath> <remotePath>');
+    if (positional.length !== 3) throw userError('Uso: televault-cli upload <localPath> <remotePath>');
     return { command: 'upload', localPath: positional[1], remotePath: positional[2] };
   }
   if (cmd === 'download') {
-    if (!positional[1] || !positional[2]) throw new Error('Uso: televault-cli download <remotePath> <localPath>');
+    if (positional.length !== 3) throw userError('Uso: televault-cli download <remotePath> <localPath>');
     return { command: 'download', remotePath: positional[1], localPath: positional[2] };
   }
   if (cmd === 'sync') {
-    if (!positional[1]) throw new Error('Uso: televault-cli sync <localDir> [remoteDir]');
+    if (!positional[1] || positional.length > 3) throw userError('Uso: televault-cli sync <localDir> [remoteDir]');
     return { command: 'sync', localDir: positional[1], remoteDir: positional[2] || '/' };
   }
   if (cmd === 'sync-bidirectional') {
-    if (!positional[1]) throw new Error('Uso: televault-cli sync-bidirectional <syncRoot> [relativePath ...] [--all] [--direction local-to-cloud|cloud-to-local] [--hydrate] [--execute]');
+    if (!positional[1]) throw userError('Uso: televault-cli sync-bidirectional <syncRoot> [relativePath ...] [--all] [--direction local-to-cloud|cloud-to-local] [--hydrate] [--execute]');
     const paths = positional.slice(2);
-    if (options.all && paths.length) throw new Error('Use --all ou caminhos selecionados, não ambos.');
-    if (!options.all && paths.length === 0) throw new Error('Informe caminhos relativos ou use --all.');
+    if (options.all && paths.length) throw userError('Use --all ou caminhos selecionados, não ambos.');
+    if (!options.all && paths.length === 0) throw userError('Informe caminhos relativos ou use --all.');
     if (options.hydrate && options.direction !== 'cloud-to-local') {
-      throw new Error('--hydrate só é válido com --direction cloud-to-local.');
+      throw userError('--hydrate só é válido com --direction cloud-to-local.');
     }
     const scope: SyncPlanScope = options.all
       ? { kind: 'all' }
@@ -195,7 +220,7 @@ function parseCommandArgs(positional: string[], options: {
       execute: options.execute,
     };
   }
-  throw new Error(`Comando desconhecido: ${cmd}. Use upload, download, ls, sync ou sync-bidirectional.`);
+  throw userError(`Comando desconhecido: ${cmd}. Use upload, download, ls, sync ou sync-bidirectional.`);
 }
 
 /** Parses global flags and positional subcommand arguments. */
@@ -210,17 +235,33 @@ export function parseCliArgs(argv: string[]): ParsedCli {
   let hydrate = false;
   let execute = false;
   const positional: string[] = [];
+  const valueFlags = new Set(['--data-dir', '--config', '--index', '--checkpoint-dir', '--part-size-mib', '--direction']);
+  const booleanFlags = new Set(['--all', '--hydrate', '--execute']);
+  const seenValueFlags = new Set<string>();
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
+    if (arg.startsWith('--')) {
+      if (!valueFlags.has(arg) && !booleanFlags.has(arg)) throw userError(`Flag desconhecida: ${arg}. Use --help para ver os comandos.`);
+      if (valueFlags.has(arg)) {
+        if (seenValueFlags.has(arg)) throw userError(`Flag duplicada: ${arg}. Informe um único valor.`);
+        seenValueFlags.add(arg);
+      }
+    }
     if (arg === '--data-dir') { dataDir = path.resolve(readNextFlagValue(argv, i++, arg)); continue; }
     if (arg === '--config') { configPath = path.resolve(readNextFlagValue(argv, i++, arg)); continue; }
     if (arg === '--index') { indexPath = path.resolve(readNextFlagValue(argv, i++, arg)); continue; }
     if (arg === '--checkpoint-dir') { checkpointDir = path.resolve(readNextFlagValue(argv, i++, arg)); continue; }
-    if (arg === '--part-size-mib') { partSizeMib = Math.max(1, Number(readNextFlagValue(argv, i++, arg)) || 1); continue; }
+    if (arg === '--part-size-mib') {
+      const rawPartSize = readNextFlagValue(argv, i++, arg);
+      const parsedPartSize = Number(rawPartSize);
+      if (!Number.isSafeInteger(parsedPartSize) || parsedPartSize <= 0) throw userError(`Valor inválido para --part-size-mib: ${rawPartSize}. Informe um inteiro positivo.`);
+      partSizeMib = parsedPartSize;
+      continue;
+    }
     if (arg === '--direction') {
       const value = readNextFlagValue(argv, i++, arg);
-      if (value !== 'local-to-cloud' && value !== 'cloud-to-local') throw new Error('--direction deve ser local-to-cloud ou cloud-to-local.');
+      if (value !== 'local-to-cloud' && value !== 'cloud-to-local') throw userError('--direction deve ser local-to-cloud ou cloud-to-local.');
       direction = value;
       continue;
     }
@@ -272,11 +313,22 @@ export function loadHeadlessConfig(
     ? { id: envChannelId, hash: env.TELEVAULT_CHANNEL_HASH || '0' }
     : rawChannel;
 
+  const apiIdSource = env.TELEVAULT_API_ID || raw.apiId;
+  const apiId = Number(apiIdSource || 0);
+  if (apiIdSource !== undefined && apiIdSource !== null && apiIdSource !== '' && (!Number.isSafeInteger(apiId) || apiId < 0)) {
+    throw userError('TELEVAULT_API_ID inválido: informe um inteiro positivo; nenhum arquivo foi transferido.');
+  }
+  const masterKeySource = env.TELEVAULT_MASTER_KEY || raw.masterKey;
+  const masterKey = parseMasterKey(masterKeySource);
+  const masterKeyPresent = (typeof masterKeySource === 'string' && masterKeySource.trim() !== '') || Buffer.isBuffer(masterKeySource);
+  if (masterKeyPresent && !masterKey) {
+    throw userError('Master key inválida: informe 32 bytes em hex (64 caracteres) ou base64; nenhum arquivo foi transferido.');
+  }
   return {
-    apiId: Number(env.TELEVAULT_API_ID || raw.apiId || 0),
+    apiId,
     apiHash: String(env.TELEVAULT_API_HASH || raw.apiHash || ''),
     session: String(env.TELEVAULT_SESSION || raw.session || ''),
-    masterKey: parseMasterKey(env.TELEVAULT_MASTER_KEY ?? raw.masterKey),
+    masterKey,
     channel,
     partSizeMib: opts.partSizeMib || Number(raw.partSizeMib) || DEFAULT_TUNING.logicalPartMib || 64,
   };
@@ -290,26 +342,23 @@ async function computeFileSha256(filePath: string): Promise<string> {
   return hash.digest('hex');
 }
 
-function buildPartPlans(totalPlain: number, partSizeMib: number, encrypted: boolean): PartPlan[] {
-  if (totalPlain === 0) return [];
-  const partBytes = Math.max(1, partSizeMib) * 1024 * 1024;
-  const plans: PartPlan[] = [];
-  let offset = 0;
-  let partIndex = 0;
-  while (offset < totalPlain) {
-    const plainEnd = Math.min(totalPlain, offset + partBytes);
-    const plainSize = plainEnd - offset;
-    const encSize = encrypted ? cryptoMod.encryptedSizeForPlain(plainSize) : plainSize;
-    plans.push({ partIndex, plainStart: offset, plainEnd, plainSize, encSize });
-    offset = plainEnd;
-    partIndex++;
+/** Authored CLI errors whose message is safe to show verbatim at the entrypoint exit. */
+class CliUserError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CliUserError';
   }
-  return plans;
 }
+
+function userError(message: string): CliUserError {
+  return new CliUserError(message);
+}
+
+const UPLOAD_MIB_BYTES = 1024 * 1024;
 
 async function writePartTempFile(
   localPath: string,
-  plan: PartPlan,
+  plan: UploadPartPlan,
   tmpPartPath: string,
   cryptoCtx: { fileKey: Buffer; fileId: string } | null
 ): Promise<void> {
@@ -331,70 +380,285 @@ interface UploadSession {
   fileId: string;
   fileKey: Buffer | null;
   wrappedKey: EncryptedEnvelope | null;
-  parts: CheckpointPart[];
-  resumedFrom: number;
 }
 
+/**
+ * Establishes the encryption session for one upload. An existing checkpoint is
+ * trusted only when its identity (total size, part size, content digest) matches
+ * this file exactly; the unwrapped key then resumes the same fileId. The stored
+ * parts may be sparse (parallel resume): identity, not a sequential prefix, is
+ * what proves the session, and UploadCore revalidates every part against its plan.
+ */
 async function prepareUploadSession(
   deps: CliRuntimeDeps,
   remotePath: string,
   totalPlain: number,
   contentSha256: string,
-  plans: PartPlan[]
+  partSizeMib: number
 ): Promise<UploadSession> {
   if (!deps.masterKey) {
-    return { fileId: '', fileKey: null, wrappedKey: null, parts: [], resumedFrom: 0 };
+    return { fileId: '', fileKey: null, wrappedKey: null };
   }
-  const existing = await deps.checkpointStore.load(remotePath);
-  if (existing) {
-    const unwrapped = deps.checkpointStore.validateMatch(existing, {
-      reqPath: remotePath,
-      totalPlain,
-      partSizeMib: deps.partSizeMib,
-      contentSha256,
-      partsMeta: plans.map((p) => ({ plainSize: p.plainSize, encSize: p.encSize })),
-      masterKey: deps.masterKey,
-    });
-    if (unwrapped) {
-      return {
-        fileId: existing.fileId,
-        fileKey: unwrapped,
-        wrappedKey: existing.wrappedKey,
-        parts: [...existing.parts],
-        resumedFrom: existing.parts.length,
-      };
+  const deltaBase = readDeltaCheckpointBase(resolveCheckpointDir(deps), remotePath);
+  const deltaIdentityMatches = deltaBase
+    && deltaBase.totalPlainSize === totalPlain
+    && deltaBase.partSizeBytes === partSizeMib * UPLOAD_MIB_BYTES
+    && deltaBase.contentDigest === contentSha256
+    && deltaBase.wrappedKey;
+  if (deltaBase && deltaIdentityMatches) {
+    try {
+      const unwrappedKey = cryptoMod.unwrapFileKey(deps.masterKey, deltaBase.wrappedKey as EncryptedEnvelope, deltaBase.fileId);
+      return { fileId: deltaBase.fileId, fileKey: unwrappedKey, wrappedKey: deltaBase.wrappedKey };
+    } catch {
+      // A checkpoint whose key cannot be unwrapped is never trusted.
     }
   }
-
+  const existing = await deps.checkpointStore.load(remotePath);
+  const identityMatches = existing
+    && existing.totalPlain === totalPlain
+    && existing.partSizeMib === partSizeMib
+    && existing.contentSha256 === contentSha256;
+  if (existing && identityMatches) {
+    try {
+      const unwrappedKey = cryptoMod.unwrapFileKey(deps.masterKey, existing.wrappedKey, existing.fileId);
+      return { fileId: existing.fileId, fileKey: unwrappedKey, wrappedKey: existing.wrappedKey };
+    } catch {
+      // A checkpoint whose key cannot be unwrapped is never trusted.
+    }
+  }
   const fileId = crypto.randomUUID();
   const fileKey = cryptoMod.generateFileKey();
   const wrappedKey = cryptoMod.wrapFileKey(deps.masterKey, fileKey, fileId);
-  return { fileId, fileKey, wrappedKey, parts: [], resumedFrom: 0 };
+  return { fileId, fileKey, wrappedKey };
 }
 
-async function persistCheckpointIfEncrypted(
-  deps: CliRuntimeDeps,
-  session: UploadSession,
-  remotePath: string,
-  totalPlain: number,
-  contentSha256: string
-): Promise<void> {
-  if (!session.wrappedKey) return;
-  const cp: UploadCheckpoint = {
-    v: 1,
-    reqPath: remotePath,
-    totalPlain,
-    partSizeMib: deps.partSizeMib,
-    contentSha256,
-    fileId: session.fileId,
-    wrappedKey: session.wrappedKey,
-    ref: null,
-    parts: session.parts,
+export interface DeltaCheckpointBase {
+  v: 1;
+  checkpointKey: string;
+  totalPlainSize: number;
+  partSizeBytes: number;
+  contentDigest: string;
+  fileId: string;
+  wrappedKey: EncryptedEnvelope | null;
+  parts: CompletedPart[];
+}
+
+function resolveCheckpointDir(deps: Pick<CliRuntimeDeps, 'checkpointDir' | 'checkpointStore'>): string {
+  return deps.checkpointDir || deps.checkpointStore.checkpointDir;
+}
+
+function deltaCheckpointPaths(checkpointDir: string, key: string): { basePath: string; deltasPath: string } {
+  const stem = crypto.createHash('sha256').update(key).digest('hex');
+  return {
+    basePath: path.join(checkpointDir, `${stem}.base.json`),
+    deltasPath: path.join(checkpointDir, `${stem}.deltas.jsonl`),
   };
-  await deps.checkpointStore.save(cp);
 }
 
-function toIndexParts(session: UploadSession): IndexPart[] {
+function isValidCompletedPart(value: unknown): value is CompletedPart {
+  if (!value || typeof value !== 'object') return false;
+  const part = value as CompletedPart;
+  return Number.isSafeInteger(part.partIndex) && part.partIndex >= 0
+    && Number.isSafeInteger(part.msgId) && part.msgId > 0
+    && Number.isSafeInteger(part.plainSize) && part.plainSize >= 0
+    && Number.isSafeInteger(part.encSize) && part.encSize >= 0;
+}
+
+/** Reads the delta base envelope (identity + session) for one key; null when absent or untrusted. */
+export function readDeltaCheckpointBase(checkpointDir: string, key: string): DeltaCheckpointBase | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(deltaCheckpointPaths(checkpointDir, key).basePath, 'utf8')) as DeltaCheckpointBase;
+    if (parsed.v !== 1 || parsed.checkpointKey !== key) return null;
+    if (!Number.isSafeInteger(parsed.totalPlainSize) || !Number.isSafeInteger(parsed.partSizeBytes)) return null;
+    if (typeof parsed.contentDigest !== 'string' || !parsed.contentDigest || typeof parsed.fileId !== 'string') return null;
+    if (!Array.isArray(parsed.parts) || !parsed.parts.every(isValidCompletedPart)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function dedupePartsByIndex(parts: CompletedPart[]): CompletedPart[] {
+  const byIndex = new Map<number, CompletedPart>();
+  for (const part of parts) byIndex.set(part.partIndex, part);
+  return [...byIndex.values()].sort((a, b) => a.partIndex - b.partIndex);
+}
+
+function parseDeltaLines(content: string): CompletedPart[] {
+  const parts: CompletedPart[] = [];
+  for (const line of content.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line) as UploadCheckpointDelta;
+      if (parsed.version !== 1 || !Array.isArray(parsed.newParts)) continue;
+      for (const part of parsed.newParts) {
+        if (isValidCompletedPart(part)) parts.push(part);
+      }
+    } catch {
+      // Torn final append after a crash: that part simply resumes as missing.
+    }
+  }
+  return parts;
+}
+
+async function writeDeltaBaseAtomically(basePath: string, base: DeltaCheckpointBase): Promise<void> {
+  const tmpPath = `${basePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  await fs.promises.writeFile(tmpPath, JSON.stringify(base));
+  await fs.promises.rename(tmpPath, basePath);
+}
+
+/**
+ * Disk delta checkpoint adapter: one base file per key (identity + session
+ * envelope + compacted parts) plus an append-only JSONL of deltas in the same
+ * checkpoint directory. Load reconstructs with dedupe by partIndex (sparse
+ * sets survive, resolving the old sequential-prefix assumption); clear removes
+ * both files. When delta bytes reach base bytes the deltas fold into a fresh
+ * base (geometric compaction), so bytes written stay ~O(parts). Legacy
+ * full-record checkpoints still load as a migration fallback and seed the
+ * first delta base.
+ */
+export function createDeltaCheckpointPort(
+  deps: Pick<CliRuntimeDeps, 'checkpointDir' | 'checkpointStore'>,
+  session: UploadSession,
+): CheckpointDeltaStorePort {
+  const checkpointDir = resolveCheckpointDir(deps);
+  const loadedRecordByKey = new Map<string, UploadCheckpointRecord>();
+
+  const legacyRecord = async (key: string): Promise<UploadCheckpointRecord | null> => {
+    const checkpoint = await deps.checkpointStore.load(key);
+    if (!checkpoint) return null;
+    return {
+      version: 1,
+      checkpointKey: checkpoint.reqPath,
+      totalPlainSize: checkpoint.totalPlain,
+      partSizeBytes: checkpoint.partSizeMib * UPLOAD_MIB_BYTES,
+      contentDigest: checkpoint.contentSha256,
+      completedParts: checkpoint.parts.map((part) => ({ partIndex: part.partIndex, msgId: part.msgId, plainSize: part.plainSize, encSize: part.encSize })),
+    };
+  };
+
+  const reconstruct = async (key: string): Promise<UploadCheckpointRecord | null> => {
+    const base = readDeltaCheckpointBase(checkpointDir, key);
+    const { deltasPath } = deltaCheckpointPaths(checkpointDir, key);
+    let deltaParts: CompletedPart[] = [];
+    try {
+      deltaParts = parseDeltaLines(await fs.promises.readFile(deltasPath, 'utf8'));
+    } catch {
+      deltaParts = [];
+    }
+    if (!base && deltaParts.length === 0) return legacyRecord(key);
+    if (!base) return null;
+    return {
+      version: 1,
+      checkpointKey: key,
+      totalPlainSize: base.totalPlainSize,
+      partSizeBytes: base.partSizeBytes,
+      contentDigest: base.contentDigest,
+      completedParts: dedupePartsByIndex([...base.parts, ...deltaParts]),
+    };
+  };
+
+  return {
+    async loadCheckpoint(key: string): Promise<UploadCheckpointRecord | null> {
+      const record = await reconstruct(key);
+      if (record) loadedRecordByKey.set(key, record);
+      return record;
+    },
+    async appendCheckpointDelta(key: string, delta: UploadCheckpointDelta): Promise<void> {
+      if (!session.wrappedKey) return;
+      await fs.promises.mkdir(checkpointDir, { recursive: true });
+      const { basePath, deltasPath } = deltaCheckpointPaths(checkpointDir, key);
+      let base = readDeltaCheckpointBase(checkpointDir, key);
+      const identityChanged = base
+        && (base.contentDigest !== delta.contentDigest || base.totalPlainSize !== delta.totalPlainSize || base.partSizeBytes !== delta.partSizeBytes);
+      if (!base || identityChanged) {
+        const seeded = identityChanged ? undefined : loadedRecordByKey.get(key);
+        base = {
+          v: 1,
+          checkpointKey: key,
+          totalPlainSize: delta.totalPlainSize,
+          partSizeBytes: delta.partSizeBytes,
+          contentDigest: delta.contentDigest,
+          fileId: session.fileId,
+          wrappedKey: session.wrappedKey,
+          parts: seeded ? seeded.completedParts : [],
+        };
+        await writeDeltaBaseAtomically(basePath, base);
+        if (identityChanged) await fs.promises.writeFile(deltasPath, '');
+      }
+      await fs.promises.appendFile(deltasPath, `${JSON.stringify(delta)}\n`);
+      loadedRecordByKey.delete(key);
+      const [baseStat, deltasStat] = await Promise.all([fs.promises.stat(basePath), fs.promises.stat(deltasPath)]);
+      if (deltasStat.size > 0 && deltasStat.size >= baseStat.size) {
+        const record = await reconstruct(key);
+        if (record) {
+          await writeDeltaBaseAtomically(basePath, {
+            v: 1,
+            checkpointKey: key,
+            totalPlainSize: record.totalPlainSize,
+            partSizeBytes: record.partSizeBytes,
+            contentDigest: record.contentDigest,
+            fileId: base.fileId,
+            wrappedKey: base.wrappedKey,
+            parts: record.completedParts,
+          });
+          await fs.promises.writeFile(deltasPath, '');
+        }
+      }
+    },
+    async clearCheckpoint(key: string): Promise<void> {
+      const { basePath, deltasPath } = deltaCheckpointPaths(checkpointDir, key);
+      await fs.promises.rm(basePath, { force: true });
+      await fs.promises.rm(deltasPath, { force: true });
+      loadedRecordByKey.delete(key);
+    },
+  };
+}
+/** Reads one planned range from disk and encrypts it; the core only ever sees ciphertext bytes. */
+function createCliPartReader(deps: CliRuntimeDeps, localPath: string, session: UploadSession, signal?: AbortSignal): PartReader {
+  return {
+    async readPart(plan: UploadPartPlan): Promise<Uint8Array> {
+      if (signal?.aborted) throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
+      const tmpPartPath = path.join(deps.tmpDir, `tv-cli-read-${process.pid}-${plan.partIndex}-${crypto.randomBytes(4).toString('hex')}.bin`);
+      try {
+        const cryptoCtx = session.fileKey ? { fileKey: session.fileKey, fileId: session.fileId } : null;
+        await writePartTempFile(localPath, plan, tmpPartPath, cryptoCtx);
+        return fs.promises.readFile(tmpPartPath);
+      } finally {
+        await fs.promises.rm(tmpPartPath, { force: true }).catch(() => {});
+      }
+    },
+  };
+}
+
+/** Sends one part payload through TelegramStorage; AbortSignal maps to its isCancelled callback. */
+function createCliPartSender(deps: CliRuntimeDeps, remotePath: string, totalParts: number, signal?: AbortSignal): PartSender {
+  const baseName = baseOf(remotePath);
+  return {
+    async sendPart(plan: UploadPartPlan, payload: Uint8Array): Promise<{ msgId: number }> {
+      const tmpPartPath = path.join(deps.tmpDir, `tv-cli-send-${process.pid}-${plan.partIndex}-${crypto.randomBytes(4).toString('hex')}.bin`);
+      try {
+        await fs.promises.writeFile(tmpPartPath, payload);
+        const partName = totalParts > 1 ? `${baseName}.part${plan.partIndex + 1}` : baseName;
+        return await deps.storage.uploadFile(tmpPartPath, partName, '', undefined, null, () => signal?.aborted ?? false);
+      } finally {
+        await fs.promises.rm(tmpPartPath, { force: true }).catch(() => {});
+      }
+    },
+  };
+}
+
+/** Deletes already-sent parts (cancel rollback and stale-checkpoint discard). */
+function createCliPartDeleter(deps: CliRuntimeDeps): PartDeleter {
+  return {
+    async deleteParts(parts: readonly CompletedPart[]): Promise<void> {
+      const messageIds = parts.map((part) => part.msgId);
+      if (messageIds.length > 0) await deps.storage.deleteMessages(messageIds);
+    },
+  };
+}
+
+function toIndexParts(session: UploadSession, completedParts: readonly CompletedPart[]): IndexPart[] {
   if (session.wrappedKey) {
     return checkpointPartsToIndexParts({
       v: 1,
@@ -405,14 +669,15 @@ function toIndexParts(session: UploadSession): IndexPart[] {
       fileId: session.fileId,
       wrappedKey: session.wrappedKey,
       ref: null,
-      parts: session.parts,
+      parts: completedParts.map((part) => ({ partIndex: part.partIndex, msgId: part.msgId, plainSize: part.plainSize, encSize: part.encSize })),
     });
   }
-  return session.parts.map((p) => ({ msgId: p.msgId, size: p.plainSize }));
+  return completedParts.map((part) => ({ msgId: part.msgId, size: part.plainSize }));
 }
 
 async function guardChannelTtl(deps: CliRuntimeDeps, log: (...args: unknown[]) => void): Promise<void> {
   if (!deps.storage.peer) return;
+  const { ensureNoAutoDelete } = await import('../src/telegram');
   await ensureNoAutoDelete(deps.storage.client, deps.storage.peer, log);
 }
 
@@ -420,32 +685,52 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
   const log = deps.log || console.log;
   const remotePath = normalizePath(rawRemotePath);
   const stat = fs.statSync(localPath);
-  if (!stat.isFile()) throw new Error(`Não é um arquivo: ${localPath}`);
+  if (!stat.isFile()) throw userError(`Não é um arquivo: ${localPath}`);
 
   await guardChannelTtl(deps, log);
   const contentSha256 = await computeFileSha256(localPath);
-  const plans = buildPartPlans(stat.size, deps.partSizeMib, Boolean(deps.masterKey));
-  const session = await prepareUploadSession(deps, remotePath, stat.size, contentSha256, plans);
-
-  for (let i = session.resumedFrom; i < plans.length; i++) {
-    const plan = plans[i];
-    const tmpPart = path.join(deps.tmpDir, `tv-cli-part-${process.pid}-${i}-${crypto.randomBytes(4).toString('hex')}.bin`);
-    try {
-      const cryptoCtx = session.fileKey ? { fileKey: session.fileKey, fileId: session.fileId } : null;
-      await writePartTempFile(localPath, plan, tmpPart, cryptoCtx);
-      const partName = plans.length > 1 ? `${baseOf(remotePath)}.part${i + 1}` : baseOf(remotePath);
-      const { msgId } = await deps.storage.uploadFile(tmpPart, partName, '');
-      session.parts.push({ partIndex: i, msgId, plainSize: plan.plainSize, encSize: plan.encSize });
-      await persistCheckpointIfEncrypted(deps, session, remotePath, stat.size, contentSha256);
-    } finally {
-      await fs.promises.rm(tmpPart, { force: true }).catch(() => {});
-    }
+  const partSizeMib = clampLogicalPartMib(deps.partSizeMib);
+  const encrypted = Boolean(deps.masterKey);
+  const plans = planLogicalParts({
+    totalPlainSize: stat.size,
+    partSizeMib,
+    encrypted,
+    encryptedSizeForPlain: cryptoMod.encryptedSizeForPlain,
+  });
+  const session = await prepareUploadSession(deps, remotePath, stat.size, contentSha256, partSizeMib);
+  const signal = deps.signal;
+  const uploadCore = new UploadCore({
+    reader: createCliPartReader(deps, localPath, session, signal),
+    sender: createCliPartSender(deps, remotePath, plans.length, signal),
+    deleter: createCliPartDeleter(deps),
+    ...(session.wrappedKey ? { checkpointDeltaStore: createDeltaCheckpointPort(deps, session) } : {}),
+    encryptedSizeForPlain: cryptoMod.encryptedSizeForPlain,
+    // CLI contract: fail fast and resume from the checkpoint on the next run.
+    // Only errors the storage layer explicitly flags retryable retry in-process.
+    isRetryable: (error) => (error as { retryable?: unknown } | null)?.retryable === true,
+  });
+  let uploadResult: Awaited<ReturnType<UploadCore['uploadFile']>>;
+  try {
+    uploadResult = await uploadCore.uploadFile({
+      checkpointKey: remotePath,
+      totalPlainSize: stat.size,
+      contentDigest: contentSha256,
+      partSizeMib,
+      encrypted,
+      // concurrency 1: the reader materializes each part in memory, and
+      // TelegramStorage already parallelizes sub-parts inside one message.
+      concurrency: 1,
+      signal,
+    });
+  } catch (error) {
+    if (error instanceof UploadFailedError && error.cause instanceof Error) throw error.cause;
+    throw error;
   }
 
   deps.index.mkdirp(parentOf(remotePath), true);
   deps.index.putFile(remotePath, {
     size: stat.size,
-    parts: toIndexParts(session),
+    parts: toIndexParts(session, uploadResult.parts),
     mtime: Math.floor(stat.mtimeMs),
     fileId: session.fileId || undefined,
     wrappedKey: session.wrappedKey || undefined,
@@ -454,19 +739,25 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
   deps.index.saveNow();
   await deps.storage.backupIndex(deps.index.toJSON(), deps.tmpDir, deps.masterKey);
 
-  return { remotePath, size: stat.size, parts: plans.length, resumedFrom: session.resumedFrom };
+  return { remotePath, size: stat.size, parts: plans.length, resumedFrom: uploadResult.resumedParts };
+}
+/** Writes every chunk, waiting for drain whenever the stream applies backpressure. */
+export async function writeChunksWithBackpressure(stream: NodeJS.WritableStream, chunks: AsyncIterable<Buffer>): Promise<void> {
+  for await (const chunk of chunks) {
+    if (!stream.write(chunk)) await once(stream, 'drain');
+  }
 }
 
 function resolveDownloadKey(node: IndexNode, masterKey: Buffer | null): Buffer | null {
   if (!node.wrappedKey || !node.fileId) return null;
-  if (!masterKey) throw new Error('Arquivo cifrado: informe TELEVAULT_MASTER_KEY ou masterKey no config.json.');
+  if (!masterKey) throw userError('Arquivo cifrado: informe TELEVAULT_MASTER_KEY ou masterKey no config.json.');
   return cryptoMod.unwrapFileKey(masterKey, node.wrappedKey as EncryptedEnvelope, node.fileId);
 }
 
 async function runDownload(deps: CliRuntimeDeps, rawRemotePath: string, localPath: string): Promise<DownloadResult> {
   const remotePath = normalizePath(rawRemotePath);
   const node = deps.index.get(remotePath);
-  if (!node || node.type !== 'file') throw new Error(`Arquivo remoto não encontrado: ${remotePath}`);
+  if (!node || node.type !== 'file') throw userError(`Arquivo remoto não encontrado: ${remotePath}`);
 
   const fileKey = resolveDownloadKey(node, deps.masterKey);
   await fs.promises.mkdir(path.dirname(localPath), { recursive: true });
@@ -482,9 +773,7 @@ async function runDownload(deps: CliRuntimeDeps, rawRemotePath: string, localPat
       const cryptoCtx: CryptoContext | null = fileKey && node.fileId
         ? { fileKey, fileId: node.fileId, partIndex: i }
         : null;
-      for await (const chunk of deps.storage.readRange(part, 0, partSize - 1, cryptoCtx)) {
-        outStream.write(chunk);
-      }
+      await writeChunksWithBackpressure(outStream, deps.storage.readRange(part, 0, partSize - 1, cryptoCtx));
     }
     await new Promise<void>((resolve, reject) => {
       outStream.on('error', reject);
@@ -492,7 +781,14 @@ async function runDownload(deps: CliRuntimeDeps, rawRemotePath: string, localPat
     });
     await fs.promises.rename(tmpOut, localPath);
   } catch (err) {
+    // Wait for the stream to actually close before removing the temp file:
+    // destroying and removing in the same tick races the lazy open/flush and
+    // can recreate the .tmp after the removal.
+    const streamClosed = outStream.closed
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => { outStream.once('close', resolve); });
     outStream.destroy();
+    await streamClosed;
     await fs.promises.rm(tmpOut, { force: true }).catch(() => {});
     throw err;
   }
@@ -503,7 +799,7 @@ async function runDownload(deps: CliRuntimeDeps, rawRemotePath: string, localPat
 function runLs(deps: CliRuntimeDeps, rawRemotePath: string): LsResult {
   const remotePath = normalizePath(rawRemotePath);
   const node = deps.index.get(remotePath);
-  if (!node) throw new Error(`Caminho remoto não encontrado: ${remotePath}`);
+  if (!node) throw userError(`Caminho remoto não encontrado: ${remotePath}`);
   if (node.type === 'file') return { entries: [node] };
   const entries = deps.index.list(remotePath).sort((a, b) => {
     if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
@@ -555,60 +851,146 @@ async function runSync(deps: CliRuntimeDeps, localDir: string, rawRemoteDir: str
 
 const SYNC_JOB_TERMINAL_STATES = new Set(['completed', 'partial', 'failed', 'cancelled']);
 
+/**
+ * Adapts the trimmed CLI runtime surface to SyncCoreRuntime. A preview without
+ * the full proven plan (plan/expiresAt) is never dressed up as one: it throws
+ * preview-not-proven so SyncCore.start stays blocked by design until the
+ * headless runtime exposes the complete preview and currentRemoteVersion.
+ */
+function toSyncCoreRuntime(runtime: SyncJobCliRuntime): SyncCoreRuntime {
+  const remoteVersionProbe = runtime.currentRemoteVersion;
+  return {
+    syncRootPath: runtime.syncRootPath,
+    previewDryRun: async (request) => runtime.previewDryRun(request) as unknown as SyncJobDryRunResult,
+    preview: async (request) => {
+      if (!runtime.preview) throw new SyncCoreBlockedError('runtime-unavailable');
+      const previewResult = await runtime.preview(request);
+      if (previewResult.status === 'busy') return previewResult;
+      if (!('plan' in previewResult) || !previewResult.plan || !('expiresAt' in previewResult)) {
+        throw new SyncCoreBlockedError(
+          'preview-not-proven',
+          'preview-not-proven: runtime nao expoe plano completo (plan/expiresAt); start bloqueado por desenho, nenhum arquivo foi transferido.',
+        );
+      }
+      return previewResult;
+    },
+    start: (planId, planRevision) => {
+      if (!runtime.start) throw new SyncCoreBlockedError('runtime-unavailable');
+      return runtime.start(planId, planRevision);
+    },
+    getStatus: (jobId) => runtime.getStatus!(jobId),
+    cancel: (jobId) => runtime.cancel!(jobId),
+    currentRemoteVersion: remoteVersionProbe ? () => remoteVersionProbe() : undefined,
+    finalize: runtime.finalize ? () => runtime.finalize!() : undefined,
+    close: () => runtime.close(),
+  };
+}
+
+function throwIfSyncCoreBusy(error: unknown): void {
+  if (error instanceof SyncCoreBlockedError && error.code === 'sync-root-busy') {
+    throw userError('SyncRoot ocupado; nenhuma operação foi iniciada.');
+  }
+}
+
 /** Runs the planner/job pipeline only; no TelegramStorage file upload/read API is reachable here. */
 export async function executeBidirectionalSyncCommand(
   cmd: Extract<CliCommand, { command: 'sync-bidirectional' }>,
   options: SyncJobCliOptions = {},
 ): Promise<unknown> {
   const runtime = options.runtime;
-  if (!runtime) throw new Error('Runtime seguro do SyncJobService indisponível para sync-bidirectional; nenhum arquivo foi transferido.');
+  if (!runtime) throw userError('Runtime seguro do SyncJobService indisponível para sync-bidirectional; nenhum arquivo foi transferido.');
   if (typeof runtime.syncRootPath !== 'string' || !runtime.syncRootPath.trim()) {
-    throw new Error('O runtime não declarou seu SyncRoot; nenhuma ação foi iniciada.');
+    throw userError('O runtime não declarou seu SyncRoot; nenhuma ação foi iniciada.');
   }
   const expectedRoot = path.resolve(cmd.syncRoot).replace(/[\\/]+$/, '');
   const boundRoot = path.resolve(runtime.syncRootPath).replace(/[\\/]+$/, '');
   const sameRoot = process.platform === 'win32'
     ? expectedRoot.toLowerCase() === boundRoot.toLowerCase()
     : expectedRoot === boundRoot;
-  if (!sameRoot) throw new Error('O runtime está vinculado a outro SyncRoot; nenhuma ação foi iniciada.');
+  if (!sameRoot) throw userError('O runtime está vinculado a outro SyncRoot; nenhuma ação foi iniciada.');
   const stdout = options.stdout ?? ((line: string) => console.log(line));
+  const core = new SyncCore({
+    runtime: toSyncCoreRuntime(runtime),
+    probeRootSafety: options.probeRootSafety ?? probeCliRootSafety,
+  });
   if (!cmd.execute) {
-    const preview = await runtime.previewDryRun(cmd.request);
-    if (preview.status === 'busy') throw new Error('SyncRoot ocupado; nenhuma operação foi iniciada.');
-    const result = { mode: 'preview', syncRoot: cmd.syncRoot, items: preview.items };
+    let dryRun: Awaited<ReturnType<SyncCore['previewDryRun']>>;
+    try {
+      dryRun = await core.previewDryRun({
+        syncRoot: cmd.syncRoot,
+        direction: cmd.request.direction,
+        scope: cmd.request.scope,
+        hydrate: cmd.request.hydrate,
+      });
+    } catch (error) {
+      throwIfSyncCoreBusy(error);
+      throw error;
+    }
+    const result = { mode: 'preview', syncRoot: cmd.syncRoot, items: dryRun.items };
     stdout(JSON.stringify(result));
     return result;
   }
-  const preview = await runtime.preview?.(cmd.request);
-  if (!preview) throw new Error('O runtime não expõe a API de preview do planner.');
-  if (preview.status === 'busy') throw new Error('SyncRoot ocupado; nenhuma operação foi iniciada.');
-  if (!runtime.start || !runtime.getStatus || !runtime.cancel || !('planId' in preview)) {
-    throw new Error('Runtime incompleto: preview executivo, start, status e cancel são obrigatórios.');
-  }
-  if (preview.eligibleItems <= 0) {
-    const result = { mode: 'preview', syncRoot: cmd.syncRoot, status: 'no-eligible-items' };
-    stdout(JSON.stringify(result));
-    return result;
+  if (!runtime.preview || !runtime.start || !runtime.getStatus || !runtime.cancel) {
+    throw userError('Runtime incompleto: preview executivo, start, status e cancel são obrigatórios.');
   }
   let interrupted = false;
   let jobId: string | null = null;
   const onInterrupt = (): void => {
     interrupted = true;
-    if (jobId) runtime.cancel!(jobId);
+    if (jobId) {
+      try { core.cancel(jobId); } catch { /* job already gone; the terminal wait below still drains */ }
+    }
   };
   const removeSigint = (options.installSigint ?? ((handler) => {
     process.on('SIGINT', handler);
     return () => process.removeListener('SIGINT', handler);
   }))(onInterrupt);
   try {
-    const start: SyncJobStartResult = await runtime.start(preview.planId, preview.planRevision);
+    let start: SyncJobStartResult;
+    if (cmd.request.hydrate === true && cmd.request.direction === 'cloud-to-local') {
+      try {
+        const downloadResult = await core.download({ syncRoot: cmd.syncRoot, scope: cmd.request.scope, hydrate: true });
+        start = downloadResult.started;
+      } catch (error) {
+        throwIfSyncCoreBusy(error);
+        throw error;
+      }
+    } else {
+      let preview: Awaited<ReturnType<SyncCore['preview']>>;
+      try {
+        preview = await core.preview({
+          syncRoot: cmd.syncRoot,
+          direction: cmd.request.direction,
+          scope: cmd.request.scope,
+          hydrate: cmd.request.hydrate,
+        });
+      } catch (error) {
+        throwIfSyncCoreBusy(error);
+        throw error;
+      }
+      if (preview.eligibleItems <= 0) {
+        const result = { mode: 'preview', syncRoot: cmd.syncRoot, status: 'no-eligible-items' };
+        stdout(JSON.stringify(result));
+        return result;
+      }
+      start = await core.start(preview.planId, preview.planRevision);
+    }
     if (start.status !== 'started') throw new Error(start.status === 'busy' ? 'SyncRoot ocupado.' : start.error);
     jobId = start.jobId;
-    if (interrupted) runtime.cancel(jobId);
+    if (interrupted) {
+      try { core.cancel(jobId); } catch { /* terminal wait below still drains */ }
+    }
     const pollMs = Math.max(50, options.pollIntervalMs ?? 500);
     while (true) {
-      const status = runtime.getStatus(jobId);
-      if (!status) throw new Error('SyncJob desapareceu antes de atingir estado terminal.');
+      let status: SyncJobSnapshot;
+      try {
+        status = core.status(jobId);
+      } catch (error) {
+        if (error instanceof SyncCoreBlockedError && error.code === 'job-not-found') {
+          throw userError('SyncJob desapareceu antes de atingir estado terminal.');
+        }
+        throw error;
+      }
       stdout(JSON.stringify({ mode: 'progress', jobId, state: status.state, currentPath: status.currentPath, finishedItems: status.finishedItems, totalItems: status.totalItems, bytesDone: status.bytesDone, bytesTotal: status.bytesTotal }));
       if (SYNC_JOB_TERMINAL_STATES.has(status.state)) {
         const items = status.items.map(({ path: relativePath, state: itemState, reason, error }) => ({ path: relativePath, state: itemState, reason, ...(error ? { error } : {}) }));
@@ -618,9 +1000,9 @@ export async function executeBidirectionalSyncCommand(
         let publication: PublicationOutcome | undefined;
         if (status.state !== 'cancelled') {
           if (typeof runtime.finalize !== 'function') {
-            throw new Error('Runtime não expõe finalize; a publicação do índice é obrigatória em --execute.');
+            throw userError('Runtime não expõe finalize; a publicação do índice é obrigatória em --execute.');
           }
-          publication = await runtime.finalize() as PublicationOutcome;
+          publication = await core.finalize() as PublicationOutcome;
           stdout(JSON.stringify({ mode: 'publication', ...(publication as object) }));
           // Validate the report shape, not just the status string: `published` must name
           // a positive msgId and a touchedPaths array; `no-uploads` must mean the job
@@ -634,7 +1016,7 @@ export async function executeBidirectionalSyncCommand(
           const legitimateNoUploads = publication && publication.status === 'no-uploads' && !uploaded;
           if (!looksPublished && !legitimateNoUploads) {
             throw Object.assign(
-              new Error(`Publicação do índice não confirmada (${(publication && (publication as { status?: string }).status) || 'sem-resultado'}).`),
+              new CliUserError(`Publicação do índice não confirmada (${(publication && (publication as { status?: string }).status) || 'sem-resultado'}).`),
               { publication },
             );
           }
@@ -642,14 +1024,15 @@ export async function executeBidirectionalSyncCommand(
         stdout(JSON.stringify({ mode: 'result', jobId, state: status.state, items, ...(publication ? { publication } : {}) }));
         return { ...status, ...(publication ? { publication } : {}) };
       }
-      if (interrupted && status.state !== 'cancelling') runtime.cancel(jobId);
+      if (interrupted && status.state !== 'cancelling') {
+        try { core.cancel(jobId); } catch { /* terminal wait below still drains */ }
+      }
       await new Promise((resolve) => setTimeout(resolve, pollMs));
     }
   } finally {
     removeSigint();
   }
 }
-
 /** Dispatches a parsed CLI command against injected runtime dependencies. */
 export async function executeCommand(cmd: CliCommand, deps: CliRuntimeDeps): Promise<unknown> {
   if (cmd.command === 'sync-bidirectional') return executeBidirectionalSyncCommand(cmd);
@@ -680,13 +1063,17 @@ export async function runCli(
   argv: string[] = process.argv.slice(2),
   syncJobOptions: SyncJobCliOptions = {},
 ): Promise<void> {
+  if (isCliHelpRequest(argv)) {
+    console.log(CLI_USAGE);
+    return;
+  }
   const parsed = parseCliArgs(argv);
   // This command never falls back to the legacy direct Telegram upload/read paths.
   if (parsed.command === 'sync-bidirectional') {
     const runtime = syncJobOptions.runtime
       ?? (syncJobOptions.createRuntime ? await syncJobOptions.createRuntime(parsed.syncRoot) : undefined);
     if (!runtime) {
-      throw new Error('Runtime headless do SyncJobService não foi configurado; comando bidirecional permanece indisponível e nenhum arquivo foi transferido.');
+      throw userError('Runtime headless do SyncJobService não foi configurado; comando bidirecional permanece indisponível e nenhum arquivo foi transferido.');
     }
     try {
       const result = await executeBidirectionalSyncCommand(parsed, { ...syncJobOptions, runtime }) as { state?: string; publication?: { status?: string } };
@@ -702,12 +1089,13 @@ export async function runCli(
   }
   const cfg = loadHeadlessConfig(parsed);
   if (!cfg.apiId || !cfg.apiHash || !cfg.session) {
-    throw new Error('Credenciais ausentes: configure config.json em claro ou TELEVAULT_API_ID / TELEVAULT_API_HASH / TELEVAULT_SESSION.');
+    throw userError('Credenciais ausentes: configure config.json em claro ou TELEVAULT_API_ID / TELEVAULT_API_HASH / TELEVAULT_SESSION.');
   }
 
   const index = new IndexStore(parsed.indexPath);
   index.load();
   const checkpointStore = new UploadCheckpointStore(parsed.checkpointDir);
+  const { TelegramStorage } = await import('../src/telegram');
   const tg = new TelegramStorage({ apiId: cfg.apiId, apiHash: cfg.apiHash, session: cfg.session, log: console.log });
 
   await tg.connect();
@@ -717,6 +1105,7 @@ export async function runCli(
       storage: tg as unknown as CliStorage,
       index,
       checkpointStore,
+      checkpointDir: parsed.checkpointDir,
       masterKey: cfg.masterKey,
       tmpDir: os.tmpdir(),
       partSizeMib: cfg.partSizeMib,
@@ -728,6 +1117,133 @@ export async function runCli(
   }
 }
 
+/** Installed profile as resolved read-only via the Electron helper (snapshots already probe-checked safe-local). */
+export interface InstalledHeadlessProfile {
+  readonly apiId: number;
+  readonly apiHash: string;
+  readonly session: string;
+  readonly channel: { id: string | number; hash: string | number } | undefined;
+  readonly masterKey: Buffer | null;
+  readonly dataDir: string;
+  readonly indexPath: string;
+  readonly baseIndex: IndexJson | null;
+  readonly localIndex: IndexJson | null;
+}
+
+/** Shape that can carry helper-validated index snapshots; a missing snapshot is undefined, never null. */
+export interface ValidatedIndexSnapshotSource {
+  readonly baseIndex?: IndexJson | null;
+  readonly localIndex?: IndexJson | null;
+}
+
+/**
+ * Fail-closed gate for the validated base/local snapshots handed to the headless
+ * factory. Only snapshots returned by the read-only helper (probe-checked
+ * safe-local before any read; null there means validated absence) may proceed.
+ * A missing source or an undefined snapshot proves nothing: throw here so the
+ * factory never falls back to reading base/local by name without a safe-local
+ * probe (which could trigger Cloud Files hydration). Nothing is transferred.
+ */
+export function requireValidatedIndexSnapshots(
+  installed: ValidatedIndexSnapshotSource | null | undefined,
+): { validatedBaseIndex: IndexJson | null; validatedLocalIndex: IndexJson | null } {
+  if (!installed || installed.baseIndex === undefined || installed.localIndex === undefined) {
+    throw userError('Índices base/local sem prova safe-local: perfil instalado indisponível (helper não devolveu snapshots validados); nenhum arquivo foi transferido.');
+  }
+  return { validatedBaseIndex: installed.baseIndex, validatedLocalIndex: installed.localIndex };
+}
+
+/**
+ * Resolves the native --stdio-v1 safe-open helper binary, mirroring
+ * resolveInstalledProfile: explicit TELEVAULT_SAFE_OPEN_HELPER override first,
+ * then the packaged resources layout, then the dev vendor layouts. When nothing
+ * exists yet the dev candidate is returned anyway, so createNativeSafeOpen
+ * fails closed per file (helper-missing) instead of falling back to a
+ * path-based read. The producer binary itself is a separate deliverable.
+ */
+function isExistingRegularFile(candidate: string): boolean {
+  try {
+    return fs.statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function resolveSafeOpenHelperPath(
+  env: NodeJS.ProcessEnv = process.env,
+  baseDir: string = path.resolve(__dirname, '..'),
+  resourcesPath: string | undefined = (process as { resourcesPath?: string }).resourcesPath,
+  platform: NodeJS.Platform = process.platform,
+  log: (line: string) => void = () => {},
+): string {
+  // The env override is a spawn target: honor it only as an absolute path to an
+  // existing regular file. Relative, missing or directory values never reach
+  // spawn; resolution falls through to the vendor candidates below.
+  const fromEnv = env.TELEVAULT_SAFE_OPEN_HELPER;
+  if (fromEnv && path.isAbsolute(fromEnv) && isExistingRegularFile(fromEnv)) {
+    const resolved = path.resolve(fromEnv);
+    log(`safe-open helper: ${resolved}`);
+    return resolved;
+  }
+  const helperFileName = platform === 'win32' ? 'televault-safe-open-helper.exe' : 'televault-safe-open-helper';
+  const candidates = [
+    resourcesPath ? path.join(resourcesPath, 'vendor', 'televault-safe-open', helperFileName) : '',
+    path.join(baseDir, 'vendor', 'televault-safe-open', helperFileName),
+    path.join(baseDir, 'vendor', 'televault-cfapi', 'bin', helperFileName),
+  ].filter(Boolean);
+  const resolved = candidates.find((candidate) => fs.existsSync(candidate)) || candidates[candidates.length - 1];
+  log(`safe-open helper: ${resolved}`);
+  return resolved;
+}
+
+/**
+ * Root-safety probe for standalone runs: fsutil gets a longer budget than the
+ * 250 ms profile-path default so a loaded machine fails closed on evidence,
+ * not on process-spawn latency.
+ */
+function probeCliRootSafety(syncRootPath: string): Promise<'safe-local' | 'cloud-files' | 'unknown'> {
+  return probeCloudFilesAncestorAsync(syncRootPath, { probe: (candidate) => probeProfileFileSafetyAsync(candidate, 2000) });
+}
+
+/** Fails closed unless the canonical root is an existing ordinary local directory proven safe-local. */
+async function assertSyncRootSafeLocal(canonicalRoot: string): Promise<void> {
+  const stat = await fs.promises.lstat(canonicalRoot).catch(() => null);
+  if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) {
+    throw userError('sync-root-not-safe-local: raiz inexistente ou nao e um diretorio local ordinario.');
+  }
+  if (await probeCliRootSafety(canonicalRoot) !== 'safe-local') {
+    throw userError('sync-root-not-safe-local: raiz sem prova safe-local (Cloud Files/reparse nao descartados).');
+  }
+}
+
+function sanitizedEntrypointCode(error: unknown): string | null {
+  if (!error || typeof error !== 'object') return null;
+  const codeValue = (error as { code?: unknown }).code;
+  if (typeof codeValue !== 'string') return null;
+  if (!/^[A-Za-z0-9_.-]{1,64}$/.test(codeValue)) return null;
+  return codeValue;
+}
+
+/**
+ * Single exit-point sanitizer for the standalone entrypoint, mirroring the
+ * SyncCore mold: SyncCoreBlockedError keeps its code, authored CliUserError
+ * messages stay readable, planner input errors keep their constant messages,
+ * other coded errors keep only the safe token, kebab-token messages pass as
+ * codes, malformed JSON gets a generic config message, and everything else
+ * (legacy paths, raw runtime text, secrets in snippets) collapses to generic.
+ * Full detail stays in the typed diagnostics each command already emits.
+ */
+export function formatEntrypointError(error: unknown): string {
+  if (error instanceof SyncCoreBlockedError) return error.code;
+  if (error instanceof CliUserError) return error.message;
+  if (error instanceof Error && error.name === 'SyncPlanInputError') return error.message;
+  const code = sanitizedEntrypointCode(error);
+  if (code) return code;
+  if (error instanceof Error && /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(error.message)) return error.message;
+  if (error instanceof Error && error.name === 'SyntaxError') return 'configuração inválida';
+  return 'falha inesperada';
+}
+
 if (require.main === module) {
   /**
    * Resolves the installed canonical profile via the read-only Electron helper.
@@ -737,12 +1253,13 @@ if (require.main === module) {
    * else the current executable if already running under Electron (`process.execPath`).
    * A bare `node televault-cli.js` cannot decrypt protected secrets and fails closed
    * (documented, not silently degraded); the packaged launcher/integration sets
-   * TELEVAULT_ELECTRON_BIN to the installed Electron/TeleVault binary. Plaintext-config
-   * profiles still load without a helper.
+   * TELEVAULT_ELECTRON_BIN to the installed Electron/TeleVault binary. Other commands
+   * still load plaintext-config profiles without a helper; sync-bidirectional
+   * additionally requires these helper-validated snapshots (fail-closed gate).
    */
   const resolveInstalledProfile = async (
     parsed: ParsedCli,
-  ): Promise<{ apiId: number; apiHash: string; session: string; channel: { id: string | number; hash: string | number } | undefined; masterKey: Buffer | null; dataDir: string; indexPath: string; baseIndex: unknown; localIndex: unknown } | null> => {
+  ): Promise<InstalledHeadlessProfile | null> => {
     const userDataDir = defaultUserDataDir();
     const dataDir = resolveInstalledDataDir(userDataDir ?? undefined);
     if (!dataDir) return null;
@@ -772,6 +1289,15 @@ if (require.main === module) {
   // itself stays fail-closed without an injected runtime (tests inject fakes).
   const runWithHeadlessFactory = async (): Promise<void> => {
     const argv = process.argv.slice(2);
+    if (isCliHelpRequest(argv)) {
+      console.log(CLI_USAGE);
+      return;
+    }
+    if (argv.length === 0) {
+      console.error(CLI_USAGE);
+      process.exitCode = 1;
+      return;
+    }
     const parsed = parseCliArgs(argv);
     if (parsed.command !== 'sync-bidirectional') {
       await runCli(argv);
@@ -779,13 +1305,16 @@ if (require.main === module) {
     }
     // Credential source priority: explicit env/plain overrides, else the installed
     // canonical profile read read-only through the minimal Electron helper (safeStorage
-    // decrypt in an isolated pre-bootstrap process; never Engine/CFAPI/mount). No
-    // plaintext fallback: if the helper or decrypt is unavailable, fail closed.
+    // decrypt in an isolated pre-bootstrap process; never Engine/CFAPI/mount). The
+    // helper is always consulted for its probe-checked (safe-local) base/local
+    // snapshots: env/plain credentials alone cannot prove safe-local, so without
+    // validated snapshots requireValidatedIndexSnapshots fails closed before any
+    // runtime is created. No plaintext fallback for the indexes.
     const hasEnvOverride = Boolean(process.env.TELEVAULT_API_ID || process.env.TELEVAULT_API_HASH
       || process.env.TELEVAULT_SESSION || process.env.TELEVAULT_MASTER_KEY);
     const cfg = hasEnvOverride ? loadHeadlessConfig(parsed) : null;
-    const installed: { apiId: number; apiHash: string; session: string; channel: { id: string | number; hash: string | number } | undefined; masterKey: Buffer | null; dataDir: string; indexPath: string; baseIndex: unknown; localIndex: unknown } | null =
-      !hasEnvOverride ? await resolveInstalledProfile(parsed) : null;
+    const installed: InstalledHeadlessProfile | null =
+      await resolveInstalledProfile(parsed);
     const credSource = cfg
       ? {
         apiId: cfg.apiId, apiHash: cfg.apiHash, session: cfg.session, channel: cfg.channel,
@@ -795,32 +1324,44 @@ if (require.main === module) {
         ? { ...installed, partSizeMib: parsed.partSizeMib || DEFAULT_TUNING.logicalPartMib || 64 }
         : null;
     await runCli(argv, {
-      createRuntime: (canonicalRoot) => createHeadlessUploadRuntime({
-        canonicalSyncRoot: canonicalRoot,
-        dataDir: credSource ? credSource.dataDir : parsed.dataDir,
-        indexPath: credSource ? credSource.indexPath : parsed.indexPath,
-        apiId: credSource ? credSource.apiId : 0,
-        apiHash: credSource ? credSource.apiHash : '',
-        session: credSource ? credSource.session : '',
-        channel: credSource ? credSource.channel : undefined,
-        masterKey: credSource ? credSource.masterKey : null,
-        partSizeMib: credSource ? credSource.partSizeMib : (parsed.partSizeMib || DEFAULT_TUNING.logicalPartMib || 64),
-        // Destructive-work gate: only --execute allows uploads and the read-only TTL
-        // fail-closed check. Preview keeps construction free of channel mutation/checks.
-        allowUploads: parsed.execute,
-        // Pass the helper-validated index snapshots so the factory never re-reads the
-        // profile paths by name (which could trigger hydration on Cloud Files/reparse).
-        validatedBaseIndex: installed?.baseIndex as IndexJson | null,
-        validatedLocalIndex: installed?.localIndex as IndexJson | null,
-        // Installed-profile secrets are already decrypted by the helper; the factory only
-        // needs the in-memory values. No raw decrypt is performed here.
-        decryptProtected: undefined,
-        log: console.log,
-      }),
+      createRuntime: async (canonicalRoot) => {
+        await assertSyncRootSafeLocal(canonicalRoot);
+        const validatedIndexSnapshots = requireValidatedIndexSnapshots(installed);
+        const { createHeadlessUploadRuntime, createNativeSafeOpen } = await import('../src/cfapi/sync-headless-runtime');
+        return createHeadlessUploadRuntime({
+          canonicalSyncRoot: canonicalRoot,
+          dataDir: credSource ? credSource.dataDir : parsed.dataDir,
+          indexPath: credSource ? credSource.indexPath : parsed.indexPath,
+          apiId: credSource ? credSource.apiId : 0,
+          apiHash: credSource ? credSource.apiHash : '',
+          session: credSource ? credSource.session : '',
+          channel: credSource ? credSource.channel : undefined,
+          masterKey: credSource ? credSource.masterKey : null,
+          partSizeMib: credSource ? credSource.partSizeMib : (parsed.partSizeMib || DEFAULT_TUNING.logicalPartMib || 64),
+          // Destructive-work gate: only --execute allows uploads and the read-only TTL
+          // fail-closed check. Preview keeps construction free of channel mutation/checks.
+          allowUploads: parsed.execute,
+          // Native no-reparse safe-open is required by the factory in execute mode;
+          // preview never constructs it. A missing helper binary fails closed per
+          // file in the helper client (helper-missing), never a path-based read.
+          safeOpen: parsed.execute
+            ? createNativeSafeOpen({ helperPath: resolveSafeOpenHelperPath(undefined, undefined, undefined, undefined, (line) => console.log(line)), log: console.log })
+            : undefined,
+          // Pass the helper-validated index snapshots (never undefined: the gate
+          // above throws otherwise) so the factory never re-reads profile paths by
+          // name, which could trigger hydration on Cloud Files/reparse.
+          validatedBaseIndex: validatedIndexSnapshots.validatedBaseIndex,
+          validatedLocalIndex: validatedIndexSnapshots.validatedLocalIndex,
+          // Installed-profile secrets are already decrypted by the helper; the factory only
+          // needs the in-memory values. No raw decrypt is performed here.
+          decryptProtected: undefined,
+          log: console.log,
+        });
+      },
     });
   };
   runWithHeadlessFactory().catch((err: unknown) => {
-    console.error('Erro TeleVault CLI:', err instanceof Error ? err.message : String(err));
+    console.error('Erro TeleVault CLI:', formatEntrypointError(err));
     process.exitCode = 1;
   });
 }

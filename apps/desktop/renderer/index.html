@@ -793,9 +793,18 @@
         <aside class="files-sidebar">
           <div class="files-sidebar-section">
             <div class="files-sidebar-head">
-              <span class="lbl-upper">CANAIS PRIVADOS MAPEADOS</span>
-              <svg class="ico-13 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+              <span class="lbl-upper">PASTAS SINCRONIZADAS</span>
+              <button type="button" class="folder-add-btn" id="btn-create-folder" title="Adicionar pasta sincronizada" aria-label="Adicionar pasta sincronizada" aria-expanded="false" aria-controls="folder-create-row">+</button>
             </div>
+            <p class="mono-dim folder-pane-rootline" id="folder-pane-rootline">1 conta · cofre desbloqueado · T:\</p>
+            <div class="folder-create-row hidden" id="folder-create-row">
+              <label class="sr-only" for="inp-new-folder">Nome da nova pasta</label>
+              <input id="inp-new-folder" placeholder="Nome da nova pasta" spellcheck="false">
+              <button type="button" class="sec" id="btn-confirm-create-folder">Criar</button>
+              <button type="button" class="sec" id="btn-cancel-create-folder">Cancelar</button>
+
+            <p class="sr-only" id="folder-error-announcer" aria-live="polite"></p>
+            <p class="sr-only" id="folder-tree-announcer" aria-live="polite"></p>
             <div class="folder-tree" id="folder-tree"></div>
           </div>
 
@@ -841,11 +850,11 @@
               <table class="files-table">
                 <thead>
                   <tr>
-                    <th>Nome</th>
-                    <th>Tamanho</th>
+                    <th id="files-th-name" aria-sort="ascending"><button type="button" class="th-sort-btn" data-sort-key="name" title="Ordenar por nome">Nome</button></th>
+                    <th id="files-th-size"><button type="button" class="th-sort-btn" data-sort-key="size" title="Ordenar por tamanho">Tamanho</button></th>
                     <th>Modificado</th>
                     <th>Cifra / Integridade</th>
-                    <th>Estado</th>
+                    <th id="files-th-state"><button type="button" class="th-sort-btn" data-sort-key="state" title="Ordenar por estado">Estado</button></th>
                     <th class="text-right">Ações</th>
                   </tr>
                 </thead>
@@ -874,43 +883,101 @@
       </div>
 
       <dialog id="drive-sync-dialog" aria-labelledby="drive-sync-title">
-        <section>
-          <header>
+        <section class="drive-sync-body">
+          <header class="card-top">
             <h2 id="drive-sync-title">Sincronizar arquivos</h2>
-            <button type="button" id="btn-close-drive-sync" aria-label="Fechar diálogo">Fechar</button>
+            <button type="button" class="ico-btn-sm drive-sync-btn drive-sync-btn-close" id="btn-close-drive-sync" title="Fechar" aria-label="Fechar diálogo">
+              <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
           </header>
-          <p id="drive-sync-scope-label">Escopo: tudo</p>
-          <fieldset id="drive-sync-direction-options">
+          <p id="drive-sync-scope-label" class="hint">Escopo: tudo</p>
+          <fieldset id="drive-sync-direction-options" class="drive-sync-direction">
             <legend>Direção</legend>
-            <label><input type="radio" name="drive-sync-direction" value="local-to-cloud" checked> Local → nuvem</label>
-            <label><input type="radio" name="drive-sync-direction" value="cloud-to-local"> Nuvem → local</label>
+            <label class="drive-sync-option" for="drive-sync-direction-local-to-cloud"><input type="radio" id="drive-sync-direction-local-to-cloud" name="drive-sync-direction" value="local-to-cloud" checked> Local → nuvem</label>
+            <label class="drive-sync-option" for="drive-sync-direction-cloud-to-local"><input type="radio" id="drive-sync-direction-cloud-to-local" name="drive-sync-direction" value="cloud-to-local"> Nuvem → local</label>
           </fieldset>
           <div id="drive-sync-hydrate-wrap" class="hidden">
-            <label><input type="checkbox" id="drive-sync-hydrate"> Baixar arquivos online-only e mantê-los offline (usa espaço local)</label>
+            <label class="drive-sync-option" for="drive-sync-hydrate"><input type="checkbox" id="drive-sync-hydrate"> <span>Baixar arquivos online-only e mantê-los offline (usa espaço local)</span></label>
           </div>
-          <button type="button" id="btn-preview-drive-sync">Analisar alterações</button>
-          <section id="drive-sync-preview" class="hidden" aria-live="polite">
+          <button type="button" class="sec full-w drive-sync-btn drive-sync-btn-secondary" id="btn-preview-drive-sync">Analisar alterações</button>
+          <section id="drive-sync-preview" class="drive-sync-panel hidden" aria-live="polite">
             <h3>Prévia — nada foi alterado</h3>
             <p id="drive-sync-preview-summary"></p>
-            <ul id="drive-sync-preview-counts"></ul>
+            <ul id="drive-sync-preview-counts" class="drive-sync-counts"></ul>
             <details>
               <summary>Ver itens e motivos</summary>
-              <ul id="drive-sync-preview-items"></ul>
-              <p id="drive-sync-preview-truncated" class="hidden"></p>
+              <ul id="drive-sync-preview-items" class="drive-sync-items"></ul>
+              <p id="drive-sync-preview-truncated" class="hint hidden"></p>
             </details>
             <p id="drive-sync-preview-message" role="status"></p>
-            <button type="button" id="btn-start-drive-sync" disabled>Iniciar sincronização</button>
+            <button type="button" class="prim full-w drive-sync-btn drive-sync-btn-primary" id="btn-start-drive-sync" disabled>Iniciar sincronização</button>
           </section>
-          <section id="drive-sync-job" class="hidden" aria-live="polite">
+          <section id="drive-sync-job" class="drive-sync-panel hidden" aria-live="polite">
             <h3 id="drive-sync-job-title">Sincronização</h3>
             <p id="drive-sync-job-status"></p>
             <progress id="drive-sync-job-progress" max="100" value="0"></progress>
             <p id="drive-sync-job-counts"></p>
             <p id="drive-sync-job-bytes" class="hidden"></p>
             <p id="drive-sync-job-current"></p>
-            <ul id="drive-sync-job-issues"></ul>
-            <button type="button" id="btn-cancel-drive-sync">Cancelar</button>
+            <ul id="drive-sync-job-issues" class="drive-sync-items"></ul>
+            <button type="button" class="sec drive-sync-btn drive-sync-btn-secondary bg-high-btn" id="btn-cancel-drive-sync">Cancelar</button>
           </section>
+        </section>
+      </dialog>
+
+      <dialog id="folder-wizard-dialog" aria-labelledby="folder-wizard-title">
+        <section class="folder-wizard-body">
+          <header class="card-top">
+            <h2 id="folder-wizard-title">Adicionar pasta sincronizada</h2>
+            <button type="button" class="ico-btn-sm" id="btn-close-folder-wizard" title="Fechar" aria-label="Fechar assistente">
+              <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </header>
+          <p class="folder-wizard-steps">1 Local › 2 Canal E2EE › 3 Modo CfApi › 4 Revisão</p>
+          <section aria-labelledby="folder-wizard-step-local-title">
+            <h3 id="folder-wizard-step-local-title" class="lbl-upper">1 · Pasta local (Windows)</h3>
+            <div class="folder-wizard-local-row">
+              <label class="sr-only" for="inp-wizard-local-path">Pasta local</label>
+              <input id="inp-wizard-local-path" class="mono-val" placeholder="D:\Documentos\Fiscais" spellcheck="false">
+              <button type="button" class="sec" id="btn-wizard-pick-local">Procurar…</button>
+            </div>
+            <input type="file" id="wizard-folder-picker" aria-label="Escolher pasta local" webkitdirectory multiple hidden>
+            <p class="hint">Os arquivos originais ficam onde estão; o TeleVault mantém o espelho cifrado por canal. <button type="button" class="link-cyan" id="btn-wizard-create-subfolder">Criar subpasta na pasta atual</button></p>
+          </section>
+          <section aria-labelledby="folder-wizard-step-channel-title">
+            <h3 id="folder-wizard-step-channel-title" class="lbl-upper">2 · Canal privado (Telegram E2EE)</h3>
+            <fieldset class="folder-wizard-fieldset" id="folder-wizard-channel-options">
+              <legend>Canal E2EE</legend>
+              <label class="folder-wizard-option" for="wizard-channel-new-radio"><input type="radio" id="wizard-channel-new-radio" name="folder-wizard-channel" value="novo" checked> Criar novo canal E2EE</label>
+              <label class="folder-wizard-option" for="wizard-channel-existing-radio"><input type="radio" id="wizard-channel-existing-radio" name="folder-wizard-channel" value="existente"> Usar canal existente</label>
+            </fieldset>
+            <div id="wizard-channel-new-wrap">
+              <label class="lbl-upper" for="inp-wizard-channel-name">Nome do canal</label>
+              <input id="inp-wizard-channel-name" placeholder="Nome do canal" spellcheck="false">
+            </div>
+            <div id="wizard-channel-existing-wrap" class="hidden">
+              <label class="lbl-upper" for="sel-wizard-channel-existing">Canal existente</label>
+              <select id="sel-wizard-channel-existing" aria-label="Canal existente"></select>
+              <p class="hint hidden" id="wizard-channel-conflict" role="status"></p>
+            </div>
+          </section>
+          <section aria-labelledby="folder-wizard-step-mode-title">
+            <h3 id="folder-wizard-step-mode-title" class="lbl-upper">3 · Modo de sincronização (CfApi)</h3>
+            <fieldset class="folder-wizard-fieldset" id="folder-wizard-mode-options">
+              <legend>Modo CfApi</legend>
+              <label class="folder-wizard-option" for="wizard-mode-placeholders-radio"><input type="radio" id="wizard-mode-placeholders-radio" name="folder-wizard-mode" value="placeholders" checked> <span><b>Online-only (placeholders)</b> — padrão: ocupa só metadados em <span class="mono-val" data-wizard-root>T:\</span>, baixa ao abrir</span></label>
+              <label class="folder-wizard-option" for="wizard-mode-materialize-radio"><input type="radio" id="wizard-mode-materialize-radio" name="folder-wizard-mode" value="materializar"> <span><b>Materializar tudo</b> — hidrata bytes e mantém offline (usa espaço local)</span></label>
+            </fieldset>
+            <p class="hint">Cifragem fixa: AES-256-GCM · SHA-256</p>
+          </section>
+          <section aria-labelledby="folder-wizard-step-review-title">
+            <h3 id="folder-wizard-step-review-title" class="lbl-upper">4 · Revisão</h3>
+            <ul id="folder-wizard-review" class="drive-sync-counts"></ul>
+          </section>
+          <div class="folder-wizard-actions">
+            <button type="button" class="sec" id="btn-wizard-cancel">Cancelar</button>
+            <button type="button" class="prim" id="btn-wizard-confirm" disabled>Adicionar pasta</button>
+          </div>
         </section>
       </dialog>
 
@@ -1122,6 +1189,7 @@
               <div class="sync-status" id="syncStatus">Ainda não sincronizado.</div>
             </div>
             <label class="switch-row-base"><input type="checkbox" id="optSyncAuto"><span>Auto-sync periódico (15 min)</span></label>
+            <label class="switch-row-base"><input type="checkbox" id="optSyncPause"><span>Pausar sincronização (todas as pastas)</span></label>
           </div>
           <button class="prim" id="btnSyncNow">
             <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-15.5-6.3L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.3L21 16"/><path d="M16 16h5v5"/></svg>

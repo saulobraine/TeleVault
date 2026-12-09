@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { readInstalledProfileReadOnly } = require('../src/cfapi/sync-profile-read');
+const { baseIndexFileName } = require('../src/brand');
 const cryptoMod = require('../src/crypto');
 
 function makeProfile(files) {
@@ -101,6 +102,35 @@ test('keyCheck mismatch in the profile fails closed', async () => {
     const result = await readInstalledProfileReadOnly(dir, { decryptProtected: () => null });
     assert.equal(result.ok, false);
     assert.equal(result.reason, 'profile-credentials-incomplete');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('indice base com hardlink (nlink>1) falha fechado e nao e lido', async () => {
+  const baseIndex = { nodes: [{ path: '/a.txt', type: 'file', size: 1, parts: [], mtime: 1 }], meta: {}, rev: 1 };
+  const dir = makeProfile({ 'config.json': baseConfig(), [baseIndexFileName]: baseIndex });
+  try {
+    const okResult = await readInstalledProfileReadOnly(dir, { decryptProtected: () => null });
+    assert.equal(okResult.ok, true);
+    assert.ok(okResult.baseIndex, 'sem hardlink o indice base e lido');
+
+    fs.linkSync(path.join(dir, baseIndexFileName), path.join(dir, 'indice-base-link.json'));
+    const linkedResult = await readInstalledProfileReadOnly(dir, { decryptProtected: () => null });
+    assert.equal(linkedResult.ok, true, 'config continua legivel');
+    assert.equal(linkedResult.baseIndex, null, 'indice com hardlink nao pode ser lido');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('config com hardlink (nlink>1) falha fechado sem ler credenciais', async () => {
+  const dir = makeProfile({ 'config.json': baseConfig() });
+  try {
+    fs.linkSync(path.join(dir, 'config.json'), path.join(dir, 'config-link.json'));
+    const result = await readInstalledProfileReadOnly(dir, { decryptProtected: () => null });
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'config-read-failed');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

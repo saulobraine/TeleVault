@@ -15,7 +15,6 @@ import type {
   VaultMetaValidated,
   KeyCheckRaw,
   KeyCheck,
-  BlockAadMeta,
 } from './types';
 
 export class CryptoValidator {
@@ -69,11 +68,11 @@ export class CryptoValidator {
   }
 
   static _assertScryptBounds(N: number, r: number, p: number): void {
-    if (!Number.isInteger(N) || N < 1024 || N > 131072 || (N & (N - 1)) !== 0) {
-      throw new RangeError('scrypt N deve ser potência de 2 entre 1024 e 131072');
+    if (!Number.isInteger(N) || N < 1024 || N > 65536 || (N & (N - 1)) !== 0) {
+      throw new RangeError('scrypt N deve ser potência de 2 entre 1024 e 65536');
     }
-    if (!Number.isInteger(r) || r < 1 || r > 16) {
-      throw new RangeError('scrypt r deve ser inteiro entre 1 e 16');
+    if (!Number.isInteger(r) || r < 1 || r > 8) {
+      throw new RangeError('scrypt r deve ser inteiro entre 1 e 8');
     }
     if (!Number.isInteger(p) || p < 1 || p > 4) {
       throw new RangeError('scrypt p deve ser inteiro entre 1 e 4');
@@ -134,25 +133,6 @@ export class CryptoValidator {
     return { v: 1, iv: kc.iv, tag: kc.tag, ct: kc.ct };
   }
 
-  static validateBlockMeta(meta: unknown): BlockAadMeta {
-    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
-      throw new TypeError('Metadados do bloco são obrigatórios');
-    }
-    const m = meta as Record<string, unknown>;
-    CryptoValidator.assertFileId(m.fileId);
-    const partIndex = m.partIndex ?? 0;
-    const blockIndex = m.blockIndex;
-    const plainLen = m.plainLen;
-    CryptoValidator.assertUint32(partIndex, 'partIndex');
-    CryptoValidator.assertUint32(blockIndex, 'blockIndex');
-    CryptoValidator.assertUint32(plainLen, 'plainLen');
-    return {
-      fileId: m.fileId as string,
-      partIndex: partIndex as number,
-      blockIndex: blockIndex as number,
-      plainLen: plainLen as number,
-    };
-  }
 
   static validateBlockCiphertext(enc: Buffer): void {
     if (enc.length <= IV_SIZE + TAG_SIZE || enc.length > ENC_BLOCK_SIZE) {

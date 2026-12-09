@@ -130,6 +130,7 @@ export async function runSyncPreviewOnlyWithDeps(
     return { status: 'blocked', items: [], reason };
   } finally {
     profile?.masterKey.fill(0);
+    await fs.promises.rm(isolated.path, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -138,7 +139,10 @@ function createIsolatedUserData(): Promise<{ path: string; log: (line: string) =
     const tempRoot = os.tmpdir();
     if (await probeCloudFilesAncestorAsync(tempRoot) !== 'safe-local') throw new Error('temp root is not local');
     const isolatedPath = await fs.promises.mkdtemp(path.join(tempRoot, 'televault-sync-preview-'));
-    if (await probeCloudFilesAncestorAsync(isolatedPath) !== 'safe-local') throw new Error('isolated path is not local');
+    if (await probeCloudFilesAncestorAsync(isolatedPath) !== 'safe-local') {
+      await fs.promises.rm(isolatedPath, { recursive: true, force: true }).catch(() => {});
+      throw new Error('isolated path is not local');
+    }
     const logPath = path.join(isolatedPath, 'preview.log');
     return {
       path: isolatedPath,

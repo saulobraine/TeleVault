@@ -95,7 +95,10 @@ export async function syncBeforeBackup(engine: Engine, key: Buffer): Promise<boo
       engine.log('Backup abortado: o índice remoto está bloqueado e não pôde ser conferido.');
       return false;
     }
-    if (remote && !remote.same) engine.syncCoordinator.applyRemote(remote);
+    if (remote && !remote.same && !engine.syncCoordinator.applyRemote(remote)) {
+      engine.log('Backup abortado: conflitos de merge travam a publicação.');
+      return false;
+    }
     return true;
   } catch (e) {
     if (isDecryptError(e)) {

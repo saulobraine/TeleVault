@@ -35,6 +35,7 @@ import {
   handleAutoStartState,
   handleAutoStartApply,
   handleListarArquivos,
+  handleCriarPastaDrive,
   handleForceLocalCloudSync,
   handlePreviewDriveSync,
   handleStartDriveSyncJob,
@@ -173,6 +174,7 @@ export function setupIpcHandlers(
   register('openDriveFolder', async (relPath: string) => handleOpenDriveFolder(ctx, relPath));
   register('letras', async () => handleLetras(ctx));
   register('listarArquivos', async (dir?: string) => handleListarArquivos(ctx, dir));
+  register('criarPastaDrive', async (relPath: string) => handleCriarPastaDrive(ctx, relPath));
   register('forceLocalCloudSync', async () => handleForceLocalCloudSync(ctx));
   register('previewDriveSync', async (request: import('../../cfapi/sync-planner').SyncPlanRequest & { dryRun?: boolean }) => handlePreviewDriveSync(ctx, request));
   register('startDriveSyncJob', async (request: { planId?: unknown; planRevision?: unknown }) => handleStartDriveSyncJob(ctx, request));
@@ -215,6 +217,8 @@ export function setupIpcHandlers(
   register('verificarFaltantesSync', async (opts?: Record<string, unknown>) => handleVerificarFaltantesSync(ctx, opts));
   register('buscarMudancas', async () => handleBuscarMudancas(ctx));
   register('reativarPasta', async (chave: string) => handleReativarPasta(ctx, chave));
+  register('pausarPasta', async (chave: string) => handlePausarPasta(ctx, chave));
+  register('definirPausaGlobal', async (pausado: boolean) => handleDefinirPausaGlobal(ctx, pausado));
   register('criarCanalPasta', async (nome: string) => handleCriarCanalPasta(ctx, nome));
 
   // App lifecycle
@@ -411,6 +415,14 @@ async function handleBuscarMudancas(ctx: IpcContext): Promise<ReturnType<Engine[
 
 async function handleReativarPasta(ctx: IpcContext, chave: string): Promise<ReturnType<Engine['reativarPasta']>> {
   return ctx.engine.reativarPasta(chave);
+}
+
+async function handlePausarPasta(ctx: IpcContext, chave: string): Promise<ReturnType<Engine['pausarPasta']>> {
+  return ctx.engine.pausarPasta(chave);
+}
+
+async function handleDefinirPausaGlobal(ctx: IpcContext, pausado: boolean): Promise<ReturnType<Engine['definirPausaGlobal']>> {
+  return ctx.engine.definirPausaGlobal(pausado);
 }
 
 async function handleCriarCanalPasta(ctx: IpcContext, nome: string): Promise<ReturnType<Engine['criarCanalPasta']>> {

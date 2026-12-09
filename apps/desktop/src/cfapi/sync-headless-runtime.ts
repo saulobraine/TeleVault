@@ -30,14 +30,16 @@ import * as cryptoMod from '../crypto';
 import { IndexStore } from '../index-store';
 import type { IndexJson, IndexNode } from '../index-store';
 import { indexNodeVersionToken } from '../index-store/version';
-import { mergeIndices } from '../sync';
+import { mergeIndex } from '../index-store/merge';
 import { TelegramStorage, inspectAutoDelete } from '../telegram';
 import type { FindIndexResult, SavedChannel } from '../telegram';
 import { DriveServer } from '../webdav/server';
 import { CfApiRemoteBridge } from './upload-bridge';
+import { openSafeFileViaHelper } from './safe-open-helper-client';
+import type { SafeOpenHelperConfig } from './safe-open-helper-client';
 import { SyncJobService } from './sync-jobs';
 import type { SyncJobOperationResult, SyncJobSnapshot, SyncJobStartResult } from './sync-jobs';
-import type { SyncMetadataProbe, SyncPlanRequest, SyncPlannerSnapshot, SyncSnapshotEntry } from './sync-planner';
+import type { SyncMetadataProbe, SyncPlan, SyncPlanRequest, SyncPlannerSnapshot, SyncSnapshotEntry } from './sync-planner';
 import { isExcludedPath } from './sync-exclude';
 import { planPublication } from './sync-publish';
 import type { TouchedUpload } from './sync-publish';
@@ -123,6 +125,68 @@ export function gateStreamUntilVerified(source: Readable, verify: () => Promise<
   return out;
 }
 
+/** Native handle-bound safe-open capability injected into the upload factory. */
+export type SafeOpenCapability = (canonicalRoot: string, absPath: string) => Promise<OpenedFile>;
+
+export interface NativeSafeOpenOptions {
+  /** Absolute path to the built '--stdio-v1' safe-open helper binary. */
+  readonly helperPath: string;
+  readonly timeoutMs?: number;
+  readonly log?: (...args: unknown[]) => void;
+  /** Injected spawn for tests; defaults to child_process.spawn in the helper client. */
+  readonly spawnImpl?: SafeOpenHelperConfig['spawnImpl'];
+  /** Injected existence check for tests; defaults to fs.existsSync in the helper client. */
+  readonly existsSync?: SafeOpenHelperConfig['existsSync'];
+}
+
+/**
+ * Mirrors the helper stream outcome into a single-use verification promise:
+ * true only when the stream reaches EOF (the helper emits EOF solely after its
+ * TELEVAULT-VERIFY ok), false on error or early close. Listeners attach eagerly
+ * so the outcome is captured even if the first caller asks after EOF.
+ */
+function trackHelperVerification(stream: Readable): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const settle = (value: boolean): void => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    stream.once('end', () => settle(true));
+    stream.once('error', () => settle(false));
+    stream.once('close', () => settle(false));
+  });
+}
+
+/**
+ * Builds the production safeOpen capability from the native stdio helper.
+ * A missing/unavailable helper rejects with code
+ * 'headless-safe-open-capability-unavailable' (reason 'helper-missing') before
+ * any spawn, so the core aborts the upload before the PUT and before any
+ * IndexStore commit. CLI wiring (future wave, not done here): pass
+ * 'safeOpen: createNativeSafeOpen({ helperPath, log })' to
+ * createHeadlessUploadRuntime.
+ */
+export function createNativeSafeOpen(options: NativeSafeOpenOptions): SafeOpenCapability {
+  return async (canonicalRoot: string, absPath: string): Promise<OpenedFile> => {
+    const opened = await openSafeFileViaHelper({
+      helperPath: options.helperPath,
+      canonicalRoot,
+      timeoutMs: options.timeoutMs,
+      log: options.log,
+      spawnImpl: options.spawnImpl,
+      existsSync: options.existsSync,
+    }, absPath);
+    const verified = trackHelperVerification(opened.stream);
+    return {
+      stream: opened.stream,
+      size: opened.size,
+      verifyUnchanged: () => verified,
+    };
+  };
+}
+
 export interface HeadlessRuntimeCoreOptions {
   readonly syncRoot: string;
   readonly tempDir: string;
@@ -157,7 +221,9 @@ export interface HeadlessRuntimeCoreOptions {
 export interface HeadlessSyncRuntime {
   readonly syncRootPath: string;
   previewDryRun(request: SyncPlanRequest): Promise<{ status: 'ready'; items: Array<{ path: string; status: string; reason: string }> } | { status: 'busy' }>;
-  preview(request: SyncPlanRequest): Promise<{ status: 'ready'; planId: string; planRevision: number; eligibleItems: number } | { status: 'busy' }>;
+  preview(request: SyncPlanRequest): Promise<{ status: 'ready'; planId: string; planRevision: number; expiresAt: number; eligibleItems: number; plan: SyncPlan } | { status: 'busy' }>;
+/** Current proven remote index revision, or null when it cannot be proven (locked/invalid/gone/root-changed/closed). */
+  currentRemoteVersion(): Promise<number | null>;
   start(planId: string, planRevision: number): Promise<SyncJobStartResult>;
   getStatus(jobId: string): SyncJobSnapshot | null;
   cancel(jobId: string): SyncJobSnapshot | null;
@@ -169,7 +235,6 @@ function errorCode(error: unknown): string {
   if (error && typeof error === 'object' && 'code' in error) {
     return String((error as { code?: unknown }).code).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 48);
   }
-  if (error instanceof HeadlessSyncBlockedError) return error.code;
   return error instanceof Error ? error.name : 'Error';
 }
 
@@ -457,7 +522,9 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
 
     let msgId: number;
     try {
-      msgId = await opts.telegram.backupIndex(plan.json, opts.tempDir, masterKey, remoteCache ? remoteCache.msgId : null);
+      // oldMsgId null on purpose: headless publication only adds a new index and
+      // never deletes the previous one (see the single-writer note at the top).
+      msgId = await opts.telegram.backupIndex(plan.json, opts.tempDir, masterKey, null);
     } catch (error) {
       // Ambiguous: the new index may or may not have published. Keep every part.
       return { status: 'ambiguous', reason: errorCode(error) };
@@ -489,7 +556,8 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
       assertLocalToCloud(request);
       const result = await jobs.preview(request);
       if (result.status === 'busy') return result;
-      return { status: 'ready', planId: result.planId, planRevision: result.planRevision, eligibleItems: result.eligibleItems };
+      // Clone the plan: callers must not mutate the stored plan that start() revalidates.
+      return { status: 'ready', planId: result.planId, planRevision: result.planRevision, expiresAt: result.expiresAt, eligibleItems: result.eligibleItems, plan: structuredClone(result.plan) };
     },
     start(planId, planRevision) {
       if (!allowUploads) {
@@ -504,6 +572,15 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
       return jobs.cancel(jobId);
     },
     finalize,
+    async currentRemoteVersion() {
+      if (closed) return null;
+      try {
+        await assertRootIdentity();
+        return (await fetchRemote()).msgId;
+      } catch {
+        return null;
+      }
+    },
     close,
   };
 }
@@ -591,9 +668,11 @@ export interface HeadlessUploadFactoryOptions {
    * return a read stream whose handle is PROVEN beneath the canonical root without
    * following any reparse point / parent swap (e.g. Windows CreateFile with
    * FILE_FLAG_OPEN_REPARSE_POINT + GetFinalPathNameByHandle, or openat-per-component).
-   * Absent it, execute fails closed on every platform (see requireSafeOpenCapability).
+   * Absent it, execute fails closed on every platform: Node exposes no handle-bound
+   * no-reparse open, so a path-based open cannot rule out a parent swap.
+   * Production binding: {@link createNativeSafeOpen}.
    */
-  readonly safeOpen?: (canonicalRoot: string, absPath: string) => Promise<OpenedFile>;
+  readonly safeOpen?: SafeOpenCapability;
   /**
    * Read-only decryptor for safeStorage/DPAPI-protected profile secrets (`*Enc`).
    * Injected by the caller (Electron helper or test fake). When absent, a profile
@@ -756,6 +835,15 @@ async function createHeadlessUploadRuntimeImpl(
       'Headless execute requires a native handle-bound no-reparse open (Windows CreateFile(FILE_FLAG_OPEN_REPARSE_POINT)+GetFinalPathNameByHandle, or POSIX openat-per-component). Node exposes no such primitive, so execute is disabled; profile reading and preview remain available.',
     );
   }
+  // Execute requires probe-validated snapshots: the by-name boundedJson fallback
+  // below reads profile paths without the helper probe discipline and could trigger
+  // hydration through a Cloud Files/reparse ancestor. Preview keeps the fallback.
+  if (opts.allowUploads && (opts.validatedBaseIndex === undefined || opts.validatedLocalIndex === undefined)) {
+    throw new HeadlessSyncBlockedError(
+      'headless-validated-indexes-required',
+      'Headless execute requires probe-validated base/local index snapshots; by-name profile reads are preview-only.',
+    );
+  }
   const { root, identity } = await assertHeadlessSyncRoot(opts.canonicalSyncRoot, {
     lstat: (target) => fs.promises.lstat(target),
     probe: (target) => probeCloudFilesAncestorAsync(target),
@@ -810,6 +898,7 @@ async function createHeadlessUploadRuntimeImpl(
     // Prefer helper-validated snapshots (already probe-checked) whenever supplied; only
     // fall back to a local read when the caller passed no validated copy. Never re-read a
     // helper-validated profile path here (avoids bypassing the helper's probe discipline).
+    // Execute never reaches this fallback; it is preview-only (gated above).
     const baseJson = opts.validatedBaseIndex !== undefined
       ? opts.validatedBaseIndex
       : (profileBase ?? boundedJson(path.join(opts.dataDir, brand.baseIndexFileName)));
@@ -841,7 +930,9 @@ async function createHeadlessUploadRuntimeImpl(
     const remote = await tg.findLatestIndex(null, masterKey);
     if (remote?.locked) throw new HeadlessSyncBlockedError('headless-remote-index-locked');
     const remoteJson = remote?.data ?? null;
-    const merged = mergeIndices(baseJson, localJson, remoteJson).json;
+    const outcome = mergeIndex(baseJson, localJson, remoteJson);
+    if (outcome.status === 'blocked') throw new HeadlessSyncBlockedError('merge-conflict-blocked');
+    const merged = outcome.document;
 
     const index = new IndexStore(path.join(tempDir, 'headless-index.json'));
     index.fromJSON(merged);
@@ -880,9 +971,15 @@ async function createHeadlessUploadRuntimeImpl(
       telegram: tg,
       lstat: (target) => fs.promises.lstat(target),
       scanLocal: scanLocalFiles,
+      // No path-based fallback: with safeOpen this is the native helper, and in
+      // preview uploadLocal is unreachable (core start refuses without execute).
+      // The typed rejection keeps any future wiring mistake fail-closed.
       openRegularFile: (absPath) => (opts.safeOpen
         ? opts.safeOpen(root, absPath)
-        : openRegularFile(root, absPath)),
+        : Promise.reject(new HeadlessSyncBlockedError(
+          'headless-safe-open-capability-unavailable',
+          'Headless upload requires the native safe-open capability; Node path-based open cannot prove handle identity beneath the root.',
+        ))),
       put: async (absPath, expectedIndexVersion, opened) => {
         // Hold the PUT body open until the opened-file verification passes: the gated
         // stream withholds EOF, so a mutation/identity failure aborts the PUT (and the

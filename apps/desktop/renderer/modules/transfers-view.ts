@@ -70,8 +70,13 @@ namespace TeleVaultUI {
       if (active.length === 0) return;
       const shouldPause = !this._allPaused;
       const method = shouldPause ? 'pausarTransferencia' : 'retomarTransferencia';
+      let failed = false;
       for (const item of active) {
-        if (item.id != null) await this._ipc.call(null, method, String(item.id));
+        if (item.id != null && (await this._ipc.call(null, method, String(item.id))) === null) failed = true;
+      }
+      if (failed) {
+        this._toast.show(shouldPause ? 'Não foi possível pausar todas as transferências.' : 'Não foi possível retomar todas as transferências.', true);
+        return;
       }
       this._allPaused = shouldPause;
       this._dom.setText('pauseAllLabel', shouldPause ? 'Retomar tudo' : 'Pausar tudo');
@@ -243,6 +248,7 @@ namespace TeleVaultUI {
       if (nextExpanded) this._expandedIds.add(key);
       if (!nextExpanded) this._expandedIds.delete(key);
       btn.setAttribute('aria-expanded', String(nextExpanded));
+      btn.setAttribute('aria-label', nextExpanded ? 'Recolher partes do arquivo' : 'Expandir partes do arquivo');
       btn.replaceChildren(nextExpanded ? Icons.chevronDown('ico-15') : Icons.chevronRight('ico-15'));
       const panel = btn.closest('.transfer-row')?.querySelector('.transfer-parts-panel');
       if (panel) panel.classList.toggle('hidden', !nextExpanded);
@@ -250,7 +256,15 @@ namespace TeleVaultUI {
 
     private async _retryPart(item: TransferActivityItem, part: ResolvedPartItem): Promise<void> {
       const fn = this._ipc.raw.retentarParteTransferencia;
-      if (fn && item.id != null) await this._ipc.call(null, 'retentarParteTransferencia', String(item.id), part.partIndex);
+      if (!fn || item.id == null) {
+        this._toast.show('Reenvio de parte indisponível no momento.', true);
+        return;
+      }
+      const res = await this._ipc.call(null, 'retentarParteTransferencia', String(item.id), part.partIndex);
+      if (res === null) {
+        this._toast.show('Não foi possível solicitar o reenvio da parte.', true);
+        return;
+      }
       this._toast.show(`Reenvio da parte ${part.displayNumber} solicitado.`);
     }
 

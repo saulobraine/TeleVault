@@ -235,7 +235,7 @@ namespace TeleVaultUI {
       accBtn.type = 'button';
       accBtn.className = 'ico-btn-sm transfer-accordion-btn';
       accBtn.title = 'Detalhes das partes lógicas';
-      accBtn.setAttribute('aria-label', 'Expandir partes do arquivo');
+      accBtn.setAttribute('aria-label', expanded ? 'Recolher partes do arquivo' : 'Expandir partes do arquivo');
       accBtn.setAttribute('aria-expanded', String(expanded));
       accBtn.append(expanded ? Icons.chevronDown('ico-15') : Icons.chevronRight('ico-15'));
       accBtn.addEventListener('click', (event) => { event.stopPropagation(); cb.onToggleAccordion(key, accBtn); });

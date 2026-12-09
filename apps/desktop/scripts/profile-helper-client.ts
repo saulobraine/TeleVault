@@ -53,6 +53,13 @@ export function defaultUserDataDir(platform: NodeJS.Platform = process.platform)
   return path.join(xdg, brand.appName);
 }
 
+/**
+ * Hard stdout bound for one helper run. The producer bounds each index file at
+ * 64 MiB, so a legitimate payload (base + local + credentials) fits under
+ * 128 MiB plus overhead; anything larger is truncated or abusive, never parsed.
+ */
+export const PROFILE_HELPER_MAX_STDOUT_BYTES = 128 * 1024 * 1024 + 1024 * 1024;
+
 export interface SpawnProfileReaderDeps {
   /** Path to the Electron executable used to run the helper. */
   readonly electronBinary: string;
@@ -61,18 +68,21 @@ export interface SpawnProfileReaderDeps {
   readonly sourceProfile: string;
   readonly timeoutMs?: number;
   /** Injectable runner for tests; defaults to child_process.spawn. */
-  readonly run?: (args: { binary: string; appEntry: string; sourceProfile: string; timeoutMs: number }) => Promise<{ code: number | null; stdout: string; stderr: string }>;
+  readonly run?: (args: { binary: string; appEntry: string; sourceProfile: string; timeoutMs: number }) => Promise<{ code: number | null; stdout: string; stderr: string; oversized?: boolean }>;
 }
 
-function spawnOnce(args: { binary: string; appEntry: string; sourceProfile: string; timeoutMs: number }): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function spawnOnce(args: { binary: string; appEntry: string; sourceProfile: string; timeoutMs: number }): Promise<{ code: number | null; stdout: string; stderr: string; oversized?: boolean }> {
   return new Promise((resolve) => {
-    let stdout = '';
+    const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let oversized = false;
     let stderr = '';
     let settled = false;
     const finish = (code: number | null): void => {
       if (settled) return;
       settled = true;
-      resolve({ code, stdout, stderr });
+      const stdout = oversized ? '' : Buffer.concat(stdoutChunks).toString('utf8');
+      resolve(oversized ? { code, stdout, stderr, oversized: true } : { code, stdout, stderr });
     };
     let child: ReturnType<typeof spawn>;
     try {
@@ -85,7 +95,18 @@ function spawnOnce(args: { binary: string; appEntry: string; sourceProfile: stri
       finish(null);
       return;
     }
-    child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString().slice(0, 1 << 20); });
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > PROFILE_HELPER_MAX_STDOUT_BYTES) {
+        // Over the hard bound: stop collecting and end the run instead of
+        // silently slicing bytes out of the middle of the JSON line.
+        oversized = true;
+        try { child.kill(); } catch { /* already gone */ }
+        finish(null);
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
     child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString().slice(0, 64 * 1024); });
     child.once('error', () => finish(null));
     child.once('close', (code) => finish(typeof code === 'number' ? code : null));
@@ -97,11 +118,14 @@ function spawnOnce(args: { binary: string; appEntry: string; sourceProfile: stri
 /** Spawns the helper and parses its single-line JSON outcome into typed creds. */
 export async function readInstalledProfileViaHelper(deps: SpawnProfileReaderDeps): Promise<InstalledProfileResult> {
   const run = deps.run ?? spawnOnce;
-  let result: { code: number | null; stdout: string; stderr: string };
+  let result: { code: number | null; stdout: string; stderr: string; oversized?: boolean };
   try {
     result = await run({ binary: deps.electronBinary, appEntry: deps.appEntry, sourceProfile: deps.sourceProfile, timeoutMs: deps.timeoutMs ?? 60_000 });
   } catch {
     return { ok: false, reason: 'profile-helper-spawn-failed' };
+  }
+  if (result.oversized || Buffer.byteLength(result.stdout, 'utf8') > PROFILE_HELPER_MAX_STDOUT_BYTES) {
+    return { ok: false, reason: 'profile-helper-too-large' };
   }
   if (result.code !== 0) return { ok: false, reason: 'profile-helper-failed' };
   const line = result.stdout.split('\n').map((item) => item.trim()).filter(Boolean).pop();

@@ -44,7 +44,9 @@ const PROTECTED_SECRETS = new Set(['apiHash', 'session', 'masterKey']);
 
 function readBoundedJson(filePath: string, maxBytes: number): unknown {
   const stat = fs.lstatSync(filePath);
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > maxBytes) {
+  // nlink>1 means another name shares these bytes (hardlink): the file identity
+  // is ambiguous, so the read fails closed instead of trusting either alias.
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink > 1 || stat.size <= 0 || stat.size > maxBytes) {
     throw new Error('not-a-bounded-regular-file');
   }
   return JSON.parse(fs.readFileSync(filePath, 'utf8'));

@@ -113,6 +113,10 @@ export class FolderStatusAggregator {
     return this._folderStates.get(normalizeRelPath(folderPath)) ?? 'online-only';
   }
 
+  getFileState(relPath: string): FileSyncVisualState | undefined {
+    return this._fileStates.get(normalizeRelPath(relPath));
+  }
+
   dispose(): void {
     for (const timer of this._timers.values()) clearTimeout(timer);
     this._timers.clear();

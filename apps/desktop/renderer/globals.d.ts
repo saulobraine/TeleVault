@@ -207,10 +207,24 @@ interface SyncState {
   ultimo: number | null;
   marcadas: number;
   auto: boolean;
+  pausado?: boolean;
   ultimaBusca?: number | null;
   pastas: FolderInfo[];
   pastasCanais?: boolean;
   faltantesSync: PendingFiles | null;
+  /** Per-folder sync errors by folder chave (sync-folder-errors contract).
+   *  Null/absent on old payloads and when no folder has an error. */
+  errosPorPasta?: Record<string, FolderSyncErrorInfo> | null;
+}
+
+/** One folder sync error from syncInfo.errosPorPasta. `code` is a closed-union
+ *  producer token the renderer never renders or switches on; `message` is the
+ *  producer's fixed catalog text and is displayed verbatim. */
+interface FolderSyncErrorInfo {
+  code: string;
+  message: string;
+  at?: number;
+  count?: number;
 }
 
 interface ChatInfo {

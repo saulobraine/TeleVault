@@ -30,7 +30,7 @@ export const DEFAULT_TUNING = {
   increaseFactor: 1.5,
   decayFactor: 0.5,
   decayEvery: 10,
-  log: console.log,
+  log: () => undefined,
 };
 
 /**

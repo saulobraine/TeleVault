@@ -215,3 +215,18 @@ test('read-only sidecar startup uses the explicit override and only sets an in-m
     fs.rmSync(isolated, { recursive: true, force: true });
   }
 });
+
+test('preview-only removes the isolated user-data dir on success and on block', async () => {
+  const source = path.join(os.tmpdir(), 'safe-source-profile');
+  for (const mode of ['ready', 'blocked']) {
+    const isolated = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-preview-cleanup-'));
+    fs.writeFileSync(path.join(isolated, 'preview.log'), 'x');
+    const { deps } = makePreviewDeps({
+      async createIsolatedUserData() { return { path: isolated, log() {} }; },
+      ...(mode === 'blocked' ? { async probeSyncRootSafety() { return 'unknown'; } } : {}),
+    });
+    const result = await runSyncPreviewOnlyWithDeps(deps, source);
+    assert.equal(result.status, mode === 'ready' ? 'ready' : 'blocked');
+    assert.equal(fs.existsSync(isolated), false, `isolated dir must be removed (${mode})`);
+  }
+});

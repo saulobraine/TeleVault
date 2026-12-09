@@ -5,10 +5,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { Writable } = require('node:stream');
 const {
   runProfileReadOrchestration,
   readProfilePayload,
   mergeProtectedConfig,
+  emitProfileResult,
 } = require('../src/main/profile-read-electron');
 const cryptoMod = require('../src/crypto');
 
@@ -163,6 +165,53 @@ test('helper outcome is emitted as a single stdout JSON line and carries all sec
   for (const field of ['apiHash', 'session', 'masterKeyBase64']) {
     assert.ok(field in parsed.payload, `${field} travels in the stdout payload`);
   }
+});
+
+class HeldWritable extends Writable {
+  constructor() {
+    super();
+    this.chunks = [];
+    this.pendingCallbacks = [];
+  }
+  _write(chunk, _encoding, callback) {
+    this.chunks.push(Buffer.from(chunk));
+    this.pendingCallbacks.push(callback);
+  }
+  release() {
+    const callbacks = this.pendingCallbacks.splice(0);
+    for (const callback of callbacks) callback();
+  }
+}
+
+test('emitProfileResult nao resolve antes do flush do pipe e entrega o payload completo de indices', async () => {
+  const bigIndex = { nodes: [{ path: `/${'x'.repeat(200 * 1024)}`, type: 'file' }], meta: {} };
+  const outcome = {
+    ok: true,
+    payload: {
+      apiId: 4242, apiHash: 'h', session: 's', channel: { id: '1', hash: '2' },
+      masterKeyBase64: KEY.toString('base64'), syncRootPath: 'C:\\Root',
+      baseIndex: bigIndex, localIndex: bigIndex,
+    },
+  };
+  const stream = new HeldWritable();
+  let settled = false;
+  const emission = emitProfileResult(stream, outcome).then(() => { settled = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false, 'a emissao nao pode concluir antes de o pipe drenar');
+  stream.release();
+  await emission;
+  assert.equal(settled, true);
+  const received = Buffer.concat(stream.chunks).toString('utf8');
+  assert.ok(received.length > 64 * 1024, 'payload maior que o buffer do pipe deve chegar inteiro');
+  assert.equal(received, `${JSON.stringify(outcome)}\n`);
+});
+
+test('emitProfileResult rejeita quando o pipe falha em vez de sair como sucesso', async () => {
+  const failingStream = { write(_chunk, callback) { callback(new Error('pipe-broke')); } };
+  await assert.rejects(
+    () => emitProfileResult(failingStream, { ok: false, reason: 'source-profile-not-safe-local' }),
+    /pipe-broke/,
+  );
 });
 
 test('readProfilePayload rejects a protected secret with no decryptor (no plaintext fallback)', async () => {

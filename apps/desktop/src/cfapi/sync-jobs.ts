@@ -100,6 +100,14 @@ export class SyncJobBusyError extends Error {
   }
 }
 
+export class SyncPausedError extends Error {
+  readonly code = 'sync-paused';
+  constructor() {
+    super('Sincronização pausada. Retome para abrir novos jobs.');
+    this.name = 'SyncPausedError';
+  }
+}
+
 export interface SyncJobServiceAdapters {
   readonly getSnapshot: (request: SyncPlanRequest, dryRun?: boolean) => Promise<SyncPlannerSnapshot>;
   /** Must recheck exists:true/isPlaceholder:false immediately before normal lifecycle dispatch. */
@@ -112,6 +120,10 @@ export interface SyncJobServiceAdapters {
   /** Uses the CFAPI hydrate command; this is called only when request.hydrate === true. */
   readonly hydratePlaceholder: (relativePath: string) => Promise<void>;
   readonly getUploadProgress?: (relativePath: string) => Promise<SyncJobUploadProgress | null>;
+  /** Global pause gate for opening jobs; absent/false keeps current flow. */
+  readonly isSyncPaused?: () => boolean;
+  /** Per-item sync outcome for the coordinator folder-error registry; a null token means success. */
+  readonly onFolderItemOutcome?: (itemPath: string, errorToken: string | null) => void;
   readonly onUpdate?: (job: SyncJobSnapshot) => void;
   readonly now?: () => number;
   readonly newId?: () => string;
@@ -172,12 +184,65 @@ function isTerminalJob(state: SyncJobState): boolean {
   return state === 'cancelled' || state === 'completed' || state === 'partial' || state === 'failed';
 }
 
+function isSuccessfulItemState(state: MutableJobItem['state']): boolean {
+  return state === 'done' || state === 'placeholder-created' || state === 'unchanged';
+}
+
 function safeErrorCode(error: unknown): string {
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
   return code.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 48) || (error instanceof Error ? error.name : 'Error');
 }
 
+/** Preserves a typed result code token; human sentences keep the generic Error marker. */
+function typedResultCode(errorText: string | undefined): string {
+  if (typeof errorText !== 'string') return 'Error';
+  if (!/^[A-Za-z0-9_.-]+$/.test(errorText)) return 'Error';
+  return errorText.slice(0, 48);
+}
+
 /** In-memory, single-runner job orchestration. All operations are injected and testable without I/O. */
+/** Per-run revalidation cache; see _revalidatePlannedItem for the reuse rule. */
+interface RunRevalidationState {
+  readonly expectedByPath: ReadonlyMap<string, SyncPlanItem>;
+  readonly eligiblePaths: readonly string[];
+  capturedSnapshot: SyncPlannerSnapshot | null;
+  actualByPath: ReadonlyMap<string, SyncPlanItem> | null;
+}
+
+function lowercasePathMap(items: readonly SyncPlanItem[]): ReadonlyMap<string, SyncPlanItem> {
+  const byPath = new Map<string, SyncPlanItem>();
+  for (const item of items) byPath.set(item.path.toLowerCase(), item);
+  return byPath;
+}
+
+function revalidationFilterKey(value: string): string {
+  // Index-derived entries may carry the canonical leading slash ('/a.txt');
+  // local scan entries do not. Strip it so both forms share the planner key.
+  const slashed = value.replace(/\\/g, '/').replace(/^\//, '');
+  return process.platform === 'win32' ? slashed.toLowerCase() : slashed;
+}
+
+/**
+   * Restricts a fresh snapshot to the eligible paths before planning, so the
+   * planner normalizes only those entries instead of the whole index per item.
+   * Path identity mirrors the planner keys (separators, win32 case folding).
+   */
+function filterSnapshotToEligiblePaths(snapshot: SyncPlannerSnapshot, eligiblePaths: readonly string[]): SyncPlannerSnapshot {
+  const wanted = new Set(eligiblePaths.map((path) => revalidationFilterKey(path)));
+  const keep = <Entry extends { readonly path: string }>(entries: readonly Entry[] | undefined): Entry[] =>
+    (entries ?? []).filter((entry) => wanted.has(revalidationFilterKey(entry.path)));
+  return {
+    syncRootPath: snapshot.syncRootPath,
+    indexRevision: snapshot.indexRevision,
+    remoteEntries: keep(snapshot.remoteEntries),
+    localEntries: keep(snapshot.localEntries),
+    localIndexEntries: keep(snapshot.localIndexEntries),
+    baseEntries: keep(snapshot.baseEntries),
+    probes: (snapshot.probes ?? []).filter((probeEntry) => probeEntry !== null && wanted.has(revalidationFilterKey(probeEntry.path))),
+    placeholderCreateAtomic: snapshot.placeholderCreateAtomic,
+  };
+}
+
 export class SyncJobService {
   private readonly _deps: SyncJobServiceAdapters;
   private readonly _plans = new Map<string, StoredPlan>();
@@ -192,7 +257,17 @@ export class SyncJobService {
     this._deps = deps;
   }
 
+  private _notifyPausedScope(scope: SyncPlanRequest['scope']): void {
+    if (!this._deps.onFolderItemOutcome) return;
+    const paths = scope.kind === 'selected' ? (scope.paths || []) : ['/'];
+    for (const itemPath of paths) this._deps.onFolderItemOutcome(itemPath, 'sync-paused');
+  }
+
   async preview(request: SyncPlanRequest): Promise<SyncJobPreviewResult> {
+    if (this._deps.isSyncPaused?.()) {
+      this._notifyPausedScope(request.scope);
+      throw new SyncPausedError();
+    }
     if (this._stopping || this._starting) return { status: 'busy' };
     let snapshot: SyncPlannerSnapshot;
     try {
@@ -242,6 +317,7 @@ export class SyncJobService {
     if (this._stopping || this._starting || this._activeJobId) {
       return { status: 'busy', ...(this._activeJobId ? { activeJobId: this._activeJobId } : {}) };
     }
+    if (this._deps.isSyncPaused?.()) throw new SyncPausedError();
     const stored = this._plans.get(planId);
     if (!stored || stored.preview.planRevision !== planRevision || stored.preview.expiresAt <= (this._deps.now ?? Date.now)()) {
       return { status: 'failed', error: 'preview-expired-or-unknown' };
@@ -360,6 +436,14 @@ export class SyncJobService {
 
   private async _run(job: MutableJob, plan: SyncPlan): Promise<void> {
     job.state = job.cancelRequested ? 'cancelling' : 'running';
+    // Revalidation normalization is cached per snapshot object (see
+    // _revalidatePlannedItem); a fresh snapshot is still fetched per item.
+    const revalidation: RunRevalidationState = {
+      expectedByPath: lowercasePathMap(plan.items),
+      eligiblePaths: job.items.filter((candidate) => candidate.state === 'queued').map((candidate) => candidate.path),
+      capturedSnapshot: null,
+      actualByPath: null,
+    };
     this._touch(job);
     for (const item of job.items) {
       if (item.state !== 'queued') continue;
@@ -380,8 +464,8 @@ export class SyncJobService {
       item.attempts = 1;
       this._touch(job);
       try {
-        if (job.direction === 'local-to-cloud') await this._runLocalUpload(job, item, plan);
-        else await this._runCloudDownload(job, item, plan);
+        if (job.direction === 'local-to-cloud') await this._runLocalUpload(job, item, plan, revalidation);
+        else await this._runCloudDownload(job, item, plan, revalidation);
       } catch (error) {
         item.state = 'failed';
         item.error = safeErrorCode(error);
@@ -389,6 +473,12 @@ export class SyncJobService {
       } finally {
         this._pathLocks.delete(key);
         job.currentPath = null;
+        if (item.state === 'failed') {
+          this._deps.onFolderItemOutcome?.(item.path, item.error || 'job-failed');
+        }
+        if (isSuccessfulItemState(item.state)) {
+          this._deps.onFolderItemOutcome?.(item.path, null);
+        }
         this._touch(job);
       }
     }
@@ -404,15 +494,23 @@ export class SyncJobService {
     this._touch(job);
   }
 
-  private async _revalidatePlannedItem(job: MutableJob, item: MutableJobItem, plan: SyncPlan): Promise<boolean> {
+  private async _revalidatePlannedItem(job: MutableJob, item: MutableJobItem, plan: SyncPlan, revalidation: RunRevalidationState): Promise<boolean> {
+    // Fresh snapshot per item, so mid-job edits still conflict exactly as before;
+    // only the planner normalization is reused, and only while the adapter keeps
+    // returning the same snapshot object. A changed object recomputes from a
+    // snapshot filtered to the eligible paths, never from the whole index.
     const request: SyncPlanRequest = {
       direction: job.direction,
-      scope: { kind: 'selected', paths: [item.path] },
+      scope: { kind: 'selected', paths: [...revalidation.eligiblePaths] },
       hydrate: plan.hydrate,
     };
-    let currentPlan: SyncPlan;
     try {
-      currentPlan = createSyncPlan(await this._deps.getSnapshot(request), request);
+      const snapshot = await this._deps.getSnapshot(request);
+      if (snapshot !== revalidation.capturedSnapshot) {
+        const currentPlan = createSyncPlan(filterSnapshotToEligiblePaths(snapshot, revalidation.eligiblePaths), request);
+        revalidation.capturedSnapshot = snapshot;
+        revalidation.actualByPath = lowercasePathMap(currentPlan.items);
+      }
     } catch (error) {
       item.state = safeErrorCode(error) === 'SyncJobBusyError' ? 'failed' : 'skipped-unknown';
       item.error = `item-revalidation-${safeErrorCode(error)}`;
@@ -420,8 +518,8 @@ export class SyncJobService {
       this._touch(job);
       return false;
     }
-    const expected = plan.items.find((candidate) => candidate.path.toLowerCase() === item.path.toLowerCase());
-    const actual = currentPlan.items.find((candidate) => candidate.path.toLowerCase() === item.path.toLowerCase());
+    const expected = revalidation.expectedByPath.get(item.path.toLowerCase());
+    const actual = revalidation.actualByPath?.get(item.path.toLowerCase());
     if (!expected || !actual) {
       item.state = 'vanished';
       item.reason = 'item-missing-from-current-snapshot';
@@ -454,8 +552,8 @@ export class SyncJobService {
     return true;
   }
 
-  private async _runLocalUpload(job: MutableJob, item: MutableJobItem, plan: SyncPlan): Promise<void> {
-    if (!await this._revalidatePlannedItem(job, item, plan)) return;
+  private async _runLocalUpload(job: MutableJob, item: MutableJobItem, plan: SyncPlan, revalidation: RunRevalidationState): Promise<void> {
+    if (!await this._revalidatePlannedItem(job, item, plan, revalidation)) return;
     const probe = await this._deps.getPlaceholder(item.path);
     if (!probe || probe.exists !== true || probe.isPlaceholder !== false) {
       item.state = probe?.exists === false ? 'vanished' : 'skipped-unknown';
@@ -491,7 +589,11 @@ export class SyncJobService {
       item.reason = result.error || 'remote-version-conflict-at-put-commit';
       return;
     }
-    if (!result.ok) throw new Error(result.error || 'Local lifecycle did not confirm upload');
+    if (!result.ok) {
+      item.state = 'failed';
+      item.error = typedResultCode(result.error);
+      return;
+    }
     item.state = 'done';
     item.bytesDone = item.bytesTotal;
   }
@@ -528,8 +630,8 @@ export class SyncJobService {
     return result || { ok: false, error: 'local-upload-no-result' };
   }
 
-  private async _runCloudDownload(job: MutableJob, item: MutableJobItem, plan: SyncPlan): Promise<void> {
-    if (!await this._revalidatePlannedItem(job, item, plan)) return;
+  private async _runCloudDownload(job: MutableJob, item: MutableJobItem, plan: SyncPlan, revalidation: RunRevalidationState): Promise<void> {
+    if (!await this._revalidatePlannedItem(job, item, plan, revalidation)) return;
     let probe = await this._deps.getPlaceholder(item.path);
     if (!probe || typeof probe.isPlaceholder !== 'boolean') {
       item.state = 'skipped-unknown';
