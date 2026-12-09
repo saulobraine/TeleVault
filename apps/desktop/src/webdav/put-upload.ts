@@ -2,9 +2,10 @@
 import fs = require('node:fs');
 import path = require('node:path');
 import * as cryptoMod from '../crypto';
-import { baseOf } from '../index-store';
+import { baseOf, partTag } from '../index-store';
 import type { IndexPart, ChatRef } from '../index-store';
 import { deleteOrphanParts } from './orphans';
+import { OrphanDeleteJournal } from './orphan-journal';
 import {
   UploadCheckpointStore,
   checkpointPartsToIndexParts,
@@ -80,6 +81,7 @@ async function reencryptPartFile(
   newKey: Buffer,
   newFileId: string,
   partIndex: number,
+  log: (...args: unknown[]) => void,
 ): Promise<void> {
   const tmpPath = `${filePath}.reenc`;
   const src = await fs.promises.open(filePath, 'r');
@@ -89,7 +91,9 @@ async function reencryptPartFile(
   } catch (err) {
     await src.close().catch(() => {});
     await dst.close().catch(() => {});
-    await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
+    await fs.promises.rm(tmpPath, { force: true }).catch((rmError) => {
+      log('Não consegui remover temporário .reenc:', tmpPath, (rmError as ErrorLike).message);
+    });
     throw err;
   }
   await src.close();
@@ -103,18 +107,45 @@ async function reencryptPendingParts(
   targetFileKey: Buffer,
   startIndex: number,
   isCancelled: IsCancelledFn,
+  log: (...args: unknown[]) => void,
 ): Promise<void> {
   for (let i = startIndex; i < state.partsMeta.length; i++) {
     if (isCancelled()) throw abortError();
     const pt = state.partsMeta[i];
     if (pt.plainSize === 0 || pt.encSize === 0) continue;
-    await reencryptPartFile(pt.filePath, state.fileKey, state.fileId, targetFileKey, targetFileId, pt.partIndex);
+    await reencryptPartFile(pt.filePath, state.fileKey, state.fileId, targetFileKey, targetFileId, pt.partIndex, log);
+  }
+}
+
+async function recordStalePartsOrThrow(ctx: DriveContext, store: UploadCheckpointStore, staleParts: readonly IndexPart[]): Promise<void> {
+  try {
+    await new OrphanDeleteJournal(store.checkpointDir, ctx.log).record(staleParts);
+  } catch (err) {
+    ctx.log('Não consegui jornalizar checkpoint stale:', (err as ErrorLike).message);
+    throw err;
+  }
+}
+
+async function discardJournaledStalePartsBestEffort(ctx: DriveContext, store: UploadCheckpointStore, staleParts: readonly IndexPart[], failedParts: readonly IndexPart[]): Promise<void> {
+  try {
+    const failedTags = new Set(failedParts.map((part) => partTag(part)));
+    const succeededParts = staleParts.filter((part) => !failedTags.has(partTag(part)));
+    await new OrphanDeleteJournal(store.checkpointDir, ctx.log).discard(succeededParts);
+  } catch (err) {
+    ctx.log('Não consegui atualizar o journal de órfãos:', (err as ErrorLike).message);
   }
 }
 
 async function dropStaleCheckpoint(ctx: DriveContext, store: UploadCheckpointStore, checkpoint: UploadCheckpoint): Promise<void> {
-  if (checkpoint.parts.length > 0 && ctx.storage && typeof ctx.storage.deleteMessages === 'function') {
-    await deleteOrphanParts(ctx.storage, ctx.index, ctx.log, checkpointPartsToIndexParts(checkpoint));
+  const staleParts = checkpointPartsToIndexParts(checkpoint);
+  if (staleParts.length === 0) {
+    await store.remove(checkpoint.reqPath);
+    return;
+  }
+  await recordStalePartsOrThrow(ctx, store, staleParts);
+  if (ctx.storage && typeof ctx.storage.deleteMessages === 'function') {
+    const failedParts = await deleteOrphanParts(ctx.storage, ctx.index, ctx.log, staleParts);
+    await discardJournaledStalePartsBestEffort(ctx, store, staleParts, failedParts);
   }
   await store.remove(checkpoint.reqPath);
 }
@@ -142,7 +173,7 @@ async function prepareResumeOrCleanStale(
     return;
   }
   try {
-    await reencryptPendingParts(state, existing.fileId, resumedKey, existing.parts.length, isCancelled);
+    await reencryptPendingParts(state, existing.fileId, resumedKey, existing.parts.length, isCancelled, ctx.log);
   } catch (err) {
     resumedKey.fill(0);
     throw err;
@@ -189,7 +220,17 @@ function buildCheckpointPayload(reqPath: string, state: PutState): UploadCheckpo
   };
 }
 
-function registerUploadControl(ctx: DriveContext, tracker: TransferTracker, slot: { setManualPause(p: boolean): boolean }, isCancelled: IsCancelledFn): void {
+type PartRetryOutcome = 'retry' | 'cancelled' | 'timeout';
+
+interface PartRetryGate {
+  pending: { partIndex: number; settle: (outcome: PartRetryOutcome) => void } | null;
+}
+
+// Below the CfApi bridge idle timeout (120s): a longer park would be cancelled
+// by the client and lose the checkpoint-preserving abort semantics.
+const PART_RETRY_PARK_MS_DEFAULT = 90_000;
+
+function registerUploadControl(ctx: DriveContext, tracker: TransferTracker, slot: { setManualPause(p: boolean): boolean }, isCancelled: IsCancelledFn, gate: PartRetryGate): void {
   ctx.registerTransferControl(tracker.id, {
     pause: () => {
       if (slot.setManualPause(true)) ctx.onActivity();
@@ -202,6 +243,13 @@ function registerUploadControl(ctx: DriveContext, tracker: TransferTracker, slot
     cancel: () => {
       if (typeof isCancelled.cancel === 'function') isCancelled.cancel();
     },
+    retryPart: (partIndex: number) => {
+      const pending = gate.pending;
+      if (!pending || pending.partIndex !== partIndex) return false;
+      gate.pending = null;
+      pending.settle('retry');
+      return true;
+    },
   });
 }
 
@@ -211,29 +259,31 @@ async function runUploadWithSlot(
   state: PutState,
   slot: UploadSlot,
   isCancelled: IsCancelledFn,
+  tracker: TransferTracker,
+  queuedManualPaused: boolean,
 ): Promise<{ id: string; started: number }> {
-  if (isCancelled()) throw abortError();
-  const masterKey = ctx.getMasterKey();
-  if (!masterKey || ctx.getVaultEpoch() !== state.startEpoch) throw lockedError();
-
-  const store = createCheckpointStore(ctx);
-  state.ref = ctx.hooks.channelFor ? await ctx.hooks.channelFor(reqPath) : null;
-  await prepareResumeOrCleanStale(ctx, reqPath, state, store, masterKey, isCancelled);
-
-  const tracker = ctx._track('enviando', baseOf(reqPath), state.totalEnc, reqPath);
-  tracker.partsState = initPartsState(state);
   slot.tracker = tracker;
-  if (state.recvAt.manualPaused) slot.setManualPause(true);
-  if (slot.paused) {
-    tracker.paused = true;
-    tracker.manualPaused = slot.manualPaused;
-    tracker.speedBps = 0;
-    ctx.onActivity();
-  }
-  registerUploadControl(ctx, tracker, slot, isCancelled);
-  const waitIfPaused = (): Promise<void> => slot.waitIfPaused(isCancelled);
   try {
-    await sendPartsSequentially(ctx, reqPath, state, store, tracker, isCancelled, waitIfPaused);
+    if (isCancelled()) throw abortError();
+    const masterKey = ctx.getMasterKey();
+    if (!masterKey || ctx.getVaultEpoch() !== state.startEpoch) throw lockedError();
+
+    const store = createCheckpointStore(ctx);
+    state.ref = ctx.hooks.channelFor ? await ctx.hooks.channelFor(reqPath) : null;
+    await prepareResumeOrCleanStale(ctx, reqPath, state, store, masterKey, isCancelled);
+
+    tracker.partsState = initPartsState(state);
+    if (state.recvAt.manualPaused || queuedManualPaused) slot.setManualPause(true);
+    if (slot.paused) {
+      tracker.paused = true;
+      tracker.manualPaused = slot.manualPaused;
+      tracker.speedBps = 0;
+      ctx.onActivity();
+    }
+    const partRetryGate: PartRetryGate = { pending: null };
+    registerUploadControl(ctx, tracker, slot, isCancelled, partRetryGate);
+    const waitIfPaused = (): Promise<void> => slot.waitIfPaused(isCancelled);
+    await sendPartsSequentially(ctx, reqPath, state, store, tracker, isCancelled, waitIfPaused, partRetryGate);
     return { id: tracker.id, started: tracker.started };
   } catch (err) {
     tracker.error = err instanceof Error ? err.message : String(err);
@@ -244,15 +294,79 @@ async function runUploadWithSlot(
   }
 }
 
+function registerQueuedUploadControl(ctx: DriveContext, tracker: TransferTracker, isCancelled: IsCancelledFn, setQueuedManualPaused: (paused: boolean) => void): void {
+  ctx.registerTransferControl(tracker.id, {
+    pause: () => {
+      setQueuedManualPaused(true);
+      tracker.paused = true;
+      tracker.manualPaused = true;
+      tracker.speedBps = 0;
+      ctx.onActivity();
+      return true;
+    },
+    resume: () => {
+      setQueuedManualPaused(false);
+      tracker.paused = false;
+      tracker.manualPaused = false;
+      ctx.onActivity();
+      return true;
+    },
+    cancel: () => {
+      if (typeof isCancelled.cancel === 'function') isCancelled.cancel();
+    },
+  });
+}
+
+async function acquireUploadSlot(ctx: DriveContext, isCancelled: IsCancelledFn): Promise<UploadSlot> {
+  const slotPromise = ctx.uploads.acquire();
+  const onCancel = isCancelled.onCancel;
+  if (typeof onCancel !== 'function') return slotPromise;
+  return new Promise<UploadSlot>((resolve, reject) => {
+    let settled = false;
+    let offCancel: (() => void) | null = null;
+    const settleWithSlot = (slot: UploadSlot): void => {
+      if (settled) return;
+      settled = true;
+      if (offCancel) offCancel();
+      resolve(slot);
+    };
+    offCancel = onCancel(() => {
+      if (settled) return;
+      settled = true;
+      // Drop the queued waiter now so pool telemetry reflects the cancellation;
+      // a grant already in flight still returns its slot straight to the pool.
+      if (!ctx.uploads.removeQueuedWaiter(slotPromise)) {
+        void slotPromise.then((lateSlot) => ctx.uploads.release(lateSlot)).catch(() => {});
+      }
+      reject(abortError());
+    });
+    void slotPromise.then(settleWithSlot);
+  });
+}
+
 export async function uploadEncryptedParts(
   ctx: DriveContext,
   reqPath: string,
   state: PutState,
   isCancelled: IsCancelledFn,
 ): Promise<{ id: string; started: number }> {
-  const slot = await ctx.uploads.acquire();
+  // Track before acquiring so a queued PUT is visible and cancellable; the
+  // full pause/resume/cancel/retry control replaces this one after the slot.
+  const tracker = ctx._track('enviando', baseOf(reqPath), state.totalEnc, reqPath);
+  tracker.queued = true;
+  tracker.partsState = initPartsState(state);
+  let queuedManualPaused = false;
+  registerQueuedUploadControl(ctx, tracker, isCancelled, (paused) => { queuedManualPaused = paused; });
+  let slot: UploadSlot;
   try {
-    return await runUploadWithSlot(ctx, reqPath, state, slot, isCancelled);
+    slot = await acquireUploadSlot(ctx, isCancelled);
+  } catch (err) {
+    ctx._untrack(tracker);
+    throw err;
+  }
+  tracker.queued = false;
+  try {
+    return await runUploadWithSlot(ctx, reqPath, state, slot, isCancelled, tracker, queuedManualPaused);
   } finally {
     ctx.uploads.release(slot);
   }
@@ -282,6 +396,90 @@ function initPartsState(state: PutState): PartProgressState[] {
   });
 }
 
+function canParkPartRetry(ctx: DriveContext, state: PutState, isCancelled: IsCancelledFn): boolean {
+  if (ctx.allowPartRetryPark !== true) return false;
+  if (isCancelled()) return false;
+  if (ctx.getVaultEpoch() !== state.startEpoch || !ctx.getMasterKey()) return false;
+  return true;
+}
+
+function waitForPartRetry(
+  ctx: DriveContext,
+  partIndex: number,
+  isCancelled: IsCancelledFn,
+  gate: PartRetryGate,
+): Promise<PartRetryOutcome> {
+  return new Promise<PartRetryOutcome>((resolve) => {
+    let settled = false;
+    let offCancel: (() => void) | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const settle = (outcome: PartRetryOutcome): void => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (offCancel) offCancel();
+      if (gate.pending && gate.pending.partIndex === partIndex) gate.pending = null;
+      resolve(outcome);
+    };
+    const parkMs = ctx.partRetryParkMs && ctx.partRetryParkMs > 0 ? ctx.partRetryParkMs : PART_RETRY_PARK_MS_DEFAULT;
+    timer = setTimeout(() => settle('timeout'), parkMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    gate.pending = { partIndex, settle };
+    if (typeof isCancelled.onCancel === 'function') {
+      offCancel = isCancelled.onCancel(() => settle('cancelled'));
+    }
+  });
+}
+
+async function sendOnePartWithRetryPark(
+  ctx: DriveContext,
+  state: PutState,
+  pt: PutPartMeta,
+  partEntry: PartProgressState | undefined,
+  tracker: TransferTracker,
+  sentBeforePart: number,
+  isCancelled: IsCancelledFn,
+  waitIfPaused: () => Promise<void>,
+  gate: PartRetryGate,
+): Promise<{ msgId: number; size: number }> {
+  const partName = `${state.fileId}.p${pt.partIndex}.bin`;
+  for (;;) {
+    if (partEntry) {
+      partEntry.status = 'uploading';
+      partEntry.doneBytes = 0;
+      delete partEntry.error;
+      ctx.onActivity();
+    }
+    try {
+      return await ctx.storage!.uploadFile(
+        pt.filePath,
+        partName,
+        '',
+        (frac, botName) => {
+          if (botName) tracker.botName = botName;
+          if (partEntry) {
+            partEntry.doneBytes = Math.min(pt.plainSize, Math.round(frac * pt.plainSize));
+          }
+          tracker.set(sentBeforePart + Math.round(frac * pt.encSize));
+        },
+        state.ref,
+        isCancelled,
+        waitIfPaused,
+      );
+    } catch (err) {
+      if (partEntry) {
+        partEntry.status = 'error';
+        partEntry.error = (err as ErrorLike).message || String(err);
+        ctx.onActivity();
+      }
+      if (!canParkPartRetry(ctx, state, isCancelled)) throw err;
+      const outcome = await waitForPartRetry(ctx, pt.partIndex, isCancelled, gate);
+      if (outcome === 'cancelled') throw abortError();
+      if (outcome === 'timeout') throw err;
+    }
+  }
+}
+
 async function sendPartsSequentially(
   ctx: DriveContext,
   reqPath: string,
@@ -290,6 +488,7 @@ async function sendPartsSequentially(
   tracker: TransferTracker,
   isCancelled: IsCancelledFn,
   waitIfPaused: () => Promise<void>,
+  gate: PartRetryGate,
 ): Promise<void> {
   const startIndex = state.uploadedParts.length;
   let sent = sumUploadedEncBytes(state.partsMeta, startIndex);
@@ -308,38 +507,7 @@ async function sendPartsSequentially(
     if (ctx.getVaultEpoch() !== state.startEpoch || !ctx.getMasterKey()) throw lockedError();
     if (pt.plainSize === 0 || pt.encSize === 0) continue;
 
-    if (partEntry) {
-      partEntry.status = 'uploading';
-      partEntry.doneBytes = 0;
-      ctx.onActivity();
-    }
-
-    const partName = `${state.fileId}.p${pt.partIndex}.bin`;
-    let res: { msgId: number; size: number };
-    try {
-      res = await ctx.storage!.uploadFile(
-        pt.filePath,
-        partName,
-        '',
-        (frac, botName) => {
-          if (botName) tracker.botName = botName;
-          if (partEntry) {
-            partEntry.doneBytes = Math.min(pt.plainSize, Math.round(frac * pt.plainSize));
-          }
-          tracker.set(sent + Math.round(frac * pt.encSize));
-        },
-        state.ref,
-        isCancelled,
-        waitIfPaused,
-      );
-    } catch (err) {
-      if (partEntry) {
-        partEntry.status = 'error';
-        partEntry.error = (err as ErrorLike).message || String(err);
-        ctx.onActivity();
-      }
-      throw err;
-    }
+    const res = await sendOnePartWithRetryPark(ctx, state, pt, partEntry, tracker, sent, isCancelled, waitIfPaused, gate);
     sent += pt.encSize;
     if (partEntry) {
       partEntry.status = 'done';
@@ -350,7 +518,11 @@ async function sendPartsSequentially(
     const entry: IndexPart = { msgId: res.msgId, size: pt.plainSize, encSize: pt.encSize };
     if (state.ref) Object.assign(entry, { chat: state.ref, dono: true });
     state.uploadedParts.push(entry);
-    await store.save(buildCheckpointPayload(reqPath, state));
+    try {
+      await store.save(buildCheckpointPayload(reqPath, state));
+    } catch (err) {
+      ctx.log('Não consegui salvar checkpoint da parte enviada:', (err as ErrorLike).message);
+    }
   }
 }
 
@@ -369,13 +541,17 @@ function groupPartsByChat(
   return [...groups.values()];
 }
 
-export async function rollbackUploadedParts(ctx: DriveContext, uploadedParts: IndexPart[], ref: ChatRef | null): Promise<void> {
-  if (!uploadedParts.length || typeof ctx.storage?.deleteMessages !== 'function') return;
+export async function rollbackUploadedParts(ctx: DriveContext, uploadedParts: IndexPart[], ref: ChatRef | null): Promise<IndexPart[]> {
+  if (!uploadedParts.length) return [];
+  if (typeof ctx.storage?.deleteMessages !== 'function') return [...uploadedParts];
+  const failedParts: IndexPart[] = [];
   for (const group of groupPartsByChat(uploadedParts, ref)) {
     try {
       await ctx.storage.deleteMessages(group.ids, group.chat);
     } catch (err) {
       ctx.log('Não consegui apagar partes enviadas', (err as ErrorLike).message);
+      failedParts.push(...uploadedParts.filter((part) => group.ids.includes(part.msgId)));
     }
   }
+  return failedParts;
 }

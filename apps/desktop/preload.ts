@@ -57,6 +57,7 @@ const INVOKE_CHANNELS = Object.freeze([
   'pausarTransferencia',
   'retomarTransferencia',
   'cancelarTransferencia',
+  'retentarParteTransferencia',
   'exportarLogs',
   'auditoriaEventos',
   'auditoriaVerificar',

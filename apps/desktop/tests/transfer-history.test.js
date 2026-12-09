@@ -147,10 +147,19 @@ test('telemetry expõe pendingSyncCount (vfsMeta dirty + fila) e queuedUploads d
     async deleteMessages() {},
   };
   const reqs = [1, 2, 3].map((i) => httpReq(engine.server.port, engine.token, 'PUT', `/q${i}.bin`, Buffer.from('x')));
-  await new Promise((r) => setTimeout(r, 80));
-  const stQueue = engine.state();
-  assert.equal(stQueue.telemetry.queuedUploads, 2);
-  assert.equal(stQueue.telemetry.pendingSyncCount, 3);
-  releaseAll();
+  try {
+    // Poll until the queue settles instead of a fixed 80ms window, and release
+    // the barrier even when an assertion fails so the file process can exit.
+    const queueDeadline = Date.now() + 5000;
+    let stQueue = engine.state();
+    while (stQueue.telemetry.queuedUploads !== 2 && Date.now() < queueDeadline) {
+      await new Promise((r) => setTimeout(r, 10));
+      stQueue = engine.state();
+    }
+    assert.equal(stQueue.telemetry.queuedUploads, 2, 'dois uploads devem estar na fila do pool');
+    assert.equal(stQueue.telemetry.pendingSyncCount, 3);
+  } finally {
+    releaseAll();
+  }
   await Promise.all(reqs);
 });

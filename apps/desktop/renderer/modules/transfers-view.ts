@@ -278,17 +278,22 @@ namespace TeleVaultUI {
     }
 
     private async _retryPart(item: TransferActivityItem, part: ResolvedPartItem): Promise<void> {
+      if (item.id == null) return;
       const fn = this._ipc.raw.retentarParteTransferencia;
-      if (!fn || item.id == null) {
-        this._toast.show('Reenvio de parte indisponível no momento.', true);
+      if (!fn) {
+        // Bridge missing: say so instead of a success toast for a no-op.
+        this._toast.show('Reenvio de parte não disponível nesta versão.', true);
         return;
       }
+      // `_ipc.call` returns null when the handler answers ok:false and shows the
+      // handler's own error text inline; only a real success earns the toast.
       const res = await this._ipc.call(null, 'retentarParteTransferencia', String(item.id), part.partIndex);
       if (res === null) {
-        this._toast.show('Não foi possível solicitar o reenvio da parte.', true);
+        this._toast.show('Não foi possível reenviar esta parte.', true);
         return;
       }
-      this._toast.show(`Reenvio da parte ${part.displayNumber} solicitado.`);
+      this._toast.show(`Parte ${part.displayNumber} será reenviada.`);
+      await this._pollState();
     }
 
     private async _togglePauseTransfer(item: TransferActivityItem, pause: boolean): Promise<void> {

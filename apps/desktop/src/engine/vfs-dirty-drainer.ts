@@ -348,6 +348,7 @@ export class VfsDirtyDrainer {
           const fresh = this._collectFreshEntries(raw, state.attempted);
           this._applyRefillResult(state, raw.length, fresh);
         } catch (err) {
+          this._failedInRun = true;
           const msg = err instanceof Error ? err.message : String(err);
           this._opts.log?.(`[vfs-drain] falha ao reescanear vfsMeta: ${msg}`);
           state.exhausted = true;

@@ -115,6 +115,7 @@ interface ActiveItem {
   _changedAt?: number;
   paused?: boolean;
   manualPaused?: boolean;
+  queued?: boolean;
   id?: string;
   path?: string;
   botName?: string;
@@ -133,7 +134,7 @@ function summarizeTransfers(webdavServer: { active?: Map<string, ActiveItem>; ac
     if (!item || (item.type !== 'enviando' && item.type !== 'baixando')) continue;
     const stalled = item._changedAt && (now - (item._changedAt as number) > 3000);
     transferSpeedBps += stalled ? 0 : (item.speedBps as number || 0);
-    if (item.type === 'enviando') activeUploads++;
+    if (item.type === 'enviando' && !item.queued) activeUploads++;
   }
   const queuedUploads = Array.isArray(webdavServer?._uploadQueue) ? webdavServer._uploadQueue.length : 0;
   return { transferSpeedBps: Math.round(transferSpeedBps), activeUploads, queuedUploads };
@@ -150,6 +151,7 @@ export interface VisibleActivityItem {
   speedBps: number;
   paused?: boolean;
   manualPaused?: boolean;
+  queued?: boolean;
   botName?: string;
   error?: string;
   partsState?: PartProgressState[];
@@ -176,6 +178,7 @@ export function projectVisibleActivity(
       };
       if (typeof a.paused === 'boolean') projected.paused = a.paused;
       if (typeof a.manualPaused === 'boolean') projected.manualPaused = a.manualPaused;
+      if (typeof a.queued === 'boolean') projected.queued = a.queued;
       if (a.botName) projected.botName = a.botName;
       if (a.error) projected.error = a.error;
       if (Array.isArray(a.partsState)) {

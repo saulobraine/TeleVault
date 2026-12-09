@@ -126,6 +126,28 @@ export async function handleCancelarTransferencia(ctx: IpcContext, id: string): 
   return { ok: false, error: 'Servidor não disponível ou não suporta cancelamento.' };
 }
 
+export async function handleRetentarParteTransferencia(
+  ctx: IpcContext,
+  id: string,
+  partIndex: number,
+): Promise<{ ok: boolean; error?: string }> {
+  if (!Number.isInteger(partIndex) || partIndex < 0) {
+    return { ok: false, error: 'Índice de parte inválido.' };
+  }
+  const server = ctx.engine.server;
+  if (!server || typeof server.retryTransferPart !== 'function') {
+    return {
+      ok: false,
+      error: 'Reenvio de uma parte isolada não é suportado: a parte já foi descartada. Use "Sincronizar" para reenviar o arquivo a partir do checkpoint.',
+    };
+  }
+  const retried = server.retryTransferPart(id, partIndex);
+  if (!retried) {
+    return { ok: false, error: `Não foi possível reenviar a parte ${partIndex + 1}: a transferência não está mais ativa.` };
+  }
+  return { ok: true };
+}
+
 export async function handleExportarLogs(ctx: IpcContext): Promise<{ ok: boolean; path?: string; error?: string }> {
   try {
     const { filePath } = await dialog.showSaveDialog(ctx.bootstrap._mainWindow!, {

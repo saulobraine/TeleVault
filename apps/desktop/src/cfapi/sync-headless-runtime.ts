@@ -9,9 +9,9 @@
 //    Ordinary local files are pushed through a throwaway loopback DriveServer ->
 //    CfApiRemoteBridge PUT with expected-index-version CAS. That path is the only
 //    validated channel; TelegramStorage is used solely as DriveServer storage.
-//  - Old Telegram parts are preserved during PUT (preserveReplacedParts) and the
-//    previous index message/parts are never deleted here: publication only adds a
-//    new encrypted index. On ambiguous/conflicting outcome parts are retained.
+//  - Old Telegram parts are preserved during PUT (preserveReplacedParts) and reaped
+//    synchronously in finalize only after publication is confirmed (or on a
+//    definitive conflict); on an ambiguous outcome every part is retained.
 //  - Channel auto-delete is never mutated: preview never calls SetHistoryTTL and
 //    execute performs a read-only TTL inspection, failing closed when active/unknown.
 //  - SINGLE-WRITER / SERIALIZED CHANNEL ONLY. Telegram has no server-side
@@ -81,6 +81,7 @@ export interface LocalFileEntry {
 export interface HeadlessTelegram {
   findLatestIndex(knownMsgId: number | null, masterKey: Buffer): Promise<FindIndexResult | null>;
   backupIndex(json: IndexJson, tmpDir: string, masterKey: Buffer, oldMsgId?: number | null): Promise<number>;
+  deleteMessages?: (ids: number[], ref?: ChatRef | null) => Promise<void>;
   disconnect(): Promise<void>;
 }
 
@@ -264,6 +265,36 @@ function boundedJson(filePath: string): IndexJson | null {
     return JSON.parse(fs.readFileSync(filePath, 'utf8')) as IndexJson;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Deletes parts that a confirmed publication (or a definitive conflict) left
+ * unreferenced. Failures are logged and retained parts stay reported; the
+ * publication outcome itself never changes because reaping failed.
+ */
+export async function reapHeadlessParts(
+  telegram: HeadlessTelegram,
+  tempDir: string,
+  referenceJson: IndexJson,
+  candidates: readonly IndexPart[],
+  log: (...args: unknown[]) => void,
+): Promise<void> {
+  if (!candidates.length) return;
+  if (typeof telegram.deleteMessages !== 'function') {
+    log(`headless: deleção de partes substituídas indisponível (deleteMessages ausente); ${candidates.length} parte(s) retidas para reaper posterior.`);
+    return;
+  }
+  try {
+    const referenceIndex = new IndexStore(path.join(tempDir, 'headless-reap-index.json'));
+    referenceIndex.fromJSON(referenceJson);
+    const storage = { deleteMessages: telegram.deleteMessages } as unknown as WebdavStorage;
+    const failedParts = await deleteOrphanParts(storage, referenceIndex, log, [...candidates]);
+    if (failedParts.length > 0) {
+      log(`headless: ${failedParts.length} parte(s) substituídas não foram apagadas; retenção registrada para reaper posterior.`);
+    }
+  } catch (err) {
+    log('headless: reaper de partes substituídas falhou:', err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -540,7 +571,13 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
     let currentRemoteJson = remoteJson;
     for (let attempt = 0; attempt < 3; attempt++) {
       const plan = planPublication(currentRemoteJson, touchedList);
-      if (plan.status === 'conflict') return { status: 'conflict', path: plan.path, reason: plan.reason };
+      if (plan.status === 'conflict') {
+        // Definitive conflict: our uploaded parts were never published; reap them
+        // against the remote index that caused the conflict. Ambiguous outcomes
+        // below retain everything.
+        await reapHeadlessParts(opts.telegram, opts.tempDir, currentRemoteJson, touchedList.flatMap((item) => item.uploadedNode.parts ?? []), log);
+        return { status: 'conflict', path: plan.path, reason: plan.reason };
+      }
 
       let msgId: number;
       try {
@@ -562,6 +599,10 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
         // Publication succeeded: this run must never publish the same touched set twice.
         remoteCache = { msgId, json: plan.json };
         touched.clear();
+        const replacedParts = (currentRemoteJson.nodes ?? [])
+          .filter((node) => plan.touchedPaths.includes(node.path))
+          .flatMap((node) => node.parts ?? []);
+        await reapHeadlessParts(opts.telegram, opts.tempDir, plan.json, replacedParts, log);
         return { status: 'published', msgId, touchedPaths: plan.touchedPaths };
       }
       if (verify.locked || !verify.data || !Array.isArray(verify.data.nodes)) {
@@ -985,8 +1026,8 @@ async function createHeadlessUploadRuntimeImpl(
       getVaultEpoch: () => 1,
       getPartSizeMib: () => opts.partSizeMib,
       checkpointDir: path.join(tempDir, 'checkpoints'),
-      // Retain replaced Telegram parts; publication is confirmed before any cleanup,
-      // and we never delete parts in the headless flow.
+      // Retain replaced Telegram parts during PUT; finalize reaps them only after
+      // publication is confirmed (see reapHeadlessParts).
       preserveReplacedParts: true,
       log,
     });

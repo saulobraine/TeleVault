@@ -176,16 +176,24 @@ test('TelemetryCollector reflete queda de pendingSyncCount ao marcar Dirty:false
     nativePendingOps: 0,
   };
 
+  const pollPendingSyncCount = async (expected) => {
+    const deadline = Date.now() + 5000;
+    let snapshot = collector.collect(opts);
+    while (snapshot.pendingSyncCount !== expected && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+      snapshot = collector.collect(opts);
+    }
+    return snapshot;
+  };
+
   collector.collect(opts);
-  await new Promise((r) => setTimeout(r, 100));
-  const before = collector.collect(opts);
+  const before = await pollPendingSyncCount(1);
   assert.equal(before.pendingSyncCount, 1);
 
   markVfsEntryClean(item.metaPath);
   collector._pendingVfsScanAt = 0; // bypass 3s throttle for test
   collector.collect(opts);
-  await new Promise((r) => setTimeout(r, 100));
-  const after = collector.collect(opts);
+  const after = await pollPendingSyncCount(0);
   assert.equal(after.pendingSyncCount, 0);
 });
 
@@ -265,21 +273,62 @@ test('VfsDirtyDrainer respeita getMaxConcurrent > 4 (ex.: 8) e escala dinamicame
   t.after(() => drainer.stop());
 
   const drainPromise = drainer.trigger();
-  await new Promise((r) => setTimeout(r, 25));
-  assert.equal(inFlight, 1);
+  // Poll until the condition settles instead of fixed sleeps: under suite load
+  // a fixed 25ms window may elapse before the scan starts the first upload.
+  // The explicit ceiling keeps a stalled drainer visible as a failure.
+  const settleCeilingMs = 5000;
+  const settleStartedAt = Date.now();
+  while (inFlight < 1 && Date.now() - settleStartedAt < settleCeilingMs) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(inFlight, 1, 'primeiro upload deve iniciar dentro do teto de espera');
 
   limit = 8;
   drainer.notifyConcurrencyChange();
-  await new Promise((r) => setTimeout(r, 25));
-  assert.equal(inFlight, 8);
+  const scaledAt = Date.now();
+  while (inFlight < 8 && Date.now() - scaledAt < settleCeilingMs) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(inFlight, 8, 'notifyConcurrencyChange deve escalar dentro do teto de espera');
   assert.equal(peakInFlight, 8);
 
-  while (gates.length > 0 || inFlight > 0) {
+  const drainDeadline = Date.now() + settleCeilingMs;
+  while ((gates.length > 0 || inFlight > 0) && Date.now() < drainDeadline) {
     while (gates.length > 0) gates.shift()();
     await new Promise((r) => setTimeout(r, 10));
   }
+  assert.equal(inFlight, 0, 'uploads gated devem terminar dentro do teto de espera');
   await drainPromise;
   for (const item of items) {
     assert.equal(JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty, false);
   }
+});
+
+test('falha na reposicao (refill) agenda retry e nao abandona itens restantes', async (t) => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-refill-'));
+  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+  const items = [];
+  for (let i = 0; i < 4; i++) items.push(createVfsFixture(cacheDir, ['：webdav{60LBI}', `f${i}.bin`], 'x', { Dirty: true }));
+  let scanCalls = 0;
+  const drainer = new VfsDirtyDrainer({
+    getCacheDir: () => cacheDir,
+    batchSize: 2,
+    retryBaseMs: 10,
+    retryMaxMs: 10,
+    scanEntries: async () => {
+      scanCalls++;
+      if (scanCalls === 2) throw new Error('worker-spawn-failed');
+      return items
+        .filter((item) => JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty)
+        .slice(0, 2)
+        .map((item, idx) => ({ metaPath: item.metaPath, dataPath: item.dataPath, remotePath: `/f${idx}.bin` }));
+    },
+    uploadFile: async () => {},
+    log: () => {},
+  });
+  t.after(() => drainer.stop());
+  await drainer.trigger();
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    if (items.every((item) => JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty === false)) break;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(scanCalls >= 3, true, 'retry deve reescanear apos a falha de refill');
+  for (const item of items) assert.equal(JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty, false);
 });

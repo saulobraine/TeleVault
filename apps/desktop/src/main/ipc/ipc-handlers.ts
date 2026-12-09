@@ -25,6 +25,7 @@ import {
   handlePausarTransferencia,
   handleRetomarTransferencia,
   handleCancelarTransferencia,
+  handleRetentarParteTransferencia,
   handleExportarLogs,
   handleAuditoriaEventos,
   handleAuditoriaVerificar,
@@ -274,6 +275,7 @@ export function setupIpcHandlers(
   register('pausarTransferencia', async (id: string) => handlePausarTransferencia(ctx, id));
   register('retomarTransferencia', async (id: string) => handleRetomarTransferencia(ctx, id));
   register('cancelarTransferencia', async (id: string) => handleCancelarTransferencia(ctx, id));
+  register('retentarParteTransferencia', async (id: string, partIndex: number) => handleRetentarParteTransferencia(ctx, id, partIndex));
 
   // Logs
   register('exportarLogs', async () => handleExportarLogs(ctx));
