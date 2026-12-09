@@ -482,12 +482,12 @@ export class SyncJobService {
         this._touch(job);
       }
     }
+    const successes = job.items.filter((item) => isSuccessfulItemState(item.state)).length;
     if (job.cancelRequested || this._stopping) {
       this._markQueuedCancelled(job);
-      job.state = 'cancelled';
+      job.state = successes === job.items.length ? 'completed' : 'cancelled';
     }
     if (!job.cancelRequested && !this._stopping) {
-      const successes = job.items.filter((item) => item.state === 'done' || item.state === 'placeholder-created' || item.state === 'unchanged').length;
       const failures = job.items.some((item) => item.state === 'failed');
       const skipped = job.items.some((item) => ['conflict', 'skipped-unknown', 'vanished', 'hydrate-explicit-only'].includes(item.state));
       job.state = failures && successes === 0 ? 'failed' : failures || skipped ? 'partial' : 'completed';
