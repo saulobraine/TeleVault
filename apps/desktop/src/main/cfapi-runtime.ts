@@ -18,6 +18,7 @@ import { diskEntryToSnapshotEntry, indexNodeEntry, localIndexEntryFromNode } fro
 import type { SyncMetadataProbe, SyncPlanRequest, SyncPlannerSnapshot, SyncSnapshotEntry } from '../cfapi/sync-planner';
 import type { SidecarLifecycleEvent } from '../cfapi/lifecycle';
 import { CfApiRemoteBridge } from '../cfapi/upload-bridge';
+import { clampTransfers } from '../tuning';
 import { createWatchFs } from '../cfapi/watch-fs';
 import { SyncJournalStore } from '../cfapi/sync-journal';
 import { PeriodicLocalScanner } from '../cfapi/periodic-scan';
@@ -275,6 +276,9 @@ export class CfApiRuntime {
       baseUrl: `http://127.0.0.1:${server.port}`,
       token: server.token ?? '',
       send: (cmd) => manager.sendCommand(cmd),
+      // The backstop divides its throughput floor across concurrent uploads, so
+      // it must know the same parallelism the user configured.
+      maxConcurrent: clampTransfers(this._engine.config?.transfersSimultaneas),
       log: this._cfg.log,
     });
 
