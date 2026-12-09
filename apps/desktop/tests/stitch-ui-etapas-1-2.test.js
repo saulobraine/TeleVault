@@ -654,4 +654,80 @@ test('Etapa 2 Transferencias: layout Stitch, sanfona expansivel com partsState e
   harness.byId.get('pauseAllBtn').click();
   await new Promise((r) => setImmediate(r));
   assert.ok(runtime.calls.some((c) => c.method === 'pausarTransferencia'));
+
+  // Rótulo/estado derivam do estado real (manualPaused), não de flag local
+  const pauseLabel = () => harness.byId.get('pauseAllLabel').textContent;
+  const pauseBtn = () => harness.byId.get('pauseAllBtn');
+  const baseState = {
+    status: 'montado',
+    vault: { status: 'desbloqueado', canRemember: true, remembered: false, remoteLocked: false },
+    stats: { bytes: 1024, files: 1, dirs: 1 },
+    partSizeMib: 20,
+    telemetry: { transferSpeedBps: 12_000_000 },
+    transferHistory: [],
+  };
+  const transfer = (id, manualPaused) => ({ id, type: 'enviando', name: id + '.txt', path: '/' + id + '.txt', done: 1, total: 10, speedBps: 1000, paused: manualPaused, manualPaused });
+
+  runtime.emitState({ ...baseState, activity: [transfer('tx-a', true), transfer('tx-b', true)] });
+  assert.equal(pauseLabel(), 'Retomar tudo', 'tudo pausado no estado real deve mostrar Retomar tudo');
+  assert.equal(pauseBtn().getAttribute('aria-pressed'), 'true');
+  assert.equal(pauseBtn().disabled, false);
+
+  runtime.emitState({ ...baseState, activity: [transfer('tx-a', true), transfer('tx-b', false)] });
+  assert.equal(pauseLabel(), 'Pausar tudo', 'pausa mista não é pausa-geral');
+  assert.equal(pauseBtn().getAttribute('aria-pressed'), 'false');
+
+  runtime.emitState({ ...baseState, activity: [] });
+  assert.equal(pauseBtn().disabled, true, 'sem itens pausáveis o botão fica desabilitado');
+  assert.equal(pauseLabel(), 'Pausar tudo');
+});
+
+test('Pausar tudo não inverte o rótulo quando pausarTransferencia falha', async () => {
+  const failingHarness = createDomHarness();
+  const failingRuntime = loadRendererRuntime(failingHarness, {
+    async pausarTransferencia() { return { ok: false, error: 'Servidor não disponível.' }; },
+  });
+  await new Promise((r) => setImmediate(r));
+
+  failingRuntime.emitState({
+    status: 'montado',
+    vault: { status: 'desbloqueado', canRemember: true, remembered: false, remoteLocked: false },
+    stats: { bytes: 1024, files: 1, dirs: 1 },
+    partSizeMib: 20,
+    telemetry: { transferSpeedBps: 12_000_000 },
+    transferHistory: [],
+    activity: [{ id: 'tx-1', type: 'enviando', name: 'tx-1.txt', path: '/tx-1.txt', done: 1, total: 10, speedBps: 1000, paused: false, manualPaused: false }],
+  });
+
+  failingHarness.byId.get('pauseAllBtn').click();
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+
+  assert.equal(failingHarness.byId.get('pauseAllLabel').textContent, 'Pausar tudo', 'falha no IPC não pode virar Retomar tudo');
+  assert.equal(failingHarness.byId.get('pauseAllBtn').getAttribute('aria-pressed'), 'false');
+});
+
+test('Pausar transferência trata ok:false de domínio como falha, sem toast de sucesso', async () => {
+  const harness = createDomHarness();
+  const runtime = loadRendererRuntime(harness, {
+    async pausarTransferencia() { return { ok: true, data: { ok: false, error: 'Servidor não disponível.' } }; },
+  });
+  await new Promise((r) => setImmediate(r));
+
+  const item = { id: 'tx-9', type: 'enviando', name: 'tx-9.txt', path: '/tx-9.txt', done: 1, total: 10, speedBps: 1000, paused: false, manualPaused: false };
+  runtime.emitState({
+    status: 'montado',
+    vault: { status: 'desbloqueado', canRemember: true, remembered: false, remoteLocked: false },
+    stats: { bytes: 1024, files: 1, dirs: 1 },
+    partSizeMib: 20,
+    telemetry: { transferSpeedBps: 12_000_000 },
+    transferHistory: [],
+    activity: [item],
+  });
+
+  harness.byId.get('pauseAllBtn').click();
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+
+  const toaster = harness.doc.querySelector('.tv-toaster');
+  assert.ok(toaster && toaster.textContent.includes('Não foi possível pausar as transferências.'), `esperava toast de erro, veio: ${toaster ? toaster.textContent : '(sem toast)'}`);
+  assert.equal(harness.byId.get('pauseAllLabel').textContent, 'Pausar tudo');
 });

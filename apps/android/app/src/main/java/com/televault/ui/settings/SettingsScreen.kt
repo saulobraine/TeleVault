@@ -2,7 +2,9 @@ package com.televault.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,7 +14,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -20,20 +25,25 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.televault.ui.components.AppBottomBar
+import com.televault.ui.components.TeleVaultAdaptiveScaffold
 import com.televault.ui.components.ButtonVariant
 import com.televault.ui.components.InfoRow
 import com.televault.ui.components.SectionHeader
@@ -56,10 +66,10 @@ fun SettingsScreen(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
 
-    Scaffold(
-        containerColor = TeleVaultColors.Background,
+    TeleVaultAdaptiveScaffold(
+        currentRoute = "settings",
+        onNavigate = onNavigate,
         topBar = { TeleVaultTopBar(title = "Ajustes", subtitle = "Configurações do cofre e da rede") },
-        bottomBar = { AppBottomBar(currentRoute = "settings", onNavigate = onNavigate) },
     ) { padding ->
         Column(
             modifier = Modifier
@@ -69,31 +79,33 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            SectionHeader(title = "ARMAZENAMENTO", subtitle = "Cache e concorrência")
+            SectionHeader(title = "ARMAZENAMENTO", subtitle = "Cache local")
+            SubCard {
+                PresetDropdownRow(
+                    label = "Cache local",
+                    value = settings.cacheGb,
+                    options = listOf(1, 5, 10, 20, 50),
+                    format = { it.toString() + " GB" },
+                    onSelect = viewModel::setCacheGb,
+                )
+            }
+
+            SectionHeader(title = "TRANSFERÊNCIAS", subtitle = "Concorrência e conexão")
             SubCard {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SettingIconRow(Icons.Default.Storage, "Cache local", "${settings.cacheGb} GB")
-                    Slider(
-                        value = settings.cacheGb.toFloat(),
-                        onValueChange = { viewModel.setCacheGb(it.toInt()) },
-                        valueRange = 1f..50f,
-                        steps = 48,
+                    StepperRow(
+                        label = "Uploads simultâneos",
+                        value = settings.uploadConcurrency,
+                        range = 1..10,
+                        onChange = viewModel::setUploadConcurrency,
+                    )
+                    StepperRow(
+                        label = "Downloads simultâneos",
+                        value = settings.downloadConcurrency,
+                        range = 1..10,
+                        onChange = viewModel::setDownloadConcurrency,
                     )
                     TeleVaultDivider()
-                    SettingIconRow(Icons.Default.Backup, "Uploads simultâneos", "${settings.uploadConcurrency}")
-                    Slider(
-                        value = settings.uploadConcurrency.toFloat(),
-                        onValueChange = { viewModel.setUploadConcurrency(it.toInt()) },
-                        valueRange = 1f..10f,
-                        steps = 8,
-                    )
-                    SettingIconRow(Icons.Default.Sync, "Downloads simultâneos", "${settings.downloadConcurrency}")
-                    Slider(
-                        value = settings.downloadConcurrency.toFloat(),
-                        onValueChange = { viewModel.setDownloadConcurrency(it.toInt()) },
-                        valueRange = 1f..10f,
-                        steps = 8,
-                    )
                     ToggleRow(
                         title = "Conexão dedicada para mídia",
                         subtitle = "Usa um segundo datacenter para downloads pesados",
@@ -131,12 +143,12 @@ fun SettingsScreen(
                         onCheckedChange = { viewModel.setAutoSync(it) },
                     )
                     if (settings.autoSync) {
-                        SettingIconRow(Icons.Default.Sync, "Intervalo", "${settings.syncIntervalMinutes} min")
-                        Slider(
-                            value = settings.syncIntervalMinutes.toFloat(),
-                            onValueChange = { viewModel.setSyncInterval(it.toInt()) },
-                            valueRange = 15f..360f,
-                            steps = 22,
+                        PresetDropdownRow(
+                            label = "Intervalo",
+                            value = settings.syncIntervalMinutes,
+                            options = listOf(15, 30, 60, 120, 360),
+                            format = { it.toString() + " min" },
+                            onSelect = viewModel::setSyncInterval,
                         )
                     }
                     TeleVaultDivider()
@@ -173,12 +185,12 @@ fun SettingsScreen(
                         onCheckedChange = { viewModel.setAutoLock(it) },
                     )
                     if (settings.autoLock) {
-                        SettingIconRow(Icons.Default.Lock, "Tempo de inatividade", "${settings.autoLockMinutes} min")
-                        Slider(
-                            value = settings.autoLockMinutes.toFloat(),
-                            onValueChange = { viewModel.setAutoLockMinutes(it.toInt()) },
-                            valueRange = 1f..30f,
-                            steps = 28,
+                        PresetDropdownRow(
+                            label = "Tempo de inatividade",
+                            value = settings.autoLockMinutes,
+                            options = listOf(1, 5, 10, 15, 30),
+                            format = { it.toString() + " min" },
+                            onSelect = viewModel::setAutoLockMinutes,
                         )
                     }
                     TeleVaultDivider()
@@ -232,6 +244,67 @@ fun SettingsScreen(
             }
 
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun StepperRow(
+    label: String,
+    value: Int,
+    range: IntRange,
+    onChange: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(label, style = TeleVaultTypography.BodyMedium, color = TeleVaultColors.OnBackground, modifier = Modifier.weight(1f))
+        IconButton(onClick = { onChange(value - 1) }, enabled = value > range.first) {
+            Icon(Icons.Default.Remove, contentDescription = "Diminuir " + label, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(
+            value.toString(),
+            style = TeleVaultTypography.MonoSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.width(28.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        IconButton(onClick = { onChange(value + 1) }, enabled = value < range.last) {
+            Icon(Icons.Default.Add, contentDescription = "Aumentar " + label, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun PresetDropdownRow(
+    label: String,
+    value: Int,
+    options: List<Int>,
+    format: (Int) -> String,
+    onSelect: (Int) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(label, style = TeleVaultTypography.BodyMedium, color = TeleVaultColors.OnBackground, modifier = Modifier.weight(1f))
+        Box {
+            TextButton(onClick = { open = true }) {
+                Text(format(value), style = TeleVaultTypography.MonoSmall, color = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Default.ArrowDropDown, contentDescription = "Escolher " + label, tint = MaterialTheme.colorScheme.primary)
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                options.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(format(option)) },
+                        onClick = { open = false; onSelect(option) },
+                    )
+                }
+            }
         }
     }
 }

@@ -30,6 +30,7 @@ namespace TeleVaultUI {
       this._dom.byId('btnCancelQr')!.onclick = () => this.loadChats();
       this._dom.byId('btnSaveChats')!.onclick = () => this._saveChats();
       this._dom.byId<HTMLInputElement>('optSyncAuto')!.onchange = () => this._ipc.call(null, 'salvarSync', { conversas: [], auto: this._dom.byId<HTMLInputElement>('optSyncAuto')!.checked });
+      this._dom.byId<HTMLInputElement>('optSyncPause')!.onchange = () => this._ipc.call(null, 'definirPausaGlobal', this._dom.byId<HTMLInputElement>('optSyncPause')!.checked);
       this._dom.byId('btnSyncNow')!.onclick = () => this._syncNow();
       this._dom.byId('btnCheckPending')!.onclick = () => this._checkPending();
       this._dom.byId('btnSyncPending')!.onclick = () => this._dom.byId('btnSyncNow')!.click();
@@ -104,6 +105,8 @@ namespace TeleVaultUI {
       this._updateSelectedCount(sy.marcadas || 0);
       const autoChk = this._dom.byId<HTMLInputElement>('optSyncAuto')!;
       if (document.activeElement !== autoChk) autoChk.checked = sy.auto;
+      const pauseChk = this._dom.byId<HTMLInputElement>('optSyncPause')!;
+      if (document.activeElement !== pauseChk) pauseChk.checked = !!sy.pausado;
     }
 
     private _formatSyncStatusText(sy: SyncState): string {
@@ -199,6 +202,8 @@ namespace TeleVaultUI {
     private _toggleChat(chat: ChatInfo, rowLabel: HTMLElement, checked: boolean): void {
       chat.on = checked;
       rowLabel.classList.toggle('unselected', !chat.on);
+      const dirLbl = rowLabel.querySelector('.chat-right-lbl');
+      if (dirLbl) dirLbl.textContent = chat.kind === 'salvas' ? 'E2EE' : (checked ? 'Ativo' : 'Pausado');
       this._refreshChatCounts();
     }
 
@@ -231,8 +236,8 @@ namespace TeleVaultUI {
     }
 
     private async _syncNow(): Promise<void> {
-      if (this._chats && !(await this._ipc.call(this._dom.byId('btnSyncNow'), 'salvarSync', { conversas: this._selectedPayload() }))) return;
       if (this._chats && !this._chats.some((c) => c.on)) return this._toast.show('Marque pelo menos uma conversa.', true);
+      if (this._chats && !(await this._ipc.call(this._dom.byId('btnSyncNow'), 'salvarSync', { conversas: this._selectedPayload() }))) return;
       if (await this._ipc.call(this._dom.byId('btnSyncNow'), 'sincronizar')) {
         this._toast.show('Sincronizando... os arquivos vão aparecendo na pasta Telegram da unidade.');
       }

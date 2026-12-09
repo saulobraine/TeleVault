@@ -53,6 +53,7 @@ export class FolderChannelSync {
     const node = this.index.get(top);
     if (!node || node.type !== 'dir') return null;
     const entry = this.entryFor(top);
+    if (entry?.paused) return null;
     if (entry && !entry.off) return entry.ref;
     return (await this._createChannelEntry(top)).ref;
   }
@@ -164,6 +165,7 @@ export class FolderChannelSync {
     const node = this.index.get(top);
     if (!node || node.type !== 'dir') return;
     const entry = this.entryFor(top);
+    if (entry?.paused) return;
     const ref = entry && !entry.off ? entry.ref : (await this._createChannelEntry(top)).ref;
     await this.relocateFolder(top, ref);
   }
@@ -204,14 +206,26 @@ export class FolderChannelSync {
     if (this.index.get(entry.path) && this.entryFor(entry.path) !== entry) {
       throw new Error(`Já existe outra pasta ${entry.path}. Renomeie ela primeiro.`);
     }
+    const wasPaused = entry.paused === true;
     entry.off = false;
-    entry.lastId = 0;
+    entry.paused = false;
+    if (!wasPaused) entry.lastId = 0;
     entry.at = Date.now();
     this.index.mkdirp(entry.path, true);
     this.index.changed();
     return entry;
   }
 
+  pause(key: string): FolderChannelEntry {
+    const entry = this.folderMap()[key];
+    if (!entry) throw new Error('Pasta não encontrada.');
+    if (entry.apagado) throw new Error('Esse canal foi apagado no Telegram.');
+    entry.off = true;
+    entry.paused = true;
+    entry.at = Date.now();
+    this.index.changed();
+    return entry;
+  }
   list(): Array<{ chave: string; path: string; title: string; off: boolean; apagado: boolean; arquivos: number; bytes: number }> {
     return Object.entries(this.folderMap())
       .map(([k, e]) => ({

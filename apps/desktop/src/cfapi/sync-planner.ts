@@ -352,6 +352,16 @@ function classify(
       }
       return { status: 'download-placeholder-eligible', reason: 'remote-only-file-needs-metadata-placeholder' };
     }
+    // Local delete vs remote edit since base is a conflict, not a silent vanish:
+    // the remote side moved after the common base, so dropping the item would
+    // lose the divergence. Unchanged remote keeps the vanished classification.
+    if (direction === 'local-to-cloud' && !local && base && base.exists !== false && remote && remote.metadataKnown !== false) {
+      const remoteBaseFingerprint = fingerprint(base.remoteBase) ?? fingerprint(base);
+      const remoteFingerprint = fingerprint(remote);
+      if (remoteFingerprint && remoteBaseFingerprint && remoteFingerprint !== remoteBaseFingerprint) {
+        return { status: 'conflict', reason: 'remote-changed-local-deleted' };
+      }
+    }
     return { status: 'vanished', reason: 'local-path-missing-at-snapshot-or-probe' };
   }
   if (probe.exists !== true) return { status: 'skipped-unknown', reason: 'placeholder-existence-unknown' };
@@ -369,7 +379,15 @@ function classify(
     if (!local || local.exists !== true) return { status: 'skipped-unknown', reason: 'local-snapshot-missing' };
     if (probe.isPlaceholder !== false) return { status: 'skipped-unknown', reason: 'local-source-is-not-confirmed-ordinary-file' };
     if (!localFp) return { status: 'skipped-unknown', reason: 'local-fingerprint-incomplete' };
-    if (!remote) return { status: 'upload-eligible', reason: 'remote-entry-absent' };
+    if (!remote) {
+      // A real common base changes the meaning of absence: the remote entry was
+      // deleted or renamed since base. Local edits then conflict instead of
+      // silently resurrecting the old path; unchanged local stays unchanged.
+      if (!base || base.exists === false) return { status: 'upload-eligible', reason: 'remote-entry-absent' };
+      if (!localBaseFp || !remoteBaseFp) return { status: 'conflict', reason: 'different-sides-without-common-base' };
+      if (localFp === localBaseFp) return { status: 'unchanged', reason: 'remote-entry-deleted-local-unchanged' };
+      return { status: 'conflict', reason: 'remote-deleted-local-changed' };
+    }
     if (!remoteFp) return { status: 'skipped-unknown', reason: 'remote-fingerprint-incomplete' };
     if (localFp === remoteFp) return { status: 'unchanged', reason: 'local-and-remote-fingerprint-match' };
     if (!localBaseFp || !remoteBaseFp) return { status: 'conflict', reason: 'different-sides-without-common-base' };
@@ -378,7 +396,10 @@ function classify(
     if (localChanged && remoteChanged) return { status: 'conflict', reason: 'both-sides-changed-from-base' };
     if (localChanged) return { status: 'upload-eligible', reason: 'local-changed-remote-still-at-base' };
     if (remoteChanged) return { status: 'unchanged', reason: 'remote-only-change-not-uploaded-in-this-direction' };
-    return { status: 'conflict', reason: 'fingerprints-disagree-with-base' };
+    // Neither side moved from its own recorded base: the fingerprint
+    // divergence is the known base divergence (e.g. legacy nodes carrying
+    // commit-time mtime instead of source mtime), not a new conflict.
+    return { status: 'unchanged', reason: 'both-sides-at-recorded-bases' };
   }
 
   if (!remote) return { status: 'skipped-unknown', reason: 'remote-index-entry-absent' };

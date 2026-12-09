@@ -80,6 +80,7 @@ fun VaultScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var showRemoveDialog by rememberSaveable { mutableStateOf(false) }
+    var showChangePassword by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(state.successMessage, state.error) {
         val msg = state.successMessage ?: state.error
@@ -122,6 +123,7 @@ fun VaultScreen(
                     onCreate = {},
                     onNavigate = onNavigate,
                     onLock = viewModel::lock,
+                    onChangePassword = { showChangePassword = true },
                     onExport = viewModel::exportKey,
                     onImport = viewModel::importKey,
                     onBiometric = viewModel::setBiometric,
@@ -142,6 +144,16 @@ fun VaultScreen(
             },
         )
     }
+
+    if (showChangePassword) {
+        ChangePasswordDialog(
+            onDismiss = { showChangePassword = false },
+            onConfirm = { current, newPassword, confirm ->
+                showChangePassword = false
+                viewModel.changePassword(current, newPassword, confirm)
+            },
+        )
+    }
 }
 
 @Composable
@@ -156,7 +168,7 @@ private fun StatusCard(state: VaultViewModel.State) {
         ) {
             Box(
                 modifier = Modifier
-                    .size(72.dp)
+                    .size(88.dp)
                     .clip(TeleVaultShapes.Full)
                     .background(
                         when {
@@ -179,7 +191,7 @@ private fun StatusCard(state: VaultViewModel.State) {
                         unlocked -> TeleVaultColors.Success
                         else -> TeleVaultColors.Error
                     },
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(64.dp),
                 )
             }
             Text(
@@ -313,6 +325,7 @@ private fun UnlockedActions(
     onCreate: () -> Unit,
     onNavigate: (String) -> Unit,
     onLock: () -> Unit,
+    onChangePassword: () -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
     onBiometric: (Boolean) -> Unit,
@@ -331,6 +344,13 @@ private fun UnlockedActions(
                 TeleVaultButton(
                     text = "Bloquear cofre",
                     onClick = onLock,
+                    variant = ButtonVariant.Outline,
+                    fullWidth = true,
+                    leadingIcon = Icons.Default.Lock,
+                )
+                TeleVaultButton(
+                    text = "Trocar senha",
+                    onClick = onChangePassword,
                     variant = ButtonVariant.Outline,
                     fullWidth = true,
                     leadingIcon = Icons.Default.Lock,
@@ -448,3 +468,57 @@ private fun RemoveVaultDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
         containerColor = TeleVaultColors.Surface,
     )
 }
+
+@Composable
+private fun ChangePasswordDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (current: String, newPassword: String, confirm: String) -> Unit,
+) {
+    var current by rememberSaveable { mutableStateOf("") }
+    var newPassword by rememberSaveable { mutableStateOf("") }
+    var confirm by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Trocar senha mestra") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TeleVaultTextField(
+                    value = current,
+                    onValueChange = { current = it },
+                    label = "Senha atual",
+                    placeholder = "••••••••",
+                    leadingIcon = Icons.Default.Lock,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+                )
+                TeleVaultTextField(
+                    value = newPassword,
+                    onValueChange = { newPassword = it },
+                    label = "Nova senha",
+                    placeholder = "Mínimo 8 caracteres",
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+                )
+                StrengthBar(passwordStrength(newPassword))
+                TeleVaultTextField(
+                    value = confirm,
+                    onValueChange = { confirm = it },
+                    label = "Confirmar nova senha",
+                    isError = confirm.isNotEmpty() && confirm != newPassword,
+                    errorText = if (confirm.isNotEmpty() && confirm != newPassword) "As senhas não conferem" else null,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(current, newPassword, confirm) },
+                enabled = current.length >= 4 && newPassword.length >= 8 && confirm == newPassword,
+            ) { Text("Salvar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        containerColor = TeleVaultColors.Surface,
+    )
+}
+

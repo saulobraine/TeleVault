@@ -130,6 +130,7 @@ export async function runSyncPreviewOnlyWithDeps(
     return { status: 'blocked', items: [], reason };
   } finally {
     profile?.masterKey.fill(0);
+    await fs.promises.rm(isolated.path, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -138,7 +139,10 @@ function createIsolatedUserData(): Promise<{ path: string; log: (line: string) =
     const tempRoot = os.tmpdir();
     if (await probeCloudFilesAncestorAsync(tempRoot) !== 'safe-local') throw new Error('temp root is not local');
     const isolatedPath = await fs.promises.mkdtemp(path.join(tempRoot, 'televault-sync-preview-'));
-    if (await probeCloudFilesAncestorAsync(isolatedPath) !== 'safe-local') throw new Error('isolated path is not local');
+    if (await probeCloudFilesAncestorAsync(isolatedPath) !== 'safe-local') {
+      await fs.promises.rm(isolatedPath, { recursive: true, force: true }).catch(() => {});
+      throw new Error('isolated path is not local');
+    }
     const logPath = path.join(isolatedPath, 'preview.log');
     return {
       path: isolatedPath,
@@ -264,6 +268,11 @@ function mapBaseEntries(base: IndexJson | null): SyncSnapshotEntry[] {
   });
 }
 
+/** True when the module is running out of a packaged app.asar tree. */
+export function isPackagedAppPath(appPath: string): boolean {
+  return appPath.split(/[\\/]/).some((segment) => segment.endsWith('.asar'));
+}
+
 export function buildReadOnlySidecarWithDeps(
   isolatedUserDataPath: string,
   runBuild: (args: { crateDir: string; manifestPath: string; cargoTargetDir: string }) => { status: number | null; error?: unknown },
@@ -271,6 +280,7 @@ export function buildReadOnlySidecarWithDeps(
   sourceDir = path.resolve(__dirname, '..', '..', 'vendor', 'televault-cfapi'),
 ): string {
   const crateDir = path.resolve(sourceDir);
+  if (isPackagedAppPath(crateDir)) throw new Error('preview-only-dev-only');
   const manifestPath = path.join(crateDir, 'Cargo.toml');
   const cargoTargetDir = path.join(isolatedUserDataPath, `cargo-target-${process.pid}-${randomUUID()}`);
   const outputExe = path.join(cargoTargetDir, 'release', 'televault-cfapi.exe');

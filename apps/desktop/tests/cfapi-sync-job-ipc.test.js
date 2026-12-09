@@ -370,3 +370,72 @@ test('FilesView sends selected/all preview intent, explicit hydrate, and starts 
   assert.equal(view._driveSyncJobId, 'job');
   assert.equal(view._driveSyncJobActive, true);
 });
+test('FilesView via Object.create renders selective preview and starts plan without constructor fields', async () => {
+  const helpersSource = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-helpers.js'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => `${value} B` } },
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    Map,
+    Set,
+    Date,
+    document: {
+      createElement: () => ({
+        textContent: '', className: '', dataset: {}, checked: false, indeterminate: false,
+        append() {}, replaceChildren() {}, setAttribute() {}, addEventListener() {},
+        classList: { add() {}, remove() {}, toggle() {} },
+      }),
+    },
+    console,
+  };
+  vm.runInNewContext(helpersSource, context, { filename: 'files-helpers.js' });
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  const calls = [];
+  const localRadio = { value: 'local-to-cloud', checked: true };
+  const button = { disabled: false, textContent: '', setAttribute() {}, removeAttribute() {} };
+  const itemHost = { children: [], replaceChildren() { this.children = []; }, append(node) { this.children.push(node); } };
+  view._dom = {
+    byId(selector) {
+      if (selector === 'drive-sync-preview-items') return itemHost;
+      if (selector === 'drive-sync-hydrate') return { checked: false };
+      if (selector === 'btn-preview-drive-sync' || selector === 'btn-start-drive-sync' || selector === 'btn-close-drive-sync' || selector === 'btn-cancel-drive-sync') return button;
+      return null;
+    },
+    query(selector) {
+      return selector.includes('drive-sync-direction') ? localRadio : null;
+    },
+    queryAll() { return []; },
+    setText() {},
+    toggleHidden() {},
+  };
+  view._ipc = { raw: {
+    async previewDriveSync(request) {
+      calls.push(['preview', request]);
+      return { ok: true, data: {
+        status: 'ready', planId: 'plan-2', planRevision: 4, expiresAt: Date.now() + 60_000,
+        direction: 'local-to-cloud', scope: request.scope, hydrate: false, eligibleItems: 2, eligibleBytes: 30,
+        plan: { version: 1, indexRevision: 3, items: [
+          { path: 'Docs/a.pdf', type: 'file', status: 'upload-eligible', reason: '', size: 10 },
+          { path: 'Docs/b.pdf', type: 'file', status: 'upload-eligible', reason: '', size: 20 },
+        ] },
+      } };
+    },
+    async startDriveSyncJob(payload) { calls.push(['start', payload]); return { ok: true, data: { status: 'started', jobId: 'job-2' } }; },
+  } };
+  view._pollDriveSyncJob = async () => {};
+  view._driveSyncScope = { kind: 'all' };
+  view._driveSyncJobActive = false;
+  // _driveSyncExcludedPaths intentionally never initialized: no constructor ran.
+  await view._previewDriveSync();
+  assert.equal(calls[0][0], 'preview');
+  assert.ok(itemHost.children.length > 0, 'selective preview rendered without constructor fields');
+  await view._startDriveSyncJob();
+  assert.equal(calls[1][0], 'start');
+  assert.equal(JSON.stringify(calls[1][1]), JSON.stringify({ planId: 'plan-2', planRevision: 4 }));
+  assert.equal(view._driveSyncJobActive, true);
+});
+

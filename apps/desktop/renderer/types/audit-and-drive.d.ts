@@ -88,6 +88,8 @@ interface DriveEntry {
   thumbnailVersion?: string;
   itemCount?: number;
   cached?: boolean;
+  /** CfApi visual sync state (folder-status.ts); absent outside CfApi mode. */
+  state?: 'online-only' | 'hydrated' | 'pinned' | 'syncing' | 'pending' | 'error' | 'conflict' | 'ignored';
   sha256?: string;
   cipher?: string;
   category?: string;

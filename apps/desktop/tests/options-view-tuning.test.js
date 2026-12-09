@@ -88,22 +88,23 @@ function createOptionsHarness({ initialOpts = null } = {}) {
 
   makeEl('optLanes', '2', '1', '8');
   makeEl('optPartSize', '512', '64', '2048');
-  makeEl('optMinInterval', '170', '0', '60000');
-  makeEl('optStartInterval', '250', '0', '60000');
+  makeEl('optMinInterval', '170', '0', '10000');
+  makeEl('optStartInterval', '250', '0', '10000');
   makeEl('optMaxInterval', '1000', '0', '60000');
   makeEl('optFloodInterval', '250', '0', '60000');
   makeEl('optFloodMargin', '2500', '0', '60000');
-  makeEl('optJitter', '100', '0', '60000');
-  makeEl('optCooldown', '5000', '0', '600000');
+  makeEl('optJitter', '100', '0', '5000');
+  makeEl('optCooldown', '5000', '0', '120000');
   makeEl('optIncreaseFactor', '2', '1', '10');
   makeEl('optDecayFactor', '0.85', '0.5', '1');
-  makeEl('optDecayEvery', '6', '1', '1000');
+  makeEl('optDecayEvery', '10', '1', '100');
   makeEl('optReadParallelism', '4', '1', '16');
+  makeEl('optWriteParallelism', '4', '1', '16');
   makeEl('optMsgCacheTtl', '30', '1', '1440');
-  makeEl('optPrewarmWorkers', '3', '0', '8');
-  makeEl('optPrewarmMaxFiles', '300', '0', '5000');
-  makeEl('optPrewarmMaxQueue', '600', '0', '20000');
-  makeEl('optPrewarmBatch', '100', '1', '100');
+  makeEl('optPrewarmWorkers', '8', '0', '32');
+  makeEl('optPrewarmMaxFiles', '200', '0', '2000');
+  makeEl('optPrewarmMaxQueue', '400', '0', '4000');
+  makeEl('optPrewarmBatch', '100', '1', '200');
 
   const sandbox = {
     TeleVaultUI: { Formatters: { bytes: (n) => `${n} B` } },
@@ -144,6 +145,7 @@ function createOptionsHarness({ initialOpts = null } = {}) {
   view.bind();
 
   return {
+    TeleVaultUI: sandbox.TeleVaultUI,
     OptionsView: sandbox.TeleVaultUI.OptionsView,
     view,
     elements,
@@ -233,4 +235,207 @@ test('index.html expoe slider 1-2048 MB, transfers 1-100 e aviso acessivel de FL
   assert.match(html, /<input[^>]*id="optPartMib"[^>]*type="range"[^>]*min="1"[^>]*max="2048"/);
   assert.match(html, /<input[^>]*id="optTransfers"[^>]*min="1"[^>]*max="100"/);
   assert.match(html, /id="optTransfersFloodNotice"[^>]*role="alert"/);
+});
+
+test('defaults de prewarm no renderer espelham DEFAULT_TUNING (derivePrewarm de transfersSimultaneas=4)', () => {
+  const { TeleVaultUI } = createOptionsHarness();
+  const { DEFAULT_TUNING } = require('../src/tuning');
+  const defsByKey = Object.fromEntries(TeleVaultUI.OPTIONS_TUNING_FIELDS.map((field) => [field.key, field.def]));
+  assert.equal(defsByKey.prewarmWorkers, DEFAULT_TUNING.prewarmWorkers);
+  assert.equal(defsByKey.prewarmMaxFiles, DEFAULT_TUNING.prewarmMaxFiles);
+  assert.equal(defsByKey.prewarmMaxQueue, DEFAULT_TUNING.prewarmMaxQueue);
+  assert.equal(defsByKey.prewarmWorkers, 8);
+  assert.equal(defsByKey.prewarmMaxFiles, 200);
+  assert.equal(defsByKey.prewarmMaxQueue, 400);
+});
+
+test('perfis de calibragem declaram workers de prewarm dentro do clamp derivado (conservador 2, agressivo 8)', () => {
+  const { TeleVaultUI } = createOptionsHarness();
+  assert.equal(TeleVaultUI.OPTIONS_PROFILES.conservador.prewarmWorkers, 2, 'menor worker não-zero que o main aceita sem clamp silencioso');
+  assert.equal(TeleVaultUI.OPTIONS_PROFILES.agressivo.prewarmWorkers, 8, 'agressivo ancora no padrão derivado, como fazia com o antigo default 3');
+});
+
+test('index.html expoe prewarm alinhado ao teto derivado: workers 0-32 valor 8, arquivos 200 e fila 400', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
+  assert.match(html, /<input[^>]*id="optPrewarmWorkers"[^>]*min="0"[^>]*max="32"[^>]*value="8"/);
+  assert.match(html, /<input[^>]*id="optPrewarmMaxFiles"[^>]*min="0"[^>]*max="800"[^>]*value="200"/);
+  assert.match(html, /<input[^>]*id="optPrewarmMaxQueue"[^>]*min="0"[^>]*max="1600"[^>]*value="400"/);
+});
+
+test('paridade dos espelhos de tuning: todo campo do main existe no renderer e no index.html com def, valor e faixa iguais', () => {
+  const { TeleVaultUI } = createOptionsHarness();
+  const { DEFAULT_TUNING, derivePrewarm } = require('../src/tuning');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
+  const fields = TeleVaultUI.OPTIONS_TUNING_FIELDS;
+
+  // Transfers e parte lógica têm controles próprios; log não é serializável. O resto é paridade 1:1.
+  const mainKeys = Object.keys(DEFAULT_TUNING).filter((key) => !['transfers', 'logicalPartMib', 'log'].includes(key)).sort();
+  assert.equal(Array.from(fields, (field) => field.key).sort().join(','), mainKeys.join(','), 'renderer deve espelhar exatamente os campos serializáveis do main');
+
+  // Faixas HTML efetivas (já com scale). Espelham os clamps de resolveTuning em src/tuning.ts;
+  // arquivos/fila de prewarm são limitados ao teto derivado, não ao clamp bruto de 5000/10000.
+  assert.deepEqual(derivePrewarm(100), { workers: 32, maxFiles: 800, maxQueue: 1600 });
+  const expectedRanges = {
+    uploadLanes: [1, 8],
+    partSizeKib: [64, 2048],
+    minIntervalMs: [0, 10000],
+    startIntervalMs: [0, 10000],
+    maxIntervalMs: [0, 60000],
+    floodIntervalMs: [0, 60000],
+    floodMarginMs: [0, 60000],
+    jitterMs: [0, 5000],
+    cooldownMs: [0, 120000],
+    increaseFactor: [1, 10],
+    decayFactor: [0, 1],
+    decayEvery: [1, 100],
+    readParallelism: [1, 16],
+    writeParallelism: [1, 16],
+    // HTML trabalha em minutos (scale 60000): aceita 1..1440 min, o main aceita 1000..Infinity ms.
+    msgCacheTtlMs: [60000, 86400000],
+    prewarmWorkers: [0, 32],
+    prewarmMaxFiles: [0, 800],
+    prewarmMaxQueue: [0, 1600],
+    prewarmBatch: [1, 200],
+  };
+
+  for (const field of fields) {
+    const scale = field.scale || 1;
+    assert.equal(field.def * scale, DEFAULT_TUNING[field.key], `def de ${field.key} diverge de DEFAULT_TUNING`);
+    const inputMatch = html.match(new RegExp(`<input[^>]*id="${field.id}"[^>]*>`));
+    assert.ok(inputMatch, `index.html sem input ${field.id} para ${field.key}`);
+    const attr = (name) => Number((inputMatch[0].match(new RegExp(`${name}="([^"]*)"`)) || [])[1]);
+    assert.equal(attr('value') * scale, DEFAULT_TUNING[field.key], `value do index.html diverge para ${field.key}`);
+    assert.deepEqual([attr('min') * scale, attr('max') * scale], expectedRanges[field.key], `min/max do index.html divergem para ${field.key}`);
+  }
+
+  // Badges "Sugerido" são o quarto espelho: valor puro espelha o def; sufixo (conservador) espelha o perfil.
+  for (const field of fields) {
+    const inputAt = html.indexOf(`id="${field.id}"`);
+    const rowStart = html.lastIndexOf('<div class="calib-row">', inputAt);
+    const badge = html.slice(rowStart, inputAt).match(/Sugerido:\s*([0-9.]+)(\s*\(conservador\))?\s*<\/span>/);
+    if (!badge) continue;
+    const expected = badge[2] ? TeleVaultUI.OPTIONS_PROFILES.conservador[field.key] : field.def;
+    assert.equal(Number(badge[1]), expected, `badge Sugerido de ${field.key} diverge (${badge[0]})`);
+  }
+
+  for (const field of fields) {
+    const inputMatch = html.match(new RegExp(`<input[^>]*id="${field.id}"[^>]*>`));
+    const inputStep = Math.abs(Number((inputMatch[0].match(/step="([^"]*)"/) || [])[1]));
+    const buttonSteps = [...html.matchAll(new RegExp(`data-step="([0-9.\\-]+)"[^>]*data-target="${field.id}"`, 'g'))].map((m) => Math.abs(Number(m[1])));
+    assert.ok(buttonSteps.length > 0, `stepper de ${field.key} sem botões`);
+    assert.ok(buttonSteps.every((step) => step === inputStep), `data-step dos botões de ${field.key} diverge do step do input`);
+  }
+});
+
+test('OptionsView.clampTransfers espelha clampTransfers do main (trunca, 0 vira 1, vazio vira 4)', () => {
+  const { OptionsView } = createOptionsHarness();
+  const { clampTransfers } = require('../src/tuning');
+  for (const value of [undefined, null, '', 0, -3, 4.6, 10.4, 42, 250, 'abc']) {
+    assert.equal(OptionsView.clampTransfers(value), clampTransfers(value), `clampTransfers divergiu para ${String(value)}`);
+  }
+});
+
+test('input de tuning vazio volta ao padrão em vez de enviar 0 (workers vazio não pode desligar o prewarm)', async () => {
+  const { view, elements, savedPayloads, setOpts } = createOptionsHarness();
+  setOpts({ transfersSimultaneas: 4, partSizeMib: 20, tuning: {} });
+  await view.load();
+
+  elements.get('optPrewarmWorkers').value = '';
+  elements.get('optMsgCacheTtl').value = '';
+  elements.get('optIncreaseFactor').value = '';
+  elements.get('optLanes').emit('change');
+
+  const tuning = savedPayloads.at(-1).tuning;
+  assert.equal(tuning.prewarmWorkers, 8, 'workers vazio deve voltar ao padrão 8, não desligar');
+  assert.equal(tuning.msgCacheTtlMs, 1800000, 'validade vazia deve voltar ao padrão');
+  assert.equal(tuning.increaseFactor, 1.5, 'fator de recuo vazio deve voltar ao padrão');
+});
+
+test('reset de grupo e perfil padrão gravam os defaults do main; perfil conservador grava overrides e completa o resto com defaults', async () => {
+  const { view, elements, savedPayloads, setOpts } = createOptionsHarness();
+  setOpts({ transfersSimultaneas: 4, partSizeMib: 20, tuning: {} });
+  await view.load();
+
+  view._resetTuningGroup('cadencia');
+  assert.equal(elements.get('optIncreaseFactor').value, '1.5');
+  assert.equal(elements.get('optDecayFactor').value, '0.5');
+  assert.equal(elements.get('optDecayEvery').value, '10');
+  assert.equal(savedPayloads.at(-1).tuning.increaseFactor, 1.5);
+  assert.equal(savedPayloads.at(-1).tuning.decayFactor, 0.5);
+  assert.equal(savedPayloads.at(-1).tuning.decayEvery, 10);
+
+  view._applyProfile('conservador');
+  const tuning = savedPayloads.at(-1).tuning;
+  assert.equal(tuning.uploadLanes, 1);
+  assert.equal(tuning.minIntervalMs, 600);
+  assert.equal(tuning.prewarmWorkers, 2);
+  assert.equal(tuning.prewarmBatch, 25);
+  assert.equal(tuning.writeParallelism, 4, 'campo sem override no perfil usa o default espelhado');
+  assert.equal(tuning.increaseFactor, 1.5, 'campo sem override no perfil usa o default do main');
+});
+
+test('derivePrewarmFields do renderer espelha derivePrewarm do main para todo transfers', () => {
+  const { TeleVaultUI } = createOptionsHarness();
+  const { derivePrewarm } = require('../src/tuning');
+  for (const transfers of [0, 1, 4, 10, 16, 20, 100, undefined]) {
+    const derived = derivePrewarm(transfers);
+    const fields = { ...TeleVaultUI.derivePrewarmFields(transfers) };
+    assert.deepEqual(fields, {
+      prewarmWorkers: derived.workers,
+      prewarmMaxFiles: derived.maxFiles,
+      prewarmMaxQueue: derived.maxQueue,
+    }, `derive diverge para transfers=${String(transfers)}`);
+  }
+});
+
+test('reset do grupo prewarm e perfil padrão gravam o trio derivado do transfers atual, não o default de transfers=4', async () => {
+  const { view, elements, savedPayloads, setOpts } = createOptionsHarness();
+  setOpts({ transfersSimultaneas: 10, partSizeMib: 20, tuning: {} });
+  await view.load();
+  elements.get('optTransfers').value = '10';
+
+  view._resetTuningGroup('prewarm');
+  const resetTuning = savedPayloads.at(-1).tuning;
+  assert.equal(resetTuning.prewarmWorkers, 20, 'reset deve derivar workers de transfers=10');
+  assert.equal(resetTuning.prewarmMaxFiles, 500, 'reset deve derivar arquivos de transfers=10');
+  assert.equal(resetTuning.prewarmMaxQueue, 1000, 'reset deve derivar fila de transfers=10');
+  assert.equal(resetTuning.prewarmBatch, 100);
+
+  view._applyProfile('padrao');
+  const padrao = savedPayloads.at(-1).tuning;
+  assert.equal(padrao.prewarmWorkers, 20, 'perfil padrão deve derivar workers do transfers atual');
+  assert.equal(padrao.prewarmMaxFiles, 500);
+  assert.equal(padrao.prewarmMaxQueue, 1000);
+
+  view._applyProfile('conservador');
+  const conservador = savedPayloads.at(-1).tuning;
+  assert.equal(conservador.prewarmWorkers, 2, 'override do perfil continua valendo');
+  assert.equal(conservador.prewarmMaxFiles, 500, 'arquivos sem override derivam do transfers');
+  assert.equal(conservador.prewarmMaxQueue, 1000);
+});
+
+test('perfil de calibragem preserva o tamanho de parte já escolhido', async () => {
+  const { view, elements, savedPayloads, setOpts } = createOptionsHarness();
+  setOpts({ transfersSimultaneas: 4, partSizeMib: 20, tuning: {} });
+  await view.load();
+
+  elements.get('optPartSize').value = '2048';
+  view._applyProfile('agressivo');
+
+  assert.equal(elements.get('optPartSize').value, '2048', 'perfil não pode apagar partSizeKib escolhido');
+  assert.equal(savedPayloads.at(-1).tuning.partSizeKib, 2048);
+});
+
+test('valor digitado fora da faixa do input é clampado pela faixa do espelho antes de salvar', async () => {
+  const { view, elements, savedPayloads, setOpts } = createOptionsHarness();
+  setOpts({ transfersSimultaneas: 4, partSizeMib: 20, tuning: {} });
+  await view.load();
+
+  elements.get('optMsgCacheTtl').value = '0';
+  elements.get('optCooldown').value = '9999999';
+  elements.get('optLanes').emit('change');
+
+  const tuning = savedPayloads.at(-1).tuning;
+  assert.equal(tuning.msgCacheTtlMs, 60000, 'digitar 0 na validade volta ao mínimo do input (1 min)');
+  assert.equal(tuning.cooldownMs, 120000, 'digitar acima do máximo volta ao máximo do input');
 });

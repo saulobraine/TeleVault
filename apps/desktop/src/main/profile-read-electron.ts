@@ -184,10 +184,20 @@ export async function runProfileReadOrchestration(
 /** Test-visible so fixtures can exercise the payload reader directly. */
 export { readProfilePayload };
 
-/** Thrown by the ISO helper bootstrap if the module is loaded outside Electron. */
-function emitResult(outcome: ProfileReadOutcome): void {
-  // Secrets travel only over stdout to the parent CLI, never through logs.
-  process.stdout.write(`${JSON.stringify(outcome)}\n`);
+/**
+ * Writes the outcome as one JSON line and resolves only after the pipe flushed
+ * it. The payload carries both indexes (bounded at 64 MiB each in the producer),
+ * far beyond a pipe buffer: resolving earlier and quitting would truncate the
+ * line mid-JSON and the parent would fail closed on bad JSON. Secrets travel
+ * only over stdout to the parent CLI, never through logs.
+ */
+export function emitProfileResult(stream: NodeJS.WritableStream, outcome: ProfileReadOutcome): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    stream.write(`${JSON.stringify(outcome)}\n`, (error) => {
+      if (error) reject(error);
+      else resolve();
+    });
+  });
 }
 
 /** Production entrypoint used only by a dedicated Electron helper invocation. */
@@ -226,7 +236,11 @@ export async function startElectronProfileRead(sourceProfile?: string): Promise<
       }
     },
   });
-  emitResult(outcome);
+  try {
+    await emitProfileResult(process.stdout, outcome);
+  } catch {
+    // The parent pipe is gone; nothing more can be delivered. Cleanup still runs.
+  }
   cleanupIsolated();
   app.quit();
 }

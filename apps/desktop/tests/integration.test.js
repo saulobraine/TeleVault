@@ -16,7 +16,8 @@ const { migrateOrphanVfsCaches } = require('../src/mount');
 const { DriveServer } = require('../src/webdav');
 const { TelegramStorage } = require('../src/telegram');
 const { clampTransfers } = require('../src/tuning');
-const { mergeIndices, listMissingMedia } = require('../src/sync');
+const { listMissingMedia } = require('../src/sync');
+const { mergeIndex } = require('../src/index-store/merge');
 const {
   ENC_BLOCK_SIZE, PLAIN_BLOCK_SIZE, encryptedSizeForPlain, encryptBlock,
   wrapFileKey, unwrapFileKey, createKeyCheck, encryptIndexPayload, decryptIndexPayload,
@@ -270,8 +271,9 @@ test('merge em três vias preserva os envelopes e seleciona o meta.vault mais re
     msgId: id, locked: true, rawBuf: storage.messages.get(id).bytes,
   });
   const { data } = await storage.findLatestIndex(null, masterKey);
-  const { json, sameAsRemote } = mergeIndices(base, local, data);
-  assert.equal(sameAsRemote, false);
+  const outcome = mergeIndex(base, local, data);
+  assert.equal(outcome.status, 'ready');
+  const json = outcome.document;
   assert.equal(json.rev, 4);
 
   const restored = new IndexStore('unused.json');
@@ -473,7 +475,9 @@ test('backupNow serializado aguarda execução em andamento e aborta sem sobresc
   gate.resolve();
   await Promise.all([first, second]);
 
-  assert.equal(findCalls, 2);
+  // A terceira chamada é a verificação CAS pós-publish: ela falha (mock
+  // lança) e o backup fecha como inconclusivo-válido, sem sobrescrever.
+  assert.equal(findCalls, 3);
   assert.equal(publish.mock.callCount(), 1);
   assert.equal(engine.config.lastBackupMsgId, 1);
   assert.equal(storage.messages.size, 1);

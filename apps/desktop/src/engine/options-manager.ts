@@ -210,6 +210,7 @@ export class OptionsManager {
       prevLetter: cfg.letraPreferida || cfg.letter || 'T',
       prevMode: cfg.modoMontagem || cfg.mountMode || 'auto',
       prevSyncRoot: cfg.syncRootPath || '',
+      prevTuning: this._resolveConfigTuning(cfg),
     };
   }
 
@@ -221,23 +222,17 @@ export class OptionsManager {
       const enabled = o.receberPreRelease === true;
       // Only act on a real change: every form save repeats the current value and
       // must not kick off an update check each time.
-      if (enabled !== (cfg.receberPreRelease === true)) {
-        cfg.receberPreRelease = enabled;
-        this.deps.setReceberPreRelease?.(enabled);
-      } else {
-        cfg.receberPreRelease = enabled;
-      }
+      const changed = enabled !== (cfg.receberPreRelease === true);
+      cfg.receberPreRelease = enabled;
+      if (changed) this.deps.setReceberPreRelease?.(enabled);
     }
     if ('atualizacaoAutomatica' in o) {
       const enabled = o.atualizacaoAutomatica !== false;
       // Same guard as the pre-release toggle: a routine form save repeats the
       // current value and must not re-apply anything.
-      if (enabled !== (cfg.atualizacaoAutomatica !== false)) {
-        cfg.atualizacaoAutomatica = enabled;
-        this.deps.setAtualizacaoAutomatica?.(enabled);
-      } else {
-        cfg.atualizacaoAutomatica = enabled;
-      }
+      const changed = enabled !== (cfg.atualizacaoAutomatica !== false);
+      cfg.atualizacaoAutomatica = enabled;
+      if (changed) this.deps.setAtualizacaoAutomatica?.(enabled);
     }
     const rawTransfers = 'transfersSimultaneas' in o
       ? o.transfersSimultaneas
@@ -262,7 +257,7 @@ export class OptionsManager {
     }
   }
 
-  _applyMountFields(o: Record<string, unknown>, cfg: EngineConfig): void {
+  _applyMountFields(o: Record<string, unknown>, cfg: EngineConfig, prevTuning: Tuning): void {
     const rawCacheGb = 'cacheMaxGb' in o ? o.cacheMaxGb : ('cacheSizeGB' in o ? o.cacheSizeGB : undefined);
     if (rawCacheGb !== undefined) cfg.cacheSizeGB = clampCacheGb(rawCacheGb);
     const rawLetter = 'letraPreferida' in o ? o.letraPreferida : ('letter' in o ? o.letter : undefined);
@@ -281,7 +276,7 @@ export class OptionsManager {
     if (rawPartMib !== undefined) {
       cfg.partSizeMib = clampLogicalPartMib(rawPartMib);
     }
-    this._applyTuningFields(o, cfg);
+    this._applyTuningFields(o, cfg, prevTuning);
     this._applySyncRootOption(o, cfg);
     const rawCacheDir = 'pastaCache' in o ? o.pastaCache : ('cacheDir' in o ? o.cacheDir : undefined);
     if (rawCacheDir !== undefined) {
@@ -291,7 +286,7 @@ export class OptionsManager {
     }
   }
 
-  _applyTuningFields(o: Record<string, unknown>, cfg: EngineConfig): void {
+  _applyTuningFields(o: Record<string, unknown>, cfg: EngineConfig, prevTuning: Tuning): void {
     const existing = cfg.tuning && typeof cfg.tuning === 'object' ? cfg.tuning : {};
     const incoming = o.tuning && typeof o.tuning === 'object' && !Array.isArray(o.tuning)
       ? (o.tuning as Record<string, unknown>)
@@ -302,6 +297,10 @@ export class OptionsManager {
     if (nextLogical !== undefined) merged.logicalPartMib = nextLogical;
     const nextTransfers = this._resolveTransfersField(o, incoming, cfg);
     if (nextTransfers !== undefined) merged.transfers = nextTransfers;
+
+    // Híbrido: trio ecoado do DOM (sem edição real) re-deriva quando transfers muda;
+    // edição real ou desligado (workers 0) é honrado por resolveTuning com teto.
+    this._dropEchoedPrewarmOnTransfersChange(merged, prevTuning, clampTransfers(nextTransfers));
 
     const nextTuning = resolveTuning(merged);
     cfg.tuning = toSerializableTuning(nextTuning);
@@ -314,6 +313,21 @@ export class OptionsManager {
     }
     this.deps.setTuning?.(nextTuning);
     this.deps.onTransfersChange?.();
+  }
+
+  private _dropEchoedPrewarmOnTransfersChange(merged: Record<string, unknown>, prevTuning: Tuning, nextTransfers: number): void {
+    if (nextTransfers === prevTuning.transfers) return;
+    if (prevTuning.prewarmWorkers === 0) return;
+    if (!this._isEchoOfPersistedPrewarm(merged, prevTuning)) return;
+    delete merged.prewarmWorkers;
+    delete merged.prewarmMaxFiles;
+    delete merged.prewarmMaxQueue;
+  }
+
+  private _isEchoOfPersistedPrewarm(merged: Record<string, unknown>, persisted: Tuning): boolean {
+    return Number(merged.prewarmWorkers) === persisted.prewarmWorkers
+      && Number(merged.prewarmMaxFiles) === persisted.prewarmMaxFiles
+      && Number(merged.prewarmMaxQueue) === persisted.prewarmMaxQueue;
   }
 
   private _applyMountModeField(cfg: EngineConfig, rawMode: unknown): void {
@@ -386,11 +400,21 @@ export class OptionsManager {
     return status === 'reconectando' && Boolean(cfg.session) && this.deps.hasApi();
   }
 
+
+  async _autoMountIfRequestedNow(wasAutoMount: boolean): Promise<void> {
+    if (wasAutoMount) return;
+    const cfg = this.deps.getConfig();
+    if (cfg.autoMount !== true) return;
+    if (!this._canAutoMountNow()) return;
+    await this.deps.startServer();
+    await this.deps.mount(cfg.letter);
+  }
+
   async apply(options: Record<string, unknown> = {}): Promise<RuntimeOptions> {
     const snap = this._snapshotMountState();
     const cfg = this.deps.getConfig();
     this._applyBasicFields(options, cfg);
-    this._applyMountFields(options, cfg);
+    this._applyMountFields(options, cfg, snap.prevTuning);
     this.deps.saveConfig(cfg);
     this.deps.emit();
 
@@ -409,10 +433,7 @@ export class OptionsManager {
     if (cfg.syncRootPath) this.deps.setNativeSyncRootPath?.(cfg.syncRootPath);
     if (cacheDirChanged) await this._applyCacheMigration(snap.prevCacheDir, nextCacheDir);
 
-    if (!snap.prevAutoMount && cfg.autoMount === true && this._canAutoMountNow()) {
-      await this.deps.startServer();
-      await this.deps.mount(cfg.letter);
-    }
+    await this._autoMountIfRequestedNow(snap.prevAutoMount);
 
     return this.read();
   }

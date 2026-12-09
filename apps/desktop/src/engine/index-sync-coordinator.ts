@@ -4,7 +4,9 @@ import fs = require('node:fs');
 import path = require('node:path');
 import brand = require('../brand');
 import { keyOf, norm } from '../index-store';
-import { importChats as importarConversas, listMissingMedia as listarFaltantes, mergeIndices as mesclarIndices } from '../sync';
+import { importChats as importarConversas, listMissingMedia as listarFaltantes } from '../sync';
+import { mergeIndex } from '../index-store/merge';
+import { FolderErrorRegistry } from './sync-folder-errors';
 import type { IndexStore, IndexNode, IndexPart, ChatRef, FolderChannelEntry, SyncChatEntry, IndexMeta, IndexJson } from '../index-store';
 import type { TelegramStorage, DialogEntry, FindIndexResult } from '../telegram';
 import type { EngineConfig } from './engine-types';
@@ -19,6 +21,7 @@ export interface CoordinatorFolders {
   importChannels(): Promise<number>;
   verifyDeleted(): Promise<void>;
   reactivate(key: string): FolderChannelEntry;
+  pause(key: string): FolderChannelEntry;
   pending: Set<string>;
 }
 
@@ -52,6 +55,8 @@ export class IndexSyncCoordinator {
   syncProgress: Record<string, unknown> | null;
   lastCheckAt: number | null;
   missingMedia: Record<string, unknown> | null;
+  mergeBlocked: { paths: string[]; at: number } | null;
+  folderErrors: FolderErrorRegistry;
 
   constructor(deps: IndexSyncCoordinatorDeps) {
     this.deps = deps;
@@ -59,6 +64,8 @@ export class IndexSyncCoordinator {
     this.syncProgress = null;
     this.lastCheckAt = null;
     this.missingMedia = null;
+    this.mergeBlocked = null;
+    this.folderErrors = new FolderErrorRegistry();
   }
 
   baseIndexPath(): string {
@@ -79,10 +86,48 @@ export class IndexSyncCoordinator {
     } catch {}
   }
 
-  applyRemote(remote: FindIndexResult): void {
+  folderChaveForPath(filePath: string): string {
+    const normalized = keyOf(filePath);
+    let best: { chave: string; path: string } | null = null;
+    for (const folder of this.deps.pastas.list()) {
+      const folderKey = keyOf(folder.path);
+      const matches = normalized === folderKey || normalized.startsWith(`${folderKey}/`);
+      if (!matches) continue;
+      if (!best || folderKey.length > keyOf(best.path).length) best = folder;
+    }
+    if (best) return best.chave;
+    return '/';
+  }
+
+  recordFolderToken(chave: string, token: string): void {
+    this.folderErrors.recordToken(chave, token);
+  }
+
+  clearFolderError(chave: string): void {
+    this.folderErrors.clear(chave);
+  }
+
+  applyRemote(remote: FindIndexResult): boolean {
     const { index } = this.deps;
     const cfg = this.deps.getConfig();
-    const { json, igualAoRemoto } = mesclarIndices(this.readBase(), index.toJSON(), remote.data);
+    const localJson = index.toJSON();
+    const outcome = mergeIndex(this.readBase(), localJson, remote.data);
+    if (outcome.status === 'blocked') {
+      this.mergeBlocked = {
+        paths: [...outcome.conflicts.map((conflict) => conflict.path), ...outcome.metaConflicts.map((conflict) => conflict.path)],
+        at: Date.now(),
+      };
+      for (const conflictPath of this.mergeBlocked.paths) {
+        this.folderErrors.record(this.folderChaveForPath(conflictPath), 'merge-conflict-blocked');
+      }
+      this.deps.log(`Índice remoto bloqueado por conflitos de merge; publicação travada: ${this.mergeBlocked.paths.join(', ')}`);
+      this.deps.emit();
+      return false;
+    }
+    this.mergeBlocked = null;
+    this.folderErrors.clearByCode('merge-conflict-blocked');
+    this.folderErrors.clearByCode('remote-index-locked');
+    const json = outcome.document;
     const beforeCount = index.stats().files;
     index.fromJSON(json);
     index.saveNow();
@@ -90,14 +135,17 @@ export class IndexSyncCoordinator {
     cfg.lastBackupMsgId = remote.msgId;
     if (index.meta.vault) cfg.vault = index.meta.vault;
     this.deps.saveConfig(cfg);
+    const igualAoRemoto = json.rev === Math.max(localJson.rev || 0, remote.data?.rev || 0);
     if (!igualAoRemoto) index.changed();
     const delta = index.stats().files - beforeCount;
     this.deps.log(`Mudanças de outro computador aplicadas (${delta >= 0 ? '+' : ''}${delta} arquivos).`);
     this.deps.emit();
+    return true;
   }
 
   fetchChanges(): Promise<boolean> {
     return this.deps.serial(async () => {
+      if (this.deps.getConfig().syncPaused === true) return false;
       const tg = this.deps.getTg();
       if (!tg || !tg.peer) return false;
       const cfg = this.deps.getConfig();
@@ -106,6 +154,9 @@ export class IndexSyncCoordinator {
       if (!remote || remote.same) { this.deps.emit(); return false; }
       if (remote.locked) {
         this.deps.setRemoteLockedIndex(remote);
+        for (const folder of this.deps.pastas.list()) {
+          this.folderErrors.record(folder.chave, 'remote-index-locked');
+        }
         this.deps.emit();
         return false;
       }
@@ -124,10 +175,13 @@ export class IndexSyncCoordinator {
       ultimo: sy.ultimo || null,
       marcadas: chats.filter((c) => c.on).length,
       auto: cfg.syncAuto !== false,
+      pausado: cfg.syncPaused === true,
       ultimaBusca: this.lastCheckAt || null,
       pastas: this.deps.pastas.list(),
       pastasCanais: cfg.pastasCanais === true,
       faltantesSync: this.missingMedia || null,
+      mergeBlocked: this.mergeBlocked,
+      errosPorPasta: this.folderErrors.snapshot(),
     };
   }
 
@@ -185,6 +239,11 @@ export class IndexSyncCoordinator {
   }
 
   async _executeSync(): Promise<number> {
+    if (this.deps.getConfig().syncPaused === true) {
+      this.deps.log('Sincronização pausada: ciclo ignorado até retomar.');
+      this.deps.emit();
+      return 0;
+    }
     await this.fetchChanges().catch((e) => this.deps.log('Não consegui buscar mudanças:', (e as Error).message));
     if (this.deps.getConfig().pastasCanais === true) {
       await this.runFolderCycle(true).catch((e) => this.deps.log('Pastas:', (e as { errorMessage?: string }).errorMessage || (e as Error).message));
@@ -232,6 +291,7 @@ export class IndexSyncCoordinator {
 
   runFolderCycle(complete: boolean): Promise<void> {
     if (this.deps.getConfig().pastasCanais !== true) return Promise.resolve();
+    if (this.deps.getConfig().syncPaused === true) return Promise.resolve();
     return this.deps.serial(async () => {
       const tg = this.deps.getTg();
       if (!tg || !tg.peer) return;
@@ -261,6 +321,12 @@ export class IndexSyncCoordinator {
     const entry = this.deps.pastas.reactivate(key);
     this.deps.log(`Pasta ${entry.path} de volta na unidade (canal "${entry.title}").`);
     if (this.deps.getConfig().pastasCanais === true) this.runFolderCycle(false).catch(() => {});
+    return this.syncInfo();
+  }
+
+  pauseFolder(key: string): Record<string, unknown> {
+    const entry = this.deps.pastas.pause(key);
+    this.deps.log(`Pasta ${entry.path} pausada (fora da unidade; canal "${entry.title}" preservado).`);
     return this.syncInfo();
   }
 

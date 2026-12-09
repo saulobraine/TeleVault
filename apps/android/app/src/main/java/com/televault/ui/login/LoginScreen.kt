@@ -6,6 +6,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,11 +32,13 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,12 +49,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
@@ -88,6 +100,9 @@ fun LoginScreen(
     var code by rememberSaveable { mutableStateOf("") }
     var password2fa by rememberSaveable { mutableStateOf("") }
     var qrExpanded by rememberSaveable { mutableStateOf(false) }
+    var countryDial by rememberSaveable { mutableStateOf("+55") }
+    var countryName by rememberSaveable { mutableStateOf("Brasil") }
+    var showCountryPicker by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(state) {
         if (state is LoginViewModel.UiState.Success) {
@@ -118,6 +133,12 @@ fun LoginScreen(
                             onPassword2faChange = { password2fa = it },
                             qrExpanded = qrExpanded,
                             onToggleQr = { qrExpanded = !qrExpanded },
+                            countryDial = countryDial,
+                            countryName = countryName,
+                            onCountrySelected = { dial, name -> countryDial = dial; countryName = name },
+                            showCountryPicker = showCountryPicker,
+                            onShowCountryPicker = { showCountryPicker = true },
+                            onDismissCountryPicker = { showCountryPicker = false },
                             viewModel = viewModel,
                             onLoginSuccess = onLoginSuccess,
                         )
@@ -138,6 +159,12 @@ fun LoginScreen(
                         onPassword2faChange = { password2fa = it },
                         qrExpanded = qrExpanded,
                         onToggleQr = { qrExpanded = !qrExpanded },
+                            countryDial = countryDial,
+                            countryName = countryName,
+                            onCountrySelected = { dial, name -> countryDial = dial; countryName = name },
+                            showCountryPicker = showCountryPicker,
+                            onShowCountryPicker = { showCountryPicker = true },
+                            onDismissCountryPicker = { showCountryPicker = false },
                         viewModel = viewModel,
                         onLoginSuccess = onLoginSuccess,
                     )
@@ -198,6 +225,12 @@ private fun LoginCard(
     onPassword2faChange: (String) -> Unit,
     qrExpanded: Boolean,
     onToggleQr: () -> Unit,
+    countryDial: String,
+    countryName: String,
+    onCountrySelected: (String, String) -> Unit,
+    showCountryPicker: Boolean,
+    onShowCountryPicker: () -> Unit,
+    onDismissCountryPicker: () -> Unit,
     viewModel: LoginViewModel,
     onLoginSuccess: () -> Unit,
 ) {
@@ -247,21 +280,20 @@ private fun LoginCard(
                             style = TeleVaultTypography.BodySmall,
                             color = TeleVaultColors.OnBackgroundSecondary,
                         )
-                        TeleVaultTextField(
+                        CountryPhoneField(
+                            countryDial = countryDial,
+                            countryName = countryName,
+                            onPickCountry = onShowCountryPicker,
                             value = phone,
                             onValueChange = onPhoneChange,
-                            label = "Telefone",
-                            placeholder = "+55 (11) 99999-9999",
-                            leadingIcon = Icons.Default.Phone,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
                         )
                         TeleVaultButton(
                             text = if (state is LoginViewModel.UiState.SendingCode) "Enviando..." else "Enviar código",
-                            onClick = { keyboard?.hide(); viewModel.sendCode(phone) },
+                            onClick = { keyboard?.hide(); viewModel.sendCode(countryDial + phone.filter { it.isDigit() }) },
                             fullWidth = true,
                             size = com.televault.ui.components.ButtonSize.Large,
                             loading = state is LoginViewModel.UiState.SendingCode,
-                            enabled = phone.filter { it.isDigit() }.length >= 10,
+                            enabled = phone.filter { it.isDigit() }.length >= 9,
                         )
                         OrDivider()
                         TeleVaultButton(
@@ -311,8 +343,7 @@ private fun LoginCard(
                         }
                     }
 
-                    is LoginViewModel.UiState.SigningIn,
-                    is LoginViewModel.UiState.CheckingPassword -> {
+                    is LoginViewModel.UiState.SigningIn -> {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -327,37 +358,12 @@ private fun LoginCard(
                         }
                     }
 
-                    is LoginViewModel.UiState.NeedPassword -> {
-                        Text("Autenticação de dois fatores", style = TeleVaultTypography.TitleMedium)
+                    is LoginViewModel.UiState.NeedPassword,
+                    is LoginViewModel.UiState.CheckingPassword -> {
                         Text(
-                            "Digite sua senha 2FA do Telegram.",
+                            "Confirme sua senha 2FA na janela de autenticação.",
                             style = TeleVaultTypography.BodySmall,
                             color = TeleVaultColors.OnBackgroundSecondary,
-                        )
-                        var visible by rememberSaveable { mutableStateOf(false) }
-                        TeleVaultTextField(
-                            value = password2fa,
-                            onValueChange = onPassword2faChange,
-                            label = "Senha 2FA",
-                            placeholder = "••••••••",
-                            leadingIcon = Icons.Default.Lock,
-                            visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { visible = !visible }) {
-                                    Icon(
-                                        if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                        contentDescription = if (visible) "Ocultar senha" else "Mostrar senha",
-                                    )
-                                }
-                            },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                        )
-                        TeleVaultButton(
-                            text = "Confirmar",
-                            onClick = { keyboard?.hide(); viewModel.checkPassword(password2fa) },
-                            fullWidth = true,
-                            size = com.televault.ui.components.ButtonSize.Large,
-                            enabled = password2fa.isNotBlank(),
                         )
                     }
 
@@ -416,59 +422,228 @@ private fun LoginCard(
             color = TeleVaultColors.OnBackgroundTertiary,
             textAlign = TextAlign.Center,
         )
+        if (showCountryPicker) {
+            CountryPickerDialog(
+                selectedDial = countryDial,
+                onSelect = { dial, name -> onCountrySelected(dial, name); onDismissCountryPicker() },
+                onDismiss = onDismissCountryPicker,
+            )
+        }
+        if (state is LoginViewModel.UiState.NeedPassword || state is LoginViewModel.UiState.CheckingPassword) {
+            TwoFactorDialog(
+                password = password2fa,
+                onPasswordChange = onPassword2faChange,
+                checking = state is LoginViewModel.UiState.CheckingPassword,
+                onConfirm = { keyboard?.hide(); viewModel.checkPassword(password2fa) },
+                onCancel = { viewModel.backToPhone(); onPassword2faChange("") },
+            )
+        }
     }
 }
 
 @Composable
 private fun QrPanel() {
+    var nonce by rememberSaveable { mutableIntStateOf(0) }
+    val payload = "televault://login?d=demo2026-$nonce"
+    val modules = remember(payload) { QrCodeGenerator.encode(payload) }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        QrPlaceholder()
+        Box(
+            modifier = Modifier
+                .size(240.dp)
+                .clip(TeleVaultShapes.Medium)
+                .background(Color.White)
+                .border(1.dp, TeleVaultColors.Outline, TeleVaultShapes.Medium)
+                .padding(12.dp),
+        ) {
+            QrCodeView(modules, modifier = Modifier.fillMaxSize())
+        }
         Text(
             "Telegram → Configurações → Dispositivos → Conectar dispositivo",
             style = TeleVaultTypography.BodySmall,
             color = TeleVaultColors.OnBackgroundSecondary,
             textAlign = TextAlign.Center,
         )
+        Text(
+            payload,
+            style = TeleVaultTypography.MonoSmall,
+            color = TeleVaultColors.OnBackgroundTertiary,
+            textAlign = TextAlign.Center,
+        )
+        TextButton(onClick = { nonce++ }) {
+            Text("Gerar novo QR", style = TeleVaultTypography.LabelMedium)
+        }
     }
 }
 
 @Composable
-private fun QrPlaceholder() {
-    Box(
-        modifier = Modifier
-            .size(240.dp)
-            .clip(TeleVaultShapes.Medium)
-            .background(TeleVaultColors.OnBackground)
-            .border(1.dp, TeleVaultColors.Outline, TeleVaultShapes.Medium)
-            .padding(16.dp),
-    ) {
-        // Padrão pseudo-QR determinístico (protótipo, sem rede).
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            repeat(21) { row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    repeat(21) { col ->
-                        val on = ((row * 7 + col * 13 + row * col) % 5) < 2
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(if (on) TeleVaultColors.Background else androidx.compose.ui.graphics.Color.Transparent),
-                        )
-                    }
+private fun QrCodeView(modules: BooleanArray, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.semantics { contentDescription = "Código QR de login" }) {
+        val totalCells = 41f // 33 módulos + zona silenciosa de 4 por lado
+        val cell = size.minDimension / totalCells
+        val offsetX = (size.width - cell * totalCells) / 2f
+        val offsetY = (size.height - cell * totalCells) / 2f
+        for (row in 0 until 33) {
+            for (col in 0 until 33) {
+                if (modules[row * 33 + col]) {
+                    drawRect(
+                        color = Color.Black,
+                        topLeft = Offset(offsetX + (col + 4) * cell, offsetY + (row + 4) * cell),
+                        size = Size(cell, cell),
+                    )
                 }
             }
         }
     }
+}
+
+private data class CountryOption(val name: String, val dial: String)
+
+private val CountryOptions = listOf(
+    CountryOption("Brasil", "+55"),
+    CountryOption("Portugal", "+351"),
+    CountryOption("Estados Unidos", "+1"),
+    CountryOption("Alemanha", "+49"),
+    CountryOption("França", "+33"),
+    CountryOption("Espanha", "+34"),
+    CountryOption("Itália", "+39"),
+    CountryOption("Reino Unido", "+44"),
+    CountryOption("Argentina", "+54"),
+    CountryOption("México", "+52"),
+    CountryOption("Japão", "+81"),
+    CountryOption("Índia", "+91"),
+)
+
+@Composable
+private fun CountryPhoneField(
+    countryDial: String,
+    countryName: String,
+    onPickCountry: () -> Unit,
+    value: String,
+    onValueChange: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        TextButton(onClick = onPickCountry) {
+            Text("$countryName $countryDial", style = TeleVaultTypography.BodyMedium, color = MaterialTheme.colorScheme.primary)
+            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Escolher país", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+        }
+        TeleVaultTextField(
+            modifier = Modifier.weight(1f),
+            value = value,
+            onValueChange = { onValueChange(it.filter { ch -> ch.isDigit() }) },
+            label = "Telefone",
+            placeholder = if (countryDial == "+55") "(11) 99999-9999" else "Número nacional",
+            leadingIcon = Icons.Default.Phone,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
+        )
+    }
+}
+
+@Composable
+private fun CountryPickerDialog(
+    selectedDial: String,
+    onSelect: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("País do número") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                CountryOptions.forEach { option ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(option.dial, option.name) }
+                            .padding(vertical = 12.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(option.name, style = TeleVaultTypography.BodyLarge, color = TeleVaultColors.OnBackground, modifier = Modifier.weight(1f))
+                        if (option.dial == selectedDial) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = "Selecionado", tint = TeleVaultColors.AccentCyan, modifier = Modifier.size(18.dp))
+                        }
+                        Text(option.dial, style = TeleVaultTypography.MonoSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Fechar", style = TeleVaultTypography.LabelMedium) }
+        },
+    )
+}
+
+@Composable
+private fun TwoFactorDialog(
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    checking: Boolean,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    var visible by rememberSaveable { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Autenticação de dois fatores") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Digite sua senha 2FA do Telegram.",
+                    style = TeleVaultTypography.BodySmall,
+                    color = TeleVaultColors.OnBackgroundSecondary,
+                )
+                TeleVaultTextField(
+                    value = password,
+                    onValueChange = onPasswordChange,
+                    label = "Senha 2FA",
+                    placeholder = "••••••••",
+                    leadingIcon = Icons.Default.Lock,
+                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { visible = !visible }) {
+                            Icon(
+                                if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (visible) "Ocultar senha" else "Mostrar senha",
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                )
+                if (checking) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = TeleVaultColors.AccentCyan)
+                        Text("Verificando senha 2FA...", style = TeleVaultTypography.BodySmall, color = TeleVaultColors.OnBackgroundSecondary)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, enabled = password.isNotBlank() && !checking) {
+                Text("Confirmar", style = TeleVaultTypography.LabelMedium)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel, enabled = !checking) {
+                Text("Cancelar", style = TeleVaultTypography.LabelMedium)
+            }
+        },
+    )
 }
 
 @Composable

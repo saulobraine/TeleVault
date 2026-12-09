@@ -33,7 +33,8 @@ interface DiskAllocationStat {
   path: string;
   allocatedBytes: number;
   lastAccessMs: number;
-  pinState?: PinState;
+  /** Raw wire label from the sidecar; normalized by normalizePinState. */
+  pinState?: string;
   inSync?: boolean;
 }
 
@@ -69,7 +70,7 @@ export async function registerExplorerIntegration(deps: ExplorerIntegrationDeps)
 
 export async function registerShellExtensionIfPresent(opts: {
   dllPath: string;
-  syncRootId: string;
+  enableOverlays?: boolean;
   registrar?: ShellExtRegistrar;
   existsSync?: (p: string) => boolean;
   log?: (...args: unknown[]) => void;
@@ -78,7 +79,7 @@ export async function registerShellExtensionIfPresent(opts: {
   if (!exists(opts.dllPath)) return false;
   try {
     const registrar = opts.registrar ?? new ShellExtRegistrar();
-    await registrar.register({ dllPath: opts.dllPath, syncRootId: opts.syncRootId });
+    await registrar.register({ dllPath: opts.dllPath, enableOverlays: opts.enableOverlays });
     return true;
   } catch (err) {
     opts.log?.('ShellExtRegistrar.register falhou:', err instanceof Error ? err.message : String(err));
@@ -86,16 +87,38 @@ export async function registerShellExtensionIfPresent(opts: {
   }
 }
 
+/**
+ * The sidecar labels CF_PIN_STATE_UNSPECIFIED as 'inherit'
+ * (pin_state_label in placeholders.rs) — the journal vocabulary has no
+ * 'inherit', so unmapped stats made every file look pinned-for-eviction
+ * purposes and the evictor never had a candidate. Unknown labels fail
+ * closed as 'pinned': never dehydrate on a guess.
+ */
+function normalizePinState(label: string | undefined, fallback: PinState | undefined): PinState {
+  if (label === undefined) return fallback ?? 'unspecified';
+  if (label === 'inherit' || label === 'unspecified') return 'unspecified';
+  if (label === 'pinned' || label === 'unpinned' || label === 'excluded') return label;
+  return 'pinned';
+}
+
 export async function collectEvictableEntries(
   syncRootPath: string,
   journal: SyncJournalStore,
   send: SidecarSender,
+  log?: (...args: unknown[]) => void,
 ): Promise<EvictableEntry[]> {
-  const res = await send({ action: 'getDiskAllocationStats', path: syncRootPath }).catch(() => null) as {
+  const res = await send({ action: 'getDiskAllocationStats', path: syncRootPath }).catch((err: unknown) => {
+    // This silence is why nothing was ever evicted: a failed RPC produced an
+    // empty candidate list with no trace anywhere in the log.
+    log?.('[cache] getDiskAllocationStats falhou; nada será evictado:', (err as Error)?.message ?? String(err));
+    return null;
+  }) as {
     totalAllocatedBytes?: number;
     hydratedFiles?: DiskAllocationStat[];
   } | null;
   const stats = Array.isArray(res?.hydratedFiles) ? res.hydratedFiles : [];
+  if (!res) log?.('[cache] sem resposta de getDiskAllocationStats; cota não avaliada.');
+  else log?.(`[cache] ${stats.length} arquivo(s) hidratado(s) reportado(s) pelo sidecar.`);
   return stats.map((stat) => {
     const entry = journal.get(stat.path);
     return {
@@ -103,7 +126,7 @@ export async function collectEvictableEntries(
       size: stat.allocatedBytes,
       hydrated: true,
       inSync: stat.inSync ?? entry?.inSync ?? true,
-      pinState: stat.pinState ?? entry?.pinState ?? 'unspecified',
+      pinState: normalizePinState(stat.pinState, entry?.pinState),
       lastAccessMs: stat.lastAccessMs,
     };
   });
@@ -366,8 +389,10 @@ export async function runBackgroundBootDiscovery(deps: BootDiscoveryRuntimeDeps)
         deps.folderStatus?.setFileState(relPath, pinState === 'pinned' ? 'pinned' : 'online-only');
       },
     });
-    const evictable = await collectEvictableEntries(deps.syncRootPath, deps.journal, deps.send);
-    await deps.cacheEvictor.evictIfNeeded(evictable);
+    const evictable = await collectEvictableEntries(deps.syncRootPath, deps.journal, deps.send, deps.log);
+    const evicted = await deps.cacheEvictor.evictIfNeeded(evictable);
+    for (const relPath of evicted) deps.folderStatus?.setFileState(relPath, 'online-only');
+    deps.log(`[cache] boot discovery: ${evictable.length} hidratado(s) avaliado(s), ${evicted.length} desidratado(s).`);
   } catch (err) {
     deps.log('CfApi boot discovery falhou:', err instanceof Error ? err.message : String(err));
   }

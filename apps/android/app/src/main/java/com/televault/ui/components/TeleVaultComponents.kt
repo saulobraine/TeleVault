@@ -114,8 +114,8 @@ fun TeleVaultButton(
     fullWidth: Boolean = false,
 ) {
     val height = when (size) {
-        ButtonSize.Small -> 32.dp
-        ButtonSize.Medium -> 40.dp
+        ButtonSize.Small -> 40.dp
+        ButtonSize.Medium -> 48.dp
         ButtonSize.Large -> 48.dp
     }
     val hPad = when (size) {

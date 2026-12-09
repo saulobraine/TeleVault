@@ -24,6 +24,8 @@ export interface TransferControl {
   pause?: () => boolean;
   resume?: () => boolean;
   cancel: () => void;
+  /** Re-sends one part of a live transfer; false when that part is not retryable. */
+  retryPart?: (partIndex: number) => boolean;
 }
 
 /** Crypto context needed to decrypt an encrypted byte range. */
@@ -89,6 +91,12 @@ export interface DriveServerOptions {
   checkpointDir?: string;
   /** Headless CLI can defer deletion of old parts until encrypted index publication is confirmed. */
   preserveReplacedParts?: boolean;
+  /** Park a failed logical part awaiting a UI retry signal instead of aborting the PUT. */
+  allowPartRetryPark?: boolean;
+  /** How long a failed part may park before the PUT aborts with the original error. */
+  partRetryParkMs?: number;
+  /** Debounce (ms) before the post-transfer cache reclaim runs. Default 8000. */
+  reclaimDebounceMs?: number;
 }
 
 /** Per-part upload progress state for the Transferências accordion. */
@@ -117,6 +125,8 @@ export interface TransferTracker {
   error?: string;
   paused?: boolean;
   manualPaused?: boolean;
+  /** True while this upload waits for a pool slot (visible but not yet sending). */
+  queued?: boolean;
   warning?: number;
   botName?: string;
   partsState?: PartProgressState[];
@@ -192,6 +202,8 @@ export interface DriveContext {
   tmpDir: string;
   checkpointDir?: string;
   preserveReplacedParts?: boolean;
+  allowPartRetryPark?: boolean;
+  partRetryParkMs?: number;
   token: string | null;
   log: (...args: unknown[]) => void;
   onActivity: () => void;
@@ -212,4 +224,9 @@ export interface DriveContext {
   _track(type: string, name: string, total: number, relPath?: string): TransferTracker;
   _untrack(tracker: TransferTracker): void;
   registerTransferControl(id: string, control: TransferControl): void;
+  /**
+   * Asks for a cache re-evaluation after a transfer finishes. Debounced by the
+   * server and wired to the CfApi evictor; must never throw.
+   */
+  requestCacheReclaim?(reason: 'upload' | 'download'): void;
 }

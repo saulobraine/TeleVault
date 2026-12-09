@@ -4,9 +4,9 @@
 // Protocol (v1):
 //   - spawn once per file: `<helper> --stdio-v1` (fixed argv, no paths in argv).
 //   - stdin: one line `{"root":"<canonical>","relPath":"<posix-rel>"}\n`.
-//   - stdout: a single JSON header line `{"v":1,"size":<n>,"id":"<token>"}\n`, then
+//   - stdout: a single JSON header line `{"v":1,"size":<n>,"id":"<token>"} (id is a decorative producer token, pid-size; nothing verifies it, and this parser reads only v/size)\n`, then
 //     EXACTLY `size` raw bytes (the file body). The helper holds a handle opened
-//     beneath `root` with no-reparse semantics and write/delete-denying sharing.
+//     beneath `root` with no-reparse semantics; sharing allows write (watched by VERIFY revalidation) but always denies delete.
 //   - after the parent consumes exactly `size` bytes it writes `VERIFY\n`; the helper
 //     checks the same still-open handle and writes a verification line to STDERR:
 //     `TELEVAULT-VERIFY ok` or `TELEVAULT-VERIFY fail:<sanitized-reason>`.
@@ -55,7 +55,13 @@ export class SafeOpenHelperUnavailableError extends Error {
 }
 
 const HEADER_MAX = 4096;
+const STDERR_MAX = 8192;
 const VERIFY_TAG = 'TELEVAULT-VERIFY';
+/** Producer FailCode tokens; anything else on stderr collapses to a generic reason. */
+const KNOWN_VERIFY_REASONS = new Set([
+  'invalid-request', 'absolute-path', 'root-escape', 'reparse-denied', 'not-regular-file',
+  'open-failed', 'io-failed', 'verify-mismatch', 'bad-verify',
+]);
 
 /** Resolves `absPath` to a canonical SyncRoot-relative POSIX path, or throws. */
 export function toRootRelative(canonicalRoot: string, absPath: string): string {
@@ -90,6 +96,7 @@ export function openSafeFileViaHelper(cfg: SafeOpenHelperConfig, absPath: string
       return;
     }
     if (!child.stdout || !child.stdin || !child.stderr) {
+      try { child.kill(); } catch { /* already gone */ }
       reject(new SafeOpenHelperUnavailableError('stdio-unavailable'));
       return;
     }
@@ -100,29 +107,56 @@ export function openSafeFileViaHelper(cfg: SafeOpenHelperConfig, absPath: string
     let verified = false;
     let resolved = false;
     let stderrBuf = '';
+    let timer: NodeJS.Timeout | undefined;
     const body = new Readable({ read() { child.stdout?.resume?.(); } });
+    // Permanent error recorder from creation: destroying this stream before any
+    // consumer attaches must never crash the host with an unhandled 'error'.
+    // Consumers still receive the error through their own listeners; the typed
+    // promise rejection in fail() remains the pre-header propagation path.
+    let streamError: Error | null = null;
+    body.on('error', (error: Error) => { if (!streamError) streamError = error; });
+    body.once('close', () => { try { child.kill(); } catch { /* already gone */ } });
+    let failed = false;
     const fail = (reason: string): void => {
+      // Idempotent: the first failure wins (typed rejection or stream destroy);
+      // later failures (exit/EOF after a verify rejection) are no-ops.
+      if (failed || streamError) return;
+      failed = true;
+      if (timer) clearTimeout(timer);
       const err = Object.assign(new Error(`safe-open failed: ${reason}`), { code: 'EVERIFYFAILED' });
       try { child.kill(); } catch { /* already gone */ }
       if (!resolved) { resolved = true; reject(new SafeOpenHelperUnavailableError(reason)); return; }
       body.destroy(err);
     };
-    const timer = setTimeout(() => fail('timeout'), timeoutMs);
-    timer.unref?.();
+    // Idle timer rearmed on every chunk until VERIFY: a steady drip must not die
+    // on total duration, but a silent stall must fail instead of hanging forever.
+    const armIdleTimer = (): void => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => fail('timeout'), timeoutMs);
+    };
+    armIdleTimer();
 
     const onStdoutError = (e: Error): void => fail(`stdout-${e.message}`);
+    child.stdin.on('error', () => fail('stdin-error'));
+    child.stderr.on('error', () => fail('stderr-error'));
     child.stdout.on?.('error', onStdoutError);
 
     child.stderr.on('data', (chunk: Buffer) => {
+      if (!verified) armIdleTimer();
       stderrBuf += chunk.toString('utf8');
+      if (stderrBuf.length > STDERR_MAX) { fail('stderr-too-large'); return; }
       let nl = stderrBuf.indexOf('\n');
       while (nl >= 0) {
         const line = stderrBuf.slice(0, nl).trim();
         stderrBuf = stderrBuf.slice(nl + 1);
         if (line.startsWith(VERIFY_TAG)) {
           const result = line.slice(VERIFY_TAG.length).trim();
-          if (result === 'ok' && !verified) { verified = true; body.push(null); }
-          else if (!verified) fail(`verify-${(result.replace(/^fail:?/, '').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 48)) || 'mismatch'}`);
+          if (result === 'ok' && !verified) { verified = true; if (timer) clearTimeout(timer); body.push(null); }
+          else if (!verified) {
+            const rawReason = result.replace(/^fail:?/, '');
+            const mappedReason = KNOWN_VERIFY_REASONS.has(rawReason) ? rawReason : 'mismatch';
+            fail(`verify-${mappedReason}`);
+          }
         }
         nl = stderrBuf.indexOf('\n');
       }
@@ -143,6 +177,7 @@ export function openSafeFileViaHelper(cfg: SafeOpenHelperConfig, absPath: string
     };
 
     child.stdout.on('data', (chunk: Buffer) => {
+      if (!verified) armIdleTimer();
       if (remaining === 0 && !resolved) {
         headerBuf = Buffer.concat([headerBuf, chunk]);
         const nl = headerBuf.indexOf(0x0a);
@@ -157,7 +192,7 @@ export function openSafeFileViaHelper(cfg: SafeOpenHelperConfig, absPath: string
         if (parsed.v !== 1 || !Number.isSafeInteger(parsed.size) || (parsed.size as number) < 0) { fail('bad-header'); return; }
         remaining = parsed.size as number;
         resolved = true;
-        clearTimeout(timer);
+        armIdleTimer();
         resolve({ stream: body, size: remaining });
         if (rest.length) consume(rest);
         maybeVerify();

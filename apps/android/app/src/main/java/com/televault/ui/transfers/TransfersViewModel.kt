@@ -127,3 +127,13 @@ class TransfersViewModel : ViewModel() {
         super.onCleared()
     }
 }
+
+/** Ação do gesto de swipe numa transferência, conforme o status. */
+enum class TransferSwipeAction { PauseOrResume, Retry, Remove }
+
+fun transferSwipeAction(status: TransferStatus): TransferSwipeAction = when (status) {
+    TransferStatus.Active, TransferStatus.Paused -> TransferSwipeAction.PauseOrResume
+    TransferStatus.Failed -> TransferSwipeAction.Retry
+    else -> TransferSwipeAction.Remove
+}
+

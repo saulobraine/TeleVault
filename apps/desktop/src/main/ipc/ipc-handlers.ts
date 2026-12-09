@@ -25,6 +25,7 @@ import {
   handlePausarTransferencia,
   handleRetomarTransferencia,
   handleCancelarTransferencia,
+  handleRetentarParteTransferencia,
   handleExportarLogs,
   handleAuditoriaEventos,
   handleAuditoriaVerificar,
@@ -35,6 +36,7 @@ import {
   handleAutoStartState,
   handleAutoStartApply,
   handleListarArquivos,
+  handleCriarPastaDrive,
   handleForceLocalCloudSync,
   handlePreviewDriveSync,
   handleStartDriveSyncJob,
@@ -52,6 +54,36 @@ function ok<T>(data: T): { ok: true; data: T } {
 
 function err(error: string): { ok: false; error: string } {
   return { ok: false, error };
+}
+
+/** Fixed short UI copy for known error codes/names; anything else is generic. */
+const UI_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  SyncPausedError: 'Sincronização pausada.',
+  HeadlessSyncBlockedError: 'Operação bloqueada pela sincronização headless.',
+  IndexCorruptedError: 'Índice corrompido. Restaure o backup para continuar.',
+  INDEX_CORRUPTED: 'Índice corrompido. Restaure o backup para continuar.',
+  ELOCKED: 'Recurso ocupado por outra operação. Tente novamente.',
+  EINVAL: 'Dados inválidos para esta operação.',
+  SyncJobBusyError: 'Sincronização ocupada no momento. Tente novamente.',
+  IndexDecompressTooLargeError: 'Índice excede o limite de processamento.',
+  ERR_INDEX_DECOMPRESS_TOO_LARGE: 'Índice excede o limite de processamento.',
+  SyncPlanInputError: 'Dados inválidos para o plano de sincronização.',
+};
+
+const GENERIC_UI_ERROR = 'Erro na operação.';
+
+/**
+ * Sanitizes the UI copy of a thrown error. Raw messages routinely embed
+ * absolute paths and internal detail that must never reach the renderer —
+ * the full message is already preserved in the server log line below.
+ * Catalog texts returned as { ok: false, error } never reach this function.
+ */
+export function uiErrorMessage(error: unknown): string {
+  const code = error && typeof error === 'object' && 'code' in error
+    ? String((error as { code?: unknown }).code).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 48)
+    : '';
+  const name = error instanceof Error ? error.name : '';
+  return UI_ERROR_MESSAGES[name] ?? UI_ERROR_MESSAGES[code] ?? GENERIC_UI_ERROR;
 }
 
 /** Fields whose values must never reach a log file. */
@@ -107,7 +139,7 @@ export function registerEnveloped<T>(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       log(`[IPC] ← ${channel} erro ${Date.now() - startedAt}ms: ${message}`);
-      return err(message);
+      return err(uiErrorMessage(error));
     }
   });
 }
@@ -173,6 +205,7 @@ export function setupIpcHandlers(
   register('openDriveFolder', async (relPath: string) => handleOpenDriveFolder(ctx, relPath));
   register('letras', async () => handleLetras(ctx));
   register('listarArquivos', async (dir?: string) => handleListarArquivos(ctx, dir));
+  register('criarPastaDrive', async (relPath: string) => handleCriarPastaDrive(ctx, relPath));
   register('forceLocalCloudSync', async () => handleForceLocalCloudSync(ctx));
   register('previewDriveSync', async (request: import('../../cfapi/sync-planner').SyncPlanRequest & { dryRun?: boolean }) => handlePreviewDriveSync(ctx, request));
   register('startDriveSyncJob', async (request: { planId?: unknown; planRevision?: unknown }) => handleStartDriveSyncJob(ctx, request));
@@ -183,7 +216,7 @@ export function setupIpcHandlers(
     ipc.removeListener?.('cancelFileThumbnail', thumbnailCancelListener);
     ipc.on('cancelFileThumbnail', thumbnailCancelListener);
   }
-  ipc.handle('getFileThumbnail', async (_event: IpcMainInvokeEvent, rawPath: string, requestId: string) => {
+  register('getFileThumbnail', async (rawPath: string, requestId: string) => {
     const startedAt = Date.now();
     log('[IPC] → getFileThumbnail [path redacted]');
     if (typeof requestId !== 'string' || requestId.length > 128) {
@@ -215,6 +248,8 @@ export function setupIpcHandlers(
   register('verificarFaltantesSync', async (opts?: Record<string, unknown>) => handleVerificarFaltantesSync(ctx, opts));
   register('buscarMudancas', async () => handleBuscarMudancas(ctx));
   register('reativarPasta', async (chave: string) => handleReativarPasta(ctx, chave));
+  register('pausarPasta', async (chave: string) => handlePausarPasta(ctx, chave));
+  register('definirPausaGlobal', async (pausado: boolean) => handleDefinirPausaGlobal(ctx, pausado));
   register('criarCanalPasta', async (nome: string) => handleCriarCanalPasta(ctx, nome));
 
   // App lifecycle
@@ -240,6 +275,7 @@ export function setupIpcHandlers(
   register('pausarTransferencia', async (id: string) => handlePausarTransferencia(ctx, id));
   register('retomarTransferencia', async (id: string) => handleRetomarTransferencia(ctx, id));
   register('cancelarTransferencia', async (id: string) => handleCancelarTransferencia(ctx, id));
+  register('retentarParteTransferencia', async (id: string, partIndex: number) => handleRetentarParteTransferencia(ctx, id, partIndex));
 
   // Logs
   register('exportarLogs', async () => handleExportarLogs(ctx));
@@ -345,14 +381,17 @@ async function handleInstalarWinfsp(ctx: IpcContext): Promise<{ ok: boolean; err
       await shell.openExternal('https://winfsp.dev/rel/');
       return { ok: true };
     } catch (err: unknown) {
-      return { ok: false, error: String(err) };
+      ctx.engine.log('instalarWinfsp fallback: ' + String(err));
+      return { ok: false, error: 'Não foi possível abrir a página do WinFsp.' };
     }
   }
   try {
     const res = await runCommand('msiexec', ['/i', msiPath, '/qb', '/norestart']);
-    return res.ok ? { ok: true } : { ok: false, error: res.out.trim() || 'msiexec falhou.' };
+    if (!res.ok) ctx.engine.log('instalarWinfsp msiexec: ' + res.out);
+    return res.ok ? { ok: true } : { ok: false, error: 'msiexec falhou.' };
   } catch (err: unknown) {
-    return { ok: false, error: String(err) };
+    ctx.engine.log('instalarWinfsp: ' + String(err));
+    return { ok: false, error: 'Não foi possível instalar o WinFsp.' };
   }
 }
 
@@ -411,6 +450,14 @@ async function handleBuscarMudancas(ctx: IpcContext): Promise<ReturnType<Engine[
 
 async function handleReativarPasta(ctx: IpcContext, chave: string): Promise<ReturnType<Engine['reativarPasta']>> {
   return ctx.engine.reativarPasta(chave);
+}
+
+async function handlePausarPasta(ctx: IpcContext, chave: string): Promise<ReturnType<Engine['pausarPasta']>> {
+  return ctx.engine.pausarPasta(chave);
+}
+
+async function handleDefinirPausaGlobal(ctx: IpcContext, pausado: boolean): Promise<ReturnType<Engine['definirPausaGlobal']>> {
+  return ctx.engine.definirPausaGlobal(pausado);
 }
 
 async function handleCriarCanalPasta(ctx: IpcContext, nome: string): Promise<ReturnType<Engine['criarCanalPasta']>> {

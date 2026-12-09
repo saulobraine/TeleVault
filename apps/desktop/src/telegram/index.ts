@@ -1,10 +1,10 @@
 'use strict';
-// Barrel for the Telegram storage module tree. The imports below attach each
-// feature area to TelegramStorage.prototype at load time.
+// Barrel for the Telegram storage module tree. The imports below attach the
+// remaining feature areas to TelegramStorage.prototype at load time (dialogs,
+// channels and prewarm are covered via storage.ts now).
 import './upload';
 import './channels';
 import './reader';
-import './prewarm';
 import './dialogs';
 import './index-backup';
 

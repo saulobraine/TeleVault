@@ -29,7 +29,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -44,7 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.televault.ui.components.AppBottomBar
+import com.televault.ui.components.TeleVaultAdaptiveScaffold
 import com.televault.ui.components.ButtonVariant
 import com.televault.ui.components.InfoRow
 import com.televault.ui.components.ProgressRing
@@ -60,6 +59,10 @@ import com.televault.ui.components.formatDate
 import com.televault.ui.model.FolderChannel
 import com.televault.ui.model.MissingMedia
 import com.televault.ui.model.SyncChat
+import com.televault.ui.model.DemoData
+import com.televault.ui.model.LogEntry
+import com.televault.ui.model.LogLevel
+import androidx.compose.material.icons.filled.ChevronRight
 import com.televault.ui.model.SyncStatus
 import com.televault.ui.theme.TeleVaultColors
 import com.televault.ui.theme.TeleVaultShapes
@@ -78,8 +81,9 @@ fun SyncScreen(
         state.toast?.let { snackbar.showSnackbar(it); viewModel.consumeToast() }
     }
 
-    Scaffold(
-        containerColor = TeleVaultColors.Background,
+    TeleVaultAdaptiveScaffold(
+        currentRoute = "sync",
+        onNavigate = onNavigate,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TeleVaultTopBar(
@@ -98,7 +102,6 @@ fun SyncScreen(
                 },
             )
         },
-        bottomBar = { AppBottomBar(currentRoute = "sync", onNavigate = onNavigate) },
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
@@ -150,9 +153,80 @@ fun SyncScreen(
                 }
             }
 
+            item {
+                SectionHeader(
+                    title = "LOGS RECENTES",
+                    subtitle = "Últimas entradas",
+                    trailing = {
+                        TeleVaultButton(
+                            text = "Ver logs",
+                            onClick = { onNavigate("logs") },
+                            variant = ButtonVariant.Ghost,
+                            size = com.televault.ui.components.ButtonSize.Small,
+                        )
+                    },
+                )
+            }
+            item { RecentLogsCard(onOpenLogs = { onNavigate("logs") }) }
+
             item { Spacer(Modifier.height(8.dp)) }
         }
     }
+}
+
+@Composable
+private fun RecentLogsCard(onOpenLogs: () -> Unit) {
+    val recent = remember { DemoData.initialLogs().takeLast(3).reversed() }
+    SubCard(onClick = onOpenLogs) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (recent.isEmpty()) {
+                Text(
+                    "Nenhuma entrada recente.",
+                    style = TeleVaultTypography.BodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            recent.forEach { entry ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(TeleVaultShapes.Full)
+                            .background(entry.level.toneColor()),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            entry.message,
+                            style = TeleVaultTypography.BodyMedium,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            com.televault.ui.components.formatTime(entry.timestamp) + " • " + entry.tag,
+                            style = TeleVaultTypography.MonoSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        Icons.Default.ChevronRight,
+                        contentDescription = "Abrir logs",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun LogLevel.toneColor(): androidx.compose.ui.graphics.Color = when (this) {
+    LogLevel.Ok -> TeleVaultColors.Success
+    LogLevel.Info -> TeleVaultColors.AccentCyan
+    LogLevel.Warn -> TeleVaultColors.Warning
+    LogLevel.Error -> TeleVaultColors.Error
 }
 
 @Composable

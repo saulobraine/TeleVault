@@ -90,7 +90,7 @@ function handlePartBoundaryOrDrain(ctx: DriveContext, req: IncomingMessage, stat
   }
   if (!needDrain) return;
   req.pause();
-  cur.stream.once('drain', () => req.resume());
+  cur.stream.once('drain', () => { if (!state.recvAt.manualPaused) req.resume(); });
 }
 
 function processIncomingChunk(ctx: DriveContext, req: IncomingMessage, state: PutState, chunk: Buffer, onStreamError: (err: unknown) => void): void {
@@ -167,6 +167,8 @@ export async function receiveAndEncryptPut(ctx: DriveContext, req: IncomingMessa
 export function cleanupPutParts(ctx: DriveContext, partsMeta: PutPartMeta[]): void {
   for (const pt of partsMeta) {
     ctx._tmpInUse.delete(pt.filePath);
-    fs.rm(pt.filePath, { force: true }, () => {});
+    fs.rm(pt.filePath, { force: true }, (err) => {
+      if (err) ctx.log('Não consegui remover temporário do PUT:', pt.filePath, err.message);
+    });
   }
 }

@@ -21,14 +21,20 @@ export async function deleteOrphanParts(
   index: IndexStore,
   log: (...args: unknown[]) => void,
   parts: IndexPart[] | null | undefined,
-): Promise<void> {
-  if (!parts || !parts.length) return;
+): Promise<IndexPart[]> {
+  if (!parts || !parts.length) return [];
   const groups = groupOrphanParts(index, parts);
+  const failedTags = new Set<string>();
   for (const [key, ids] of groups) {
     try {
       await storage.deleteMessages([...ids], key ? (JSON.parse(key) as ChatRef) : null);
     } catch (e) {
       log('Não consegui apagar mensagens antigas', (e as ErrorLike).message);
+      for (const part of parts) {
+        const partKey = part.chat ? JSON.stringify(part.chat) : '';
+        if (partKey === key && ids.has(part.msgId)) failedTags.add(tagMsg(part));
+      }
     }
   }
+  return parts.filter((part) => failedTags.has(tagMsg(part)));
 }

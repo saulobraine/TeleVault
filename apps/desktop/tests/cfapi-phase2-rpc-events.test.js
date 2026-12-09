@@ -48,7 +48,7 @@ test('cancelPendingCommands rejeita e limpa timeout de requests sidecar pendente
   assert.equal(manager.pendingRequests.size, 0);
 });
 
-test('createPlaceholdersFromIndex cria apenas entradas de nivel 1 no boot e adia subpastas profundas', async (t) => {
+test('createPlaceholdersFromIndex cobre a arvore inteira, nao apenas o nivel 1', async (t) => {
   const { manager, indexStore } = createManagerWithFakeSidecar(t);
   indexStore.mkdirp('/docs/2026/contratos');
   indexStore.putFile('/docs/2026/contratos/acordo.pdf', {
@@ -70,13 +70,25 @@ test('createPlaceholdersFromIndex cria apenas entradas de nivel 1 no boot e adia
 
   await manager.createPlaceholdersFromIndex();
 
-  assert.equal(commands.length, 2);
   const byPath = new Map(commands.map((c) => [c.path, c]));
+  // The old contract stopped at level 1, which is exactly why /ConservasBraine
+  // showed 2 of 32 entries: Windows never populates a folder it has no
+  // placeholder for. Every ancestor must exist before the file is created.
   assert.equal(byPath.get('docs').isDir, true);
+  assert.equal(byPath.get('docs/2026').isDir, true);
+  assert.equal(byPath.get('docs/2026/contratos').isDir, true);
   assert.equal(byPath.get('readme.txt').isDir, false);
   assert.equal(byPath.get('readme.txt').size, 512);
-  assert.equal(byPath.has('docs/2026'), false);
-  assert.equal(byPath.has('docs/2026/contratos/acordo.pdf'), false);
+
+  const fileEntry = byPath.get('docs/2026/contratos/acordo.pdf');
+  assert.ok(fileEntry, 'the deepest file gets its own placeholder');
+  assert.equal(fileEntry.size, 4096);
+
+  // Parents must be created before their children.
+  const order = commands.map((c) => c.path);
+  assert.ok(order.indexOf('docs') < order.indexOf('docs/2026'));
+  assert.ok(order.indexOf('docs/2026') < order.indexOf('docs/2026/contratos'));
+  assert.ok(order.indexOf('docs/2026/contratos') < order.indexOf('docs/2026/contratos/acordo.pdf'));
 });
 
 test('RPC reverso fetchPlaceholders lista filhos do indexStore e filtra wildcard case-insensitive', async (t) => {

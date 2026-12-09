@@ -14,6 +14,12 @@ export interface EvictableEntry {
 export interface CacheQuotaEvictorOptions {
   cacheSizeGB: number;
   dehydratePlaceholder: (relPath: string) => Promise<void>;
+  /**
+   * Called when one file cannot be dehydrated. When supplied, the batch
+   * continues with the next candidate; without it the failure propagates,
+   * so callers that cannot log still surface the error instead of hiding it.
+   */
+  onDehydrateError?: (relPath: string, err: unknown) => void;
 }
 
 const BYTES_PER_GB = 1024 * 1024 * 1024;
@@ -23,10 +29,12 @@ const LOW_WATERMARK = 0.80;
 export class CacheQuotaEvictor {
   private readonly _maxBytes: number;
   private readonly _dehydrate: (relPath: string) => Promise<void>;
+  private readonly _onDehydrateError: ((relPath: string, err: unknown) => void) | undefined;
 
   constructor(opts: CacheQuotaEvictorOptions) {
     this._maxBytes = Math.max(0, opts.cacheSizeGB) * BYTES_PER_GB;
     this._dehydrate = opts.dehydratePlaceholder;
+    this._onDehydrateError = opts.onDehydrateError;
   }
 
   async evictIfNeeded(entries: EvictableEntry[]): Promise<string[]> {
@@ -46,7 +54,16 @@ export class CacheQuotaEvictor {
     const evicted: string[] = [];
     for (const candidate of candidates) {
       if (allocatedBytes <= lowLimit) break;
-      await this._dehydrate(candidate.path);
+      try {
+        await this._dehydrate(candidate.path);
+      } catch (err) {
+        // One bad file (no longer a placeholder, locked, already converted)
+        // must not abort the batch. Its bytes stay allocated, so the loop
+        // moves on and still reaches the low watermark with the next files.
+        if (!this._onDehydrateError) throw err;
+        this._onDehydrateError(candidate.path, err);
+        continue;
+      }
       allocatedBytes -= candidate.size;
       evicted.push(candidate.path);
     }

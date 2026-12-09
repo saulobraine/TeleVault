@@ -9,9 +9,9 @@
 //    Ordinary local files are pushed through a throwaway loopback DriveServer ->
 //    CfApiRemoteBridge PUT with expected-index-version CAS. That path is the only
 //    validated channel; TelegramStorage is used solely as DriveServer storage.
-//  - Old Telegram parts are preserved during PUT (preserveReplacedParts) and the
-//    previous index message/parts are never deleted here: publication only adds a
-//    new encrypted index. On ambiguous/conflicting outcome parts are retained.
+//  - Old Telegram parts are preserved during PUT (preserveReplacedParts) and reaped
+//    synchronously in finalize only after publication is confirmed (or on a
+//    definitive conflict); on an ambiguous outcome every part is retained.
 //  - Channel auto-delete is never mutated: preview never calls SetHistoryTTL and
 //    execute performs a read-only TTL inspection, failing closed when active/unknown.
 //  - SINGLE-WRITER / SERIALIZED CHANNEL ONLY. Telegram has no server-side
@@ -28,19 +28,24 @@ import path = require('node:path');
 import * as brand from '../brand';
 import * as cryptoMod from '../crypto';
 import { IndexStore } from '../index-store';
-import type { IndexJson, IndexNode } from '../index-store';
+import type { ChatRef, IndexJson, IndexNode, IndexPart } from '../index-store';
 import { indexNodeVersionToken } from '../index-store/version';
-import { mergeIndices } from '../sync';
+import { mergeIndex } from '../index-store/merge';
 import { TelegramStorage, inspectAutoDelete } from '../telegram';
 import type { FindIndexResult, SavedChannel } from '../telegram';
 import { DriveServer } from '../webdav/server';
 import { CfApiRemoteBridge } from './upload-bridge';
+import { openSafeFileViaHelper } from './safe-open-helper-client';
+import type { SafeOpenHelperConfig } from './safe-open-helper-client';
 import { SyncJobService } from './sync-jobs';
 import type { SyncJobOperationResult, SyncJobSnapshot, SyncJobStartResult } from './sync-jobs';
-import type { SyncMetadataProbe, SyncPlanRequest, SyncPlannerSnapshot, SyncSnapshotEntry } from './sync-planner';
+import type { SyncMetadataProbe, SyncPlan, SyncPlanRequest, SyncPlannerSnapshot, SyncSnapshotEntry } from './sync-planner';
 import { isExcludedPath } from './sync-exclude';
 import { planPublication } from './sync-publish';
+import { baseEntryFromIndexNode, diskEntryToSnapshotEntry, indexNodeEntry, localIndexEntryFromNode } from './sync-snapshot';
 import type { TouchedUpload } from './sync-publish';
+import { deleteOrphanParts } from '../webdav/orphans';
+import type { WebdavStorage } from '../webdav/types';
 import { readInstalledProfileReadOnly } from './sync-profile-read';
 import { probeCloudFilesAncestorAsync, probeProfileFileSafetyAsync } from '../main/electron-user-data';
 
@@ -78,6 +83,7 @@ export interface LocalFileEntry {
 export interface HeadlessTelegram {
   findLatestIndex(knownMsgId: number | null, masterKey: Buffer): Promise<FindIndexResult | null>;
   backupIndex(json: IndexJson, tmpDir: string, masterKey: Buffer, oldMsgId?: number | null): Promise<number>;
+  deleteMessages?: (ids: number[], ref?: ChatRef | null) => Promise<void>;
   disconnect(): Promise<void>;
 }
 
@@ -116,11 +122,76 @@ export function gateStreamUntilVerified(source: Readable, verify: () => Promise<
     if (sourceEnded) return;
     sourceEnded = true;
     verify().then(
-      (ok) => { if (ok) out.push(null); else out.destroy(Object.assign(new Error('local-file-mutated-during-upload'), { code: 'EVERIFYFAILED' })); },
+      (ok) => {
+        if (ok) { out.push(null); return; }
+        out.destroy(Object.assign(new Error('local-file-mutated-during-upload'), { code: 'EVERIFYFAILED' }));
+      },
       (err) => out.destroy(err instanceof Error ? err : new Error(String(err))),
     );
   });
   return out;
+}
+
+/** Native handle-bound safe-open capability injected into the upload factory. */
+export type SafeOpenCapability = (canonicalRoot: string, absPath: string) => Promise<OpenedFile>;
+
+export interface NativeSafeOpenOptions {
+  /** Absolute path to the built '--stdio-v1' safe-open helper binary. */
+  readonly helperPath: string;
+  readonly timeoutMs?: number;
+  readonly log?: (...args: unknown[]) => void;
+  /** Injected spawn for tests; defaults to child_process.spawn in the helper client. */
+  readonly spawnImpl?: SafeOpenHelperConfig['spawnImpl'];
+  /** Injected existence check for tests; defaults to fs.existsSync in the helper client. */
+  readonly existsSync?: SafeOpenHelperConfig['existsSync'];
+}
+
+/**
+ * Mirrors the helper stream outcome into a single-use verification promise:
+ * true only when the stream reaches EOF (the helper emits EOF solely after its
+ * TELEVAULT-VERIFY ok), false on error or early close. Listeners attach eagerly
+ * so the outcome is captured even if the first caller asks after EOF.
+ */
+function trackHelperVerification(stream: Readable): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const settle = (value: boolean): void => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    stream.once('end', () => settle(true));
+    stream.once('error', () => settle(false));
+    stream.once('close', () => settle(false));
+  });
+}
+
+/**
+ * Builds the production safeOpen capability from the native stdio helper.
+ * A missing/unavailable helper rejects with code
+ * 'headless-safe-open-capability-unavailable' (reason 'helper-missing') before
+ * any spawn, so the core aborts the upload before the PUT and before any
+ * IndexStore commit. CLI wiring (future wave, not done here): pass
+ * 'safeOpen: createNativeSafeOpen({ helperPath, log })' to
+ * createHeadlessUploadRuntime.
+ */
+export function createNativeSafeOpen(options: NativeSafeOpenOptions): SafeOpenCapability {
+  return async (canonicalRoot: string, absPath: string): Promise<OpenedFile> => {
+    const opened = await openSafeFileViaHelper({
+      helperPath: options.helperPath,
+      canonicalRoot,
+      timeoutMs: options.timeoutMs,
+      log: options.log,
+      spawnImpl: options.spawnImpl,
+      existsSync: options.existsSync,
+    }, absPath);
+    const verified = trackHelperVerification(opened.stream);
+    return {
+      stream: opened.stream,
+      size: opened.size,
+      verifyUnchanged: () => verified,
+    };
+  };
 }
 
 export interface HeadlessRuntimeCoreOptions {
@@ -157,7 +228,9 @@ export interface HeadlessRuntimeCoreOptions {
 export interface HeadlessSyncRuntime {
   readonly syncRootPath: string;
   previewDryRun(request: SyncPlanRequest): Promise<{ status: 'ready'; items: Array<{ path: string; status: string; reason: string }> } | { status: 'busy' }>;
-  preview(request: SyncPlanRequest): Promise<{ status: 'ready'; planId: string; planRevision: number; eligibleItems: number } | { status: 'busy' }>;
+  preview(request: SyncPlanRequest): Promise<{ status: 'ready'; planId: string; planRevision: number; expiresAt: number; eligibleItems: number; plan: SyncPlan } | { status: 'busy' }>;
+/** Current proven remote index revision, or null when it cannot be proven (locked/invalid/gone/root-changed/closed). */
+  currentRemoteVersion(): Promise<number | null>;
   start(planId: string, planRevision: number): Promise<SyncJobStartResult>;
   getStatus(jobId: string): SyncJobSnapshot | null;
   cancel(jobId: string): SyncJobSnapshot | null;
@@ -169,7 +242,6 @@ function errorCode(error: unknown): string {
   if (error && typeof error === 'object' && 'code' in error) {
     return String((error as { code?: unknown }).code).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 48);
   }
-  if (error instanceof HeadlessSyncBlockedError) return error.code;
   return error instanceof Error ? error.name : 'Error';
 }
 
@@ -198,28 +270,34 @@ function boundedJson(filePath: string): IndexJson | null {
   }
 }
 
-function indexNodeEntry(node: IndexNode): SyncSnapshotEntry {
-  const parts = Array.isArray(node.parts) ? node.parts : [];
-  const partSizesValid = parts.every((part) => Number.isSafeInteger(part.msgId) && part.msgId > 0
-    && !!part.chat && typeof part.chat.type === 'string'
-    && typeof part.size === 'number' && Number.isFinite(part.size) && part.size >= 0);
-  const size = typeof node.size === 'number' && Number.isFinite(node.size) && node.size >= 0
-    ? node.size
-    : parts.reduce((sum, part) => sum + (Number(part.size) || 0), 0);
-  const mtimeMs = typeof node.mtime === 'number' && Number.isFinite(node.mtime) && node.mtime >= 0 ? node.mtime : undefined;
-  const encryptedParts = parts.some((part) => typeof part.encSize === 'number' && part.encSize > (part.size || 0));
-  return {
-    path: node.path,
-    type: node.type === 'dir' ? 'dir' : 'file',
-    exists: true,
-    size,
-    mtimeMs,
-    fileId: node.fileId,
-    remoteVersion: indexNodeVersionToken(node),
-    metadataKnown: node.type === 'dir' || (mtimeMs !== undefined && partSizesValid
-      && (size === 0 || parts.length > 0)
-      && (!encryptedParts || (!!node.wrappedKey && typeof node.fileId === 'string' && node.fileId.length > 0))),
-  };
+/**
+ * Deletes parts that a confirmed publication (or a definitive conflict) left
+ * unreferenced. Failures are logged and retained parts stay reported; the
+ * publication outcome itself never changes because reaping failed.
+ */
+export async function reapHeadlessParts(
+  telegram: HeadlessTelegram,
+  tempDir: string,
+  referenceJson: IndexJson,
+  candidates: readonly IndexPart[],
+  log: (...args: unknown[]) => void,
+): Promise<void> {
+  if (!candidates.length) return;
+  if (typeof telegram.deleteMessages !== 'function') {
+    log(`headless: deleção de partes substituídas indisponível (deleteMessages ausente); ${candidates.length} parte(s) retidas para reaper posterior.`);
+    return;
+  }
+  try {
+    const referenceIndex = new IndexStore(path.join(tempDir, 'headless-reap-index.json'));
+    referenceIndex.fromJSON(referenceJson);
+    const storage = { deleteMessages: telegram.deleteMessages } as unknown as WebdavStorage;
+    const failedParts = await deleteOrphanParts(storage, referenceIndex, log, [...candidates]);
+    if (failedParts.length > 0) {
+      log(`headless: ${failedParts.length} parte(s) substituídas não foram apagadas; retenção registrada para reaper posterior.`);
+    }
+  } catch (err) {
+    log('headless: reaper de partes substituídas falhou:', err instanceof Error ? err.message : String(err));
+  }
 }
 
 /**
@@ -263,6 +341,11 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
   })();
   let remoteCache: { msgId: number; json: IndexJson } | null = null;
   const touched = new Map<string, TouchedUpload>();
+  // Single-entry snapshot cache. The key proves every input that feeds the
+  // snapshot (root identity, proven remote msgId/rev, disk scan fingerprints,
+  // local index content, base nodes). Any missing proof disables the cache
+  // entirely and falls back to rebuilding exactly like before (fail-closed).
+  let snapshotCache: { key: string; snapshot: SyncPlannerSnapshot } | null = null;
 
   async function fetchRemote(): Promise<{ msgId: number; json: IndexJson }> {
     const result = await opts.telegram.findLatestIndex(remoteCache ? remoteCache.msgId : null, masterKey);
@@ -291,51 +374,76 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
     }
   }
 
+  function hashEntryList(label: string, lines: Iterable<string>): string {
+    const hash = crypto.createHash('sha256');
+    hash.update(label);
+    for (const line of lines) {
+      hash.update(line);
+      hash.update('\n');
+    }
+    return hash.digest('hex');
+  }
+
+  function snapshotCacheKey(
+    remote: { msgId: number; json: IndexJson },
+    disk: LocalFileEntry[],
+  ): string | null {
+    if (!opts.rootIdentity) return null;
+    try {
+      const diskHash = hashEntryList('disk', disk.map((entry) => `${entry.path}|${entry.size}|${entry.mtimeMs}`));
+      const indexHash = hashEntryList('index', [...opts.index.nodes.values()].map(
+        (node) => `${node.path}|${node.size}|${node.mtime}|${node.fileId ?? ''}|${indexNodeVersionToken(node)}`,
+      ));
+      const baseHash = hashEntryList('base', baseNodes.map(
+        (node) => `${node.path}|${node.size}|${node.mtime}|${node.fileId ?? ''}|${indexNodeVersionToken(node)}`,
+      ));
+      return [
+        root,
+        `${opts.rootIdentity.dev}:${opts.rootIdentity.ino}`,
+        String(remote.msgId),
+        String(remote.json.rev ?? ''),
+        diskHash,
+        indexHash,
+        baseHash,
+      ].join('|');
+    } catch {
+      return null;
+    }
+  }
+
   async function buildSnapshot(): Promise<SyncPlannerSnapshot> {
     await assertRootIdentity();
     const remote = await fetchRemote();
     const disk = await opts.scanLocal(root);
+    const cacheKey = snapshotCacheKey(remote, disk);
+    if (cacheKey && snapshotCache && snapshotCache.key === cacheKey) {
+      log('[headless] snapshot cache hit');
+      return snapshotCache.snapshot;
+    }
 
     const remoteEntries: SyncSnapshotEntry[] = (remote.json.nodes || [])
       .filter((node) => node.path !== '/')
       .map(indexNodeEntry);
-    const localEntries: SyncSnapshotEntry[] = disk.map((entry) => ({
+    const localEntries: SyncSnapshotEntry[] = disk.map((entry) => diskEntryToSnapshotEntry({
       path: entry.path,
       type: 'file',
-      exists: true,
       size: entry.size,
       mtimeMs: entry.mtimeMs,
       metadataKnown: true,
     }));
     const localIndexEntries: SyncSnapshotEntry[] = [...opts.index.nodes.values()]
       .filter((node) => node.path !== '/')
-      .map((node): SyncSnapshotEntry => ({
-        path: node.path,
-        type: node.type === 'dir' ? 'dir' : 'file',
-        exists: true,
-        size: typeof node.size === 'number' && Number.isFinite(node.size) ? node.size : undefined,
-        mtimeMs: typeof node.mtime === 'number' && Number.isFinite(node.mtime) ? node.mtime : undefined,
-        fileId: node.fileId,
-        remoteVersion: indexNodeVersionToken(node),
-        metadataKnown: true,
-      }));
+      .map(localIndexEntryFromNode);
     const baseEntries: SyncSnapshotEntry[] = baseNodes
       .filter((node) => node.path !== '/')
-      .map((node) => {
-        const entry = indexNodeEntry(node);
-        return {
-          ...entry,
-          localBase: { size: entry.size, mtimeMs: entry.mtimeMs },
-          remoteBase: { size: entry.size, mtimeMs: entry.mtimeMs },
-        };
-      });
+      .map(baseEntryFromIndexNode);
     const probes: SyncMetadataProbe[] = disk.map((entry) => ({
       path: entry.path,
       exists: true,
       isPlaceholder: false,
     }));
 
-    return {
+    const snapshot: SyncPlannerSnapshot = {
       syncRootPath: root,
       indexRevision: remote.msgId,
       remoteEntries,
@@ -346,6 +454,8 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
       // No registered CFAPI provider outside the app: absent cloud paths are never materialized.
       placeholderCreateAtomic: false,
     };
+    if (cacheKey) snapshotCache = { key: cacheKey, snapshot };
+    return snapshot;
   }
 
   async function getPlaceholder(relPath: string): Promise<SyncMetadataProbe | null> {
@@ -431,41 +541,79 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
   async function finalize(): Promise<PublicationReport> {
     if (touched.size === 0) return { status: 'no-uploads' };
     const touchedList = [...touched.values()];
-    let remoteJson: IndexJson;
+    let remoteJson: IndexJson = { nodes: [], meta: JSON.parse(JSON.stringify(seedMeta)) as IndexJson['meta'] };
     try {
       const latest = await opts.telegram.findLatestIndex(remoteCache ? remoteCache.msgId : null, masterKey);
       if (!latest) {
         if (baseNodes.length > 0) return { status: 'ambiguous', reason: 'remote-index-disappeared' };
         // First publication: keep the known vault identity rather than dropping it.
         remoteJson = { nodes: [], meta: JSON.parse(JSON.stringify(seedMeta)) as IndexJson['meta'] };
-      } else if (latest.locked) {
+      }
+      if (latest?.locked) {
         return { status: 'ambiguous', reason: 'remote-index-locked' };
-      } else if (latest.same) {
+      }
+      if (latest?.same) {
         if (!remoteCache) return { status: 'ambiguous', reason: 'remote-snapshot-unavailable' };
         remoteJson = remoteCache.json;
-      } else if (!latest.data || !Array.isArray(latest.data.nodes)) {
-        return { status: 'ambiguous', reason: 'remote-snapshot-invalid' };
-      } else {
-        remoteJson = latest.data;
+      }
+      if (latest && !latest.same) {
+        const data = latest.data;
+        if (!data || !Array.isArray(data.nodes)) {
+          return { status: 'ambiguous', reason: 'remote-snapshot-invalid' };
+        }
+        remoteJson = data;
       }
     } catch (error) {
       return { status: 'ambiguous', reason: errorCode(error) };
     }
 
-    const plan = planPublication(remoteJson, touchedList);
-    if (plan.status === 'conflict') return { status: 'conflict', path: plan.path, reason: plan.reason };
+    // Optimistic CAS: publish, then re-read the remote. If another writer
+    // landed after our upload, re-plan onto their index and publish again
+    // instead of silently winning by message-id order.
+    let currentRemoteJson = remoteJson;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const plan = planPublication(currentRemoteJson, touchedList);
+      if (plan.status === 'conflict') {
+        // Definitive conflict: our uploaded parts were never published; reap them
+        // against the remote index that caused the conflict. Ambiguous outcomes
+        // below retain everything.
+        await reapHeadlessParts(opts.telegram, opts.tempDir, currentRemoteJson, touchedList.flatMap((item) => item.uploadedNode.parts ?? []), log);
+        return { status: 'conflict', path: plan.path, reason: plan.reason };
+      }
 
-    let msgId: number;
-    try {
-      msgId = await opts.telegram.backupIndex(plan.json, opts.tempDir, masterKey, remoteCache ? remoteCache.msgId : null);
-    } catch (error) {
-      // Ambiguous: the new index may or may not have published. Keep every part.
-      return { status: 'ambiguous', reason: errorCode(error) };
+      let msgId: number;
+      try {
+        // oldMsgId null on purpose: headless publication only adds a new index and
+        // never deletes the previous one (see the single-writer note at the top).
+        msgId = await opts.telegram.backupIndex(plan.json, opts.tempDir, masterKey, null);
+      } catch (error) {
+        // Ambiguous: the new index may or may not have published. Keep every part.
+        return { status: 'ambiguous', reason: errorCode(error) };
+      }
+
+      let verify: Awaited<ReturnType<typeof opts.telegram.findLatestIndex>>;
+      try {
+        verify = await opts.telegram.findLatestIndex(msgId, masterKey);
+      } catch (error) {
+        return { status: 'ambiguous', reason: errorCode(error) };
+      }
+      if (!verify || verify.same) {
+        // Publication succeeded: this run must never publish the same touched set twice.
+        remoteCache = { msgId, json: plan.json };
+        touched.clear();
+        const replacedParts = (currentRemoteJson.nodes ?? [])
+          .filter((node) => plan.touchedPaths.includes(node.path))
+          .flatMap((node) => node.parts ?? []);
+        await reapHeadlessParts(opts.telegram, opts.tempDir, plan.json, replacedParts, log);
+        return { status: 'published', msgId, touchedPaths: plan.touchedPaths };
+      }
+      if (verify.locked || !verify.data || !Array.isArray(verify.data.nodes)) {
+        return { status: 'ambiguous', reason: 'remote-changed-after-publish-unreadable' };
+      }
+      currentRemoteJson = verify.data;
+      remoteCache = { msgId: verify.msgId, json: verify.data };
     }
-    // Publication succeeded: this run must never publish the same touched set twice.
-    remoteCache = { msgId, json: plan.json };
-    touched.clear();
-    return { status: 'published', msgId, touchedPaths: plan.touchedPaths };
+    return { status: 'conflict', path: touchedList[0].path, reason: 'remote-changed-after-publish' };
   }
 
   let closed = false;
@@ -489,7 +637,8 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
       assertLocalToCloud(request);
       const result = await jobs.preview(request);
       if (result.status === 'busy') return result;
-      return { status: 'ready', planId: result.planId, planRevision: result.planRevision, eligibleItems: result.eligibleItems };
+      // Clone the plan: callers must not mutate the stored plan that start() revalidates.
+      return { status: 'ready', planId: result.planId, planRevision: result.planRevision, expiresAt: result.expiresAt, eligibleItems: result.eligibleItems, plan: structuredClone(result.plan) };
     },
     start(planId, planRevision) {
       if (!allowUploads) {
@@ -504,6 +653,15 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
       return jobs.cancel(jobId);
     },
     finalize,
+    async currentRemoteVersion() {
+      if (closed) return null;
+      try {
+        await assertRootIdentity();
+        return (await fetchRemote()).msgId;
+      } catch {
+        return null;
+      }
+    },
     close,
   };
 }
@@ -591,9 +749,11 @@ export interface HeadlessUploadFactoryOptions {
    * return a read stream whose handle is PROVEN beneath the canonical root without
    * following any reparse point / parent swap (e.g. Windows CreateFile with
    * FILE_FLAG_OPEN_REPARSE_POINT + GetFinalPathNameByHandle, or openat-per-component).
-   * Absent it, execute fails closed on every platform (see requireSafeOpenCapability).
+   * Absent it, execute fails closed on every platform: Node exposes no handle-bound
+   * no-reparse open, so a path-based open cannot rule out a parent swap.
+   * Production binding: {@link createNativeSafeOpen}.
    */
-  readonly safeOpen?: (canonicalRoot: string, absPath: string) => Promise<OpenedFile>;
+  readonly safeOpen?: SafeOpenCapability;
   /**
    * Read-only decryptor for safeStorage/DPAPI-protected profile secrets (`*Enc`).
    * Injected by the caller (Electron helper or test fake). When absent, a profile
@@ -756,6 +916,15 @@ async function createHeadlessUploadRuntimeImpl(
       'Headless execute requires a native handle-bound no-reparse open (Windows CreateFile(FILE_FLAG_OPEN_REPARSE_POINT)+GetFinalPathNameByHandle, or POSIX openat-per-component). Node exposes no such primitive, so execute is disabled; profile reading and preview remain available.',
     );
   }
+  // Execute requires probe-validated snapshots: the by-name boundedJson fallback
+  // below reads profile paths without the helper probe discipline and could trigger
+  // hydration through a Cloud Files/reparse ancestor. Preview keeps the fallback.
+  if (opts.allowUploads && (opts.validatedBaseIndex === undefined || opts.validatedLocalIndex === undefined)) {
+    throw new HeadlessSyncBlockedError(
+      'headless-validated-indexes-required',
+      'Headless execute requires probe-validated base/local index snapshots; by-name profile reads are preview-only.',
+    );
+  }
   const { root, identity } = await assertHeadlessSyncRoot(opts.canonicalSyncRoot, {
     lstat: (target) => fs.promises.lstat(target),
     probe: (target) => probeCloudFilesAncestorAsync(target),
@@ -810,6 +979,7 @@ async function createHeadlessUploadRuntimeImpl(
     // Prefer helper-validated snapshots (already probe-checked) whenever supplied; only
     // fall back to a local read when the caller passed no validated copy. Never re-read a
     // helper-validated profile path here (avoids bypassing the helper's probe discipline).
+    // Execute never reaches this fallback; it is preview-only (gated above).
     const baseJson = opts.validatedBaseIndex !== undefined
       ? opts.validatedBaseIndex
       : (profileBase ?? boundedJson(path.join(opts.dataDir, brand.baseIndexFileName)));
@@ -841,7 +1011,9 @@ async function createHeadlessUploadRuntimeImpl(
     const remote = await tg.findLatestIndex(null, masterKey);
     if (remote?.locked) throw new HeadlessSyncBlockedError('headless-remote-index-locked');
     const remoteJson = remote?.data ?? null;
-    const merged = mergeIndices(baseJson, localJson, remoteJson).json;
+    const outcome = mergeIndex(baseJson, localJson, remoteJson);
+    if (outcome.status === 'blocked') throw new HeadlessSyncBlockedError('merge-conflict-blocked');
+    const merged = outcome.document;
 
     const index = new IndexStore(path.join(tempDir, 'headless-index.json'));
     index.fromJSON(merged);
@@ -856,8 +1028,8 @@ async function createHeadlessUploadRuntimeImpl(
       getVaultEpoch: () => 1,
       getPartSizeMib: () => opts.partSizeMib,
       checkpointDir: path.join(tempDir, 'checkpoints'),
-      // Retain replaced Telegram parts; publication is confirmed before any cleanup,
-      // and we never delete parts in the headless flow.
+      // Retain replaced Telegram parts during PUT; finalize reaps them only after
+      // publication is confirmed (see reapHeadlessParts).
       preserveReplacedParts: true,
       log,
     });
@@ -880,9 +1052,15 @@ async function createHeadlessUploadRuntimeImpl(
       telegram: tg,
       lstat: (target) => fs.promises.lstat(target),
       scanLocal: scanLocalFiles,
+      // No path-based fallback: with safeOpen this is the native helper, and in
+      // preview uploadLocal is unreachable (core start refuses without execute).
+      // The typed rejection keeps any future wiring mistake fail-closed.
       openRegularFile: (absPath) => (opts.safeOpen
         ? opts.safeOpen(root, absPath)
-        : openRegularFile(root, absPath)),
+        : Promise.reject(new HeadlessSyncBlockedError(
+          'headless-safe-open-capability-unavailable',
+          'Headless upload requires the native safe-open capability; Node path-based open cannot prove handle identity beneath the root.',
+        ))),
       put: async (absPath, expectedIndexVersion, opened) => {
         // Hold the PUT body open until the opened-file verification passes: the gated
         // stream withholds EOF, so a mutation/identity failure aborts the PUT (and the

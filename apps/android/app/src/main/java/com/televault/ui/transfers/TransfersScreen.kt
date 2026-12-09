@@ -30,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
@@ -47,7 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.televault.ui.components.AppBottomBar
+import com.televault.ui.components.TeleVaultAdaptiveScaffold
 import com.televault.ui.components.EmptyState
 import com.televault.ui.components.InfoRow
 import com.televault.ui.components.StatusChip
@@ -56,7 +55,14 @@ import com.televault.ui.components.TeleVaultButton
 import com.televault.ui.components.TeleVaultDivider
 import com.televault.ui.components.TeleVaultTopBar
 import com.televault.ui.components.Tone
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import com.televault.ui.components.formatBytes
+import com.televault.ui.components.formatDuration
+import com.televault.ui.components.formatSpeed
 import com.televault.ui.components.formatDuration
 import com.televault.ui.components.formatSpeed
 import com.televault.ui.model.TransferDirection
@@ -67,6 +73,7 @@ import com.televault.ui.theme.TeleVaultShapes
 import com.televault.ui.theme.TeleVaultTypography
 
 /** 05 — TransfersScreen. Spec: 05-TransfersScreen Spec. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransfersScreen(
     onNavigate: (String) -> Unit,
@@ -85,8 +92,9 @@ fun TransfersScreen(
         "Concluídos" to state.completed,
     )
 
-    Scaffold(
-        containerColor = TeleVaultColors.Background,
+    TeleVaultAdaptiveScaffold(
+        currentRoute = "transfers",
+        onNavigate = onNavigate,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TeleVaultTopBar(
@@ -102,7 +110,6 @@ fun TransfersScreen(
                 },
             )
         },
-        bottomBar = { AppBottomBar(currentRoute = "transfers", onNavigate = onNavigate) },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             TabRow(
@@ -134,6 +141,23 @@ fun TransfersScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(list, key = { it.id }) { transfer ->
+                        val swipeAction = transferSwipeAction(transfer.status)
+                        val dismissState = rememberSwipeToDismissBoxState(
+                            confirmValueChange = { value ->
+                                if (value == SwipeToDismissBoxValue.StartToEnd) {
+                                    when (swipeAction) {
+                                        TransferSwipeAction.PauseOrResume -> viewModel.pauseOrResume(transfer.id)
+                                        TransferSwipeAction.Retry -> viewModel.retry(transfer.id)
+                                        TransferSwipeAction.Remove -> viewModel.remove(transfer.id)
+                                    }
+                                }
+                                false
+                            },
+                        )
+                        SwipeToDismissBox(
+                            state = dismissState,
+                            backgroundContent = { SwipeActionBackground(action = swipeAction) },
+                        ) {
                         TransferCard(
                             transfer = transfer,
                             expanded = state.expandedId == transfer.id,
@@ -143,6 +167,7 @@ fun TransfersScreen(
                             onRetry = { viewModel.retry(transfer.id) },
                             onRemove = { viewModel.remove(transfer.id) },
                         )
+                        }
                     }
                 }
             }
@@ -150,6 +175,7 @@ fun TransfersScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TransferCard(
     transfer: TransferItem,
@@ -163,15 +189,24 @@ private fun TransferCard(
     SubCard(onClick = onToggle) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(
-                    modifier = Modifier.size(36.dp).clip(TeleVaultShapes.Small).background(TeleVaultColors.Tonal2),
-                    contentAlignment = Alignment.Center,
-                ) {
+                Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(
+                        progress = { transfer.progress },
+                        modifier = Modifier.fillMaxSize(),
+                        strokeWidth = 4.dp,
+                        color = when (transfer.status) {
+                            TransferStatus.Failed -> TeleVaultColors.Error
+                            TransferStatus.Completed -> TeleVaultColors.Success
+                            TransferStatus.Paused, TransferStatus.Cancelled -> TeleVaultColors.Warning
+                            else -> TeleVaultColors.AccentCyan
+                        },
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    )
                     Icon(
                         if (transfer.direction == TransferDirection.Upload) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
                         contentDescription = null,
                         tint = if (transfer.direction == TransferDirection.Upload) TeleVaultColors.AccentCyan else TeleVaultColors.AccentMint,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
@@ -181,6 +216,13 @@ private fun TransferCard(
                         style = TeleVaultTypography.BodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (transfer.status == TransferStatus.Active) {
+                        Text(
+                            formatSpeed(transfer.speedBytesPerSecond) + " • restam " + formatDuration(transfer.etaSeconds),
+                            style = TeleVaultTypography.MonoSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
                 StatusChip(
                     text = when (transfer.status) {
@@ -251,6 +293,41 @@ private fun TransferCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SwipeActionBackground(action: TransferSwipeAction) {
+    val icon = when (action) {
+        TransferSwipeAction.PauseOrResume -> Icons.Default.Pause
+        TransferSwipeAction.Retry -> Icons.Default.Refresh
+        TransferSwipeAction.Remove -> Icons.Default.Cancel
+    }
+    val label = when (action) {
+        TransferSwipeAction.PauseOrResume -> "Pausar/retomar"
+        TransferSwipeAction.Retry -> "Tentar novamente"
+        TransferSwipeAction.Remove -> "Remover"
+    }
+    val color = when (action) {
+        TransferSwipeAction.PauseOrResume -> TeleVaultColors.Warning
+        TransferSwipeAction.Retry -> TeleVaultColors.AccentCyan
+        TransferSwipeAction.Remove -> TeleVaultColors.Error
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(TeleVaultShapes.Medium)
+            .background(color.copy(alpha = 0.18f))
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(20.dp))
+            Text(label, style = TeleVaultTypography.LabelLarge, color = color)
         }
     }
 }

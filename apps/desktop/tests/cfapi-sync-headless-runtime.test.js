@@ -49,8 +49,8 @@ function fakeTelegram(initial, opts = {}) {
       if (current.locked) return { msgId: current.msgId, locked: true };
       return { msgId: current.msgId, data: current.json };
     },
-    async backupIndex(json, _tmp, key) {
-      calls.backup.push({ rev: json.rev, hasKey: Buffer.isBuffer(key) });
+    async backupIndex(json, _tmp, key, oldMsgId) {
+      calls.backup.push({ rev: json.rev, hasKey: Buffer.isBuffer(key), oldMsgId: oldMsgId ?? null });
       calls.backupJson = json;
       if (opts.backupError) throw opts.backupError;
       current = { msgId: 999, json };
@@ -92,7 +92,7 @@ function coreWith(overrides) {
     disposeResources: overrides.disposeResources ?? (async () => {}),
     allowUploads: overrides.allowUploads ?? true,
     rootIdentity,
-    log: () => {},
+    log: overrides.log ?? (() => {}),
   });
   return { runtime, index, dir };
 }
@@ -488,4 +488,480 @@ test('scanLocalFiles skips symlinks, excluded names, and only returns ordinary f
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// --- Native safe-open seam (createNativeSafeOpen) with a fake stdio helper ---
+
+const { PassThrough } = require('node:stream');
+
+/**
+ * Fake `--stdio-v1` helper child: answers the request line with a framed header
+ * plus body on stdout, and answers VERIFY on stdin with the stderr verify tag.
+ * Never spawns a process, touches the network, or reads the real profile.
+ */
+function fakeHelperChild({ body, verifyOk = true }) {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  const listeners = {};
+  let answered = false;
+  stdin.on('data', (chunk) => {
+    const text = chunk.toString('utf8');
+    if (!answered && text.includes('"relPath"')) {
+      answered = true;
+      stdout.write(Buffer.from(`${JSON.stringify({ v: 1, size: body.length, id: 'fake-helper-1' })}\n`));
+      if (body.length > 0) stdout.write(body);
+      return;
+    }
+    if (text.includes('VERIFY')) {
+      stderr.write(verifyOk ? 'TELEVAULT-VERIFY ok\n' : 'TELEVAULT-VERIFY fail:changed\n');
+    }
+  });
+  return {
+    stdin,
+    stdout,
+    stderr,
+    kill() { return true; },
+    on(event, listener) {
+      (listeners[event] ??= []).push(listener);
+      return this;
+    },
+  };
+}
+
+async function collectStream(stream) {
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+async function waitForJobTerminal(runtime, jobId) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const job = runtime.getStatus(jobId);
+    if (job && !['queued', 'running', 'cancelling'].includes(job.state)) return job;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`job ${jobId} never reached a terminal state`);
+}
+
+test('createNativeSafeOpen fails closed on helper-missing before spawning anything', async () => {
+  const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
+  let spawnCalls = 0;
+  const safeOpen = createNativeSafeOpen({
+    helperPath: 'C:\\nowhere\\televault-safe-open.exe',
+    existsSync: () => false,
+    spawnImpl: () => { spawnCalls++; throw new Error('must not spawn'); },
+  });
+  await assert.rejects(
+    () => safeOpen(ROOT, path.join(ROOT, 'a.txt')),
+    (error) => error.code === 'headless-safe-open-capability-unavailable' && /helper-missing/.test(error.message),
+  );
+  assert.equal(spawnCalls, 0, 'a missing helper must never be spawned');
+});
+
+test('createNativeSafeOpen streams the fake helper body and verifies only after helper ok', async () => {
+  const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
+  const body = Buffer.from('safe-body');
+  const safeOpen = createNativeSafeOpen({
+    helperPath: 'fake-helper.exe',
+    existsSync: () => true,
+    spawnImpl: () => fakeHelperChild({ body, verifyOk: true }),
+  });
+  const opened = await safeOpen(ROOT, path.join(ROOT, 'docs', 'a.txt'));
+  assert.equal(opened.size, body.length);
+  assert.equal((await collectStream(opened.stream)).toString('utf8'), 'safe-body');
+  assert.equal(await opened.verifyUnchanged(), true);
+  assert.equal(await opened.verifyUnchanged(), true, 'verification outcome is cached for the second caller');
+});
+
+test('createNativeSafeOpen reports verifyUnchanged=false when the helper rejects the handle', async () => {
+  const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
+  const safeOpen = createNativeSafeOpen({
+    helperPath: 'fake-helper.exe',
+    existsSync: () => true,
+    spawnImpl: () => fakeHelperChild({ body: Buffer.from('stale'), verifyOk: false }),
+  });
+  const opened = await safeOpen(ROOT, path.join(ROOT, 'a.txt'));
+  await assert.rejects(collectStream(opened.stream), (error) => error.code === 'EVERIFYFAILED');
+  assert.equal(await opened.verifyUnchanged(), false);
+});
+
+test('helper-missing aborts the upload before any PUT or IndexStore commit', async () => {
+  const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
+  const telegram = fakeTelegram({ msgId: 80, json: { rev: 1, nodes: [], meta: {} } });
+  const safeOpen = createNativeSafeOpen({
+    helperPath: 'missing-helper.exe',
+    existsSync: () => false,
+    spawnImpl: () => { throw new Error('must not spawn'); },
+  });
+  let putCalls = 0;
+  const { runtime, index } = coreWith({
+    telegram,
+    scanLocal: async () => [diskEntry('blocked.bin', 5, 5)],
+    openRegularFile: (absPath) => safeOpen(ROOT, absPath),
+    put: async () => { putCalls++; },
+  });
+  const preview = await runtime.preview({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/blocked.bin'] } });
+  const started = await runtime.start(preview.planId, preview.planRevision);
+  const job = await waitForJobTerminal(runtime, started.jobId);
+  const item = job.items.find((candidate) => candidate.path === 'blocked.bin');
+  assert.equal(item.state, 'failed');
+  assert.equal(item.error, 'headless-safe-open-capability-unavailable', 'the typed code must reach the item');
+  assert.equal(putCalls, 0, 'no PUT may start when the helper is missing');
+  assert.equal(index.get('/blocked.bin'), null, 'no IndexStore commit may happen on helper-missing');
+  assert.equal((await runtime.finalize()).status, 'no-uploads');
+  assert.equal(telegram.calls.backup.length, 0);
+  await runtime.close();
+});
+
+test('fake helper success streams bytes through the PUT and commits exactly once', async () => {
+  const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
+  const body = Buffer.from('payload');
+  const telegram = fakeTelegram({ msgId: 90, json: { rev: 1, nodes: [], meta: {} } });
+  const safeOpen = createNativeSafeOpen({
+    helperPath: 'fake-helper.exe',
+    existsSync: () => true,
+    spawnImpl: () => fakeHelperChild({ body, verifyOk: true }),
+  });
+  let seenBody = null;
+  const { runtime, index } = coreWith({
+    telegram,
+    scanLocal: async () => [diskEntry('ok.bin', body.length, 9)],
+    openRegularFile: (absPath) => safeOpen(ROOT, absPath),
+    put: async (_absPath, _expected, opened) => {
+      // Mirror DriveServer: the index commit only happens after the body is fully read.
+      seenBody = await collectStream(opened.stream);
+      index.putFile('/ok.bin', { size: body.length, parts: [{ msgId: 42, size: body.length, chat: { type: 'channel', id: 1 } }], mtime: 9 });
+    },
+  });
+  const preview = await runtime.preview({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/ok.bin'] } });
+  const started = await runtime.start(preview.planId, preview.planRevision);
+  const job = await waitForJobTerminal(runtime, started.jobId);
+  assert.equal(job.state, 'completed', JSON.stringify(job.items));
+  assert.equal(seenBody.toString('utf8'), 'payload');
+  assert.notEqual(index.get('/ok.bin'), null);
+  assert.equal((await runtime.finalize()).status, 'published');
+  assert.equal(telegram.calls.backup.length, 1);
+  await runtime.close();
+});
+
+test('helper verify failure aborts the PUT body before any IndexStore commit', async () => {
+  const { createNativeSafeOpen } = require('../src/cfapi/sync-headless-runtime');
+  const telegram = fakeTelegram({ msgId: 95, json: { rev: 1, nodes: [], meta: {} } });
+  const safeOpen = createNativeSafeOpen({
+    helperPath: 'fake-helper.exe',
+    existsSync: () => true,
+    spawnImpl: () => fakeHelperChild({ body: Buffer.from('stale'), verifyOk: false }),
+  });
+  const { runtime, index } = coreWith({
+    telegram,
+    scanLocal: async () => [diskEntry('mutated.bin', 5, 5)],
+    openRegularFile: (absPath) => safeOpen(ROOT, absPath),
+    put: async (_absPath, _expected, opened) => {
+      // Throws EVERIFYFAILED while reading; the commit below must never run.
+      await collectStream(opened.stream);
+      index.putFile('/mutated.bin', { size: 5, parts: [{ msgId: 43, size: 5, chat: { type: 'channel', id: 1 } }], mtime: 5 });
+    },
+  });
+  const preview = await runtime.preview({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/mutated.bin'] } });
+  const started = await runtime.start(preview.planId, preview.planRevision);
+  const job = await waitForJobTerminal(runtime, started.jobId);
+  const item = job.items.find((candidate) => candidate.path === 'mutated.bin');
+  assert.equal(item.state, 'failed');
+  assert.equal(index.get('/mutated.bin'), null, 'a rejected handle must not reach the IndexStore');
+  assert.equal((await runtime.finalize()).status, 'no-uploads');
+  assert.equal(telegram.calls.backup.length, 0);
+  await runtime.close();
+});
+
+// --- Full preview (plan + expiresAt) and currentRemoteVersion probe ---
+
+test('preview exposes plan and expiresAt without sharing the stored plan', async () => {
+  const { runtime, index } = coreWith({
+    telegram: fakeTelegram({ msgId: 10, json: { rev: 1, nodes: [], meta: {} } }),
+    scanLocal: async () => [diskEntry('a.txt', 1, 1)],
+    put: async (_absPath, _expected, opened) => {
+      opened.stream.destroy();
+      index.putFile('/a.txt', { size: 1, parts: [{ msgId: 5, size: 1, chat: { type: 'channel', id: 1 } }], mtime: 1 });
+    },
+  });
+  const preview = await runtime.preview({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(preview.status, 'ready');
+  assert.ok(Number.isFinite(preview.expiresAt) && preview.expiresAt > Date.now(), 'expiresAt must reach the caller');
+  assert.equal(preview.plan.indexRevision, 10);
+  assert.equal(preview.plan.items[0].path, 'a.txt');
+  assert.equal(preview.plan.items[0].status, 'upload-eligible');
+  assert.equal(preview.eligibleItems, 1, 'trimmed fields stay for existing callers');
+  // Mutating the returned plan must not corrupt the stored plan that start() revalidates.
+  preview.plan.items[0].status = 'conflict';
+  preview.plan.indexRevision = 999;
+  const started = await runtime.start(preview.planId, preview.planRevision);
+  assert.equal(started.status, 'started');
+  const job = await waitForJobTerminal(runtime, started.jobId);
+  assert.equal(job.state, 'completed', JSON.stringify(job.items));
+  await runtime.close();
+});
+
+test('currentRemoteVersion matches the plan revision and moves with the remote', async () => {
+  const telegram = fakeTelegram({ msgId: 10, json: { rev: 1, nodes: [], meta: {} } });
+  const { runtime } = coreWith({ telegram });
+  const preview = await runtime.preview({ direction: 'local-to-cloud', scope: { kind: 'all' } });
+  assert.equal(await runtime.currentRemoteVersion(), preview.plan.indexRevision);
+  telegram.setRemote({ rev: 2, nodes: [], meta: {} }, 11);
+  assert.equal(await runtime.currentRemoteVersion(), 11);
+  assert.notEqual(await runtime.currentRemoteVersion(), preview.plan.indexRevision);
+  await runtime.close();
+});
+
+test('currentRemoteVersion fails closed to null when the version cannot be proven', async () => {
+  const locked = coreWith({
+    telegram: fakeTelegram({ msgId: 1, json: { nodes: [], meta: {} }, locked: true }),
+  });
+  assert.equal(await locked.runtime.currentRemoteVersion(), null, 'locked remote index proves nothing');
+  await locked.runtime.close();
+
+  const failing = coreWith({
+    telegram: fakeTelegram({ msgId: 1, json: { nodes: [], meta: {} } }, { findError: new Error('down') }),
+  });
+  assert.equal(await failing.runtime.currentRemoteVersion(), null, 'a throwing remote read proves nothing');
+  await failing.runtime.close();
+
+  let ino = 2;
+  const moved = coreWith({
+    telegram: fakeTelegram({ msgId: 1, json: { nodes: [], meta: {} } }),
+    lstat: async () => ({ isDirectory: () => true, isFile: () => true, isSymbolicLink: () => false, dev: 1, ino, size: 0, mtimeMs: 0 }),
+  });
+  ino = 99;
+  assert.equal(await moved.runtime.currentRemoteVersion(), null, 'a changed root identity proves nothing');
+  await moved.runtime.close();
+});
+
+// --- F2: validated-snapshots gate (execute) and finalize oldMsgId (never delete) ---
+
+test('execute factory requires validated index snapshots before any root or profile work', async () => {
+  const { createHeadlessUploadRuntime } = require('../src/cfapi/sync-headless-runtime');
+  const safeOpen = async () => { throw new Error('must not open'); };
+  for (const validated of [{}, { validatedBaseIndex: { nodes: [], meta: {} } }]) {
+    const key = Buffer.alloc(32, 7);
+    await assert.rejects(
+      () => createHeadlessUploadRuntime({
+        canonicalSyncRoot: ROOT,
+        dataDir: os.tmpdir(),
+        indexPath: path.join(os.tmpdir(), 'none.json'),
+        apiId: 1, apiHash: 'h', session: 's', channel: { id: '1', hash: '2' },
+        masterKey: key, partSizeMib: 1, allowUploads: true, safeOpen,
+        ...validated,
+      }),
+      (error) => error.code === 'headless-validated-indexes-required',
+    );
+    assert.ok(key.every((byte) => byte === 0), 'entry key must be zeroed on the early gate failure');
+  }
+});
+
+test('finalize publishes with oldMsgId null and never deletes the previous index', async () => {
+  const telegram = fakeTelegram({ msgId: 10, json: { rev: 1, nodes: [], meta: {} } });
+  const { runtime, index } = coreWith({
+    telegram,
+    scanLocal: async () => [diskEntry('n.bin', 3, 3)],
+    put: async (_absPath, _expected, opened) => {
+      opened.stream.destroy();
+      index.putFile('/n.bin', { size: 3, parts: [{ msgId: 9, size: 3, chat: { type: 'channel', id: 1 } }], mtime: 3 });
+    },
+  });
+  const preview = await runtime.preview({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/n.bin'] } });
+  const started = await runtime.start(preview.planId, preview.planRevision);
+  const job = await waitForJobTerminal(runtime, started.jobId);
+  assert.equal(job.state, 'completed', JSON.stringify(job.items));
+  // Remote moves after the upload: finalize must not delete the stale cached index.
+  telegram.setRemote({ rev: 2, nodes: [], meta: {} }, 11);
+  const publication = await runtime.finalize();
+  assert.equal(publication.status, 'published');
+  assert.equal(telegram.calls.backup.length, 1);
+  assert.equal(telegram.calls.backup[0].oldMsgId, null, 'headless publication only adds an index; it never deletes one');
+  await runtime.close();
+});
+
+
+async function waitJob(runtime, jobId) {
+  let job;
+  for (let i = 0; i < 200; i++) {
+    job = runtime.getStatus(jobId);
+    if (job && !['queued', 'running', 'cancelling'].includes(job.state)) break;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  return job;
+}
+
+test('headless: segunda execucao converge (unchanged) quando o PUT preserva o mtime do arquivo-fonte', async () => {
+  const tg = fakeTelegram({ msgId: 10, json: { rev: 1, nodes: [], meta: {} } });
+  const first = coreWith({
+    telegram: tg,
+    scanLocal: async () => [diskEntry('a.txt', 20, 200)],
+    put: async (_abs, _expected, opened) => {
+      opened.stream.destroy();
+      first.index.putFile('/a.txt', { size: 20, parts: [{ msgId: 7, size: 20, chat: { type: 'channel', id: 1 } }], mtime: 200 });
+    },
+  });
+  const preview1 = await first.runtime.preview({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(preview1.eligibleItems, 1);
+  const started = await first.runtime.start(preview1.planId, preview1.planRevision);
+  assert.equal((await waitJob(first.runtime, started.jobId)).state, 'completed');
+  const publication = await first.runtime.finalize();
+  assert.equal(publication.status, 'published');
+  await first.runtime.close();
+  const publishedJson = tg.calls.backupJson;
+
+  const tg2 = fakeTelegram({ msgId: 999, json: publishedJson });
+  const second = coreWith({
+    telegram: tg2,
+    baseJson: publishedJson,
+    scanLocal: async () => [diskEntry('a.txt', 20, 200)],
+  });
+  second.index.fromJSON(publishedJson);
+  const dry = await second.runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(dry.status, 'ready');
+  assert.equal(dry.items.length, 1);
+  assert.equal(dry.items[0].status, 'unchanged', 'segunda execucao nao pode re-selecionar o mesmo arquivo');
+  await second.runtime.close();
+});
+
+test('headless finalize verifica pos-publish e republica mesclado se outro escritor entrou', async () => {
+  const otherNode = node('/other.txt', { size: 3, mtime: 50 });
+  let current = { msgId: 10, json: { rev: 1, nodes: [], meta: {} } };
+  const backupJsons = [];
+  const tg = {
+    calls: { backupJsons },
+    async findLatestIndex(knownMsgId) {
+      if (!current) return null;
+      if (knownMsgId && knownMsgId === current.msgId) return { msgId: current.msgId, same: true };
+      return { msgId: current.msgId, data: current.json };
+    },
+    async backupIndex(json) {
+      backupJsons.push(json);
+      if (backupJsons.length === 1) {
+        // Outro escritor publica depois do nosso upload e antes da verificacao.
+        current = { msgId: 1000, json: { rev: 5, nodes: [otherNode], meta: {} } };
+        return 999;
+      }
+      current = { msgId: 1001, json };
+      return 1001;
+    },
+    async disconnect() {},
+  };
+  const { runtime, index } = coreWith({
+    telegram: tg,
+    scanLocal: async () => [diskEntry('a.txt', 20, 200)],
+    put: async (_abs, _expected, opened) => {
+      opened.stream.destroy();
+      index.putFile('/a.txt', { size: 20, parts: [{ msgId: 7, size: 20, chat: { type: 'channel', id: 1 } }], mtime: 200 });
+    },
+  });
+  const preview = await runtime.preview({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(preview.eligibleItems, 1);
+  const started = await runtime.start(preview.planId, preview.planRevision);
+  assert.equal((await waitJob(runtime, started.jobId)).state, 'completed');
+  const publication = await runtime.finalize();
+  assert.equal(publication.status, 'published');
+  assert.equal(backupJsons.length, 2, 'publicacao deve ser refeita sobre o indice do outro escritor');
+  const finalPaths = backupJsons[1].nodes.map((n) => n.path).sort();
+  assert.deepEqual(finalPaths, ['/a.txt', '/other.txt']);
+  await runtime.close();
+});
+
+test('snapshot cache: preview identico reaproveita o snapshot (hit observavel no log)', async () => {
+  const logs = [];
+  const { runtime } = coreWith({
+    telegram: fakeTelegram({ msgId: 10, json: { rev: 1, nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} } }),
+    baseJson: { nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} },
+    scanLocal: async () => [diskEntry('a.txt', 20, 100)],
+    log: (...args) => logs.push(args.join(' ')),
+  });
+  const first = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(first.items[0].status, 'unchanged');
+  const second = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(second.items[0].status, 'unchanged');
+  assert.ok(logs.some((line) => line.includes('snapshot cache hit')), JSON.stringify(logs));
+  await runtime.close();
+});
+
+test('snapshot cache fail-closed: sem identidade da raiz nunca ha hit', async () => {
+  const logs = [];
+  const { runtime } = coreWith({
+    telegram: fakeTelegram({ msgId: 10, json: { rev: 1, nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} } }),
+    baseJson: { nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} },
+    scanLocal: async () => [diskEntry('a.txt', 20, 100)],
+    rootIdentity: null,
+    log: (...args) => logs.push(args.join(' ')),
+  });
+  await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.ok(!logs.some((line) => line.includes('snapshot cache hit')), JSON.stringify(logs));
+  await runtime.close();
+});
+
+test('snapshot cache invalida quando o disco muda entre previews', async () => {
+  const state = { mtimeMs: 100 };
+  const { runtime } = coreWith({
+    telegram: fakeTelegram({ msgId: 10, json: { rev: 1, nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} } }),
+    baseJson: { nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} },
+    scanLocal: async () => [diskEntry('a.txt', 20, state.mtimeMs)],
+  });
+  const first = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(first.items[0].status, 'unchanged');
+  state.mtimeMs = 200;
+  const second = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(second.items[0].status, 'upload-eligible', 'mutacao de mtime no disco deve aparecer no segundo preview');
+  await runtime.close();
+});
+
+test('snapshot cache invalida quando o remoto muda entre previews', async () => {
+  let current = { msgId: 10, json: { rev: 1, nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} } };
+  const tg = {
+    async findLatestIndex(knownMsgId) {
+      if (knownMsgId && knownMsgId === current.msgId) return { msgId: current.msgId, same: true };
+      return { msgId: current.msgId, data: current.json };
+    },
+    async backupIndex() { return 999; },
+    async disconnect() {},
+  };
+  const { runtime } = coreWith({
+    telegram: tg,
+    scanLocal: async () => [diskEntry('a.txt', 20, 100)],
+  });
+  const first = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(first.items[0].status, 'unchanged');
+  current = { msgId: 11, json: { rev: 2, nodes: [], meta: {} } };
+  const second = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(second.items[0].status, 'upload-eligible', 'remocao remota deve aparecer no segundo preview');
+  await runtime.close();
+});
+
+test('snapshot cache invalida quando a base muda in-place entre previews', async () => {
+  const baseJson = { nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} };
+  const { runtime } = coreWith({
+    telegram: fakeTelegram({ msgId: 10, json: { rev: 1, nodes: [node('/a.txt', { size: 20, mtime: 100 })], meta: {} } }),
+    baseJson,
+    scanLocal: async () => [diskEntry('a.txt', 20, 200)],
+  });
+  const first = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(first.items[0].status, 'upload-eligible');
+  baseJson.nodes[0] = { ...baseJson.nodes[0], mtime: 200 };
+  const second = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'selected', paths: ['/a.txt'] } });
+  assert.equal(second.items[0].status, 'unchanged', 'mutacao in-place da base deve aparecer no segundo preview');
+  await runtime.close();
+});
+
+test('snapshot cache invalida quando o indice local muda entre previews', async () => {
+  const disk = [];
+  const { runtime, index } = coreWith({
+    telegram: fakeTelegram({ msgId: 10, json: { rev: 1, nodes: [], meta: {} } }),
+    scanLocal: async () => [...disk],
+  });
+  const first = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'all' } });
+  assert.equal(first.items.length, 0);
+  index.putFile('/b.txt', { size: 5, parts: [{ msgId: 3, size: 5, chat: { type: 'channel', id: 1 } }] });
+  disk.push(diskEntry('b.txt', 5, 100));
+  const second = await runtime.previewDryRun({ direction: 'local-to-cloud', scope: { kind: 'all' } });
+  assert.ok(second.items.some((item) => item.path.includes('b.txt')), 'arquivo novo no indice/disco deve aparecer no segundo preview');
+  await runtime.close();
 });

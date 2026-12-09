@@ -4,12 +4,17 @@ import fs = require('node:fs');
 import path = require('node:path');
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { partTag } from '../index-store';
 import type { IndexStore, IndexPart } from '../index-store';
 import { clampMaxUploads, UploadPool } from './upload-pool';
 import { cleanupTempFiles as cleanupOrphanTempFiles } from './temp-files';
 import { deleteOrphanParts } from './orphans';
+import { OrphanDeleteJournal } from './orphan-journal';
 import { createTracker } from './tracker';
 import { dispatchMethod } from './router';
+
+/** Quiet window after the last transfer before the cache is re-evaluated. */
+const DEFAULT_RECLAIM_DEBOUNCE_MS = 8000;
 import { isAuthorized, rawPathname, stripTokenPrefix } from './paths';
 import { ERROR_STATUS_MAP } from './constants';
 import type {
@@ -49,6 +54,8 @@ export class DriveServer implements DriveContext {
   tmpDir: string;
   checkpointDir: string;
   preserveReplacedParts: boolean;
+  allowPartRetryPark: boolean;
+  partRetryParkMs: number | undefined;
   token: string | null;
   log: (...args: unknown[]) => void;
   onActivity: () => void;
@@ -63,6 +70,11 @@ export class DriveServer implements DriveContext {
   server: http.Server | null;
   port: number;
   lastRequestAt: number;
+  /** Coalesced post-transfer cache reclaim (see requestCacheReclaim). */
+  requestCacheReclaim?: (reason: 'upload' | 'download') => void;
+  private _reclaimTimer: ReturnType<typeof setTimeout> | null;
+  private _reclaimHook: ((reason: 'upload' | 'download') => void) | null;
+  private _reclaimDebounceMs: number;
 
   constructor({
     index,
@@ -79,6 +91,9 @@ export class DriveServer implements DriveContext {
     maxUploads,
     checkpointDir,
     preserveReplacedParts,
+    allowPartRetryPark,
+    partRetryParkMs,
+    reclaimDebounceMs,
   }: DriveServerOptions) {
     this.index = index;
     this.hooks = hooks || {};
@@ -86,10 +101,16 @@ export class DriveServer implements DriveContext {
     this.tmpDir = tmpDir;
     this.checkpointDir = checkpointDir || path.join(tmpDir, 'checkpoints');
     this.preserveReplacedParts = preserveReplacedParts === true;
+    this.allowPartRetryPark = allowPartRetryPark === true;
+    this.partRetryParkMs = partRetryParkMs;
     this.token = token || null;
     this.log = log || (() => {});
     this.onActivity = onActivity || (() => {});
     this.onTransferComplete = typeof onTransferComplete === 'function' ? onTransferComplete : () => {};
+    this._reclaimTimer = null;
+    this._reclaimHook = null;
+    this._reclaimDebounceMs = Math.max(0, Number(reclaimDebounceMs) || DEFAULT_RECLAIM_DEBOUNCE_MS);
+    this.requestCacheReclaim = (reason: 'upload' | 'download'): void => this._scheduleReclaim(reason);
     this.getMasterKey = typeof getMasterKey === 'function' ? getMasterKey : () => null;
     this.getVaultEpoch = typeof getVaultEpoch === 'function' ? getVaultEpoch : () => 0;
     this.getPartSizeMib = typeof getPartSizeMib === 'function' ? getPartSizeMib : () => 20;
@@ -120,9 +141,83 @@ export class DriveServer implements DriveContext {
     return cleanupOrphanTempFiles(this.tmpDir, this._tmpInUse, this.log);
   }
 
+  /** Registers the callback that actually reclaims cache space. */
+  setCacheReclaimHook(hook: ((reason: 'upload' | 'download') => void) | null): void {
+    this._reclaimHook = hook;
+  }
+
+  /**
+   * Debounces the post-transfer reclaim. A 300-file batch fires hundreds of
+   * completions; one evaluation after the last is enough and keeps the dehydrate
+   * RPCs from competing with the transfers themselves.
+   */
+  private _scheduleReclaim(reason: 'upload' | 'download'): void {
+    if (!this._reclaimHook) return;
+    if (this._reclaimTimer) clearTimeout(this._reclaimTimer);
+    this._reclaimTimer = setTimeout(() => {
+      this._reclaimTimer = null;
+      try {
+        this._reclaimHook?.(reason);
+      } catch (err) {
+        // Cache housekeeping must never surface as a transfer failure.
+        this.log('Falha ao liberar espaço em disco:', (err as Error).message);
+      }
+    }, this._reclaimDebounceMs);
+    if (typeof this._reclaimTimer.unref === 'function') this._reclaimTimer.unref();
+  }
+
   /** Drops Telegram parts no longer referenced by the index (coordinator contract). */
-  _deleteOrphans(parts: IndexPart[]): Promise<void> {
-    return deleteOrphanParts(this.storage!, this.index, this.log, parts);
+  async _deleteOrphans(parts: IndexPart[]): Promise<void> {
+    const journaled = await this._journalOrphanParts(parts, 'coordinator');
+    if (!this.storage) {
+      this.log(journaled
+        ? `Partes órfãs retidas no journal (storage indisponível): ${parts.length}`
+        : `Partes órfãs NÃO jornalizadas (storage indisponível): ${parts.length}`);
+      return;
+    }
+    const failedParts = await deleteOrphanParts(this.storage, this.index, this.log, parts);
+    await this._discardJournaledOrphans(parts, failedParts);
+  }
+
+  /** Replays journaled orphan deletions against the current index; failures stay journaled for the next sweep. */
+  async sweepOrphanDeletes(): Promise<void> {
+    try {
+      const journaledParts = await new OrphanDeleteJournal(this.checkpointDir, this.log).load();
+      if (!journaledParts.length) return;
+      if (!this.storage) {
+        this.log(`Varredura de órfãos adiada (storage indisponível); ${journaledParts.length} parte(s) retidas no journal.`);
+        return;
+      }
+      const failedParts = await deleteOrphanParts(this.storage, this.index, this.log, journaledParts);
+      await this._discardJournaledOrphans(journaledParts, failedParts);
+      if (failedParts.length > 0) {
+        this.log(`Varredura de órfãos: ${failedParts.length} parte(s) seguem retidas para a próxima varredura.`);
+      }
+    } catch (err) {
+      this.log('Varredura de órfãos falhou:', (err as ErrorLike).message);
+    }
+  }
+
+  private async _journalOrphanParts(parts: readonly IndexPart[], origin: string): Promise<boolean> {
+    if (!parts.length) return true;
+    try {
+      await new OrphanDeleteJournal(this.checkpointDir, this.log).record(parts);
+      return true;
+    } catch (err) {
+      this.log(`Não consegui jornalizar partes órfãs (${origin}):`, (err as ErrorLike).message);
+      return false;
+    }
+  }
+
+  private async _discardJournaledOrphans(parts: readonly IndexPart[], failedParts: readonly IndexPart[]): Promise<void> {
+    if (!parts.length) return;
+    try {
+      const failedTags = new Set(failedParts.map((part) => partTag(part)));
+      const succeededParts = parts.filter((part) => !failedTags.has(partTag(part)));
+      await new OrphanDeleteJournal(this.checkpointDir, this.log).discard(succeededParts);
+    } catch (err) {
+      this.log('Não consegui atualizar o journal de órfãos:', (err as ErrorLike).message);
+    }
   }
 
   registerTransferControl(id: string, control: TransferControl): void {
@@ -146,6 +241,12 @@ export class DriveServer implements DriveContext {
     if (!ctrl || typeof ctrl.cancel !== 'function') return false;
     ctrl.cancel();
     return true;
+  }
+
+  retryTransferPart(id: string, partIndex: number): boolean {
+    const ctrl = this._transferControls.get(id);
+    if (!ctrl || typeof ctrl.retryPart !== 'function') return false;
+    return ctrl.retryPart(partIndex);
   }
 
   _track(type: string, name: string, total: number, relPath = ''): TransferTracker {
@@ -179,14 +280,20 @@ export class DriveServer implements DriveContext {
   }
 
   async start(preferredPort = 0): Promise<number> {
-    const port = Number.isInteger(preferredPort) && preferredPort > 0 ? preferredPort : 0;
-    if (port <= 0) return this._listenOnce(0);
+    const requestedPort = Number.isInteger(preferredPort) && preferredPort > 0 ? preferredPort : 0;
+    const resolvedPort = await this._listenOnRequestedPort(requestedPort);
+    await this.sweepOrphanDeletes();
+    return resolvedPort;
+  }
+
+  private async _listenOnRequestedPort(requestedPort: number): Promise<number> {
+    if (requestedPort <= 0) return this._listenOnce(0);
     try {
-      return await this._listenOnce(port);
+      return await this._listenOnce(requestedPort);
     } catch (err) {
       const e = (err || {}) as ErrorLike;
       if (e.code === 'EADDRINUSE' || e.code === 'EACCES') {
-        this.log(`Porta WebDAV ${port} indisponível (${e.code}); usando porta aleatória.`);
+        this.log(`Porta WebDAV ${requestedPort} indisponível (${e.code}); usando porta aleatória.`);
         return this._listenOnce(0);
       }
       throw err;

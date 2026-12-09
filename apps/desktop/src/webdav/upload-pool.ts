@@ -68,17 +68,15 @@ export class UploadPool {
   maxUploads: number;
   private _slots: UploadSlot[];
   private _queue: Array<(slot: UploadSlot) => void>;
+  private _waiters: Map<Promise<UploadSlot>, (slot: UploadSlot) => void>;
   private _onActivity: () => void;
 
   constructor(maxUploads: number, onActivity: () => void) {
     this.maxUploads = maxUploads;
     this._slots = [];
     this._queue = [];
+    this._waiters = new Map();
     this._onActivity = onActivity;
-  }
-
-  get activeCount(): number {
-    return this._slots.length;
   }
 
   /** Pending acquire resolvers (backward-compatible queue view). */
@@ -99,7 +97,22 @@ export class UploadPool {
       this._slots.push(slot);
       return Promise.resolve(slot);
     }
-    return new Promise((resolve) => this._queue.push(resolve));
+    let grantSlot: (slot: UploadSlot) => void = () => {};
+    const waitingPromise = new Promise<UploadSlot>((resolve) => { grantSlot = resolve; });
+    this._waiters.set(waitingPromise, grantSlot);
+    this._queue.push(grantSlot);
+    return waitingPromise;
+  }
+
+  /** Drops a queued acquire that will never run; false when it was already granted. */
+  removeQueuedWaiter(waiter: Promise<UploadSlot>): boolean {
+    const grantSlot = this._waiters.get(waiter);
+    if (!grantSlot) return false;
+    this._waiters.delete(waiter);
+    const queueIndex = this._queue.indexOf(grantSlot);
+    if (queueIndex < 0) return false;
+    this._queue.splice(queueIndex, 1);
+    return true;
   }
 
   release(slot: UploadSlot): void {
@@ -131,7 +144,17 @@ export class UploadPool {
       const slot = createUploadSlot();
       this._slots.push(slot);
       const next = this._queue.shift()!;
+      this._forgetWaiter(next);
       next(slot);
+    }
+  }
+
+  private _forgetWaiter(grantSlot: (slot: UploadSlot) => void): void {
+    for (const [waiter, grantedSlot] of this._waiters) {
+      if (grantedSlot === grantSlot) {
+        this._waiters.delete(waiter);
+        return;
+      }
     }
   }
 }

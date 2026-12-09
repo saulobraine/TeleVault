@@ -40,7 +40,7 @@ object TeleVaultColors {
     val AccentCyan = Color(0xFF22E1FF)
 
     /** #8fffb5 — Secondary Accent (Mint) — sucesso, badges positivos, indicadores */
-    val AccentMint = Color(0xFF8FFFBE)
+    val AccentMint = Color(0xFF8FFFB5)
 
     // ========================================================================
     // Cores Semânticas (mapeadas das tonais acima)

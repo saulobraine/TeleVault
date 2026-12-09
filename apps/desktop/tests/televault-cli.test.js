@@ -1,6 +1,7 @@
 'use strict';
 
 const test = require('node:test');
+const { Writable } = require('node:stream');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -16,7 +17,37 @@ const {
   executeCommand,
   executeBidirectionalSyncCommand,
   runCli,
+  requireValidatedIndexSnapshots,
+  resolveSafeOpenHelperPath,
+  writeChunksWithBackpressure,
+  createDeltaCheckpointPort,
+  readDeltaCheckpointBase,
+  formatEntrypointError,
 } = require('../scripts/televault-cli');
+const { SyncCoreBlockedError } = require('../src/cli/sync-core');
+
+const safeLocalProbe = async () => 'safe-local';
+
+function fullPreviewResult(request, syncRootPath, overrides = {}) {
+  const direction = (request && request.direction) || 'local-to-cloud';
+  const hydrate = Boolean(request && request.hydrate === true);
+  return {
+    status: 'ready',
+    planId: overrides.planId || 'plan',
+    planRevision: overrides.planRevision || 1,
+    expiresAt: Date.now() + 60000,
+    direction,
+    scope: (request && request.scope) || { kind: 'all' },
+    hydrate,
+    eligibleItems: 1,
+    eligibleBytes: 10,
+    plan: {
+      version: 1, direction, scope: (request && request.scope) || { kind: 'all' }, hydrate,
+      syncRootPath, indexRevision: 7, placeholderCreateAtomic: false,
+      scopeFingerprint: '[]', scopeMembers: [], items: [],
+    },
+  };
+}
 
 function createFakeStorage(masterKey) {
   let nextMsgId = 100;
@@ -123,6 +154,7 @@ test('sync-bidirectional defaults to planner preview and returns explicit item c
   const output = [];
   const command = parseCliArgs(['sync-bidirectional', 'C:\\SyncRoot', 'a.txt']);
   const result = await executeBidirectionalSyncCommand(command, {
+    probeRootSafety: safeLocalProbe,
     stdout: (line) => output.push(JSON.parse(line)),
     runtime: {
       syncRootPath: command.syncRoot,
@@ -150,6 +182,7 @@ test('sync-bidirectional execute requires explicit runtime and uses preview/star
   let poll = 0;
   let interrupt;
   const result = await executeBidirectionalSyncCommand(command, {
+    probeRootSafety: safeLocalProbe,
     stdout: (line) => output.push(JSON.parse(line)),
     pollIntervalMs: 1,
     installSigint(handler) { interrupt = handler; return () => {}; },
@@ -158,7 +191,7 @@ test('sync-bidirectional execute requires explicit runtime and uses preview/star
       async close() {},
       async preview(request) {
         calls.push(['preview', request]);
-        return { status: 'ready', planId: 'plan', planRevision: 5, eligibleItems: 1 };
+        return fullPreviewResult(request, command.syncRoot, { planId: 'plan', planRevision: 5 });
       },
       async start(planId, revision) { calls.push(['start', planId, revision]); return { status: 'started', jobId: 'job' }; },
       getStatus(jobId) {
@@ -171,6 +204,7 @@ test('sync-bidirectional execute requires explicit runtime and uses preview/star
         };
       },
       cancel(jobId) { calls.push(['cancel', jobId]); return null; },
+      async currentRemoteVersion() { return 7; },
       async finalize() { calls.push(['finalize']); return { status: 'published', msgId: 1, touchedPaths: [] }; },
     },
   });
@@ -187,6 +221,7 @@ test('sync-bidirectional rejects a runtime bound to another SyncRoot before prev
   const command = parseCliArgs(['sync-bidirectional', 'C:\\RequestedRoot', '--all']);
   let previewCalls = 0;
   await assert.rejects(() => executeBidirectionalSyncCommand(command, {
+    probeRootSafety: safeLocalProbe,
     runtime: {
       syncRootPath: 'C:\\DifferentRoot',
       async close() {},
@@ -204,7 +239,8 @@ test('runCli returns nonzero for partial/failed/cancelled jobs and zero only for
     return {
       syncRootPath: 'C:\\SyncRoot',
       async close() {},
-      async preview() { return { status: 'ready', planId: 'p', planRevision: 1, eligibleItems: 1 }; },
+      async preview(request) { return fullPreviewResult(request, 'C:\\SyncRoot', { planId: 'p' }); },
+      async currentRemoteVersion() { return 7; },
       async start() { return { status: 'started', jobId: 'j' }; },
       getStatus() {
         statusCalls++;
@@ -217,11 +253,11 @@ test('runCli returns nonzero for partial/failed/cancelled jobs and zero only for
   try {
     for (const state of ['partial', 'failed', 'cancelled']) {
       process.exitCode = 0;
-      await runCli(command, { runtime: makeRuntime(state), stdout() {}, pollIntervalMs: 1 });
+      await runCli(command, { probeRootSafety: safeLocalProbe, runtime: makeRuntime(state), stdout() {}, pollIntervalMs: 1 });
       assert.equal(process.exitCode, 1, `${state} must not report shell success`);
     }
     process.exitCode = 0;
-    await runCli(command, { runtime: makeRuntime('completed'), stdout() {}, pollIntervalMs: 1 });
+    await runCli(command, { probeRootSafety: safeLocalProbe, runtime: makeRuntime('completed'), stdout() {}, pollIntervalMs: 1 });
     assert.equal(process.exitCode, 0);
   } finally {
     process.exitCode = originalExitCode;
@@ -234,13 +270,15 @@ test('sync-bidirectional Ctrl-C requests cooperative job cancellation and waits 
   let interrupt;
   let statusPolls = 0;
   const promise = executeBidirectionalSyncCommand(command, {
+    probeRootSafety: safeLocalProbe,
     stdout() {},
     pollIntervalMs: 1,
     installSigint(handler) { interrupt = handler; return () => {}; },
     runtime: {
       syncRootPath: command.syncRoot,
       async close() {},
-      async preview() { return { status: 'ready', planId: 'plan', planRevision: 1, eligibleItems: 1 }; },
+      async preview(request) { return fullPreviewResult(request, command.syncRoot); },
+      async currentRemoteVersion() { return 7; },
       async start() { return { status: 'started', jobId: 'job-cancel' }; },
       getStatus() {
         statusPolls++;
@@ -267,6 +305,7 @@ test('runCli factory receives canonical root and closes its injected runtime det
   try {
     process.exitCode = 0;
     await runCli(['sync-bidirectional', 'C:\\SyncRoot', 'file.bin'], {
+      probeRootSafety: safeLocalProbe,
       stdout() {},
       async createRuntime(root) {
         factoryRoot = root;
@@ -361,8 +400,12 @@ test('televault-cli upload (com retomada e SetHistoryTTL), ls e download funcion
       /TRANSIENT_NET/
     );
 
-    const pendingCp = await checkpointStore.load('/vps/payload.bin');
-    assert.ok(pendingCp && pendingCp.parts.length === 1, 'checkpoint deve guardar parte 0');
+    const deltaPort = createDeltaCheckpointPort(
+      { checkpointDir: path.join(dir, 'checkpoints'), checkpointStore },
+      { fileId: '', fileKey: null, wrappedKey: null },
+    );
+    const pendingRecord = await deltaPort.loadCheckpoint('/vps/payload.bin');
+    assert.ok(pendingRecord && pendingRecord.completedParts.length === 1, 'checkpoint deve guardar parte 0');
 
     // Retoma upload sem reenviar parte 0
     storage.uploadFile = origUpload;
@@ -407,7 +450,8 @@ test('sync-bidirectional runCli publishes after a completed job and fails the ru
       events,
       syncRootPath: 'C:\\SyncRoot',
       async close() { events.push('close'); },
-      async preview() { events.push('preview'); return { status: 'ready', planId: 'p', planRevision: 1, eligibleItems: 1 }; },
+      async preview(request) { events.push('preview'); return fullPreviewResult(request, 'C:\\SyncRoot', { planId: 'p' }); },
+      async currentRemoteVersion() { return 7; },
       async start() { events.push('start'); return { status: 'started', jobId: 'j' }; },
       getStatus() {
         events.push('status');
@@ -422,7 +466,7 @@ test('sync-bidirectional runCli publishes after a completed job and fails the ru
     const completed = makeRuntime('completed', { status: 'published', msgId: 1, touchedPaths: ['/a.txt'] });
     const out = [];
     process.exitCode = 0;
-    await runCli(command, { runtime: completed, stdout: (line) => out.push(JSON.parse(line)), pollIntervalMs: 1 });
+    await runCli(command, { probeRootSafety: safeLocalProbe, runtime: completed, stdout: (line) => out.push(JSON.parse(line)), pollIntervalMs: 1 });
     assert.equal(process.exitCode, 0);
     assert.equal(completed.events[completed.events.length - 1], 'close');
     assert.ok(completed.events.indexOf('finalize') > completed.events.indexOf('status'));
@@ -430,7 +474,7 @@ test('sync-bidirectional runCli publishes after a completed job and fails the ru
 
     const cancelled = makeRuntime('cancelled', { status: 'published', msgId: 1, touchedPaths: [] });
     process.exitCode = 0;
-    await runCli(command, { runtime: cancelled, stdout() {}, pollIntervalMs: 1 });
+    await runCli(command, { probeRootSafety: safeLocalProbe, runtime: cancelled, stdout() {}, pollIntervalMs: 1 });
     assert.ok(!cancelled.events.includes('finalize'), 'cancelled job must not publish');
     assert.equal(process.exitCode, 1);
 
@@ -443,20 +487,20 @@ test('sync-bidirectional runCli publishes after a completed job and fails the ru
     ]) {
       process.exitCode = 0;
       await assert.rejects(
-        () => runCli(command, { runtime: makeRuntime('completed', publication), stdout() {}, pollIntervalMs: 1 }),
+        () => runCli(command, { probeRootSafety: safeLocalProbe, runtime: makeRuntime('completed', publication), stdout() {}, pollIntervalMs: 1 }),
         /Publicação do índice não confirmada/,
       );
     }
 
     // `no-uploads` is legitimate only when the job uploaded nothing (items empty).
     process.exitCode = 0;
-    await runCli(command, { runtime: makeRuntime('completed', { status: 'no-uploads' }), stdout() {}, pollIntervalMs: 1 });
+    await runCli(command, { probeRootSafety: safeLocalProbe, runtime: makeRuntime('completed', { status: 'no-uploads' }), stdout() {}, pollIntervalMs: 1 });
     assert.equal(process.exitCode, 0);
 
     // --execute with a runtime that exposes no finalize must fail closed, not exit 0.
     process.exitCode = 0;
     await assert.rejects(
-      () => runCli(command, { runtime: makeRuntime('completed', null, false), stdout() {}, pollIntervalMs: 1 }),
+      () => runCli(command, { probeRootSafety: safeLocalProbe, runtime: makeRuntime('completed', null, false), stdout() {}, pollIntervalMs: 1 }),
       /finalize/,
     );
   } finally {
@@ -492,4 +536,405 @@ test('televault-cli sync envia arquivos novos e pula arquivos ja sincronizados',
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+function meridianShapeRuntime(command, remoteVersion) {
+  const calls = [];
+  return {
+    calls,
+    syncRootPath: command.syncRoot,
+    async close() { calls.push('close'); },
+    async previewDryRun() { return { status: 'ready', items: [] }; },
+    async preview(request) {
+      calls.push('preview');
+      // Shape exato do Meridian hoje: plano clonado + expiresAt, sem campos extras.
+      return {
+        status: 'ready', planId: 'mp', planRevision: 3, expiresAt: Date.now() + 60000, eligibleItems: 1,
+        plan: {
+          version: 1, direction: request.direction, scope: request.scope, hydrate: request.hydrate === true,
+          syncRootPath: command.syncRoot, indexRevision: 4242, placeholderCreateAtomic: false,
+          scopeFingerprint: '[]', scopeMembers: [], items: [],
+        },
+      };
+    },
+    async start() { calls.push('start'); return { status: 'started', jobId: 'job-mp' }; },
+    getStatus(jobId) {
+      calls.push('getStatus');
+      return {
+        jobId, state: 'completed', currentPath: null, finishedItems: 1, totalItems: 1,
+        bytesDone: 1, bytesTotal: 1, items: [{ path: 'a.txt', state: 'done', reason: 'ok' }],
+      };
+    },
+    cancel() { return null; },
+    async currentRemoteVersion() { return remoteVersion; },
+    async finalize() { calls.push('finalize'); return { status: 'published', msgId: 1, touchedPaths: ['/a.txt'] }; },
+  };
+}
+
+test('start destrava com preview completo do Meridian quando a versao remota provada e igual a do plano', async () => {
+  const command = parseCliArgs(['sync-bidirectional', 'C:\\SyncRoot', '--all', '--execute']);
+  const runtime = meridianShapeRuntime(command, 4242);
+  const result = await executeBidirectionalSyncCommand(command, { probeRootSafety: safeLocalProbe, runtime, stdout() {}, pollIntervalMs: 1 });
+  assert.equal(result.state, 'completed');
+  assert.ok(runtime.calls.includes('start'), 'start deve ser chamado com versao remota igual provada');
+  assert.ok(runtime.calls.includes('finalize'));
+});
+
+test('start segue bloqueado fechado quando a versao remota nao e provada ou divergiu do plano', async () => {
+  const command = parseCliArgs(['sync-bidirectional', 'C:\\SyncRoot', '--all', '--execute']);
+  for (const [remoteVersion, expectedCode] of [[null, 'remote-version-not-proven'], [9999, 'remote-version-changed']]) {
+    const runtime = meridianShapeRuntime(command, remoteVersion);
+    await assert.rejects(
+      () => executeBidirectionalSyncCommand(command, { probeRootSafety: safeLocalProbe, runtime, stdout() {}, pollIntervalMs: 1 }),
+      (error) => error.code === expectedCode,
+    );
+    assert.ok(!runtime.calls.includes('start'), `start nao pode ser chamado com remoteVersion=${remoteVersion}`);
+    assert.ok(!runtime.calls.includes('finalize'));
+  }
+});
+
+test('preview trimmed sem plano segue bloqueado fechado como preview-not-proven', async () => {
+  const command = parseCliArgs(['sync-bidirectional', 'C:\\SyncRoot', '--all', '--execute']);
+  let startCalls = 0;
+  const runtime = meridianShapeRuntime(command, 4242);
+  runtime.preview = async () => ({ status: 'ready', planId: 'old', planRevision: 1, eligibleItems: 1 });
+  runtime.start = async () => { startCalls++; return { status: 'started', jobId: 'job-old' }; };
+  await assert.rejects(
+    () => executeBidirectionalSyncCommand(command, { probeRootSafety: safeLocalProbe, runtime, stdout() {}, pollIntervalMs: 1 }),
+    (error) => error.code === 'preview-not-proven',
+  );
+  assert.equal(startCalls, 0);
+});
+
+test('requireValidatedIndexSnapshots falha fechado sem prova safe-local em vez de deixar validados undefined para leitura por nome de base/local', () => {
+  const baseIndex = { nodes: [{ path: '/base.txt', type: 'file' }], meta: {} };
+  const localIndex = { nodes: [{ path: '/local.txt', type: 'file' }], meta: {} };
+
+  assert.throws(() => requireValidatedIndexSnapshots(null), /safe-local/);
+  assert.throws(() => requireValidatedIndexSnapshots(undefined), /safe-local/);
+  assert.throws(() => requireValidatedIndexSnapshots({}), /safe-local/);
+  assert.throws(() => requireValidatedIndexSnapshots({ baseIndex }), /safe-local/);
+  assert.throws(() => requireValidatedIndexSnapshots({ localIndex }), /safe-local/);
+  assert.throws(() => requireValidatedIndexSnapshots({ baseIndex: undefined, localIndex }), /safe-local/);
+  assert.throws(() => requireValidatedIndexSnapshots({ baseIndex, localIndex: undefined }), /safe-local/);
+
+  const validated = requireValidatedIndexSnapshots({ baseIndex, localIndex });
+  assert.strictEqual(validated.validatedBaseIndex, baseIndex);
+  assert.strictEqual(validated.validatedLocalIndex, localIndex);
+
+  // null do helper é ausência validada (provada), não ausência de prova: passa verbatim.
+  const validatedEmpty = requireValidatedIndexSnapshots({ baseIndex: null, localIndex: null });
+  assert.strictEqual(validatedEmpty.validatedBaseIndex, null);
+  assert.strictEqual(validatedEmpty.validatedLocalIndex, null);
+});
+
+test('resolveSafeOpenHelperPath rejeita override relativo, inexistente ou diretorio e mantem o fallback vendor logado', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-helper-resolve-'));
+  try {
+    const baseDir = path.join(dir, 'app');
+    const vendorExe = path.join(baseDir, 'vendor', 'televault-safe-open', 'televault-safe-open-helper.exe');
+    fs.mkdirSync(path.dirname(vendorExe), { recursive: true });
+    fs.writeFileSync(vendorExe, 'fake');
+    const logged = [];
+    const log = (line) => logged.push(line);
+    assert.equal(
+      resolveSafeOpenHelperPath({ TELEVAULT_SAFE_OPEN_HELPER: 'rel/helper.exe' }, baseDir, undefined, 'win32', log),
+      vendorExe,
+      'override relativo nao pode apontar para exe arbitrario via spawn',
+    );
+    assert.equal(
+      resolveSafeOpenHelperPath({ TELEVAULT_SAFE_OPEN_HELPER: path.join(dir, 'missing.exe') }, baseDir, undefined, 'win32', log),
+      vendorExe,
+      'override absoluto inexistente deve cair no fallback vendor',
+    );
+    assert.equal(
+      resolveSafeOpenHelperPath({ TELEVAULT_SAFE_OPEN_HELPER: dir }, baseDir, undefined, 'win32', log),
+      vendorExe,
+      'override apontando para diretorio deve cair no fallback vendor',
+    );
+    assert.ok(logged.some((line) => line.includes(vendorExe)), 'o caminho resolvido deve ser logado');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('resolveSafeOpenHelperPath aceita override absoluto existente em arquivo e o loga', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-helper-abs-'));
+  try {
+    const exe = path.join(dir, 'custom-helper.exe');
+    fs.writeFileSync(exe, 'fake');
+    const logged = [];
+    const resolved = resolveSafeOpenHelperPath(
+      { TELEVAULT_SAFE_OPEN_HELPER: exe }, path.join(dir, 'app'), undefined, 'win32',
+      (line) => logged.push(line),
+    );
+    assert.equal(resolved, exe);
+    assert.ok(logged.some((line) => line.includes(exe)), 'o override aceito deve ser logado');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('adapter delta de checkpoint: base+deltas reconstrói com dedupe esparso, envelopa a sessão e compacta geometricamente', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-delta-port-'));
+  try {
+    const checkpointDir = path.join(dir, 'checkpoints');
+    const checkpointStore = new UploadCheckpointStore(checkpointDir);
+    const wrappedKey = { nonce: 'AA==', ciphertext: 'AQ==', tag: 'Ag==' };
+    const port = createDeltaCheckpointPort(
+      { checkpointDir, checkpointStore },
+      { fileId: 'file-1', fileKey: Buffer.alloc(32), wrappedKey },
+    );
+    const base = { version: 1, checkpointKey: '/vps/delta.bin', totalPlainSize: 100000, partSizeBytes: 1048576, contentDigest: 'd'.repeat(64) };
+    const part = (partIndex, msgId) => ({ partIndex, msgId, plainSize: 1000, encSize: 1100 });
+
+    await port.appendCheckpointDelta('/vps/delta.bin', { ...base, newParts: [part(0, 10), part(5, 15)] });
+    await port.appendCheckpointDelta('/vps/delta.bin', { ...base, newParts: [part(0, 11)] });
+
+    const record = await port.loadCheckpoint('/vps/delta.bin');
+    assert.deepEqual(record.completedParts, [part(0, 11), part(5, 15)], 'dedupe por partIndex (último vence) e conjunto esparso aceito');
+    assert.equal(record.contentDigest, base.contentDigest);
+    assert.equal(record.totalPlainSize, 100000);
+
+    const baseEnvelope = readDeltaCheckpointBase(checkpointDir, '/vps/delta.bin');
+    assert.equal(baseEnvelope.fileId, 'file-1', 'a base carrega o envelope da sessão para a retomada');
+    assert.deepEqual(baseEnvelope.wrappedKey, wrappedKey);
+    assert.equal(baseEnvelope.contentDigest, base.contentDigest);
+
+    // Compactação geométrica: deltas longos são dobrados na base, sem perder partes.
+    for (let index = 6; index < 36; index++) {
+      await port.appendCheckpointDelta('/vps/delta.bin', { ...base, newParts: [part(index, 100 + index)] });
+    }
+    const compacted = await port.loadCheckpoint('/vps/delta.bin');
+    assert.equal(compacted.completedParts.length, 32);
+    assert.deepEqual(compacted.completedParts[0], part(0, 11));
+    const files = fs.readdirSync(checkpointDir);
+    const totalBytes = files.reduce((sum, name) => sum + fs.statSync(path.join(checkpointDir, name)).size, 0);
+    const fullRecordBytes = 32 * JSON.stringify({ ...part(0, 11) }).length * 16;
+    assert.ok(totalBytes < fullRecordBytes, `disco delta (${totalBytes}B) deve ficar abaixo do full-record repetido estimado (${fullRecordBytes}B)`);
+
+    await port.clearCheckpoint('/vps/delta.bin');
+    assert.equal(await port.loadCheckpoint('/vps/delta.bin'), null);
+    assert.deepEqual(fs.readdirSync(checkpointDir), [], 'clear remove base e deltas');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('upload retomado sobre o adapter delta mata no meio, reenvia só as faltantes e cresce ~O(partes) em disco', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-delta-resume-'));
+  const masterKey = crypto.randomBytes(32);
+  const checkpointDir = path.join(dir, 'checkpoints');
+  const checkpointStore = new UploadCheckpointStore(checkpointDir);
+  const index = new IndexStore(path.join(dir, 'indice.json'));
+  const srcFile = path.join(dir, 'payload.bin');
+  fs.writeFileSync(srcFile, crypto.randomBytes(4 * 1024 * 1024)); // 4 partes de 1 MiB
+
+  const sentNames = [];
+  const dirBytesAtSend = [];
+  const storage = createFakeStorage(masterKey);
+  const healthyUpload = storage.uploadFile;
+  const failingUpload = async (localPath, fileName) => {
+    sentNames.push(fileName);
+    dirBytesAtSend.push(fs.existsSync(checkpointDir) ? fs.readdirSync(checkpointDir).reduce((s, n) => s + fs.statSync(path.join(checkpointDir, n)).size, 0) : 0);
+    if (fileName.endsWith('.part3')) throw new Error('TRANSIENT_NET');
+    return healthyUpload(localPath, fileName);
+  };
+  storage.uploadFile = failingUpload;
+  const deps = { storage, index, checkpointStore, masterKey, tmpDir: dir, partSizeMib: 1, log: () => {} };
+
+  try {
+    await assert.rejects(
+      () => executeCommand({ command: 'upload', localPath: srcFile, remotePath: '/vps/delta.bin' }, deps),
+      /TRANSIENT_NET/,
+    );
+    const port = createDeltaCheckpointPort({ checkpointDir, checkpointStore }, { fileId: '', fileKey: null, wrappedKey: null });
+    const pending = await port.loadCheckpoint('/vps/delta.bin');
+    assert.ok(pending && pending.completedParts.length === 2, 'base+deltas guardam as 2 partes concluídas');
+    const msgIdPart0 = pending.completedParts.find((p) => p.partIndex === 0).msgId;
+    const msgIdPart1 = pending.completedParts.find((p) => p.partIndex === 1).msgId;
+    // Crescimento por parte é append de uma linha, não reescrita do registro inteiro.
+    assert.ok(dirBytesAtSend.length >= 3);
+    assert.ok(dirBytesAtSend[2] - dirBytesAtSend[1] <= 512, `crescimento entre partes deve ser ~O(linha), foi ${dirBytesAtSend[2] - dirBytesAtSend[1]}B`);
+
+    storage.uploadFile = healthyUpload;
+    const sentBeforeResume = sentNames.length;
+    const result = await executeCommand({ command: 'upload', localPath: srcFile, remotePath: '/vps/delta.bin' }, deps);
+    assert.equal(result.resumedFrom, 2);
+    assert.equal(result.parts, 4);
+    const node = index.get('/vps/delta.bin');
+    assert.ok(node && node.parts.length === 4);
+    assert.equal(node.parts[0].msgId, msgIdPart0, 'msgId da parte retomada é preservado');
+    assert.equal(node.parts[1].msgId, msgIdPart1, 'msgId da parte retomada é preservado');
+    assert.equal(await port.loadCheckpoint('/vps/delta.bin'), null, 'checkpoint delta é limpo ao concluir');
+    assert.ok(sentNames.length >= sentBeforeResume);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parseCliArgs rejeita flag desconhecida em qualquer posicao em vez de trata-la como caminho', () => {
+  assert.throws(() => parseCliArgs(['ls', '/', '--bogus']), /Flag desconhecida: --bogus/);
+  assert.throws(() => parseCliArgs(['sync-bidirectional', 'root', '--bogus']), /Flag desconhecida: --bogus/);
+  assert.throws(() => parseCliArgs(['upload', 'a.txt', 'b.txt', '--compactar']), /Flag desconhecida: --compactar/);
+});
+
+test('parseCliArgs rejeita flag de valor duplicada em vez de aceitar a ultima silenciosamente', () => {
+  assert.throws(() => parseCliArgs(['--data-dir', 'A', '--data-dir', 'B', 'ls', '/']), /Flag duplicada: --data-dir/);
+  assert.throws(
+    () => parseCliArgs(['sync-bidirectional', 'root', '--all', '--direction', 'local-to-cloud', '--direction', 'cloud-to-local']),
+    /Flag duplicada: --direction/,
+  );
+});
+
+test('parseCliArgs rejeita posicionais extras por comando em vez de ignora-los', () => {
+  assert.throws(() => parseCliArgs(['upload', 'a.txt', 'b.txt', 'extra']), /Uso: televault-cli upload/);
+  assert.throws(() => parseCliArgs(['ls', '/', 'extra']), /Uso: televault-cli ls/);
+  assert.throws(() => parseCliArgs(['download', 'a.bin', 'b.bin', 'extra']), /Uso: televault-cli download/);
+  assert.throws(() => parseCliArgs(['sync', 'local', 'remote', 'extra']), /Uso: televault-cli sync/);
+});
+
+test('parseCliArgs rejeita --part-size-mib invalido em vez de coerzir para 1 silenciosamente', () => {
+  assert.throws(() => parseCliArgs(['--part-size-mib', 'abc', 'ls', '/']), /Valor inválido para --part-size-mib/);
+  assert.throws(() => parseCliArgs(['--part-size-mib', '0', 'ls', '/']), /Valor inválido para --part-size-mib/);
+  assert.throws(() => parseCliArgs(['--part-size-mib', '-3', 'ls', '/']), /Valor inválido para --part-size-mib/);
+  assert.throws(() => parseCliArgs(['--part-size-mib', '1.5', 'ls', '/']), /Valor inválido para --part-size-mib/);
+  assert.equal(parseCliArgs(['--part-size-mib', '5', 'ls', '/']).partSizeMib, 5);
+});
+
+test('loadHeadlessConfig falha fechado com master key presente mas invalida em vez de degradar para texto puro', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-bad-key-'));
+  try {
+    const configPath = path.join(dir, 'config.json');
+    fs.writeFileSync(configPath, JSON.stringify({ apiId: 42, apiHash: 'h', session: 's' }));
+    assert.throws(
+      () => loadHeadlessConfig({ configPath, partSizeMib: 0 }, { TELEVAULT_MASTER_KEY: 'short' }),
+      /Master key inválida/,
+    );
+    assert.throws(
+      () => loadHeadlessConfig({ configPath, partSizeMib: 0 }, { TELEVAULT_MASTER_KEY: '!!!nao-e-chave!!!' }),
+      /Master key inválida/,
+    );
+    fs.writeFileSync(configPath, JSON.stringify({ apiId: 42, apiHash: 'h', session: 's', masterKey: 'curta' }));
+    assert.throws(
+      () => loadHeadlessConfig({ configPath, partSizeMib: 0 }, {}),
+      /Master key inválida/,
+    );
+    assert.throws(() => loadHeadlessConfig({ configPath, partSizeMib: 0 }, { TELEVAULT_MASTER_KEY: '' }), /Master key inválida/, 'env vazia cai para o config, cuja chave invalida falha fechado');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('loadHeadlessConfig rejeita TELEVAULT_API_ID nao numerico em vez de mascara-lo como credencial ausente', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-bad-apiid-'));
+  try {
+    const configPath = path.join(dir, 'config.json');
+    fs.writeFileSync(configPath, '{}');
+    assert.throws(
+      () => loadHeadlessConfig({ configPath, partSizeMib: 0 }, { TELEVAULT_API_ID: 'abc' }),
+      /TELEVAULT_API_ID inválido/,
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('require do entrypoint nao carrega a cadeia pesada do telegram antes do parse (help/erro rapido)', () => {
+  const { spawnSync } = require('node:child_process');
+  const cliPath = path.join(__dirname, '..', 'scripts', 'televault-cli');
+  const script = `const before = Object.keys(require.cache).length; const mod = require(${JSON.stringify(cliPath)}); const loaded = Object.keys(require.cache).filter((k) => k.includes('telegram') && !k.includes('televault-cli') && !k.endsWith('protocol.js')); console.log(JSON.stringify({ keys: Object.keys(mod).length, heavy: loaded.length }));`;
+  const result = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 30000 });
+  assert.equal(result.status, 0, result.stderr);
+  const parsed = JSON.parse(result.stdout.trim());
+  assert.equal(parsed.heavy, 0, 'telegram/gramjs nao pode ser avaliado na carga do modulo; imports pesados devem ser tardios');
+});
+
+test('formatEntrypointError nao vaza caminho de erro legado fora do core', () => {
+  const secretPath = 'C:\\Users\\ alguem\\TeleVault\\dados\\config.json';
+  const fsLike = Object.assign(new Error(`ENOENT: no such file or directory, open '${secretPath}'`), { code: 'ENOENT' });
+  const fsFormatted = formatEntrypointError(fsLike);
+  assert.equal(fsFormatted, 'ENOENT', 'codigo tipado seguro e preservado sem o caminho');
+  assert.ok(!fsFormatted.includes('config.json') && !fsFormatted.includes('Users'));
+
+  const plainLegacy = new Error(`failed reading ${secretPath}`);
+  const plainFormatted = formatEntrypointError(plainLegacy);
+  assert.equal(plainFormatted, 'falha inesperada');
+  assert.ok(!plainFormatted.includes('config.json'));
+
+  const syntax = new SyntaxError(`Unexpected token in ${secretPath} CANARYSECRET123`);
+  const syntaxFormatted = formatEntrypointError(syntax);
+  assert.ok(!syntaxFormatted.includes('CANARYSECRET123') && !syntaxFormatted.includes('config.json'));
+  assert.match(syntaxFormatted, /configuração inválida/);
+
+  assert.equal(formatEntrypointError(`string solta com ${secretPath}`), 'falha inesperada');
+  assert.equal(formatEntrypointError(undefined), 'falha inesperada');
+});
+
+test('formatEntrypointError preserva a razao tipada do core e as mensagens autorais do CLI', () => {
+  assert.equal(formatEntrypointError(new SyncCoreBlockedError('remote-version-changed')), 'remote-version-changed');
+  assert.equal(formatEntrypointError(new SyncCoreBlockedError('preview-not-proven', 'preview-not-proven: detalhe longo com C:\\segredo')), 'preview-not-proven');
+  const coded = Object.assign(new Error('FLOOD_WAIT with C:\\segredo\\path'), { code: 'FLOOD_WAIT' });
+  assert.equal(formatEntrypointError(coded), 'FLOOD_WAIT');
+
+  let usageError;
+  try {
+    parseCliArgs(['bogus']);
+  } catch (error) {
+    usageError = error;
+  }
+  assert.ok(usageError, 'parse deve falhar');
+  assert.match(formatEntrypointError(usageError), /Comando desconhecido: bogus/, 'mensagem autoral de uso continua legivel');
+});
+
+test('entrypoint nao imprime o conteudo do config malformado nem seu caminho (spawn)', () => {
+  const { spawnSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-entry-sanitize-'));
+  try {
+    const configPath = path.join(dir, 'config.json');
+    fs.writeFileSync(configPath, '{"apiHash":"CANARYSECRET123", invalid}');
+    const root = path.join(dir, 'root');
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(path.join(root, 'a.txt'), 'synthetic');
+    const env = { ...process.env, APPDATA: path.join(dir, 'appdata'), TELEVAULT_API_ID: '42' };
+    for (const key of Object.keys(env)) {
+      if (key.startsWith('TELEVAULT_') && key !== 'TELEVAULT_API_ID') delete env[key];
+    }
+    const result = spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'televault-cli.js'), '--config', configPath, 'sync-bidirectional', root, '--all'], {
+      cwd: path.join(__dirname, '..'), env, encoding: 'utf8', timeout: 30000,
+    });
+    const visible = `${result.stdout || ''}\n${result.stderr || ''}`;
+    assert.equal(result.status, 1, visible);
+    assert.ok(!visible.includes('CANARYSECRET123'), 'segredo do config nao pode aparecer na saida');
+    assert.ok(!visible.includes(configPath), 'caminho do config nao pode aparecer na saida');
+    assert.match(visible, /configuração inválida/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('download respeita backpressure: produtor nao avanca alem do que o destino lento drenou', async () => {
+  let produced = 0;
+  let completedWrites = 0;
+  let peakAhead = 0;
+  const slowStream = new Writable({
+    highWaterMark: 16 * 1024,
+    write(_chunk, _encoding, callback) {
+      setTimeout(() => { completedWrites++; callback(); }, 2);
+    },
+  });
+  // 50 chunks (was 200): each drain wait costs a ~15ms Windows timer clamp,
+  // so 200 serialized ~3s of suite time for the same contract. A producer
+  // ignoring drain still peaks 50 ahead (> bound 3) — falsifiability kept.
+  async function* source() {
+    for (let index = 0; index < 50; index++) {
+      produced++;
+      peakAhead = Math.max(peakAhead, produced - completedWrites);
+      yield Buffer.alloc(16 * 1024, index);
+    }
+  }
+  await writeChunksWithBackpressure(slowStream, source());
+  assert.equal(produced, 50);
+  assert.equal(completedWrites, 50);
+  assert.ok(peakAhead <= 3, `produtor avancou ${peakAhead} chunks alem do drenado; memoria do download nao pode crescer sem bound`);
 });

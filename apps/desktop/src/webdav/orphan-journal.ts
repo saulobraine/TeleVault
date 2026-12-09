@@ -1,0 +1,264 @@
+// Persistent journal of Telegram parts pending orphan deletion.
+import crypto = require('node:crypto');
+import fs = require('node:fs');
+import path = require('node:path');
+import { partTag } from '../index-store';
+import type { ChatRef, IndexPart } from '../index-store';
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseChatRef(value: unknown): ChatRef | null {
+  if (!isPlainRecord(value)) return null;
+  if (typeof value.type !== 'string') return null;
+  return value as ChatRef;
+}
+
+function parseJournalPart(raw: unknown): IndexPart | null {
+  if (!isPlainRecord(raw)) return null;
+  if (!Number.isSafeInteger(raw.msgId) || (raw.msgId as number) <= 0) return null;
+  const part: IndexPart = { msgId: raw.msgId as number };
+  if (typeof raw.size === 'number' && Number.isFinite(raw.size) && raw.size >= 0) part.size = raw.size;
+  if (typeof raw.encSize === 'number' && Number.isFinite(raw.encSize) && raw.encSize >= 0) part.encSize = raw.encSize;
+  if (raw.chat !== undefined) {
+    const chat = parseChatRef(raw.chat);
+    if (!chat) return null;
+    part.chat = chat;
+  }
+  if (raw.dono === true) part.dono = true;
+  return part;
+}
+
+function sleepMs(durationMs: number): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, durationMs); });
+}
+
+function serializeJournalPart(part: IndexPart): IndexPart {
+  const clean: IndexPart = { msgId: part.msgId };
+  if (typeof part.size === 'number') clean.size = part.size;
+  if (typeof part.encSize === 'number') clean.encSize = part.encSize;
+  if (part.chat) clean.chat = part.chat;
+  if (part.dono === true) clean.dono = true;
+  return clean;
+}
+
+/** Append/discard journal: orphan parts awaiting deletion survive restarts until a sweep confirms them gone. */
+export class OrphanDeleteJournal {
+  readonly journalDir: string;
+  readonly filePath: string;
+  readonly shadowFilePath: string;
+  private readonly corruptionLog: ((...args: unknown[]) => void) | null;
+
+  constructor(journalDir: string, log?: (...args: unknown[]) => void) {
+    this.journalDir = journalDir;
+    this.filePath = path.join(journalDir, 'orphan-deletes.json');
+    this.shadowFilePath = path.join(journalDir, 'orphan-deletes.json.shadow');
+    this.corruptionLog = log ?? null;
+  }
+
+  private logCorruptedJournal(error: unknown): void {
+    if (!this.corruptionLog) return;
+    const message = error instanceof Error ? error.message : String(error);
+    this.corruptionLog(`Não consegui ler o journal de órfãos (arquivo corrompido); tratando como vazio: ${message}`);
+  }
+
+  async load(): Promise<IndexPart[]> {
+    let raw: string;
+    try {
+      raw = await fs.promises.readFile(this.filePath, 'utf8');
+    } catch {
+      return [];
+    }
+    let parsed: unknown[] | null = null;
+    try {
+      const rawParsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(rawParsed)) {
+        parsed = rawParsed;
+      } else {
+        this.logCorruptedJournal(new Error('journal não é uma lista de partes'));
+      }
+    } catch (err) {
+      this.logCorruptedJournal(err);
+    }
+    if (parsed === null) {
+      return this._loadShadowFallback();
+    }
+    return this._partsFromParsedEntries(parsed);
+  }
+
+  private _partsFromParsedEntries(parsed: unknown[]): IndexPart[] {
+    const parts: IndexPart[] = [];
+    const seenTags = new Set<string>();
+    let skippedEntries = 0;
+    for (const rawPart of parsed) {
+      const part = parseJournalPart(rawPart);
+      if (!part) {
+        skippedEntries++;
+        continue;
+      }
+      const tag = partTag(part);
+      if (seenTags.has(tag)) continue;
+      seenTags.add(tag);
+      parts.push(part);
+    }
+    if (skippedEntries > 0) {
+      this.corruptionLog?.(`Journal de órfãos: ${skippedEntries} entrada(s) inválida(s) ignorada(s) na leitura.`);
+    }
+    return parts;
+  }
+
+  private _tryParseJournalText(raw: string): unknown[] | null {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async _loadShadowFallback(): Promise<IndexPart[]> {
+    const memoryPayload = OrphanDeleteJournal.lastGoodPayloads.get(path.resolve(this.filePath));
+    if (memoryPayload !== undefined) {
+      const memoryParsed = this._tryParseJournalText(memoryPayload);
+      if (memoryParsed !== null) {
+        this.corruptionLog?.('Journal principal ilegível; usando a última cópia boa em memória.');
+        return this._partsFromParsedEntries(memoryParsed);
+      }
+    }
+    let shadowRaw: string;
+    try {
+      shadowRaw = await fs.promises.readFile(this.shadowFilePath, 'utf8');
+    } catch {
+      return [];
+    }
+    const shadowParsed = this._tryParseJournalText(shadowRaw);
+    if (shadowParsed === null) {
+      this.corruptionLog?.('Journal principal e sombra ilegíveis; tratando como vazio.');
+      return [];
+    }
+    this.corruptionLog?.('Journal principal ilegível; usando a cópia sombra (pode estar uma escrita atrás).');
+    return this._partsFromParsedEntries(shadowParsed);
+  }
+
+  async record(parts: readonly IndexPart[]): Promise<void> {
+    if (!parts.length) return;
+    await this._serialized(() => this._recordParts(parts));
+  }
+
+  private async _recordParts(parts: readonly IndexPart[]): Promise<void> {
+    const mergedParts = await this.load();
+    const seenTags = new Set(mergedParts.map((part) => partTag(part)));
+    for (const part of parts) {
+      const tag = partTag(part);
+      if (seenTags.has(tag)) continue;
+      seenTags.add(tag);
+      mergedParts.push(part);
+    }
+    await this._write(mergedParts);
+  }
+
+  async discard(parts: readonly IndexPart[]): Promise<void> {
+    if (!parts.length) return;
+    await this._serialized(() => this._discardParts(parts));
+  }
+
+  private async _discardParts(parts: readonly IndexPart[]): Promise<void> {
+    const droppedTags = new Set(parts.map((part) => partTag(part)));
+    const keptParts = (await this.load()).filter((part) => !droppedTags.has(partTag(part)));
+    await this._write(keptParts);
+  }
+
+  private static writeChains = new Map<string, Promise<void>>();
+
+  private static lastGoodPayloads = new Map<string, string>();
+
+  private async _serialized(operation: () => Promise<void>): Promise<void> {
+    const chainKey = path.resolve(this.filePath);
+    const previousChain = OrphanDeleteJournal.writeChains.get(chainKey) ?? Promise.resolve();
+    let releaseCurrentChain!: () => void;
+    const currentChain = new Promise<void>((resolve) => {
+      releaseCurrentChain = resolve;
+    });
+    const queuedChain = previousChain.then(() => currentChain);
+    OrphanDeleteJournal.writeChains.set(chainKey, queuedChain);
+    await previousChain.catch(() => {});
+    try {
+      await operation();
+    } finally {
+      releaseCurrentChain();
+      if (OrphanDeleteJournal.writeChains.get(chainKey) === queuedChain) {
+        OrphanDeleteJournal.writeChains.delete(chainKey);
+      }
+    }
+  }
+
+  private async _renameWithRetry(tmpPath: string, targetPath: string): Promise<void> {
+    const retryDelaysMs = [10, 30, 90, 180, 360];
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await fs.promises.rename(tmpPath, targetPath);
+        return;
+      } catch (err) {
+        const errorCode = (err as { code?: unknown }).code;
+        const isTransientRenameBlock = errorCode === 'EPERM' || errorCode === 'EBUSY';
+        if (!isTransientRenameBlock || attempt >= retryDelaysMs.length) throw err;
+        await sleepMs(retryDelaysMs[attempt]);
+      }
+    }
+  }
+
+  private async _removeTmpAfterFailure(tmpPath: string, originalError: unknown): Promise<void> {
+    const tmpRemoved = await fs.promises.rm(tmpPath, { force: true }).then(() => true, () => false);
+    if (!tmpRemoved) {
+      const originalMessage = (originalError as { message?: unknown }).message;
+      throw Object.assign(
+        new Error(`Não consegui gravar ${this.filePath} nem remover o temporário ${tmpPath}: ${String(originalMessage ?? originalError)}`),
+        { code: (originalError as { code?: unknown }).code },
+      );
+    }
+  }
+
+  private async _removeShadowBestEffort(): Promise<void> {
+    try {
+      await fs.promises.rm(this.shadowFilePath, { force: true });
+    } catch (err) {
+      const originalMessage = (err as { message?: unknown }).message;
+      this.corruptionLog?.(`Não consegui remover a sombra do journal de órfãos: ${String(originalMessage ?? err)}`);
+    }
+  }
+
+  private async _writeShadowBestEffort(payload: string): Promise<void> {
+    const tmpPath = `${this.shadowFilePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    try {
+      await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+      await this._renameWithRetry(tmpPath, this.shadowFilePath);
+    } catch (err) {
+      const tmpRemoved = await fs.promises.rm(tmpPath, { force: true }).then(() => true, () => false);
+      const retainedNote = tmpRemoved ? '' : `; temporário retido em ${tmpPath}`;
+      const originalMessage = (err as { message?: unknown }).message;
+      this.corruptionLog?.(`Não consegui atualizar a sombra do journal de órfãos${retainedNote}: ${String(originalMessage ?? err)}`);
+    }
+  }
+
+  private async _write(parts: readonly IndexPart[]): Promise<void> {
+    if (!parts.length) {
+      await fs.promises.rm(this.filePath, { force: true });
+      OrphanDeleteJournal.lastGoodPayloads.delete(path.resolve(this.filePath));
+      await this._removeShadowBestEffort();
+      return;
+    }
+    await fs.promises.mkdir(this.journalDir, { recursive: true });
+    const tmpPath = `${this.filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    const payload = JSON.stringify(parts.map(serializeJournalPart));
+    try {
+      await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+      await this._renameWithRetry(tmpPath, this.filePath);
+    } catch (err) {
+      await this._removeTmpAfterFailure(tmpPath, err);
+      throw err;
+    }
+    OrphanDeleteJournal.lastGoodPayloads.set(path.resolve(this.filePath), payload);
+    await this._writeShadowBestEffort(payload);
+  }
+}

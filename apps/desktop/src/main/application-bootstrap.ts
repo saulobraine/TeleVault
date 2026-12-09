@@ -4,6 +4,7 @@
 import { app, BrowserWindow, ipcMain, shell, nativeTheme, Menu } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
 import { Engine } from '../engine';
 import { setupIpcHandlers } from './ipc/ipc-handlers';
 import { AutoUpdaterService, initAutoUpdater } from '../updater';
@@ -88,33 +89,40 @@ export class ApplicationBootstrap {
     const bootstrapStartedAt = monotonicNowMs();
     logStartupEvent(earlyLog, 'app-bootstrap', 'start', bootstrapStartedAt);
 
-    // Opt-in: records real event-loop stalls with a stack sample, so a blocked
-    // main thread is attributed instead of guessed. TELEVAULT_LOOP_WATCH=1.
-    if (loopWatchEnabled()) {
-      this._stopLoopWatch = startLoopWatch({
-        intervalMs: 10,
-        thresholdMs: 50,
-        log: (line) => this._log(line),
-      });
-      this._log('[loop-watch] ativo (TELEVAULT_LOOP_WATCH=1)');
+    try {
+      // Opt-in: records real event-loop stalls with a stack sample, so a blocked
+      // main thread is attributed instead of guessed. TELEVAULT_LOOP_WATCH=1.
+      if (loopWatchEnabled()) {
+        this._stopLoopWatch = startLoopWatch({
+          intervalMs: 10,
+          thresholdMs: 50,
+          log: (line) => this._log(line),
+        });
+        this._log('[loop-watch] ativo (TELEVAULT_LOOP_WATCH=1)');
+      }
+      const readyPromise = observeStartupPromise('app-when-ready', earlyLog, app.whenReady());
+      await readyPromise;
+      app.setAppUserModelId(brand.appId);
+
+      this._dataDir = resolveDataDir(app.getPath('userData'));
+      fs.mkdirSync(this._dataDir, { recursive: true });
+
+      // Diagnostics must exist before anything else can fail.
+      const logDir = path.join(this._dataDir, 'logs');
+      this._logger = new FileLogger({ logDir, prefix: 'main', retentionDays: 14 });
+      for (const line of this._earlyStartupLogs.splice(0)) this._log(line);
+      try { this._clearStartupFallback(); } catch { /* fallback cleanup is best-effort */ }
+      this._sweepStaleStartupDiagnostics();
+      setupCrashGuard(
+        (line: string) => { this._logger?.log(line); this._logger?.flush(); },
+        path.join(this._dataDir, 'crash-reports'),
+      );
+      app.on('before-quit', () => this._logger?.flush());
+    } catch (error) {
+      earlyLog(`[startup] Falha crítica na inicialização inicial: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+      app.quit();
+      return;
     }
-    const readyPromise = observeStartupPromise('app-when-ready', earlyLog, app.whenReady());
-    await readyPromise;
-    app.setAppUserModelId(brand.appId);
-
-    this._dataDir = resolveDataDir(app.getPath('userData'));
-    fs.mkdirSync(this._dataDir, { recursive: true });
-
-    // Diagnostics must exist before anything else can fail.
-    const logDir = path.join(this._dataDir, 'logs');
-    this._logger = new FileLogger({ logDir, prefix: 'main', retentionDays: 14 });
-    for (const line of this._earlyStartupLogs.splice(0)) this._log(line);
-    try { this._clearStartupFallback(); } catch { /* fallback cleanup is best-effort */ }
-    setupCrashGuard(
-      (line: string) => { this._logger?.log(line); this._logger?.flush(); },
-      path.join(this._dataDir, 'crash-reports'),
-    );
-    app.on('before-quit', () => this._logger?.flush());
 
     const legacyCloudFilesSource = process.env.TELEVAULT_LEGACY_USER_DATA_DIR;
     const redirectedFromLegacyProfile = !shouldRunGenericLegacyDataRecovery(legacyCloudFilesSource);
@@ -134,8 +142,14 @@ export class ApplicationBootstrap {
 
     this._log(`--- Iniciando ${brand.appName} v${brand.appVersion} cifra=${isEncryptionAvailable()}`);
 
-    measureStartupSync('engine-create', (line) => this._log(line), () => this._createEngine());
-    if (!this._mainWindow) this._createWindow();
+    try {
+      measureStartupSync('engine-create', (line) => this._log(line), () => this._createEngine());
+      if (!this._mainWindow) this._createWindow();
+    } catch (error) {
+      this._log(`Falha crítica na inicialização: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+      app.quit();
+      return;
+    }
     this._createTray();
     const resumePromise = this._engine?.resume();
     if (resumePromise) {
@@ -181,6 +195,40 @@ export class ApplicationBootstrap {
       mode,
       syncRootPath: mode === 'cfapi' ? (this._cfapi?.syncRootPath ?? null) : null,
     });
+  }
+
+  private _sweepStaleStartupDiagnostics(): void {
+    try {
+      const tmpDir = os.tmpdir();
+      const archiveDir = path.join(this._dataDir, 'logs');
+      fs.mkdirSync(archiveDir, { recursive: true });
+      for (const name of fs.readdirSync(tmpDir)) {
+        const match = /^televault-startup-diagnostics-(\d+)\.log$/.exec(name);
+        if (!match || Number(match[1]) === process.pid) continue;
+        try {
+          const source = path.join(tmpDir, name);
+          const diagnostics = fs.readFileSync(source);
+          let candidate = path.join(archiveDir, name);
+          let archived = false;
+          for (let attempt = 1; attempt <= 100; attempt += 1) {
+            try {
+              fs.writeFileSync(candidate, diagnostics, { flag: 'wx', mode: 0o600 });
+              fs.rmSync(source, { force: true });
+              archived = true;
+              break;
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+              candidate = path.join(archiveDir, name.replace(/\.log$/, `-${attempt + 1}.log`));
+            }
+          }
+          if (!archived) {
+            this._log(`Varredura de diagnósticos: ${name} ficou no TEMP (destino cheio até -100)`);
+          }
+        } catch (error) {
+          this._log(`Varredura de diagnósticos: ${name} ficou no TEMP (${error instanceof Error ? error.message : String(error)})`);
+        }
+      }
+    } catch { /* best-effort: a diagnostics sweep must never affect startup */ }
   }
 
   private _log(line: string): void {
@@ -282,7 +330,7 @@ export class ApplicationBootstrap {
     engine.setNativeMount?.(this._cfapi);
 
     this._driveOpener = new DriveTargetOpener(engine);
-    this._autoStart = new AutoStartService();
+    this._autoStart = new AutoStartService((line) => this._log(line));
     this._registerIpc();
   }
 
@@ -418,7 +466,7 @@ export class ApplicationBootstrap {
     mountPromise.then(() => {
       if (process.platform !== 'win32' && engine.mounter.letter) return engine.refreshLetters();
     }).catch((err: unknown) => {
-      this._log(`Falha ao montar: ${err instanceof Error ? err.name : 'Error'}`);
+      this._log(`Falha ao montar: ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
     });
   }
 

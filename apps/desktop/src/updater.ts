@@ -236,7 +236,7 @@ class AutoUpdaterService {
     }
     const message = this.sanitizeError(err);
     this.emitStatus({ state: 'error', error: message });
-    this._log(`Falha na verificação de atualização automática: ${message}`);
+    this._log(`Falha na verificação de atualização automática: ${this.extractRawErrorMessage(err)}`);
   }
 
   scheduleDevIdleReset(): void {

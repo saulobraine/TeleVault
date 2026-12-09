@@ -60,7 +60,11 @@ export async function handleOpenLegacyProfileFolder(ctx: IpcContext): Promise<{ 
   const legacyPath = ctx.bootstrap.getLegacyUserDataPath();
   if (!legacyPath) return { opened: false, error: 'Nenhum perfil anterior foi redirecionado.' };
   const openError = await shell.openPath(legacyPath);
-  return openError ? { opened: false, error: openError } : { opened: true };
+  if (openError) {
+    ctx.engine.log('openLegacyProfileFolder: ' + openError);
+    return { opened: false, error: 'Não foi possível abrir a pasta do perfil anterior.' };
+  }
+  return { opened: true };
 }
 
 export async function handleWinMinimize(ctx: IpcContext): Promise<{ ok: boolean }> {
@@ -122,6 +126,28 @@ export async function handleCancelarTransferencia(ctx: IpcContext, id: string): 
   return { ok: false, error: 'Servidor não disponível ou não suporta cancelamento.' };
 }
 
+export async function handleRetentarParteTransferencia(
+  ctx: IpcContext,
+  id: string,
+  partIndex: number,
+): Promise<{ ok: boolean; error?: string }> {
+  if (!Number.isInteger(partIndex) || partIndex < 0) {
+    return { ok: false, error: 'Índice de parte inválido.' };
+  }
+  const server = ctx.engine.server;
+  if (!server || typeof server.retryTransferPart !== 'function') {
+    return {
+      ok: false,
+      error: 'Reenvio de uma parte isolada não é suportado: a parte já foi descartada. Use "Sincronizar" para reenviar o arquivo a partir do checkpoint.',
+    };
+  }
+  const retried = server.retryTransferPart(id, partIndex);
+  if (!retried) {
+    return { ok: false, error: `Não foi possível reenviar a parte ${partIndex + 1}: a transferência não está mais ativa.` };
+  }
+  return { ok: true };
+}
+
 export async function handleExportarLogs(ctx: IpcContext): Promise<{ ok: boolean; path?: string; error?: string }> {
   try {
     const { filePath } = await dialog.showSaveDialog(ctx.bootstrap._mainWindow!, {
@@ -134,7 +160,8 @@ export async function handleExportarLogs(ctx: IpcContext): Promise<{ ok: boolean
     await fs.promises.writeFile(filePath, logs.join('\n'), 'utf8');
     return { ok: true, path: filePath };
   } catch (err: unknown) {
-    return { ok: false, error: String(err) };
+    ctx.engine.log('exportarLogs: ' + String(err));
+    return { ok: false, error: 'Não foi possível exportar os logs.' };
   }
 }
 
@@ -167,7 +194,8 @@ export async function handleAuditoriaExportar(
     await fs.promises.writeFile(filePath, JSON.stringify(events, null, 2), 'utf8');
     return { ok: true, path: filePath };
   } catch (err: unknown) {
-    return { ok: false, error: String(err) };
+    ctx.engine.log('auditoriaExportar: ' + String(err));
+    return { ok: false, error: 'Não foi possível exportar a auditoria.' };
   }
 }
 
@@ -201,7 +229,7 @@ export async function handleAutoStartApply(
   ctx: IpcContext,
   enabled: boolean,
 ): Promise<ReturnType<AutoStartService['apply']>> {
-  return ctx.autoStart.apply(enabled);
+  return ctx.autoStart.apply(enabled === true);
 }
 
 /** Lists one directory of the drive index for the file browser. */
@@ -257,11 +285,17 @@ export async function handleCancelDriveSyncJob(ctx: IpcContext, jobId: string): 
 
 export async function handleListarArquivos(ctx: IpcContext, dir?: string): Promise<{
   path: string;
-  entries: Array<{ name: string; path: string; type: string; size: number; mtime: number | null; thumbnailVersion?: string }>;
+  entries: Array<{ name: string; path: string; type: string; size: number; mtime: number | null; thumbnailVersion?: string; state?: string; cached?: boolean }>;
 }> {
   const base = typeof dir === 'string' && dir.startsWith('/') ? dir : '/';
   const nodes = ctx.engine.index.list(base);
-  const entries = nodes.map((node) => ({
+  const runtime = ctx.bootstrap.getCfApiRuntime();
+  const entries = nodes.map((node) => {
+    const aggregated = node.type === 'dir' ? runtime?.getFolderVisualState(node.path) ?? null : null;
+    const visualState = node.type === 'dir'
+      ? (aggregated === 'pinned-all' ? 'pinned' : aggregated === 'hydrated-any' ? 'hydrated' : aggregated ?? undefined)
+      : runtime?.getFileVisualState(node.path) ?? undefined;
+    return {
     name: node.path.split('/').filter(Boolean).pop() || '',
     path: node.path,
     type: node.type,
@@ -273,9 +307,35 @@ export async function handleListarArquivos(ctx: IpcContext, dir?: string): Promi
       mtime: node.mtime,
       parts: node.parts,
     }) : undefined,
-  }));
+    state: visualState,
+    cached: node.type === 'file' && (visualState === 'hydrated' || visualState === 'pinned') ? true : undefined,
+    };
+  });
   entries.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, 'pt-BR') : a.type === 'dir' ? -1 : 1));
   return { path: base, entries };
+}
+
+export async function handleCriarPastaDrive(ctx: IpcContext, relPath: unknown): Promise<{ path: string }> {
+  if (typeof relPath !== 'string' || !relPath.startsWith('/') || relPath.includes('\\') || relPath.length > 240) {
+    throw new Error('Caminho de pasta inválido.');
+  }
+  const normalized = relPath.replace(/\/+$/, '');
+  const segments = normalized.split('/').filter(Boolean);
+  const invalid = segments.length === 0 || segments.some((segment) => segment === '.' || segment === '..' || segment.includes(':'));
+  if (invalid) throw new Error('Nome de pasta inválido.');
+  const node = ctx.engine.index.mkdir(normalized);
+  const mount = ctx.engine._resolveMountedState();
+  const base = mount?.mountPath || (mount?.letter ? `${mount.letter}:\\` : '');
+  if (base) {
+    const physicalPath = path.join(base, ...segments);
+    try {
+      fs.mkdirSync(physicalPath, { recursive: false });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EEXIST') throw error;
+    }
+  }
+  return { path: node.path };
 }
 
 export async function handleAbrirDados(ctx: IpcContext): Promise<{ ok: boolean; error?: string }> {
@@ -284,7 +344,8 @@ export async function handleAbrirDados(ctx: IpcContext): Promise<{ ok: boolean; 
     await shell.openPath(dataDir);
     return { ok: true };
   } catch (err: unknown) {
-    return { ok: false, error: String(err) };
+    ctx.engine.log('abrirDados: ' + String(err));
+    return { ok: false, error: 'Não foi possível abrir a pasta de dados.' };
   }
 }
 

@@ -22,6 +22,7 @@ class DriveViewModel : ViewModel() {
         val path: String = "",
         val items: List<DriveItem> = DemoData.rootItems,
         val loading: Boolean = false,
+        val refreshing: Boolean = false,
         val query: String = "",
         val searchActive: Boolean = false,
         val viewMode: ViewMode = ViewMode.Grid,
@@ -71,10 +72,11 @@ class DriveViewModel : ViewModel() {
     }
 
     fun refresh() {
+        if (_state.value.refreshing) return
         viewModelScope.launch {
-            _state.update { it.copy(loading = true) }
-            delay(700)
-            _state.update { it.copy(loading = false, toast = "Pasta atualizada") }
+            _state.update { it.copy(refreshing = true) }
+            delay(900)
+            _state.update { it.copy(refreshing = false, toast = "Pasta atualizada") }
         }
     }
 

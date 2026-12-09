@@ -85,6 +85,23 @@ class VaultViewModel : ViewModel() {
         _state.value = State(status = Status.NoVault, biometricEnabled = false, lastUnlockAt = null)
     }
 
+    fun changePassword(current: String, newPassword: String, confirm: String) {
+        if (current.length < 4) {
+            _state.update { it.copy(error = "Senha atual incorreta") }
+            return
+        }
+        val problem = validate(newPassword, confirm)
+        if (problem != null) {
+            _state.update { it.copy(error = problem) }
+            return
+        }
+        _state.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            delay(900)
+            _state.update { it.copy(busy = false, successMessage = "Senha alterada com sucesso") }
+        }
+    }
+
     fun consumeMessage() {
         _state.update { it.copy(successMessage = null, error = null) }
     }

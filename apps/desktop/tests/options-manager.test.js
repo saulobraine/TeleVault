@@ -1,0 +1,67 @@
+﻿'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+
+const { OptionsManager } = require('../src/engine/options-manager');
+
+function createManager(status = 'conectado') {
+  const calls = { receberPreRelease: [], atualizacaoAutomatica: [], startServer: 0, mount: 0, saved: 0 };
+  let cfg = { autoMount: false, receberPreRelease: false, atualizacaoAutomatica: true };
+  const manager = new OptionsManager({
+    dataDir: path.join(tmpdir(), 'tv-options-manager-test'),
+    getConfig: () => cfg,
+    saveConfig: (next) => { calls.saved += 1; cfg = next; },
+    getServer: () => null,
+    getMounter: () => ({}),
+    getStatus: () => status,
+    getVaultStatus: () => 'desbloqueado',
+    hasApi: () => true,
+    setMiniaturas: () => {},
+    setReceberPreRelease: (enabled) => { calls.receberPreRelease.push(enabled); },
+    setAtualizacaoAutomatica: (enabled) => { calls.atualizacaoAutomatica.push(enabled); },
+    setTuning: () => {},
+    mount: async () => { calls.mount += 1; },
+    unmount: async () => {},
+    startServer: async () => { calls.startServer += 1; },
+    emit: () => {},
+    log: () => {},
+  });
+  return { manager, calls };
+}
+
+test('OptionsManager só reaplica toggles de canal quando o valor realmente muda', async () => {
+  const { manager, calls } = createManager();
+
+  await manager.apply({ receberPreRelease: true });
+  await manager.apply({ receberPreRelease: true });
+  await manager.apply({ receberPreRelease: false });
+  assert.deepEqual(calls.receberPreRelease, [true, false], 'repetir o mesmo valor não pode redisparar a checagem');
+
+  await manager.apply({ atualizacaoAutomatica: true });
+  await manager.apply({ atualizacaoAutomatica: false });
+  await manager.apply({ atualizacaoAutomatica: false });
+  assert.deepEqual(calls.atualizacaoAutomatica, [false], 'repetir o mesmo valor não pode reaplicar o toggle');
+});
+
+test('OptionsManager monta ao ligar autoMount com vault desbloqueado e status conectado', async () => {
+  const { manager, calls } = createManager('conectado');
+
+  await manager.apply({ autoMount: true });
+  assert.equal(calls.startServer, 1);
+  assert.equal(calls.mount, 1);
+
+  await manager.apply({ autoMount: true });
+  assert.equal(calls.startServer, 1, 'autoMount já ligado não remonta a cada save');
+  assert.equal(calls.mount, 1);
+});
+
+test('OptionsManager não monta ao ligar autoMount fora do estado conectado', async () => {
+  const { manager, calls } = createManager('desconectado');
+
+  await manager.apply({ autoMount: true });
+  assert.equal(calls.startServer, 0);
+  assert.equal(calls.mount, 0);
+});

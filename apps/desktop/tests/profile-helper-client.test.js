@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const {
   defaultUserDataDir,
@@ -62,6 +64,41 @@ test('readInstalledProfileViaHelper fails closed on blocked, bad-json, or missin
   });
   assert.equal(nonzero.ok, false);
   assert.equal(nonzero.reason, 'profile-helper-failed');
+});
+
+test('readInstalledProfileViaHelper rejeita stdout acima do teto com razao tipada em vez de truncar', async () => {
+  const oversizedStdout = 'x'.repeat(129 * 1024 * 1024 + 1);
+  const result = await readInstalledProfileViaHelper({
+    electronBinary: 'e', appEntry: 'm', sourceProfile: 'p',
+    run: async () => ({ code: 0, stdout: oversizedStdout, stderr: '' }),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'profile-helper-too-large');
+});
+
+test('readInstalledProfileViaHelper recebe payload com indice grande via spawn real sem truncar', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-ph-big-'));
+  try {
+    const key = Buffer.alloc(32, 9).toString('base64');
+    const padding = 'y'.repeat(2 * 1024 * 1024);
+    const helperScript = path.join(dir, 'fake-helper.js');
+    fs.writeFileSync(helperScript, `
+      const payload = {
+        apiId: 7, apiHash: 'h', session: 's', channel: { id: '1', hash: '2' },
+        masterKeyBase64: '${key}', syncRootPath: 'C:\\Root',
+        baseIndex: { nodes: [{ path: '/' + '${padding}', type: 'file' }], meta: {} },
+        localIndex: null,
+      };
+      process.stdout.write(JSON.stringify({ ok: true, payload }) + String.fromCharCode(10));
+    `);
+    const result = await readInstalledProfileViaHelper({
+      electronBinary: process.execPath, appEntry: helperScript, sourceProfile: 'C:\\Profile',
+    });
+    assert.equal(result.ok, true, `payload grande deveria chegar inteiro; reason=${result.reason}`);
+    assert.ok(result.creds.baseIndex.nodes[0].path.length > 2 * 1024 * 1024);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('readInstalledProfileViaHelper rejects an incomplete payload (short key)', async () => {

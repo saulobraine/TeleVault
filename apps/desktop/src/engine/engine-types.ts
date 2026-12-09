@@ -35,6 +35,8 @@ export interface EngineConfig {
   webdavPort?: number;
   webdavToken?: string;
   syncAuto?: boolean;
+  /** Global sync pause gate; absent/false means sync runs normally. */
+  syncPaused?: boolean;
   pastasCanais?: boolean;
   lastBackupMsgId?: number | null;
   vault?: VaultMeta | null;

@@ -86,7 +86,8 @@ class LoginViewModel(
             delay(800)
             val port = telegramPort
             if (port == null) {
-                _uiState.value = UiState.Success(null)
+                // Protótipo: conta demo tem 2FA; o diálogo confirma antes do sucesso.
+                _uiState.value = UiState.NeedPassword
                 return@launch
             }
             try {

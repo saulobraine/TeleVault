@@ -44,6 +44,8 @@ export interface FolderChannelEntry {
   at?: number;
   off?: boolean;
   apagado?: boolean;
+  /** User pause (vs removed/moved off): resume keeps lastId; relink paths skip. */
+  paused?: boolean;
   [key: string]: unknown;
 }
 

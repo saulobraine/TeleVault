@@ -28,6 +28,7 @@ const {
   IDLE_TIMEOUT_MS,
   BACKSTOP_MIN_BPS,
   BACKSTOP_GRACE_MS,
+  BACKSTOP_MAX_MS,
 } = require('../src/cfapi/upload-bridge');
 
 const MB = 1024 * 1024;
@@ -171,9 +172,32 @@ test('4. requestTimeoutMs contract is untouched and backstop only relaxes', () =
   // The production file that failed dead-on-arrival now has slack.
   const large = 1494 * MB;
   assert.ok(backstopTimeoutMs(undefined, large) > 747_000, 'must exceed the old exact deadline');
-  // The grace dominates a small body: max(120s floor, 2s + 300s grace) = 302s.
-  assert.equal(backstopTimeoutMs(undefined, 1 * MB), 300_000 + 2_000);
-  assert.equal(backstopTimeoutMs(undefined, large), Math.max(requestTimeoutMs(undefined, large), Math.ceil(large / BACKSTOP_MIN_BPS) * 1000 + BACKSTOP_GRACE_MS));
+  assert.equal(backstopTimeoutMs(undefined, large, 1), Math.max(requestTimeoutMs(undefined, large), Math.ceil(large / BACKSTOP_MIN_BPS) * 1000 + BACKSTOP_GRACE_MS));
 
   assert.equal(IDLE_TIMEOUT_MS, 120_000);
+});
+
+test('5. backstop scales with concurrency instead of cutting slow-but-healthy uploads', () => {
+  const body = 100 * MB;
+  const at1 = backstopTimeoutMs(undefined, body, 1);
+  const at20 = backstopTimeoutMs(undefined, body, 20);
+  const at100 = backstopTimeoutMs(undefined, body, 100);
+  assert.ok(at20 > at1, '20 concurrent uploads must get a longer cap each');
+  assert.ok(at100 >= at20);
+  // Production cut 100 MB at 490s; at 20 concurrent it must be far beyond that.
+  assert.ok(at20 > 490_000 * 4, `expected >> 490s at 20 concurrent, got ${at20}`);
+
+  // The measured production median is ~0.2 MB/s per upload at 20 concurrent,
+  // so the old flat 0.5 MB/s floor was faster than reality.
+  const observedPerStreamBps = (100 * MB) / 490;
+  assert.ok(BACKSTOP_MIN_BPS / 20 < observedPerStreamBps, 'the old flat floor was faster than reality');
+
+  // A day is the absolute ceiling, so a pathological case still terminates.
+  const huge = 2048 * MB;
+  assert.equal(backstopTimeoutMs(undefined, huge, 100), BACKSTOP_MAX_MS);
+  assert.ok(BACKSTOP_MAX_MS <= 24 * 60 * 60 * 1000);
+
+  // Concurrency never tightens the cap: a small body at high parallelism still
+  // gets at least the single-stream value.
+  assert.ok(backstopTimeoutMs(undefined, 1 * MB, 20) >= backstopTimeoutMs(undefined, 1 * MB, 1));
 });

@@ -14,7 +14,6 @@ export const SHELL_EXT_CLSIDS = {
 
 export interface ShellExtRegisterOptions {
   dllPath: string;
-  syncRootId: string;
   enableOverlays?: boolean;
 }
 
@@ -42,12 +41,14 @@ export class ShellExtRegistrar {
       await this._reg.setString(`${overlayBase}\\  TeleVaultError`, '', SHELL_EXT_CLSIDS.overlayError);
     }
 
-    const syncMgr = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SyncRootManager\\${opts.syncRootId}`;
-    await this._reg.setString(`${syncMgr}\\ThumbnailProvider`, '', SHELL_EXT_CLSIDS.thumbnailProvider);
-    await this._reg.setString(`${syncMgr}\\CustomStateHandler`, '', SHELL_EXT_CLSIDS.customStateProvider);
+    // SyncRootManager ThumbnailProvider/CustomStateHandler values are owned
+    // by the sidecar, which knows the real WinRT sync-root id
+    // (TeleVault!<SID>!TeleVaultSyncRoot); see sync_root_shell_values in
+    // vendor/televault-cfapi/src/winrt_sync_root.rs. Writing them here under
+    // a guessed id only ever produced an orphan key Windows never reads.
   }
 
-  async unregister(opts: { syncRootId: string }): Promise<void> {
+  async unregister(): Promise<void> {
     for (const clsid of Object.values(SHELL_EXT_CLSIDS)) {
       await this._reg.deleteTree(`HKCU\\Software\\Classes\\CLSID\\${clsid}`);
     }
@@ -57,8 +58,5 @@ export class ShellExtRegistrar {
     await this._reg.deleteTree(`${overlayBase}\\  TeleVaultSynced`);
     await this._reg.deleteTree(`${overlayBase}\\  TeleVaultSyncing`);
     await this._reg.deleteTree(`${overlayBase}\\  TeleVaultError`);
-    const syncMgr = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SyncRootManager\\${opts.syncRootId}`;
-    await this._reg.deleteTree(`${syncMgr}\\ThumbnailProvider`);
-    await this._reg.deleteTree(`${syncMgr}\\CustomStateHandler`);
   }
 }

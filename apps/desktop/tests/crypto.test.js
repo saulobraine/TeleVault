@@ -225,7 +225,7 @@ test('exportVaultKeyPayload com senha gera JSON externo sem o campo vault, e san
 
 test('assertScryptParams rejeita parâmetros fora do intervalo ou inválidos, e importVaultKeyPayload rejeita payload > 1048576 bytes', async () => {
   assert.deepEqual(assertScryptParams({ N: 1024, r: 1, p: 1 }), { N: 1024, r: 1, p: 1 });
-  assert.deepEqual(assertScryptParams({ N: 131072, r: 16, p: 4 }), { N: 131072, r: 16, p: 4 });
+  assert.deepEqual(assertScryptParams({ N: 65536, r: 8, p: 4 }), { N: 65536, r: 8, p: 4 });
 
   for (const N of [512, 262144, 1025, 3000, 0, -1024]) {
     assert.throws(() => assertScryptParams({ N, r: 8, p: 1 }), RangeError);
@@ -242,3 +242,14 @@ test('assertScryptParams rejeita parâmetros fora do intervalo ou inválidos, e 
   await assert.rejects(importVaultKeyPayload(oversizedStr), /1 MiB/);
   await assert.rejects(importVaultKeyPayload(oversizedBuf), /1 MiB/);
 });
+
+test('parâmetros scrypt acima do teto são rejeitados antes de derivar chave ou provar senha', async () => {
+  assert.throws(() => assertScryptParams({ N: 131072, r: 8, p: 1 }), RangeError);
+  assert.throws(() => assertScryptParams({ N: 65536, r: 16, p: 1 }), RangeError);
+  await assert.rejects(deriveMasterKey('senha', Buffer.alloc(32, 1), { N: 131072, r: 8, p: 1 }), RangeError);
+
+  const protectedPayload = JSON.parse(await exportVaultKeyPayload(masterKey, vaultMetadata(), 'export-senha'));
+  protectedPayload.kdf.scryptParams = { N: 131072, r: 8, p: 1 };
+  await assert.rejects(importVaultKeyPayload(JSON.stringify(protectedPayload), 'export-senha'), /scrypt/);
+});
+

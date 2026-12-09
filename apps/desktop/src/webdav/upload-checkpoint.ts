@@ -199,8 +199,19 @@ export class UploadCheckpointStore {
       await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
       await fs.promises.rename(tmpPath, targetPath);
     } catch (err) {
-      await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
+      await this._removeTmpAfterFailure(tmpPath, targetPath, err);
       throw err;
+    }
+  }
+
+  private async _removeTmpAfterFailure(tmpPath: string, targetPath: string, originalError: unknown): Promise<void> {
+    const tmpRemoved = await fs.promises.rm(tmpPath, { force: true }).then(() => true, () => false);
+    if (!tmpRemoved) {
+      const originalMessage = (originalError as { message?: unknown }).message;
+      throw Object.assign(
+        new Error(`Não consegui gravar ${targetPath} nem remover o temporário ${tmpPath}: ${String(originalMessage ?? originalError)}`),
+        { code: (originalError as { code?: unknown }).code },
+      );
     }
   }
 

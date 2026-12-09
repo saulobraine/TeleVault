@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ThumbnailService, MAX_THUMBNAIL_BYTES } = require('../src/main/thumbnail-service');
+const { ThumbnailService, MAX_THUMBNAIL_BYTES, thumbnailVersion } = require('../src/main/thumbnail-service');
 require('../src/telegram/reader'); // attach getCachedThumbnail to TelegramStorage prototype
 const { TelegramStorage } = require('../src/telegram/storage');
 const { Api } = require('telegram');
@@ -159,4 +159,46 @@ test('cancelled request does not return stale cached remote result', async () =>
   const pending = instance.get('slow.png', controller.signal);
   controller.abort();
   assert.deepEqual(await pending, { ok: false, reason: 'cancelled' });
+});
+
+test('TTL nao desliza no acerto: fonte local alterada com indice intacto vence na janela absoluta de 30min', async () => {
+  const realNow = Date.now;
+  let now = 1_700_000_000_000;
+  Date.now = () => now;
+  try {
+    let localBytes = pngBytes();
+    const { instance } = service({
+      getTelegram: () => null,
+      getLocalPath: () => 'C:/SyncRoot/small.png',
+      isPlaceholder: async () => false,
+      readLocalImage: async () => localBytes,
+    });
+    const first = await instance.get('small.png');
+    assert.equal(first.ok, true);
+    const v1 = first.dataUrl;
+    // Arquivo local muda por fora; o no do indice continua identico.
+    localBytes = Buffer.from(pngBytes());
+    localBytes[localBytes.length - 1] = 99;
+    const v2 = 'data:image/png;base64,' + localBytes.toString('base64');
+    now += 29 * 60 * 1000;
+    const withinWindow = await instance.get('small.png');
+    assert.equal(withinWindow.dataUrl, v1, 'dentro da janela absoluta o cache ainda serve');
+    now += 2 * 60 * 1000;
+    const afterWindow = await instance.get('small.png');
+    assert.equal(afterWindow.dataUrl, v2, 'apos 30min da gravacao o hit nao pode servir a versao velha (TTL nao desliza)');
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('thumbnailVersion coage size/mtime/parts para String: representacao tipada nao muda a chave', () => {
+  const numeric = {
+    size: 100, mtime: 200, fileId: 'f1',
+    parts: [{ msgId: 9, size: 12, encSize: 13, thumb: 's', chat: { type: 'channel', id: 5, hash: 6 } }],
+  };
+  const typed = {
+    size: '100', mtime: '200', fileId: 'f1',
+    parts: [{ msgId: '9', size: '12', encSize: '13', thumb: 's', chat: { type: 'channel', id: '5', hash: '6' } }],
+  };
+  assert.equal(thumbnailVersion(typed), thumbnailVersion(numeric));
 });

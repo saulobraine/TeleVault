@@ -313,11 +313,13 @@ namespace TeleVaultUI {
     }
 
     private _applyProfile(name: string): void {
-      if (applyTuningProfileToDom(this._dom, name)) this.saveCurrent({ silent: true });
+      const transfers = OptionsView.clampTransfers(this._dom.byId<HTMLInputElement>('optTransfers')?.value);
+      if (applyTuningProfileToDom(this._dom, name, transfers)) this.saveCurrent({ silent: true });
     }
 
     private _resetTuningGroup(group: string): void {
-      if (resetTuningGroupInDom(this._dom, group)) this.saveCurrent({ silent: true });
+      const transfers = OptionsView.clampTransfers(this._dom.byId<HTMLInputElement>('optTransfers')?.value);
+      if (resetTuningGroupInDom(this._dom, group, transfers)) this.saveCurrent({ silent: true });
     }
 
     private _readFormPayload(transfersSimultaneas: number, tuning: Record<string, number>): OptionsPayload {

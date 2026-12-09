@@ -1,18 +1,131 @@
 // PUT orchestrator: encrypt to temp, upload parts, commit index, roll back or preserve checkpoint on failure.
 import crypto = require('node:crypto');
+import path = require('node:path');
 import * as cryptoMod from '../crypto';
-import { baseOf } from '../index-store';
+import { baseOf, partTag } from '../index-store';
+import type { ChatRef, IndexPart } from '../index-store';
 import { indexNodeVersionToken } from '../index-store/version';
 import { validatePutTarget, receiveAndEncryptPut, cleanupPutParts } from './put-receive';
 import { uploadEncryptedParts, rollbackUploadedParts, createCheckpointStore } from './put-upload';
 import { checkpointPartsToIndexParts } from './upload-checkpoint';
 import { deleteOrphanParts } from './orphans';
+import { OrphanDeleteJournal } from './orphan-journal';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DriveContext, ErrorLike, IsCancelledFn, PutState } from './types';
 
 function isCancellationFailure(err: unknown, isCancelled: IsCancelledFn): boolean {
   if (isCancelled()) return true;
   return (err as ErrorLike)?.code === 'ECONNABORTED';
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function orphanJournalFor(ctx: DriveContext): OrphanDeleteJournal {
+  return new OrphanDeleteJournal(ctx.checkpointDir || path.join(ctx.tmpDir, 'checkpoints'), ctx.log);
+}
+
+async function journalOrphanPartsBestEffort(ctx: DriveContext, parts: readonly IndexPart[], origin: string): Promise<boolean> {
+  if (!parts.length) return true;
+  try {
+    await orphanJournalFor(ctx).record(parts);
+    return true;
+  } catch (err) {
+    ctx.log(`Não consegui jornalizar partes órfãs (${origin}):`, errorMessage(err));
+    return false;
+  }
+}
+
+async function discardJournaledPartsBestEffort(ctx: DriveContext, parts: readonly IndexPart[], failedParts: readonly IndexPart[]): Promise<void> {
+  if (!parts.length) return;
+  try {
+    const failedTags = new Set(failedParts.map((part) => partTag(part)));
+    const succeededParts = parts.filter((part) => !failedTags.has(partTag(part)));
+    await orphanJournalFor(ctx).discard(succeededParts);
+  } catch (err) {
+    ctx.log('Não consegui atualizar o journal de órfãos:', errorMessage(err));
+  }
+}
+
+async function deleteAndDiscardJournaledOrphansBestEffort(ctx: DriveContext, parts: readonly IndexPart[], origin: string): Promise<void> {
+  try {
+    const failedParts = (await deleteOrphanParts(ctx.storage!, ctx.index, ctx.log, [...parts])) ?? [];
+    await discardJournaledPartsBestEffort(ctx, parts, failedParts);
+  } catch (err) {
+    ctx.log(`Não consegui apagar partes órfãs (${origin}):`, errorMessage(err));
+  }
+}
+
+interface QueuedOrphanParts {
+  readonly journalDir: string;
+  readonly parts: IndexPart[];
+}
+
+// Post-commit parts whose journal write failed (e.g. ENOSPC) stay queued in memory
+// and are journaled and deleted on the next PUT cycle or after temp cleanup frees disk.
+const queuedOrphanParts: QueuedOrphanParts[] = [];
+
+async function flushQueuedOrphanEntry(ctx: DriveContext, entry: QueuedOrphanParts): Promise<void> {
+  const journal = new OrphanDeleteJournal(entry.journalDir, ctx.log);
+  try {
+    await journal.record(entry.parts);
+  } catch (err) {
+    ctx.log('Não consegui jornalizar partes pendentes do commit:', errorMessage(err));
+    queuedOrphanParts.push(entry);
+    return;
+  }
+  try {
+    const failedParts = (await deleteOrphanParts(ctx.storage!, ctx.index, ctx.log, [...entry.parts])) ?? [];
+    const failedTags = new Set(failedParts.map((part) => partTag(part)));
+    await journal.discard(entry.parts.filter((part) => !failedTags.has(partTag(part))));
+  } catch (err) {
+    ctx.log('Não consegui apagar partes pendentes do commit:', errorMessage(err));
+  }
+}
+
+async function flushQueuedOrphanParts(ctx: DriveContext): Promise<void> {
+  if (!queuedOrphanParts.length) return;
+  const pendingEntries = queuedOrphanParts.splice(0, queuedOrphanParts.length);
+  for (const entry of pendingEntries) {
+    await flushQueuedOrphanEntry(ctx, entry);
+  }
+}
+
+async function handleCommittedOldParts(ctx: DriveContext, oldParts: IndexPart[]): Promise<void> {
+  if (ctx.preserveReplacedParts) {
+    await journalOrphanPartsBestEffort(ctx, oldParts, 'commit-preserved');
+    return;
+  }
+  const journaled = await journalOrphanPartsBestEffort(ctx, oldParts, 'commit');
+  if (!journaled) {
+    queuedOrphanParts.push({ journalDir: orphanJournalFor(ctx).journalDir, parts: [...oldParts] });
+    return;
+  }
+  await deleteAndDiscardJournaledOrphansBestEffort(ctx, oldParts, 'commit');
+}
+
+async function rollbackJournaledPartsBestEffort(ctx: DriveContext, parts: readonly IndexPart[], ref: ChatRef | null, origin: string, journaled: boolean): Promise<void> {
+  if (!journaled) {
+    ctx.log(`Partes retidas sem apagar (${origin}): journal de órfãos indisponível.`);
+    return;
+  }
+  try {
+    const failedParts = (await rollbackUploadedParts(ctx, [...parts], ref)) ?? [];
+    await discardJournaledPartsBestEffort(ctx, parts, failedParts);
+  } catch (err) {
+    ctx.log(`Não consegui apagar partes enviadas (${origin}):`, errorMessage(err));
+  }
+}
+
+async function removeCheckpointBestEffort(ctx: DriveContext, reqPath: string, origin: string): Promise<boolean> {
+  try {
+    await createCheckpointStore(ctx).remove(reqPath);
+    return true;
+  } catch (err) {
+    ctx.log(`Não consegui remover checkpoint (${origin}):`, errorMessage(err));
+    return false;
+  }
 }
 
 interface ExpectedIndexVersion {
@@ -43,15 +156,52 @@ async function handlePutFailure(
   if (!isCancellationFailure(err, isCancelled)) return;
   const store = createCheckpointStore(ctx);
   if (state.uploadedParts.length > 0) {
+    const journaled = await journalOrphanPartsBestEffort(ctx, state.uploadedParts, 'cancel-rollback');
+    if (!journaled) {
+      ctx.log('Checkpoint retido após cancelamento: journal de órfãos indisponível (cancel-rollback).');
+      return;
+    }
     await store.remove(reqPath);
-    await rollbackUploadedParts(ctx, state.uploadedParts, state.ref);
+    await rollbackJournaledPartsBestEffort(ctx, state.uploadedParts, state.ref, 'cancel-rollback', journaled);
     return;
   }
   const stale = await store.load(reqPath);
-  await store.remove(reqPath);
-  if (stale && stale.parts.length > 0 && ctx.storage && typeof ctx.storage.deleteMessages === 'function') {
-    await deleteOrphanParts(ctx.storage, ctx.index, ctx.log, checkpointPartsToIndexParts(stale));
+  if (!stale || stale.parts.length === 0) {
+    await store.remove(reqPath);
+    return;
   }
+  const staleParts = checkpointPartsToIndexParts(stale);
+  const journaled = await journalOrphanPartsBestEffort(ctx, staleParts, 'cancel-stale-checkpoint');
+  if (!journaled) {
+    ctx.log('Checkpoint stale retido: journal de órfãos indisponível (cancel-stale-checkpoint).');
+    return;
+  }
+  await store.remove(reqPath);
+  await deleteAndDiscardJournaledOrphansBestEffort(ctx, staleParts, 'cancel-stale-checkpoint');
+}
+
+async function cleanupCasConflict(ctx: DriveContext, reqPath: string, state: PutState): Promise<void> {
+  // Best-effort only: a cleanup failure must never suppress the 412 outcome.
+  const journaled = await journalOrphanPartsBestEffort(ctx, state.uploadedParts, 'cas-412');
+  if (!journaled) {
+    ctx.log('Checkpoint retido após conflito de versão: journal de órfãos indisponível (cas-412).');
+    return;
+  }
+  const checkpointRemoved = await removeCheckpointBestEffort(ctx, reqPath, 'cas-412');
+  if (!checkpointRemoved) {
+    ctx.log('Partes do conflito CAS retidas no journal para varredura: checkpoint não removido (cas-412).');
+    return;
+  }
+  if (state.uploadedParts.length > 0) {
+    await rollbackJournaledPartsBestEffort(ctx, state.uploadedParts, state.ref, 'cas-412', journaled);
+  }
+}
+
+function sourceMtimeMs(req: IncomingMessage): number | undefined {
+  const header = req.headers['x-televault-source-mtime-ms'];
+  if (typeof header !== 'string') return undefined;
+  const value = Number(header);
+  return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
 export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: ServerResponse, reqPath: string): Promise<void> {
@@ -73,6 +223,8 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     res.end('A versão remota mudou; gere uma nova prévia.');
     return;
   }
+
+  await flushQueuedOrphanParts(ctx);
 
   const masterKey = ctx.getMasterKey()!;
   const startEpoch = ctx.getVaultEpoch();
@@ -158,8 +310,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     // conditional-index commit, so an external write not yet fetched locally
     // remains a documented residual race.
     if (!putVersionMatches(ctx, reqPath, expectedVersion)) {
-      await createCheckpointStore(ctx).remove(reqPath);
-      if (state.uploadedParts.length > 0) await rollbackUploadedParts(ctx, state.uploadedParts, state.ref);
+      await cleanupCasConflict(ctx, reqPath, state);
       res.writeHead(412);
       res.end('A versão remota mudou durante o envio; a cópia local foi mantida como conflito.');
       return;
@@ -169,12 +320,11 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
       parts: state.uploadedParts,
       fileId: state.fileId,
       wrappedKey: state.wrappedKey!,
+      mtime: sourceMtimeMs(req),
     });
     indexCommitted = true;
-    await createCheckpointStore(ctx).remove(reqPath);
-    if (!ctx.preserveReplacedParts) {
-      await deleteOrphanParts(ctx.storage!, ctx.index, ctx.log, oldParts);
-    }
+    await removeCheckpointBestEffort(ctx, reqPath, 'post-commit');
+    await handleCommittedOldParts(ctx, oldParts);
     ctx.onTransferComplete({
       id: transfer.id,
       type: 'concluído',
@@ -200,5 +350,16 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     fileKey.fill(0);
     state.fileKey.fill(0);
     cleanupPutParts(ctx, state.partsMeta);
+    await flushQueuedOrphanParts(ctx);
+    // Content is safely in the cloud, so the local copy may now be dehydrated
+    // if it no longer fits cacheSizeGB. Only a committed upload asks for this;
+    // a failed one leaves the file untouched.
+    if (indexCommitted) {
+      try {
+        ctx.requestCacheReclaim?.('upload');
+      } catch {
+        // Never let space accounting fail a completed upload.
+      }
+    }
   }
 }

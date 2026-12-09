@@ -1,0 +1,11 @@
+[package]
+name = "televault-safe-open"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "televault-safe-open-helper"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"

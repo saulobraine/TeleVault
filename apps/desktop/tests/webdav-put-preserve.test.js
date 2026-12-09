@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
 
@@ -56,7 +58,7 @@ function makeContext(currentNode, onPutFile, flags = {}) {
       putFile: onPutFile,
     },
     storage: {},
-    tmpDir: 'fixture-temp-unused',
+    tmpDir: fs.mkdtempSync(path.join(os.tmpdir(), 'tv-preserve-')),
     log() {},
     onActivity() {},
     onTransferComplete() {},

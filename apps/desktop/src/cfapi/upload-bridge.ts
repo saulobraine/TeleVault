@@ -26,6 +26,12 @@ export interface CfApiRemoteBridgeConfig {
   idleTimeoutMs?: number;
   /** Absolute cap for a streaming body; defaults to {@link backstopTimeoutMs}. */
   backstopMs?: number;
+  /**
+   * Concurrent uploads sharing the link. The backstop's throughput floor is
+   * divided by this, so the total cap scales with the configured parallelism.
+   * Defaults to 1 (single transfer) when not provided.
+   */
+  maxConcurrent?: number;
   log?: (...args: unknown[]) => void;
 }
 
@@ -110,17 +116,35 @@ export const BACKSTOP_MIN_BPS = 512 * 1024;
 export const BACKSTOP_GRACE_MS = 300_000;
 
 /**
- * Total cap for a streaming body, used only as a hang backstop. It is never
- * stricter than the current per-request value and adds a pessimistic estimate
- * (0.5 MB/s, a quarter of the 2 MB/s the old total timeout assumed) plus five
- * minutes of slack. A healthy transfer never trips it; the real failure
- * detector is {@link IDLE_TIMEOUT_MS}.
+ * Hard ceiling on the backstop. Scaling the floor by concurrency makes the worst
+ * case (2 GiB body at 100 concurrent) ~114 h, which would protect nothing, so the
+ * cap is bounded to a day. Anything slower than this is a hang, not a transfer.
  */
-export function backstopTimeoutMs(configuredMs: number | undefined, contentLength: number | undefined): number {
+export const BACKSTOP_MAX_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Total cap for a streaming body, used only as a hang backstop.
+ *
+ * The throughput floor is SHARED across concurrent uploads: with N transfers in
+ * flight each one gets `BACKSTOP_MIN_BPS / N` bytes/s. Measured production rates
+ * were median 0.22 MB/s per upload at 20 concurrent, so a flat 0.5 MB/s per
+ * upload cut 74 healthy-but-slow transfers in one session. Scaling with the
+ * concurrency keeps the estimate honest; the real stall detector is
+ * {@link IDLE_TIMEOUT_MS}.
+ *
+ * The cap is never stricter than the plain per-request value.
+ */
+export function backstopTimeoutMs(
+  configuredMs: number | undefined,
+  contentLength: number | undefined,
+  maxConcurrent: number | undefined = 1,
+): number {
   const current = requestTimeoutMs(configuredMs, contentLength);
   if (!contentLength || contentLength <= 0) return current;
-  const pessimistic = Math.ceil(contentLength / BACKSTOP_MIN_BPS) * 1000 + BACKSTOP_GRACE_MS;
-  return Math.max(current, pessimistic);
+  const concurrency = Math.max(1, Math.floor(Number(maxConcurrent) || 1));
+  const perStreamBps = Math.max(1, BACKSTOP_MIN_BPS / concurrency);
+  const pessimistic = Math.ceil(contentLength / perStreamBps) * 1000 + BACKSTOP_GRACE_MS;
+  return Math.min(BACKSTOP_MAX_MS, Math.max(current, pessimistic));
 }
 
 /** WebDAV client for the loopback DriveServer: upload, delete, move, state. */
@@ -139,8 +163,10 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
     // same handle: never reopen by path, so a name swap after the check cannot divert.
     const opened = conditions?.openStream ? await conditions.openStream() : null;
     const size = opened ? opened.size : await this._statSize(absPath);
+    const sourceMtimeMs = await this._statMtimeMs(absPath);
     await this._ensureParentDirectories(remote);
     const headers: Record<string, string | number> = { 'Content-Length': size };
+    if (sourceMtimeMs !== undefined) headers['X-TeleVault-Source-Mtime-Ms'] = sourceMtimeMs;
     if (conditions && Object.prototype.hasOwnProperty.call(conditions, 'expectedIndexVersion')) {
       headers['X-TeleVault-Expected-Index-Version'] = conditions.expectedIndexVersion ?? 'absent';
     }
@@ -200,6 +226,15 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         return;
       }
       throw e;
+    }
+  }
+
+  private async _statMtimeMs(absPath: string): Promise<number | undefined> {
+    try {
+      const value = Math.trunc((await fs.promises.stat(absPath)).mtimeMs);
+      return Number.isFinite(value) && value >= 0 ? value : undefined;
+    } catch {
+      return undefined;
     }
   }
 
@@ -263,7 +298,7 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
     // A body stream is judged by inactivity; a bodiless request by one deadline.
     const idleTimeoutMs = this._cfg.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
     const totalCapMs = opts.stream
-      ? (this._cfg.backstopMs ?? backstopTimeoutMs(this._timeoutMs, opts.contentLength))
+      ? (this._cfg.backstopMs ?? backstopTimeoutMs(this._timeoutMs, opts.contentLength, this._cfg.maxConcurrent))
       : requestTimeoutMs(this._timeoutMs, opts.contentLength);
     return new Promise<HttpResult>((resolve, reject) => {
       let settled = false;

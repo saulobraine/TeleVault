@@ -1,6 +1,7 @@
 package com.televault.ui.logs
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -34,7 +37,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +56,7 @@ import com.televault.ui.components.EmptyState
 import com.televault.ui.components.SearchField
 import com.televault.ui.components.TeleVaultFilterChip
 import com.televault.ui.components.TeleVaultTopBar
+import com.televault.ui.components.ToggleRow
 import com.televault.ui.components.formatTime
 import com.televault.ui.model.LogEntry
 import com.televault.ui.model.LogLevel
@@ -88,10 +94,10 @@ fun LogsScreen(
                 subtitle = "${visible.size} entradas • ${if (state.paused) "pausado" else "ao vivo"}",
                 onBack = onBack,
                 actions = {
-                    IconButton(onClick = { viewModel.setAutoScroll(!state.autoScroll) }) {
+                    IconButton(onClick = { viewModel.togglePaused() }) {
                         Icon(
-                            if (state.autoScroll) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (state.autoScroll) "Pausar" else "Retomar",
+                            if (state.paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                            contentDescription = if (state.paused) "Retomar" else "Pausar",
                         )
                     }
                     IconButton(onClick = {
@@ -114,6 +120,15 @@ fun LogsScreen(
                         placeholder = "Filtrar por mensagem ou tag",
                     )
                 }
+            }
+
+            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                ToggleRow(
+                    title = "Auto",
+                    subtitle = "Rolar para a última entrada",
+                    checked = state.autoScroll,
+                    onCheckedChange = viewModel::setAutoScroll,
+                )
             }
 
             LazyRow(
@@ -155,40 +170,62 @@ fun LogsScreen(
 
 @Composable
 private fun LogLine(log: LogEntry) {
-    Row(
+    var expanded by remember { mutableStateOf(false) }
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(TeleVaultShapes.Small)
             .background(TeleVaultColors.Tonal1)
+            .clickable { expanded = !expanded }
             .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(formatTime(log.timestamp), style = TeleVaultTypography.MonoSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Box(
-            modifier = Modifier
-                .width(56.dp)
-                .clip(TeleVaultShapes.Small)
-                .background(log.level.color().copy(alpha = 0.16f))
-                .border(1.dp, log.level.color().copy(alpha = 0.4f), TeleVaultShapes.Small)
-                .padding(vertical = 1.dp),
-            contentAlignment = Alignment.Center,
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(log.level.label(), style = TeleVaultTypography.MonoSmall, color = log.level.color())
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                log.message,
-                style = TeleVaultTypography.MonoSmall,
-                color = MaterialTheme.colorScheme.onSurface,
+            Text(formatTime(log.timestamp), style = TeleVaultTypography.MonoSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box(
+                modifier = Modifier
+                    .width(56.dp)
+                    .clip(TeleVaultShapes.Small)
+                    .background(log.level.color().copy(alpha = 0.16f))
+                    .border(1.dp, log.level.color().copy(alpha = 0.4f), TeleVaultShapes.Small)
+                    .padding(vertical = 1.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(log.level.label(), style = TeleVaultTypography.MonoSmall, color = log.level.color())
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    log.message,
+                    style = TeleVaultTypography.MonoSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    "${log.tag} • ${log.thread}",
+                    style = TeleVaultTypography.MonoSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = if (expanded) "Recolher entrada" else "Expandir entrada",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
             )
+        }
+        if (expanded) {
+            Spacer(Modifier.height(6.dp))
             Text(
-                "${log.tag} • ${log.thread}",
+                "id " + log.id + " • " + log.tag + " • " + log.thread + " • " + formatTime(log.timestamp),
                 style = TeleVaultTypography.MonoSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
+            log.stackTrace?.let { stack ->
+                Text(stack, style = TeleVaultTypography.MonoSmall, color = MaterialTheme.colorScheme.onSurface)
+            }
         }
     }
 }

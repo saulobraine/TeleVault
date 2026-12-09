@@ -16,9 +16,10 @@ export const DEFAULT_TUNING = {
   msgCacheTtlMs: 1800000,
   readParallelism: 4,
   writeParallelism: 4,
-  prewarmMaxFiles: 300,
-  prewarmMaxQueue: 600,
-  prewarmWorkers: 3,
+  // Espelham derivePrewarm(DEFAULT_TRANSFERS): 4 transfers => 8 workers, 200/400.
+  prewarmMaxFiles: 200,
+  prewarmMaxQueue: 400,
+  prewarmWorkers: 8,
   prewarmBatch: 100,
   minIntervalMs: 170,
   startIntervalMs: 250,
@@ -30,7 +31,9 @@ export const DEFAULT_TUNING = {
   increaseFactor: 1.5,
   decayFactor: 0.5,
   decayEvery: 10,
-  log: console.log,
+  // ponytail: noop proposital — o wiring injeta o logger via options.log do Engine.
+  // console.log aqui derruba a GUI empacotada (EPIPE, AGENTS.md §7). Upgrade: injetar logger real ao montar o Tuning.
+  log: () => undefined,
 };
 
 /**
@@ -47,6 +50,33 @@ export function clampTransfers(val: unknown): number {
   const n = Math.trunc(Number(val));
   if (!Number.isFinite(n)) return DEFAULT_TRANSFERS;
   return Math.max(MIN_TRANSFERS, Math.min(MAX_TRANSFERS, n));
+}
+
+/**
+ * Prewarm is a background warmer, not a second uploader: it must scale with the
+ * user's simultaneous-transfer setting instead of carrying its own fixed budget.
+ *
+ * Regression it fixes: on a 13k-file vault the fixed 300 files / 600 queue per
+ * folder listing produced 360 preview uploads in the first 2 minutes after
+ * launch (808 small + 77 large parts), saturating network and disk while real
+ * transfers were also running.
+ *
+ * Rule (owner's words): twice the configured simultaneous transfers.
+ *   workers = 2 * transfers      (transfers=4 -> 8, transfers=10 -> 20)
+ *   files   = 25 * workers       (25 files per worker per listing)
+ *   queue   = 2   * files        (a listing may leave half the queue pending)
+ * A worker is one in-flight `_trecho` read; the two-per-transfer ratio keeps the
+ * ~5 s preview read (1-2 chunks + flood cooldown) amortized against the real
+ * upload lane without starving it.
+ *
+ * Returned values are the consumer-facing ones (prewarm.ts reads them straight
+ * off `tuning`), so they are NOT floored at 1: 0 means "prewarm disabled".
+ */
+export function derivePrewarm(transfers: number): { workers: number; maxFiles: number; maxQueue: number } {
+  const workers = Math.max(0, Math.min(32, clampTransfers(transfers) * 2));
+  const maxFiles = Math.min(2000, Math.max(25, workers * 25));
+  const maxQueue = Math.min(4000, maxFiles * 2);
+  return { workers, maxFiles, maxQueue };
 }
 
 export function clampLogicalPartMib(val: unknown): number {
@@ -82,6 +112,7 @@ export function toSerializableTuning(tuning: Tuning): SerializableTuning {
 }
 
 const clamp = (v: unknown, min: number, max: number, def: number): number => {
+  if (v === undefined || v === null || v === '') return def;
   const n = Number(v);
   if (!Number.isFinite(n)) return def;
   return Math.min(max, Math.max(min, n));
@@ -94,18 +125,28 @@ export function resolveTuning(raw: unknown): Tuning {
   const logicalPartMib = clampLogicalPartMib(r.logicalPartMib ?? r.partSizeMib);
   const requestedKib = normalizePartSizeKib(r.partSizeKib as number);
   const minRequiredKib = minPartSizeKibForLogicalPart(logicalPartMib);
+  const transfers = clampTransfers(r.transfers);
+  const derived = derivePrewarm(transfers);
+  // Prewarm defaults follow the transfer setting. Explicit values (including
+  // prewarmWorkers: 0 to disable) are honoured, but files/queue are capped by
+  // the derived ceiling so a legacy 300/600 config can still saturate I/O.
+  const prewarmWorkers = r.prewarmWorkers === 0
+    ? 0
+    : clamp(r.prewarmWorkers, 2, 32, derived.workers);
+  const prewarmMaxFiles = Math.min(clamp(r.prewarmMaxFiles, 0, 5000, derived.maxFiles), derived.maxFiles);
+  const prewarmMaxQueue = Math.min(clamp(r.prewarmMaxQueue, 0, 10000, derived.maxQueue), derived.maxQueue);
   const t: Tuning = {
     ...DEFAULT_TUNING,
     uploadLanes: clamp(r.uploadLanes, 1, 8, DEFAULT_TUNING.uploadLanes),
     partSizeKib: Math.max(requestedKib, minRequiredKib),
-    transfers: clampTransfers(r.transfers),
+    transfers,
     logicalPartMib,
     msgCacheTtlMs: clamp(r.msgCacheTtlMs, 1000, Infinity, DEFAULT_TUNING.msgCacheTtlMs),
     readParallelism: clamp(r.readParallelism, 1, 16, DEFAULT_TUNING.readParallelism),
     writeParallelism: clamp(r.writeParallelism, 1, 16, DEFAULT_TUNING.writeParallelism),
-    prewarmMaxFiles: clamp(r.prewarmMaxFiles, 0, 5000, DEFAULT_TUNING.prewarmMaxFiles),
-    prewarmMaxQueue: clamp(r.prewarmMaxQueue, 0, 10000, DEFAULT_TUNING.prewarmMaxQueue),
-    prewarmWorkers: clamp(r.prewarmWorkers, 0, 8, DEFAULT_TUNING.prewarmWorkers),
+    prewarmMaxFiles,
+    prewarmMaxQueue,
+    prewarmWorkers,
     prewarmBatch: clamp(r.prewarmBatch, 1, 200, DEFAULT_TUNING.prewarmBatch),
     minIntervalMs: clamp(r.minIntervalMs, 0, 10000, DEFAULT_TUNING.minIntervalMs),
     startIntervalMs: clamp(r.startIntervalMs, 0, 10000, DEFAULT_TUNING.startIntervalMs),

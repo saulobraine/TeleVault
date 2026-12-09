@@ -63,6 +63,7 @@ test('verifyPackedResources validates required Windows binaries and icon', () =>
     const required = [
       path.join(tmpDir, 'resources', 'vendor', 'televault-cfapi', 'bin', 'televault-cfapi.exe'),
       path.join(tmpDir, 'resources', 'vendor', 'televault-shellext', 'bin', 'televault_shellext.dll'),
+      path.join(tmpDir, 'resources', 'vendor', 'televault-safe-open', 'televault-safe-open-helper.exe'),
       path.join(tmpDir, 'resources', 'assets', 'icon.ico'),
     ];
     for (const file of required) {
@@ -79,5 +80,63 @@ test('verifyPackedResources validates required Windows binaries and icon', () =>
     );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('nsis explicito perMachine:false (instalacao por usuario, HKCU da extensao no usuario certo)', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(DESKTOP_ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.build.nsis.perMachine, false);
+});
+
+test('build:shellext compila a shell extension e copia o dll versionado', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(DESKTOP_ROOT, 'package.json'), 'utf8'));
+  const script = pkg.scripts['build:shellext'] || '';
+  assert.match(script, /televault-shellext/);
+  assert.match(script, /televault_shellext\.dll/);
+});
+
+function releaseWorkflow() {
+  return fs.readFileSync(path.resolve(DESKTOP_ROOT, '..', '..', '.github', 'workflows', 'release.yml'), 'utf8');
+}
+
+test('release.yml recompila binarios nativos com builds travados e prova por smoke', () => {
+  const yml = releaseWorkflow();
+  assert.match(yml, /build:cfapi/);
+  assert.match(yml, /build:safe-open/);
+  assert.match(yml, /build:shellext/);
+  assert.match(yml, /smoke-native-bins/);
+});
+
+test('release.yml so empacota depois do smoke dos binarios nativos', () => {
+  const yml = releaseWorkflow();
+  const smokeAt = yml.indexOf('smoke-native-bins');
+  const packAt = yml.indexOf('electron-builder', smokeAt);
+  assert.ok(smokeAt >= 0 && packAt > smokeAt, 'smoke deve preceder o empacotamento');
+});
+
+test('CLSIDs da shell extension batem entre JSON canonico, TS, installer.nsh e com.rs', () => {
+  const canonical = JSON.parse(fs.readFileSync(path.join(DESKTOP_ROOT, 'build', 'shell-ext-clsids.json'), 'utf8'));
+  const { SHELL_EXT_CLSIDS } = require('../src/cfapi/shell-ext-registrar');
+  assert.deepEqual({ ...SHELL_EXT_CLSIDS }, canonical);
+
+  const expected = Object.values(canonical).map((v) => v.toUpperCase()).sort();
+
+  const nsh = fs.readFileSync(path.join(DESKTOP_ROOT, 'build', 'installer.nsh'), 'utf8');
+  const nshGuids = [...new Set([...nsh.matchAll(/\{[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27,}\}/g)].map((m) => m[0].toUpperCase()))].sort();
+  assert.deepEqual(nshGuids, expected, 'installer.nsh CLSIDs divergem do JSON canonico');
+
+  const rs = fs.readFileSync(path.join(DESKTOP_ROOT, 'vendor', 'televault-shellext', 'src', 'com.rs'), 'utf8');
+  const rsGuids = [...rs.matchAll(/const\s+CLSID_\w+[^=]*=\s*GUID::from_u128\(0x([0-9A-Fa-f_]+)\)/g)].map((m) => {
+    const hex = m[1].replace(/_/g, '').toUpperCase().padStart(32, '0');
+    return `{${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}}`;
+  }).sort();
+  assert.deepEqual(rsGuids, expected, 'com.rs CLSIDs divergem do JSON canonico');
+});
+
+test('build:cfapi e build:shellext usam --locked (sem --frozen) para nao reescrever Cargo.lock em silencio', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(DESKTOP_ROOT, 'package.json'), 'utf8'));
+  for (const name of ['build:cfapi', 'build:shellext']) {
+    assert.match(pkg.scripts[name], /--locked/, name + ' must use --locked');
+    assert.doesNotMatch(pkg.scripts[name], /--frozen/, name + ' must not use --frozen');
   }
 });

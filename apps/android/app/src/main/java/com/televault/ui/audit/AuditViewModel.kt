@@ -18,6 +18,7 @@ class AuditViewModel : ViewModel() {
     data class State(
         val events: List<AuditEvent> = DemoData.auditEvents,
         val categories: Set<AuditCategory> = emptySet(),
+        val period: AuditPeriod = AuditPeriod.All,
         val query: String = "",
         val searchActive: Boolean = false,
         val selectedId: String? = null,
@@ -36,6 +37,10 @@ class AuditViewModel : ViewModel() {
             if (!next.add(category)) next.remove(category)
             it.copy(categories = next)
         }
+    }
+
+    fun setPeriod(period: AuditPeriod) {
+        _state.update { it.copy(period = period) }
     }
 
     fun clearFilters() {
@@ -85,3 +90,32 @@ class AuditViewModel : ViewModel() {
 
     fun consumeToast() = _state.update { it.copy(toast = null) }
 }
+
+/** Janela de período do filtro de auditoria. */
+enum class AuditPeriod(val label: String) {
+    All("Tudo"),
+    Today("Hoje"),
+    Last7Days("7 dias"),
+    Last30Days("30 dias"),
+}
+
+fun filterEventsByPeriod(events: List<AuditEvent>, period: AuditPeriod, nowMs: Long): List<AuditEvent> {
+    val fromMs = when (period) {
+        AuditPeriod.All -> Long.MIN_VALUE
+        AuditPeriod.Today -> startOfDayMs(nowMs)
+        AuditPeriod.Last7Days -> nowMs - 7L * 24 * 60 * 60 * 1000
+        AuditPeriod.Last30Days -> nowMs - 30L * 24 * 60 * 60 * 1000
+    }
+    return events.filter { it.timestamp >= fromMs }
+}
+
+private fun startOfDayMs(nowMs: Long): Long {
+    val cal = java.util.Calendar.getInstance()
+    cal.timeInMillis = nowMs
+    cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+    cal.set(java.util.Calendar.MINUTE, 0)
+    cal.set(java.util.Calendar.SECOND, 0)
+    cal.set(java.util.Calendar.MILLISECOND, 0)
+    return cal.timeInMillis
+}
+
