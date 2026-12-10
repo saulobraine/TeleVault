@@ -34,6 +34,8 @@ interface FileFingerprint {
 }
 
 const DEFAULT_INTERVAL_MS = 5 * 60_000;
+/** Teto do 1o dreno pos-mount: discovery lento/preso nao adia sem limite. */
+export const FIRST_DRAIN_TIMEOUT_MS = 60_000;
 
 /**
  * Periodically reconciles disk metadata with the current local index. It never
@@ -46,6 +48,7 @@ export class PeriodicLocalScanner {
   private readonly _baselines = new Map<string, FileFingerprint>();
   private _timer: ReturnType<typeof setInterval> | null = null;
   private _running: Promise<PeriodicScanStatus> | null = null;
+  private _firstDrainTimer: ReturnType<typeof setTimeout> | null = null;
   private _abortController: AbortController | null = null;
   private _stopped = false;
 
@@ -67,6 +70,7 @@ export class PeriodicLocalScanner {
       if (!relPath) continue;
       this._baselines.set(relPath, { size: entry.size, mtimeMs: entry.mtimeMs });
     }
+    if (this._firstDrainTimer) { clearTimeout(this._firstDrainTimer); this._firstDrainTimer = null; }
     // E1 (decisao Maestro/usuario): o seed do boot discovery e o gatilho do
     // primeiro dreno — pendentes pre-boot entram na fila ja, sem esperar o
     // tick do intervalo nem depender de botao manual. Apos semear: intacto
@@ -74,13 +78,22 @@ export class PeriodicLocalScanner {
     void this.runOnce().catch(() => { /* tick do intervalo retenta */ });
   }
 
-  start(): void {
+  start(firstDrainTimeoutMs: number = FIRST_DRAIN_TIMEOUT_MS): void {
     if (this._timer || this._stopped) return;
     const intervalMs = Math.max(1, Math.floor(this._opts.intervalMs ?? DEFAULT_INTERVAL_MS));
     // Interval ticks cover steady-state; the boot drain is seeded via
-    // seedBaseline, which fires the first runOnce immediately (E1).
+    // seedBaseline, which fires the first runOnce immediately (E1). Se o
+    // discovery travar antes do seed, este timer dispara o 1o dreno em
+    // <= firstDrainTimeoutMs apos o mount (teto nomeado, sem busy infinito).
     this._timer = setInterval(() => { void this.runOnce(); }, intervalMs);
     if (typeof this._timer.unref === 'function') this._timer.unref();
+    const budget = Math.max(1, Math.floor(firstDrainTimeoutMs));
+    this._firstDrainTimer = setTimeout(() => {
+      this._firstDrainTimer = null;
+      this._opts.log?.('[cfapi-periodic] primeiro dreno por timeout (discovery nao semeou a tempo); tentando runOnce nomeado.');
+      void this.runOnce().catch(() => { /* tick do intervalo retenta */ });
+    }, budget);
+    if (typeof this._firstDrainTimer.unref === 'function') this._firstDrainTimer.unref();
   }
 
   async runOnce(): Promise<PeriodicScanStatus> {
@@ -106,6 +119,7 @@ export class PeriodicLocalScanner {
 
   async stop(): Promise<void> {
     this._stopped = true;
+    if (this._firstDrainTimer) { clearTimeout(this._firstDrainTimer); this._firstDrainTimer = null; }
     if (this._timer) {
       clearInterval(this._timer);
       this._timer = null;
