@@ -171,9 +171,13 @@ function outsideRoot() {
 }
 
 // ---- G10: every screen has its view module ----
+// The .ts source is versioned; the compiled .js is gitignored build output, so
+// requiring .js here fails on every clean checkout until the user compiles.
 {
   const expected = ['auth', 'vault', 'drive', 'sync', 'transfers', 'audit', 'logs', 'options'];
-  const missing = expected.filter((n) => !fs.existsSync(path.join(ROOT, 'renderer', 'modules', `${n}-view.js`)));
+  const missing = expected.filter((n) =>
+    !fs.existsSync(path.join(ROOT, 'renderer', 'modules', `${n}-view.js`)) &&
+    !fs.existsSync(path.join(ROOT, 'renderer', 'modules', `${n}-view.ts`)));
   record('G10', missing.length === 0 ? 'PASS' : 'FAIL',
     `módulos: ${expected.length - missing.length}/${expected.length}${missing.length ? ` — falta: ${missing.join(', ')}` : ''}`);
 }
@@ -215,14 +219,22 @@ function outsideRoot() {
 }
 
 // ---- G18: colour parity with the Stitch renders ----
+// ponytail: a parity run that measured nothing (total 0 / screens 0) is not a
+// pass — vacuously true FAILs hide missing data. It reports N/A until a real
+// run produces regions; upgrade to FAIL only if a run is mandatory here.
 {
   const parityPath = path.join(ROOT, '.visual', 'parity.json');
   if (!fs.existsSync(parityPath)) {
     record('G18', 'N/A', 'rode `npm run parity` para comparar cor contra o Stitch');
   } else {
     const parity = JSON.parse(fs.readFileSync(parityPath, 'utf8'));
-    record('G18', parity.failed === 0 ? 'PASS' : 'FAIL',
-      `${parity.total - parity.failed}/${parity.total} regiões em ${parity.screens} telas dentro da tolerância de cor`);
+    if (!parity.total || !parity.screens) {
+      record('G18', 'N/A',
+        `parity sem regiões medidas (total=${parity.total ?? 0}, screens=${parity.screens ?? 0}) — rode \`npm run parity\` com frames Stitch`);
+    } else {
+      record('G18', parity.failed === 0 ? 'PASS' : 'FAIL',
+        `${parity.total - parity.failed}/${parity.total} regiões em ${parity.screens} telas dentro da tolerância de cor`);
+    }
   }
 }
 
@@ -263,10 +275,15 @@ function outsideRoot() {
 {
   const fs2 = require('node:fs');
   const modulesDir = path.join(ROOT, 'renderer', 'modules');
+  // A partial checkout (e.g. only renderer/index.html restored) has no modules
+  // dir; reading app sources alone must not crash the gate with ENOENT.
+  const moduleFiles = fs2.existsSync(modulesDir)
+    ? fs2.readdirSync(modulesDir).filter((f) => f.endsWith('.ts') || f.endsWith('.js'))
+        .map((f) => path.join(modulesDir, f))
+    : [];
   const sources = ['app.ts', 'app.js']
     .map((f) => path.join(ROOT, 'renderer', f))
-    .concat(fs2.readdirSync(modulesDir).filter((f) => f.endsWith('.ts') || f.endsWith('.js'))
-      .map((f) => path.join(modulesDir, f)))
+    .concat(moduleFiles)
     .filter((f) => fs2.existsSync(f))
     .map((f) => fs2.readFileSync(f, 'utf8'))
     .join('\n');
