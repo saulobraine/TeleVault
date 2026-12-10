@@ -139,6 +139,7 @@ async function streamDownload(
       partStart += part.size || 0;
     }
     if (state.aborted) return;
+    ctx.log(`Download ${node.path} bytes=${end - start + 1} range=${start}-${end} partes=${parts.length}`);
     res.end();
     ctx.onTransferComplete({
       id: tracker.id,

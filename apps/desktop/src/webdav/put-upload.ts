@@ -467,9 +467,11 @@ async function sendOnePartWithRetryPark(
         waitIfPaused,
       );
     } catch (err) {
+      const errMsg = (err as ErrorLike).message || String(err);
+      ctx.log(`Falha no envio da parte ${pt.partIndex} (${pt.encSize} B cifrados): ${errMsg}`);
       if (partEntry) {
         partEntry.status = 'error';
-        partEntry.error = (err as ErrorLike).message || String(err);
+        partEntry.error = errMsg;
         ctx.onActivity();
       }
       if (!canParkPartRetry(ctx, state, isCancelled)) throw err;
@@ -515,6 +517,7 @@ async function sendPartsSequentially(
       partEntry.msgId = res.msgId;
       ctx.onActivity();
     }
+    ctx.log(`Parte ${pt.partIndex} enviada: msgId=${res.msgId} plain=${pt.plainSize} B enc=${pt.encSize} B`);
     const entry: IndexPart = { msgId: res.msgId, size: pt.plainSize, encSize: pt.encSize };
     if (state.ref) Object.assign(entry, { chat: state.ref, dono: true });
     state.uploadedParts.push(entry);

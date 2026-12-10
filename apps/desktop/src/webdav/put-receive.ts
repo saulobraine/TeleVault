@@ -164,6 +164,7 @@ export async function receiveAndEncryptPut(ctx: DriveContext, req: IncomingMessa
   state.partSizeMib = Math.round(partTargetBytes(ctx) / (1024 * 1024));
   try {
     await receivePutBody(ctx, req, state);
+    ctx.log(`Recebido+cifrado ${req.url || ''}: plain=${state.totalPlain} B enc=${state.totalEnc} B partes=${state.partsMeta.length}`);
   } catch (e) {
     // A failed part stream may still be flushing buffered blocks: destroy the
     // current part AND every part still listed in partsMeta (boundary parts
