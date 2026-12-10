@@ -87,20 +87,25 @@ function validateIndexDocument(data: IndexJson): void {
 }
 
 export function applyIndexJson(host: SerializationHost, data: IndexJson): void {
-  validateIndexDocument(data);
-  host._reset();
-  host.replaceAll(data.rev || 0, data.meta && typeof data.meta === 'object' ? data.meta : {});
-  const sorted = (data.nodes || []).slice().sort((a, b) => a.path.length - b.path.length);
-  // Prime the memo with every node/ancestor key once (O(total path bytes)),
-  // then _insert's repeated parentOf/keyOf calls are Map hits.
-  for (const node of sorted) {
-    memoKeyOf(node.path);
-    memoParentOf(memoParentOf(node.path));
+  // P2 (Watchtower): the memo is module-level and capped — a throw midway
+  // (validation or _insert) must not leave it dirty until the next load.
+  try {
+    validateIndexDocument(data);
+    host._reset();
+    host.replaceAll(data.rev || 0, data.meta && typeof data.meta === 'object' ? data.meta : {});
+    const sorted = (data.nodes || []).slice().sort((a, b) => a.path.length - b.path.length);
+    // Prime the memo with every node/ancestor key once (O(total path bytes)),
+    // then _insert's repeated parentOf/keyOf calls are Map hits.
+    for (const node of sorted) {
+      memoKeyOf(node.path);
+      memoParentOf(memoParentOf(node.path));
+    }
+    for (const node of sorted) {
+      if (node.path !== '/') host._insert(node);
+    }
+  } finally {
+    normalizeMemo.clear();
   }
-  for (const node of sorted) {
-    if (node.path !== '/') host._insert(node);
-  }
-  normalizeMemo.clear();
 }
 
 /** Test-visible memo size (must be 0 between loads). */

@@ -35,27 +35,41 @@ export function upsertFileNode(host: TreeHost, normalizedPath: string, existing:
 }
 
 export function removeSubtree(host: TreeHost, key: string, removed: IndexPart[]): void {
-  const nd = host.getNode(key);
-  if (!nd) return;
-  if (nd.type === 'dir') removeChildren(host, key, removed);
-  // ponytail: loop instead of push(...parts) — spreading 1e6 parts blows the stack.
-  if (nd.type !== 'dir') for (const part of nd.parts || []) removed.push(part);
-  host.deleteNode(key);
-}
-
-function removeChildren(host: TreeHost, dirKey: string, removed: IndexPart[]): void {
-  for (const childKey of host.childKeys(dirKey) || []) {
-    removeSubtree(host, childKey, removed);
+  // Iterative post-order: recursion over depth overflows the stack on deep
+  // chains (20k levels reproduced RangeError). Explicit stack, same order:
+  // children before parent; parts collected leaf-to-root as before.
+  const stack: Array<{ key: string; visited: boolean }> = [{ key, visited: false }];
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    const nd = host.getNode(frame.key);
+    if (!nd) continue;
+    if (!frame.visited) {
+      stack.push({ key: frame.key, visited: true });
+      if (nd.type === 'dir') {
+        for (const childKey of host.childKeys(frame.key) || []) {
+          stack.push({ key: childKey, visited: false });
+        }
+      }
+      continue;
+    }
+    // ponytail: loop instead of push(...parts) — spreading 1e6 parts blows the stack.
+    if (nd.type !== 'dir') for (const part of nd.parts || []) removed.push(part);
+    host.deleteNode(frame.key);
   }
 }
 
 export function collectSubtree(host: TreeHost, key: string, items: IndexNode[] = []): IndexNode[] {
-  const nd = host.getNode(key);
-  if (!nd) return items;
-  items.push(nd);
-  if (nd.type !== 'dir') return items;
-  for (const childKey of host.childKeys(key) || []) {
-    collectSubtree(host, childKey, items);
+  // Iterative preorder (parent before children, sibling order preserved):
+  // same result as the recursive walk without depth-bound stack growth.
+  const stack: string[] = [key];
+  while (stack.length > 0) {
+    const currentKey = stack.pop()!;
+    const nd = host.getNode(currentKey);
+    if (!nd) continue;
+    items.push(nd);
+    if (nd.type !== 'dir') continue;
+    const childKeys = host.childKeys(currentKey) || [];
+    for (let i = childKeys.length - 1; i >= 0; i--) stack.push(childKeys[i]);
   }
   return items;
 }
