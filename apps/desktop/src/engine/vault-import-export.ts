@@ -83,6 +83,7 @@ export async function importIntoRemoteLocked(
   if (tx) tx.indexMutated = true;
   host.deps.index.fromJSON(data);
   host.deps.index.saveNow();
+  await host.deps.index.flushSave(); // P1-2
   host.deps.writeBaseIndex(data);
   host._swapMasterKey(importedKey);
   host.remoteLockedIndex = null;
@@ -134,9 +135,10 @@ export async function importIntoFreshVault(
   host.deps.index.meta.vault = vaultMeta;
   host.deps.index.rev++;
   host.deps.index.saveNow();
+  await host.deps.index.flushSave(); // P1-2: persistido antes de emitChange/backupNow
   host._swapMasterKey(importedKey);
   if (tx) tx.committed = true;
-  if (host.deps.index.onChange) host.deps.index.onChange();
+  host.deps.index.emitChange();
   if (host.deps.hasPeer()) host.deps.backupNow().catch((e) => host.deps.log('Backup após importação falhou:', (e as Error).message));
   host.deps.audit('KEY_IMPORT', 'Cofre configurado e desbloqueado via chave importada', {});
   host.deps.log('Cofre configurado e desbloqueado via chave importada.');

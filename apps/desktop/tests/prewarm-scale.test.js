@@ -199,3 +199,31 @@ test('drain com erros injetados em _trecho e warm rejeitando limpa fila, chaves 
   assert.equal(fake._prewarmActive, 0);
   assert.equal(fake._queuedPreviewKeys.size, 0, 'erro em item não pode vazar chave');
 });
+
+test('prewarm ignora entradas nulas ou sem partes sem derrubar a listagem inteira', () => {
+  const fake = createFakeStorage(resolveTuning({ transfers: 4 }), () => new Promise(() => {}));
+  const good = { path: '/a/foto_1.jpg', parts: [{ msgId: 7001, size: PART_SIZE, encSize: PART_SIZE, chat: null }] };
+
+  assert.doesNotThrow(() => fake.prewarm([null, undefined, { path: undefined, parts: [{ msgId: 1, chat: null }] }, { path: '/x.jpg', parts: null }, good]));
+  assert.equal(fake._prewarmQueue.length, 1, 'entrada valida ao lado de lixo ainda entra na fila');
+  assert.equal(fake._queuedPreviewKeys.size, 1);
+});
+
+test('desligar prewarm ao vivo (workers 0) esvazia fila e chaves em vez de deixar orfas', () => {
+  const tuning = resolveTuning({ transfers: 4 });
+  const fake = createFakeStorage(tuning, () => new Promise(() => {}));
+  const files = Array.from({ length: 10 }, (_, i) => ({
+    path: `/a/foto_${i}.jpg`,
+    parts: [{ msgId: 8000 + i, size: PART_SIZE, encSize: PART_SIZE, chat: null }],
+  }));
+
+  fake.prewarm(files);
+  assert.equal(fake._prewarmQueue.length, 10);
+  assert.equal(fake._queuedPreviewKeys.size, 10);
+
+  Object.assign(tuning, resolveTuning({ transfers: 4, prewarmWorkers: 0 }));
+  fake.drainQueue();
+
+  assert.equal(fake._prewarmQueue.length, 0, 'fila pendente e descartada com workers 0');
+  assert.equal(fake._queuedPreviewKeys.size, 0, 'chaves de itens descartados nao vazam');
+});

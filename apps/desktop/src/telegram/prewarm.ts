@@ -32,7 +32,7 @@ export class PrewarmCoordinator {
   }
 
   collectTargets(file: IndexNode): Array<{ part: IndexPart; o: number; enc: boolean }> {
-    if (!PREWARM_FILE_RE.test(file.path) || !file.parts || !file.parts.length) return [];
+    if (!file || typeof file.path !== 'string' || !PREWARM_FILE_RE.test(file.path) || !file.parts || !file.parts.length) return [];
     const first = file.parts[0];
     const targets = [{ part: first, o: 0, enc: !!(first && first.encSize) }];
     const last = file.parts[file.parts.length - 1];
@@ -108,6 +108,11 @@ export class PrewarmCoordinator {
   }
 
   drainQueue(): void {
+    if (this.deps.getTuning().prewarmWorkers <= 0) {
+      for (const dropped of this.queue) this.queuedKeys.delete(dropped.k);
+      this.queue = [];
+      return;
+    }
     while (this.activeCount < this.deps.getTuning().prewarmWorkers && this.queue.length) {
       const item = this.queue.shift()!;
       this.activeCount++;

@@ -208,7 +208,7 @@ export class Engine {
       this.log(`[startup] stage=${stage} event=${event} elapsedMs=${elapsedMs.toFixed(1)}`);
     });
     this.vaultManager.initRemembered();
-    this.index.onChange = () => { this._scheduleBackup(); this._emit(); };
+    this.index.setOnChange(() => { this._scheduleBackup(); this._emit(); });
   }
 
   _ensureWebdavToken(): void {
@@ -281,7 +281,7 @@ export class Engine {
   private _isConnectedAndUnlocked(): boolean { return Boolean(this.tg && (this.status === 'conectado' || this.status === 'montado') && this.vaultStatus() === 'desbloqueado'); }
   _triggerVfsDrain(): void { if (this._isConnectedAndUnlocked() && this.server?.port) void this.vfsDrainer.trigger(); }
   _loadIndex(fresh: boolean): Promise<void> { return loadInitialIndex(this, fresh); }
-  _applyInitialRemote(remote: FindIndexResult, hasLocal: boolean): void { applyInitialRemoteIndex(this, remote, hasLocal); }
+  _applyInitialRemote(remote: FindIndexResult, hasLocal: boolean): Promise<void> { return applyInitialRemoteIndex(this, remote, hasLocal); }
 
   _arqBase(): string { return this.syncCoordinator.baseIndexPath(); }
   _gravarBase(json: IndexJson): void { this.syncCoordinator.writeBase(json); }

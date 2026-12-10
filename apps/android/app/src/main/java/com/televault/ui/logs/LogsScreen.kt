@@ -63,6 +63,7 @@ import com.televault.ui.model.LogLevel
 import com.televault.ui.theme.TeleVaultColors
 import com.televault.ui.theme.TeleVaultShapes
 import com.televault.ui.theme.TeleVaultTypography
+import com.televault.ui.theme.TeleVaultSpacing
 import kotlinx.coroutines.launch
 
 /** 07 — LogsScreen. Spec: 07-LogsScreen Spec. */
@@ -112,7 +113,7 @@ fun LogsScreen(
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             if (state.searchActive) {
-                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = TeleVaultSpacing.ScreenPadding, vertical = 8.dp)) {
                     SearchField(
                         query = state.query,
                         onQueryChange = viewModel::setQuery,
@@ -122,7 +123,7 @@ fun LogsScreen(
                 }
             }
 
-            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().padding(TeleVaultSpacing.ScreenPadding)) {
                 ToggleRow(
                     title = "Auto",
                     subtitle = "Rolar para a última entrada",
@@ -132,7 +133,7 @@ fun LogsScreen(
             }
 
             LazyRow(
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = TeleVaultSpacing.ScreenPadding, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(LogLevel.values().toList()) { level ->
@@ -177,7 +178,7 @@ private fun LogLine(log: LogEntry) {
             .clip(TeleVaultShapes.Small)
             .background(TeleVaultColors.Tonal1)
             .clickable { expanded = !expanded }
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = TeleVaultSpacing.ScreenPadding, vertical = TeleVaultSpacing.Space2),
     ) {
         Row(
             verticalAlignment = Alignment.Top,
@@ -193,12 +194,12 @@ private fun LogLine(log: LogEntry) {
                     .padding(vertical = 1.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(log.level.label(), style = TeleVaultTypography.MonoSmall, color = log.level.color())
+                Text(log.level.label(), style = TeleVaultTypography.LabelSmall, color = log.level.color())
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     log.message,
-                    style = TeleVaultTypography.MonoSmall,
+                    style = TeleVaultTypography.BodySmall.copy(fontFamily = TeleVaultTypography.FontFamilyMono),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(

@@ -220,7 +220,7 @@ export async function shutdownEngine(engine: Engine): Promise<void> {
     engine._backupTimer = null;
     await engine.backupNow().catch(() => {});
   }
-  try { engine.index.saveNow(); } catch {}
+  try { engine.index.saveNow(); await engine.index.flushSave(); } catch {}
   if (engine.server) { await engine.server.close(); engine.server = null; }
   if (engine.status === 'montado') engine.status = 'conectado';
   engine.vaultManager.clearKeys();

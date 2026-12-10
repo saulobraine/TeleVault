@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
@@ -68,7 +69,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.televault.ui.theme.TeleVaultColors
 import com.televault.ui.theme.TeleVaultShapes
 import com.televault.ui.theme.TeleVaultSpacing
@@ -344,6 +344,7 @@ fun InfoRow(
     value: String,
     modifier: Modifier = Modifier,
     mono: Boolean = false,
+    onCopy: (() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
@@ -360,6 +361,11 @@ fun InfoRow(
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.End,
         )
+        if (onCopy != null) {
+            IconButton(onClick = onCopy) {
+                Icon(Icons.Default.ContentCopy, contentDescription = "Copiar " + label, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
 
@@ -631,7 +637,7 @@ fun ProgressRing(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = label ?: "${(progress * 100).roundToInt()}%",
-                style = TeleVaultTypography.HeadlineMedium.copy(fontFamily = FontFamily.Monospace),
+                style = TeleVaultTypography.HeadlineLarge.copy(fontFamily = TeleVaultTypography.FontFamilyMono),
                 color = MaterialTheme.colorScheme.onSurface,
             )
             sublabel?.let {

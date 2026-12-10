@@ -71,13 +71,32 @@ test('verifyPackedResources validates required Windows binaries and icon', () =>
     }
 
     verifyPackedResources(tmpDir, 'win32');
-    verifyPackedResources(path.join(tmpDir, 'nonexistent'), 'linux');
 
     fs.unlinkSync(required[1]);
     assert.throws(
       () => verifyPackedResources(tmpDir, 'win32'),
       /televault_shellext\.dll/
     );
+
+    // Linux mirror: bare (extensionless) native names, gated like win32.
+    const linuxDir = path.join(tmpDir, 'linux-out');
+    const linuxRequired = [
+      path.join(linuxDir, 'resources', 'vendor', 'televault-safe-open', 'televault-safe-open-helper'),
+      path.join(linuxDir, 'resources', 'vendor', 'televault-cfapi', 'bin', 'televault-cfapi'),
+    ];
+    for (const file of linuxRequired) {
+      writeDummyFile(file);
+    }
+    verifyPackedResources(linuxDir, 'linux');
+
+    fs.unlinkSync(linuxRequired[0]);
+    assert.throws(
+      () => verifyPackedResources(linuxDir, 'linux'),
+      /televault-safe-open-helper$/
+    );
+
+    // Platforms without a gate keep the silent return.
+    verifyPackedResources(path.join(tmpDir, 'nonexistent'), 'darwin');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

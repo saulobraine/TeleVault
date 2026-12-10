@@ -132,3 +132,33 @@ test('FileLogger poda diagnosticos arquivados alem da retencao pela mesma janela
 
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('redactArgs mascara botTokens e nomes com substring de segredo', () => {
+  const { redactArgs } = require(path.join(ROOT, 'src/main/ipc/ipc-handlers.js'));
+
+  const legacy = redactArgs([{ botTokens: ['token-legado-mock'] }]);
+  assert.ok(!legacy.includes('token-legado-mock'), 'botTokens legado nunca pode aparecer no log');
+
+  const upper = redactArgs([{ SENHA: 'segredo-mock', Password: 'outro-mock' }]);
+  assert.ok(!upper.includes('segredo-mock'), 'campo SENHA maiúsculo nunca pode aparecer no log');
+  assert.ok(!upper.includes('outro-mock'), 'campo Password capitalizado nunca pode aparecer no log');
+});
+
+test('registerEnveloped mascara segredos posicionais de entrar/senha/vaultExportarChave/enviarCodigo no log', async () => {
+  const { registerEnveloped } = require(path.join(ROOT, 'src/main/ipc/ipc-handlers.js'));
+  const cases = [
+    ['entrar', 'codigo-mock-999'],
+    ['senha', 'senha-2fa-mock'],
+    ['vaultExportarChave', 'export-pw-mock'],
+    ['enviarCodigo', '+55001198765-mock'],
+  ];
+  for (const [channel, secret] of cases) {
+    let handler = null;
+    const lines = [];
+    registerEnveloped({ handle: (_channel, fn) => { handler = fn; } }, channel, async () => ({ ok: true }), (line) => lines.push(line));
+    await handler({}, secret);
+    const joined = lines.join('\n');
+    assert.ok(!joined.includes(secret), `${channel} nunca pode logar o segredo posicional`);
+    assert.match(joined, /\[redacted\]/, `${channel} deve registrar a máscara`);
+  }
+});
