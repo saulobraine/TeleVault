@@ -83,14 +83,20 @@ function handlePartBoundaryOrDrain(ctx: DriveContext, req: IncomingMessage, stat
   const cur = state.cur;
   if (!cur) return;
   // ponytail: pause once on saturation; the single drain listener resumes.
-  // Reaching the part boundary while paused must not drop the resume.
+  // Reaching the part boundary while paused must not drop the resume: the
+  // finished part's stream is ending and will never emit 'drain', so waiting
+  // on it would strand the request paused forever (the resume-on-boundary
+  // branch below covers the boundary; a mid-part saturation still drains).
   if (needDrain) {
+    if (cur.plainSize >= partTargetBytes(ctx)) {
+      const donePart = cur;
+      state.cur = null;
+      finalizePutPart(donePart, state);
+      if (!state.recvAt.manualPaused) req.resume();
+      return;
+    }
     req.pause();
     cur.stream.once('drain', () => { if (!state.recvAt.manualPaused) req.resume(); });
-    if (cur.plainSize < partTargetBytes(ctx)) return;
-    const donePart = cur;
-    state.cur = null;
-    finalizePutPart(donePart, state);
     return;
   }
   if (cur.plainSize >= partTargetBytes(ctx)) {
