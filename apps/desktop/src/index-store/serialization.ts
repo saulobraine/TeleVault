@@ -3,6 +3,7 @@
 
 import brand = require('../brand');
 import type { VaultMeta } from '../crypto';
+import { keyOf, parentOf } from './paths';
 import type { IndexJson, IndexMeta, IndexNode } from './types';
 
 /** Index state required to load/serialize an index document. */
@@ -48,7 +49,45 @@ function memoParentOf(p: unknown): string {
   return idx <= 0 ? '/' : n.slice(0, idx);
 }
 
+/**
+ * Validates an untrusted index document before any state is touched.
+ * Documents arrive from local disk, remote Telegram payloads and vault
+ * import: a node without path/type would alias the root, a file used as a
+ * parent crashes _insert mid-load, and non-array parts explode far from
+ * the read. Rejection is fail-closed: the caller keeps its current index.
+ */
+function validateIndexDocument(data: IndexJson): void {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('invalid-index-document');
+  if (data.nodes !== undefined && !Array.isArray(data.nodes)) throw new Error('invalid-index-document');
+  const nodes = data.nodes || [];
+  const fileKeys = new Set<string>();
+  for (const node of nodes) {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) throw new Error('invalid-index-document');
+    if (typeof node.path !== 'string' || !node.path.trim()) throw new Error('invalid-index-document');
+    if (node.path === '/') continue;
+    if (node.type !== 'file' && node.type !== 'dir') throw new Error('invalid-index-document');
+    if (node.parts !== undefined && node.parts !== null && !Array.isArray(node.parts)) throw new Error('invalid-index-document');
+    if (node.type === 'file') fileKeys.add(keyOf(node.path));
+  }
+  // Ancestor check in O(n): shortest paths first, memoizing proven-clean
+  // ancestor keys, so a deep chain costs one walk total (unmemoized O(n^2)).
+  const cleanKeys = new Set<string>(['/']);
+  const byDepth = nodes.slice().sort((a, b) => a.path.length - b.path.length);
+  for (const node of byDepth) {
+    if (node.path === '/') continue;
+    const climbed: string[] = [];
+    let parentKey = keyOf(parentOf(node.path));
+    while (!cleanKeys.has(parentKey)) {
+      if (fileKeys.has(parentKey)) throw new Error('invalid-index-document');
+      climbed.push(parentKey);
+      parentKey = keyOf(parentOf(parentKey));
+    }
+    for (const key of climbed) cleanKeys.add(key);
+  }
+}
+
 export function applyIndexJson(host: SerializationHost, data: IndexJson): void {
+  validateIndexDocument(data);
   host._reset();
   host.replaceAll(data.rev || 0, data.meta && typeof data.meta === 'object' ? data.meta : {});
   const sorted = (data.nodes || []).slice().sort((a, b) => a.path.length - b.path.length);

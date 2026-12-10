@@ -255,8 +255,11 @@ export class IndexStore {
 
   _insert(node: IndexNode): void {
     const k = keyOf(node.path);
+    // Parent key derived from the normalized key by substring: re-normalizing
+    // the parent path per node is O(depth^2) chars on deep documents.
+    const parentIdx = k.lastIndexOf('/');
+    const pk = parentIdx <= 0 ? '/' : k.slice(0, parentIdx);
     const parentPath = parentOf(node.path);
-    const pk = keyOf(parentPath);
     if (!this.nodes.has(pk)) this.mkdirp(parentPath, true);
     this.nodes.set(k, node);
     this.children.get(pk)!.add(k);
