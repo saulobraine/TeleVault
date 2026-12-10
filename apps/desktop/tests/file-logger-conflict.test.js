@@ -162,3 +162,134 @@ test('registerEnveloped mascara segredos posicionais de entrar/senha/vaultExport
     assert.match(joined, /\[redacted\]/, `${channel} deve registrar a máscara`);
   }
 });
+
+test('log completo: sync/publish/perfil nomeados caem no arquivo diario (sink injetado)', async () => {
+  const { SyncJobService } = require(path.join(ROOT, 'src/cfapi/sync-jobs.js'));
+  const { SyncCore } = require(path.join(ROOT, 'src/cli/sync-core.js'));
+  const dir = tempDir('tv-logsync-');
+  const FIXED = new Date(2026, 11, 9, 13, 0, 0);
+  const logger = new FileLogger({ logDir: dir, prefix: 'main', now: () => FIXED });
+  const sink = (line) => logger.log(line);
+  try {
+    // Perfil/safe-local: probe nao-safe-local bloqueia nomeado.
+    const coreBlocked = new SyncCore({
+      runtime: {
+        syncRootPath: dir,
+        previewDryRun: async () => { throw new Error('nao deveria chegar aqui'); },
+        preview: async () => { throw new Error('nao deveria chegar aqui'); },
+        start: async () => { throw new Error('nao deveria chegar aqui'); },
+        getStatus: () => null,
+        cancel: () => null,
+        close: async () => {},
+      },
+      probeRootSafety: async () => 'cloud-files',
+      log: sink,
+    });
+    await assert.rejects(
+      () => coreBlocked.previewDryRun({ syncRoot: dir, direction: 'local-to-cloud', scope: { kind: 'all' } }),
+      (error) => error.code === 'sync-root-not-safe-local',
+    );
+    // Publish: finalize nomeia o status no diario.
+    const coreOk = new SyncCore({
+      runtime: {
+        syncRootPath: dir,
+        previewDryRun: async () => ({ status: 'ready', items: [] }),
+        preview: async () => { throw new Error('nao usado'); },
+        start: async () => { throw new Error('nao usado'); },
+        getStatus: () => null,
+        cancel: () => null,
+        finalize: async () => ({ status: 'published', msgId: 42 }),
+        close: async () => {},
+      },
+      probeRootSafety: async () => 'safe-local',
+      log: sink,
+    });
+    const published = await coreOk.finalize();
+    assert.equal(published.status, 'published');
+    const daily = fs.readFileSync(path.join(dir, 'main-2026-12-09.log'), 'utf8');
+    assert.match(daily, /\[profile\] sync-root not safe-local \(cloud-files\): blocked/, 'safe-local negado nomeado');
+    assert.match(daily, /\[sync\] publish status=published/, 'publish nomeado');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('log completo: linhas nomeadas de cripto/envio/publish caem no arquivo diario via sink do core', async () => {
+  const crypto = require('node:crypto');
+  const { IndexStore } = require(path.join(ROOT, 'src/index-store.js'));
+  const { UploadCheckpointStore } = require(path.join(ROOT, 'src/webdav/upload-checkpoint.js'));
+  const { executeCommand } = require(path.join(ROOT, 'scripts/televault-cli.js'));
+
+  const dir = tempDir('tv-logcomplete-');
+  const FIXED = new Date(2026, 11, 9, 12, 0, 0);
+  const logger = new FileLogger({ logDir: dir, prefix: 'main', now: () => FIXED });
+  const sink = (line) => logger.log(line);
+
+  const masterKey = crypto.randomBytes(32);
+  const messages = new Map();
+  let nextId = 100;
+  const storage = {
+    peer: null,
+    client: {},
+    messages,
+    async ensureChannel() { return { id: '1', hash: '2' }; },
+    async uploadFile(localPath) {
+      const msgId = ++nextId;
+      messages.set(msgId, fs.readFileSync(localPath));
+      return { msgId };
+    },
+    async *readRange(part, start, end, cryptoCtx) {
+      const raw = messages.get(part.msgId);
+      assert.ok(raw, 'parte enviada deve existir no fake');
+      if (!cryptoCtx) { yield raw.subarray(start, end + 1); return; }
+      const { decryptBlock, ENC_BLOCK_SIZE } = require(path.join(ROOT, 'src/crypto.js'));
+      const blocks = [];
+      let offset = 0;
+      let blockIdx = 0;
+      while (offset < raw.length) {
+        const slice = raw.subarray(offset, Math.min(raw.length, offset + ENC_BLOCK_SIZE));
+        blocks.push(decryptBlock(cryptoCtx.fileKey, slice, { fileId: cryptoCtx.fileId, partIndex: cryptoCtx.partIndex ?? 0, blockIndex: blockIdx }));
+        offset += slice.length;
+        blockIdx++;
+      }
+      yield Buffer.concat(blocks).subarray(start, end + 1);
+    },
+    async deleteMessages() {},
+    async backupIndex() { return 999; },
+  };
+
+  const srcFile = path.join(dir, 'payload.bin');
+  fs.writeFileSync(srcFile, crypto.randomBytes(1500 * 1024));
+  const deps = {
+    storage,
+    index: new IndexStore(path.join(dir, 'indice.json')),
+    checkpointStore: new UploadCheckpointStore(path.join(dir, 'checkpoints')),
+    masterKey,
+    tmpDir: dir,
+    partSizeMib: 1,
+    log: sink,
+    probeLocalSafety: async () => 'safe-local',
+    openLocalFile: async (filePath) => {
+      const handle = await fs.promises.open(filePath, 'r');
+      const stat = await handle.stat();
+      return { stream: handle.createReadStream(), size: stat.size, close: () => handle.close() };
+    },
+  };
+
+  try {
+    await executeCommand({ command: 'upload', localPath: srcFile, remotePath: '/vps/payload.bin' }, deps);
+    const daily = fs.readFileSync(path.join(dir, 'main-2026-12-09.log'), 'utf8');
+    assert.match(daily, /\[crypto\] encrypt part=0 plain=\d+/, 'cripto inicio por parte');
+    assert.match(daily, /\[crypto\] encrypted part=0 plain=\d+ enc=\d+ blocks=\d+/, 'cripto fim por parte');
+    assert.match(daily, /\[upload\] start key=\/vps\/payload\.bin total=\d+ parts=2/, 'upload inicio');
+    assert.match(daily, /\[upload\] part-start key=\/vps\/payload\.bin part=0 attempt=1/, 'parte inicio');
+    assert.match(daily, /\[upload\] part-done key=\/vps\/payload\.bin part=0 msgId=\d+/, 'parte fim');
+    assert.match(daily, /\[upload\] sent part=0 msgId=\d+ enc=\d+/, 'envio nomeado');
+    assert.match(daily, /\[upload\] publish remote=\/vps\/payload\.bin/, 'publish');
+    assert.match(daily, /\[upload\] published remote=\/vps\/payload\.bin/, 'published');
+    assert.match(daily, /\[upload\] done key=\/vps\/payload\.bin parts=2 retries=0/, 'upload done');
+    assert.doesNotMatch(daily, /masterKey|apiHash|session/i, 'nenhum segredo no log diario');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

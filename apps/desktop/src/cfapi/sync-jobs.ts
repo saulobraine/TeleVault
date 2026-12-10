@@ -130,6 +130,8 @@ export interface SyncJobServiceAdapters {
   readonly previewTtlMs?: number;
   readonly maxRememberedPlans?: number;
   readonly maxRememberedJobs?: number;
+  /** Daily-log sink for named sync lifecycle lines (sizes/codes only, no content). */
+  readonly log?: (line: string) => void;
 }
 
 interface StoredPlan {
@@ -261,6 +263,14 @@ export class SyncJobService {
 
   constructor(deps: SyncJobServiceAdapters) {
     this._deps = deps;
+  }
+
+  private _log(line: string): void {
+    try {
+      this._deps.log?.(line);
+    } catch {
+      // Logging must never fail the sync it describes.
+    }
   }
 
   private _notifyPausedScope(scope: SyncPlanRequest['scope']): void {
@@ -474,12 +484,14 @@ export class SyncJobService {
       item.state = 'running';
       item.attempts = 1;
       this._touch(job);
+      this._log(`[sync] item-start job=${job.jobId} path=${item.path} dir=${job.direction}`);
       try {
         if (job.direction === 'local-to-cloud') await this._runLocalUpload(job, item, plan, revalidation);
         if (job.direction !== 'local-to-cloud') await this._runCloudDownload(job, item, plan, revalidation);
       } catch (error) {
         item.state = 'failed';
         item.error = safeErrorCode(error);
+        this._log(`[sync] item-failed job=${job.jobId} path=${item.path} error=${item.error}`);
         this._touch(job);
       } finally {
         this._pathLocks.delete(key);
@@ -494,6 +506,7 @@ export class SyncJobService {
       }
     }
     const successes = job.items.filter((item) => isSuccessfulItemState(item.state)).length;
+    this._log(`[sync] job-items-done job=${job.jobId} ok=${successes} total=${job.items.length}`);
     if (job.cancelRequested || this._stopping) {
       this._markQueuedCancelled(job);
       job.state = successes === job.items.length ? 'completed' : 'cancelled';
