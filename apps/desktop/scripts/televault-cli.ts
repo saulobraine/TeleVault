@@ -1859,6 +1859,8 @@ export interface InstalledHeadlessProfile {
   readonly masterKey: Buffer | null;
   readonly dataDir: string;
   readonly indexPath: string;
+  /** Perfil: transfers simultaneas bruto (clamp no factory headless); ausente = default. */
+  readonly transfersSimultaneas?: unknown;
   readonly baseIndex: IndexJson | null;
   readonly localIndex: IndexJson | null;
 }
@@ -2013,6 +2015,7 @@ if (require.main === module) {
       masterKey: result.creds.masterKey,
       dataDir: result.creds.dataDir,
       indexPath: path.join(result.creds.dataDir, brand.localIndexFileName),
+      transfersSimultaneas: result.creds.transfersSimultaneas,
       baseIndex: result.creds.baseIndex,
       localIndex: result.creds.localIndex,
     };
@@ -2078,6 +2081,10 @@ if (require.main === module) {
           channel: credSource ? credSource.channel : undefined,
           masterKey: credSource ? credSource.masterKey : null,
           partSizeMib: credSource ? credSource.partSizeMib : (parsed.partSizeMib || DEFAULT_TUNING.logicalPartMib || 64),
+          // Perfil instalado: teto de uploads simultaneos do pool headless
+          // (bruto; clampTransfers no factory). Fonte env/plain (cfg) nao tem
+          // o campo -> undefined -> default 4, comportamento atual preservado.
+          transfersSimultaneas: installed?.transfersSimultaneas,
           // Destructive-work gate: only --execute allows uploads and the read-only TTL
           // fail-closed check. Preview keeps construction free of channel mutation/checks.
           allowUploads: parsed.execute,
