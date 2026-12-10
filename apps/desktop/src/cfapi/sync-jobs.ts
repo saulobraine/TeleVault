@@ -164,6 +164,12 @@ interface MutableJob {
   error?: string;
   cancelRequested: boolean;
   runPromise: Promise<void> | null;
+  /** Coalesced-snapshot delivery state (see _touch): latest dirty revision awaiting the microtask drain. */
+  pendingSnapshotRevision: number;
+  scheduledSnapshotRevision: number;
+  deliveredSnapshotRevision: number;
+  snapshotRevision: number;
+  flushingSnapshot: boolean;
 }
 
 const DEFAULT_PREVIEW_TTL_MS = 10 * 60_000;
@@ -431,6 +437,11 @@ export class SyncJobService {
       items,
       cancelRequested: false,
       runPromise: null,
+      pendingSnapshotRevision: 0,
+      scheduledSnapshotRevision: 0,
+      deliveredSnapshotRevision: 0,
+      snapshotRevision: 0,
+      flushingSnapshot: false,
     };
   }
 
@@ -732,11 +743,56 @@ export class SyncJobService {
     };
   }
 
+  /**
+   * Delivers the coalesced snapshot to onUpdate. Intermediate touches within
+   * one synchronous turn collapse into a single latest-state delivery on the
+   * microtask queue (order is monotonic per job); terminal job states flush
+   * synchronously so reentrant listeners (e.g. cancel on last-done) keep firing
+   * before the run loop advances. A touch issued from inside onUpdate during a
+   * flush is likewise delivered synchronously, in revision order. getStatus
+   * stays synchronous and always reads live state, never the coalesced delivery.
+   * ponytail: microtask window preserves short-lived states (retrying) that a
+   * frame/immediate window drops; upgrade only with a listener contract that
+   * explicitly tolerates dropped intermediates.
+   */
   private _touch(job: MutableJob): void {
     job.updatedAt = (this._deps.now ?? Date.now)();
     const onUpdate = this._deps.onUpdate;
     if (typeof onUpdate !== 'function') return;
-    try { onUpdate(this._snapshot(job)); } catch { /* job state must not depend on renderer listeners */ }
+    job.snapshotRevision += 1;
+    job.pendingSnapshotRevision = job.snapshotRevision;
+    if (job.flushingSnapshot || isTerminalJob(job.state)) {
+      this._flushSnapshot(job);
+      return;
+    }
+    if (job.scheduledSnapshotRevision === job.pendingSnapshotRevision) return;
+    const scheduledRevision = job.pendingSnapshotRevision;
+    job.scheduledSnapshotRevision = scheduledRevision;
+    queueMicrotask(() => {
+      if (job.scheduledSnapshotRevision === scheduledRevision) job.scheduledSnapshotRevision = 0;
+      this._flushSnapshot(job);
+    });
+  }
+
+  private _flushSnapshot(job: MutableJob): void {
+    const onUpdate = this._deps.onUpdate;
+    if (typeof onUpdate !== 'function') return;
+    if (job.flushingSnapshot) return;
+    if (job.pendingSnapshotRevision <= job.deliveredSnapshotRevision) {
+      job.pendingSnapshotRevision = job.deliveredSnapshotRevision;
+      return;
+    }
+    job.flushingSnapshot = true;
+    try {
+      while (job.pendingSnapshotRevision > job.deliveredSnapshotRevision) {
+        const revision = job.pendingSnapshotRevision;
+        const snapshot = this._snapshot(job);
+        job.deliveredSnapshotRevision = revision;
+        try { onUpdate(snapshot); } catch { /* job state must not depend on renderer listeners */ }
+      }
+    } finally {
+      job.flushingSnapshot = false;
+    }
   }
 
   private _trimPlans(): void {
