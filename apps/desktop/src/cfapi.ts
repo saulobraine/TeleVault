@@ -192,10 +192,18 @@ export class CfApiManager {
     this.stdoutBuffer += data.toString();
     const lines = this.stdoutBuffer.split('\n');
     this.stdoutBuffer = lines.pop() ?? '';
+    // Prioridade da rajada: replies fetchPlaceholders primeiro (watchdog
+    // de 2s do Explorer), demais linhas depois — sem isto, uma fila de
+    // comandos da varredura atrasava o reply até o timeout (final4/6).
+    const rpcLines: string[] = [];
+    const otherLines: string[] = [];
     for (const rawLine of lines) {
       const trimmed = rawLine.trim();
-      if (trimmed) this.processSidecarLine(trimmed);
+      if (!trimmed) continue;
+      (trimmed.includes('"fetchPlaceholders"') ? rpcLines : otherLines).push(trimmed);
     }
+    for (const line of rpcLines) this.processSidecarLine(line);
+    for (const line of otherLines) this.processSidecarLine(line);
   }
 
   private processSidecarLine(line: string): void {
