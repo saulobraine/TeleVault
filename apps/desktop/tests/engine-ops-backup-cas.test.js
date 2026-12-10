@@ -67,6 +67,9 @@ function scheduleHarness() {
   fake._backupDeadlineTimer = null;
   fake._backupPendingSince = null;
   fake._backingUp = false;
+  fake.index = { rev: 1 };
+  fake.config = { lastBackupMsgId: 100 };
+  fake.dataDir = require('node:os').tmpdir();
   fake.backupCalls = 0;
   fake.backupNow = async () => { fake.backupCalls++; };
   fake.log = () => {};
@@ -75,6 +78,12 @@ function scheduleHarness() {
 
 test('persistencia final: lote drena e o salvamento sai em tempo limitado mesmo com changed() residual', async () => {
   const engine = scheduleHarness();
+  // Harness backupNow stub counts calls but does not persist (lastBackupMsgId
+  // unchanged) — by the new contract that is a SKIP, so pending must be
+  // REARMED, not cleared. Assert exactly that regime here; the persisted
+  // path is proven by the 'teto vence e persiste' test below.
+  const logs = [];
+  engine.log = (...args) => logs.push(args.join(' '));
   const realNow = Date.now;
   let virtual = realNow();
   // Drive the ceiling path deterministically: first change arms the ceiling;
@@ -89,7 +98,15 @@ test('persistencia final: lote drena e o salvamento sai em tempo limitado mesmo 
   // Fire via the instance method the timer calls (white-box, deterministic).
   engine._runScheduledBackup('ceiling');
   assert.equal(engine.backupCalls, 1, 'teto dispara o salvamento final');
-  assert.equal(engine._backupPendingSince, null, 'pendencia limpa apos o save');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(logs.some((l) => /\[backup\] scheduled cause=ceiling persisted=false/.test(l)), `resultado nomeado: ${JSON.stringify(logs)}`);
+  assert.notEqual(engine._backupPendingSince, null, 'skip nao-limpante: pendencia mantida e rearmada');
+  assert.ok(engine._backupDeadlineTimer || engine._backupTimer, 'retry rearmado apos skip');
+  if (engine._backupTimer) clearTimeout(engine._backupTimer);
+  if (engine._backupDeadlineTimer) clearTimeout(engine._backupDeadlineTimer);
+  engine._backupPendingSince = null;
+  engine._backupTimer = null;
+  engine._backupDeadlineTimer = null;
   assert.equal(engine._backupTimer, null);
   assert.equal(engine._backupDeadlineTimer, null);
   void virtual;
@@ -102,6 +119,72 @@ test('persistencia final: rajada continua nao vira loop (no maximo 1 save por ja
   assert.ok(engine._backupDeadlineTimer, 'um unico teto armado para a rajada');
   engine._runScheduledBackup('quiet');
   assert.equal(engine.backupCalls, 1, 'ao drenar, exatamente um salvamento');
+  await new Promise((r) => setTimeout(r, 10));
+  if (engine._backupTimer) clearTimeout(engine._backupTimer);
+  if (engine._backupDeadlineTimer) clearTimeout(engine._backupDeadlineTimer);
+  engine._backupTimer = null;
+  engine._backupDeadlineTimer = null;
+  engine._backupPendingSince = null;
   void BACKUP_MAX_DEFER_MS;
   void Engine;
+});
+
+test('teto vence com peer ausente: skip nomeado no log e pendencia REARMADA (nao esquecida)', async () => {
+  const engine = scheduleHarness();
+  const logs = [];
+  engine.log = (...args) => logs.push(args.join(' '));
+  engine.config = { lastBackupMsgId: 100 };
+  engine.index = { rev: 7 };
+  // runBackupNow real path via Engine prototype with no tg/peer:
+  // _runScheduledBackup must name the skip and re-arm instead of forgetting.
+  engine.backupNow = async function () {
+    const { runBackupNow } = require('../src/engine/engine-ops.js');
+    return runBackupNow(this);
+  };
+  engine.tg = null;
+  Object.defineProperty(engine, '_masterKey', { value: Buffer.alloc(32, 1), writable: true, configurable: true });
+  engine._serial = (fn) => fn();
+  engine._scheduleBackup();
+  assert.ok(engine._backupDeadlineTimer, 'teto armado');
+  engine._runScheduledBackup('ceiling');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(logs.some((l) => /Backup pulado: peer\/masterKey ausentes/.test(l)), `skip nomeado esperado: ${JSON.stringify(logs)}`);
+  assert.ok(logs.some((l) => /\[backup\] scheduled cause=ceiling persisted=false/.test(l)), 'resultado nomeado');
+  assert.notEqual(engine._backupPendingSince, null, 'pendencia mantida apos skip');
+  assert.ok(engine._backupDeadlineTimer || engine._backupTimer, 'retry rearmado');
+  if (engine._backupTimer) clearTimeout(engine._backupTimer);
+  if (engine._backupDeadlineTimer) clearTimeout(engine._backupDeadlineTimer);
+  engine._backupTimer = null;
+  engine._backupDeadlineTimer = null;
+  engine._backupPendingSince = null;
+});
+
+test('teto vence e persiste: sucesso nomeado limpa a pendencia sem rearme', async () => {
+  const engine = scheduleHarness();
+  const logs = [];
+  engine.log = (...args) => logs.push(args.join(' '));
+  engine.dataDir = require('node:os').tmpdir();
+  engine.config = { lastBackupMsgId: 100 };
+  engine.index = { rev: 9, toJSON: () => ({ rev: 9, nodes: [], meta: {} }) };
+  engine.tg = {
+    peer: {},
+    async backupIndex() { return 101; },
+    async findLatestIndex(id) { return { msgId: id, same: true }; },
+  };
+  Object.defineProperty(engine, '_masterKey', { value: Buffer.alloc(32, 2), writable: true, configurable: true });
+  Object.defineProperty(engine, '_vaultEpoch', { value: 1, writable: true, configurable: true });
+  engine._serial = (fn) => fn();
+  engine._syncBeforeBackup = async () => true;
+  engine.saveConfig = () => {};
+  engine.syncCoordinator = { writeBase: () => {}, applyRemote: () => {} };
+  engine.backupNow = function () {
+    const { runBackupNow } = require('../src/engine/engine-ops.js');
+    return runBackupNow(engine);
+  };
+  engine._scheduleBackup();
+  engine._runScheduledBackup('ceiling');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(logs.some((l) => /Índice salvo/.test(l)), `salvamento nomeado: ${JSON.stringify(logs)}`);
+  assert.ok(logs.some((l) => /persisted=true/.test(l)), 'persistido nomeado');
+  assert.equal(engine._backupPendingSince, null, 'pendencia limpa apos salvar');
 });
