@@ -89,6 +89,7 @@ export class Engine {
   index: IndexStore;
   mounter: Mounter;
   _nativeMount: NativeMountController | null;
+  _onTransfersChanged: (() => void) | null;
   _updateController: UpdateController | null;
   miniaturas: MiniaturasType;
   pastas: FolderChannelSync;
@@ -186,6 +187,7 @@ export class Engine {
     const initialCacheDir = this.config.pastaCache || this.config.cacheDir || path.join(this.dataDir, 'cache');
     this.mounter = new Mounter({ rclonePath: options.rclonePath, cacheDir: initialCacheDir, log: this.log });
     this._nativeMount = options.nativeMount ?? null;
+    this._onTransfersChanged = null;
     this._updateController = options.updateController ?? null;
     this.mounter.onUnexpectedExit = () => { this.miniaturas.parar(); this.log('A unidade foi desmontada inesperadamente.'); this._emit(); };
     this.miniaturas = new Miniaturas({
@@ -233,6 +235,7 @@ export class Engine {
 
   _api(): { apiId: string; apiHash: string; source: string } | null { return resolveApiCredentials(this.config); }
   setNativeMount(controller: NativeMountController | null): void { this._nativeMount = controller; }
+  setOnTransfersChanged(fn: (() => void) | null): void { this._onTransfersChanged = fn; }
   /** Wires the updater so the pre-release toggle can take effect without a restart. */
   setUpdateController(controller: UpdateController | null): void { this._updateController = controller; }
   _configuredMountMode(): string { return process.platform === 'win32' ? 'cfapi' : String(this.config.modoMontagem || this.config.mountMode || 'auto'); }

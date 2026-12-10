@@ -75,7 +75,7 @@ test('DriveServer respeita estritamente maxUploads e setMaxUploads dinâmico', a
   );
   assert.deepEqual(codes, [201, 201, 201, 201, 201]);
   assert.equal(peakActive, 2, 'envios simultâneos respeitam maxUploads');
-  assert.equal(peakTracked, 5, 'PUTs enfileirados têm tracker visível antes do slot');
+  assert.equal(peakTracked, 5, 'redesenho P0: tracker unico visivel desde a admissao (aguardando-cripto/pausado); pico de ENVIO e o limitado');
 
   peakActive = 0;
   peakTracked = 0;
@@ -85,7 +85,7 @@ test('DriveServer respeita estritamente maxUploads e setMaxUploads dinâmico', a
   );
   assert.deepEqual(codes2, [201, 201, 201]);
   assert.equal(peakActive, 1);
-  assert.equal(peakTracked, 3, 'com limite 1 os 3 PUTs aparecem rastreados (1 enviando + 2 na fila)');
+  assert.equal(peakTracked, 3, 'redesenho: com limite 1 os 3 PUTs aparecem rastreados (1 enviando + demais aguardando/pausados)');
 });
 
 test('Engine propaga transfersSimultaneas para DriveServer.setMaxUploads', async (t) => {

@@ -7,7 +7,7 @@ import { PLAIN_BLOCK_SIZE } from '../crypto';
 import { parentOf } from '../index-store';
 import type { IndexNode } from '../index-store';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { DriveContext, PutPartMeta, PutState } from './types';
+import type { DriveContext, IsCancelledFn, PutPartMeta, PutState } from './types';
 
 // Default chunk size for NEW uploads comes from webdav/constants (single source).
 // Legacy files already on Telegram were split at PART_PLAIN_MAX (1800 blocks ~ 1.8 GB).
@@ -125,19 +125,32 @@ function processIncomingChunk(ctx: DriveContext, req: IncomingMessage, state: Pu
   }
 }
 
-function receivePutBody(ctx: DriveContext, req: IncomingMessage, state: PutState): Promise<void> {
+function receivePutBody(ctx: DriveContext, req: IncomingMessage, state: PutState, isCancelled?: IsCancelledFn): Promise<void> {
   return new Promise((resolve, reject) => {
     let settled = false;
     const hash = crypto.createHash('sha256');
     const fail = (err: unknown): void => {
       if (settled) return;
       settled = true;
+      if (offCancel) offCancel();
       reject(err);
     };
     const abortErr = (): Error => Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
+    // UI cancel (isCancelled.cancel) destroys req/res; Node 24 emits 'close'
+    // with complete===undefined and 'aborted' may never fire, leaving this
+    // await parked forever (license + tracker held). The onCancel listener
+    // is the deterministic settle path; req events remain as socket backup.
+    let offCancel: (() => void) | null = null;
+    if (isCancelled && typeof isCancelled.onCancel === 'function') {
+      offCancel = isCancelled.onCancel(() => fail(abortErr()));
+    }
     req.on('error', fail);
     req.on('aborted', () => fail(abortErr()));
+    // Truncated abort (C1): 'close' before 'end' with incomplete body must
+    // fail the receive. Guard on req.complete===false only; normal completion
+    // sets complete=true and 'end' settles first. Socket close is the signal.
     req.on('close', () => { if (!req.complete) fail(abortErr()); });
+    req.socket?.once?.('close', () => { if (!req.complete) fail(abortErr()); });
     req.on('data', (chunk: Buffer) => {
       if (settled) return;
       try {
@@ -154,16 +167,21 @@ function receivePutBody(ctx: DriveContext, req: IncomingMessage, state: PutState
         state.cur = null;
         finalizePutPart(lastPart, state);
         state.contentSha256 = hash.digest('hex');
-        Promise.all(state.ends).then(() => { settled = true; resolve(); }, fail);
+        Promise.all(state.ends).then(() => {
+          if (settled) return;
+          settled = true;
+          if (offCancel) offCancel();
+          resolve();
+        }, fail);
       } catch (err) { fail(err); }
     });
   });
 }
 
-export async function receiveAndEncryptPut(ctx: DriveContext, req: IncomingMessage, state: PutState): Promise<void> {
+export async function receiveAndEncryptPut(ctx: DriveContext, req: IncomingMessage, state: PutState, isCancelled?: IsCancelledFn): Promise<void> {
   state.partSizeMib = Math.round(partTargetBytes(ctx) / (1024 * 1024));
   try {
-    await receivePutBody(ctx, req, state);
+    await receivePutBody(ctx, req, state, isCancelled);
     ctx.log(`Recebido+cifrado ${req.url || ''}: plain=${state.totalPlain} B enc=${state.totalEnc} B partes=${state.partsMeta.length}`);
   } catch (e) {
     // A failed part stream may still be flushing buffered blocks: destroy the
@@ -184,9 +202,8 @@ export async function receiveAndEncryptPut(ctx: DriveContext, req: IncomingMessa
     await Promise.allSettled(state.ends);
     throw e;
   } finally {
-    // Tracker único reutilizado como uploadTracker pelo handlePut: quem desrastreia
-    // é runUploadWithSlot ao concluir o envio; se o PUT falhar antes do upload,
-    // uploadEncryptedParts/handlePutFailure desrastream o mesmo objeto via tracker alocado.
+    // Tracker unico reutilizado como uploadTracker: quem desrastreia e a fase
+    // de upload; falha/cancel aqui e coberto pelo finally de handlePut.
     if (!state.uploadTracker || state.uploadTracker !== state.recvAt) ctx._untrack(state.recvAt);
   }
 }

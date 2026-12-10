@@ -66,6 +66,7 @@ function makeContext(currentNode, onPutFile, flags = {}) {
     getVaultEpoch: () => 1,
     getPartSizeMib: () => 1,
     preserveReplacedParts: flags.preserve === true,
+    uploads: { acquire: async () => ({}), acquireSendSlot: async () => ({}), release() {} },
     _track: () => ({ id: 't', started: Date.now(), manualPaused: false, paused: false, speedBps: 0, set() {} }),
     registerTransferControl() {},
     _tmpInUse: new Set(),

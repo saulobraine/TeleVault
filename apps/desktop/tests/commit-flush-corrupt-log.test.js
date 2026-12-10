@@ -116,6 +116,7 @@ test('flush da fila pós-commit com journal corrompido nomeia a corrupção no l
     getMasterKey: () => Buffer.alloc(32, 1),
     getVaultEpoch: () => 1,
     getPartSizeMib: () => 1,
+    uploads: { acquire: async () => ({}), acquireSendSlot: async () => ({}), release() {} },
     _track: () => makeTracker(),
     registerTransferControl() {},
     _tmpInUse: new Set(),

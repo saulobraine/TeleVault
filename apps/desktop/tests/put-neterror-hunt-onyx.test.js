@@ -247,6 +247,7 @@ test('2. late 412 during upload: no commit, rollback scoped to this attempt only
     getMasterKey: () => Buffer.alloc(32, 1),
     getVaultEpoch: () => 1,
     getPartSizeMib: () => 1,
+    uploads: { acquire: async () => ({}), acquireSendSlot: async () => ({}), release() {} },
     _track: () => ({ id: 'transfer-1', started: Date.now(), manualPaused: false, paused: false, speedBps: 0, set() {} }),
     registerTransferControl() {},
     _tmpInUse: new Set(),

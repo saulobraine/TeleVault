@@ -328,6 +328,7 @@ export class ApplicationBootstrap {
       onStateChange: () => this._sendState(engine.state()),
     });
     engine.setNativeMount?.(this._cfapi);
+    engine.setOnTransfersChanged?.(() => this._cfapi?.notifyTransfersChanged());
 
     this._driveOpener = new DriveTargetOpener(engine);
     this._autoStart = new AutoStartService((line) => this._log(line));

@@ -86,6 +86,7 @@ export function setSimultaneousTransfers(engine: Engine, n: unknown): number {
     engine.server.setMaxUploads(next);
   }
   engine.vfsDrainer.notifyConcurrencyChange();
+  engine._onTransfersChanged?.();
   engine.saveConfig(engine.config);
   engine._emit();
   return next;

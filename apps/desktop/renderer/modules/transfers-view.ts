@@ -206,23 +206,30 @@ namespace TeleVaultUI {
       downloads: TransferActivityItem[],
       errors: TransferActivityItem[],
     ): void {
-      this._dom.setText('nActiveTransfers', `${active.length} ativa${active.length === 1 ? '' : 's'}`);
+      // ATIVAS = running work only (enviando !queued, or baixando in progress);
+      // aguardando-cripto / queued-PUTs are admitted queue, shown separately.
+      const runningActive = active.filter((a) => a.type !== 'enviando' || !a.queued);
+      this._dom.setText('nActiveTransfers', `${runningActive.length} ativa${runningActive.length === 1 ? '' : 's'}`);
       const pending = Math.max(0, Number(state.telemetry?.pendingSyncCount) || 0);
       this._dom.setText('nPendingSync', `${pending} para sincronizar`);
       this._dom.toggleHidden('pendingSyncPill', pending <= 0);
       this._dom.setText('transfConcurrencyLabel', `${state.transfersSimultaneas || 4} simultâneas`);
       this._dom.setText('ftAll', `Todas (${active.length + history.length})`);
-      this._dom.setText('ftUploads', `Uploads (${uploads.length})`);
+      // Badge counts only running uploads (mirrors telemetry activeUploads); queued
+      // PUTs stay visible in the Queued KPI below instead of inflating this tab.
+      const activeUploads = uploads.filter((a) => !a.queued).length;
+      const queuedUploadItems = uploads.length - activeUploads;
+      this._dom.setText('ftUploads', queuedUploadItems > 0 ? `Uploads (${activeUploads} ativos · ${queuedUploadItems} na fila)` : `Uploads (${activeUploads})`);
       this._dom.setText('ftDownloads', `Downloads (${downloads.length})`);
       this._dom.setText('ftCompleted', `Concluídas (${history.length})`);
       this._dom.setText('ftErrors', `Erros (${errors.length})`);
 
       const speed = Number(state.telemetry?.transferSpeedBps) || 0;
       const queued = Number(state.telemetry?.queuedUploads) || pending;
-      this._dom.setText('kpiTransfActive', String(active.length));
+      this._dom.setText('kpiTransfActive', String(runningActive.length));
       this._dom.setText('kpiTransfSpeed', `${Formatters.bytes(speed)}/s`);
       this._dom.setText('kpiTransfDone', String(history.length));
-      this._dom.setText('kpiTransfQueued', String(queued));
+      this._dom.setText('kpiTransfQueued', String(Math.max(queued, queuedUploadItems)));
     }
 
     private _filterItems(

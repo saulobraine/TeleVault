@@ -7,6 +7,7 @@ import { CfApiSyncBridge, joinSyncRoot } from './sync-bridge';
 import type { LocalEvent, LocalEventKind, PlaceholderStateApi, UploadBridge, WatchFs } from './sync-bridge';
 import { SyncStateTracker, toCfInSyncState } from './sync-state';
 import { SyncRootWatcher } from './watcher';
+import { clampTransfers } from '../tuning';
 
 export type SidecarLifecycleEvent =
   | { event: 'fileClosed'; path: string; modified?: boolean; deleted?: boolean; isPlaceholder?: boolean }
@@ -26,6 +27,9 @@ export interface CfApiLifecycleConfig {
   dedupWindowMs?: number;
   maxDepth?: number;
   debounceMs?: number;
+  /** Live cap of simultaneous bridge passes; excess events wait in FIFO. */
+  getMaxConcurrent?: () => number;
+  maxConcurrent?: number;
   isPlaceholder?: (filePath: string) => Promise<boolean | null>;
   suppressed?: { isSuppressed(relPath: string): boolean };
 }
@@ -57,6 +61,7 @@ export interface CfApiLifecycleStatus {
   readonly pendingOps: number;
   readonly lastRetry: number | null;
   readonly busy: boolean;
+  readonly queuedEvents: number;
 }
 
 /** Owns the watcher, the bridge and the retry timer for one mounted SyncRoot. */
@@ -75,6 +80,7 @@ export class CfApiLifecycle {
   private _scanExclusive = false;
   private readonly _deferredEvents: Array<{ event: LocalEvent; fromSidecar: boolean }> = [];
   private readonly _preStartEvents: LocalEvent[] = [];
+  private readonly _waitingEvents: Array<{ event: LocalEvent; fromSidecar: boolean; resolve: (v: boolean) => void }> = [];
 
   constructor(cfg: CfApiLifecycleConfig) {
     this._cfg = cfg;
@@ -123,6 +129,7 @@ export class CfApiLifecycle {
     this._running = false;
     this._watcher.stop();
     this._deferredEvents.length = 0;
+    for (const waiting of this._waitingEvents.splice(0)) waiting.resolve(false);
     if (this._retryTimer) {
       clearInterval(this._retryTimer);
       this._retryTimer = null;
@@ -137,13 +144,19 @@ export class CfApiLifecycle {
       pendingOps: this._tracker.pendingPaths().length,
       lastRetry: this._lastRetry,
       busy: this.hasInFlightWork(),
+      queuedEvents: this._waitingEvents.length + this._deferredEvents.length,
     };
   }
 
   hasInFlightWork(): boolean {
     // Dirty-but-idle paths are handled by retryPending and must not starve the
     // periodic reconciliation of unrelated files.
-    return this._inFlight.size > 0 || this._scanExclusive;
+    return this._inFlight.size > 0 || this._waitingEvents.length > 0 || this._scanExclusive;
+  }
+
+  /** Wakes FIFO waiters after the live limit rises (mirrors VfsDirtyDrainer). */
+  notifyConcurrencyChange(): void {
+    this._drainWaiting();
   }
 
   hasPendingPath(path: string): boolean {
@@ -249,6 +262,13 @@ export class CfApiLifecycle {
     if (fromSidecar && event.kind !== 'create') {
       this._watcher.acknowledgeExternalEvent(event.kind, event.path, event.fromPath);
     }
+    // Producer cap (P0): at most transfersSimultaneas bridge passes run at
+    // once; excess events wait FIFO instead of opening unbounded PUTs.
+    if (this._inFlight.size >= this._maxConcurrent()) {
+      return new Promise<boolean>((resolve) => {
+        this._waitingEvents.push({ event, fromSidecar, resolve });
+      });
+    }
     return this._track(event);
   }
 
@@ -261,9 +281,24 @@ export class CfApiLifecycle {
         this._cfg.log('CfApi sync:', event.kind, event.path, (e as Error).message);
         return false;
       })
-      .finally(() => { this._inFlight.delete(task); });
+      .finally(() => {
+        this._inFlight.delete(task);
+        this._drainWaiting();
+      });
     this._inFlight.add(task);
     return task;
+  }
+
+  private _maxConcurrent(): number {
+    const raw = this._cfg.getMaxConcurrent ? this._cfg.getMaxConcurrent() : this._cfg.maxConcurrent;
+    return clampTransfers(raw);
+  }
+
+  private _drainWaiting(): void {
+    while (this._running && !this._scanExclusive && this._waitingEvents.length > 0 && this._inFlight.size < this._maxConcurrent()) {
+      const next = this._waitingEvents.shift()!;
+      void this._track(next.event).then(next.resolve);
+    }
   }
 
   private _retry(): void {

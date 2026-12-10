@@ -6,12 +6,12 @@ import { baseOf, partTag } from '../index-store';
 import type { ChatRef, IndexPart } from '../index-store';
 import { indexNodeVersionToken } from '../index-store/version';
 import { validatePutTarget, receiveAndEncryptPut, cleanupPutParts } from './put-receive';
-import { uploadEncryptedParts, rollbackUploadedParts, createCheckpointStore } from './put-upload';
+import { uploadEncryptedParts, acquireUploadSlot, rollbackUploadedParts, createCheckpointStore } from './put-upload';
 import { checkpointPartsToIndexParts } from './upload-checkpoint';
 import { deleteOrphanParts } from './orphans';
 import { OrphanDeleteJournal } from './orphan-journal';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { DriveContext, ErrorLike, IsCancelledFn, PutState } from './types';
+import type { DriveContext, ErrorLike, IsCancelledFn, PutState, UploadSlot } from './types';
 
 function isCancellationFailure(err: unknown, isCancelled: IsCancelledFn): boolean {
   if (isCancelled()) return true;
@@ -325,34 +325,70 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     cancel: () => triggerAbort(true),
   });
 
-  // Rastreabilidade imediata (contrato upload-concurrency): o tracker
-  // 'recebendo' nasce na entrada do PUT (acima) e é CONVERTIDO (mesmo objeto,
-  // sem duplicar na fila) p/ 'aguardando-cripto' enquanto espera a licença;
-  // ao licenciar, volta a 'recebendo' e a cifracao comeca. Assim o 5o PUT
-  // enfileirado fica visível antes de cifrar, sem tracker fantasma extra.
-  const cryptoWait = state.recvAt as unknown as Record<string, unknown>;
-  cryptoWait.type = 'enviando';
-  cryptoWait.phase = 'aguardando-cripto';
-  ctx.onActivity();
-  const releaseCrypto = typeof ctx.uploads?.acquireCrypto === 'function'
-    ? await ctx.uploads.acquireCrypto()
-    : () => {};
-  // Licenciado: o mesmo tracker segue como 'enviando' ate o fim do PUT
-  // (runUpload reutiliza via uploadTracker) — nasce 1x, morre 1x no server.
-  state.uploadTracker = state.recvAt;
-  state.recvAt.total = state.totalEnc || state.recvAt.total;
-  ctx.onActivity();
+  // Gates (P0 redesign): phase 1 (receive+encrypt) is bounded by the 2x
+  // crypto license so encryption can run ahead of sends; phase 2 (upload)
+  // is admitted against transfersSimultaneas via acquireSendSlot — at the
+  // limit, encrypted PUTs park FIFO paused instead of holding a send slot.
+  // ponytail: 'recebendo' tracker exists pre-license (created at admission);
+  // encrypted-but-not-sending PUTs stay bounded because the producer (CfApi
+  // lifecycle cap / IPC worker cap) limits how many PUTs start at all.
+  let slot: UploadSlot | null = null;
+  const releaseSlotOnce = (): void => {
+    if (!slot) return;
+    const held = slot;
+    slot = null;
+    ctx.uploads.release(held);
+  };
+  let releaseCrypto: (() => void) | null = null;
+  const releaseCryptoOnce = (): void => {
+    if (!releaseCrypto) return;
+    const held = releaseCrypto;
+    releaseCrypto = null;
+    held();
+  };
   try {
-    await receiveAndEncryptPut(ctx, req, state);
-    // Release the crypto license as soon as encryption ends, BEFORE waiting
-    // for an upload slot. Holding it across uploadEncryptedParts (which
-    // acquires a slot first) lets parked PUTs exhaust all 2*transfers
-    // licenses while merely queued for send: new PUTs then cannot encrypt
-    // at all, and the queued holders never finish — mutual stall. The
-    // license bounds concurrent encryption only; upload concurrency stays
-    // bounded by the slot pool.
-    releaseCrypto();
-    const transfer = await uploadEncryptedParts(ctx, reqPath, state, isCancelled);
+    // Crypto license first (2x transfers): visible as aguardando-cripto while
+    // contended; cancellable so a queued cancel drops the waiter (no ghost).
+    const cryptoWait = state.recvAt as unknown as Record<string, unknown>;
+    cryptoWait.type = 'enviando';
+    cryptoWait.phase = 'aguardando-cripto';
+    ctx.onActivity();
+    try {
+      releaseCrypto = typeof ctx.uploads?.acquireCrypto === 'function'
+        ? await ctx.uploads.acquireCrypto(isCancelled)
+        : () => {};
+    } catch (e) {
+      ctx._untrack?.(state.recvAt);
+      throw e;
+    }
+    state.uploadTracker = state.recvAt;
+    cryptoWait.phase = 'recebendo';
+    ctx.onActivity();
+    await receiveAndEncryptPut(ctx, req, state, isCancelled);
+    releaseCryptoOnce();
+    // Send admission (P0 redesign): encrypt ran ahead under the 2x crypto
+    // license; now admission against transfersSimultaneas. Below the live
+    // limit the slot is granted at once; at/above it this PUT parks FIFO as
+    // a visible paused upload (queued/paused, no slot, no crypto license)
+    // and wakes when a slot frees or the limit rises (setLimit->drain).
+    const sendWait = state.uploadTracker!;
+    sendWait.queued = true;
+    sendWait.paused = true;
+    ctx.onActivity();
+    // ponytail: symmetric guard to acquireCrypto above — legacy ctx fakes
+    // expose only acquire(); fall back to it (cancellable) instead of
+    // crashing on undefined. Real UploadPool always has acquireSendSlot.
+    slot = typeof ctx.uploads?.acquireSendSlot === 'function'
+      ? await ctx.uploads.acquireSendSlot(isCancelled)
+      : await acquireUploadSlot(ctx, isCancelled);
+    sendWait.queued = false;
+    sendWait.paused = false;
+    let transfer: Awaited<ReturnType<typeof uploadEncryptedParts>>;
+    try {
+      transfer = await uploadEncryptedParts(ctx, reqPath, state, isCancelled, slot);
+    } finally {
+      slot = null; // ownership transferred: uploadEncryptedParts released it in its finally (success or failure)
+    }
     if (isCancelled()) throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
     if (ctx.getVaultEpoch() !== startEpoch || !ctx.getMasterKey()) {
       throw Object.assign(new Error('O cofre foi bloqueado ou alterado durante o envio.'), { code: 'ELOCKED' });
@@ -375,6 +411,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
       await cleanupCasConflict(ctx, reqPath, state);
       res.writeHead(412);
       res.end('A versão remota mudou durante o envio; a cópia local foi mantida como conflito.');
+      releaseSlotOnce();
       return;
     }
     const oldParts = ctx.index.putFile(reqPath, {
@@ -409,6 +446,14 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     }
     throw e;
   } finally {
+    releaseSlotOnce();
+    releaseCryptoOnce();
+    // Safety net for paths that never reach the upload phase (cancel/failure
+    // during encryption or send-paused wait, where put-receive's finally
+    // skips the reused tracker): releaseCrypto is idempotent; the tracker
+    // untrack is a membership check so the upload phase's own _untrack
+    // stays exactly 1x. ?. required (some harnesses omit _untrack).
+    if (state.uploadTracker && ctx.active?.has?.(state.recvAt.id)) ctx._untrack?.(state.recvAt);
     fileKey.fill(0);
     state.fileKey.fill(0);
     cleanupPutParts(ctx, state.partsMeta);
