@@ -344,12 +344,15 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
   ctx.onActivity();
   try {
     await receiveAndEncryptPut(ctx, req, state);
-    let transfer: Awaited<ReturnType<typeof uploadEncryptedParts>>;
-    try {
-      transfer = await uploadEncryptedParts(ctx, reqPath, state, isCancelled);
-    } finally {
-      releaseCrypto();
-    }
+    // Release the crypto license as soon as encryption ends, BEFORE waiting
+    // for an upload slot. Holding it across uploadEncryptedParts (which
+    // acquires a slot first) lets parked PUTs exhaust all 2*transfers
+    // licenses while merely queued for send: new PUTs then cannot encrypt
+    // at all, and the queued holders never finish — mutual stall. The
+    // license bounds concurrent encryption only; upload concurrency stays
+    // bounded by the slot pool.
+    releaseCrypto();
+    const transfer = await uploadEncryptedParts(ctx, reqPath, state, isCancelled);
     if (isCancelled()) throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
     if (ctx.getVaultEpoch() !== startEpoch || !ctx.getMasterKey()) {
       throw Object.assign(new Error('O cofre foi bloqueado ou alterado durante o envio.'), { code: 'ELOCKED' });
