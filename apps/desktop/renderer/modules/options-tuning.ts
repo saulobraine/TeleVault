@@ -20,6 +20,7 @@ namespace TeleVaultUI {
     { id: 'optIncreaseFactor', key: 'increaseFactor', def: 1.5 },
     { id: 'optDecayFactor', key: 'decayFactor', def: 0.5 },
     { id: 'optDecayEvery', key: 'decayEvery', def: 10 },
+    { id: 'optPartSendTimeout', key: 'partSendTimeoutMs', def: 45, scale: 1000 },
     { id: 'optReadParallelism', key: 'readParallelism', def: 4 },
     { id: 'optWriteParallelism', key: 'writeParallelism', def: 4 },
     { id: 'optMsgCacheTtl', key: 'msgCacheTtlMs', def: 30, scale: 60000 },
@@ -40,7 +41,7 @@ namespace TeleVaultUI {
     envio: ['optLanes', 'optPartSize'],
     cadencia: [
       'optMinInterval', 'optStartInterval', 'optMaxInterval', 'optFloodInterval', 'optFloodMargin',
-      'optJitter', 'optCooldown', 'optIncreaseFactor', 'optDecayFactor', 'optDecayEvery',
+      'optJitter', 'optCooldown', 'optIncreaseFactor', 'optDecayFactor', 'optDecayEvery', 'optPartSendTimeout',
     ],
     leitura: ['optReadParallelism', 'optWriteParallelism', 'optMsgCacheTtl'],
     prewarm: ['optPrewarmWorkers', 'optPrewarmMaxFiles', 'optPrewarmMaxQueue', 'optPrewarmBatch'],

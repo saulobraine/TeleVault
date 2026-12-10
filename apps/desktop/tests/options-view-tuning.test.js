@@ -288,6 +288,8 @@ test('paridade dos espelhos de tuning: todo campo do main existe no renderer e n
     increaseFactor: [1, 10],
     decayFactor: [0, 1],
     decayEvery: [1, 100],
+    // HTML trabalha em segundos (scale 1000): 5..300 s espelham o clamp 5000..300000 ms do main.
+    partSendTimeoutMs: [5000, 300000],
     readParallelism: [1, 16],
     writeParallelism: [1, 16],
     // HTML trabalha em minutos (scale 60000): aceita 1..1440 min, o main aceita 1000..Infinity ms.
