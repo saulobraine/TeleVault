@@ -218,6 +218,11 @@ export async function shutdownEngine(engine: Engine): Promise<void> {
   if (engine.index.rev && engine._backupTimer) {
     clearTimeout(engine._backupTimer);
     engine._backupTimer = null;
+    if (engine._backupDeadlineTimer) {
+      clearTimeout(engine._backupDeadlineTimer);
+      engine._backupDeadlineTimer = null;
+    }
+    engine._backupPendingSince = null;
     await engine.backupNow().catch(() => {});
   }
   try { engine.index.saveNow(); await engine.index.flushSave(); } catch {}
