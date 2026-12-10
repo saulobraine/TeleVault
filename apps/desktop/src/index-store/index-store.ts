@@ -317,12 +317,14 @@ export class IndexStore {
 
   _insert(node: IndexNode): void {
     const k = keyOf(node.path);
-    // Parent key derived from the normalized key by substring: re-normalizing
-    // the parent path per node is O(depth^2) chars on deep documents.
+    // Parent key derived from the normalized key by substring. ponytail:
+    // parentPath (a second full normalizePath) is only needed on the
+    // mkdirp fallback — computing it per node made deep-chain inserts
+    // O(depth^2) in normalizePath cost (20k chain ~22s; parent exists in
+    // every bulk load/copy/move path, so the fast path stays O(len(path))).
     const parentIdx = k.lastIndexOf('/');
     const pk = parentIdx <= 0 ? '/' : k.slice(0, parentIdx);
-    const parentPath = parentOf(node.path);
-    if (!this._nodes.has(pk)) this.mkdirp(parentPath, true);
+    if (!this._nodes.has(pk)) this.mkdirp(parentOf(node.path), true);
     this._nodes.set(k, node);
     this._children.get(pk)!.add(k);
     if (node.type === 'dir' && !this._children.has(k)) this._children.set(k, new Set());

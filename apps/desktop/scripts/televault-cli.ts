@@ -637,7 +637,7 @@ class CliStreamingPartPayload implements StreamingPartPayload {
       throw Object.assign(new Error('stream da parte ja consumido'), { code: 'EINVAL', retryable: false });
     }
     this.streamConsumed = true;
-    const stream = fs.createReadStream(this.tmpPartPath, { highWaterMark: 64 * 1024 });
+    const stream = fs.createReadStream(this.tmpPartPath, { highWaterMark: 256 * 1024 }); // ponytail: 256KiB (was 64KiB) — drain iterates 4x fewer chunks; bytes/order unchanged
     for await (const chunk of stream) {
       const buffer = chunk as Buffer;
       this.bytesRead += buffer.length;
