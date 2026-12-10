@@ -44,6 +44,27 @@ function baseDeps(dir, storage) {
   };
 }
 
+const { writeChunksWithBackpressure } = require('../scripts/televault-cli');
+
+test('H3: erro de escrita durante o drain rejeita (nao vira uncaughtException)', { timeout: 15000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-cli-dl-h3-'));
+  try {
+    const file = path.join(dir, 'nope', 'x.bin'); // dir inexistente: open falha lazy
+    const bad = fs.createWriteStream(file);
+    async function* gen() {
+      yield Buffer.alloc(2048);
+      yield Buffer.alloc(2048);
+      yield Buffer.alloc(2048);
+    }
+    await assert.rejects(
+      () => writeChunksWithBackpressure(bad, gen()),
+      (err) => err.code === 'ENOENT',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 function silentStorage(payload) {
   return {
     peer: { channelId: 1n, accessHash: 2n },

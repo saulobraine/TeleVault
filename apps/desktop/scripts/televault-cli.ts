@@ -1005,18 +1005,57 @@ export async function writeChunksWithBackpressure(
   pathName = '',
 ): Promise<number> {
   let written = 0;
-  const iterator = chunks[Symbol.asyncIterator]();
-  for (;;) {
-    let step: IteratorResult<Buffer>;
-    if (idleMs > 0) {
-      step = await nextWithIdle(iterator, idleMs, pathName);
-    } else {
-      step = await iterator.next();
+  // H3: a stream error outside the awaited drain window (lazy open/flush)
+  // must reject here, never surface as uncaughtException or phantom bytes.
+  // events.once(stream, 'drain') only rejects on 'error' while awaited.
+  let streamError: Error | null = null;
+  const onError = (err: Error): void => { if (!streamError) streamError = err; };
+  stream.on('error', onError);
+  try {
+    const iterator = chunks[Symbol.asyncIterator]();
+    for (;;) {
+      if (streamError) throw streamError;
+      let step: IteratorResult<Buffer>;
+      if (idleMs > 0) {
+        step = await nextWithIdle(iterator, idleMs, pathName);
+      } else {
+        step = await iterator.next();
+      }
+      if (step.done) break;
+      if (streamError) throw streamError;
+      written += step.value.length;
+      if (!stream.write(step.value)) await once(stream, 'drain');
+      if (streamError) throw streamError;
     }
-    if (step.done) break;
-    written += step.value.length;
-    if (!stream.write(step.value)) await once(stream, 'drain');
+  } finally {
+    stream.off('error', onError);
   }
+  // Settle: lazy-open/flush errors can land after the last write returns but
+  // before bytes hit disk (Windows open is async and unbounded here). Wait
+  // bounded for the first of error/finish/close; a healthy mid-download
+  // stream (caller ends it later) times out fast and resolves normally —
+  // the caller owns final flush (runDownload end+error handler).
+  if (!streamError) {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        stream.off('error', done);
+        stream.off('finish', done);
+        stream.off('close', done);
+        resolve();
+      };
+      const timer = setTimeout(done, 250);
+      if (typeof timer.unref === 'function') timer.unref();
+      stream.on('error', onError);
+      stream.once('finish', done);
+      stream.once('close', done);
+    });
+    stream.off('error', onError);
+  }
+  if (streamError) throw streamError;
   return written;
 }
 
