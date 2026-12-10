@@ -49,7 +49,11 @@ export interface StreamingPartPayload {
 }
 /** Opens a fresh lazy stream per attempt (retry re-opens). */
 export interface StreamingPartReader { openPart(plan: UploadPartPlan): Promise<StreamingPartPayload>; }
-export interface StreamingPartSender { sendPartStream(plan: UploadPartPlan, payload: StreamingPartPayload): Promise<{ msgId: number }>; }
+export interface StreamingPartSender {
+  sendPartStream(plan: UploadPartPlan, payload: StreamingPartPayload): Promise<{ msgId: number }>;
+  /** Optional post-send integrity check (same contract as PartSender.verifyPart); throwing rejects the part before checkpoint/commit. */
+  verifyPartStream?(plan: UploadPartPlan, payload: StreamingPartPayload, msgId: number): Promise<void>;
+}
 /** Deletes already-sent parts (rollback on explicit cancel / stale resume). */
 export interface PartDeleter { deleteParts(parts: readonly CompletedPart[]): Promise<void>; }
 /** Atomic per-key checkpoint persistence used for resume across runs. */
@@ -349,6 +353,11 @@ export class UploadCore {
     if (hasStreamReader !== hasStreamSender) {
       throw new TypeError('streamReader e streamSender devem ser informados juntos.');
     }
+    const hasBytePort = Boolean(deps.reader || deps.sender);
+    const hasStreamPort = hasStreamReader || hasStreamSender;
+    if (hasBytePort && hasStreamPort) {
+      throw new TypeError('reader/sender e streamReader/streamSender nao podem coexistir; informe um unico par de portas.');
+    }
     const hasBytePair = Boolean(deps.reader && deps.sender);
     if (!hasBytePair && !hasStreamReader) {
       throw new TypeError('UploadCore requer reader+sender ou streamReader+streamSender.');
@@ -591,6 +600,7 @@ export class UploadCore {
           'Stream da parte ' + plan.partIndex + ' entregou ' + payload.bytesRead + ' de ' + plan.encSize + ' bytes.',
         );
       }
+      if (this.streamSender!.verifyPartStream) await this.streamSender!.verifyPartStream(plan, payload, msgId);
       return { partIndex: plan.partIndex, msgId, plainSize: plan.plainSize, encSize: plan.encSize };
     } finally {
       await this.closePayloadQuietly(payload);
@@ -659,27 +669,31 @@ export class UploadCore {
   }
 
   private async persistCheckpointDelta(state: UploadRunState): Promise<void> {
-    const newParts = sortedCompleted(state.completedByIndex).filter(
-      (part) => !state.persistedIndexes.has(part.partIndex),
-    );
-    if (newParts.length === 0) return;
     const deltaStore = this.checkpointDeltaStore!;
     const key = state.request.checkpointKey;
-    const delta: UploadCheckpointDelta = {
-      version: 1,
-      checkpointKey: key,
-      totalPlainSize: state.request.totalPlainSize,
-      partSizeBytes: state.partSizeBytes,
-      contentDigest: state.request.contentDigest,
-      newParts,
-    };
-    state.checkpointQueue = state.checkpointQueue.then(() => deltaStore.appendCheckpointDelta(key, delta));
+    // Compute the delta inside the serialized queue: concurrent workers must
+    // not snapshot the same unpersisted indexes before the first append lands.
+    state.checkpointQueue = state.checkpointQueue.then(async () => {
+      const newParts = sortedCompleted(state.completedByIndex).filter(
+        (part) => !state.persistedIndexes.has(part.partIndex),
+      );
+      if (newParts.length === 0) return;
+      const delta: UploadCheckpointDelta = {
+        version: 1,
+        checkpointKey: key,
+        totalPlainSize: state.request.totalPlainSize,
+        partSizeBytes: state.partSizeBytes,
+        contentDigest: state.request.contentDigest,
+        newParts,
+      };
+      await deltaStore.appendCheckpointDelta(key, delta);
+      for (const part of newParts) state.persistedIndexes.add(part.partIndex);
+    });
     try {
       await state.checkpointQueue;
     } catch (error) {
       throw new CheckpointSaveError(error);
     }
-    for (const part of newParts) state.persistedIndexes.add(part.partIndex);
   }
 
   private emitProgress(state: UploadRunState, partIndex?: number): void {

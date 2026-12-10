@@ -152,6 +152,7 @@ export class VaultManager {
     this.deps.saveConfig(cfg);
     this.deps.index.changed();
     this.deps.index.saveNow();
+    await this.deps.index.flushSave(); // P1-2: vault local persistido antes do backupNow
     if (this.deps.hasPeer()) this.deps.backupNow().catch((e) => this.deps.log('Backup inicial do cofre falhou:', (e as Error).message));
     this.deps.audit('VAULT_CONFIG', 'Cofre configurado e desbloqueado', {});
     this.deps.log('Cofre configurado e desbloqueado.');
@@ -181,6 +182,7 @@ export class VaultManager {
     this.remoteLockedIndex = null;
     this.deps.index.fromJSON(data);
     this.deps.index.saveNow();
+    await this.deps.index.flushSave(); // P1-2
     this.deps.writeBaseIndex(data);
     cfg.lastBackupMsgId = remote.msgId;
     if (data.meta?.vault) cfg.vault = data.meta.vault;
@@ -316,6 +318,7 @@ export class VaultManager {
       this.deps.saveConfig(cfg);
       state.configSaved = true;
       this.deps.index.saveNow();
+      await this.deps.index.flushSave(); // P1-2: rewrap persistido antes do backupNow
       this.vaultEpoch++;
       this._swapMasterKey(newKey);
       state.committed = true;

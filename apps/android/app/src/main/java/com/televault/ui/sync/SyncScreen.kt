@@ -67,6 +67,7 @@ import com.televault.ui.model.SyncStatus
 import com.televault.ui.theme.TeleVaultColors
 import com.televault.ui.theme.TeleVaultShapes
 import com.televault.ui.theme.TeleVaultTypography
+import com.televault.ui.theme.TeleVaultSpacing
 
 /** 04 — SyncScreen. Spec: 04-SyncScreen Spec. */
 @Composable
@@ -105,7 +106,7 @@ fun SyncScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(TeleVaultSpacing.ScreenPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item { SyncHero(state, viewModel) }

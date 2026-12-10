@@ -18,6 +18,7 @@ function makeCoordinator({ base, local }) {
     toJSON: () => structuredClone(local),
     fromJSON: (json) => { calls.fromJSON += 1; calls.appliedJson = json; },
     saveNow: () => { calls.saveNow += 1; },
+    flushSave: async () => { calls.flushSave = (calls.flushSave || 0) + 1; },
     changed: () => { calls.changed += 1; },
     stats: () => ({ files: 0, dirs: 0, bytes: 0 }),
   };

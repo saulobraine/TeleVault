@@ -45,7 +45,7 @@ object TeleVaultSpacing {
     /** Espaçamento medium (card padding, section gap) — DEFAULT */
     val GapMedium = Space4 // 16dp
 
-    /** Espaçamento large (screen padding, major section gap) */
+    /** Espaçamento large (major section gap; screen padding is ScreenPadding) */
     val GapLarge = Space6  // 24dp
 
     /** Espaçamento xlarge (page margins, modal padding) */
@@ -87,7 +87,7 @@ object TeleVaultSpacing {
     val BreakpointCompact = 600.dp
 
     /** Medium: 600dp - 840dp (tablet portrait, phone landscape) */
-    val BreakpointMedium = 840.dp
+    val BreakpointMedium = 600.dp
 
     /** Expanded: ≥ 840dp (tablet landscape, desktop) */
     val BreakpointExpanded = 840.dp // same as medium upper bound

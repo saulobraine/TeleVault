@@ -562,7 +562,7 @@ export class SyncJobService {
       item.reason = probe?.exists === false ? 'local-path-vanished-before-upload' : 'ordinary-local-proof-lost';
       return;
     }
-    const planItem = plan.items.find((candidate) => candidate.path.toLowerCase() === item.path.toLowerCase());
+    const planItem = revalidation.expectedByPath.get(item.path.toLowerCase());
     if (!planItem) {
       item.state = 'conflict';
       item.reason = 'plan-item-missing-before-upload';
@@ -734,7 +734,9 @@ export class SyncJobService {
 
   private _touch(job: MutableJob): void {
     job.updatedAt = (this._deps.now ?? Date.now)();
-    try { this._deps.onUpdate?.(this._snapshot(job)); } catch { /* job state must not depend on renderer listeners */ }
+    const onUpdate = this._deps.onUpdate;
+    if (typeof onUpdate !== 'function') return;
+    try { onUpdate(this._snapshot(job)); } catch { /* job state must not depend on renderer listeners */ }
   }
 
   private _trimPlans(): void {

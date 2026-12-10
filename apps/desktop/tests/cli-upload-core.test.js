@@ -1918,3 +1918,105 @@ test('syncjobs: filho morto no meio do item deixa temporarios limitados, sweep z
     );
   });
 });
+// Hook verify do streaming (lote 6/implementacao): verifyPartStream opcional
+// chamado apos validar msgId/bytes e antes de persistir a parte no checkpoint.
+class VerifyingStreamSender {
+  constructor(options = {}) {
+    this.corruptPartIndex = options.corruptPartIndex ?? -1;
+    this.nextMsgId = 6000;
+    this.attemptsByPart = new Map();
+    this.storedByMsgId = new Map();
+    this.sentDigestByPart = new Map();
+    this.verifyCalls = [];
+    this.deletedMsgIds = [];
+  }
+
+  async sendPartStream(plan, payload) {
+    const attempts = (this.attemptsByPart.get(plan.partIndex) || 0) + 1;
+    this.attemptsByPart.set(plan.partIndex, attempts);
+    const chunks = [];
+    for await (const chunk of payload.openStream()) chunks.push(Buffer.from(chunk));
+    const data = Buffer.concat(chunks);
+    this.sentDigestByPart.set(plan.partIndex, nodeCrypto.createHash('sha256').update(data).digest('hex'));
+    if (plan.partIndex === this.corruptPartIndex && data.length > 0) data[0] ^= 0xff;
+    const msgId = this.nextMsgId;
+    this.nextMsgId += 1;
+    this.storedByMsgId.set(msgId, data);
+    return { msgId };
+  }
+
+  async verifyPartStream(plan, payload, msgId) {
+    this.verifyCalls.push(plan.partIndex);
+    const stored = this.storedByMsgId.get(msgId);
+    const actualDigest = stored ? nodeCrypto.createHash('sha256').update(stored).digest('hex') : null;
+    if (actualDigest !== this.sentDigestByPart.get(plan.partIndex)) {
+      this.deletedMsgIds.push(msgId);
+      this.storedByMsgId.delete(msgId);
+      throw Object.assign(
+        new Error('Verificação de integridade falhou na parte ' + (plan.partIndex + 1)),
+        { code: 'integrity-verification-failed', retryable: false },
+      );
+    }
+  }
+}
+
+test('streaming com verifyPartStream limpo verifica todas as partes antes de persistir e conclui', async () => {
+  const streamSender = new VerifyingStreamSender();
+  const { core, checkpointStore } = makeStreamingCore({ streamSender });
+  const result = await core.uploadFile(baseRequest());
+  assert.equal(result.parts.length, 6);
+  assert.deepEqual(streamSender.verifyCalls, [0, 1, 2, 3, 4, 5]);
+  assert.equal(checkpointStore.records.size, 0, 'checkpoint limpo apos o sucesso');
+  assert.ok(checkpointStore.clears >= 1);
+});
+
+test('streaming com parte corrompida em transito rejeita tipado, nao persiste a parte corrompida e a apaga', async () => {
+  const streamSender = new VerifyingStreamSender({ corruptPartIndex: 1 });
+  const { core, checkpointStore } = makeStreamingCore({ streamSender });
+  await assert.rejects(
+    () => core.uploadFile(baseRequest()),
+    (error) => {
+      const typed = error instanceof UploadFailedError ? error.cause : error;
+      return Boolean(typed) && typed.code === 'integrity-verification-failed' && typed.retryable === false;
+    },
+  );
+  assert.equal(streamSender.attemptsByPart.get(1), 1, 'erro nao-retentavel nao reenvia a parte corrompida');
+  assert.deepEqual(streamSender.verifyCalls, [0, 1]);
+  assert.deepEqual(streamSender.deletedMsgIds, [6001]);
+  assert.equal(streamSender.storedByMsgId.has(6001), false);
+  const persisted = checkpointStore.records.get('/pasta/arquivo.bin');
+  assert.ok(persisted, 'checkpoint das partes boas persiste para retomada');
+  assert.deepEqual(persisted.completedParts.map((part) => part.partIndex), [0]);
+  assert.deepEqual(persisted.completedParts.map((part) => part.msgId), [6000]);
+  assert.equal(checkpointStore.clears, 0, 'checkpoint nao e limpo apos a falha');
+});
+
+test('streaming sem verifyPartStream mantem o comportamento atual e conclui sem verificar', async () => {
+  const { core, streamSender } = makeStreamingCore({});
+  assert.equal(typeof streamSender.verifyPartStream, 'undefined');
+  const result = await core.uploadFile(baseRequest());
+  assert.equal(result.parts.length, 6);
+});
+
+test('UploadCore rejeita portas de bytes e de streaming coexistindo (precedencia fail-closed)', () => {
+  const bytePorts = {
+    reader: { async readPart() { return new Uint8Array(); } },
+    sender: { async sendPart() { return { msgId: 1 }; } },
+  };
+  const streamPorts = {
+    streamReader: new FakeStreamingReader(),
+    streamSender: new FakeStreamingSender(),
+  };
+  assert.throws(
+    () => new UploadCore({ ...bytePorts, ...streamPorts }),
+    { name: 'TypeError', message: /coexistir/ },
+  );
+  assert.throws(
+    () => new UploadCore({ reader: bytePorts.reader, ...streamPorts }),
+    { name: 'TypeError', message: /coexistir/ },
+  );
+  assert.throws(
+    () => new UploadCore({ sender: bytePorts.sender, ...streamPorts }),
+    { name: 'TypeError', message: /coexistir/ },
+  );
+});

@@ -1,8 +1,13 @@
 'use strict';
 // Virtual drive index: maps normalized folder/file paths to Telegram message parts.
+// Integrated design (Legado PR #59 seam + Quill async pump, per
+// Contrato-IndexStore-Quill-p-Ember): _fs/_lockTimeoutMs injectable seam and
+// lock+merge inside the single async pump; changed() is the ONLY dirty path
+// (rev++ + 500ms timer + coalesced notify).
 
 import fs = require('fs');
 import path = require('path');
+import { randomUUID } from 'node:crypto';
 import { keyOf, normalizePath, parentOf } from './paths';
 import { applyIndexJson, serializeIndex } from './serialization';
 import {
@@ -19,29 +24,197 @@ import type { IndexJson, IndexMeta, IndexNode, IndexPart, IndexStats } from './t
 
 export type { IndexJson, IndexMeta, IndexNode, IndexPart, IndexStats };
 
+/** Minimal fs surface load/write need; inject an in-memory fake in tests (legacy seam). */
+export interface IndexStoreFs {
+  mkdirSync(dirPath: string, options?: { readonly recursive?: boolean }): void;
+  readFileSync(filePath: string, encoding: 'utf8'): string;
+  writeFileSync(filePath: string, data: string): void;
+  writeFileExclusiveSync(filePath: string, data: string): void;
+  renameSync(fromPath: string, toPath: string): void;
+  unlinkSync(filePath: string): void;
+}
+
+export interface IndexStoreDeps {
+  readonly fs?: IndexStoreFs;
+  readonly lockTimeoutMs?: number;
+  readonly lockRetryIntervalMs?: number;
+  readonly lockStaleMs?: number;
+  readonly now?: () => number;
+  readonly waitForLockRetry?: (milliseconds: number) => void;
+}
+
+export class IndexLockBusyError extends Error {
+  readonly code = 'index-lock-busy';
+  constructor() {
+    super('index-lock-busy');
+    this.name = 'IndexLockBusyError';
+  }
+}
+
+const DEFAULT_LOCK_TIMEOUT_MS = 100;
+const DEFAULT_LOCK_RETRY_INTERVAL_MS = 25;
+const DEFAULT_LOCK_STALE_MS = 30000;
+
+const nodeIndexStoreFs: IndexStoreFs = {
+  mkdirSync: (dirPath, options) => { fs.mkdirSync(dirPath, options); },
+  readFileSync: (filePath, encoding) => fs.readFileSync(filePath, encoding),
+  writeFileSync: (filePath, data) => { fs.writeFileSync(filePath, data); },
+  writeFileExclusiveSync: (filePath, data) => { fs.writeFileSync(filePath, data, { flag: 'wx' }); },
+  renameSync: (fromPath, toPath) => { fs.renameSync(fromPath, toPath); },
+  unlinkSync: (filePath) => { fs.unlinkSync(filePath); },
+};
+
+function sleepSync(milliseconds: number): void {
+  const until = Date.now() + milliseconds;
+  while (Date.now() < until) { /* spin-wait for lock retry (legacy seam) */ }
+}
+
+function cloneIndexJson(value: IndexJson): IndexJson {
+  return JSON.parse(JSON.stringify(value)) as IndexJson;
+}
+
+function nodeFingerprint(node: IndexNode): string {
+  return JSON.stringify(node);
+}
+
+function mergeIndexMeta(baseJson: IndexJson, memoryJson: IndexJson, diskJson: IndexJson): IndexMeta {
+  const mergedMeta: IndexMeta = { ...(diskJson.meta || {}) };
+  const baseMeta = baseJson.meta || {};
+  for (const [metaKey, metaValue] of Object.entries(memoryJson.meta || {})) {
+    if (JSON.stringify(baseMeta[metaKey]) !== JSON.stringify(metaValue)) {
+      mergedMeta[metaKey] = metaValue;
+    }
+  }
+  return mergedMeta;
+}
+
+function mergeIndexJsons(baseJson: IndexJson, memoryJson: IndexJson, diskJson: IndexJson): IndexJson {
+  const baseByPath = new Map((baseJson.nodes || []).map((node) => [keyOf(node.path), node]));
+  const memoryByPath = new Map((memoryJson.nodes || []).map((node) => [keyOf(node.path), node]));
+  const mergedByPath = new Map((diskJson.nodes || []).map((node) => [keyOf(node.path), node]));
+  for (const [nodeKey, memoryNode] of memoryByPath) {
+    const baseNode = baseByPath.get(nodeKey);
+    if (!baseNode || nodeFingerprint(baseNode) !== nodeFingerprint(memoryNode)) {
+      mergedByPath.set(nodeKey, memoryNode);
+    }
+  }
+  for (const [nodeKey, baseNode] of baseByPath) {
+    if (memoryByPath.has(nodeKey)) continue;
+    const diskNode = mergedByPath.get(nodeKey);
+    if (diskNode && nodeFingerprint(diskNode) === nodeFingerprint(baseNode)) mergedByPath.delete(nodeKey);
+  }
+  return {
+    ...diskJson,
+    rev: Math.max(memoryJson.rev || 0, diskJson.rev || 0),
+    nodes: [...mergedByPath.values()],
+    meta: mergeIndexMeta(baseJson, memoryJson, diskJson),
+  };
+}
+
 export class IndexStore {
   file: string;
   nodes: Map<string, IndexNode>;
   children: Map<string, Set<string>>;
   rev: number;
   meta: IndexMeta;
-  onChange: (() => void) | null;
+  private onChange: (() => void) | null;
+  private _notifyPending: boolean;
+  private _writePromise: Promise<void> | null;
+  private _payloadCache: { sig: string; json: string } | null;
+  private _lastWrittenSig: string | null;
+  private _saveError: unknown;
   private _saveTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly _fs: IndexStoreFs;
+  private readonly _lockTimeoutMs: number;
+  private readonly _lockRetryIntervalMs: number;
+  private readonly _lockStaleMs: number;
+  private readonly _now: () => number;
+  private readonly _waitForLockRetry: (milliseconds: number) => void;
+  private _baseJson: IndexJson = { nodes: [], meta: {} };
 
-  constructor(file: string) {
+  constructor(file: string, deps?: IndexStoreDeps) {
     this.file = file;
+    this._fs = deps?.fs ?? nodeIndexStoreFs;
+    this._lockTimeoutMs = deps?.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
+    this._lockRetryIntervalMs = deps?.lockRetryIntervalMs ?? DEFAULT_LOCK_RETRY_INTERVAL_MS;
+    this._lockStaleMs = deps?.lockStaleMs ?? DEFAULT_LOCK_STALE_MS;
+    this._now = deps?.now ?? Date.now;
+    this._waitForLockRetry = deps?.waitForLockRetry ?? sleepSync;
     this.nodes = new Map();
     this.children = new Map();
     this.rev = 0;
     this.meta = {};
     this.onChange = null;
     this._saveTimer = undefined;
+    this._notifyPending = false;
+    this._writePromise = null;
+    this._payloadCache = null;
+    this._lastWrittenSig = null;
+    this._saveError = null;
     this._reset();
   }
 
   _reset(): void {
     resetTree(this);
     this.meta = {};
+  }
+
+  getNode(key: string): IndexNode | undefined {
+    return this.nodes.get(key);
+  }
+
+  hasNode(key: string): boolean {
+    return this.nodes.has(key);
+  }
+
+  setNode(key: string, node: IndexNode): void {
+    this.nodes.set(key, node);
+  }
+
+  deleteNode(key: string): void {
+    this.nodes.delete(key);
+    this.children.delete(key);
+  }
+
+  childKeys(key: string): string[] | undefined {
+    const set = this.children.get(key);
+    return set ? [...set] : undefined;
+  }
+
+  addChildKey(dirKey: string, key: string): void {
+    this.children.get(dirKey)?.add(key);
+  }
+
+  removeChildKey(dirKey: string, key: string): void {
+    this.children.get(dirKey)?.delete(key);
+  }
+
+  clearTree(): void {
+    this.nodes.clear();
+    this.children.clear();
+    const now = Date.now();
+    this.nodes.set('/', { path: '/', type: 'dir', mtime: now, ctime: now });
+    this.children.set('/', new Set());
+  }
+
+  allNodes(): IndexNode[] {
+    return [...this.nodes.values()];
+  }
+
+  revision(): number {
+    return this.rev;
+  }
+
+  metaSnapshot(): IndexMeta {
+    // P2: clone profundo — mutadores reais alteram nested in-place
+    // (index-sync-coordinator meta.sync.chats/pastas/ultimo, vault-manager
+    // meta.vault) e nao podem vazar para quem recebeu o snapshot via toJSON().
+    return JSON.parse(JSON.stringify(this.meta)) as IndexMeta;
+  }
+
+  replaceAll(rev: number, meta: IndexMeta): void {
+    this.rev = rev;
+    this.meta = meta;
   }
 
   load(onTiming?: (stage: string, event: 'start' | 'end' | 'error', elapsedMs: number) => void): boolean {
@@ -52,7 +225,7 @@ export class IndexStore {
     let startedAt = process.hrtime.bigint();
     timing('index-file-read-parse', 'start', 0);
     try {
-      data = JSON.parse(fs.readFileSync(this.file, 'utf8')) as IndexJson;
+      data = JSON.parse(this._fs.readFileSync(this.file, 'utf8')) as IndexJson;
       timing('index-file-read-parse', 'end', Number(process.hrtime.bigint() - startedAt) / 1_000_000);
     } catch {
       timing('index-file-read-parse', 'error', Number(process.hrtime.bigint() - startedAt) / 1_000_000);
@@ -73,6 +246,7 @@ export class IndexStore {
 
   fromJSON(data: IndexJson): void {
     applyIndexJson(this, data);
+    this._baseJson = cloneIndexJson(data);
   }
 
   toJSON(): IndexJson {
@@ -89,19 +263,221 @@ export class IndexStore {
     if (node.type === 'dir' && !this.children.has(k)) this.children.set(k, new Set());
   }
 
+  // SINGLE dirty path (contract): rev++ + 500ms coalesced save timer +
+  // coalesced notify. The timer fire goes through the pump; a lock-busy
+  // there is retried by rescheduling (legacy _scheduleSave semantics),
+  // other pump errors surface via flushSave/saveNow, never swallowed.
   changed(): void {
     this.rev++;
+    this._scheduleSave();
+    this._scheduleNotify();
+  }
+
+  private _scheduleSave(): void {
     clearTimeout(this._saveTimer);
-    this._saveTimer = setTimeout(() => this.saveNow(), 500);
+    this._saveTimer = setTimeout(() => {
+      this.saveNow().catch((error: unknown) => {
+        if (error instanceof IndexLockBusyError) this._scheduleSave();
+      });
+    }, 500);
+  }
+
+  setOnChange(cb: (() => void) | null): void {
+    this.onChange = cb;
+  }
+
+  emitChange(): void {
     if (this.onChange) this.onChange();
   }
 
-  saveNow(): void {
+  private _scheduleNotify(): void {
+    if (this._notifyPending) return;
+    this._notifyPending = true;
+    queueMicrotask(() => {
+      this._notifyPending = false;
+      this.onChange?.();
+    });
+  }
+
+  saveNow(): Promise<void> {
     clearTimeout(this._saveTimer);
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.toJSON()));
-    fs.renameSync(tmp, this.file);
+    if (this._saveError) {
+      const err = this._saveError;
+      this._saveError = null;
+      this._kickPump();
+      const rejected = Promise.reject(err);
+      rejected.catch(() => {});
+      return rejected;
+    }
+    if (this._signature() === this._lastWrittenSig && !this._writePromise) return Promise.resolve();
+    const run = this._kickPump();
+    // Seam tests/callers that fire-and-forget saveNow() must not see an
+    // unhandled rejection when the lock is busy; awaiters still observe it
+    // via flushSave()/_saveError (named, never swallowed silently).
+    run.catch(() => {});
+    return run;
+  }
+
+  flushSave(): Promise<void> {
+    const run = this._flushSave();
+    run.catch(() => {});
+    return run;
+  }
+
+  private async _flushSave(): Promise<void> {
+    if (this._writePromise) {
+      try {
+        await this._writePromise;
+      } catch {
+        // The pump error is rethrown below via _saveError (single source).
+      }
+    }
+    if (this._saveError) {
+      const err = this._saveError;
+      this._saveError = null;
+      throw err;
+    }
+  }
+
+  private _kickPump(): Promise<void> {
+    if (this._writePromise) return this._writePromise;
+    const pump = (async (): Promise<void> => {
+      await Promise.resolve();
+      try {
+        for (;;) {
+          const snapshot = this._payloadSnapshot();
+          if (snapshot.sig === this._lastWrittenSig) break;
+          await this._writePayload(snapshot.json);
+          // _writePayload already advanced _lastWrittenSig to the merged
+          // doc it actually persisted; only fall back to the pre-write
+          // snapshot sig when it did not move (no merge happened).
+          if (this._lastWrittenSig === null || this._signature() !== this._lastWrittenSig) {
+            this._lastWrittenSig = snapshot.sig;
+          }
+        }
+        this._saveError = null;
+      } catch (err) {
+        this._saveError = err;
+        // Re-throw so awaiters of saveNow() observe the typed error (e.g.
+        // IndexLockBusyError) directly; flushSave() awaiters still see it
+        // via _saveError. Fire-and-forget callers are shielded by the
+        // catch attached in saveNow()/flushSave().
+        throw err;
+      } finally {
+        this._writePromise = null;
+      }
+    })();
+    this._writePromise = pump;
+    return pump;
+  }
+
+  // Contract: _writePayload uses the injected _fs (never fs.promises direct)
+  // so CLI seam fakes pass through the pump; the legacy lock is taken inside
+  // the pump (one writer at a time) and disk state is reload-merged under
+  // lock before writing, preserving concurrent updates instead of
+  // last-writer-wins. Unique tmp per write avoids collisions (legacy seam).
+  private async _writePayload(json: string): Promise<void> {
+    this._fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    const lockHandle = this._acquireIndexLock();
+    try {
+      this._reloadAndMergeDiskState();
+      const merged = this._payloadSnapshotMerged(json);
+      const tmp = `${this.file}.tmp-${process.pid}-${randomUUID()}`;
+      this._fs.writeFileSync(tmp, merged.json);
+      this._fs.renameSync(tmp, this.file);
+      this._baseJson = cloneIndexJson(JSON.parse(merged.json) as IndexJson);
+      this._lastWrittenSig = merged.sig;
+    } finally {
+      this._releaseIndexLock(lockHandle);
+    }
+  }
+
+  private _payloadSnapshotMerged(fallbackJson: string): { sig: string; json: string } {
+    const doc = this.toJSON();
+    const sig = this._signature(doc);
+    const fallbackSig = this._signature(JSON.parse(fallbackJson) as IndexJson);
+    // No disk merge changed anything: persist the pump snapshot verbatim so
+    // _lastWrittenSig converges in one write (legacy seam writes exactly
+    // one tmp per saveNow). Only a real merge produces a new payload.
+    if (sig === fallbackSig) {
+      return { sig, json: fallbackJson };
+    }
+    const json = JSON.stringify(doc);
+    this._payloadCache = { sig, json };
+    return { sig, json };
+  }
+
+  private _acquireIndexLock(): { lockPath: string; token: string } {
+    const lockPath = `${this.file}.lock`;
+    const deadline = this._now() + this._lockTimeoutMs;
+    for (;;) {
+      const token = `${process.pid}:${randomUUID()}:${this._now()}`;
+      try {
+        this._fs.writeFileExclusiveSync(lockPath, token);
+        return { lockPath, token };
+      } catch (error) {
+        if ((error as { code?: unknown }).code !== 'EEXIST') throw error;
+        if (this._takeOverStaleLock(lockPath)) continue;
+        if (this._now() >= deadline) throw new IndexLockBusyError();
+        this._waitForLockRetry(this._lockRetryIntervalMs);
+      }
+    }
+  }
+
+  private _takeOverStaleLock(lockPath: string): boolean {
+    let holderToken: string;
+    try {
+      holderToken = this._fs.readFileSync(lockPath, 'utf8');
+    } catch {
+      return false;
+    }
+    const holderTimestamp = Number(holderToken.slice(holderToken.lastIndexOf(':') + 1));
+    if (!Number.isFinite(holderTimestamp)) return false;
+    if (this._now() - holderTimestamp <= this._lockStaleMs) return false;
+    try {
+      this._fs.unlinkSync(lockPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private _releaseIndexLock(handle: { lockPath: string; token: string }): void {
+    try {
+      if (this._fs.readFileSync(handle.lockPath, 'utf8') === handle.token) {
+        this._fs.unlinkSync(handle.lockPath);
+      }
+    } catch {
+      // Lock already gone or taken over: releasing must never throw.
+    }
+  }
+
+  private _reloadAndMergeDiskState(): void {
+    let diskJson: IndexJson;
+    try {
+      diskJson = JSON.parse(this._fs.readFileSync(this.file, 'utf8')) as IndexJson;
+    } catch {
+      return;
+    }
+    this.fromJSON(mergeIndexJsons(this._baseJson, this.toJSON(), diskJson));
+  }
+
+  // P1-1 (Watchtower): a assinatura cobre o payload inteiro (rev+meta+nodes),
+  // nao so rev+meta. Mutacoes in-place de node.parts/size/mtime/wrappedKey sem
+  // changed()/rev++ (migrate-ttl, rekey, vault import) mudam o payload e
+  // precisam persistir; _payloadCache so e reusado com sig identico.
+  private _signature(payload?: IndexJson): string {
+    const doc = payload ?? this.toJSON();
+    return JSON.stringify({ rev: doc.rev, meta: doc.meta, nodes: doc.nodes });
+  }
+
+  private _payloadSnapshot(): { sig: string; json: string } {
+    const doc = this.toJSON();
+    const sig = this._signature(doc);
+    if (this._payloadCache && this._payloadCache.sig === sig) return this._payloadCache;
+    const json = JSON.stringify(doc);
+    this._payloadCache = { sig, json };
+    return this._payloadCache;
   }
 
   get(p: unknown): IndexNode | null {

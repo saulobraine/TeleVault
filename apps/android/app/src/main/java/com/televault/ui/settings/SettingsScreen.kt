@@ -76,7 +76,7 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = TeleVaultSpacing.ScreenPadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             SectionHeader(title = "ARMAZENAMENTO", subtitle = "Cache local")
