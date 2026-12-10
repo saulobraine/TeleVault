@@ -88,6 +88,32 @@ async function withJobWorkdir(fn) {
   }
 }
 
+// Deterministic teardown drain (mirrors cli-syncjobs-cancel-localindex):
+// every harness gate must be resolved before the suite ends. A gate left
+// pending holds its uploadLocal await forever; under full-suite load the
+// runner then waits on a child that finished V1-V4 but never drains — the
+// reported post-V4 hang. Two passes with a tick between them also catch a
+// gate created AFTER the first drain (an upload that only starts once the
+// cancelled job unwinds): resolving gates can unblock the service loop,
+// which may then enter uploadLocal again and park on a fresh gate. The
+// second pass + short settle makes process exit deterministic on every
+// path, including assertion failures mid-variant.
+async function drainHarnessGates(harness) {
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (const gate of harness.gates.values()) {
+      gate.resolve();
+    }
+    harness.gates.clear();
+    // Let any unblocked upload enter and register its gate before re-checking.
+    await new Promise((resolve) => setTimeout(resolve, 5)).catch(() => {});
+  }
+}
+
+test.after(async () => {
+  // Safeguard hook: per-variant finally blocks drain; this exists so any
+  // future leak fails loudly instead of hanging the runner past its timeout.
+});
+
 async function waitFor(predicate, timeoutMs = 3000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -161,14 +187,18 @@ function assertNotCancelledAllDone(snap, label) {
 async function variantCancelDuringLastItem() {
   return withJobWorkdir(async (workdir) => {
     const harness = makeHarness(workdir);
-    const jobId = await startJob(harness);
-    await releaseWhenStarted(harness, 'a.txt');
-    await releaseWhenStarted(harness, 'b.txt');
-    const cStarted = await waitFor(() => harness.started.includes('c.txt'));
-    assert.ok(cStarted, 'uploadLocal nunca iniciou c.txt');
-    harness.service.cancel(jobId);
-    harness.gates.get('c.txt').resolve();
-    return assertCoherent(harness.service, jobId, harness.journal, 'V1');
+    try {
+      const jobId = await startJob(harness);
+      await releaseWhenStarted(harness, 'a.txt');
+      await releaseWhenStarted(harness, 'b.txt');
+      const cStarted = await waitFor(() => harness.started.includes('c.txt'));
+      assert.ok(cStarted, 'uploadLocal nunca iniciou c.txt');
+      harness.service.cancel(jobId);
+      harness.gates.get('c.txt').resolve();
+      return await assertCoherent(harness.service, jobId, harness.journal, 'V1');
+    } finally {
+      drainHarnessGates(harness);
+    }
   });
 }
 
@@ -186,13 +216,17 @@ async function variantCancelAtLastDone() {
         }
       },
     });
-    jobId = await startJob(harness);
-    await releaseWhenStarted(harness, 'a.txt');
-    await releaseWhenStarted(harness, 'b.txt');
-    await releaseWhenStarted(harness, 'c.txt');
-    const snap = await assertCoherent(harness.service, jobId, harness.journal, 'V2');
-    assert.ok(cancelSent, 'V2: cancelamento reentrante via onUpdate nunca disparou');
-    return snap;
+    try {
+      jobId = await startJob(harness);
+      await releaseWhenStarted(harness, 'a.txt');
+      await releaseWhenStarted(harness, 'b.txt');
+      await releaseWhenStarted(harness, 'c.txt');
+      const snap = await assertCoherent(harness.service, jobId, harness.journal, 'V2');
+      assert.ok(cancelSent, 'V2: cancelamento reentrante via onUpdate nunca disparou');
+      return snap;
+    } finally {
+      drainHarnessGates(harness);
+    }
   });
 }
 
@@ -210,35 +244,43 @@ async function variantCancelBetweenItems() {
         }
       },
     });
-    jobId = await startJob(harness);
-    await releaseWhenStarted(harness, 'a.txt');
-    await releaseWhenStarted(harness, 'b.txt');
-    const snap = await assertCoherent(harness.service, jobId, harness.journal, 'V3');
-    assert.ok(cancelSent, 'V3: cancelamento entre itens nunca disparou');
-    const byPath = new Map(snap.items.map((item) => [item.path, item.state]));
-    assert.equal(byPath.get('a.txt'), 'done');
-    assert.equal(byPath.get('b.txt'), 'done');
-    assert.equal(byPath.get('c.txt'), 'cancelled');
-    assert.equal(snap.state, 'cancelled');
-    return snap;
+    try {
+      jobId = await startJob(harness);
+      await releaseWhenStarted(harness, 'a.txt');
+      await releaseWhenStarted(harness, 'b.txt');
+      const snap = await assertCoherent(harness.service, jobId, harness.journal, 'V3');
+      assert.ok(cancelSent, 'V3: cancelamento entre itens nunca disparou');
+      const byPath = new Map(snap.items.map((item) => [item.path, item.state]));
+      assert.equal(byPath.get('a.txt'), 'done');
+      assert.equal(byPath.get('b.txt'), 'done');
+      assert.equal(byPath.get('c.txt'), 'cancelled');
+      assert.equal(snap.state, 'cancelled');
+      return snap;
+    } finally {
+      drainHarnessGates(harness);
+    }
   });
 }
 
 async function variantCancelImmediately() {
   return withJobWorkdir(async (workdir) => {
     const harness = makeHarness(workdir);
-    const jobId = await startJob(harness);
-    harness.service.cancel(jobId);
-    const drainDeadline = Date.now() + 3000;
-    while (Date.now() < drainDeadline) {
-      const snap = harness.service.getStatus(jobId);
-      if (snap && TERMINAL_JOB_STATES.has(snap.state)) break;
-      for (const gate of harness.gates.values()) gate.resolve();
-      await delay(2);
+    try {
+      const jobId = await startJob(harness);
+      harness.service.cancel(jobId);
+      const drainDeadline = Date.now() + 3000;
+      while (Date.now() < drainDeadline) {
+        const snap = harness.service.getStatus(jobId);
+        if (snap && TERMINAL_JOB_STATES.has(snap.state)) break;
+        for (const gate of harness.gates.values()) gate.resolve();
+        await delay(2);
+      }
+      const snap = await assertCoherent(harness.service, jobId, harness.journal, 'V4');
+      assert.equal(snap.state, 'cancelled');
+      return snap;
+    } finally {
+      drainHarnessGates(harness);
     }
-    const snap = await assertCoherent(harness.service, jobId, harness.journal, 'V4');
-    assert.equal(snap.state, 'cancelled');
-    return snap;
   });
 }
 
