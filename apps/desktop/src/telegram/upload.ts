@@ -375,13 +375,21 @@ TelegramStorage.prototype.uploadFile = async function (
   const owner = await botPool.acquireEntry();
 
   const uploadViaOwner = async (entry: BotPoolEntry): Promise<TgMessage> => {
+    // Resolve o peer do bot ANTES das partes: subir 4000 chunks e só no fim
+    // descobrir que o canal não resolve na sessão do bot desperdiça o upload
+    // inteiro. Bot com peer de canal não resolvido falha cedo aqui (mesma
+    // rota BOT_ADMIN_ERR_RE que desabilita o bot e retenta via primary).
+    const targetPeer = await resolveOwnerPeer(entry, this._botSessionManagerFor(), peer);
+    if (!entry.isPrimary && targetPeer === peer && peer && typeof peer === 'object'
+      && 'channelId' in (peer as Record<string, unknown>)) {
+      throw Object.assign(new Error('CHANNEL_PRIVATE: peer do canal nao resolvido na sessao do bot'), { errorMessage: 'CHANNEL_PRIVATE' });
+    }
     const handle = await this._tryParallelUpload(localPath, size, name, onProgress, stats, isCancelled, waitIfPaused, entry);
     if (waitIfPaused) await waitIfPaused();
     if (isCancelled && isCancelled()) throw abortUploadError();
-    const targetPeer = await resolveOwnerPeer(entry, this._botSessionManagerFor(), peer);
     if (!handle) {
       return (entry.client ?? this.client).sendFile(targetPeer, {
-        file: new CustomFile(name, size, localPath), caption: cap, forceDocument: true, workers: this.tuning.uploadLanes,
+        file: new CustomFile(name, size, localPath), caption: cap, forceDocument: true, workers: entry.pool.laneCount,
         progressCallback: onProgress ? (p: number) => onProgress(Number(p), entry.name) : undefined,
       });
     }
