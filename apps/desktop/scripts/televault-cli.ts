@@ -34,7 +34,8 @@ export type CliCommand =
   | { command: 'upload'; localPath: string; remotePath: string }
   | { command: 'download'; remotePath: string; localPath: string }
   | { command: 'sync'; localDir: string; remoteDir: string }
-  | { command: 'sync-bidirectional'; syncRoot: string; request: SyncPlanRequest; execute: boolean };
+  | { command: 'sync-bidirectional'; syncRoot: string; request: SyncPlanRequest; execute: boolean }
+  | { command: 'sweep-orphans'; syncRoot: string; execute: boolean };
 
 export interface CliGlobalOptions {
   dataDir: string;
@@ -82,6 +83,12 @@ export interface SyncJobCliRuntime {
    * Optional: preview-only runtimes omit it. Must never delete old parts/index.
    */
   finalize?(): Promise<PublicationOutcome>;
+  /**
+   * Deletes journaled orphan parts still unreferenced by the freshest remote
+   * index. Opt-in only: reachable solely through the dedicated sweep-orphans
+   * command with --execute (dry-run default never calls it).
+   */
+  sweepOrphanDeletes?(): Promise<void>;
   /** Must drain jobs and close every resource owned by this runtime. */
   close(): Promise<void>;
 }
@@ -160,6 +167,8 @@ Comandos:
   sync <localDir> [remoteDir]      Envia arquivos locais novos ou alterados
   sync-bidirectional <syncRoot> [relativePath ...] [--all] [--direction local-to-cloud|cloud-to-local] [--hydrate] [--execute]
                                    Sincroniza nos dois sentidos via runtime headless (preview por padrao)
+  sweep-orphans <syncRoot> [--execute]
+                                   Apaga partes orfas jornalizadas (dry-run por padrao; --execute apaga)
 Flags globais:
   --data-dir DIR          Diretorio de dados do perfil (default: perfil instalado)
   --config ARQ            config.json (default: <data-dir>/config.json)
@@ -195,7 +204,7 @@ function parseCommandArgs(positional: string[], options: {
   execute: boolean;
 }): CliCommand {
   const cmd = positional[0];
-  if (!cmd) throw userError('Informe um comando: upload, download, ls, sync ou sync-bidirectional. Use --help para ver o uso.');
+  if (!cmd) throw userError('Informe um comando: upload, download, ls, sync, sync-bidirectional ou sweep-orphans. Use --help para ver o uso.');
   if (cmd === 'ls') {
     if (positional.length > 2) throw userError('Uso: televault-cli ls [remotePath]');
     return { command: 'ls', remotePath: positional[1] || '/' };
@@ -230,7 +239,11 @@ function parseCommandArgs(positional: string[], options: {
       execute: options.execute,
     };
   }
-  throw userError(`Comando desconhecido: ${cmd}. Use upload, download, ls, sync ou sync-bidirectional.`);
+  if (cmd === 'sweep-orphans') {
+    if (!positional[1] || positional.length > 2) throw userError('Uso: televault-cli sweep-orphans <syncRoot> [--execute]');
+    return { command: 'sweep-orphans', syncRoot: path.resolve(positional[1]), execute: options.execute };
+  }
+  throw userError(`Comando desconhecido: ${cmd}. Use upload, download, ls, sync, sync-bidirectional ou sweep-orphans.`);
 }
 
 /** Parses global flags and positional subcommand arguments. */
@@ -1275,9 +1288,46 @@ export async function executeBidirectionalSyncCommand(
     removeSigint();
   }
 }
+/**
+ * Runs the orphan sweep. Opt-in only: without --execute this is a pure dry-run
+ * report (no runtime capability is touched, nothing is deleted); with
+ * --execute it delegates to the runtime sweep, which re-reads the freshest
+ * remote index first. Never invoked implicitly by sync/upload/download paths.
+ */
+export async function executeSweepOrphansCommand(
+  cmd: Extract<CliCommand, { command: 'sweep-orphans' }>,
+  options: SyncJobCliOptions = {},
+): Promise<unknown> {
+  const stdout = options.stdout ?? ((line: string) => console.log(line));
+  if (!cmd.execute) {
+    const result = { mode: 'sweep-dry-run', syncRoot: cmd.syncRoot, executed: false };
+    stdout(JSON.stringify(result));
+    return result;
+  }
+  const runtime = options.runtime;
+  if (!runtime) throw userError('Runtime headless indisponível para sweep-orphans; nenhuma parte foi apagada.');
+  if (typeof runtime.syncRootPath !== 'string' || !runtime.syncRootPath.trim()) {
+    throw userError('O runtime não declarou seu SyncRoot; nenhuma parte foi apagada.');
+  }
+  const expectedRoot = path.resolve(cmd.syncRoot).replace(/[\\/]+$/, '');
+  const boundRoot = path.resolve(runtime.syncRootPath).replace(/[\\/]+$/, '');
+  const sameRoot = process.platform === 'win32'
+    ? expectedRoot.toLowerCase() === boundRoot.toLowerCase()
+    : expectedRoot === boundRoot;
+  if (!sameRoot) throw userError('O runtime está vinculado a outro SyncRoot; nenhuma parte foi apagada.');
+  if (typeof runtime.sweepOrphanDeletes !== 'function') {
+    throw userError('Runtime não expõe sweepOrphanDeletes; nenhuma parte foi apagada.');
+  }
+  await runtime.sweepOrphanDeletes();
+  const result = { mode: 'sweep-executed', syncRoot: cmd.syncRoot, executed: true };
+  stdout(JSON.stringify(result));
+  return result;
+}
+
 /** Dispatches a parsed CLI command against injected runtime dependencies. */
 export async function executeCommand(cmd: CliCommand, deps: CliRuntimeDeps): Promise<unknown> {
   if (cmd.command === 'sync-bidirectional') return executeBidirectionalSyncCommand(cmd);
+  if (cmd.command === 'sweep-orphans') throw userError('sweep-orphans exige o runtime headless (createRuntime); nenhum arquivo foi transferido e nenhuma parte foi apagada.');
   if (cmd.command === 'ls') return runLs(deps, cmd.remotePath);
   if (cmd.command === 'upload') return runUpload(deps, cmd.localPath, cmd.remotePath);
   if (cmd.command === 'download') return runDownload(deps, cmd.remotePath, cmd.localPath);
@@ -1285,7 +1335,7 @@ export async function executeCommand(cmd: CliCommand, deps: CliRuntimeDeps): Pro
 }
 
 function printCommandResult(cmd: CliCommand, result: unknown): void {
-  if (cmd.command === 'sync-bidirectional') {
+  if (cmd.command === 'sync-bidirectional' || cmd.command === 'sweep-orphans') {
     console.log(JSON.stringify(result));
     return;
   }
@@ -1311,6 +1361,26 @@ export async function runCli(
   }
   const parsed = parseCliArgs(argv);
   // This command never falls back to the legacy direct Telegram upload/read paths.
+  if (parsed.command === 'sweep-orphans') {
+    if (!parsed.execute) {
+      // Dry-run default: pure report, no runtime construction, no deletion.
+      const result = { mode: 'sweep-dry-run', syncRoot: parsed.syncRoot, executed: false };
+      (syncJobOptions.stdout ?? ((line: string) => console.log(line)))(JSON.stringify(result));
+      return;
+    }
+    const runtime = syncJobOptions.runtime
+      ?? (syncJobOptions.createRuntime ? await syncJobOptions.createRuntime(parsed.syncRoot) : undefined);
+    if (!runtime) {
+      throw userError('Runtime headless do SyncJobService não foi configurado; sweep-orphans permanece indisponível e nenhuma parte foi apagada.');
+    }
+    try {
+      const result = await executeSweepOrphansCommand(parsed, { ...syncJobOptions, runtime }) as { executed?: boolean };
+      if (result.executed !== true) process.exitCode = 1;
+    } finally {
+      await runtime.close();
+    }
+    return;
+  }
   if (parsed.command === 'sync-bidirectional') {
     const runtime = syncJobOptions.runtime
       ?? (syncJobOptions.createRuntime ? await syncJobOptions.createRuntime(parsed.syncRoot) : undefined);
@@ -1545,7 +1615,12 @@ if (require.main === module) {
       return;
     }
     const parsed = parseCliArgs(argv);
-    if (parsed.command !== 'sync-bidirectional') {
+    if (parsed.command !== 'sync-bidirectional' && parsed.command !== 'sweep-orphans') {
+      await runCli(argv);
+      return;
+    }
+    if (parsed.command === 'sweep-orphans' && !parsed.execute) {
+      // Dry-run default: no profile, no runtime; just the report.
       await runCli(argv);
       return;
     }
