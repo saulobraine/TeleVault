@@ -200,6 +200,14 @@ export function createNativeSafeOpen(options: NativeSafeOpenOptions): SafeOpenCa
 export interface HeadlessRuntimeCoreOptions {
   readonly syncRoot: string;
   readonly tempDir: string;
+  /**
+   * Durable checkpoint dir holding the orphan journal (`orphan-deletes.json`).
+   * The journal MUST outlive this runtime/process: finalize journals in one
+   * process and a later `sweep-orphans` process deletes. Defaults to
+   * `<tempDir>/checkpoints` for tests/back-compat; production passes the
+   * profile checkpoint dir so `cleanupTemp` never erases pending orphans.
+   */
+  readonly checkpointDir?: string;
   readonly masterKey: Buffer;
   /** Isolated IndexStore, already seeded with the merged base/local/remote view. */
   readonly index: IndexStore;
@@ -286,13 +294,13 @@ function boundedJson(filePath: string): IndexJson | null {
  * are logged loudly and never change the publication outcome.
  */
 export async function journalHeadlessOrphans(
-  tempDir: string,
+  checkpointDir: string,
   candidates: readonly IndexPart[],
   log: (...args: unknown[]) => void,
 ): Promise<void> {
   if (!candidates.length) return;
   try {
-    await new OrphanDeleteJournal(path.join(tempDir, 'checkpoints'), log).record(candidates);
+    await new OrphanDeleteJournal(checkpointDir, log).record(candidates);
   } catch (err) {
     log('headless: NÃO consegui jornalizar partes órfãs; retenção registrada para sweep posterior:', err instanceof Error ? err.message : String(err));
   }
@@ -306,11 +314,12 @@ export async function journalHeadlessOrphans(
  */
 export async function sweepHeadlessOrphans(
   telegram: HeadlessTelegram,
+  checkpointDir: string,
   tempDir: string,
   freshReferenceJson: IndexJson,
   log: (...args: unknown[]) => void,
 ): Promise<void> {
-  const journal = new OrphanDeleteJournal(path.join(tempDir, 'checkpoints'), log);
+  const journal = new OrphanDeleteJournal(checkpointDir, log);
   let journaled: IndexPart[];
   try {
     journaled = await journal.load();
@@ -364,6 +373,7 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
   const root = opts.syncRoot;
   const masterKey = opts.masterKey;
   const allowUploads = opts.allowUploads === true;
+  const checkpointDir = opts.checkpointDir ?? path.join(opts.tempDir, 'checkpoints');
 
   // Verify every vault keyCheck we can see (base/local). A remote snapshot is already
   // authenticated by decrypting the encrypted index; a plaintext remote has no keyCheck.
@@ -632,7 +642,7 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
         // Definitive conflict: our uploaded parts were never published. Journal
         // them for the sweep (never delete inline against this snapshot: the
         // remote may already have advanced). Ambiguous outcomes retain all.
-        await journalHeadlessOrphans(opts.tempDir, touchedList.flatMap((item) => item.uploadedNode.parts ?? []), log);
+        await journalHeadlessOrphans(checkpointDir, touchedList.flatMap((item) => item.uploadedNode.parts ?? []), log);
         return { status: 'conflict', path: plan.path, reason: plan.reason };
       }
 
@@ -662,7 +672,7 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
         // Journal only: deleting here against plan.json would race a writer that
         // published after our verify and re-referenced these parts. The sweep
         // re-reads the freshest remote index before deleting anything.
-        await journalHeadlessOrphans(opts.tempDir, replacedParts, log);
+        await journalHeadlessOrphans(checkpointDir, replacedParts, log);
         return { status: 'published', msgId, touchedPaths: plan.touchedPaths };
       }
       if (verify.locked || !verify.data || !Array.isArray(verify.data.nodes)) {
@@ -729,7 +739,7 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
           log('headless: sweep adiado (índice remoto não provado); órfãos retidos no journal.');
           return;
         }
-        await sweepHeadlessOrphans(opts.telegram, opts.tempDir, fresh.data, log);
+        await sweepHeadlessOrphans(opts.telegram, checkpointDir, opts.tempDir, fresh.data, log);
       } catch (error) {
         log('headless: sweep de órfãos falhou:', errorCode(error));
       }
@@ -832,6 +842,12 @@ export interface HeadlessUploadFactoryOptions {
    * carrying a protected secret fails closed; we never guess or use plaintext fallback.
    */
   readonly decryptProtected?: (base64Value: string) => string | null;
+  /**
+   * Durable checkpoint dir for the orphan journal (`orphan-deletes.json`).
+   * Defaults to `<dataDir>/checkpoints`. Must outlive tempDir: a later
+   * `sweep-orphans` process reads it after this runtime has closed.
+   */
+  readonly checkpointDir?: string;
   readonly log?: (...args: unknown[]) => void;
 }
 
@@ -1099,6 +1115,10 @@ async function createHeadlessUploadRuntimeImpl(
     const index = new IndexStore(path.join(tempDir, 'headless-index.json'));
     index.fromJSON(merged);
 
+    // Durable journal dir: lives under the profile, NOT tempDir, so pending
+    // orphans survive close (cleanupTemp only erases session index/tmp).
+    const checkpointDir = opts.checkpointDir ?? path.join(opts.dataDir, 'checkpoints');
+
     const token = crypto.randomBytes(16).toString('hex');
     server = new DriveServer({
       index,
@@ -1108,7 +1128,7 @@ async function createHeadlessUploadRuntimeImpl(
       getMasterKey: () => masterKey,
       getVaultEpoch: () => 1,
       getPartSizeMib: () => opts.partSizeMib,
-      checkpointDir: path.join(tempDir, 'checkpoints'),
+      checkpointDir,
       // Retain replaced Telegram parts during PUT; finalize journals them after
       // publication is confirmed and the sweep deletes against a fresh reference.
       preserveReplacedParts: true,
@@ -1126,6 +1146,7 @@ async function createHeadlessUploadRuntimeImpl(
     const runtime = createHeadlessRuntimeCore({
       syncRoot: root,
       tempDir,
+      checkpointDir,
       masterKey,
       index,
       baseJson,

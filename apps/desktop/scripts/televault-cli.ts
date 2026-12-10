@@ -1523,6 +1523,23 @@ function toSyncCoreRuntime(runtime: SyncJobCliRuntime): SyncCoreRuntime {
   };
 }
 
+/**
+ * Single SyncRoot-binding check shared by sync-bidirectional and sweep-orphans:
+ * the runtime must be bound to the exact root the command asked for (case-
+ * insensitive on win32). `suffix` keeps each command's fail-closed message.
+ */
+export function assertRuntimeBoundToRoot(cmdSyncRoot: string, runtime: SyncJobCliRuntime, suffix: string): void {
+  if (typeof runtime.syncRootPath !== 'string' || !runtime.syncRootPath.trim()) {
+    throw userError(`O runtime não declarou seu SyncRoot; ${suffix}`);
+  }
+  const expectedRoot = path.resolve(cmdSyncRoot).replace(/[\/]+$/, '');
+  const boundRoot = path.resolve(runtime.syncRootPath).replace(/[\/]+$/, '');
+  const sameRoot = process.platform === 'win32'
+    ? expectedRoot.toLowerCase() === boundRoot.toLowerCase()
+    : expectedRoot === boundRoot;
+  if (!sameRoot) throw userError(`O runtime está vinculado a outro SyncRoot; ${suffix}`);
+}
+
 function throwIfSyncCoreBusy(error: unknown): void {
   if (error instanceof SyncCoreBlockedError && error.code === 'sync-root-busy') {
     throw userError('SyncRoot ocupado; nenhuma operação foi iniciada.');
@@ -1536,15 +1553,7 @@ export async function executeBidirectionalSyncCommand(
 ): Promise<unknown> {
   const runtime = options.runtime;
   if (!runtime) throw userError('Runtime seguro do SyncJobService indisponível para sync-bidirectional; nenhum arquivo foi transferido.');
-  if (typeof runtime.syncRootPath !== 'string' || !runtime.syncRootPath.trim()) {
-    throw userError('O runtime não declarou seu SyncRoot; nenhuma ação foi iniciada.');
-  }
-  const expectedRoot = path.resolve(cmd.syncRoot).replace(/[\\/]+$/, '');
-  const boundRoot = path.resolve(runtime.syncRootPath).replace(/[\\/]+$/, '');
-  const sameRoot = process.platform === 'win32'
-    ? expectedRoot.toLowerCase() === boundRoot.toLowerCase()
-    : expectedRoot === boundRoot;
-  if (!sameRoot) throw userError('O runtime está vinculado a outro SyncRoot; nenhuma ação foi iniciada.');
+  assertRuntimeBoundToRoot(cmd.syncRoot, runtime, 'nenhuma ação foi iniciada.');
   const stdout = options.stdout ?? ((line: string) => console.log(line));
   const core = new SyncCore({
     runtime: toSyncCoreRuntime(runtime),
@@ -1688,15 +1697,7 @@ export async function executeSweepOrphansCommand(
   }
   const runtime = options.runtime;
   if (!runtime) throw userError('Runtime headless indisponível para sweep-orphans; nenhuma parte foi apagada.');
-  if (typeof runtime.syncRootPath !== 'string' || !runtime.syncRootPath.trim()) {
-    throw userError('O runtime não declarou seu SyncRoot; nenhuma parte foi apagada.');
-  }
-  const expectedRoot = path.resolve(cmd.syncRoot).replace(/[\\/]+$/, '');
-  const boundRoot = path.resolve(runtime.syncRootPath).replace(/[\\/]+$/, '');
-  const sameRoot = process.platform === 'win32'
-    ? expectedRoot.toLowerCase() === boundRoot.toLowerCase()
-    : expectedRoot === boundRoot;
-  if (!sameRoot) throw userError('O runtime está vinculado a outro SyncRoot; nenhuma parte foi apagada.');
+  assertRuntimeBoundToRoot(cmd.syncRoot, runtime, 'nenhuma parte foi apagada.');
   if (typeof runtime.sweepOrphanDeletes !== 'function') {
     throw userError('Runtime não expõe sweepOrphanDeletes; nenhuma parte foi apagada.');
   }

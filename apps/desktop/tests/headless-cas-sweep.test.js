@@ -90,7 +90,7 @@ function diskEntry(rel, size, mtimeMs) {
 
 function makeRuntime({ telegram, index, dir, baseJson, localJson, put, openRegularFile }) {
   return createHeadlessRuntimeCore({
-    syncRoot: ROOT, tempDir: dir, masterKey: Buffer.alloc(32, 7), index,
+    syncRoot: ROOT, tempDir: dir, checkpointDir: dir, masterKey: Buffer.alloc(32, 7), index,
     baseJson, localJson, telegram,
     lstat: async () => ({ isDirectory: () => true, isFile: () => true, isSymbolicLink: () => false, dev: 1, ino: 2, size: 0, mtimeMs: 0 }),
     scanLocal: async () => [diskEntry('a.txt', 20, 200)],
@@ -210,7 +210,7 @@ test('P1-2: finalize journaliza sem deletar inline; sweep respeita referência f
   assert.equal((await waitJob(rt, started.jobId)).state, 'completed');
   assert.equal((await rt.finalize()).status, 'published');
   assert.deepEqual(tg.calls.deletes, [], 'finalize não pode deletar inline (anti-TOCTOU)');
-  const journal = new OrphanDeleteJournal(path.join(dir, 'checkpoints'));
+  const journal = new OrphanDeleteJournal(dir);
   assert.deepEqual((await journal.load()).map((p) => p.msgId), [111], 'substituída vai ao journal');
   // Outro escritor re-referencia 111 no índice remoto mais novo:
   tg.setRemote({ rev: 9, nodes: [node('/a.txt', { size: 10, mtime: 100, parts: [replacedPart] })], meta: {} }, 31);
@@ -244,9 +244,9 @@ test('P1-2 helper: journal nunca deleta; sweep deleta só órfã e retém a viva
       ],
       meta: {},
     };
-    await sweepHeadlessOrphans(telegram, dir, fresh, () => {});
+    await sweepHeadlessOrphans(telegram, dir, dir, fresh, () => {});
     assert.deepEqual(deleted, [1]);
-    assert.deepEqual(await new OrphanDeleteJournal(path.join(dir, 'checkpoints')).load(), [
+    assert.deepEqual(await new OrphanDeleteJournal(dir).load(), [
       { msgId: 42, size: 9, chat: { type: 'channel', id: 7 }, dono: true },
     ]);
   } finally {
