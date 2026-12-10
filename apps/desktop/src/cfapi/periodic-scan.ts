@@ -67,19 +67,32 @@ export class PeriodicLocalScanner {
       if (!relPath) continue;
       this._baselines.set(relPath, { size: entry.size, mtimeMs: entry.mtimeMs });
     }
+    // E1 (decisao Maestro/usuario): o seed do boot discovery e o gatilho do
+    // primeiro dreno — pendentes pre-boot entram na fila ja, sem esperar o
+    // tick do intervalo nem depender de botao manual. Apos semear: intacto
+    // nao redispara; novo/modificado descobre e despacha neste runOnce.
+    void this.runOnce().catch(() => { /* tick do intervalo retenta */ });
   }
 
   start(): void {
     if (this._timer || this._stopped) return;
     const intervalMs = Math.max(1, Math.floor(this._opts.intervalMs ?? DEFAULT_INTERVAL_MS));
-    // Deliberately interval-only: the first disk scan is not run at startup.
+    // Interval ticks cover steady-state; the boot drain is seeded via
+    // seedBaseline, which fires the first runOnce immediately (E1).
     this._timer = setInterval(() => { void this.runOnce(); }, intervalMs);
     if (typeof this._timer.unref === 'function') this._timer.unref();
   }
 
   async runOnce(): Promise<PeriodicScanStatus> {
     if (this._stopped) return 'stopped';
-    if (this._running || this._opts.isBusy?.()) return 'busy';
+    // O seed dispara o primeiro dreno de forma fire-and-forget; uma chamada
+    // explícita logo em seguida (boot/teste) deve aguardar esse mesmo scan,
+    // não devolver 'busy' espúrio ao caller que só quer o resultado dele.
+    if (this._running) {
+      const result = await this._running;
+      return this._stopped ? 'stopped' : result;
+    }
+    if (this._opts.isBusy?.()) return 'busy';
     const controller = new AbortController();
     this._abortController = controller;
     const work = this._scanAndDispatch(controller.signal);
