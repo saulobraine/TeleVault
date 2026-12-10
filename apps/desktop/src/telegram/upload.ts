@@ -20,6 +20,7 @@ import {
   KB,
   TRANSIENT_NET_RE,
   TRANSIENT_MEDIA_RE,
+  SESSION_REVOKED_RE,
   abortUploadError,
   sleepCancelable,
   partCacheScope,
@@ -156,6 +157,7 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
       const err = e as { code?: string; seconds?: number; errorMessage?: string; isPartTimeout?: boolean };
       if (err && err.code === 'ECONNABORTED') throw e;
       if (isCancelled && isCancelled()) throw abortUploadError();
+      if (SESSION_REVOKED_RE.test(extractTelegramErrorText(e))) throw e;
       if (err.seconds || err.code === '420') {
         state.floods++;
         state.floodMs += Math.max(1, err.seconds || 5) * 1000;
@@ -314,6 +316,7 @@ TelegramStorage.prototype._sendMedia = async function (
       const err = e as { errorMessage?: string; seconds?: number; code?: string; message?: string };
       if (isCancelled && isCancelled()) throw abortUploadError();
       const msg = extractTelegramErrorText(e);
+      if (SESSION_REVOKED_RE.test(msg)) throw e;
       const isFlood = !!(err.seconds || err.code === '420');
       if (isFlood) {
         pool.notifyFlood(err.seconds || 0);
