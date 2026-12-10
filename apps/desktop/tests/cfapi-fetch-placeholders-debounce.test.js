@@ -25,6 +25,7 @@ function makeManager(listImpl) {
   manager.stdoutBuffer = '';
   const replies = [];
   manager._fetchPlaceholdersInflight = new Map();
+  manager._fetchPlaceholdersCache = new Map();
   manager.writeSidecarMessage = (payload) => replies.push(payload);
   return { manager, replies };
 }
@@ -69,6 +70,9 @@ test('apos resolver, proximo callback re-lista (inflight limpo)', async () => {
   const { manager } = makeManager(() => { listCalls++; return []; });
   manager.handleFetchPlaceholdersRpc(rpcMsg(1));
   await flush(40);
+  // Cache TTL (2s): dentro da janela o 2o callback reutiliza a listagem;
+  // apos expirar, re-lista. Limpa o cache p/ provar o caminho do inflight.
+  manager._fetchPlaceholdersCache.clear();
   manager.handleFetchPlaceholdersRpc(rpcMsg(2));
   await flush(40);
   assert.equal(listCalls, 2);
