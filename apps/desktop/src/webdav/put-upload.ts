@@ -350,9 +350,9 @@ export async function uploadEncryptedParts(
   state: PutState,
   isCancelled: IsCancelledFn,
 ): Promise<{ id: string; started: number }> {
-  // Track before acquiring so a queued PUT is visible and cancellable; the
-  // full pause/resume/cancel/retry control replaces this one after the slot.
-  const tracker = ctx._track('enviando', baseOf(reqPath), state.totalEnc, reqPath);
+  // Reusa o tracker do PUT (convertido na espera da licenca): 1 tracker
+  // por arquivo do nascimento a conclusao; enviando so se o caller nao criou.
+  const tracker = state.uploadTracker ?? ctx._track('enviando', baseOf(reqPath), state.totalEnc, reqPath);
   tracker.queued = true;
   tracker.partsState = initPartsState(state);
   let queuedManualPaused = false;

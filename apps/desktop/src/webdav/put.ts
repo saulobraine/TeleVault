@@ -275,7 +275,9 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     nextPartIndex: 0,
     ends: [],
     recvAt: ctx._track('recebendo', baseOf(reqPath), Number(req.headers['content-length']) || 0, reqPath),
+    uploadTracker: undefined,
   };
+  state.uploadTracker = state.recvAt;
 
   let aborted = false;
   let indexCommitted = false;
@@ -323,9 +325,31 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     cancel: () => triggerAbort(true),
   });
 
+  // Rastreabilidade imediata (contrato upload-concurrency): o tracker
+  // 'recebendo' nasce na entrada do PUT (acima) e é CONVERTIDO (mesmo objeto,
+  // sem duplicar na fila) p/ 'aguardando-cripto' enquanto espera a licença;
+  // ao licenciar, volta a 'recebendo' e a cifracao comeca. Assim o 5o PUT
+  // enfileirado fica visível antes de cifrar, sem tracker fantasma extra.
+  const cryptoWait = state.recvAt as unknown as Record<string, unknown>;
+  cryptoWait.type = 'enviando';
+  cryptoWait.phase = 'aguardando-cripto';
+  ctx.onActivity();
+  const releaseCrypto = typeof ctx.uploads?.acquireCrypto === 'function'
+    ? await ctx.uploads.acquireCrypto()
+    : () => {};
+  // Licenciado: o mesmo tracker segue como 'enviando' ate o fim do PUT
+  // (runUpload reutiliza via uploadTracker) — nasce 1x, morre 1x no server.
+  state.uploadTracker = state.recvAt;
+  state.recvAt.total = state.totalEnc || state.recvAt.total;
+  ctx.onActivity();
   try {
     await receiveAndEncryptPut(ctx, req, state);
-    const transfer = await uploadEncryptedParts(ctx, reqPath, state, isCancelled);
+    let transfer: Awaited<ReturnType<typeof uploadEncryptedParts>>;
+    try {
+      transfer = await uploadEncryptedParts(ctx, reqPath, state, isCancelled);
+    } finally {
+      releaseCrypto();
+    }
     if (isCancelled()) throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
     if (ctx.getVaultEpoch() !== startEpoch || !ctx.getMasterKey()) {
       throw Object.assign(new Error('O cofre foi bloqueado ou alterado durante o envio.'), { code: 'ELOCKED' });

@@ -176,6 +176,9 @@ export interface PutState {
   nextPartIndex: number;
   ends: Promise<void>[];
   recvAt: TransferTracker;
+  /** Tracker único do arquivo (nascido na entrada como recebendo; convertido
+   *  na espera da licença e reusado como enviando). Ausente = criar no upload. */
+  uploadTracker?: TransferTracker;
 }
 
 /** Parsed HTTP byte range. */

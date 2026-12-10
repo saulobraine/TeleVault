@@ -184,7 +184,10 @@ export async function receiveAndEncryptPut(ctx: DriveContext, req: IncomingMessa
     await Promise.allSettled(state.ends);
     throw e;
   } finally {
-    ctx._untrack(state.recvAt);
+    // Tracker único reutilizado como uploadTracker pelo handlePut: quem desrastreia
+    // é runUploadWithSlot ao concluir o envio; se o PUT falhar antes do upload,
+    // uploadEncryptedParts/handlePutFailure desrastream o mesmo objeto via tracker alocado.
+    if (!state.uploadTracker || state.uploadTracker !== state.recvAt) ctx._untrack(state.recvAt);
   }
 }
 
