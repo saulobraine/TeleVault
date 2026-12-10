@@ -509,7 +509,11 @@ export class SyncJobService {
     this._log(`[sync] job-items-done job=${job.jobId} ok=${successes} total=${job.items.length}`);
     if (job.cancelRequested || this._stopping) {
       this._markQueuedCancelled(job);
-      job.state = successes === job.items.length ? 'completed' : 'cancelled';
+      // Decisao Watchtower (opcao b): cancel tem precedencia sobre completed.
+      // cancel() expoe 'cancelling' prometendo paralisacao; mesmo com todos os
+      // itens done (ultimo concluiu cooperativo em voo), o estado final e
+      // 'cancelled' — a intencao do usuario registrada, sem mentir completed.
+      job.state = 'cancelled';
     }
     if (!job.cancelRequested && !this._stopping) {
       const failures = job.items.some((item) => item.state === 'failed');

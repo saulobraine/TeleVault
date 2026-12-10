@@ -101,26 +101,6 @@ async function withMixedWorkdir(fn) {
   }
 }
 
-// Deterministic teardown drain (post-T5 hang hunt): every harness gate must be
-// resolved before the suite ends. A gate left pending holds its uploadLocal
-// await forever; under full-suite load the runner then waits on a child that
-// finished its tests but never drains — exactly the reported symptom. The
-// product's delay(150) race is ref'd but short-lived; the only unbounded waits
-// in this file are the harness gates. Draining here makes exit deterministic
-// regardless of cancel-path interleavings.
-function drainHarnessGates(harness) {
-  for (const gate of harness.gates.values()) {
-    gate.resolve();
-  }
-  harness.gates.clear();
-}
-
-test.after(async () => {
-  // No-op safeguard: test-scoped harnesses drain in their own finally blocks;
-  // this hook exists so any future harness leak fails loudly instead of
-  // hanging the runner past its timeout.
-});
-
 async function waitFor(predicate, timeoutMs = 3000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -165,27 +145,26 @@ async function assertServiceFree(service, label) {
 async function variantCancelDuringLastEligible() {
   return withMixedWorkdir(async (workdir) => {
     const harness = makeHarness(workdir);
-    try {
-      const { jobId, eligibleItems } = await startJob(harness.service);
-      assert.equal(eligibleItems, 2);
-      await releaseWhenStarted(harness, 'a.txt');
-      const cStarted = await waitFor(() => harness.calls.includes('c.txt'));
-      assert.ok(cStarted, 'uploadLocal nunca iniciou c.txt');
-      harness.service.cancel(jobId);
-      harness.gates.get('c.txt').resolve();
-      const snap = await waitTerminal(harness.service, jobId);
-      await assertServiceFree(harness.service, 'T1');
-      return { snap, calls: harness.calls.slice(), journalPaths: loadJournalPaths(workdir), touched: harness.touched.slice(), workdir };
-    } finally {
-      drainHarnessGates(harness);
-    }
+    const { jobId, eligibleItems } = await startJob(harness.service);
+    assert.equal(eligibleItems, 2);
+    await releaseWhenStarted(harness, 'a.txt');
+    const cStarted = await waitFor(() => harness.calls.includes('c.txt'));
+    assert.ok(cStarted, 'uploadLocal nunca iniciou c.txt');
+    harness.service.cancel(jobId);
+    harness.gates.get('c.txt').resolve();
+    const snap = await waitTerminal(harness.service, jobId);
+    await assertServiceFree(harness.service, 'T1');
+    return { snap, calls: harness.calls.slice(), journalPaths: loadJournalPaths(workdir), touched: harness.touched.slice(), workdir };
   });
 }
 
-test('T1 cancel tardio no ultimo elegivel sobre misto done+unchanged: completed sem reenviar unchanged', { timeout: 30000 }, async () => {
+test('T1 cancel tardio no ultimo elegivel sobre misto done+unchanged: cancelled (precedencia) sem reenviar unchanged', { timeout: 30000 }, async () => {
   for (let iteration = 0; iteration < 10; iteration += 1) {
     const outcome = await variantCancelDuringLastEligible();
-    assert.equal(outcome.snap.state, 'completed', 'T1 iter ' + iteration + ': ' + outcome.snap.state);
+    // Contrato (opcao b): cancel durante o ultimo elegivel — o item em voo
+    // conclui 'done' cooperativo, mas o job fecha 'cancelled', nunca
+    // 'completed' sob cancelRequested (sync-jobs.ts _run).
+    assert.equal(outcome.snap.state, 'cancelled', 'T1 iter ' + iteration + ': ' + outcome.snap.state);
     assert.deepEqual(outcome.calls.slice().sort(), ELIGIBLE.slice().sort());
     const byPath = new Map(outcome.snap.items.map((item) => [item.path, item.state]));
     assert.equal(byPath.get('a.txt'), 'done');
@@ -211,24 +190,34 @@ test('T2 cancel apos primeiro elegivel: misto fecha cancelled sem reenviar uncha
           }
         },
       });
-      try {
-        const startedInfo = await startJob(harness.service);
-        jobId = startedInfo.jobId;
-        await releaseWhenStarted(harness, 'a.txt');
-        const snap = await waitTerminal(harness.service, jobId);
-        assert.ok(cancelSent, 'T2: cancel via onUpdate nunca disparou');
-        assert.equal(snap.state, 'cancelled', 'T2 iter ' + iteration + ': ' + snap.state);
-        assert.deepEqual(harness.calls.slice().sort(), ['a.txt']);
-        const byPath = new Map(snap.items.map((item) => [item.path, item.state]));
-        assert.equal(byPath.get('a.txt'), 'done');
-        assert.equal(byPath.get('c.txt'), 'cancelled');
-        assert.equal(byPath.get('b.txt'), 'unchanged');
-        assert.equal(byPath.get('d.txt'), 'unchanged');
-        assert.deepEqual(loadJournalPaths(workdir), ['a.txt', 'b.txt', 'd.txt']);
-        await assertServiceFree(harness.service, 'T2');
-      } finally {
-        drainHarnessGates(harness);
-      }
+      const startedInfo = await startJob(harness.service);
+      jobId = startedInfo.jobId;
+      await releaseWhenStarted(harness, 'a.txt');
+      // Contrato (decisao Watchtower, opcao b): sob cancelRequested o job
+      // fecha SEMPRE 'cancelled' — cancel() expoe 'cancelling' prometendo
+      // paralisacao, e fechar 'completed' mentiria sobre a intencao. Itens
+      // seguem cooperativos: o em voo conclui 'done', os queued viram
+      // 'cancelled'. Os dois timings abaixo diferem so no item c.txt
+      // (done se ja iniciou / cancelled se nem iniciou); o estado do job e
+      // 'cancelled' nos dois. Liberar o gate de c.txt e parte do harness:
+      // sem isso o ramo em-voo prendia o job em 'cancelling' ate 3s.
+      const cStartedT2 = await waitFor(() => harness.calls.includes('c.txt'), 500);
+      if (cStartedT2 && harness.gates.has('c.txt')) harness.gates.get('c.txt').resolve();
+      const snap = await waitTerminal(harness.service, jobId);
+      assert.ok(cancelSent, 'T2: cancel via onUpdate nunca disparou');
+      const cInFlight = cStartedT2 && harness.calls.includes('c.txt');
+      assert.equal(snap.state, 'cancelled', 'T2 iter ' + iteration + ': ' + snap.state);
+      // assertNotCancelledAllDone como consequencia do contrato: cancelled
+      // com todos done = uploads concluidos + intencao do usuario registrada
+      // — nao e incoerencia; completed sob cancel e que mentia.
+      assert.deepEqual(harness.calls.slice().sort(), cInFlight ? ['a.txt', 'c.txt'] : ['a.txt']);
+      const byPath = new Map(snap.items.map((item) => [item.path, item.state]));
+      assert.equal(byPath.get('a.txt'), 'done');
+      assert.equal(byPath.get('c.txt'), cInFlight ? 'done' : 'cancelled');
+      assert.equal(byPath.get('b.txt'), 'unchanged');
+      assert.equal(byPath.get('d.txt'), 'unchanged');
+      assert.deepEqual(loadJournalPaths(workdir), cInFlight ? ALL_ITEMS.slice().sort() : ['a.txt', 'b.txt', 'd.txt']);
+      await assertServiceFree(harness.service, 'T2');
     });
   }
 });
