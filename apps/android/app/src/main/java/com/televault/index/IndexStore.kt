@@ -159,7 +159,7 @@ class IndexStore(private val file: File) {
 
     fun mkdirp(p: Any?, silent: Boolean = false): JSONObject {
         val n = IndexPaths.normalize(p)
-        if (n == "/") return nodes["/"]!!
+        if (n == "/") return requireNotNull(nodes["/"]) { "nó raiz ausente (reset não executado)" }
         get(n)?.let {
             if (it.optString("type") != "dir") throw IndexException("Existe um arquivo com esse nome", "ENOTDIR")
             return it
