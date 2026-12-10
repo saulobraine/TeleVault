@@ -4,7 +4,6 @@
 const SCREEN_MAP = {
   unidade: 'screenDrive',
   arquivos: 'screenFiles',
-  desbloquear: 'screenUnlock',
   transferencias: 'screenTransfers',
   sync: 'screenSync',
   opcoes: 'screenOptions',
@@ -15,7 +14,6 @@ const SCREEN_MAP = {
 const CTRL_TAB_MAP = {
   '1': 'unidade',
   '2': 'sync',
-  '3': 'opcoes',
   '4': 'registro',
   '5': 'auditoria',
 };
@@ -181,8 +179,11 @@ class TeleVaultApp {
 
   private async _runProfileAction(action: string): Promise<void> {
     if (action === 'options') {
-      const btn = this._dom.query('.nav[data-tela="opcoes"]');
-      if (btn) btn.click();
+      // Opções saiu da sidebar: acesso somente pelas configurações do usuário.
+      this._store.setScreen('opcoes');
+      this._onScreenActivated('opcoes');
+      this._store.showScreen('screenOptions');
+      if (this._store.state) this.render(this._store.state);
       return;
     }
     if (action === 'lock') {
@@ -264,7 +265,7 @@ class TeleVaultApp {
       k: screen === 'registro' ? 'btnClearLogs' : null,
       e: screen === 'auditoria' ? 'btnAuditExport' : null,
       s: screen === 'sync' ? 'btnSyncNow' : null,
-      o: screen === 'desbloquear' ? 'btnVaultImportUnlock' : null,
+      o: screen === 'unidade' ? 'btnVaultImportUnlock' : null,
     };
     const btnId = actionMap[key];
     if (!btnId) return false;
