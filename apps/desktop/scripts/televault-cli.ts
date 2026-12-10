@@ -988,11 +988,14 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
 
   return { remotePath, size: stat.size, parts: plans.length, resumedFrom: uploadResult.resumedParts };
 }
-/** Writes every chunk, waiting for drain whenever the stream applies backpressure. */
-export async function writeChunksWithBackpressure(stream: NodeJS.WritableStream, chunks: AsyncIterable<Buffer>): Promise<void> {
+/** Writes every chunk, waiting for drain whenever the stream applies backpressure. Returns bytes written. */
+export async function writeChunksWithBackpressure(stream: NodeJS.WritableStream, chunks: AsyncIterable<Buffer>): Promise<number> {
+  let written = 0;
   for await (const chunk of chunks) {
+    written += chunk.length;
     if (!stream.write(chunk)) await once(stream, 'drain');
   }
+  return written;
 }
 
 function resolveDownloadKey(node: IndexNode, masterKey: Buffer | null): Buffer | null {
@@ -1011,16 +1014,33 @@ async function runDownload(deps: CliRuntimeDeps, rawRemotePath: string, localPat
   const tmpOut = `${localPath}.${process.pid}.tmp`;
   const outStream = fs.createWriteStream(tmpOut);
   const parts = node.parts || [];
+  let writtenTotal = 0;
 
   try {
+    let expectedTotal = 0;
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       const partSize = part.size ?? 0;
       if (partSize <= 0) continue;
+      expectedTotal += partSize;
       const cryptoCtx: CryptoContext | null = fileKey && node.fileId
         ? { fileKey, fileId: node.fileId, partIndex: i }
         : null;
-      await writeChunksWithBackpressure(outStream, deps.storage.readRange(part, 0, partSize - 1, cryptoCtx));
+      const written = await writeChunksWithBackpressure(outStream, deps.storage.readRange(part, 0, partSize - 1, cryptoCtx));
+      writtenTotal += written;
+      if (written !== partSize) {
+        throw Object.assign(
+          new Error(`Download truncado em ${remotePath}: parte ${i} entregou ${written} de ${partSize} bytes esperados (total ${writtenTotal}/${expectedTotal}).`),
+          { code: 'download-size-mismatch' },
+        );
+      }
+    }
+    const declaredSize = node.size || 0;
+    if (declaredSize > 0 && writtenTotal !== declaredSize) {
+      throw Object.assign(
+        new Error(`Download truncado em ${remotePath}: ${writtenTotal} bytes escritos, ${declaredSize} declarados no índice.`),
+        { code: 'download-size-mismatch' },
+      );
     }
     await new Promise<void>((resolve, reject) => {
       outStream.on('error', reject);
@@ -1040,7 +1060,7 @@ async function runDownload(deps: CliRuntimeDeps, rawRemotePath: string, localPat
     throw err;
   }
 
-  return { remotePath, localPath, size: node.size || 0 };
+  return { remotePath, localPath, size: writtenTotal };
 }
 
 function runLs(deps: CliRuntimeDeps, rawRemotePath: string): LsResult {
