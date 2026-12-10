@@ -20,12 +20,12 @@ class SettingsViewModel : ViewModel() {
     fun setThumbnails(value: Boolean) = _settings.update { it.copy(generateThumbnails = value) }
     fun setPreload(value: Boolean) = _settings.update { it.copy(preloadPreviews = value) }
     fun setAutoSync(value: Boolean) = _settings.update { it.copy(autoSync = value) }
-    fun setSyncInterval(minutes: Int) = _settings.update { it.copy(syncIntervalMinutes = minutes) }
+    fun setSyncInterval(minutes: Int) = _settings.update { it.copy(syncIntervalMinutes = minutes.coerceIn(5, 1_440)) }
     fun setSyncWifiOnly(value: Boolean) = _settings.update { it.copy(syncWifiOnly = value) }
     fun setSyncInBackground(value: Boolean) = _settings.update { it.copy(syncInBackground = value) }
     fun setAutoCreateFolderChannels(value: Boolean) = _settings.update { it.copy(autoCreateFolderChannels = value) }
     fun setShowFolderChannels(value: Boolean) = _settings.update { it.copy(showFolderChannels = value) }
     fun setAutoLock(value: Boolean) = _settings.update { it.copy(autoLock = value) }
-    fun setAutoLockMinutes(minutes: Int) = _settings.update { it.copy(autoLockMinutes = minutes) }
+    fun setAutoLockMinutes(minutes: Int) = _settings.update { it.copy(autoLockMinutes = minutes.coerceIn(1, 60)) }
     fun setBiometric(value: Boolean) = _settings.update { it.copy(biometric = value) }
 }

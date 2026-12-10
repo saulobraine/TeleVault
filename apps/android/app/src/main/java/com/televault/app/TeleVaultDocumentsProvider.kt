@@ -60,7 +60,7 @@ class TeleVaultDocumentsProvider : DocumentsProvider() {
         } catch (e: Exception) {
             throw FileNotFoundException(e.message)
         }
-        val tmp = File(context!!.cacheDir, "saf-" + documentId.trim('/').replace('/', '_'))
+        val tmp = File(requireNotNull(context) { "provider sem contexto" }.cacheDir, "saf-" + documentId.trim('/').replace('/', '_'))
         tmp.writeBytes(bytes)
         return ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
     }
