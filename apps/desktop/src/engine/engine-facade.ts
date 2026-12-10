@@ -1,6 +1,11 @@
 'use strict';
 // Engine facade: public API surface that delegates to ./engine/* controller modules.
 
+/** Hard ceiling for backup deferral (see _scheduleBackup): a final save is
+ * guaranteed at most this long after the first pending change, even under a
+ * sparse residual trickle of changed() calls. */
+export const BACKUP_MAX_DEFER_MS = 5 * 60 * 1000;
+
 import path = require('path');
 import crypto = require('crypto');
 import brand = require('../brand');
@@ -99,6 +104,9 @@ export class Engine {
   user: EngineUser | null;
   _mountPromise: Promise<unknown> | null;
   _backupTimer: ReturnType<typeof setTimeout> | null;
+  /** P2 persistencia final: teto do adiamento do backup (primeira mudanca pendente). */
+  _backupDeadlineTimer: ReturnType<typeof setTimeout> | null;
+  _backupPendingSince: number | null;
   _backingUp: boolean;
   _parando: boolean;
   _transferHistory: TransferEvent[];
@@ -149,6 +157,8 @@ export class Engine {
     this.user = null;
     this._mountPromise = null;
     this._backupTimer = null;
+    this._backupDeadlineTimer = null;
+    this._backupPendingSince = null;
     this._backingUp = false;
     this._parando = false;
     this._transferHistory = [];
@@ -429,9 +439,33 @@ export class Engine {
   readOptions(): RuntimeOptions { return this.opcoes(); }
   saveOptions(o: Record<string, unknown> = {}): Promise<RuntimeOptions> { return this.optionsManager.apply(o); }
   salvarOpcoes(o: Record<string, unknown> = {}): Promise<RuntimeOptions> { return this.optionsManager.apply(o); }
+  /**
+   * Debounce 30s (protects against backup storms during bursts) with a hard
+   * ceiling: the FIRST pending change arms a max-defer timer
+   * (BACKUP_MAX_DEFER_MS, default 5min); later changed() calls re-arm only
+   * the 30s quiet timer — whichever fires first runs the backup and clears
+   * both. Without the ceiling, a sparse residual trickle re-armed the 30s
+   * forever and post-rev conclusions stayed in memory/journal until
+   * shutdown (diagnostic final7: last save rev20505 at 03:36:29, uploads
+   * continued to 03:37:38+ with no new save). Continuous bursts cannot loop
+   * saves either: after a ceiling fire the ceiling re-arms from the next
+   * pending change, bounding saves to at most one per ceiling window.
+   */
   _scheduleBackup(): void {
+    if (this._backupPendingSince === null) {
+      this._backupPendingSince = Date.now();
+      if (this._backupDeadlineTimer) clearTimeout(this._backupDeadlineTimer);
+      this._backupDeadlineTimer = setTimeout(() => this._runScheduledBackup('ceiling'), BACKUP_MAX_DEFER_MS);
+    }
     if (this._backupTimer) clearTimeout(this._backupTimer);
-    this._backupTimer = setTimeout(() => this.backupNow().catch((e) => this.log('Falha no backup do índice:', (e as Error).message)), 30000);
+    this._backupTimer = setTimeout(() => this._runScheduledBackup('quiet'), 30000);
+  }
+
+  private _runScheduledBackup(_cause: 'quiet' | 'ceiling'): void {
+    if (this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; }
+    if (this._backupDeadlineTimer) { clearTimeout(this._backupDeadlineTimer); this._backupDeadlineTimer = null; }
+    this._backupPendingSince = null;
+    this.backupNow().catch((e) => this.log('Falha no backup do índice:', (e as Error).message));
   }
   _syncBeforeBackup(key: Buffer): Promise<boolean> { return syncBeforeBackup(this, key); }
   backupNow(): Promise<void> { return runBackupNow(this); }
