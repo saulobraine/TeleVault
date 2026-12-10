@@ -183,7 +183,7 @@ namespace TeleVaultUI {
 
     private _toggleMainVaultPanels(loggedIn: boolean, status: VaultStatus, lockedOrMissing: boolean, remoteLocked: boolean): void {
       this._dom.toggleHidden('wrapCreateVault', !(loggedIn && status === 'sem-cofre'));
-      // Unlock has its own screen now; only the inner card toggles.
+      // Unlock card lives inside the drive screen; toggled by vault status alone.
       this._dom.toggleHidden('wrapUnlockVault', !(loggedIn && status === 'bloqueado'));
       this._dom.toggleHidden('vaultGhostPreview', !lockedOrMissing);
       this._dom.toggleHidden('vaultDiagStrip', !lockedOrMissing);

@@ -107,13 +107,6 @@
           <span class="nav-label">Unidade</span>
           <span class="nav-kbd">⌘1</span>
         </button>
-        <button class="nav" data-tela="desbloquear">
-          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="4" y="11" width="16" height="10" rx="2"/>
-            <path d="M8 11V7a4 4 0 0 1 8 0"/>
-          </svg>
-          <span class="nav-label">Cofre</span>
-        </button>
         <button class="nav" data-tela="arquivos">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
@@ -137,21 +130,6 @@
           </svg>
           <span class="nav-label">Sincronizar</span>
           <span class="nav-kbd">⌘2</span>
-        </button>
-        <button class="nav" data-tela="opcoes">
-          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="4" y1="21" x2="4" y2="14"/>
-            <line x1="4" y1="10" x2="4" y2="3"/>
-            <line x1="12" y1="21" x2="12" y2="12"/>
-            <line x1="12" y1="8" x2="12" y2="3"/>
-            <line x1="20" y1="21" x2="20" y2="16"/>
-            <line x1="20" y1="12" x2="20" y2="3"/>
-            <line x1="1" y1="14" x2="7" y2="14"/>
-            <line x1="9" y1="8" x2="15" y2="8"/>
-            <line x1="17" y1="16" x2="23" y2="16"/>
-          </svg>
-          <span class="nav-label">Opções</span>
-          <span class="nav-kbd">⌘3</span>
         </button>
         <button class="nav" data-tela="registro">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -477,6 +455,99 @@
           </div>
         </div>
       </div>
+
+      <!-- Desbloquear Cofre: estado bloqueado vive na tela Unidade (sem item na sidebar) -->
+    <div class="vault-wrap hidden" id="wrapUnlockVault">
+      <div class="card card-vault-center" id="cardUnlockVault">
+        <div class="vault-top-row"></div>
+        <div class="vault-hero">
+          <div class="vault-shield-wrap">
+            <div class="vault-shield-glow" aria-hidden="true"></div>
+            <div class="vault-shield" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 6c1.4 0 2.5 1.1 2.5 2.5V11h.5a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h.5V9.5C9.5 8.1 10.6 7 12 7zm0 1.5c-.55 0-1 .45-1 1V11h2V9.5c0-.55-.45-1-1-1z"/></svg>
+              <span class="vault-check">
+                <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"><polyline points="2.5 6 5 8.5 9.5 3.5"/></svg>
+              </span>
+            </div>
+          </div>
+          <h1>Desbloquear cofre</h1>
+          <p class="hint" id="vaultUnlockHint">Insira sua chave de autenticação para derivar as credenciais AES-256-GCM e montar a unidade virtual segura.</p>
+        </div>
+
+        <div class="remote-banner hidden" id="remoteIndexNotice">
+          <div class="remote-banner-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><path d="M12 13v5M9.5 15.5l2.5 2.5 2.5-2.5"/></svg>
+          </div>
+          <div class="remote-banner-body">
+            <div class="remote-banner-top">
+              <span>CANAL TELEGRAM SINCRONIZADO</span>
+              <span class="text-green flex-ico"><span class="dot-green-sm"></span> MTProto v2.0</span>
+            </div>
+            <p>Há um índice remoto cifrado no Telegram aguardando desbloqueio com a senha mestra.</p>
+            <div class="remote-banner-meta">
+              <span>Canal: <strong id="remoteChannelName">TeleVault Storage</strong></span>
+              <span>·</span>
+              <span>Chunks: <strong id="remoteChunks">0 itens</strong></span>
+              <span>·</span>
+              <span>Cifra: <strong class="text-green">AES-256-GCM</strong></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="password-field-wrap">
+          <div class="password-field-top">
+            <label for="inpVaultUnlockPassword" class="flex-ico lbl-password">
+              <svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.85 12.15L19 4l2 2-2 2 1.5 1.5L19 11l-1.5-1.5"/></svg>
+              <span>Senha mestra do cofre</span>
+            </label>
+            <span class="strength-badge">
+              <svg class="ico-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/></svg>
+              <span>Força: 256 bits scrypt</span>
+            </span>
+          </div>
+          <div class="input-eye-box">
+            <svg class="ico-18 input-ico-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 18h18"/><path d="M6 8v5M3.8 9.2l4.4 2.6M8.2 9.2l-4.4 2.6"/><path d="M12 8v5M9.8 9.2l4.4 2.6M14.2 9.2l-4.4 2.6"/><path d="M18 8v5M15.8 9.2l4.4 2.6M20.2 9.2l-4.4 2.6"/></svg>
+            <input id="inpVaultUnlockPassword" type="password" placeholder="Digite sua senha de cifragem" autocomplete="current-password">
+            <button class="btn-eye" id="btnToggleUnlockPwd" type="button" title="Mostrar/ocultar senha" aria-label="Alternar visibilidade da senha">
+              <svg id="icoUnlockPwd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="dpapi-row">
+          <label class="switch-row-base switch-toggle-row"><input type="checkbox" id="dpapi-switch"><span><b>Lembrar neste computador (Windows DPAPI)</b><small>Criptografado pelo TPM 2.0 / Windows Hello</small></span></label>
+          <svg class="ico-finger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>
+        </div>
+        <p class="hint hidden" id="vaultUnlockDpapiHint">Armazenamento seguro (DPAPI) indisponível neste computador.</p>
+
+        <div class="vault-actions">
+          <button class="prim" id="btnVaultUnlock">
+            <svg class="ico-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
+            <span>Desbloquear cofre</span>
+            <span class="kbd-prim">↵ Enter</span>
+          </button>
+          <button class="sec" id="btnVaultImportUnlock">
+            <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6M9 15l3-3 3 3"/></svg>
+            <span>Importar arquivo de chave (.tvkey)</span>
+            <span class="kbd-inline">⌘O</span>
+          </button>
+        </div>
+        <div class="import-key-box hidden" id="boxImportUnlock">
+          <label>Senha do arquivo de chave<input id="inpImportPasswordUnlock" type="password" placeholder="Digite a senha do arquivo .tvkey" autocomplete="off"></label>
+          <div class="actions-row">
+            <button class="prim" id="btnConfirmImportUnlock">Confirmar importação</button>
+            <button class="sec" id="btnCancelImportUnlock">Cancelar</button>
+          </div>
+        </div>
+        <p class="error-inline hidden" id="vaultUnlockError"></p>
+
+        <div class="vault-footer-chips">
+          <span class="flex-ico"><span class="dot-green-sm"></span> Zero-Knowledge</span>
+          <span class="flex-ico"><svg class="ico-12 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg> scrypt KDF</span>
+          <span class="flex-ico"><svg class="ico-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg> Auto-bloqueio: 15 min</span>
+        </div>
+      </div>
+    </div>
 
       <!-- Ghosted Preview Panel (shown when vault is locked or unconfigured, Stitch 03) -->
       <div class="ghost-preview hidden" id="vaultGhostPreview">
@@ -1018,102 +1089,6 @@
         <span class="dot-green-sm"></span>
         <span data-toast-text></span>
       </div>
-    </section>
-
-    <!-- TELA: Desbloquear Cofre (Stitch "TeleVault — Desbloquear Cofre") -->
-    <section id="screenUnlock" class="screen hidden">
-    <!-- Desbloquear Cofre (03-desbloquear-cofre.html) -->
-    <div class="vault-wrap hidden" id="wrapUnlockVault">
-      <div class="card card-vault-center" id="cardUnlockVault">
-        <div class="vault-top-row"></div>
-        <div class="vault-hero">
-          <div class="vault-shield-wrap">
-            <div class="vault-shield-glow" aria-hidden="true"></div>
-            <div class="vault-shield" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 6c1.4 0 2.5 1.1 2.5 2.5V11h.5a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h.5V9.5C9.5 8.1 10.6 7 12 7zm0 1.5c-.55 0-1 .45-1 1V11h2V9.5c0-.55-.45-1-1-1z"/></svg>
-              <span class="vault-check">
-                <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"><polyline points="2.5 6 5 8.5 9.5 3.5"/></svg>
-              </span>
-            </div>
-          </div>
-          <h1>Desbloquear cofre</h1>
-          <p class="hint" id="vaultUnlockHint">Insira sua chave de autenticação para derivar as credenciais AES-256-GCM e montar a unidade virtual segura.</p>
-        </div>
-
-        <div class="remote-banner hidden" id="remoteIndexNotice">
-          <div class="remote-banner-ico" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><path d="M12 13v5M9.5 15.5l2.5 2.5 2.5-2.5"/></svg>
-          </div>
-          <div class="remote-banner-body">
-            <div class="remote-banner-top">
-              <span>CANAL TELEGRAM SINCRONIZADO</span>
-              <span class="text-green flex-ico"><span class="dot-green-sm"></span> MTProto v2.0</span>
-            </div>
-            <p>Há um índice remoto cifrado no Telegram aguardando desbloqueio com a senha mestra.</p>
-            <div class="remote-banner-meta">
-              <span>Canal: <strong id="remoteChannelName">TeleVault Storage</strong></span>
-              <span>·</span>
-              <span>Chunks: <strong id="remoteChunks">0 itens</strong></span>
-              <span>·</span>
-              <span>Cifra: <strong class="text-green">AES-256-GCM</strong></span>
-            </div>
-          </div>
-        </div>
-
-        <div class="password-field-wrap">
-          <div class="password-field-top">
-            <label for="inpVaultUnlockPassword" class="flex-ico lbl-password">
-              <svg class="ico-14 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.85 12.15L19 4l2 2-2 2 1.5 1.5L19 11l-1.5-1.5"/></svg>
-              <span>Senha mestra do cofre</span>
-            </label>
-            <span class="strength-badge">
-              <svg class="ico-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/></svg>
-              <span>Força: 256 bits scrypt</span>
-            </span>
-          </div>
-          <div class="input-eye-box">
-            <svg class="ico-18 input-ico-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 18h18"/><path d="M6 8v5M3.8 9.2l4.4 2.6M8.2 9.2l-4.4 2.6"/><path d="M12 8v5M9.8 9.2l4.4 2.6M14.2 9.2l-4.4 2.6"/><path d="M18 8v5M15.8 9.2l4.4 2.6M20.2 9.2l-4.4 2.6"/></svg>
-            <input id="inpVaultUnlockPassword" type="password" placeholder="Digite sua senha de cifragem" autocomplete="current-password">
-            <button class="btn-eye" id="btnToggleUnlockPwd" type="button" title="Mostrar/ocultar senha" aria-label="Alternar visibilidade da senha">
-              <svg id="icoUnlockPwd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-            </button>
-          </div>
-        </div>
-
-        <div class="dpapi-row">
-          <label class="switch-row-base switch-toggle-row"><input type="checkbox" id="dpapi-switch"><span><b>Lembrar neste computador (Windows DPAPI)</b><small>Criptografado pelo TPM 2.0 / Windows Hello</small></span></label>
-          <svg class="ico-finger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>
-        </div>
-        <p class="hint hidden" id="vaultUnlockDpapiHint">Armazenamento seguro (DPAPI) indisponível neste computador.</p>
-
-        <div class="vault-actions">
-          <button class="prim" id="btnVaultUnlock">
-            <svg class="ico-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
-            <span>Desbloquear cofre</span>
-            <span class="kbd-prim">↵ Enter</span>
-          </button>
-          <button class="sec" id="btnVaultImportUnlock">
-            <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6M9 15l3-3 3 3"/></svg>
-            <span>Importar arquivo de chave (.tvkey)</span>
-            <span class="kbd-inline">⌘O</span>
-          </button>
-        </div>
-        <div class="import-key-box hidden" id="boxImportUnlock">
-          <label>Senha do arquivo de chave<input id="inpImportPasswordUnlock" type="password" placeholder="Digite a senha do arquivo .tvkey" autocomplete="off"></label>
-          <div class="actions-row">
-            <button class="prim" id="btnConfirmImportUnlock">Confirmar importação</button>
-            <button class="sec" id="btnCancelImportUnlock">Cancelar</button>
-          </div>
-        </div>
-        <p class="error-inline hidden" id="vaultUnlockError"></p>
-
-        <div class="vault-footer-chips">
-          <span class="flex-ico"><span class="dot-green-sm"></span> Zero-Knowledge</span>
-          <span class="flex-ico"><svg class="ico-12 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg> scrypt KDF</span>
-          <span class="flex-ico"><svg class="ico-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg> Auto-bloqueio: 15 min</span>
-        </div>
-      </div>
-    </div>
     </section>
 
     <!-- TELA 4: Sincronizar (04-sincronizar.html) -->

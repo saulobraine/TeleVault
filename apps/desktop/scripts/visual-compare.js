@@ -84,12 +84,14 @@ function toComparableWidth(img, targetWidth) {
   return out;
 }
 
+// NOTA (2026-12-10, remocao sidebar Cofre/Opcoes): pares 'Desbloquear Cofre' e 'Opcoes'
+// excluidos do pareamento Stitch — Cofre nao e mais tela propria (card em screenDrive)
+// e Opcoes nao e mais item de sidebar. Re-baseline exige novo frame Stitch; nao aprovar
+// contra PNG antigo. Capturas app seguem geradas por visual-capture.js (desbloquear-cofre/opcoes).
 const PAIRS = [
   { app: 'unidade-montada.png', stitch: 'unidade-montada.png', name: 'Unidade Montada' },
   { app: 'entrar-no-telegram.png', stitch: 'entrar-no-telegram.png', name: 'Entrar no Telegram' },
-  { app: 'desbloquear-cofre.png', stitch: 'desbloquear-cofre.png', name: 'Desbloquear Cofre' },
   { app: 'sincronizar.png', stitch: 'sincronizar.png', name: 'Sincronizar' },
-  { app: 'opcoes.png', stitch: 'opcoes.png', name: 'Opções' },
   { app: 'registro.png', stitch: 'registro.png', name: 'Registro' },
   { app: 'auditoria.png', stitch: 'auditoria.png', name: 'Auditoria' },
   { app: 'transferencias.png', stitch: 'transferencias.png', name: 'Transferências' },
