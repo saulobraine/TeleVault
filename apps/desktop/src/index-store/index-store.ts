@@ -101,7 +101,10 @@ export class IndexStore {
   }
 
   metaSnapshot(): IndexMeta {
-    return { ...this.meta };
+    // P2: clone profundo — mutadores reais alteram nested in-place
+    // (index-sync-coordinator meta.sync.chats/pastas/ultimo, vault-manager
+    // meta.vault) e nao podem vazar para quem recebeu o snapshot via toJSON().
+    return JSON.parse(JSON.stringify(this.meta)) as IndexMeta;
   }
 
   replaceAll(rev: number, meta: IndexMeta): void {

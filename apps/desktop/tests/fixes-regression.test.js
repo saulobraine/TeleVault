@@ -485,3 +485,34 @@ test('IndexStore.saveNow persiste mutacao in-place de node sem rev++/changed() (
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('P2: metaSnapshot/toJSON nao vazam nested mutavel (vault/sync/pastas)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-index-meta-deep-'));
+  let store = null;
+  try {
+    store = new IndexStore(path.join(dir, 'index.json'));
+    store.meta.vault = { salt: 'aa', masterKey: 'segredo' };
+    store.meta.sync = { chats: { '1': { key: '1', on: true } }, ultimo: 1 };
+    store.meta.pastas = { '/docs': { chave: '/docs', ref: { id: 7 } } };
+
+    const snap = store.metaSnapshot();
+    snap.vault.salt = 'bb';
+    snap.sync.chats['1'].on = false;
+    snap.sync.ultimo = 999;
+    snap.pastas['/docs'].ref.id = 8;
+    assert.equal(store.meta.vault.salt, 'aa', 'mutar snapshot.vault nao pode tocar o store');
+    assert.equal(store.meta.sync.chats['1'].on, true, 'mutar snapshot.sync.chats nao pode tocar o store');
+    assert.equal(store.meta.sync.ultimo, 1);
+    assert.equal(store.meta.pastas['/docs'].ref.id, 7);
+
+    const doc = store.toJSON();
+    doc.meta.vault.salt = 'cc';
+    doc.meta.sync.chats['1'].on = false;
+    assert.equal(store.meta.vault.salt, 'aa', 'mutar toJSON().meta nao pode tocar o store');
+    assert.equal(store.meta.sync.chats['1'].on, true);
+    assert.equal(doc.meta.vault.masterKey, undefined, 'serializeIndex segue redigindo masterKey');
+  } finally {
+    if (store) clearTimeout(store._saveTimer);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
