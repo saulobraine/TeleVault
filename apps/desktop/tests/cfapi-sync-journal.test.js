@@ -48,6 +48,30 @@ test('SyncJournalStore persists entries and metadata atomically', () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('SyncJournalStore sweeps .tmp orphans left by a killed save on boot, keeps foreign files', () => {
+  const dir = makeTempDir();
+  const filePath = path.join(dir, 'sync-journal.json');
+  const store = new SyncJournalStore(filePath);
+  store.setJournalMeta('journal-keep', 7);
+  store.save();
+
+  // Orphan left when SIGKILL lands between writeFileSync(tmp) and renameSync.
+  const orphan = `${filePath}.99999.1700000000000.tmp`;
+  fs.writeFileSync(orphan, '{"journalId":"partial"');
+  const foreign = path.join(dir, 'other.json.99999.1700000000000.tmp');
+  fs.writeFileSync(foreign, 'not ours');
+  const strayDir = `${filePath}.88888.1700000000000.tmp`;
+  fs.mkdirSync(strayDir);
+
+  const reloaded = new SyncJournalStore(filePath);
+  assert.equal(fs.existsSync(orphan), false);
+  assert.equal(fs.existsSync(foreign), true);
+  assert.equal(fs.existsSync(strayDir), true);
+  assert.equal(reloaded.journalId, 'journal-keep');
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('SyncJournalStore supports rename and remove', () => {
   const dir = makeTempDir();
   const filePath = path.join(dir, 'sync-journal.json');

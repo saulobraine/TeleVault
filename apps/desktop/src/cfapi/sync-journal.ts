@@ -63,7 +63,35 @@ export class SyncJournalStore {
 
   constructor(filePath: string) {
     this._filePath = filePath;
+    this._sweepOrphanTmps();
     this._load();
+  }
+
+  /**
+   * Boot sweep: a SIGKILL between writeFileSync(tmp) and renameSync in save()
+   * leaves `${file}.${pid}.${ts}.tmp` behind forever — nothing else removes it.
+   * Strict prefix match keeps foreign files and directories untouched; main
+   * journal is never touched. Same pattern as orphan-journal boot sweep.
+   */
+  private _sweepOrphanTmps(): void {
+    const dir = path.dirname(this._filePath);
+    const prefix = `${path.basename(this._filePath)}.`;
+    let names: string[];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (!name.startsWith(prefix) || !name.endsWith('.tmp')) continue;
+      const candidate = path.join(dir, name);
+      try {
+        if (!fs.statSync(candidate).isFile()) continue;
+        fs.rmSync(candidate, { force: true });
+      } catch {
+        // Best-effort: next boot retries; load must not fail over a stray temp.
+      }
+    }
   }
 
   get journalId(): string | null {
