@@ -67,6 +67,7 @@ function fakeApi() {
     opcoes: async () => ({ ok: true, data: { autoMount: true, autoStart: false, miniaturas: true, cacheSizeGB: 10, transfersSimultaneas: 4, modoMontagem: 'rclone', tuning: {} } }),
     listarArquivos: async () => ({ ok: true, data: { path: '/', entries: [] } }),
     aoMudarEstado() {}, aoErro() {}, aoIntegridade() {},
+    aoAvisoPerfilAntigo() {}, rendererStartupReady() {},
   }, { get: (t, k) => (k in t ? t[k] : async () => ({ ok: true, data: null })) });
 }
 
