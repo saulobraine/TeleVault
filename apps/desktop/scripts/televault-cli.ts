@@ -31,7 +31,7 @@ import { DEFAULT_TUNING, clampLogicalPartMib } from '../src/tuning';
 import { createLegacyNativeSafeOpen, createLegacyNativeSafeOpenCapability } from './cli-legacy-native';
 export { createLegacyNativeSafeOpen, createLegacyNativeSafeOpenCapability } from './cli-legacy-native';
 export type { LegacyNativeRange, LegacyNativeSource, LegacyNativeSafeOpenOptions } from './cli-legacy-native';
-import { createDeltaCheckpointPort, readDeltaCheckpointBase, resolveCheckpointDir } from './cli-delta';
+import { createDeltaCheckpointPort, readDeltaCheckpointBase, resolveCheckpointDir, UPLOAD_MIB_BYTES } from './cli-delta';
 export { createDeltaCheckpointPort, readDeltaCheckpointBase } from './cli-delta';
 export type { DeltaCheckpointBase } from './cli-delta';
 
@@ -556,8 +556,6 @@ class CliUserError extends Error {
 function userError(message: string): CliUserError {
   return new CliUserError(message);
 }
-
-const UPLOAD_MIB_BYTES = 1024 * 1024;
 
 interface UploadSession {
   fileId: string;
