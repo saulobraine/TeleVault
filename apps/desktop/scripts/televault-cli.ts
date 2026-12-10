@@ -134,6 +134,30 @@ export interface CliRuntimeDeps {
    * the whole-file digest come from this stream, never a re-open by name.
    */
   openLocalFile?: (localPath: string) => Promise<{ stream: NodeJS.ReadableStream; size: number; close: () => Promise<void> }>;
+  /**
+   * P1-3 option B: native single-open collect-once open. When present,
+   * runUpload uses it INSTEAD of openLocalFile/openLocalFileDefault and
+   * publishes only after verifyUnchanged() === true. Helper-missing
+   * rejects typed; never falls back to FileHandle in the native branch.
+   */
+  openLocalFileNative?: (
+    localPath: string,
+    ranges: ReadonlyArray<{ partIndex: number; start: number; endExclusive: number }>,
+  ) => Promise<{
+    size: number;
+    sha256: string;
+    /** On-demand part read (spill-aware); never materializes all parts at once. */
+    getPart(partIndex: number): Promise<Buffer>;
+    verifyUnchanged(): Promise<boolean>;
+    close(): Promise<void>;
+  }>;
+  /**
+   * P1-3B(a): canonical containment root for the native helper, wired by
+   * the entrypoint as path.resolve(parsed.dataDir). Required when
+   * openLocalFileNative is present (fail-closed otherwise); never
+   * path.dirname(localPath).
+   */
+  nativeCanonicalRoot?: string;
 }
 
 export interface LsResult {
@@ -507,6 +531,229 @@ async function writePartTempFile(
     partIndex: cryptoCtx.partIndex,
   });
   await pipeline(Readable.from([sourceBytes]), encryptStream, writeStream);
+}
+
+/**
+ * P1-3 option B (TEMP prototype): native single-open collect-once source.
+ * Opens ONCE through the stdio-v1 helper (no-reparse handle), streams the
+ * whole body a single time collecting digest + per-part ranges WITHOUT
+ * holding the whole file in RAM: parts at or below `spillThresholdBytes`
+ * stay in memory; larger parts spill to TEMP files under `spillDir` and are
+ * read back per part. `verifyUnchanged()` resolves true only after the
+ * helper VERIFY ok at EOF. Helper-missing/truncation/verify-fail reject
+ * typed BEFORE any range is exposed — never a FileHandle/path fallback.
+ */
+export interface LegacyNativeRange {
+  readonly partIndex: number;
+  readonly start: number;
+  readonly endExclusive: number;
+}
+
+export interface LegacyNativeSource {
+  readonly size: number;
+  readonly sha256: string;
+  getPart(partIndex: number): Promise<Buffer>;
+  verifyUnchanged(): Promise<boolean>;
+  close(): Promise<void>;
+}
+
+export interface LegacyNativeSafeOpenOptions {
+  readonly helperPath: string;
+  readonly canonicalRoot: string;
+  readonly timeoutMs?: number;
+  readonly log?: (...args: unknown[]) => void;
+  readonly spillDir: string;
+  readonly spillThresholdBytes?: number;
+  readonly spawnImpl?: Parameters<typeof import('../src/cfapi/safe-open-helper-client').openSafeFileViaHelper>[0]['spawnImpl'];
+  readonly existsSync?: (target: string) => boolean;
+}
+
+function trackNativeVerification(stream: NodeJS.ReadableStream): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const settle = (value: boolean): void => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    stream.once('end', () => settle(true));
+    stream.once('error', () => settle(false));
+    stream.once('close', () => settle(false));
+  });
+}
+
+export async function createLegacyNativeSafeOpen(
+  options: LegacyNativeSafeOpenOptions,
+  absPath: string,
+  ranges: readonly LegacyNativeRange[],
+): Promise<LegacyNativeSource> {
+  const { openSafeFileViaHelper, SafeOpenHelperUnavailableError } = await import('../src/cfapi/safe-open-helper-client');
+  const opened = await openSafeFileViaHelper({
+    helperPath: options.helperPath,
+    canonicalRoot: options.canonicalRoot,
+    timeoutMs: options.timeoutMs,
+    log: options.log,
+    spawnImpl: options.spawnImpl,
+    existsSync: options.existsSync,
+  }, absPath);
+  // Plan validation before collecting anything.
+  let prevEnd = 0;
+  for (const range of ranges) {
+    if (range.start !== prevEnd || range.endExclusive < range.start || range.endExclusive > opened.size) {
+      throw new SafeOpenHelperUnavailableError('invalid-range-plan');
+    }
+    prevEnd = range.endExclusive;
+  }
+  if (ranges.length > 0 && prevEnd !== opened.size) {
+    throw new SafeOpenHelperUnavailableError('invalid-range-plan');
+  }
+  const threshold = Math.max(0, options.spillThresholdBytes ?? 16 * 1024 * 1024);
+  const verified = trackNativeVerification(opened.stream);
+  const hash = crypto.createHash('sha256');
+  await fs.promises.mkdir(options.spillDir, { recursive: true });
+  const inMemory = new Map<number, Buffer>();
+  const spilled = new Map<number, string>();
+  const spillPaths: string[] = [];
+  let pos = 0;
+  let idx = 0;
+  let current: Buffer[] = [];
+  let currentBytes = 0;
+  let spillStream: fs.WriteStream | null = null;
+  let spillPath = '';
+  const flushCurrent = async (): Promise<void> => {
+    const range = ranges[idx];
+    const joined = Buffer.concat(current);
+    current = [];
+    currentBytes = 0;
+    if (spillStream) {
+      await new Promise<void>((resolve, reject) => {
+        spillStream?.end((err?: Error | null) => (err ? reject(err) : resolve()));
+      });
+      spillStream = null;
+      spilled.set(range.partIndex, spillPath);
+      return;
+    }
+    if (joined.length > threshold) {
+      spillPath = path.join(options.spillDir, `tv-p13-part-${process.pid}-${range.partIndex}-${crypto.randomBytes(4).toString('hex')}.bin`);
+      spillPaths.push(spillPath);
+      await fs.promises.writeFile(spillPath, joined);
+      spilled.set(range.partIndex, spillPath);
+      return;
+    }
+    inMemory.set(range.partIndex, joined);
+  };
+  try {
+    for await (const chunk of opened.stream as AsyncIterable<Buffer>) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+      hash.update(buf);
+      let off = 0;
+      while (off < buf.length && idx < ranges.length) {
+        const range = ranges[idx];
+        const s = Math.max(0, range.start - (pos + off));
+        const e = Math.min(buf.length - off, range.endExclusive - (pos + off));
+        const slice = buf.subarray(off + s, off + e);
+        if (slice.length > 0) {
+          if (spillStream) {
+            if (!spillStream.write(slice)) {
+              await new Promise<void>((resolve) => spillStream?.once('drain', resolve));
+            }
+          } else if (currentBytes + slice.length > threshold) {
+            // Spill this part: open its TEMP file, flush buffered head, stream rest.
+            spillPath = path.join(options.spillDir, `tv-p13-part-${process.pid}-${range.partIndex}-${crypto.randomBytes(4).toString('hex')}.bin`);
+            spillPaths.push(spillPath);
+            spillStream = fs.createWriteStream(spillPath);
+            for (const head of current) spillStream.write(head);
+            current = [];
+            currentBytes = 0;
+            if (!spillStream.write(slice)) {
+              await new Promise<void>((resolve) => spillStream?.once('drain', resolve));
+            }
+          } else {
+            current.push(Buffer.from(slice));
+            currentBytes += slice.length;
+          }
+        }
+        off += e;
+        if (pos + off >= range.endExclusive) {
+          await flushCurrent();
+          idx++;
+        }
+      }
+      pos += buf.length;
+    }
+  } catch (error) {
+    await Promise.all(spillPaths.map((p) => fs.promises.rm(p, { force: true }).catch(() => {})));
+    if (error instanceof SafeOpenHelperUnavailableError) throw error;
+    throw new SafeOpenHelperUnavailableError('io-failed');
+  }
+  if (pos !== opened.size || idx !== ranges.length) {
+    await Promise.all(spillPaths.map((p) => fs.promises.rm(p, { force: true }).catch(() => {})));
+    throw new SafeOpenHelperUnavailableError('truncated-native-read');
+  }
+  if (!(await verified)) {
+    await Promise.all(spillPaths.map((p) => fs.promises.rm(p, { force: true }).catch(() => {})));
+    throw new SafeOpenHelperUnavailableError('verify-mismatch');
+  }
+  let closed = false;
+  return {
+    size: opened.size,
+    sha256: hash.digest('hex'),
+    getPart: async (partIndex: number) => {
+      const mem = inMemory.get(partIndex);
+      if (mem) return mem;
+      const spilledPath = spilled.get(partIndex);
+      if (spilledPath) return fs.promises.readFile(spilledPath);
+      throw new SafeOpenHelperUnavailableError('invalid-range-plan');
+    },
+    verifyUnchanged: () => verified,
+    close: async () => {
+      if (closed) return;
+      closed = true;
+      await Promise.all(spillPaths.map((p) => fs.promises.rm(p, { force: true }).catch(() => {})));
+    },
+  };
+}
+
+/**
+ * P1-3 option B entrypoint binding (TEMP prototype wiring, NOT used by runCli
+ * yet): adapts createLegacyNativeSafeOpen to the deps capability shape.
+ * Parts are consumed ON DEMAND via getPart (one part in RAM at a time, the
+ * reader's working set) — the capability never materializes the whole parts
+ * map, which would nullify the spill design. `canonicalRoot` is the real
+ * containment root (CLI dataDir/sync root resolved by the entrypoint), NOT
+ * path.dirname(localPath): a reparse ancestor above the dirname must stay
+ * denied by the helper. Spill files are cleaned on close().
+ */
+export function createLegacyNativeSafeOpenCapability(
+  options: Omit<LegacyNativeSafeOpenOptions, 'canonicalRoot' | 'spillDir'> & { canonicalRoot: string; spillDirFor?: (localPath: string) => string },
+): NonNullable<CliRuntimeDeps['openLocalFileNative']> {
+  const canonicalRoot = path.resolve(options.canonicalRoot);
+  return async (localPath, ranges) => {
+    const resolvedSource = path.resolve(localPath);
+    const rel = path.relative(canonicalRoot, resolvedSource);
+    if (!rel || path.isAbsolute(rel) || rel === '..' || rel.startsWith(`..${path.sep}`)) {
+      // Outside the canonical dataDir the legacy path fails closed and
+      // points at sync-bidirectional (whose SyncRoot containment is the
+      // supported route) instead of leaking a helper-internal token.
+      throw userError('upload legado fora da raiz canonica (dataDir): use sync-bidirectional com a SyncRoot correspondente; nenhum arquivo foi lido, enviado ou gravado no indice.');
+    }
+    const source = await createLegacyNativeSafeOpen(
+      {
+        ...options,
+        canonicalRoot,
+        spillDir: options.spillDirFor ? options.spillDirFor(localPath) : path.join(os.tmpdir(), `tv-p13-native-${process.pid}`),
+      },
+      resolvedSource,
+      ranges,
+    );
+    return {
+      size: source.size,
+      sha256: source.sha256,
+      getPart: (partIndex) => source.getPart(partIndex),
+      verifyUnchanged: () => source.verifyUnchanged(),
+      close: () => source.close(),
+    };
+  };
 }
 
 /** Authored CLI errors whose message is safe to show verbatim at the entrypoint exit. */
@@ -958,53 +1205,110 @@ async function guardChannelTtl(deps: CliRuntimeDeps, log: (...args: unknown[]) =
 async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath: string): Promise<UploadResult> {
   const log = deps.log || console.log;
   const remotePath = normalizePath(rawRemotePath);
-  // P1-3: prove safe-local and open ONCE before any read/send/backup; every
-  // legacy range read below comes from this handle, never a re-open by name.
-  // Production handles read ranges by offset; injected single-pass streams are
-  // consumed exactly once into per-part buffers (whole file never in memory).
-  const opened = await requireLegacyUploadSource(deps, localPath);
-  const stat = await fs.promises.lstat(localPath);
-  if (!stat.isFile() || stat.size !== opened.size) {
-    await opened.close().catch(() => {});
-    throw Object.assign(new Error('Verificação de integridade falhou: arquivo de origem mudou apos a prova safe-local; tamanho diverge do handle aberto'), { code: 'integrity-verification-failed', retryable: false });
-  }
   const partSizeMib = clampLogicalPartMib(deps.partSizeMib);
   const encrypted = Boolean(deps.masterKey);
-  const plans = planLogicalParts({
-    totalPlainSize: stat.size,
-    partSizeMib,
-    encrypted,
-    encryptedSizeForPlain: cryptoMod.encryptedSizeForPlain,
-  });
+  // P1-3 option B (TEMP prototype branch): when openLocalFileNative is
+  // injected, the source comes from ONE native no-reparse open collected
+  // once (digest + spilled parts), and publishing requires
+  // verifyUnchanged() === true. Helper-missing rejects typed with NO
+  // FileHandle fallback. Without the capability, the landed probe+FileHandle
+  // path below runs unchanged.
+  let nativeSource: Awaited<ReturnType<NonNullable<CliRuntimeDeps['openLocalFileNative']>>> | null = null;
+  let opened: Awaited<ReturnType<typeof requireLegacyUploadSource>> | null = null;
+  let statSize: number;
+  let statMtimeMs: number;
+  let plans: ReturnType<typeof planLogicalParts>;
   let contentSha256: string;
   let getRange: (start: number, endExclusive: number) => Promise<Buffer>;
   try {
-    if (opened.readRange) {
-      const readRange = opened.readRange;
-      getRange = (start, endExclusive) => readRange(start, endExclusive);
-      const hash = crypto.createHash('sha256');
-      const CHUNK = 1024 * 1024;
-      for (let off = 0; off < opened.size; off += CHUNK) {
-        hash.update(await readRange(off, Math.min(opened.size, off + CHUNK)));
+    if (deps.openLocalFileNative) {
+      if (!deps.probeLocalSafety) {
+        throw userError('upload legado sem prova safe-local: probe de seguranca do arquivo de origem indisponivel; nenhum arquivo foi lido, enviado ou gravado no indice.');
       }
-      contentSha256 = hash.digest('hex');
-    } else {
-      const ranges = plans.map((p) => ({ start: p.plainStart, endExclusive: p.plainEnd }));
-      const collected = await digestAndCollectRanges(opened, ranges);
-      if (collected.parts.size !== plans.length) {
-        throw Object.assign(new Error('Verificação de integridade falhou: faixas do handle aberto divergem do plano'), { code: 'integrity-verification-failed', retryable: false });
+      if ((await deps.probeLocalSafety(localPath)) !== 'safe-local') {
+        throw userError('upload legado sem prova safe-local: arquivo de origem sem prova safe-local (Cloud Files/reparse nao descartados); nenhum arquivo foi lido, enviado ou gravado no indice.');
       }
-      contentSha256 = collected.sha256;
+      if (!deps.nativeCanonicalRoot) {
+        throw userError('upload legado nativo sem raiz canonica: nativeCanonicalRoot nao configurado; nenhum arquivo foi lido, enviado ou gravado no indice.');
+      }
+      const preStat = await fs.promises.lstat(localPath).catch(() => null);
+      if (!preStat || !preStat.isFile() || preStat.isSymbolicLink()) {
+        throw userError(`Não é um arquivo: ${localPath}`);
+      }
+      statSize = preStat.size;
+      statMtimeMs = preStat.mtimeMs;
+      plans = planLogicalParts({
+        totalPlainSize: statSize,
+        partSizeMib,
+        encrypted,
+        encryptedSizeForPlain: cryptoMod.encryptedSizeForPlain,
+      });
+      const ranges = plans.map((p) => ({ partIndex: p.partIndex, start: p.plainStart, endExclusive: p.plainEnd }));
+      nativeSource = await deps.openLocalFileNative(localPath, ranges);
+      if (nativeSource.size !== statSize) {
+        await nativeSource.close().catch(() => {});
+        throw Object.assign(new Error('Verificação de integridade falhou: arquivo de origem mudou apos a prova safe-local; tamanho diverge do handle nativo aberto'), { code: 'integrity-verification-failed', retryable: false });
+      }
+      contentSha256 = nativeSource.sha256;
+      const nativeHandle = nativeSource;
+      // Consume parts on demand (one part in RAM at a time via getPart);
+      // never materialize the whole parts map — that would nullify spill.
       getRange = async (start, endExclusive) => {
         const idx = plans.findIndex((p) => p.plainStart === start && p.plainEnd === endExclusive);
         if (idx < 0) throw Object.assign(new Error('Verificação de integridade falhou: faixa fora do plano de upload'), { code: 'integrity-verification-failed', retryable: false });
-        return collected.parts.get(idx) as Buffer;
+        const part = await nativeHandle.getPart(idx);
+        if (!part || part.length !== endExclusive - start) {
+          throw Object.assign(new Error('Verificação de integridade falhou: faixa nativa ausente ou divergente do handle unico'), { code: 'integrity-verification-failed', retryable: false });
+        }
+        return part;
       };
+    } else {
+      // P1-3: prove safe-local and open ONCE before any read/send/backup; every
+      // legacy range read below comes from this handle, never a re-open by name.
+      opened = await requireLegacyUploadSource(deps, localPath);
+      const stat = await fs.promises.lstat(localPath);
+      if (!stat.isFile() || stat.size !== opened.size) {
+        await opened.close().catch(() => {});
+        throw Object.assign(new Error('Verificação de integridade falhou: arquivo de origem mudou apos a prova safe-local; tamanho diverge do handle aberto'), { code: 'integrity-verification-failed', retryable: false });
+      }
+      statSize = stat.size;
+      statMtimeMs = stat.mtimeMs;
+      plans = planLogicalParts({
+        totalPlainSize: statSize,
+        partSizeMib,
+        encrypted,
+        encryptedSizeForPlain: cryptoMod.encryptedSizeForPlain,
+      });
+      if (opened.readRange) {
+        const readRange = opened.readRange;
+        getRange = (start, endExclusive) => readRange(start, endExclusive);
+        const hash = crypto.createHash('sha256');
+        const CHUNK = 1024 * 1024;
+        for (let off = 0; off < opened.size; off += CHUNK) {
+          hash.update(await readRange(off, Math.min(opened.size, off + CHUNK)));
+        }
+        contentSha256 = hash.digest('hex');
+      } else {
+        const ranges = plans.map((p) => ({ start: p.plainStart, endExclusive: p.plainEnd }));
+        const collected = await digestAndCollectRanges(opened, ranges);
+        if (collected.parts.size !== plans.length) {
+          await opened.close().catch(() => {});
+          throw Object.assign(new Error('Verificação de integridade falhou: faixas do handle aberto divergem do plano'), { code: 'integrity-verification-failed', retryable: false });
+        }
+        contentSha256 = collected.sha256;
+        getRange = async (start, endExclusive) => {
+          const idx = plans.findIndex((p) => p.plainStart === start && p.plainEnd === endExclusive);
+          if (idx < 0) throw Object.assign(new Error('Verificação de integridade falhou: faixa fora do plano de upload'), { code: 'integrity-verification-failed', retryable: false });
+          return collected.parts.get(idx) as Buffer;
+        };
+      }
     }
   } catch (error) {
-    await opened.close().catch(() => {});
+    await opened?.close().catch(() => {});
+    await nativeSource?.close().catch(() => {});
     throw error;
   }
+  const stat = { size: statSize, mtimeMs: statMtimeMs } as fs.Stats;
   await guardChannelTtl(deps, log);
   const session = await prepareUploadSession(deps, remotePath, stat.size, contentSha256, partSizeMib);
   const signal = deps.signal;
@@ -1039,6 +1343,22 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
     throw error;
   }
 
+
+  // P1-3 option B: with a native source, publish requires verifyUnchanged()
+  // === true (helper VERIFY ok on the still-open handle) BEFORE any index
+  // mutation or backup — a changed handle leaves index+backup untouched.
+  if (nativeSource) {
+    let verified = false;
+    try {
+      verified = await nativeSource.verifyUnchanged();
+    } catch {
+      verified = false;
+    }
+    if (verified !== true) {
+      await nativeSource.close().catch(() => {});
+      throw Object.assign(new Error('Verificação nativa falhou: handle de origem mudou durante o upload; nenhum indice foi gravado nem backup feito.'), { code: 'integrity-verification-failed', retryable: false });
+    }
+  }
   // P1-3: the legacy index publish is the unconditional backupIndex below (no
   // CAS in this chain) and it runs ONLY here, after the upload core verified
   // every part by read-back. Any earlier failure leaves index+backup untouched.
@@ -1054,6 +1374,7 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
   deps.index.saveNow();
   await deps.index.flushSave(); // P1-2: indice local antes do backupIndex remoto
   await deps.storage.backupIndex(deps.index.toJSON(), deps.tmpDir, deps.masterKey);
+  await nativeSource?.close().catch(() => {});
 
   return { remotePath, size: stat.size, parts: plans.length, resumedFrom: uploadResult.resumedParts };
 }
@@ -1468,6 +1789,17 @@ export async function runCli(
   const index = new IndexStore(parsed.indexPath);
   index.load();
   const checkpointStore = new UploadCheckpointStore(parsed.checkpointDir);
+  // P1-3B wired: fail closed on containment BEFORE any network connect —
+  // a legacy upload/sync source outside the resolved dataDir must never
+  // reach TelegramStorage. Pure path check (resolve+relative), no reads.
+  if (parsed.command === 'upload' || parsed.command === 'sync') {
+    const sourcePath = parsed.command === 'upload' ? parsed.localPath : parsed.localDir;
+    const canonicalRoot = path.resolve(parsed.dataDir);
+    const rel = path.relative(canonicalRoot, path.resolve(sourcePath));
+    if (!rel || path.isAbsolute(rel) || rel === '..' || rel.startsWith(`..${path.sep}`)) {
+      throw userError('upload legado fora da raiz canonica (dataDir): use sync-bidirectional com a SyncRoot correspondente; nenhum arquivo foi lido, enviado ou gravado no indice.');
+    }
+  }
   const { TelegramStorage } = await import('../src/telegram');
   const tg = new TelegramStorage({ apiId: cfg.apiId, apiHash: cfg.apiHash, session: cfg.session, log: console.log });
 
@@ -1483,10 +1815,22 @@ export async function runCli(
       tmpDir: os.tmpdir(),
       partSizeMib: cfg.partSizeMib,
       log: console.log,
-      // P1-3: production legacy upload/sync gets the real Cloud Files ancestor
-      // probe (long budget, like the sync root) plus the handle-bound open.
+      // P1-3 option B WIRED (Watchtower FECHA + ordem expressa do Maestro):
+      // production legacy upload/sync opens the source through the native
+      // no-reparse helper (single-open collect-once, spill TEMP), contained
+      // beneath the resolved CLI dataDir — NEVER path.dirname(localPath).
+      // NO FileHandle fallback in the native branch: helper-missing rejects
+      // typed before any send/backup; outside-dataDir asks for
+      // sync-bidirectional. openLocalFileDefault remains only for the
+      // non-native legacy path (tests/injectors without the capability).
       probeLocalSafety: (target) => probeCliRootSafety(target),
-      openLocalFile: openLocalFileDefault,
+      nativeCanonicalRoot: path.resolve(parsed.dataDir),
+      openLocalFileNative: createLegacyNativeSafeOpenCapability({
+        helperPath: resolveSafeOpenHelperPath(undefined, undefined, undefined, undefined, (line) => console.log(line)),
+        canonicalRoot: path.resolve(parsed.dataDir),
+        spillDirFor: () => path.join(os.tmpdir(), `tv-p13-native-${process.pid}`),
+        log: console.log,
+      }),
     });
     printCommandResult(parsed, result);
   } finally {
