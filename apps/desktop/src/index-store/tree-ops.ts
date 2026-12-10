@@ -38,7 +38,8 @@ export function removeSubtree(host: TreeHost, key: string, removed: IndexPart[])
   const nd = host.getNode(key);
   if (!nd) return;
   if (nd.type === 'dir') removeChildren(host, key, removed);
-  if (nd.type !== 'dir') removed.push(...(nd.parts || []));
+  // ponytail: loop instead of push(...parts) — spreading 1e6 parts blows the stack.
+  if (nd.type !== 'dir') for (const part of nd.parts || []) removed.push(part);
   host.deleteNode(key);
 }
 

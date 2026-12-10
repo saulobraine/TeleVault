@@ -32,6 +32,29 @@ function normalizeRelPath(relPath: string): string {
   return relPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+/**
+ * An entry loaded from disk is untrusted: discovery compares size/mtime
+ * against it on every boot, so a malformed entry manufactures a phantom
+ * local edit forever. Malformed entries are dropped at load; valid
+ * siblings survive untouched.
+ */
+function isValidJournalEntry(value: unknown): value is SyncJournalEntry {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const entry = value as SyncJournalEntry;
+  if (typeof entry.path !== 'string' || !entry.path) return false;
+  if (entry.type !== 'file' && entry.type !== 'dir') return false;
+  if (!isFiniteNumber(entry.size) || entry.size < 0) return false;
+  if (!isFiniteNumber(entry.remoteMtimeMs) || !isFiniteNumber(entry.localMtimeMs)) return false;
+  if (!isFiniteNumber(entry.lastUsn)) return false;
+  if (entry.remoteFileId !== null && typeof entry.remoteFileId !== 'string') return false;
+  if (entry.localFileId !== null && entry.localFileId !== undefined && typeof entry.localFileId !== 'string') return false;
+  return true;
+}
+
 export class SyncJournalStore {
   private readonly _filePath: string;
   private _journalId: string | null = null;
@@ -112,7 +135,7 @@ export class SyncJournalStore {
       this._lastUsn = typeof parsed.lastUsn === 'number' ? parsed.lastUsn : 0;
       if (!parsed.entries || typeof parsed.entries !== 'object') return;
       for (const [key, value] of Object.entries(parsed.entries)) {
-        this._entries.set(normalizeRelPath(key), value);
+        if (isValidJournalEntry(value)) this._entries.set(normalizeRelPath(key), value);
       }
     } catch {
       // Corrupt or unreadable journal starts clean; next boot discovery reconciles.
