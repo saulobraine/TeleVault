@@ -329,6 +329,7 @@ fun DriveScreen(
             },
             dismissButton = { TextButton(onClick = { pendingDelete = false }) { Text("Cancelar") } },
             containerColor = TeleVaultColors.Surface,
+            shape = TeleVaultShapes.Medium,
         )
     }
 }
@@ -812,6 +813,7 @@ private fun ItemInfoDialog(item: DriveItem, onDismiss: () -> Unit) {
             TextButton(onClick = onDismiss) { Text("OK") }
         },
         containerColor = TeleVaultColors.Surface,
+        shape = TeleVaultShapes.Medium,
     )
 }
 
@@ -832,6 +834,7 @@ fun TextPromptDialog(
         confirmButton = { TextButton(onClick = { onConfirm(value) }, enabled = value.isNotBlank()) { Text(confirmLabel) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
         containerColor = TeleVaultColors.Surface,
+        shape = TeleVaultShapes.Medium,
     )
 }
 
