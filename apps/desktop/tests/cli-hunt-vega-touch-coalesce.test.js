@@ -197,11 +197,14 @@ test('perf: 8000 itens com listener termina limitado e entrega terminal', async 
   assert.equal(done, true);
   assert.equal(lastState, 'completed');
   assert.equal(lastFinished, itemCount);
-  // Contrato pós-coalescing: no máximo 1 entrega por item + terminal, nunca
-  // as ~2×itens pré-batching. Tempo absoluto é diagnóstico (máquina
-  // compartilhada oscila 5,8–13,3s); janela por frame/immediate foi rejeitada
-  // por perder estados curtos (retrying) — ver testes de contrato acima.
-  assert.ok(calls <= itemCount + 1, `callbacks por item explodiram: calls=${calls} elapsed=${elapsedMs}ms`);
+  // Decisao (a) do Watchtower sobre a arvore integrada (fix do Marlowe):
+  // flush SINCRONO em item terminal (itemJustFinished no _touch) restaura
+  // ate 2 entregas/item — running+terminal por item. O contrato que NAO
+  // afrouxa e o do cancel: transicao de item terminal entregue antes de
+  // _run avancar (testes de contrato acima) + monotonia + terminal final.
+  // Tempo absoluto e diagnostico (maquina compartilhada); janela por
+  // frame/immediate segue rejeitada por perder estados curtos (retrying).
+  assert.ok(calls <= 2 * itemCount + 1, `callbacks por item explodiram: calls=${calls} elapsed=${elapsedMs}ms`);
   assert.ok(elapsedMs < 30000, `8000 com listener travou: ${elapsedMs}ms calls=${calls}`);
   await service.shutdown();
 });
