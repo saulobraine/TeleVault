@@ -1448,7 +1448,7 @@ function buildChildScript() {
     "  constructor(filePath, byteLength, partIndex) { this.filePath = filePath; this.byteLength = byteLength; this.partIndex = partIndex; this.bytesRead = 0; this.created = false; }",
     "  async *openStream() {",
     "    if (!this.created) { fs.writeFileSync(this.filePath, patternChunk(this.partIndex, 0, this.byteLength)); this.created = true; }",
-    "    const stream = fs.createReadStream(this.filePath, { highWaterMark: 65536 });",
+    "    const stream = fs.createReadStream(this.filePath, { highWaterMark: 262144 });",
     "    for await (const c of stream) { this.bytesRead += c.length; yield c; }",
     "  }",
     "  async close() { await fs.promises.rm(this.filePath, { force: true }); }",
