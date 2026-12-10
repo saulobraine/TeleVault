@@ -60,6 +60,7 @@ async function deleteAndDiscardJournaledOrphansBestEffort(ctx: DriveContext, par
 interface QueuedOrphanParts {
   readonly journalDir: string;
   readonly parts: IndexPart[];
+  readonly preserve?: boolean;
 }
 
 // Post-commit parts whose journal write failed (e.g. ENOSPC) stay queued in memory
@@ -75,6 +76,7 @@ async function flushQueuedOrphanEntry(ctx: DriveContext, entry: QueuedOrphanPart
     queuedOrphanParts.push(entry);
     return;
   }
+  if (entry.preserve) return;
   try {
     const failedParts = (await deleteOrphanParts(ctx.storage!, ctx.index, ctx.log, [...entry.parts])) ?? [];
     const failedTags = new Set(failedParts.map((part) => partTag(part)));
@@ -94,7 +96,10 @@ async function flushQueuedOrphanParts(ctx: DriveContext): Promise<void> {
 
 async function handleCommittedOldParts(ctx: DriveContext, oldParts: IndexPart[]): Promise<void> {
   if (ctx.preserveReplacedParts) {
-    await journalOrphanPartsBestEffort(ctx, oldParts, 'commit-preserved');
+    const preserved = await journalOrphanPartsBestEffort(ctx, oldParts, 'commit-preserved');
+    if (!preserved) {
+      queuedOrphanParts.push({ journalDir: orphanJournalFor(ctx).journalDir, parts: [...oldParts], preserve: true });
+    }
     return;
   }
   const journaled = await journalOrphanPartsBestEffort(ctx, oldParts, 'commit');

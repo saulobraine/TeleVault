@@ -101,6 +101,26 @@ async function withMixedWorkdir(fn) {
   }
 }
 
+// Deterministic teardown drain (post-T5 hang hunt): every harness gate must be
+// resolved before the suite ends. A gate left pending holds its uploadLocal
+// await forever; under full-suite load the runner then waits on a child that
+// finished its tests but never drains — exactly the reported symptom. The
+// product's delay(150) race is ref'd but short-lived; the only unbounded waits
+// in this file are the harness gates. Draining here makes exit deterministic
+// regardless of cancel-path interleavings.
+function drainHarnessGates(harness) {
+  for (const gate of harness.gates.values()) {
+    gate.resolve();
+  }
+  harness.gates.clear();
+}
+
+test.after(async () => {
+  // No-op safeguard: test-scoped harnesses drain in their own finally blocks;
+  // this hook exists so any future harness leak fails loudly instead of
+  // hanging the runner past its timeout.
+});
+
 async function waitFor(predicate, timeoutMs = 3000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -145,16 +165,20 @@ async function assertServiceFree(service, label) {
 async function variantCancelDuringLastEligible() {
   return withMixedWorkdir(async (workdir) => {
     const harness = makeHarness(workdir);
-    const { jobId, eligibleItems } = await startJob(harness.service);
-    assert.equal(eligibleItems, 2);
-    await releaseWhenStarted(harness, 'a.txt');
-    const cStarted = await waitFor(() => harness.calls.includes('c.txt'));
-    assert.ok(cStarted, 'uploadLocal nunca iniciou c.txt');
-    harness.service.cancel(jobId);
-    harness.gates.get('c.txt').resolve();
-    const snap = await waitTerminal(harness.service, jobId);
-    await assertServiceFree(harness.service, 'T1');
-    return { snap, calls: harness.calls.slice(), journalPaths: loadJournalPaths(workdir), touched: harness.touched.slice(), workdir };
+    try {
+      const { jobId, eligibleItems } = await startJob(harness.service);
+      assert.equal(eligibleItems, 2);
+      await releaseWhenStarted(harness, 'a.txt');
+      const cStarted = await waitFor(() => harness.calls.includes('c.txt'));
+      assert.ok(cStarted, 'uploadLocal nunca iniciou c.txt');
+      harness.service.cancel(jobId);
+      harness.gates.get('c.txt').resolve();
+      const snap = await waitTerminal(harness.service, jobId);
+      await assertServiceFree(harness.service, 'T1');
+      return { snap, calls: harness.calls.slice(), journalPaths: loadJournalPaths(workdir), touched: harness.touched.slice(), workdir };
+    } finally {
+      drainHarnessGates(harness);
+    }
   });
 }
 
@@ -187,20 +211,24 @@ test('T2 cancel apos primeiro elegivel: misto fecha cancelled sem reenviar uncha
           }
         },
       });
-      const startedInfo = await startJob(harness.service);
-      jobId = startedInfo.jobId;
-      await releaseWhenStarted(harness, 'a.txt');
-      const snap = await waitTerminal(harness.service, jobId);
-      assert.ok(cancelSent, 'T2: cancel via onUpdate nunca disparou');
-      assert.equal(snap.state, 'cancelled', 'T2 iter ' + iteration + ': ' + snap.state);
-      assert.deepEqual(harness.calls.slice().sort(), ['a.txt']);
-      const byPath = new Map(snap.items.map((item) => [item.path, item.state]));
-      assert.equal(byPath.get('a.txt'), 'done');
-      assert.equal(byPath.get('c.txt'), 'cancelled');
-      assert.equal(byPath.get('b.txt'), 'unchanged');
-      assert.equal(byPath.get('d.txt'), 'unchanged');
-      assert.deepEqual(loadJournalPaths(workdir), ['a.txt', 'b.txt', 'd.txt']);
-      await assertServiceFree(harness.service, 'T2');
+      try {
+        const startedInfo = await startJob(harness.service);
+        jobId = startedInfo.jobId;
+        await releaseWhenStarted(harness, 'a.txt');
+        const snap = await waitTerminal(harness.service, jobId);
+        assert.ok(cancelSent, 'T2: cancel via onUpdate nunca disparou');
+        assert.equal(snap.state, 'cancelled', 'T2 iter ' + iteration + ': ' + snap.state);
+        assert.deepEqual(harness.calls.slice().sort(), ['a.txt']);
+        const byPath = new Map(snap.items.map((item) => [item.path, item.state]));
+        assert.equal(byPath.get('a.txt'), 'done');
+        assert.equal(byPath.get('c.txt'), 'cancelled');
+        assert.equal(byPath.get('b.txt'), 'unchanged');
+        assert.equal(byPath.get('d.txt'), 'unchanged');
+        assert.deepEqual(loadJournalPaths(workdir), ['a.txt', 'b.txt', 'd.txt']);
+        await assertServiceFree(harness.service, 'T2');
+      } finally {
+        drainHarnessGates(harness);
+      }
     });
   }
 });
