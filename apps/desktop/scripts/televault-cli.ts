@@ -28,6 +28,7 @@ import { UploadCore, UploadFailedError, planLogicalParts } from '../src/cli/uplo
 import type { CheckpointDeltaStorePort, CompletedPart, PartDeleter, StreamingPartPayload, StreamingPartReader, StreamingPartSender, UploadCheckpointDelta, UploadCheckpointRecord, UploadPartPlan } from '../src/cli/upload-core';
 import { probeCloudFilesAncestorAsync, probeProfileFileSafetyAsync } from '../src/main/electron-user-data';
 import { DEFAULT_TUNING, clampLogicalPartMib } from '../src/tuning';
+import { DOWNLOAD_IDLE_TIMEOUT_MS } from '../src/webdav/download';
 import { createLegacyNativeSafeOpen, createLegacyNativeSafeOpenCapability } from './cli-legacy-native';
 export { createLegacyNativeSafeOpen, createLegacyNativeSafeOpenCapability } from './cli-legacy-native';
 export type { LegacyNativeRange, LegacyNativeSource, LegacyNativeSafeOpenOptions } from './cli-legacy-native';
@@ -130,6 +131,8 @@ export interface CliRuntimeDeps {
   partSizeMib: number;
   log?: (...args: unknown[]) => void;
   signal?: AbortSignal;
+  /** Idle watchdog for silent readRange stalls in runDownload (WebDAV GET parity: DOWNLOAD_IDLE_TIMEOUT_MS default). */
+  downloadIdleTimeoutMs?: number;
   /**
    * P1-3: safe-local proof for the legacy upload/sync source file. Absent means
    * no proof and the legacy upload fails closed; there is no path-based fallback.
@@ -988,11 +991,98 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
 
   return { remotePath, size: stat.size, parts: plans.length, resumedFrom: uploadResult.resumedParts };
 }
-/** Writes every chunk, waiting for drain whenever the stream applies backpressure. */
-export async function writeChunksWithBackpressure(stream: NodeJS.WritableStream, chunks: AsyncIterable<Buffer>): Promise<void> {
-  for await (const chunk of chunks) {
-    if (!stream.write(chunk)) await once(stream, 'drain');
+/**
+ * Writes every chunk, waiting for drain whenever the stream applies
+ * backpressure. Returns bytes written. When idleMs > 0 each next() races
+ * the WebDAV GET idle watchdog (nextWithIdle contract, download.ts): a
+ * source that goes silent fails EDLIDLE bounded instead of hanging the CLI.
+ * Manual iterator: for-await cannot be interrupted once the source hangs.
+ */
+export async function writeChunksWithBackpressure(
+  stream: NodeJS.WritableStream,
+  chunks: AsyncIterable<Buffer>,
+  idleMs = 0,
+  pathName = '',
+): Promise<number> {
+  let written = 0;
+  // H3: a stream error outside the awaited drain window (lazy open/flush)
+  // must reject here, never surface as uncaughtException or phantom bytes.
+  // events.once(stream, 'drain') only rejects on 'error' while awaited.
+  let streamError: Error | null = null;
+  const onError = (err: Error): void => { if (!streamError) streamError = err; };
+  stream.on('error', onError);
+  try {
+    const iterator = chunks[Symbol.asyncIterator]();
+    for (;;) {
+      if (streamError) throw streamError;
+      let step: IteratorResult<Buffer>;
+      if (idleMs > 0) {
+        step = await nextWithIdle(iterator, idleMs, pathName);
+      } else {
+        step = await iterator.next();
+      }
+      if (step.done) break;
+      if (streamError) throw streamError;
+      written += step.value.length;
+      if (!stream.write(step.value)) await once(stream, 'drain');
+      if (streamError) throw streamError;
+    }
+  } finally {
+    stream.off('error', onError);
   }
+  // Settle: lazy-open/flush errors can land after the last write returns but
+  // before bytes hit disk (Windows open is async and unbounded here). Wait
+  // bounded for the first of error/finish/close; a healthy mid-download
+  // stream (caller ends it later) times out fast and resolves normally —
+  // the caller owns final flush (runDownload end+error handler).
+  if (!streamError) {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        stream.off('error', done);
+        stream.off('finish', done);
+        stream.off('close', done);
+        resolve();
+      };
+      // Ref'ed on purpose (fix #151): an unref'ed settle timer lets the
+      // event loop drain before 250ms in a bare child process (spawned
+      // harness with no other handles) — the worker dies cancelledByParent
+      // instead of rejecting with the late stream error.
+      const timer = setTimeout(done, 250);
+      stream.on('error', onError);
+      stream.once('finish', done);
+      stream.once('close', done);
+    });
+    stream.off('error', onError);
+  }
+  if (streamError) throw streamError;
+  return written;
+}
+
+function nextWithIdle<T>(iterator: AsyncIterator<T>, idleMs: number, pathName: string): Promise<IteratorResult<T>> {
+  return new Promise<IteratorResult<T>>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      const err = Object.assign(
+        new Error(`Download ${pathName}: tempo esgotado — sem progresso há ${Math.round(idleMs / 1000)}s (idle timeout)`),
+        { code: 'EDLIDLE' },
+      );
+      void iterator.return?.(err).catch(() => {});
+      reject(err);
+    }, idleMs);
+    // Ref'ed on purpose (fix #151): with a silent source this timer may be
+    // the only live handle; unref lets the loop drain and the process exit
+    // 0 instead of rejecting EDLIDLE (proven by cli-hunt-vega-unref-settle).
+    iterator.next().then(
+      (v) => { if (!settled) { settled = true; clearTimeout(timer); resolve(v); } },
+      (e) => { if (!settled) { settled = true; clearTimeout(timer); reject(e); } },
+    );
+  });
 }
 
 function resolveDownloadKey(node: IndexNode, masterKey: Buffer | null): Buffer | null {
@@ -1011,16 +1101,36 @@ async function runDownload(deps: CliRuntimeDeps, rawRemotePath: string, localPat
   const tmpOut = `${localPath}.${process.pid}.tmp`;
   const outStream = fs.createWriteStream(tmpOut);
   const parts = node.parts || [];
+  let writtenTotal = 0;
 
   try {
+    let expectedTotal = 0;
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       const partSize = part.size ?? 0;
       if (partSize <= 0) continue;
+      expectedTotal += partSize;
       const cryptoCtx: CryptoContext | null = fileKey && node.fileId
         ? { fileKey, fileId: node.fileId, partIndex: i }
         : null;
-      await writeChunksWithBackpressure(outStream, deps.storage.readRange(part, 0, partSize - 1, cryptoCtx));
+      const idleMs = deps.downloadIdleTimeoutMs && deps.downloadIdleTimeoutMs > 0
+        ? deps.downloadIdleTimeoutMs
+        : DOWNLOAD_IDLE_TIMEOUT_MS;
+      const written = await writeChunksWithBackpressure(outStream, deps.storage.readRange(part, 0, partSize - 1, cryptoCtx), idleMs, remotePath);
+      writtenTotal += written;
+      if (written !== partSize) {
+        throw Object.assign(
+          new Error(`Download truncado em ${remotePath}: parte ${i} entregou ${written} de ${partSize} bytes esperados (total ${writtenTotal}/${expectedTotal}).`),
+          { code: 'download-size-mismatch' },
+        );
+      }
+    }
+    const declaredSize = node.size || 0;
+    if (declaredSize > 0 && writtenTotal !== declaredSize) {
+      throw Object.assign(
+        new Error(`Download truncado em ${remotePath}: ${writtenTotal} bytes escritos, ${declaredSize} declarados no índice.`),
+        { code: 'download-size-mismatch' },
+      );
     }
     await new Promise<void>((resolve, reject) => {
       outStream.on('error', reject);
@@ -1040,7 +1150,7 @@ async function runDownload(deps: CliRuntimeDeps, rawRemotePath: string, localPat
     throw err;
   }
 
-  return { remotePath, localPath, size: node.size || 0 };
+  return { remotePath, localPath, size: writtenTotal };
 }
 
 function runLs(deps: CliRuntimeDeps, rawRemotePath: string): LsResult {
