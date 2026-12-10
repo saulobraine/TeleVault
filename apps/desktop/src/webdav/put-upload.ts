@@ -553,11 +553,10 @@ async function sendPartsSequentially(
     const entry: IndexPart = { msgId: res.msgId, size: pt.plainSize, encSize: pt.encSize };
     if (state.ref) Object.assign(entry, { chat: state.ref, dono: true });
     state.uploadedParts.push(entry);
-    try {
-      await store.save(buildCheckpointPayload(reqPath, state));
-    } catch (err) {
-      ctx.log('Não consegui salvar checkpoint da parte enviada:', (err as ErrorLike).message);
-    }
+    // H5: sem checkpoint persistido, a parte enviada fica sem testemunha e
+    // o retry a reenvia (duplicação/órfã). Falha de persistência interrompe
+    // o envio aqui — erro não-cancel, fora do rollback de handlePutFailure.
+    await store.save(buildCheckpointPayload(reqPath, state));
   }
 }
 
