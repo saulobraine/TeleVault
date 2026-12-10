@@ -437,11 +437,13 @@ export class IndexStore {
         for (;;) {
           const snapshot = this._payloadSnapshot();
           if (snapshot.sig === this._lastWrittenSig) break;
-          await this._writePayload(snapshot.json);
+          const writtenSig = await this._writePayload(snapshot.json);
           // _writePayload already advanced _lastWrittenSig to the merged
           // doc it actually persisted; only fall back to the pre-write
           // snapshot sig when it did not move (no merge happened).
-          if (this._lastWrittenSig === null || this._signature() !== this._lastWrittenSig) {
+          // Perf15: reuse writtenSig instead of re-stringifying the whole
+          // document via _signature() (~15ms @20k) per pump iteration.
+          if (this._lastWrittenSig === null || writtenSig !== this._lastWrittenSig) {
             this._lastWrittenSig = snapshot.sig;
           }
         }
@@ -466,7 +468,7 @@ export class IndexStore {
   // the pump (one writer at a time) and disk state is reload-merged under
   // lock before writing, preserving concurrent updates instead of
   // last-writer-wins. Unique tmp per write avoids collisions (legacy seam).
-  private async _writePayload(json: string): Promise<void> {
+  private async _writePayload(json: string): Promise<string> {
     this._fs.mkdirSync(path.dirname(this._file), { recursive: true });
     const lockHandle = await this._acquireIndexLock();
     try {
@@ -477,6 +479,7 @@ export class IndexStore {
       this._fs.renameSync(tmp, this._file);
       this._baseJson = cloneIndexJson(JSON.parse(merged.json) as IndexJson);
       this._lastWrittenSig = merged.sig;
+      return merged.sig;
     } finally {
       this._releaseIndexLock(lockHandle);
     }
@@ -552,6 +555,13 @@ export class IndexStore {
     } catch {
       return;
     }
+    // Perf15: disk identical to our last write => 3-way merge is the
+    // identity (mergeIndexJsons(base, memory, base) === memory for every
+    // node/meta key, by its own base-fingerprint rules). Skip the full
+    // toJSON+merge+fromJSON rebuild (~170ms @20k nodes, bench2 flush).
+    // The in-memory payload (incl. in-place P1-1 mutations) is untouched,
+    // so the pump still persists it via _payloadSnapshotMerged below.
+    if (this._signature(diskJson) === this._signature(this._baseJson)) return;
     this.fromJSON(mergeIndexJsons(this._baseJson, this.toJSON(), diskJson));
   }
 
