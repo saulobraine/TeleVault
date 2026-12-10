@@ -54,6 +54,7 @@ class AutoUpdaterService {
   private _repositoryVerified: boolean | null = null;
   private _allowPrerelease = false;
   private _disabled = false;
+  private _checkingTimer: ReturnType<typeof setTimeout> | null = null;
 
   getAutoUpdater(): AutoUpdaterLike {
     if (!this._autoUpdater) {
@@ -118,6 +119,30 @@ class AutoUpdaterService {
       error: patch.error ?? null,
     };
     this._onStatus(this._currentStatus);
+  }
+
+  private _clearCheckingWatchdog(): void {
+    if (this._checkingTimer) {
+      clearTimeout(this._checkingTimer);
+      this._checkingTimer = null;
+    }
+  }
+
+  /**
+   * Watchdog for the packaged path: if electron-updater resolves without
+   * emitting update-available / update-not-available / error, the card would
+   * sit on 'Verificando...' forever. After the budget it falls back to idle
+   * (honest "nothing found") and logs once. Dev keeps its short 500ms reset.
+   */
+  private _armCheckingWatchdog(budgetMs: number): void {
+    this._clearCheckingWatchdog();
+    this._checkingTimer = setTimeout(() => {
+      this._checkingTimer = null;
+      if (this._currentStatus.state === 'checking') {
+        this._log(`Verificacao de atualizacao sem resposta em ${budgetMs}ms; voltando para 'idle'.`);
+        this.emitStatus({ state: 'idle' });
+      }
+    }, budgetMs);
   }
 
   extractRawErrorMessage(err: unknown): string {
@@ -265,8 +290,15 @@ class AutoUpdaterService {
       this.scheduleDevIdleReset();
       return this._currentStatus;
     }
+    // Packaged: arm the watchdog for the repo pre-check + updater round-trip.
+    // electron-updater normally emits update-not-available/error within this
+    // window; if it never does, emitStatus above never leaves 'checking'.
+    this._armCheckingWatchdog(30_000);
     const available = await this.verifyRepositoryAvailability();
-    if (!available || this._unavailable) return this._currentStatus;
+    if (!available || this._unavailable) {
+      this._clearCheckingWatchdog();
+      return this._currentStatus;
+    }
     await this._runUpdaterCheck();
     return this._currentStatus;
   }

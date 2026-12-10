@@ -478,12 +478,14 @@ export class ApplicationBootstrap {
     // Same convention as resolveDataDir() in bootstrap-paths.ts.
     if (process.env.PORTABLE_EXECUTABLE_DIR) {
       this._log('Updater desativado: build portable (a atualização seria descartada no diretório temporário).');
+      this._engine?.setUpdateStatus?.({ state: 'disabled', version: null, error: 'Atualizações desativadas neste build (portable).' });
       return;
     }
     // Explicit opt-out: never instantiate the updater, so nothing is checked,
     // downloaded or installed. Absent means enabled.
     if (this._engine?.config.atualizacaoAutomatica === false) {
       this._log('Updater desativado pela opção do usuário.');
+      this._engine?.setUpdateStatus?.({ state: 'disabled', version: null, error: 'Atualizações desativadas nas opções.' });
       return;
     }
     // `electron-builder --dir` (and dev runs) ship no app-update.yml;
@@ -491,6 +493,7 @@ export class ApplicationBootstrap {
     const feed = process.resourcesPath ? path.join(process.resourcesPath, 'app-update.yml') : '';
     if (!feed || !fs.existsSync(feed)) {
       this._log('Updater desativado: app-update.yml ausente neste build.');
+      this._engine?.setUpdateStatus?.({ state: 'disabled', version: null, error: 'Atualizações desativadas neste build (sem feed de atualização).' });
       return;
     }
 
@@ -509,6 +512,7 @@ export class ApplicationBootstrap {
       });
     } catch (err) {
       this._log(`Updater desativado: ${err instanceof Error ? err.message : String(err)}`);
+      this._engine?.setUpdateStatus?.({ state: 'disabled', version: null, error: 'Atualizações desativadas neste build.' });
     }
   }
 }

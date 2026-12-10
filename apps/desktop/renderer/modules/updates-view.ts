@@ -112,6 +112,12 @@ namespace TeleVaultUI {
           badgeClass: 'badge-err-sm',
           badgeText: '● Erro',
         },
+        disabled: {
+          title: 'Atualizações desativadas',
+          detail: UpdatesView.shortMessage(status.error, 'Atualizações desativadas neste build.'),
+          badgeClass: 'sec-chip',
+          badgeText: '● Desativado',
+        },
       };
       return table[status.state] || {
         title: 'Atualizado',
@@ -123,7 +129,7 @@ namespace TeleVaultUI {
 
     private _syncActionButtons(status: UpdateStatusState, nextVer: string): void {
       const btnCheck = this._dom.byId<HTMLButtonElement>('btnCheckUpdates');
-      if (btnCheck) btnCheck.disabled = status.state === 'checking' || status.state === 'downloading';
+      if (btnCheck) btnCheck.disabled = status.state === 'checking' || status.state === 'downloading' || status.state === 'disabled';
       const ready = status.state === 'downloaded';
       this._dom.toggleHidden('btnInstallUpdate', !ready);
       this._dom.toggleHidden('btnTitlebarUpdate', !ready);
