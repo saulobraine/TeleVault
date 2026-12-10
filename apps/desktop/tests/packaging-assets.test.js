@@ -17,6 +17,11 @@ function writeDummyFile(filePath) {
   fs.writeFileSync(filePath, 'stub');
 }
 
+function writeSizedStub(filePath, size) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, Buffer.alloc(size));
+}
+
 test('package.json excludes televault-shellext build sources and includes installer.nsh', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(DESKTOP_ROOT, 'package.json'), 'utf8'));
   const vendorFilters = pkg.build.extraResources[0].filter;
@@ -69,6 +74,9 @@ test('verifyPackedResources validates required Windows binaries and icon', () =>
     for (const file of required) {
       writeDummyFile(file);
     }
+    // Vendor blobs (P1-4): gate exige tamanho minimo real, stub 'stub' reprova.
+    writeSizedStub(path.join(tmpDir, 'resources', 'vendor', 'rclone.exe'), 1000001);
+    writeSizedStub(path.join(tmpDir, 'resources', 'vendor', 'winfsp.msi'), 100001);
 
     verifyPackedResources(tmpDir, 'win32');
 
