@@ -7,7 +7,8 @@ const { FolderChannelSync } = require('../src/folders/folder-channel-sync.js');
 function makeSync(pastas) {
   const index = {
     meta: { pastas },
-    nodes: new Map(),
+    allNodes: () => [],
+    liveMeta() { return this.meta; },
     changedCount: 0,
     changed() { this.changedCount += 1; },
     get: () => null,

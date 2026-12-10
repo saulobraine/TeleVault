@@ -60,7 +60,7 @@ const itemCacheKey = (node: { path: string; mtime?: number; size?: number }): st
 
 export class ThumbnailGenerator {
   private readonly dir: string;
-  private readonly index: { nodes: Map<string, { type: string; path: string; mtime?: number; size?: number }> };
+  private readonly index: { allNodes(): Array<{ type: string; path: string; mtime?: number; size?: number }> };
   private readonly getLetter: () => string | null;
   private readonly log: (...args: unknown[]) => void;
   private readonly onChange: () => void;
@@ -78,7 +78,7 @@ export class ThumbnailGenerator {
 
   constructor(options: {
     dir: string;
-    index: { nodes: Map<string, { type: string; path: string; mtime?: number; size?: number }> };
+    index: { allNodes(): Array<{ type: string; path: string; mtime?: number; size?: number }> };
     letra?: () => string | null;
     letter?: () => string | null;
     log?: (...args: unknown[]) => void;
@@ -170,7 +170,7 @@ export class ThumbnailGenerator {
 
   private _listEligibleNodes(): Array<{ path: string; mtime?: number; size?: number }> {
     const result: Array<{ path: string; mtime?: number; size?: number }> = [];
-    for (const node of this.index.nodes.values()) {
+    for (const node of this.index.allNodes()) {
       if (node.type === 'file' && (node.size ?? 0) > 0 && THUMBNAIL_EXT_RE.test(node.path)) {
         result.push(node);
       }

@@ -14,7 +14,7 @@ interface RemoteChannel {
 export async function discoverChannels(sync: FolderChannelSync): Promise<void> {
   if (!sync.enabled) return;
   const channels = await sync.tg.listOwnChannels();
-  const syncChats = sync.index.meta.sync?.chats || {};
+  const syncChats = sync.index.liveMeta().sync?.chats || {};
   const seen = new Set<string>();
   for (const ch of channels) {
     seen.add(String(ch.id));

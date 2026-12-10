@@ -37,7 +37,7 @@ export interface VaultImportHost {
 
 export async function exportVaultPayload(host: VaultImportHost, exportPassword?: string): Promise<{ json: string; encrypted: boolean }> {
   if (!host.masterKey) throw new Error('Desbloqueie o cofre antes de exportar a chave.');
-  const vaultMeta = host.deps.index.meta.vault || host.deps.getConfig().vault;
+  const vaultMeta = host.deps.index.liveMeta().vault || host.deps.getConfig().vault;
   if (!vaultMeta || !vaultMeta.keyCheck) throw new Error('Cofre ainda não configurado.');
   const epochBefore = host.vaultEpoch;
   const keyCopy = Buffer.from(host.masterKey);
@@ -101,7 +101,7 @@ export async function importIntoExistingVault(
   tx?: ImportTransaction,
 ): Promise<Record<string, unknown>> {
   const cfg = host.deps.getConfig();
-  const vaultMeta = host.deps.index.meta.vault || cfg.vault;
+  const vaultMeta = host.deps.index.liveMeta().vault || cfg.vault;
   if (!vaultMeta || !vaultMeta.keyCheck || !cryptoMod.verifyMasterKey(importedKey, vaultMeta.keyCheck)) {
     throw new Error('A chave importada não corresponde a este cofre.');
   }
@@ -132,8 +132,8 @@ export async function importIntoFreshVault(
   host.deps.saveConfig(cfg);
   if (tx) tx.configSaved = true;
   if (tx) tx.indexMutated = true;
-  host.deps.index.meta.vault = vaultMeta;
-  host.deps.index.rev++;
+  host.deps.index.liveMeta().vault = vaultMeta;
+  host.deps.index.changed();
   host.deps.index.saveNow();
   await host.deps.index.flushSave(); // P1-2: persistido antes de emitChange/backupNow
   host._swapMasterKey(importedKey);

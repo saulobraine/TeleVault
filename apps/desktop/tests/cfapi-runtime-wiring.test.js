@@ -140,7 +140,7 @@ test('runBackgroundBootDiscovery fail-closes stale USN create/edit but uploads a
   };
   await runBackgroundBootDiscovery({
     syncRootPath: staleRoot,
-    indexStore: { nodes: new Map() },
+    indexStore: { allNodes: () => [] },
     journal: staleJournal,
     send: staleSend,
     cacheEvictor: { async evictIfNeeded() { return []; } },
@@ -181,7 +181,7 @@ test('runBackgroundBootDiscovery fail-closes stale USN create/edit but uploads a
   };
   await runBackgroundBootDiscovery({
     syncRootPath: localRoot,
-    indexStore: { nodes: new Map() },
+    indexStore: { allNodes: () => [] },
     journal: localJournal,
     send: localSend,
     cacheEvictor: { async evictIfNeeded() { return []; } },
@@ -372,7 +372,7 @@ test('boot discovery marca arquivo desidratado como online-only no folderStatus 
   };
   await runBackgroundBootDiscovery({
     syncRootPath: root,
-    indexStore: { nodes: new Map() },
+    indexStore: { allNodes: () => [] },
     journal,
     send,
     cacheEvictor: { async evictIfNeeded() { return ['Photos/old.bin']; } },

@@ -469,7 +469,7 @@ export class Engine {
       // the next session distinguishes never-armed (no line), armed-never-
       // fired (loop/timer), and fired-not-resolved (serial queue) without
       // estimating from receipt/upload timestamps.
-      this.log(`[backup] armed rev=${this.index.rev} pendingSince=${this._backupPendingSince} deadlineMs=${BACKUP_MAX_DEFER_MS}`);
+      this.log(`[backup] armed rev=${this.index.revision()} pendingSince=${this._backupPendingSince} deadlineMs=${BACKUP_MAX_DEFER_MS}`);
     } else if (Date.now() - this._backupPendingSince >= BACKUP_MAX_DEFER_MS && !this._backupWatchdogFired) {
       // Overdue watchdog (ceiling runtime diagnostic): past the ceiling the
       // NEXT changed() fires immediately instead of re-arming the quiet
@@ -492,7 +492,7 @@ export class Engine {
     // behind long uploads — without this line a fired ceiling is
     // indistinguishable from a never-fired one in the daily log
     // (diagnostic 05:10:04 ceiling, no line by 05:10:52).
-    this.log(`[backup] dispatch cause=${cause} rev=${this.index.rev} pendingSince=${this._backupPendingSince}`);
+    this.log(`[backup] dispatch cause=${cause} rev=${this.index.revision()} pendingSince=${this._backupPendingSince}`);
     // Clear ONLY the handles that fired this dispatch (captured by value):
     // a residual changed() during the backup arms NEW timers in these
     // fields; clearing by field name here would kill those fresh timers —
@@ -510,7 +510,7 @@ export class Engine {
     // rev stability + backingUp completion is fragile; instead track the
     // persisted rev: writeBase/config advance only on real save. We use
     // the config marker: lastBackupMsgId changes only on success.
-    const pendingRev = this.index.rev;
+    const pendingRev = this.index.revision();
     const pendingSince = this._backupPendingSince;
     const beforeMsgId = (this.config as { lastBackupMsgId?: unknown }).lastBackupMsgId;
     this.backupNow().then(
@@ -518,17 +518,17 @@ export class Engine {
         const afterMsgId = (this.config as { lastBackupMsgId?: unknown }).lastBackupMsgId;
         const persisted = afterMsgId !== beforeMsgId;
         this.log(`[backup] scheduled cause=${cause} persisted=${persisted} rev=${pendingRev}`);
-        if (persisted && this.index.rev === pendingRev) {
+        if (persisted && this.index.revision() === pendingRev) {
           this._backupPendingSince = null;
           this._backupWatchdogFired = false;
-        } else if (this.index.rev !== pendingRev) {
+        } else if (this.index.revision() !== pendingRev) {
           // New conclusions landed WHILE this backup ran (rev advanced
           // past pendingRev). The residual changed() already armed fresh
           // timers for them — do NOT reset/re-arm here (that would kill
           // those fresh timers and re-introduce the flatline). Just name
           // it and keep them; only if pending was somehow lost do we
           // restore it and re-arm.
-          this.log(`[backup] rearmed-after-dispatch cause=${cause} rev=${this.index.rev} persistedRev=${pendingRev}`);
+          this.log(`[backup] rearmed-after-dispatch cause=${cause} rev=${this.index.revision()} persistedRev=${pendingRev}`);
           if (this._backupPendingSince === null) {
             this._backupPendingSince = pendingSince;
             this._backupWatchdogFired = false;
@@ -543,8 +543,8 @@ export class Engine {
       },
       (e) => {
         this.log('Falha no backup do índice:', (e as Error).message);
-        if (this.index.rev !== pendingRev) {
-          this.log(`[backup] rearmed-after-dispatch cause=${cause} rev=${this.index.rev} persistedRev=${pendingRev}`);
+        if (this.index.revision() !== pendingRev) {
+          this.log(`[backup] rearmed-after-dispatch cause=${cause} rev=${this.index.revision()} persistedRev=${pendingRev}`);
           if (this._backupPendingSince === null) {
             this._backupPendingSince = pendingSince;
             this._backupWatchdogFired = false;

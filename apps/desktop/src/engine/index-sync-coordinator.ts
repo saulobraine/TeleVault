@@ -165,7 +165,7 @@ export class IndexSyncCoordinator {
     index.flushSave?.().catch((e) => this.deps.log('Falha ao persistir indice apos applyRemote:', (e as Error).message));
     if (remote.data) this.writeBase(remote.data);
     cfg.lastBackupMsgId = remote.msgId;
-    if (index.meta.vault) cfg.vault = index.meta.vault;
+    if (index.liveMeta().vault) cfg.vault = index.liveMeta().vault;
     this.deps.saveConfig(cfg);
     const igualAoRemoto = json.rev === Math.max(localJson.rev || 0, remote.data?.rev || 0);
     if (!igualAoRemoto) index.changed();
@@ -198,7 +198,7 @@ export class IndexSyncCoordinator {
   }
 
   syncInfo(): Record<string, unknown> {
-    const sy = this.deps.index.meta.sync || {};
+    const sy = this.deps.index.liveMeta().sync || {};
     const chats = Object.values((sy.chats || {}) as Record<string, SyncChatEntry>);
     const cfg = this.deps.getConfig();
     return {
@@ -220,12 +220,12 @@ export class IndexSyncCoordinator {
   async listMissingSync(opts: { maxPorConversa?: number } = {}): Promise<Record<string, unknown>> {
     const tg = this.deps.getTg();
     if (!tg) throw new Error('Conecte ao Telegram primeiro.');
-    const chats = Object.values((this.deps.index.meta.sync?.chats || {}) as Record<string, SyncChatEntry>)
+    const chats = Object.values((this.deps.index.liveMeta().sync?.chats || {}) as Record<string, SyncChatEntry>)
       .filter((c) => c.on)
       .map((c) => ({ ...c, title: c.title || 'Conversa' }));
     const list: typeof chats = [...chats];
     if (this.deps.getConfig().pastasCanais === true) {
-      for (const entry of Object.values((this.deps.index.meta.pastas || {}) as Record<string, FolderChannelEntry>)) {
+      for (const entry of Object.values((this.deps.index.liveMeta().pastas || {}) as Record<string, FolderChannelEntry>)) {
         if (entry && !entry.off && entry.ref) {
           list.push({ key: `pasta:${entry.path}`, title: entry.title || entry.path, ref: entry.ref, lastId: entry.lastId || 0 });
         }
@@ -240,9 +240,9 @@ export class IndexSyncCoordinator {
   async listDialogs(): Promise<SyncDialogEntry[]> {
     const tg = this.deps.getTg();
     if (!tg) throw new Error('Conecte ao Telegram primeiro.');
-    const folderIds = new Set(Object.values((this.deps.index.meta.pastas || {}) as Record<string, FolderChannelEntry>).map((e) => String(e.ref.id)));
+    const folderIds = new Set(Object.values((this.deps.index.liveMeta().pastas || {}) as Record<string, FolderChannelEntry>).map((e) => String(e.ref.id)));
     const list: SyncDialogEntry[] = (await tg.listDialogs()).filter((c) => !(c.ref.type === 'channel' && folderIds.has(String(c.ref.id))));
-    const saved = this.deps.index.meta.sync?.chats;
+    const saved = this.deps.index.liveMeta().sync?.chats;
     for (const c of list) {
       const s = saved?.[c.key];
       c.on = s ? !!s.on : (!saved && (c.kind === 'salvas' || c.criador));
@@ -253,7 +253,7 @@ export class IndexSyncCoordinator {
 
   saveSync(opts: { conversas?: SyncDialogEntry[]; auto?: boolean }): Record<string, unknown> {
     const conversas = validateSyncDialogEntries(opts.conversas);
-    const meta = this.deps.index.meta;
+    const meta = this.deps.index.liveMeta();
     meta.sync = meta.sync || {};
     meta.sync.chats = meta.sync.chats || {};
     for (const c of conversas) {
@@ -281,12 +281,13 @@ export class IndexSyncCoordinator {
     if (this.deps.getConfig().pastasCanais === true) {
       await this.runFolderCycle(true).catch((e) => this.deps.log('Pastas:', (e as { errorMessage?: string }).errorMessage || (e as Error).message));
     }
-    const chats = Object.values((this.deps.index.meta.sync?.chats || {}) as Record<string, SyncChatEntry>)
+    const chats = Object.values((this.deps.index.liveMeta().sync?.chats || {}) as Record<string, SyncChatEntry>)
       .filter((c) => c.on)
       .map((c) => ({ ...c, title: c.title || 'Conversa' }));
     if (!chats.length) {
-      this.deps.index.meta.sync = this.deps.index.meta.sync || {};
-      this.deps.index.meta.sync.ultimo = Date.now();
+      const liveMeta = this.deps.index.liveMeta();
+      liveMeta.sync = liveMeta.sync || {};
+      liveMeta.sync.ultimo = Date.now();
       this.deps.index.changed();
       return 0;
     }
@@ -299,8 +300,9 @@ export class IndexSyncCoordinator {
       progresso: (pr) => { this.syncProgress = pr; this.deps.emit(); },
       cancelado: () => this.deps.isStopping(),
     });
-    this.deps.index.meta.sync = this.deps.index.meta.sync || {};
-    this.deps.index.meta.sync.ultimo = Date.now();
+    const liveMeta = this.deps.index.liveMeta();
+    liveMeta.sync = liveMeta.sync || {};
+    liveMeta.sync.ultimo = Date.now();
     this.missingMedia = null;
     this.deps.index.changed();
     this.deps.log(`Sincronização concluída: ${count} arquivo(s) novo(s) na unidade (pasta Telegram).`);
@@ -328,7 +330,7 @@ export class IndexSyncCoordinator {
     return this.deps.serial(async () => {
       const tg = this.deps.getTg();
       if (!tg || !tg.peer) return;
-      const meta = this.deps.index.meta;
+      const meta = this.deps.index.liveMeta();
       if (!meta.pastasMigradas) {
         this._markTopFoldersForMigration();
         meta.pastasMigradas = true;

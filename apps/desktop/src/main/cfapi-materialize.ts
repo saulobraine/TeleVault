@@ -262,11 +262,11 @@ export async function ensurePlaceholderMaterialized(
 }
 
 export function buildRemoteEntriesFromIndex(
-  indexStore: { nodes?: Map<string, { path: string; type: string; fileId?: string; size?: number; mtime?: number }> } | null | undefined,
+  indexStore: { allNodes(): Array<{ path: string; type: string; fileId?: string; size?: number; mtime?: number }> } | null | undefined,
 ): RemoteEntry[] {
-  if (!indexStore?.nodes) return [];
+  if (!indexStore) return [];
   const entries: RemoteEntry[] = [];
-  for (const node of indexStore.nodes.values()) {
+  for (const node of indexStore.allNodes()) {
     const relPath = normalizeRelPath(node.path || '');
     if (!relPath) continue;
     entries.push({

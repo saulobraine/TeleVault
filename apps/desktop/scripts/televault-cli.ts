@@ -983,7 +983,7 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
   await deps.checkpointStore.remove(remotePath);
   deps.index.saveNow();
   await deps.index.flushSave(); // P1-2: indice local antes do backupIndex remoto
-  log(`[upload] publish remote=${remotePath} size=${stat.size} parts=${plans.length} rev=${deps.index.rev}`);
+  log(`[upload] publish remote=${remotePath} size=${stat.size} parts=${plans.length} rev=${deps.index.revision()}`);
   await deps.storage.backupIndex(deps.index.toJSON(), deps.tmpDir, deps.masterKey);
   log(`[upload] published remote=${remotePath}`);
   await nativeSource?.close().catch(() => {});

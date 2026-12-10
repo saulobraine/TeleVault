@@ -183,7 +183,7 @@ test('attachWindowShowHandlers chama win.show() e focus() incondicionalmente e u
 
 test('CfApiRuntime._forwardLifecycleEvent captura rejeicao sem gerar unhandledRejection', async () => {
   const logs = [];
-  const runtime = new CfApiRuntime({ index: { nodes: new Map() } }, {
+  const runtime = new CfApiRuntime({ index: { allNodes: () => [] } }, {
     syncRootPath: 'C:\\Users\\Test\\TeleVault',
     log: (...args) => logs.push(args.join(' ')),
   });

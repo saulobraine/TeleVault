@@ -13,7 +13,7 @@ export async function hydrateRangeFromDriveServer(
   offset: number,
   length: number,
 ): Promise<Buffer> {
-  const node = [...indexStore.nodes.values()].find(
+  const node = indexStore.allNodes().find(
     (candidate) => candidate.type === 'file' && candidate.fileId === fileId,
   );
   if (!node) throw new Error(`File not found in IndexStore: ${fileId}`);

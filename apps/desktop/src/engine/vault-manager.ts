@@ -66,7 +66,7 @@ export class VaultManager {
   status(): string {
     if (this.masterKey) return 'desbloqueado';
     const cfg = this.deps.getConfig();
-    if (this.remoteLockedIndex || this.deps.index.meta.vault || cfg.vault) return 'bloqueado';
+    if (this.remoteLockedIndex || this.deps.index.liveMeta().vault || cfg.vault) return 'bloqueado';
     return 'sem-cofre';
   }
 
@@ -87,7 +87,7 @@ export class VaultManager {
         delete cfg.masterKey;
         return;
       }
-      const vaultMeta = this.deps.index.meta.vault || cfg.vault;
+      const vaultMeta = this.deps.index.liveMeta().vault || cfg.vault;
       if (!vaultMeta || !vaultMeta.keyCheck) {
         this.pendingRememberedKey = candidate;
         return;
@@ -107,7 +107,7 @@ export class VaultManager {
   resolvePendingRememberedKey(): void {
     if (!this.pendingRememberedKey || this.masterKey) return;
     const cfg = this.deps.getConfig();
-    const vm = this.deps.index.meta.vault;
+    const vm = this.deps.index.liveMeta().vault;
     if (vm && vm.keyCheck && cryptoMod.verifyMasterKey(this.pendingRememberedKey, vm.keyCheck)) {
       this.masterKey = this.pendingRememberedKey;
       this.pendingRememberedKey = null;
@@ -145,7 +145,7 @@ export class VaultManager {
     const masterKey = await cryptoMod.deriveMasterKey(password, salt, scryptParams);
     const vaultMeta = buildVaultMeta(salt, scryptParams, masterKey);
     const cfg = this.deps.getConfig();
-    this.deps.index.meta.vault = vaultMeta;
+    this.deps.index.liveMeta().vault = vaultMeta;
     cfg.vault = vaultMeta;
     this.masterKey = masterKey;
     this._applyRememberOption(masterKey, !!remember);
@@ -165,7 +165,7 @@ export class VaultManager {
     const remote = this.remoteLockedIndex;
     if (!remote) throw new Error('Nenhum índice remoto bloqueado.');
     const cfg = this.deps.getConfig();
-    const kdf = readKdf(remote.kdf) || cfg.vault || this.deps.index.meta.vault;
+    const kdf = readKdf(remote.kdf) || cfg.vault || this.deps.index.liveMeta().vault;
     if (!kdf || !kdf.salt) throw new Error('Parâmetros KDF do índice remoto não encontrados.');
     const epochBefore = this.vaultEpoch;
     const candidate = await cryptoMod.deriveMasterKey(
@@ -214,7 +214,7 @@ export class VaultManager {
     if (typeof password !== 'string' || password.length === 0) throw new Error('Informe a senha mestra.');
     if (this.remoteLockedIndex) return this._unlockRemoteLocked(password, remember);
     const cfg = this.deps.getConfig();
-    const vaultMeta = this.deps.index.meta.vault || cfg.vault;
+    const vaultMeta = this.deps.index.liveMeta().vault || cfg.vault;
     if (!vaultMeta || !vaultMeta.salt || !vaultMeta.keyCheck) throw new Error('Cofre ainda não configurado.');
     const epochBefore = this.vaultEpoch;
     const candidate = await cryptoMod.deriveMasterKey(
@@ -259,7 +259,7 @@ export class VaultManager {
       throw new Error('Há transferências em andamento. Aguarde concluir antes de trocar a senha mestra.');
     }
     if (this.remoteLockedIndex) throw new Error('Desbloqueie o cofre antes de trocar a senha mestra.');
-    const vaultMeta = this.deps.index.meta.vault || this.deps.getConfig().vault;
+    const vaultMeta = this.deps.index.liveMeta().vault || this.deps.getConfig().vault;
     if (!vaultMeta || !vaultMeta.salt || !vaultMeta.keyCheck) throw new Error('Cofre ainda não configurado.');
     if (typeof currentPassword !== 'string' || !currentPassword.length) throw new Error('Informe a senha mestra atual.');
     if (typeof newPassword !== 'string' || !newPassword.length) throw new Error('Informe a nova senha mestra.');
@@ -270,10 +270,10 @@ export class VaultManager {
     if (state.committed) return;
     if (state.mutated) {
       for (const [k, oldWrapped] of state.prevWraps) {
-        const node = this.deps.index.nodes.get(k);
+        const node = this.deps.index.getNode(k);
         if (node) (node as Record<string, unknown>).wrappedKey = oldWrapped;
       }
-      this.deps.index.meta.vault = state.prevVaultMeta;
+      this.deps.index.liveMeta().vault = state.prevVaultMeta;
       this.deps.setConfig(state.prevConfig);
       if (state.configSaved) {
         try { this.deps.saveConfig(state.prevConfig); } catch {}
@@ -292,7 +292,7 @@ export class VaultManager {
   ): Promise<Record<string, unknown>> {
     const cfg = this.deps.getConfig();
     const state: RekeyState = {
-      prevVaultMeta: this.deps.index.meta.vault,
+      prevVaultMeta: this.deps.index.liveMeta().vault,
       prevConfig: { ...cfg },
       prevWraps: [],
       mutated: false,
@@ -306,12 +306,12 @@ export class VaultManager {
       const newVaultMeta = buildVaultMeta(newSalt, newParams, newKey);
       state.mutated = true;
       for (const [k, newWrapped] of rewrapped) {
-        const node = this.deps.index.nodes.get(k);
+        const node = this.deps.index.getNode(k);
         if (!node) continue;
         state.prevWraps.push([k, node.wrappedKey as EncryptedEnvelope]);
         node.wrappedKey = newWrapped;
       }
-      this.deps.index.meta.vault = newVaultMeta;
+      this.deps.index.liveMeta().vault = newVaultMeta;
       cfg.vault = newVaultMeta;
       if (remember !== undefined) this._applyRememberOption(newKey, !!remember);
       if (remember === undefined && state.prevConfig.masterKey) this._applyRememberOption(newKey, true);

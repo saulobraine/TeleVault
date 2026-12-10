@@ -109,7 +109,7 @@ test('runtime dry-run scans metadata without acquiring lifecycle exclusivity or 
     config: { lastBackupMsgId: 3 },
     _masterKey: Buffer.alloc(32, 1),
     vaultStatus: () => 'desbloqueado',
-    index: { rev: 1, nodes: new Map() },
+    index: { revision: () => 1, allNodes: () => [] },
     syncCoordinator: { readBase() { return null; } },
   };
   try {
@@ -180,7 +180,7 @@ test('remote-only change absent from local IndexStore becomes a conflict before 
     config: { lastBackupMsgId: 43 },
     _masterKey: Buffer.alloc(32, 7),
     vaultStatus: () => 'desbloqueado',
-    index: { rev: 1, nodes: new Map([[localNode.path, localNode]]) },
+    index: { revision: () => 1, allNodes: () => [localNode], getNode: (k) => (k === localNode.path ? localNode : undefined) },
     syncCoordinator: { readBase() { assert.fail('in-memory cache should satisfy same result'); } },
   };
   const remoteEntry = (node) => ({
@@ -198,7 +198,7 @@ test('remote-only change absent from local IndexStore becomes a conflict before 
     async getSnapshot() {
       const remote = await runtime._fetchSyncJobRemoteIndexSnapshot();
       return {
-        syncRootPath: 'C:\\SyncRoot', indexRevision: runtime._engine.index.rev + remote.msgId,
+        syncRootPath: 'C:\\SyncRoot', indexRevision: runtime._engine.index.revision() + remote.msgId,
         remoteEntries: remote.nodes.map(remoteEntry), localEntries: [localEntry], baseEntries: [baseEntry], probes: [probe],
       };
     },
@@ -217,7 +217,7 @@ test('remote-only change absent from local IndexStore becomes a conflict before 
   const job = service.getStatus(started.jobId);
   assert.equal(job.items[0].state, 'conflict');
   assert.equal(uploads, 0, 'fresh Telegram-only change must stop the PUT');
-  assert.equal(runtime._engine.index.nodes.get(localNode.path), localNode, 'refresh must leave local IndexStore untouched');
+  assert.equal(runtime._engine.index.getNode(localNode.path), localNode, 'refresh must leave local IndexStore untouched');
 });
 
 test('unavailable Telegram index refresh fails preview closed and dispatches no transfer', async () => {

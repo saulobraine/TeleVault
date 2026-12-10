@@ -215,7 +215,7 @@ export async function shutdownEngine(engine: Engine): Promise<void> {
   if (engine._mountPromise) await engine._mountPromise.catch(() => {});
   await engine._nativeMount?.stop().catch(() => {});
   await engine.mounter.unmount().catch(() => {});
-  if (engine.index.rev && engine._backupTimer) {
+  if (engine.index.revision() && engine._backupTimer) {
     clearTimeout(engine._backupTimer);
     engine._backupTimer = null;
     if (engine._backupDeadlineTimer) {

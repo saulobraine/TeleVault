@@ -144,11 +144,15 @@ function mergeIndexJsons(baseJson: IndexJson, memoryJson: IndexJson, diskJson: I
 }
 
 export class IndexStore {
-  file: string;
-  nodes: Map<string, IndexNode>;
-  children: Map<string, Set<string>>;
-  rev: number;
-  meta: IndexMeta;
+  // §12 privatization: storage is private; external callers use the minimal
+  // accessors (allNodes/nodeEntries/childKeys/getNode/revision/liveMeta/
+  // filePath). liveMeta() is the ONE deliberate live handle: coordinator,
+  // vault and folder sync mutate meta subtrees in place, then changed().
+  private _file: string;
+  private _nodes: Map<string, IndexNode>;
+  private _children: Map<string, Set<string>>;
+  private _rev: number;
+  private _meta: IndexMeta;
   private onChange: (() => void) | null;
   private _notifyPending: boolean;
   private _writePromise: Promise<void> | null;
@@ -168,7 +172,7 @@ export class IndexStore {
   private _baseJson: IndexJson = { nodes: [], meta: {} };
 
   constructor(file: string, deps?: IndexStoreDeps) {
-    this.file = file;
+    this._file = file;
     this._fs = deps?.fs ?? nodeIndexStoreFs;
     this._lockTimeoutMs = deps?.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
     this._lockRetryIntervalMs = deps?.lockRetryIntervalMs ?? DEFAULT_LOCK_RETRY_INTERVAL_MS;
@@ -179,10 +183,10 @@ export class IndexStore {
     this._waitForLockRetry = deps?.waitForLockRetry ?? null;
     this._onLockRetry = deps?.onLockRetry ?? null;
     this._maxLockRetries = Math.max(0, Math.floor(deps?.maxLockRetries ?? DEFAULT_MAX_LOCK_RETRIES));
-    this.nodes = new Map();
-    this.children = new Map();
-    this.rev = 0;
-    this.meta = {};
+    this._nodes = new Map();
+    this._children = new Map();
+    this._rev = 0;
+    this._meta = {};
     this.onChange = null;
     this._saveTimer = undefined;
     this._notifyPending = false;
@@ -195,65 +199,84 @@ export class IndexStore {
 
   _reset(): void {
     resetTree(this);
-    this.meta = {};
+    this._meta = {};
   }
 
   getNode(key: string): IndexNode | undefined {
-    return this.nodes.get(key);
+    return this._nodes.get(key);
   }
 
   hasNode(key: string): boolean {
-    return this.nodes.has(key);
+    return this._nodes.has(key);
   }
 
   setNode(key: string, node: IndexNode): void {
-    this.nodes.set(key, node);
+    this._nodes.set(key, node);
   }
 
   deleteNode(key: string): void {
-    this.nodes.delete(key);
-    this.children.delete(key);
+    this._nodes.delete(key);
+    this._children.delete(key);
   }
 
   childKeys(key: string): string[] | undefined {
-    const set = this.children.get(key);
+    const set = this._children.get(key);
     return set ? [...set] : undefined;
   }
 
   addChildKey(dirKey: string, key: string): void {
-    this.children.get(dirKey)?.add(key);
+    this._children.get(dirKey)?.add(key);
   }
 
   removeChildKey(dirKey: string, key: string): void {
-    this.children.get(dirKey)?.delete(key);
+    this._children.get(dirKey)?.delete(key);
   }
 
   clearTree(): void {
-    this.nodes.clear();
-    this.children.clear();
+    this._nodes.clear();
+    this._children.clear();
     const now = Date.now();
-    this.nodes.set('/', { path: '/', type: 'dir', mtime: now, ctime: now });
-    this.children.set('/', new Set());
+    this._nodes.set('/', { path: '/', type: 'dir', mtime: now, ctime: now });
+    this._children.set('/', new Set());
   }
 
   allNodes(): IndexNode[] {
-    return [...this.nodes.values()];
+    return [...this._nodes.values()];
+  }
+
+  /** Live [key, node] pairs (vault rewrap mutates node.wrappedKey in place). */
+  nodeEntries(): IterableIterator<[string, IndexNode]> {
+    return this._nodes.entries();
   }
 
   revision(): number {
-    return this.rev;
+    return this._rev;
+  }
+
+  /** Disk path backing this store (tests/callers reopening the same file). */
+  filePath(): string {
+    return this._file;
+  }
+
+  /**
+   * Live meta handle — the ONE deliberate exception to encapsulation:
+   * sync/vault/folder code mutates meta.sync/pastas/vault subtrees in place
+   * and then calls changed(). Use metaSnapshot() for read-only copies.
+   */
+  liveMeta(): IndexMeta {
+    return this._meta;
   }
 
   metaSnapshot(): IndexMeta {
     // P2: clone profundo — mutadores reais alteram nested in-place
     // (index-sync-coordinator meta.sync.chats/pastas/ultimo, vault-manager
     // meta.vault) e nao podem vazar para quem recebeu o snapshot via toJSON().
-    return JSON.parse(JSON.stringify(this.meta)) as IndexMeta;
+    return JSON.parse(JSON.stringify(this._meta)) as IndexMeta;
   }
 
   replaceAll(rev: number, meta: IndexMeta): void {
-    this.rev = rev;
-    this.meta = meta;
+    this._rev = rev;
+    this._meta = meta;
   }
 
   load(onTiming?: (stage: string, event: 'start' | 'end' | 'error', elapsedMs: number) => void): boolean {
@@ -264,7 +287,7 @@ export class IndexStore {
     let startedAt = process.hrtime.bigint();
     timing('index-file-read-parse', 'start', 0);
     try {
-      data = JSON.parse(this._fs.readFileSync(this.file, 'utf8')) as IndexJson;
+      data = JSON.parse(this._fs.readFileSync(this._file, 'utf8')) as IndexJson;
       timing('index-file-read-parse', 'end', Number(process.hrtime.bigint() - startedAt) / 1_000_000);
     } catch {
       timing('index-file-read-parse', 'error', Number(process.hrtime.bigint() - startedAt) / 1_000_000);
@@ -299,10 +322,10 @@ export class IndexStore {
     const parentIdx = k.lastIndexOf('/');
     const pk = parentIdx <= 0 ? '/' : k.slice(0, parentIdx);
     const parentPath = parentOf(node.path);
-    if (!this.nodes.has(pk)) this.mkdirp(parentPath, true);
-    this.nodes.set(k, node);
-    this.children.get(pk)!.add(k);
-    if (node.type === 'dir' && !this.children.has(k)) this.children.set(k, new Set());
+    if (!this._nodes.has(pk)) this.mkdirp(parentPath, true);
+    this._nodes.set(k, node);
+    this._children.get(pk)!.add(k);
+    if (node.type === 'dir' && !this._children.has(k)) this._children.set(k, new Set());
   }
 
   // SINGLE dirty path (contract): rev++ + 500ms coalesced save timer +
@@ -310,7 +333,7 @@ export class IndexStore {
   // there is retried by rescheduling (legacy _scheduleSave semantics),
   // other pump errors surface via flushSave/saveNow, never swallowed.
   changed(): void {
-    this.rev++;
+    this._rev++;
     this._scheduleSave();
     this._scheduleNotify();
   }
@@ -444,14 +467,14 @@ export class IndexStore {
   // lock before writing, preserving concurrent updates instead of
   // last-writer-wins. Unique tmp per write avoids collisions (legacy seam).
   private async _writePayload(json: string): Promise<void> {
-    this._fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    this._fs.mkdirSync(path.dirname(this._file), { recursive: true });
     const lockHandle = await this._acquireIndexLock();
     try {
       this._reloadAndMergeDiskState();
       const merged = this._payloadSnapshotMerged(json);
-      const tmp = `${this.file}.tmp-${process.pid}-${randomUUID()}`;
+      const tmp = `${this._file}.tmp-${process.pid}-${randomUUID()}`;
       this._fs.writeFileSync(tmp, merged.json);
-      this._fs.renameSync(tmp, this.file);
+      this._fs.renameSync(tmp, this._file);
       this._baseJson = cloneIndexJson(JSON.parse(merged.json) as IndexJson);
       this._lastWrittenSig = merged.sig;
     } finally {
@@ -475,7 +498,7 @@ export class IndexStore {
   }
 
   private async _acquireIndexLock(): Promise<{ lockPath: string; token: string }> {
-    const lockPath = `${this.file}.lock`;
+    const lockPath = `${this._file}.lock`;
     const deadline = this._now() + this._lockTimeoutMs;
     for (;;) {
       const token = `${process.pid}:${randomUUID()}:${this._now()}`;
@@ -525,7 +548,7 @@ export class IndexStore {
   private _reloadAndMergeDiskState(): void {
     let diskJson: IndexJson;
     try {
-      diskJson = JSON.parse(this._fs.readFileSync(this.file, 'utf8')) as IndexJson;
+      diskJson = JSON.parse(this._fs.readFileSync(this._file, 'utf8')) as IndexJson;
     } catch {
       return;
     }
@@ -551,18 +574,18 @@ export class IndexStore {
   }
 
   get(p: unknown): IndexNode | null {
-    return this.nodes.get(keyOf(p)) || null;
+    return this._nodes.get(keyOf(p)) || null;
   }
 
   list(p: unknown): IndexNode[] {
-    const set = this.children.get(keyOf(p));
+    const set = this._children.get(keyOf(p));
     if (!set) return [];
-    return [...set].map((k) => this.nodes.get(k)).filter((n): n is IndexNode => Boolean(n));
+    return [...set].map((k) => this._nodes.get(k)).filter((n): n is IndexNode => Boolean(n));
   }
 
   mkdirp(p: unknown, silent?: boolean): IndexNode {
     const n = normalizePath(p);
-    if (n === '/') return this.nodes.get('/')!;
+    if (n === '/') return this._nodes.get('/')!;
     const existing = this.get(n);
     if (existing) {
       if (existing.type !== 'dir') throw Object.assign(new Error('Existe um arquivo com esse nome'), { code: 'ENOTDIR' });
@@ -577,7 +600,7 @@ export class IndexStore {
   }
 
   _markChanged(silent?: boolean): void {
-    if (silent) { this.rev++; return; }
+    if (silent) { this._rev++; return; }
     this.changed();
   }
 
@@ -628,11 +651,11 @@ export class IndexStore {
   remove(p: unknown): IndexPart[] {
     const k = keyOf(p);
     if (k === '/') throw Object.assign(new Error('Não pode apagar a raiz'), { code: 'EPERM' });
-    const node = this.nodes.get(k);
+    const node = this._nodes.get(k);
     if (!node) throw Object.assign(new Error('Não encontrado'), { code: 'ENOENT' });
     const removed: IndexPart[] = [];
     this._removeSubtree(k, removed);
-    this.children.get(keyOf(parentOf(node.path)))?.delete(k);
+    this._children.get(keyOf(parentOf(node.path)))?.delete(k);
     this.changed();
     return removed;
   }
@@ -696,7 +719,7 @@ export class IndexStore {
 
   usedTags(): Set<string> {
     const tags = new Set<string>();
-    for (const node of this.nodes.values()) {
+    for (const node of this._nodes.values()) {
       if (node.type === 'file') collectPartTags(node.parts, tags);
     }
     return tags;
@@ -706,7 +729,7 @@ export class IndexStore {
     let files = 0;
     let dirs = 0;
     let bytes = 0;
-    for (const node of this.nodes.values()) {
+    for (const node of this._nodes.values()) {
       if (node.type === 'file') { files++; bytes += node.size || 0; continue; }
       dirs++;
     }

@@ -40,7 +40,7 @@ function createManager(logs = []) {
     syncRootPath: 'C:\\Users\\Test\\TeleVault',
     driveServer: { port: 0, token: '' },
     telegramStorage: {},
-    indexStore: { list: () => [], nodes: new Map() },
+    indexStore: { list: () => [], allNodes: () => [] },
     log: (...args) => logs.push(args.map(String).join(' ')),
   });
 }

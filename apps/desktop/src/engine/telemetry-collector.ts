@@ -87,11 +87,11 @@ function readDiskStats(cacheDir: string, dataDir: string): { cacheFreeBytes: num
   }
 }
 
-function summarizeIndex(index: { nodes: Map<string, IndexNode> }): { categories: Record<string, number>; maxFolderDepth: number; indexItemsCount: number } {
+function summarizeIndex(index: Pick<IndexStore, 'allNodes'>): { categories: Record<string, number>; maxFolderDepth: number; indexItemsCount: number } {
   const categories: Record<string, number> = { fotos: 0, videos: 0, audio: 0, docs: 0, binarios: 0, outros: 0 };
   let maxFolderDepth = 0;
   let indexItemsCount = 0;
-  for (const node of index.nodes.values()) {
+  for (const node of index.allNodes()) {
     if (node.type === 'file') {
       indexItemsCount++;
       categories[classifyFileCategory(node.path)]++;
@@ -213,7 +213,7 @@ export interface TelemetryCollectorOptions {
   dataDir: string;
   cacheDir: string;
   cacheSizeGB?: number;
-  index: { nodes: Map<string, IndexNode> };
+  index: Pick<IndexStore, 'allNodes'>;
   status: string;
   tg: TelegramStorage | null;
   webdavServer: { active?: Map<string, ActiveItem>; activity?: ActiveItem[]; _uploadQueue?: unknown[] } | null;

@@ -20,7 +20,7 @@ test('TelemetryCollector.collect com isNativeMode: true combina vfsMeta real, na
   const opts = {
     dataDir: dir,
     cacheDir: path.join(dir, 'cache'),
-    index: { nodes: new Map() },
+    index: { allNodes: () => [] },
     status: 'montado',
     tg: null,
     webdavServer: {
