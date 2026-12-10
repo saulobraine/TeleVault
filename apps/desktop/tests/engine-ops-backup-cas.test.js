@@ -188,3 +188,44 @@ test('teto vence e persiste: sucesso nomeado limpa a pendencia sem rearme', asyn
   assert.ok(logs.some((l) => /persisted=true/.test(l)), 'persistido nomeado');
   assert.equal(engine._backupPendingSince, null, 'pendencia limpa apos salvar');
 });
+
+test('persistencia continua: changed() residual NUNCA rearma o teto (janela absoluta da 1a pendencia)', async () => {
+  const engine = scheduleHarness();
+  engine._scheduleBackup();
+  const firstDeadline = engine._backupDeadlineTimer;
+  assert.ok(firstDeadline, 'teto armado na 1a pendencia');
+  const armedAt = engine._backupPendingSince;
+  assert.ok(armedAt, 'pendencia registrada');
+  // Residual trickle: many later changes must NOT move the ceiling.
+  for (let i = 0; i < 20; i++) engine._scheduleBackup();
+  assert.equal(engine._backupDeadlineTimer, firstDeadline, 'timer do teto e o MESMO objeto (nunca rearmado)');
+  assert.equal(engine._backupPendingSince, armedAt, 'origem da pendencia imutavel sob residual');
+  assert.equal(engine.backupCalls, 0, 'debounce quieto ainda protege a rajada');
+  if (engine._backupTimer) clearTimeout(engine._backupTimer);
+  if (engine._backupDeadlineTimer) clearTimeout(engine._backupDeadlineTimer);
+  engine._backupTimer = null;
+  engine._backupDeadlineTimer = null;
+  engine._backupPendingSince = null;
+});
+
+test('teto dispara nomeado SINCRONO no dispatch (antes da fila serial resolver)', async () => {
+  const engine = scheduleHarness();
+  const logs = [];
+  engine.log = (...args) => logs.push(args.join(' '));
+  engine.config = { lastBackupMsgId: 100 };
+  engine.index = { rev: 11 };
+  let releaseBackup;
+  engine.backupNow = () => new Promise((resolve) => { releaseBackup = resolve; });
+  engine._scheduleBackup();
+  engine._runScheduledBackup('ceiling');
+  // Dispatch line must exist immediately, before backupNow resolves.
+  assert.ok(logs.some((l) => /\[backup\] dispatch cause=ceiling rev=11/.test(l)), `dispatch nomeado sincrono: ${JSON.stringify(logs)}`);
+  releaseBackup();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(logs.some((l) => /\[backup\] scheduled cause=ceiling persisted=false/.test(l)), 'skip nomeado apos release');
+  if (engine._backupTimer) clearTimeout(engine._backupTimer);
+  if (engine._backupDeadlineTimer) clearTimeout(engine._backupDeadlineTimer);
+  engine._backupTimer = null;
+  engine._backupDeadlineTimer = null;
+  engine._backupPendingSince = null;
+});

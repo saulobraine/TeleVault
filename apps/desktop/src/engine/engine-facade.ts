@@ -452,6 +452,12 @@ export class Engine {
    * pending change, bounding saves to at most one per ceiling window.
    */
   _scheduleBackup(): void {
+    // ABSOLUTE ceiling (ceiling-arm diagnostic 05:01 boot): the deadline is
+    // armed ONCE per pending window, at the FIRST changed() of that window,
+    // and NEVER re-armed by later changed() calls — residual trickle only
+    // re-arms the 30s quiet timer. (The defensive clear below only runs when
+    // pending was somehow reset while a stale deadline timer survived; it
+    // cannot extend an already-armed window.)
     if (this._backupPendingSince === null) {
       this._backupPendingSince = Date.now();
       if (this._backupDeadlineTimer) clearTimeout(this._backupDeadlineTimer);
@@ -462,6 +468,12 @@ export class Engine {
   }
 
   private _runScheduledBackup(cause: 'quiet' | 'ceiling'): void {
+    // Name the DISPATCH itself (before the serial queue): backupNow()
+    // resolves only after engine._serial runs it, and the queue can sit
+    // behind long uploads — without this line a fired ceiling is
+    // indistinguishable from a never-fired one in the daily log
+    // (diagnostic 05:10:04 ceiling, no line by 05:10:52).
+    this.log(`[backup] dispatch cause=${cause} rev=${this.index.rev} pendingSince=${this._backupPendingSince}`);
     if (this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; }
     if (this._backupDeadlineTimer) { clearTimeout(this._backupDeadlineTimer); this._backupDeadlineTimer = null; }
     // Pending is cleared ONLY when the backup actually persisted (rev
