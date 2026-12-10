@@ -111,10 +111,13 @@ test('P0: journal sobrevive ao close; runtime novo deleta o órfão; dry-run int
 test('P0 factory default: checkpointDir cai para dataDir/checkpoints (não tempDir)', async () => {
   // Source-level contract: factory derives journal dir from opts.dataDir and
   // passes it to BOTH DriveServer and the core, never under tempDir.
-  const src = fs.readFileSync(path.join(DESKTOP_DIR, 'src', 'cfapi', 'sync-headless-runtime.ts'), 'utf8');
+  // Normalize CRLF->LF: windows-latest checkouts materialize CRLF and broke the
+  // multi-line order regex below (CI 48616788083); invariant unchanged.
+  const normalizeEol = (text) => text.replace(/\r\n/g, '\n');
+  const src = normalizeEol(fs.readFileSync(path.join(DESKTOP_DIR, 'src', 'cfapi', 'sync-headless-runtime.ts'), 'utf8'));
   assert.match(src, /opts\.checkpointDir \?\? path\.join\(opts\.dataDir, 'checkpoints'\)/);
   assert.match(src, /checkpointDir,\n\s+masterKey,/);
   // CLI entrypoint routes the profile checkpoint dir explicitly.
-  const cliSrc = fs.readFileSync(path.join(DESKTOP_DIR, 'scripts', 'televault-cli.ts'), 'utf8');
+  const cliSrc = normalizeEol(fs.readFileSync(path.join(DESKTOP_DIR, 'scripts', 'televault-cli.ts'), 'utf8'));
   assert.match(cliSrc, /checkpointDir: parsed\.checkpointDir/);
 });
