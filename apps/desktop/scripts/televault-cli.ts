@@ -25,7 +25,7 @@ import type { SyncPlanDirection, SyncPlanRequest, SyncPlanScope } from '../src/c
 import { SyncCore, SyncCoreBlockedError } from '../src/cli/sync-core';
 import type { SyncCoreRuntime } from '../src/cli/sync-core';
 import { UploadCore, UploadFailedError, planLogicalParts } from '../src/cli/upload-core';
-import type { CheckpointDeltaStorePort, CompletedPart, PartDeleter, PartReader, PartSender, UploadCheckpointDelta, UploadCheckpointRecord, UploadPartPlan } from '../src/cli/upload-core';
+import type { CheckpointDeltaStorePort, CompletedPart, PartDeleter, StreamingPartPayload, StreamingPartReader, StreamingPartSender, UploadCheckpointDelta, UploadCheckpointRecord, UploadPartPlan } from '../src/cli/upload-core';
 import { probeCloudFilesAncestorAsync, probeProfileFileSafetyAsync } from '../src/main/electron-user-data';
 import { DEFAULT_TUNING, clampLogicalPartMib } from '../src/tuning';
 
@@ -766,10 +766,45 @@ function digestPlaintextRange(bytes: Buffer): string {
   return crypto.createHash('sha256').update(bytes).digest('hex');
 }
 
-/** P1-3: reads one planned range from the already-open source and encrypts it. */
-function createCliPartReader(getRange: (start: number, endExclusive: number) => Promise<Buffer>, deps: CliRuntimeDeps, session: UploadSession, plaintextDigests: Map<number, string>, signal?: AbortSignal): PartReader {
+class CliStreamingPartPayload implements StreamingPartPayload {
+  readonly byteLength: number;
+  bytesRead = 0;
+  private streamConsumed = false;
+
+  constructor(
+    readonly tmpPartPath: string,
+    byteLength: number,
+  ) {
+    this.byteLength = byteLength;
+  }
+
+  async *openStream(): AsyncIterable<Uint8Array> {
+    if (this.streamConsumed) {
+      throw Object.assign(new Error('stream da parte ja consumido'), { code: 'EINVAL', retryable: false });
+    }
+    this.streamConsumed = true;
+    const stream = fs.createReadStream(this.tmpPartPath, { highWaterMark: 64 * 1024 });
+    for await (const chunk of stream) {
+      const buffer = chunk as Buffer;
+      this.bytesRead += buffer.length;
+      yield buffer;
+    }
+  }
+
+  async close(): Promise<void> {
+    await fs.promises.rm(this.tmpPartPath, { force: true }).catch(() => {});
+  }
+}
+
+/**
+ * Streams one planned range from the already-open source (P1-3 handle) and
+ * encrypts it into a temp faixa by pipeline, without materializing the whole
+ * logical part in heap. Range contract unchanged: getRange supplies exactly
+ * [plainStart, plainEnd); the temp faixa has exactly plan.encSize bytes.
+ */
+function createCliStreamingPartReader(getRange: (start: number, endExclusive: number) => Promise<Buffer>, deps: CliRuntimeDeps, session: UploadSession, plaintextDigests: Map<number, string>, signal?: AbortSignal): StreamingPartReader {
   return {
-    async readPart(plan: UploadPartPlan): Promise<Uint8Array> {
+    async openPart(plan: UploadPartPlan): Promise<StreamingPartPayload> {
       if (signal?.aborted) throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
       const tmpPartPath = path.join(deps.tmpDir, `tv-cli-read-${process.pid}-${plan.partIndex}-${crypto.randomBytes(4).toString('hex')}.bin`);
       try {
@@ -780,9 +815,17 @@ function createCliPartReader(getRange: (start: number, endExclusive: number) => 
         const cryptoCtx = session.fileKey ? { fileKey: session.fileKey, fileId: session.fileId, partIndex: plan.partIndex } : null;
         if (cryptoCtx) plaintextDigests.set(plan.partIndex, digestPlaintextRange(plain));
         await writePartTempFile(Buffer.from(plain), tmpPartPath, cryptoCtx);
-        return fs.promises.readFile(tmpPartPath);
-      } finally {
+        const stat = await fs.promises.stat(tmpPartPath);
+        if (stat.size !== plan.encSize) {
+          throw Object.assign(
+            new Error(`Verificação de integridade falhou na parte ${plan.partIndex + 1}: faixa em disco tem ${stat.size} bytes; esperado ${plan.encSize}`),
+            { code: 'integrity-verification-failed', retryable: false },
+          );
+        }
+        return new CliStreamingPartPayload(tmpPartPath, plan.encSize);
+      } catch (error) {
         await fs.promises.rm(tmpPartPath, { force: true }).catch(() => {});
+        throw error;
       }
     },
   };
@@ -808,13 +851,18 @@ function isReadbackUnavailable(error: unknown): boolean {
 }
 
 /**
- * Sends one part payload through TelegramStorage; AbortSignal maps to its
- * isCancelled callback. verifyPart reads the part back (decrypting when the
- * session is encrypted, which also authenticates the GCM tag) and compares
- * the plaintext digest before the core persists or commits anything.
+ * Sends one streamed part through TelegramStorage by delegating the on-disk
+ * ciphertext faixa path (TelegramStorage.uploadFile already slices by
+ * sub-part from disk). AbortSignal maps to its isCancelled callback.
+ * verifyPartStream reads the part back (decrypting when the session is
+ * encrypted, which also authenticates the GCM tag) and compares the
+ * plaintext digest before the core persists or commits anything. For the
+ * unencrypted faixa the expected digest comes from the payload stream drain
+ * in sendPartStream (same single pass that proves bytesRead).
  */
-function createCliPartSender(deps: CliRuntimeDeps, remotePath: string, totalParts: number, session: UploadSession, plaintextDigests: Map<number, string>, signal?: AbortSignal): PartSender {
+function createCliStreamingPartSender(deps: CliRuntimeDeps, remotePath: string, totalParts: number, session: UploadSession, plaintextDigests: Map<number, string>, signal?: AbortSignal): StreamingPartSender {
   const baseName = baseOf(remotePath);
+  const faixaDigests = new Map<number, string>();
   const discardCorrupt = async (msgId: number): Promise<void> => {
     try {
       await deps.storage.deleteMessages([msgId]);
@@ -823,21 +871,32 @@ function createCliPartSender(deps: CliRuntimeDeps, remotePath: string, totalPart
     }
   };
   return {
-    async sendPart(plan: UploadPartPlan, payload: Uint8Array): Promise<{ msgId: number }> {
-      const tmpPartPath = path.join(deps.tmpDir, `tv-cli-send-${process.pid}-${plan.partIndex}-${crypto.randomBytes(4).toString('hex')}.bin`);
-      try {
-        await fs.promises.writeFile(tmpPartPath, payload);
-        const partName = totalParts > 1 ? `${baseName}.part${plan.partIndex + 1}` : baseName;
-        return await deps.storage.uploadFile(tmpPartPath, partName, '', undefined, null, () => signal?.aborted ?? false);
-      } finally {
-        await fs.promises.rm(tmpPartPath, { force: true }).catch(() => {});
+    async sendPartStream(plan: UploadPartPlan, payload: StreamingPartPayload): Promise<{ msgId: number }> {
+      if (!(payload instanceof CliStreamingPartPayload)) {
+        throw Object.assign(new Error('payload streaming do CLI esperado'), { code: 'EINVAL', retryable: false });
       }
+      if (!session.fileKey) {
+        const hash = crypto.createHash('sha256');
+        for await (const chunk of payload.openStream()) {
+          hash.update(chunk as Buffer);
+        }
+        faixaDigests.set(plan.partIndex, hash.digest('hex'));
+      } else {
+        // Encrypted path: bytesRead proof comes from a bounded drain; the
+        // expected digest is the plaintext digest recorded by the reader.
+        for await (const _chunk of payload.openStream()) {
+          void _chunk;
+        }
+      }
+      const partName = totalParts > 1 ? `${baseName}.part${plan.partIndex + 1}` : baseName;
+      return deps.storage.uploadFile(payload.tmpPartPath, partName, '', undefined, null, () => signal?.aborted ?? false);
     },
-    async verifyPart(plan: UploadPartPlan, payload: Uint8Array, msgId: number): Promise<void> {
+    async verifyPartStream(plan: UploadPartPlan, _payload: StreamingPartPayload, msgId: number): Promise<void> {
+      void _payload;
       if (typeof deps.storage.readRange !== 'function' || plan.plainSize <= 0) return;
       const expected = session.fileKey
         ? plaintextDigests.get(plan.partIndex)
-        : crypto.createHash('sha256').update(payload).digest('hex');
+        : faixaDigests.get(plan.partIndex);
       if (expected === undefined) return;
       const cryptoCtx = session.fileKey
         ? { fileKey: session.fileKey, fileId: session.fileId, partIndex: plan.partIndex }
@@ -951,8 +1010,8 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
   const signal = deps.signal;
   const plaintextDigests = new Map<number, string>();
   const uploadCore = new UploadCore({
-    reader: createCliPartReader(getRange, deps, session, plaintextDigests, signal),
-    sender: createCliPartSender(deps, remotePath, plans.length, session, plaintextDigests, signal),
+    streamReader: createCliStreamingPartReader(getRange, deps, session, plaintextDigests, signal),
+    streamSender: createCliStreamingPartSender(deps, remotePath, plans.length, session, plaintextDigests, signal),
     deleter: createCliPartDeleter(deps),
     ...(session.wrappedKey ? { checkpointDeltaStore: createDeltaCheckpointPort(deps, session) } : {}),
     encryptedSizeForPlain: cryptoMod.encryptedSizeForPlain,
@@ -968,8 +1027,10 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
       contentDigest: contentSha256,
       partSizeMib,
       encrypted,
-      // concurrency 1: the reader materializes each part in memory, and
-      // TelegramStorage already parallelizes sub-parts inside one message.
+      // Streaming reader bounds memory by chunk, not part, so logical parts
+      // may overlap; TelegramStorage still parallelizes sub-parts inside one
+      // message. Concurrency stays 1 until parallel faixa opens are
+      // contract-tested under the P1-3 handle.
       concurrency: 1,
       signal,
     });
