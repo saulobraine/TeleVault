@@ -57,6 +57,7 @@ function makeRig(t, receiveAndEncryptPut, manualPaused) {
     _tmpInUse: new Set(),
     _track: () => tracker,
     _untrack() {},
+    log() {},
     getPartSizeMib: () => 1,
   };
   const state = {
