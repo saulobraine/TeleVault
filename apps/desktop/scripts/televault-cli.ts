@@ -930,8 +930,11 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
     deleter: createCliPartDeleter(deps),
     ...(session.wrappedKey ? { checkpointDeltaStore: createDeltaCheckpointPort(deps, session) } : {}),
     encryptedSizeForPlain: cryptoMod.encryptedSizeForPlain,
-    // CLI contract: fail fast and resume from the checkpoint on the next run.
-    // Only errors the storage layer explicitly flags retryable retry in-process.
+    // CLI contract (H4, affirmed at the edge): fail fast and resume from the
+    // checkpoint on the next run. Only errors the storage layer explicitly
+    // flags retryable === true retry in-process; unflagged network errors
+    // (ECONNRESET & co) do NOT retry here, unlike the UploadCore default.
+    // Pinned end-to-end by tests/cli-hunt-vega-retry-contract.test.js.
     isRetryable: (error) => (error as { retryable?: unknown } | null)?.retryable === true,
   });
   let uploadResult: Awaited<ReturnType<UploadCore['uploadFile']>>;

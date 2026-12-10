@@ -96,6 +96,12 @@ export interface UploadCoreDeps {
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   random?: () => number;
+  /**
+   * Retry classification override. Absent = defaultIsRetryable (permissive:
+   * everything retries except cancel/abort/explicit retryable:false). The CLI
+   * entrypoint overrides with a strict retryable===true predicate (H4): the
+   * divergence is deliberate and pinned by cli-hunt-vega-retry-contract tests.
+   */
   isRetryable?: (error: unknown) => boolean;
   /**
    * Daily-log sink (same line sink the engine/CLI already use). When set,
