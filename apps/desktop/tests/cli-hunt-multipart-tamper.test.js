@@ -79,6 +79,7 @@ function makeFixture(mode) {
     storage,
     index: new IndexStore(path.join(dir, 'indice.json')),
     checkpointStore: new UploadCheckpointStore(path.join(dir, 'checkpoints')),
+    probeLocalSafety: async () => 'safe-local',
     masterKey,
     tmpDir: dir,
     partSizeMib: 1,
