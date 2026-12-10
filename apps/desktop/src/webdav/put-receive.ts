@@ -159,10 +159,20 @@ export async function receiveAndEncryptPut(ctx: DriveContext, req: IncomingMessa
   try {
     await receivePutBody(ctx, req, state);
   } catch (e) {
+    // A failed part stream may still be flushing buffered blocks: destroy the
+    // current part AND every part still listed in partsMeta (boundary parts
+    // already finalized into state.ends keep their end promises). Without
+    // this the errored stream's handle stays open until GC/process exit.
     if (state.cur) {
       const dangling = state.cur;
       state.cur = null;
       try { dangling.stream.destroy(); } catch {}
+    }
+    for (const pt of state.partsMeta) {
+      const s = pt.stream as { destroyed?: boolean; destroy?: () => void } | null;
+      if (s && !s.destroyed && typeof s.destroy === 'function') {
+        try { s.destroy(); } catch {}
+      }
     }
     await Promise.allSettled(state.ends);
     throw e;
