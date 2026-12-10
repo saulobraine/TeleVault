@@ -36,7 +36,7 @@ export const PREWARM_WORKERS = 3;
 
 export const SESSION_REVOKED_RE = /AUTH_KEY_UNREGISTERED|AUTH_KEY_INVALID|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED|AUTH_KEY_DUPLICATED/;
 export const TRANSIENT_NET_RE = /TIMEOUT|ECONNRESET|closed|disconnect|socket hang up/i;
-export const TRANSIENT_MEDIA_RE = /TIMEOUT|ECONNRESET|closed|disconnect|FLOOD/i;
+export const TRANSIENT_MEDIA_RE = /TIMEOUT|ECONNRESET|closed|disconnect|socket hang up|FLOOD/i;
 export const CHANNEL_MISSING_RE = /CHANNEL_INVALID|CHANNEL_PRIVATE|CHANNEL_PUBLIC_GROUP_NA/;
 export const PREWARM_FILE_RE = /\.(jpe?g|png|gif|webp|bmp|heic|tiff?|mp4|mkv|mov|avi|wmv|webm|m4v|3gp|mp3|m4a|flac|wav|ogg|opus|pdf|docx?|xlsx?|pptx?|exe|dll|epub|psd|zip|apk)$/i;
 export const PREWARM_TAIL_RE = /\.(mp4|mov|m4v|3gp|mkv|webm|avi|pdf|docx|xlsx|pptx|epub|zip|apk)$/i;

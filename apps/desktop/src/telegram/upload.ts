@@ -313,7 +313,7 @@ TelegramStorage.prototype._sendMedia = async function (
     } catch (e) {
       const err = e as { errorMessage?: string; seconds?: number; code?: string; message?: string };
       if (isCancelled && isCancelled()) throw abortUploadError();
-      const msg = err.errorMessage || '';
+      const msg = extractTelegramErrorText(e);
       const isFlood = !!(err.seconds || err.code === '420');
       if (isFlood) {
         pool.notifyFlood(err.seconds || 0);
