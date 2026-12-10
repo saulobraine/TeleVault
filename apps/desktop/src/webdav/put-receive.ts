@@ -9,11 +9,11 @@ import type { IndexNode } from '../index-store';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DriveContext, PutPartMeta, PutState } from './types';
 
-// Default chunk size for NEW uploads: 20 MiB (20480 KiB).
+// Default chunk size for NEW uploads comes from webdav/constants (single source).
 // Legacy files already on Telegram were split at PART_PLAIN_MAX (1800 blocks ~ 1.8 GB).
 // Changing PART_PLAIN_MAX would break reads of existing files — keep it as-is.
 // New uploads use this smaller cap so a failed upload only requires re-sending 20 MiB.
-const CHUNK_SIZE_KIB_DEFAULT = 20480; // 20 MiB
+import { CHUNK_SIZE_KIB_DEFAULT } from './constants';
 
 /** Logical part size in bytes: configurable, defaulting to 20 MiB. */
 function partTargetBytes(ctx: DriveContext): number {

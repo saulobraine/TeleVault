@@ -59,7 +59,7 @@ function readBoundedRegular(filePath: string, maxBytes: number, deps: ProfileRea
   const lstatSync = deps.lstatSync ?? fs.lstatSync;
   const readFileSync = deps.readFileSync ?? fs.readFileSync;
   const stat = lstatSync(filePath);
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > maxBytes) {
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size <= 0 || stat.size > maxBytes) {
     throw new Error('not-a-bounded-regular-file');
   }
   return readFileSync(filePath, 'utf8');
@@ -90,7 +90,13 @@ async function readProfilePayload(dataDir: string, deps: ProfileReadDeps): Promi
   if (!dataDir || !path.isAbsolute(dataDir) || dataDir.startsWith('\\\\')) {
     return { ok: false, reason: 'explicit-absolute-local-profile-required' };
   }
-  const safe = async (target: string): Promise<boolean> => (await deps.probeSafety(target)) === 'safe-local';
+  const safe = async (target: string): Promise<boolean> => {
+    try {
+      return (await deps.probeSafety(target)) === 'safe-local';
+    } catch {
+      return false;
+    }
+  };
   if (!(await safe(dataDir))) return { ok: false, reason: 'source-profile-not-safe-local' };
 
   const configPath = path.join(dataDir, 'config.json');
