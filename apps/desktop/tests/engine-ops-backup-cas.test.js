@@ -267,3 +267,35 @@ test('regime continuo: pending vencido dispara no proximo changed() (cause=ceili
   engine._backupDeadlineTimer = null;
   engine._backupPendingSince = null;
 });
+
+test('flatline: conclusao DURANTE o backup rearma nomeado mesmo com pending limpo no meio (dreno completo persiste)', async () => {
+  const engine = scheduleHarness();
+  const logs = [];
+  engine.log = (...args) => logs.push(args.join(' '));
+  engine.config = { lastBackupMsgId: 100 };
+  engine.index = { rev: 20557 };
+  let releaseBackup;
+  let saved = false;
+  engine.backupNow = () => new Promise((resolve) => { releaseBackup = resolve; });
+  engine._scheduleBackup();
+  engine._runScheduledBackup('quiet');
+  assert.ok(logs.some((l) => /\[backup\] dispatch cause=quiet rev=20557/.test(l)), 'dispatch nomeado');
+  // Conclusions land WHILE backup runs (rev advances past pendingRev) and a
+  // residual path clears pending in between — the flatline shape.
+  engine.index.rev = 20559;
+  engine._backupPendingSince = null;
+  // Backup resolves having persisted the OLD rev only.
+  engine.config.lastBackupMsgId = 555;
+  releaseBackup();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(logs.some((l) => /\[backup\] scheduled cause=quiet persisted=true/.test(l)), 'resolve nomeado');
+  assert.ok(logs.some((l) => /\[backup\] rearmed-after-dispatch/.test(l)), `rearme nomeado apos dispatch: ${JSON.stringify(logs)}`);
+  assert.notEqual(engine._backupPendingSince, null, 'novas conclusoes ficam pendentes e armadas');
+  assert.ok(engine._backupDeadlineTimer || engine._backupTimer, 'timers rearmados');
+  if (engine._backupTimer) clearTimeout(engine._backupTimer);
+  if (engine._backupDeadlineTimer) clearTimeout(engine._backupDeadlineTimer);
+  engine._backupTimer = null;
+  engine._backupDeadlineTimer = null;
+  engine._backupPendingSince = null;
+  void saved;
+});
