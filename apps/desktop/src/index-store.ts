@@ -2,7 +2,8 @@
 // Virtual drive index: maps normalized folder/file paths to Telegram message parts.
 // Barrel re-export of ./index-store/index-store module.
 
-export { IndexStore } from './index-store/index-store';
+export { IndexStore, IndexLockBusyError } from './index-store/index-store';
+export type { IndexStoreFs, IndexStoreDeps } from './index-store/index-store';
 export { normalizePath, keyOf, parentOf, baseOf, partTag } from './index-store/paths';
 export { normalizePath as norm, partTag as tagParte } from './index-store/paths';
 export type {
