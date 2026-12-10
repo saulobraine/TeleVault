@@ -16,7 +16,7 @@ const {
   exitElectronIfActive,
 } = require('../scripts/migrate-ttl-messages');
 
-function createTempIndex(nodesInit) {
+async function createTempIndex(nodesInit) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-ttl-migrate-'));
   const indexPath = path.join(dir, 'indice.json');
   const store = new IndexStore(indexPath);
@@ -28,7 +28,7 @@ function createTempIndex(nodesInit) {
       wrappedKey: item.wrappedKey,
     });
   }
-  store.saveNow();
+  await store.saveNow();
   return { dir, indexPath, store };
 }
 
@@ -88,7 +88,7 @@ test('parseCliArgs exige --confirm-app-closed quando --apply e usado', () => {
 });
 
 test('migrateTtlMessages em --dry-run nao envia mensagens nem altera indice.json', async () => {
-  const { dir, indexPath, store } = createTempIndex([
+  const { dir, indexPath, store } = await createTempIndex([
     {
       path: '/doc.bin',
       size: 1024,
@@ -129,7 +129,7 @@ test('migrateTtlMessages em --dry-run nao envia mensagens nem altera indice.json
 });
 
 test('migrateTtlMessages pula mensagens com ttlPeriod === 0 ou undefined', async () => {
-  const { dir, store } = createTempIndex([
+  const { dir, store } = await createTempIndex([
     {
       path: '/clean.bin',
       size: 2048,
@@ -176,7 +176,7 @@ test('migrateTtlMessages pula mensagens com ttlPeriod === 0 ou undefined', async
 
 test('migrateTtlMessages clona server-side, preserva fileId/wrappedKey, faz backup antes de deletar antigas', async () => {
   const wrappedKey = { iv: 'aa', tag: 'bb', ct: 'cc' };
-  const { dir, indexPath, store } = createTempIndex([
+  const { dir, indexPath, store } = await createTempIndex([
     {
       path: '/secret.bin',
       size: 2048,
@@ -254,7 +254,7 @@ test('migrateTtlMessages clona server-side, preserva fileId/wrappedKey, faz back
 });
 
 test('migrateTtlMessages em --apply sem confirmAppClosed lanca erro de seguranca', async () => {
-  const { dir, store } = createTempIndex([]);
+  const { dir, store } = await createTempIndex([]);
   const client = createFakeMigrationClient({ messagesById: new Map() });
   try {
     await assert.rejects(

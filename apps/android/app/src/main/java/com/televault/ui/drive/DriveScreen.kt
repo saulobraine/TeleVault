@@ -189,7 +189,7 @@ fun DriveScreen(
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     if (state.searchActive) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = TeleVaultSpacing.ScreenPadding, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             com.televault.ui.components.SearchField(
@@ -210,7 +210,7 @@ fun DriveScreen(
                     ) {
                     when {
                         state.loading -> Column(
-                            modifier = Modifier.fillMaxSize().padding(16.dp),
+                            modifier = Modifier.fillMaxSize().padding(TeleVaultSpacing.ScreenPadding),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             repeat(5) { SkeletonCard() }
@@ -419,7 +419,7 @@ private fun Breadcrumbs(crumbs: List<String>, onNavigate: (Int) -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = TeleVaultSpacing.ScreenPadding, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -540,7 +540,7 @@ private fun DriveGrid(
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(TeleVaultSpacing.ScreenPadding),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
@@ -665,8 +665,8 @@ private fun DriveList(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(TeleVaultSpacing.ScreenPadding),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         items(items, key = { it.id }) { item ->
             ListRow(

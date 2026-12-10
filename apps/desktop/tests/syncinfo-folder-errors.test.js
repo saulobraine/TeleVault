@@ -79,6 +79,7 @@ function makeCoordinator({ base, local, folders }) {
     rev: local.rev,
     toJSON: () => structuredClone(local),
     fromJSON: () => {},
+    flushSave: async () => {},
     saveNow: () => {},
     changed: () => {},
     stats: () => ({ files: 0, dirs: 0, bytes: 0 }),

@@ -67,6 +67,7 @@ import com.televault.ui.model.AuditLevel
 import com.televault.ui.theme.TeleVaultColors
 import com.televault.ui.theme.TeleVaultShapes
 import com.televault.ui.theme.TeleVaultTypography
+import com.televault.ui.theme.TeleVaultSpacing
 import kotlinx.coroutines.launch
 
 /** 06 — AuditScreen. Spec: 06-AuditScreen Spec. */
@@ -113,7 +114,7 @@ fun AuditScreen(
             VerifyBanner(state = state, onVerify = viewModel::verifyAll)
 
             if (state.searchActive) {
-                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = TeleVaultSpacing.ScreenPadding, vertical = 8.dp)) {
                     SearchField(
                         query = state.query,
                         onQueryChange = viewModel::setQuery,
@@ -124,7 +125,7 @@ fun AuditScreen(
             }
 
             LazyRow(
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = TeleVaultSpacing.ScreenPadding, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item {
@@ -242,7 +243,7 @@ private fun AuditRow(event: AuditEvent, expanded: Boolean, onToggle: () -> Unit)
                     Icon(event.level.icon(), contentDescription = null, tint = event.level.color(), modifier = Modifier.size(18.dp))
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(event.message, style = TeleVaultTypography.BodyMedium, maxLines = if (expanded) 4 else 1, overflow = TextOverflow.Ellipsis)
+                    Text(event.message, style = TeleVaultTypography.BodyMedium, maxLines = if (expanded) 4 else 2, overflow = TextOverflow.Ellipsis)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(event.level.label(), style = TeleVaultTypography.LabelSmall, color = event.level.color())
                         Text("•", style = TeleVaultTypography.LabelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

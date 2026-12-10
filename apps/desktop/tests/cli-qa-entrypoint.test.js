@@ -131,7 +131,9 @@ test('preview standalone com raiz inexistente falha fechado sem criar nada', () 
     );
     const output = combinedOutput(result);
     assert.equal(result.status, 1, `raiz inexistente deveria falhar; saída: ${output}`);
-    assert.match(output, /sync-root-not-safe-local/);
+    // P1-3 fail-fast: o gate de snapshots roda antes de runCli/createRuntime,
+    // logo a raiz inexistente falha na prova safe-local dos indices primeiro.
+    assert.match(output, /sync-root-not-safe-local|sem prova safe-local/);
     assert.equal(fs.existsSync(missingRoot), false, 'a raiz inexistente não pode ser criada');
     assert.deepEqual(fs.readdirSync(dir).sort(), before, 'nada pode ser criado no TEMP');
   } finally {

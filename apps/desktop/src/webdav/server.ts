@@ -182,6 +182,7 @@ export class DriveServer implements DriveContext {
   /** Replays journaled orphan deletions against the current index; failures stay journaled for the next sweep. */
   async sweepOrphanDeletes(): Promise<void> {
     try {
+      await new OrphanDeleteJournal(this.checkpointDir, this.log).sweepOrphanTmpFiles();
       const journaledParts = await new OrphanDeleteJournal(this.checkpointDir, this.log).load();
       if (!journaledParts.length) return;
       if (!this.storage) {
