@@ -166,6 +166,8 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
         const laneIdx = lease ? lease.lane.index : '?';
         this.log(`FLOOD na parte ${partLabel(partReq)} (${botName} [${botId}] lane ${laneIdx}): retry_after=${Math.max(1, err.seconds || 5)}s`);
         botPool.reportFlood(botId, err.seconds || 0);
+        if (state.floods >= 8) throw e;
+        await sleepCancelable(500, isCancelled);
         continue;
       }
       const connected = lease ? lease.bot.pool.isConnected() : true;
