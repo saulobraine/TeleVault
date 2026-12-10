@@ -6,22 +6,23 @@ import type { IndexNode, IndexPart } from './types';
 
 /** Mutable index state consumed by the tree algorithms. */
 export interface TreeHost {
-  nodes: Map<string, IndexNode>;
-  children: Map<string, Set<string>>;
-  get(p: unknown): IndexNode | null;
+  getNode(key: string): IndexNode | undefined;
+  hasNode(key: string): boolean;
+  setNode(key: string, node: IndexNode): void;
+  deleteNode(key: string): void;
+  childKeys(key: string): string[] | undefined;
+  addChildKey(dirKey: string, key: string): void;
+  removeChildKey(dirKey: string, key: string): void;
+  clearTree(): void;
   _insert(node: IndexNode): void;
 }
 
 export function resetTree(host: TreeHost): void {
-  host.nodes.clear();
-  host.children.clear();
-  const now = Date.now();
-  host.nodes.set('/', { path: '/', type: 'dir', mtime: now, ctime: now });
-  host.children.set('/', new Set());
+  host.clearTree();
 }
 
 export function requireParentDir(host: TreeHost, normalizedPath: string, message: string): IndexNode {
-  const parent = host.get(parentOf(normalizedPath));
+  const parent = host.getNode(keyOf(parentOf(normalizedPath)));
   if (!parent || parent.type !== 'dir') {
     throw Object.assign(new Error(message), { code: 'ENOENT' });
   }
@@ -29,31 +30,30 @@ export function requireParentDir(host: TreeHost, normalizedPath: string, message
 }
 
 export function upsertFileNode(host: TreeHost, normalizedPath: string, existing: IndexNode | null, node: IndexNode): void {
-  if (existing) { host.nodes.set(keyOf(normalizedPath), node); return; }
+  if (existing) { host.setNode(keyOf(normalizedPath), node); return; }
   host._insert(node);
 }
 
 export function removeSubtree(host: TreeHost, key: string, removed: IndexPart[]): void {
-  const nd = host.nodes.get(key);
+  const nd = host.getNode(key);
   if (!nd) return;
   if (nd.type === 'dir') removeChildren(host, key, removed);
   if (nd.type !== 'dir') removed.push(...(nd.parts || []));
-  host.nodes.delete(key);
-  host.children.delete(key);
+  host.deleteNode(key);
 }
 
 function removeChildren(host: TreeHost, dirKey: string, removed: IndexPart[]): void {
-  for (const childKey of [...(host.children.get(dirKey) || [])]) {
+  for (const childKey of host.childKeys(dirKey) || []) {
     removeSubtree(host, childKey, removed);
   }
 }
 
 export function collectSubtree(host: TreeHost, key: string, items: IndexNode[] = []): IndexNode[] {
-  const nd = host.nodes.get(key);
+  const nd = host.getNode(key);
   if (!nd) return items;
   items.push(nd);
   if (nd.type !== 'dir') return items;
-  for (const childKey of host.children.get(key) || []) {
+  for (const childKey of host.childKeys(key) || []) {
     collectSubtree(host, childKey, items);
   }
   return items;
@@ -71,10 +71,9 @@ export function relocateSubtree(host: TreeHost, from: unknown, srcPath: string, 
   const srcKey = keyOf(from);
   const items = collectSubtree(host, srcKey);
   for (const nd of items) {
-    host.nodes.delete(keyOf(nd.path));
-    host.children.delete(keyOf(nd.path));
+    host.deleteNode(keyOf(nd.path));
   }
-  host.children.get(keyOf(parentOf(srcPath)))?.delete(srcKey);
+  host.removeChildKey(keyOf(parentOf(srcPath)), srcKey);
   for (const nd of items) {
     nd.path = dst + nd.path.slice(srcPath.length);
     host._insert(nd);

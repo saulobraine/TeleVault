@@ -142,7 +142,7 @@ export async function loadInitialIndex(engine: Engine, fresh: boolean): Promise<
     engine.log(`[startup] stage=${stage} event=${event} elapsedMs=${elapsedMs.toFixed(1)}`);
   });
   if (fresh) {
-    if (!hasLocal) engine.index.saveNow();
+    if (!hasLocal) { engine.index.saveNow(); await engine.index.flushSave(); } // P1-2: persiste antes de seguir
     return;
   }
   const key = engine._masterKey || engine._pendingRememberedKey || null;
@@ -159,14 +159,14 @@ export async function loadInitialIndex(engine: Engine, fresh: boolean): Promise<
       engine._emit();
       return;
     }
-    if (remote && !remote.same) engine._applyInitialRemote(remote, hasLocal);
+    if (remote && !remote.same) await engine._applyInitialRemote(remote, hasLocal);
   } catch (e) {
     engine.log('Não consegui ler o índice do canal:', (e as Error).message);
   }
   engine.log(`Índice: ${engine.index.stats().files} arquivos, ${engine.index.stats().dirs} pastas.`);
 }
 
-export function applyInitialRemoteIndex(engine: Engine, remote: FindIndexResult, hasLocal: boolean): void {
+export async function applyInitialRemoteIndex(engine: Engine, remote: FindIndexResult, hasLocal: boolean): Promise<void> {
   if (hasLocal) {
     engine.syncCoordinator.applyRemote(remote);
     return;
@@ -177,6 +177,7 @@ export function applyInitialRemoteIndex(engine: Engine, remote: FindIndexResult,
   }
   engine.index.fromJSON(remote.data);
   engine.index.saveNow();
+  await engine.index.flushSave(); // P1-2: indice restaurado persistido antes de avancar base/config
   engine.syncCoordinator.writeBase(remote.data);
   engine.config.lastBackupMsgId = remote.msgId;
   if (remote.data.meta?.vault) engine.config.vault = remote.data.meta.vault;

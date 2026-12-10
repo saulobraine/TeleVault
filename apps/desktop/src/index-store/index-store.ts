@@ -25,7 +25,12 @@ export class IndexStore {
   children: Map<string, Set<string>>;
   rev: number;
   meta: IndexMeta;
-  onChange: (() => void) | null;
+  private onChange: (() => void) | null;
+  private _notifyPending: boolean;
+  private _writePromise: Promise<void> | null;
+  private _payloadCache: { sig: string; json: string } | null;
+  private _lastWrittenSig: string | null;
+  private _saveError: unknown;
   private _saveTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(file: string) {
@@ -36,12 +41,72 @@ export class IndexStore {
     this.meta = {};
     this.onChange = null;
     this._saveTimer = undefined;
+    this._notifyPending = false;
+    this._writePromise = null;
+    this._payloadCache = null;
+    this._lastWrittenSig = null;
+    this._saveError = null;
     this._reset();
   }
 
   _reset(): void {
     resetTree(this);
     this.meta = {};
+  }
+
+  getNode(key: string): IndexNode | undefined {
+    return this.nodes.get(key);
+  }
+
+  hasNode(key: string): boolean {
+    return this.nodes.has(key);
+  }
+
+  setNode(key: string, node: IndexNode): void {
+    this.nodes.set(key, node);
+  }
+
+  deleteNode(key: string): void {
+    this.nodes.delete(key);
+    this.children.delete(key);
+  }
+
+  childKeys(key: string): string[] | undefined {
+    const set = this.children.get(key);
+    return set ? [...set] : undefined;
+  }
+
+  addChildKey(dirKey: string, key: string): void {
+    this.children.get(dirKey)?.add(key);
+  }
+
+  removeChildKey(dirKey: string, key: string): void {
+    this.children.get(dirKey)?.delete(key);
+  }
+
+  clearTree(): void {
+    this.nodes.clear();
+    this.children.clear();
+    const now = Date.now();
+    this.nodes.set('/', { path: '/', type: 'dir', mtime: now, ctime: now });
+    this.children.set('/', new Set());
+  }
+
+  allNodes(): IndexNode[] {
+    return [...this.nodes.values()];
+  }
+
+  revision(): number {
+    return this.rev;
+  }
+
+  metaSnapshot(): IndexMeta {
+    return { ...this.meta };
+  }
+
+  replaceAll(rev: number, meta: IndexMeta): void {
+    this.rev = rev;
+    this.meta = meta;
   }
 
   load(onTiming?: (stage: string, event: 'start' | 'end' | 'error', elapsedMs: number) => void): boolean {
@@ -93,15 +158,100 @@ export class IndexStore {
     this.rev++;
     clearTimeout(this._saveTimer);
     this._saveTimer = setTimeout(() => this.saveNow(), 500);
+    this._scheduleNotify();
+  }
+
+  setOnChange(cb: (() => void) | null): void {
+    this.onChange = cb;
+  }
+
+  emitChange(): void {
     if (this.onChange) this.onChange();
   }
 
-  saveNow(): void {
+  private _scheduleNotify(): void {
+    if (this._notifyPending) return;
+    this._notifyPending = true;
+    queueMicrotask(() => {
+      this._notifyPending = false;
+      this.onChange?.();
+    });
+  }
+
+  saveNow(): Promise<void> {
     clearTimeout(this._saveTimer);
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.toJSON()));
-    fs.renameSync(tmp, this.file);
+    if (this._saveError) {
+      const err = this._saveError;
+      this._saveError = null;
+      this._kickPump();
+      const rejected = Promise.reject(err);
+      rejected.catch(() => {});
+      return rejected;
+    }
+    if (this._signature() === this._lastWrittenSig && !this._writePromise) return Promise.resolve();
+    return this._kickPump();
+  }
+
+  flushSave(): Promise<void> {
+    const run = this._flushSave();
+    run.catch(() => {});
+    return run;
+  }
+
+  private async _flushSave(): Promise<void> {
+    if (this._writePromise) await this._writePromise;
+    if (this._saveError) {
+      const err = this._saveError;
+      this._saveError = null;
+      throw err;
+    }
+  }
+
+  private _kickPump(): Promise<void> {
+    if (this._writePromise) return this._writePromise;
+    const pump = (async (): Promise<void> => {
+      await Promise.resolve();
+      try {
+        for (;;) {
+          const snapshot = this._payloadSnapshot();
+          if (snapshot.sig === this._lastWrittenSig) break;
+          await this._writePayload(snapshot.json);
+          this._lastWrittenSig = snapshot.sig;
+        }
+        this._saveError = null;
+      } catch (err) {
+        this._saveError = err;
+      } finally {
+        this._writePromise = null;
+      }
+    })();
+    this._writePromise = pump;
+    return pump;
+  }
+
+  private async _writePayload(json: string): Promise<void> {
+    await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
+    const tmp = `${this.file}.tmp`;
+    await fs.promises.writeFile(tmp, json, 'utf8');
+    await fs.promises.rename(tmp, this.file);
+  }
+
+  // P1-1 (Watchtower): a assinatura cobre o payload inteiro (rev+meta+nodes),
+  // nao so rev+meta. Mutacoes in-place de node.parts/size/mtime/wrappedKey sem
+  // changed()/rev++ (migrate-ttl, rekey, vault import) mudam o payload e
+  // precisam persistir; _payloadCache so e reusado com sig identico.
+  private _signature(payload?: IndexJson): string {
+    const doc = payload ?? this.toJSON();
+    return JSON.stringify({ rev: doc.rev, meta: doc.meta, nodes: doc.nodes });
+  }
+
+  private _payloadSnapshot(): { sig: string; json: string } {
+    const doc = this.toJSON();
+    const sig = this._signature(doc);
+    if (this._payloadCache && this._payloadCache.sig === sig) return this._payloadCache;
+    const json = JSON.stringify(doc);
+    this._payloadCache = { sig, json };
+    return this._payloadCache;
   }
 
   get(p: unknown): IndexNode | null {
