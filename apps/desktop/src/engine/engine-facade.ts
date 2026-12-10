@@ -493,8 +493,16 @@ export class Engine {
     // indistinguishable from a never-fired one in the daily log
     // (diagnostic 05:10:04 ceiling, no line by 05:10:52).
     this.log(`[backup] dispatch cause=${cause} rev=${this.index.rev} pendingSince=${this._backupPendingSince}`);
-    if (this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; }
-    if (this._backupDeadlineTimer) { clearTimeout(this._backupDeadlineTimer); this._backupDeadlineTimer = null; }
+    // Clear ONLY the handles that fired this dispatch (captured by value):
+    // a residual changed() during the backup arms NEW timers in these
+    // fields; clearing by field name here would kill those fresh timers —
+    // the flatline mechanism (06:59:41+ conclusions armed, settle cleared).
+    const firedQuietTimer = this._backupTimer;
+    const firedDeadlineTimer = this._backupDeadlineTimer;
+    if (firedQuietTimer) clearTimeout(firedQuietTimer);
+    if (this._backupTimer === firedQuietTimer) this._backupTimer = null;
+    if (firedDeadlineTimer) clearTimeout(firedDeadlineTimer);
+    if (this._backupDeadlineTimer === firedDeadlineTimer) this._backupDeadlineTimer = null;
     // Pending is cleared ONLY when the backup actually persisted (rev
     // unchanged after resolve AND 'Índice salvo' — runBackupNow now names
     // every skip). runBackupNow resolves void on skip too, so resolve alone
@@ -514,17 +522,18 @@ export class Engine {
           this._backupPendingSince = null;
           this._backupWatchdogFired = false;
         } else if (this.index.rev !== pendingRev) {
-          // New conclusions landed WHILE this backup ran: they are pending
-          // (rev advanced past pendingRev) but no line names them yet.
-          // Re-arm from NOW via _scheduleBackup — crucially this must NOT
-          // depend on _backupPendingSince still being non-null: a residual
-          // changed() during the backup may have cleared/replaced it.
-          // (Flatline diagnostic: 06:29:18/38 conclusions armed nothing
-          // because the settle side below saw pending==null and did nothing.)
+          // New conclusions landed WHILE this backup ran (rev advanced
+          // past pendingRev). The residual changed() already armed fresh
+          // timers for them — do NOT reset/re-arm here (that would kill
+          // those fresh timers and re-introduce the flatline). Just name
+          // it and keep them; only if pending was somehow lost do we
+          // restore it and re-arm.
           this.log(`[backup] rearmed-after-dispatch cause=${cause} rev=${this.index.rev} persistedRev=${pendingRev}`);
-          this._backupPendingSince = null;
-          this._backupWatchdogFired = false;
-          this._scheduleBackup();
+          if (this._backupPendingSince === null) {
+            this._backupPendingSince = pendingSince;
+            this._backupWatchdogFired = false;
+            this._scheduleBackup();
+          }
         } else if (this._backupPendingSince !== null) {
           // Skip/failure/conflict: keep pending and re-arm (ANVIL fix):
           // without this a skip forgotten the ceiling forever.
@@ -536,9 +545,11 @@ export class Engine {
         this.log('Falha no backup do índice:', (e as Error).message);
         if (this.index.rev !== pendingRev) {
           this.log(`[backup] rearmed-after-dispatch cause=${cause} rev=${this.index.rev} persistedRev=${pendingRev}`);
-          this._backupPendingSince = null;
-          this._backupWatchdogFired = false;
-          this._scheduleBackup();
+          if (this._backupPendingSince === null) {
+            this._backupPendingSince = pendingSince;
+            this._backupWatchdogFired = false;
+            this._scheduleBackup();
+          }
         } else if (this._backupPendingSince !== null) {
           this._backupPendingSince = pendingSince;
           this._scheduleBackup();

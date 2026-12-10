@@ -299,3 +299,40 @@ test('flatline: conclusao DURANTE o backup rearma nomeado mesmo com pending limp
   engine._backupPendingSince = null;
   void saved;
 });
+
+test('flatline2: mudanca durante o dispatch NAO tem timer novo limpo pelo settle (timers frescos sobrevivem)', async () => {
+  const engine = scheduleHarness();
+  const logs = [];
+  engine.log = (...args) => logs.push(args.join(' '));
+  engine.config = { lastBackupMsgId: 100 };
+  engine.index = { rev: 20564 };
+  let releaseBackup;
+  engine.backupNow = () => new Promise((resolve) => { releaseBackup = resolve; });
+  engine._scheduleBackup();
+  engine._runScheduledBackup('quiet');
+  // Residual conclusion DURING the backup: pending was consumed by the
+  // dispatch above (still non-null until settle) — the fresh timers this
+  // changed() arms are the QUIET one (deadline belongs to the in-flight
+  // window). Simulate the residual arriving as a fresh pending window by
+  // clearing pending first, as a settle-side reset would leave it.
+  engine.index.rev = 20565;
+  engine._backupPendingSince = null;
+  engine._scheduleBackup();
+  const freshDeadline = engine._backupDeadlineTimer;
+  const freshQuiet = engine._backupTimer;
+  assert.ok(freshDeadline && freshQuiet, 'residual arma timers frescos');
+  assert.ok(logs.some((l) => /\[backup\] armed rev=20565/.test(l)), 'armado residual nomeado');
+  // Settle: persisted the OLD rev; new rev must rearm WITHOUT killing fresh timers.
+  engine.config.lastBackupMsgId = 777;
+  releaseBackup();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(logs.some((l) => /rearmed-after-dispatch/.test(l)), `rearme nomeado: ${JSON.stringify(logs)}`);
+  assert.equal(engine._backupDeadlineTimer, freshDeadline, 'timer fresco do deadline SOBREVIVE ao settle');
+  assert.equal(engine._backupTimer, freshQuiet, 'timer fresco do quieto SOBREVIVE ao settle');
+  assert.notEqual(engine._backupPendingSince, null, 'pendencia da conclusao residual mantida');
+  clearTimeout(freshQuiet);
+  clearTimeout(freshDeadline);
+  engine._backupTimer = null;
+  engine._backupDeadlineTimer = null;
+  engine._backupPendingSince = null;
+});
