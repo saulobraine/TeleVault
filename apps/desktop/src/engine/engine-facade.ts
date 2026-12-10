@@ -107,6 +107,7 @@ export class Engine {
   /** P2 persistencia final: teto do adiamento do backup (primeira mudanca pendente). */
   _backupDeadlineTimer: ReturnType<typeof setTimeout> | null;
   _backupPendingSince: number | null;
+  _backupWatchdogFired: boolean;
   _backingUp: boolean;
   _parando: boolean;
   _transferHistory: TransferEvent[];
@@ -159,6 +160,7 @@ export class Engine {
     this._backupTimer = null;
     this._backupDeadlineTimer = null;
     this._backupPendingSince = null;
+    this._backupWatchdogFired = false;
     this._backingUp = false;
     this._parando = false;
     this._transferHistory = [];
@@ -462,6 +464,23 @@ export class Engine {
       this._backupPendingSince = Date.now();
       if (this._backupDeadlineTimer) clearTimeout(this._backupDeadlineTimer);
       this._backupDeadlineTimer = setTimeout(() => this._runScheduledBackup('ceiling'), BACKUP_MAX_DEFER_MS);
+      // Minimal arming telemetry (ceiling diagnostic #112): the dispatch
+      // line proves firing, but only this line proves ARMING — with both,
+      // the next session distinguishes never-armed (no line), armed-never-
+      // fired (loop/timer), and fired-not-resolved (serial queue) without
+      // estimating from receipt/upload timestamps.
+      this.log(`[backup] armed rev=${this.index.rev} pendingSince=${this._backupPendingSince} deadlineMs=${BACKUP_MAX_DEFER_MS}`);
+    } else if (Date.now() - this._backupPendingSince >= BACKUP_MAX_DEFER_MS && !this._backupWatchdogFired) {
+      // Overdue watchdog (ceiling runtime diagnostic): past the ceiling the
+      // NEXT changed() fires immediately instead of re-arming the quiet
+      // timer — guarantees a named save attempt within one residual change
+      // after 5min from the FIRST pending change, even if the deadline
+      // timer itself was starved, cleared or lost. The in-flight guard
+      // prevents re-entry from the re-arm inside _runScheduledBackup's
+      // settle handler (which calls _scheduleBackup while still overdue).
+      this._backupWatchdogFired = true;
+      this._runScheduledBackup('ceiling');
+      return;
     }
     if (this._backupTimer) clearTimeout(this._backupTimer);
     this._backupTimer = setTimeout(() => this._runScheduledBackup('quiet'), 30000);
@@ -493,6 +512,7 @@ export class Engine {
         this.log(`[backup] scheduled cause=${cause} persisted=${persisted} rev=${pendingRev}`);
         if (persisted && this.index.rev === pendingRev) {
           this._backupPendingSince = null;
+          this._backupWatchdogFired = false;
         } else if (this._backupPendingSince !== null) {
           // Skip/failure/conflict: keep pending and re-arm (ANVIL fix):
           // without this a skip forgotten the ceiling forever.
