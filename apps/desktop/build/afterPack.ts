@@ -17,6 +17,16 @@ const REQUIRED_LINUX_RESOURCES = [
   ['resources', 'vendor', 'televault-safe-open', 'televault-safe-open-helper'],
 ] as const;
 
+// Vendor blobs de terceiros embarcados no pacote Windows. Existencia e
+// tamanho minimo sao verificados aqui (fail-closed no pack); execucao
+// trivial (smoke) fica em scripts/smoke-native-bins.js no CI/release.
+// NOTA P1-4: nenhum destes binarios e assinado por nos — code-signing
+// segue fora de escopo ate ordem expressa (nao inventar contrato).
+const REQUIRED_VENDOR_BLOBS = [
+  { segments: ['resources', 'vendor', 'rclone.exe'], minBytes: 1_000_000 },
+  { segments: ['resources', 'vendor', 'winfsp.msi'], minBytes: 100_000 },
+] as const;
+
 /**
  * Verifies that required native binaries and icon assets exist in the packed directory.
  * win32 and linux have gates (bare names on linux); other platforms return silently.
@@ -35,6 +45,17 @@ function verifyPackedResources(appOutDir: string, platform: string): void {
     const candidate = path.join(appOutDir, ...segments);
     if (!fs.existsSync(candidate)) {
       throw new Error(`Recurso obrigatório ausente no pacote ${platformLabel}: ${candidate}`);
+    }
+  }
+  if (platform === 'win32') {
+    for (const blob of REQUIRED_VENDOR_BLOBS) {
+      const candidate = path.join(appOutDir, ...blob.segments);
+      if (!fs.existsSync(candidate)) {
+        throw new Error(`Blob vendor ausente no pacote Windows: ${candidate}`);
+      }
+      if (fs.statSync(candidate).size < blob.minBytes) {
+        throw new Error(`Blob vendor truncado no pacote Windows: ${candidate}`);
+      }
     }
   }
 }

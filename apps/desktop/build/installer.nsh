@@ -30,11 +30,11 @@
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers\  TeleVaultSyncing" "" "{A1B2C3D4-7E1E-4A01-9001-000000000004}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers\  TeleVaultError" "" "{A1B2C3D4-7E1E-4A01-9001-000000000005}"
 
-  ; SyncRootManager entries (same syncRootId the runtime registrar uses: TeleVault!default;
-  ; the canonical WinRT id TeleVault!<SID>!TeleVaultSyncRoot is created by
-  ; StorageProviderSyncRootManager.Register in the sidecar on connect)
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager\TeleVault!default\ThumbnailProvider" "" "{A1B2C3D4-7E1E-4A01-9001-000000000002}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager\TeleVault!default\CustomStateHandler" "" "{A1B2C3D4-7E1E-4A01-9001-000000000006}"
+  ; SyncRootManager ThumbnailProvider/CustomStateHandler are NOT written here:
+  ; the sidecar owns them under the canonical WinRT id TeleVault!<SID>!TeleVaultSyncRoot
+  ; (StorageProviderSyncRootManager.Register on connect). Writing under a guessed
+  ; TeleVault!default id only produced an orphan key Windows never reads.
+  ; customUnInstall still cleans any legacy TeleVault!* SyncRootManager keys.
 
   televault_install_done:
 !macroend

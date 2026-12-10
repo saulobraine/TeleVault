@@ -14,6 +14,11 @@
 //   cfapi    - first stdout line must be the ready JSON (read-only mode)
 //   shellext - DLL exports must include DllGetClassObject, and the crate's
 //              own cargo tests must pass (the DLL cannot run standalone)
+//   rclone   - third-party blob: existence + `rclone version` trivial run
+//   winfsp   - third-party installer blob: existence + MSI magic (MSCF)
+//              only; never executed in CI (installing a driver in the
+//              runner is out of scope). Unsigned — code-signing is a
+//              separate, not-yet-authorized workstream (P1-4).
 //
 // Exit codes: 0 = all smokes pass, 1 = a smoke failed (the failing binary is
 // named on stderr), 2 = script error. --bin-root (or env
@@ -42,6 +47,8 @@ const HELPER_EXE = path.join(binRoot, 'televault-safe-open', 'televault-safe-ope
 const CFAPI_EXE = path.join(binRoot, 'televault-cfapi', 'bin', 'televault-cfapi.exe');
 const SHELLEXT_DLL = path.join(binRoot, 'televault-shellext', 'bin', 'televault_shellext.dll');
 const SHELLEXT_MANIFEST = path.join(DESKTOP_ROOT, 'vendor', 'televault-shellext', 'Cargo.toml');
+const RCLONE_EXE = path.join(binRoot, 'rclone.exe');
+const WINFSP_MSI = path.join(binRoot, 'winfsp.msi');
 
 const failures = [];
 
@@ -191,10 +198,48 @@ function smokeSheellext() {
   record(name, result.status === 0, `cargo test exit=${result.status}`);
 }
 
+function smokeRclone() {
+  const name = 'rclone.exe';
+  if (!fs.existsSync(RCLONE_EXE)) {
+    record(name, false, 'missing');
+    return;
+  }
+  const result = spawnSync(RCLONE_EXE, ['version'], {
+    encoding: 'utf8',
+    timeout: 10_000,
+    windowsHide: true,
+  });
+  const stdoutText = result.stdout || '';
+  const ok = result.status === 0 && stdoutText.includes('rclone');
+  record(name, ok, `exit=${result.status} out=${stdoutText.trim().slice(0, 80)}`);
+}
+
+function smokeWinfsp() {
+  const name = 'winfsp.msi';
+  if (!fs.existsSync(WINFSP_MSI)) {
+    record(name, false, 'missing');
+    return;
+  }
+  const handle = fs.openSync(WINFSP_MSI, 'r');
+  try {
+    const header = Buffer.alloc(4);
+    fs.readSync(handle, header, 0, 4, 0);
+    // CFB compound file magic (D0 CF 11 E0) — MSI containers start with it.
+    const ok = header[0] === 0xd0 && header[1] === 0xcf && header[2] === 0x11 && header[3] === 0xe0;
+    record(name, ok, ok ? 'CFB magic ok' : `magic=${header.toString('hex')}`);
+  } catch (error) {
+    record(name, false, error.message);
+  } finally {
+    fs.closeSync(handle);
+  }
+}
+
 async function main() {
   smokeHelper();
   await smokeCfapi();
   smokeSheellext();
+  smokeRclone();
+  smokeWinfsp();
   if (failures.length > 0) {
     process.stderr.write(`smoke gate FAILED: ${failures.join(', ')}\n`);
     process.exit(1);

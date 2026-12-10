@@ -28,8 +28,29 @@ jobs:
           node-version: 22
           cache: 'npm'
 
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Install dependencies
         run: npm ci
+
+      # Native reprodutibilidade (P1-4): crates Rust sao rebuildados com
+      # --locked a partir do codigo versionado; o smoke executa cada binario
+      # fresco (helper fail-closed, cfapi ready-line, shellext exports +
+      # cargo test). Sem isso o packaging embarca blobs versionados sem
+      # prova de que o codigo-fonte compila e roda. Paridade nao e por bytes
+      # (paths/timestamps embutidos) — ver scripts/smoke-native-bins.js.
+      - name: Build native binaries (locked)
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          npm run build:cfapi
+          npm run build:safe-open
+          npm run build:shellext
+
+      - name: Smoke-test native binaries
+        working-directory: apps/desktop
+        run: node scripts/smoke-native-bins.js
 
       - name: Run syntax check
         run: npm run check
