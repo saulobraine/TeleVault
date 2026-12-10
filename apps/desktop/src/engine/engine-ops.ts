@@ -114,12 +114,21 @@ export function runBackupNow(engine: Engine): Promise<void> {
   return engine._serial(async () => {
     if (engine._backupTimer) clearTimeout(engine._backupTimer);
     engine._backupTimer = null;
-    if (!engine.tg?.peer || !engine._masterKey) return;
+    // Every exit names its outcome in the daily log — a scheduled backup
+    // must never vanish silently (ceiling diagnostic 04:08-04:14: ceiling
+    // fired, no 'Índice salvo', no abort line, pending forgotten).
+    if (!engine.tg?.peer || !engine._masterKey) {
+      engine.log('Backup pulado: peer/masterKey ausentes (sem conexão ou cofre bloqueado); pendência mantida para nova tentativa.');
+      return;
+    }
     engine._backingUp = true;
     try {
       const epoch = engine._vaultEpoch;
       const key = engine._masterKey;
-      if (!(await engine._syncBeforeBackup(key))) return;
+      if (!(await engine._syncBeforeBackup(key))) {
+        engine.log('Backup pulado: syncBeforeBackup recusou (remoto bloqueado ou conflito de merge); pendência mantida.');
+        return;
+      }
       if (epoch !== engine._vaultEpoch || engine._masterKey !== key || !engine._masterKey) {
         engine.log('Backup abortado: estado do cofre mudou durante a operação.');
         return;

@@ -461,11 +461,41 @@ export class Engine {
     this._backupTimer = setTimeout(() => this._runScheduledBackup('quiet'), 30000);
   }
 
-  private _runScheduledBackup(_cause: 'quiet' | 'ceiling'): void {
+  private _runScheduledBackup(cause: 'quiet' | 'ceiling'): void {
     if (this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; }
     if (this._backupDeadlineTimer) { clearTimeout(this._backupDeadlineTimer); this._backupDeadlineTimer = null; }
-    this._backupPendingSince = null;
-    this.backupNow().catch((e) => this.log('Falha no backup do índice:', (e as Error).message));
+    // Pending is cleared ONLY when the backup actually persisted (rev
+    // unchanged after resolve AND 'Índice salvo' — runBackupNow now names
+    // every skip). runBackupNow resolves void on skip too, so resolve alone
+    // is not proof: gate on lastBackupMsgId advancing OR logName check via
+    // rev stability + backingUp completion is fragile; instead track the
+    // persisted rev: writeBase/config advance only on real save. We use
+    // the config marker: lastBackupMsgId changes only on success.
+    const pendingRev = this.index.rev;
+    const pendingSince = this._backupPendingSince;
+    const beforeMsgId = (this.config as { lastBackupMsgId?: unknown }).lastBackupMsgId;
+    this.backupNow().then(
+      () => {
+        const afterMsgId = (this.config as { lastBackupMsgId?: unknown }).lastBackupMsgId;
+        const persisted = afterMsgId !== beforeMsgId;
+        this.log(`[backup] scheduled cause=${cause} persisted=${persisted} rev=${pendingRev}`);
+        if (persisted && this.index.rev === pendingRev) {
+          this._backupPendingSince = null;
+        } else if (this._backupPendingSince !== null) {
+          // Skip/failure/conflict: keep pending and re-arm (ANVIL fix):
+          // without this a skip forgotten the ceiling forever.
+          this._backupPendingSince = pendingSince;
+          this._scheduleBackup();
+        }
+      },
+      (e) => {
+        this.log('Falha no backup do índice:', (e as Error).message);
+        if (this._backupPendingSince !== null && this.index.rev === pendingRev) {
+          this._backupPendingSince = pendingSince;
+          this._scheduleBackup();
+        }
+      },
+    );
   }
   _syncBeforeBackup(key: Buffer): Promise<boolean> { return syncBeforeBackup(this, key); }
   backupNow(): Promise<void> { return runBackupNow(this); }
