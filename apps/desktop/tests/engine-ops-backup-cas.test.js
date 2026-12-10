@@ -66,6 +66,7 @@ function scheduleHarness() {
   fake._backupTimer = null;
   fake._backupDeadlineTimer = null;
   fake._backupPendingSince = null;
+  fake._backupWatchdogFired = false;
   fake._backingUp = false;
   fake.index = { rev: 1 };
   fake.config = { lastBackupMsgId: 100 };
@@ -223,6 +224,43 @@ test('teto dispara nomeado SINCRONO no dispatch (antes da fila serial resolver)'
   releaseBackup();
   await new Promise((r) => setTimeout(r, 10));
   assert.ok(logs.some((l) => /\[backup\] scheduled cause=ceiling persisted=false/.test(l)), 'skip nomeado apos release');
+  if (engine._backupTimer) clearTimeout(engine._backupTimer);
+  if (engine._backupDeadlineTimer) clearTimeout(engine._backupDeadlineTimer);
+  engine._backupTimer = null;
+  engine._backupDeadlineTimer = null;
+  engine._backupPendingSince = null;
+});
+
+test('armado nomeado: 1a pendencia loga armed uma vez; residual nao rearma nem reloga', async () => {
+  const engine = scheduleHarness();
+  const logs = [];
+  engine.log = (...args) => logs.push(args.join(' '));
+  engine._scheduleBackup();
+  assert.equal(logs.filter((l) => /\[backup\] armed /.test(l)).length, 1, 'armado logado na 1a pendencia');
+  assert.match(logs.find((l) => /armed/.test(l)), /rev=\d+ pendingSince=\d+ deadlineMs=300000/);
+  for (let i = 0; i < 10; i++) engine._scheduleBackup();
+  assert.equal(logs.filter((l) => /\[backup\] armed /.test(l)).length, 1, 'residual nao reloga nem rearma');
+  if (engine._backupTimer) clearTimeout(engine._backupTimer);
+  if (engine._backupDeadlineTimer) clearTimeout(engine._backupDeadlineTimer);
+  engine._backupTimer = null;
+  engine._backupDeadlineTimer = null;
+  engine._backupPendingSince = null;
+});
+
+test('regime continuo: pending vencido dispara no proximo changed() (cause=ceiling) sem depender do timer', async () => {
+  const engine = scheduleHarness();
+  const logs = [];
+  engine.log = (...args) => logs.push(args.join(' '));
+  engine.config = { lastBackupMsgId: 100 };
+  engine.index = { rev: 21 };
+  engine._scheduleBackup();
+  assert.ok(logs.some((l) => /\[backup\] armed rev=21/.test(l)), 'armado nomeado na 1a pendencia');
+  // Simulate timer starvation: pending is 6min old, deadline timer never fired.
+  engine._backupPendingSince = Date.now() - (BACKUP_MAX_DEFER_MS + 60000);
+  engine._scheduleBackup();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(logs.some((l) => /\[backup\] dispatch cause=ceiling/.test(l)), `dispatch overdue nomeado: ${JSON.stringify(logs)}`);
+  assert.equal(engine.backupCalls, 1, 'salvamento disparado no changed pos-vencimento');
   if (engine._backupTimer) clearTimeout(engine._backupTimer);
   if (engine._backupDeadlineTimer) clearTimeout(engine._backupDeadlineTimer);
   engine._backupTimer = null;
