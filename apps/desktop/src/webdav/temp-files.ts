@@ -8,11 +8,11 @@ export function removeOrphanPart(tmpDir: string, inUse: Set<string>, name: strin
   if (inUse.has(fullPath)) return 0;
   let st: fs.Stats;
   try {
-    st = fs.statSync(fullPath);
+    st = fs.lstatSync(fullPath);
   } catch {
     return 0;
   }
-  if (!st.isFile()) return 0;
+  if (!st.isFile() || st.isSymbolicLink()) return 0;
   try {
     fs.rmSync(fullPath, { force: true });
   } catch {
