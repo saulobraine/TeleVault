@@ -14,6 +14,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.televault.ui.theme.TeleVaultColors
@@ -47,7 +48,16 @@ fun AppRail(
                 selected = selected,
                 onClick = { if (!selected) onNavigate(dest.route) },
                 icon = { Icon(dest.icon, contentDescription = dest.label, modifier = Modifier.size(22.dp)) },
-                label = { Text(dest.label, style = TeleVaultTypography.LabelSmall) },
+                // Mesmo padrao da bottom bar: 1 linha + ellipsis em fontScale alto.
+                label = {
+                    Text(
+                        text = dest.label,
+                        style = TeleVaultTypography.LabelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        softWrap = false,
+                    )
+                },
                 colors = NavigationRailItemDefaults.colors(
                     selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     selectedTextColor = MaterialTheme.colorScheme.primary,

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -114,7 +115,8 @@ fun TeleVaultButton(
     fullWidth: Boolean = false,
 ) {
     val height = when (size) {
-        ButtonSize.Small -> 40.dp
+        // 48dp minimo em todos os tamanhos (alvo de toque acessivel).
+        ButtonSize.Small -> 48.dp
         ButtonSize.Medium -> 48.dp
         ButtonSize.Large -> 48.dp
     }
@@ -262,7 +264,9 @@ fun TeleVaultFilterChip(
                 TeleVaultShapes.Full,
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            // Altura minima de toque 48dp: label ~20dp + 2x14dp de padding.
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 12.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -279,6 +283,8 @@ fun TeleVaultFilterChip(
             style = TeleVaultTypography.LabelMedium,
             color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            softWrap = false,
         )
         if (count != null) {
             Text(
@@ -678,7 +684,17 @@ fun AppBottomBar(
                 selected = selected,
                 onClick = { if (!selected) onNavigate(dest.route) },
                 icon = { Icon(dest.icon, contentDescription = dest.label, modifier = Modifier.size(22.dp)) },
-                label = { Text(dest.label, style = TeleVaultTypography.LabelSmall) },
+                // fontScale 2.0: sem maxLines=1 o label quebra em 2 linhas
+                // (Envios/Auditoria/Ajustes) e estoura a altura do item.
+                label = {
+                    Text(
+                        text = dest.label,
+                        style = TeleVaultTypography.LabelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        softWrap = false,
+                    )
+                },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     selectedTextColor = MaterialTheme.colorScheme.primary,
