@@ -722,7 +722,20 @@ export class SyncJobService {
   }
 
   private _snapshot(job: MutableJob): SyncJobSnapshot {
-    const items = job.items.map((item) => ({ ...item }));
+    // Single pass: copy each item once while accumulating aggregates, instead
+    // of map + filter + 2x reduce over the copy (3 extra O(n) walks/job).
+    const sourceItems = job.items;
+    const items: SyncJobProgressItem[] = new Array(sourceItems.length);
+    let finishedItems = 0;
+    let bytesDone = 0;
+    let bytesTotal = 0;
+    for (let index = 0; index < sourceItems.length; index += 1) {
+      const item = sourceItems[index];
+      items[index] = { ...item };
+      if (TERMINAL_ITEM_STATES.has(item.state)) finishedItems += 1;
+      bytesDone += item.bytesDone;
+      bytesTotal += item.bytesTotal;
+    }
     return {
       jobId: job.jobId,
       planId: job.planId,
@@ -734,9 +747,9 @@ export class SyncJobService {
       updatedAt: job.updatedAt,
       currentPath: job.currentPath,
       totalItems: items.length,
-      finishedItems: items.filter((item) => TERMINAL_ITEM_STATES.has(item.state)).length,
-      bytesDone: items.reduce((sum, item) => sum + item.bytesDone, 0),
-      bytesTotal: items.reduce((sum, item) => sum + item.bytesTotal, 0),
+      finishedItems,
+      bytesDone,
+      bytesTotal,
       stalePaths: [...job.stalePaths],
       items,
       ...(job.error ? { error: job.error } : {}),
