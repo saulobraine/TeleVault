@@ -1,7 +1,9 @@
 package com.televault.ui.login
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.televault.app.BuildConfig
 import com.televault.telegram.SendCodeResult
 import com.televault.telegram.SignInResult
 import com.televault.telegram.TelegramPort
@@ -20,9 +22,23 @@ import kotlinx.coroutines.launch
  */
 class LoginViewModel(
     private val telegramPort: TelegramPort? = null,
-    private val apiId: Int = 0,
-    private val apiHash: String = "",
+    private val apiId: Int = BuildConfig.TELEGRAM_API_ID,
+    private val apiHash: String = BuildConfig.TELEGRAM_API_HASH,
 ) : ViewModel() {
+
+    val effectivePort: TelegramPort? get() = telegramPort
+
+    companion object {
+        fun factory(
+            portProvider: () -> TelegramPort? = { null },
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                require(LoginViewModel::class.java.isAssignableFrom(modelClass))
+                return LoginViewModel(telegramPort = portProvider()) as T
+            }
+        }
+    }
 
     sealed interface UiState {
         data object Idle : UiState

@@ -7,7 +7,7 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <!-- windowLightNavigationBar (API 27+) em values-v27/themes.xml - lint NewApi -->
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
 
         <!-- Edge-to-edge -->

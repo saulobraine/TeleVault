@@ -110,6 +110,13 @@ object TeleVaultColors {
     val Scrim = Color.Black.copy(alpha = 0.5f)
     val ModalBottomSheetBackground = Tonal1
     val TooltipBackground = Tonal4
+
+    val PreviewBackground = Color.Black
+    val PreviewBarBackground = Tonal0.copy(alpha = 0.8f)
+    val KindVideo = Color(0xFFB39DFF)
+    val KindAudio = Color(0xFFFFC46B)
+    val NeutralMuted = Color(0xFF9AA4AE)
+    val AuditCritical = Color(0xFFFF6B6B)
 }
 
 /**

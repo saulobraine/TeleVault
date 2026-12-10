@@ -834,9 +834,9 @@ private fun DriveItem.icon(): ImageVector = when (kind) {
 private fun DriveItem.tint(): Color = when (kind) {
     DriveKind.Folder -> TeleVaultColors.AccentCyan
     DriveKind.Image -> TeleVaultColors.AccentMint
-    DriveKind.Video -> Color(0xFFB39DFF)
+    DriveKind.Video -> TeleVaultColors.KindVideo
     DriveKind.Pdf -> TeleVaultColors.Error
-    DriveKind.Audio -> Color(0xFFFFC46B)
-    DriveKind.Archive -> Color(0xFF9AA4AE)
-    DriveKind.Other -> Color(0xFF9AA4AE)
+    DriveKind.Audio -> TeleVaultColors.KindAudio
+    DriveKind.Archive -> TeleVaultColors.NeutralMuted
+    DriveKind.Other -> TeleVaultColors.NeutralMuted
 }

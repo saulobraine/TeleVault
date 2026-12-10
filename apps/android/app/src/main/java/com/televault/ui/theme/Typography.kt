@@ -11,12 +11,16 @@ import com.televault.app.R
 /**
  * TeleVault Design System — Tipografia.
  *
- * Material 3 Type Scale (Roboto/system) + JetBrains Mono bundled em
- * res/font/jetbrains_mono_regular.ttf. Nenhum CDN: tudo offline.
+ * Material 3 Type Scale com Roboto empacotado (400/500) + JetBrains Mono
+ * bundled em res/font/jetbrains_mono_regular.ttf. Nenhum CDN: tudo offline.
  */
 object TeleVaultTypography {
 
-    val FontFamilyDefault: FontFamily = FontFamily.Default
+    /** Roboto real empacotado (400/500) - pixel igual em todo aparelho. */
+    val FontFamilyDefault: FontFamily = FontFamily(
+        Font(R.font.roboto_regular, FontWeight.Normal),
+        Font(R.font.roboto_medium, FontWeight.Medium),
+    )
 
     /** JetBrains Mono empacotada no APK (tokens técnicos, paths, hashes). */
     val FontFamilyMono: FontFamily = FontFamily(
