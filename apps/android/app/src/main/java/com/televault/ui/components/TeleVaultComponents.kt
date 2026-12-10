@@ -9,6 +9,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,9 +60,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
@@ -394,6 +399,9 @@ fun ToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            // Switch e o unico interativo sem rotulo proprio na arvore (titulo e
+            // irmao); contentDescription liga o toggle ao titulo sem fundir os nos.
+            modifier = Modifier.semantics { contentDescription = title },
             enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = TeleVaultColors.OnAccentCyan,
@@ -415,6 +423,7 @@ fun TeleVaultDivider(modifier: Modifier = Modifier) {
 // TEXT FIELD / SEARCH
 // ==========================================================================
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TeleVaultTextField(
     value: String,
@@ -433,33 +442,56 @@ fun TeleVaultTextField(
     enabled: Boolean = true,
     readOnly: Boolean = false,
 ) {
+    // Caminho II (re-aceite S4-5, BOM 2024.10.01): o OutlinedTextField M3 expoe o no
+    // editavel como folha separada — semantics externo vira irmao (provado: teste
+    // instrumentado, no #24 sem CD/stateDesc, label so como Text fundido) e
+    // clearAndSetSemantics apaga o EditText da arvore. Correcao: BasicTextField
+    // direto, cujo no exposto E o editavel, com contentDescription=label aplicado
+    // no proprio campo; DecorationBox do M3 mantem borda/label/placeholder/icones.
+    // Waiver anterior 'EditText-sem-CD-BOM-2024.10.01' substituido por esta prova.
     Column(modifier = modifier.fillMaxWidth()) {
-        OutlinedTextField(
+        val interactionSource = remember { MutableInteractionSource() }
+        val fieldColors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            errorBorderColor = MaterialTheme.colorScheme.error,
+            focusedLabelColor = MaterialTheme.colorScheme.primary,
+            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            cursorColor = MaterialTheme.colorScheme.primary,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            unfocusedContainerColor = TeleVaultColors.Tonal1,
+        )
+        BasicTextField(
             value = value,
             onValueChange = onValueChange,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth()
+                .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
             enabled = enabled,
             readOnly = readOnly,
             singleLine = singleLine,
-            isError = isError,
-            label = label?.let { { Text(it, style = TeleVaultTypography.BodyMedium) } },
-            placeholder = placeholder?.let { { Text(it, style = TeleVaultTypography.BodyMedium) } },
-            leadingIcon = leadingIcon?.let { { Icon(it, contentDescription = null, modifier = Modifier.size(20.dp)) } },
-            trailingIcon = trailingIcon,
             visualTransformation = visualTransformation,
             keyboardOptions = keyboardOptions,
-            textStyle = TeleVaultTypography.BodyLarge,
-            shape = TeleVaultShapes.Medium,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                errorBorderColor = MaterialTheme.colorScheme.error,
-                focusedLabelColor = MaterialTheme.colorScheme.primary,
-                unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                cursorColor = MaterialTheme.colorScheme.primary,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                unfocusedContainerColor = TeleVaultColors.Tonal1,
+            textStyle = TeleVaultTypography.BodyLarge.copy(
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             ),
+            interactionSource = interactionSource,
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+            decorationBox = { innerTextField ->
+                OutlinedTextFieldDefaults.DecorationBox(
+                    value = value,
+                    innerTextField = innerTextField,
+                    enabled = enabled,
+                    singleLine = singleLine,
+                    visualTransformation = visualTransformation,
+                    interactionSource = interactionSource,
+                    label = label?.let { { Text(it, style = TeleVaultTypography.BodyMedium) } },
+                    placeholder = placeholder?.let { { Text(it, style = TeleVaultTypography.BodyMedium) } },
+                    leadingIcon = leadingIcon?.let { { Icon(it, contentDescription = null, modifier = Modifier.size(20.dp)) } },
+                    trailingIcon = trailingIcon,
+                    colors = fieldColors,
+                    contentPadding = OutlinedTextFieldDefaults.contentPadding(),
+                )
+            },
         )
         val msg = errorText ?: helperText
         if (msg != null) {
