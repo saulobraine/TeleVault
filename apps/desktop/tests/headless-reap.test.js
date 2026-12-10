@@ -38,7 +38,7 @@ test('journalHeadlessOrphans nunca deleta inline; registra no journal em disco',
   void telegram;
   await journalHeadlessOrphans(dir, candidates, () => {});
   assert.deepEqual(deleted, [], 'journalizar jamais deleta');
-  const journaled = await new OrphanDeleteJournal(path.join(dir, 'checkpoints')).load();
+  const journaled = await new OrphanDeleteJournal(dir).load();
   assert.deepEqual(journaled.map((p) => p.msgId), [1, 42]);
 });
 
@@ -47,9 +47,9 @@ test('sweepHeadlessOrphans deleta só órfã vs referência fresca e retém a vi
   const deleted = [];
   const telegram = { async deleteMessages(ids) { deleted.push(...ids); } };
   await journalHeadlessOrphans(dir, candidates, () => {});
-  await sweepHeadlessOrphans(telegram, dir, referenceJson, () => {});
+  await sweepHeadlessOrphans(telegram, dir, dir, referenceJson, () => {});
   assert.deepEqual(deleted, [1], 'parte ainda referenciada (42) fica retida');
-  const journaled = await new OrphanDeleteJournal(path.join(dir, 'checkpoints')).load();
+  const journaled = await new OrphanDeleteJournal(dir).load();
   assert.deepEqual(journaled.map((p) => p.msgId), [42]);
 });
 
@@ -58,9 +58,9 @@ test('sweepHeadlessOrphans não engole falha de deleção em silêncio e retém 
   const logs = [];
   const telegram = { async deleteMessages() { throw new Error('telegram-down'); } };
   await journalHeadlessOrphans(dir, [candidates[0]], () => {});
-  await sweepHeadlessOrphans(telegram, dir, referenceJson, (...args) => logs.push(args.join(' ')));
+  await sweepHeadlessOrphans(telegram, dir, dir, referenceJson, (...args) => logs.push(args.join(' ')));
   assert.match(logs.join('\n'), /Não consegui apagar|telegram-down/, 'falha deve ser logada');
-  const journaled = await new OrphanDeleteJournal(path.join(dir, 'checkpoints')).load();
+  const journaled = await new OrphanDeleteJournal(dir).load();
   assert.deepEqual(journaled.map((p) => p.msgId), [1], 'falha segue jornalizada para o próximo sweep');
 });
 
@@ -68,8 +68,8 @@ test('sweepHeadlessOrphans sem deleteMessages registra retenção em log e não 
   const dir = tempDir(t);
   const logs = [];
   await journalHeadlessOrphans(dir, [candidates[0]], () => {});
-  await sweepHeadlessOrphans({}, dir, referenceJson, (...args) => logs.push(args.join(' ')));
+  await sweepHeadlessOrphans({}, dir, dir, referenceJson, (...args) => logs.push(args.join(' ')));
   assert.match(logs.join('\n'), /deleteMessages|retidas/, 'ausência da deleção deve ser explícita no log');
-  const journaled = await new OrphanDeleteJournal(path.join(dir, 'checkpoints')).load();
+  const journaled = await new OrphanDeleteJournal(dir).load();
   assert.deepEqual(journaled.map((p) => p.msgId), [1]);
 });

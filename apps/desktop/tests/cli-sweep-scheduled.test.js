@@ -31,7 +31,7 @@ test('agendado: escritor concorrente re-referencia parte jornalizada — sweep a
     // Journal the orphan first (as finalize would on publish).
     const orphan = { msgId: 555, size: 10, chat: { type: 'channel', id: 1 }, dono: true };
     await runtimeMod.journalHeadlessOrphans(dir, [orphan], () => {});
-    const journalFile = path.join(dir, 'checkpoints', 'orphan-deletes.json');
+    const journalFile = path.join(dir, 'orphan-deletes.json');
     assert.ok(fs.existsSync(journalFile), 'journal persistido antes do sweep agendado');
 
     // Concurrent writer publishes a NEWER remote index re-referencing 555.
@@ -52,7 +52,7 @@ test('agendado: escritor concorrente re-referencia parte jornalizada — sweep a
     const index = new IndexStore(path.join(dir, 'i.json'));
     index.fromJSON({ nodes: [node('/a.txt', { parts: [{ msgId: 1, size: 10, chat: { type: 'channel', id: 1 } }] })], meta: {} });
     const rt = runtimeMod.createHeadlessRuntimeCore({
-      syncRoot: ROOT, tempDir: dir, masterKey: Buffer.alloc(32, 7), index,
+      syncRoot: ROOT, tempDir: dir, checkpointDir: dir, masterKey: Buffer.alloc(32, 7), index,
       baseJson: { nodes: [], meta: {} }, localJson: { nodes: [], meta: {} },
       telegram,
       lstat: async () => ({ isDirectory: () => true, isFile: () => true, isSymbolicLink: () => false, dev: 1, ino: 2, size: 0, mtimeMs: 0 }),
@@ -70,7 +70,7 @@ test('agendado: escritor concorrente re-referencia parte jornalizada — sweep a
     });
     assert.equal(result.executed, true);
     assert.deepEqual(deletes, [], 'guarda: parte re-referenciada pelo escritor NÃO é apagada');
-    const journal = new OrphanDeleteJournal(path.join(dir, 'checkpoints'));
+    const journal = new OrphanDeleteJournal(dir);
     assert.deepEqual((await journal.load()).map((p) => p.msgId), [555], 'journal retém a parte viva');
 
     // Writer drops the reference; next scheduled sweep deletes exactly it.
@@ -89,7 +89,7 @@ test('agendado: dry-run do wrapper nunca deleta nem toca o journal', async () =>
   try {
     const orphan = { msgId: 777, size: 5, chat: { type: 'channel', id: 1 }, dono: true };
     await runtimeMod.journalHeadlessOrphans(dir, [orphan], () => {});
-    const journalFile = path.join(dir, 'checkpoints', 'orphan-deletes.json');
+    const journalFile = path.join(dir, 'orphan-deletes.json');
     const before = fs.readFileSync(journalFile, 'utf8');
     let factoryCalls = 0;
     const originalExit = process.exitCode;
