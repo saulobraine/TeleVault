@@ -63,7 +63,7 @@ export function validatePutTarget(ctx: DriveContext, req: IncomingMessage, res: 
 function openPutPart(ctx: DriveContext, state: PutState): void {
   const partIndex = state.nextPartIndex++;
   const filePath = path.join(ctx.tmpDir, `${state.tmpId}.${partIndex}.part`);
-  const stream = fs.createWriteStream(filePath);
+  const stream = fs.createWriteStream(filePath, { flags: 'wx' });
   const enc = new cryptoMod.ChunkEncryptor({ fileKey: state.fileKey, fileId: state.fileId, partIndex });
   ctx._tmpInUse.add(filePath);
   state.cur = { filePath, stream, enc, partIndex, plainSize: 0, encSize: 0 };
