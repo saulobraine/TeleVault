@@ -123,6 +123,8 @@ function installFakeApi(state) {
     aoMudarEstado: () => {},
     aoErro: () => {},
     aoIntegridade: () => {},
+    aoAvisoPerfilAntigo: () => {},
+    rendererStartupReady: () => {},
   };
   // Anything the views call that we did not stub resolves to an empty success,
   // so a missing stub cannot crash a screen.
