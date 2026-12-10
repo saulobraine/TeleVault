@@ -1,0 +1,176 @@
+'use strict';
+
+// Fase A: flag TELEVAULT_MERGE_V2 (default off) no IndexSyncCoordinator.
+// Flag off  -> caminho legado mesclarIndices (sync.ts), contrato preservado.
+// Flag on   -> mergeIndex discriminado (ready|blocked) de index-store/merge.ts:
+//              ready aplica document; blocked (node OU meta conflicts) aborta
+//              fail-closed sem aplicar nem descartar nada, registrando
+//              mergeBlocked + folderErrors 'merge-conflict-blocked'.
+// Contrato HEAD: applyRemote retorna boolean; sucesso limpa mergeBlocked e os
+// folderErrors 'merge-conflict-blocked'/'remote-index-locked'.
+// TEMP+fakes only; zero rede/perfil/Telegram.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { IndexSyncCoordinator } = require('../src/engine/index-sync-coordinator');
+const { IndexStore } = require('../src/index-store');
+
+function node(pathValue, overrides = {}) {
+  return { path: pathValue, type: 'file', size: 10, mtime: 1000, parts: [{ msgId: 1, size: 10 }], ...overrides };
+}
+
+function doc(nodes, rev = 1, meta = {}) {
+  return { app: 'televault', version: 1, rev, nodes, meta };
+}
+
+async function setup(t, { base, local, flag }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-coord-'));
+  t.after(() => {
+    delete process.env.TELEVAULT_MERGE_V2;
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+  });
+  if (flag === undefined) delete process.env.TELEVAULT_MERGE_V2;
+  else process.env.TELEVAULT_MERGE_V2 = flag;
+
+  const index = new IndexStore(path.join(dir, 'index.json'));
+  index.fromJSON(doc(local.nodes, local.rev, local.meta));
+
+  const cfg = { lastBackupMsgId: 41 };
+  const saved = [];
+  const logs = [];
+  const audits = [];
+  const fakePastas = {
+    list: () => [{ chave: 'doc', path: '/doc.txt', title: 'doc', off: false, apagado: false, arquivos: 1, bytes: 10 }],
+    topLevelFolder: () => null,
+    entryFor: () => null,
+    folderMap: () => ({}),
+    processPending: async () => {},
+    detectChannels: async () => {},
+    importChannels: async () => 0,
+    verifyDeleted: async () => {},
+    reactivate: () => null,
+    pending: new Set(),
+  };
+  const coordinator = new IndexSyncCoordinator({
+    dataDir: dir,
+    index,
+    pastas: fakePastas,
+    getConfig: () => cfg,
+    saveConfig: (c) => saved.push(JSON.parse(JSON.stringify(c))),
+    getTg: () => null,
+    getServer: () => null,
+    getMasterKey: () => null,
+    setRemoteLockedIndex: () => {},
+    isStopping: () => false,
+    serial: (fn) => fn(),
+    log: (...args) => logs.push(args.join(' ')),
+    emit: () => {},
+    audit: (type, detail, meta) => audits.push({ type, detail, meta }),
+  });
+  if (base) coordinator.writeBase(doc(base.nodes, base.rev, base.meta));
+  return { dir, index, cfg, saved, logs, audits, coordinator };
+}
+
+function pathsOf(index) {
+  return index.toJSON().nodes.map((n) => n.path).filter((p) => p !== '/').sort();
+}
+
+const BASE_FILE = 'indice-base.json';
+
+test('Fase A flag OFF (default): HEAD v2-only aplica via mergeIndex discriminado', async (t) => {
+  const base = { nodes: [node('/a.txt')], rev: 1, meta: {} };
+  const local = { nodes: [node('/a.txt'), node('/local-only.txt')], rev: 2, meta: {} };
+  const remote = { nodes: [node('/a.txt'), node('/remote-only.txt')], rev: 3, meta: {} };
+  const { index, cfg, coordinator } = await setup(t, { base, local, flag: undefined });
+
+  const applied = coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) });
+
+  assert.equal(applied, true);
+  assert.deepEqual(pathsOf(index), ['/a.txt', '/local-only.txt', '/remote-only.txt']);
+  assert.equal(cfg.lastBackupMsgId, 42);
+  assert.equal(coordinator.mergeBlocked, null);
+});
+
+test('Fase A flag ON sem conflito: aplica document do mergeIndex discriminado', async (t) => {
+  const base = { nodes: [node('/a.txt')], rev: 1, meta: { sync: { chats: {} } } };
+  const local = {
+    nodes: [node('/a.txt'), node('/local-only.txt')],
+    rev: 2,
+    meta: { sync: { chats: { c1: { on: true } } } },
+  };
+  const remote = {
+    nodes: [node('/a.txt'), node('/remote-only.txt')],
+    rev: 3,
+    meta: { sync: { chats: {} } },
+  };
+  const { index, cfg, coordinator } = await setup(t, { base, local, flag: '1' });
+  // Pre-sujando o estado de bloqueio: o sucesso deve limpar tudo (contrato HEAD).
+  coordinator.mergeBlocked = { paths: ['/doc.txt'], at: 1 };
+  coordinator.folderErrors.record('doc', 'merge-conflict-blocked');
+  coordinator.folderErrors.record('doc', 'remote-index-locked');
+
+  const applied = coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) });
+
+  assert.equal(applied, true);
+  assert.deepEqual(pathsOf(index), ['/a.txt', '/local-only.txt', '/remote-only.txt']);
+  assert.equal(cfg.lastBackupMsgId, 42);
+  assert.equal(coordinator.mergeBlocked, null);
+  assert.equal(coordinator.folderErrors.snapshot(), null);
+  // Meta vem do merge-meta do merge.ts (convergente com sync.ts), nao de mesclarIndices.
+  assert.deepEqual(Object.keys(index.meta.sync.chats), ['c1']);
+});
+
+test('Fase A flag ON com conflito de node: aborta fail-closed byte-identico', async (t) => {
+  const base = { nodes: [node('/doc.txt', { size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [node('/doc.txt', { size: 20, mtime: 2000 })], rev: 2, meta: {} };
+  const remote = { nodes: [node('/doc.txt', { size: 30, mtime: 3000 })], rev: 3, meta: {} };
+  const { dir, index, cfg, saved, logs, audits, coordinator } = await setup(t, { base, local, flag: '1' });
+  const baseBefore = fs.readFileSync(path.join(dir, BASE_FILE), 'utf8');
+  const localJsonBefore = JSON.stringify(index.toJSON());
+
+  const applied = coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) });
+
+  assert.equal(applied, false);
+  // Nada aplicado: indice local identico ao snapshot pre-merge (exceto savedAt,
+  // carimbo volatil do toJSON, nao conteudo).
+  const stripVolatile = (j) => JSON.stringify({ ...j, savedAt: 0 });
+  const afterJson = JSON.stringify(index.toJSON());
+  assert.equal(stripVolatile(JSON.parse(afterJson)), stripVolatile(JSON.parse(localJsonBefore)));
+  assert.equal(index.toJSON().nodes.find((n) => n.path === '/doc.txt').size, 20);
+  // Nada descartado: base e config intocados.
+  assert.equal(fs.readFileSync(path.join(dir, BASE_FILE), 'utf8'), baseBefore);
+  assert.equal(cfg.lastBackupMsgId, 41);
+  assert.equal(saved.length, 0);
+  // Trava de publicacao + telemetria do contrato HEAD.
+  assert.deepEqual(coordinator.mergeBlocked.paths, ['/doc.txt']);
+  const snap = coordinator.folderErrors.snapshot();
+  assert.ok(snap && snap.doc && snap.doc.code === 'merge-conflict-blocked', JSON.stringify(snap));
+  assert.ok(logs.some((l) => l.includes('publicação travada')));
+  assert.equal(audits.at(-1).type, 'INDEX_MERGE_V2_BLOCKED');
+  assert.equal(audits.at(-1).meta.conflicts[0].path, '/doc.txt');
+  const info = coordinator.syncInfo();
+  assert.deepEqual(info.mergeBlocked.paths, ['/doc.txt']);
+  assert.equal(info.errosPorPasta.doc.code, 'merge-conflict-blocked');
+});
+
+test('Fase A flag ON com conflito de meta apenas: aborta e nao sobrescreve meta', async (t) => {
+  const base = { nodes: [node('/a.txt')], rev: 1, meta: { marker: 'base' } };
+  const local = { nodes: [node('/a.txt')], rev: 2, meta: { marker: 'local' } };
+  const remote = { nodes: [node('/a.txt')], rev: 3, meta: { marker: 'remote' } };
+  const { dir, index, coordinator } = await setup(t, { base, local, flag: '1' });
+  const baseBefore = fs.readFileSync(path.join(dir, BASE_FILE), 'utf8');
+
+  const applied = coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) });
+
+  assert.equal(applied, false);
+  // Meta divergente NAO foi sobrescrita (nem por mergeMeta legado nem pelo remoto).
+  assert.equal(index.meta.marker, 'local');
+  assert.equal(fs.readFileSync(path.join(dir, BASE_FILE), 'utf8'), baseBefore);
+  assert.ok(coordinator.mergeBlocked.paths.length >= 1);
+  assert.ok(coordinator.mergeBlocked.paths.some((p) => p.includes('marker')));
+});
+

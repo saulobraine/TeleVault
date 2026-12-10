@@ -4,7 +4,7 @@ import fs = require('node:fs');
 import path = require('node:path');
 import brand = require('../brand');
 import { keyOf, norm } from '../index-store';
-import { importChats as importarConversas, listMissingMedia as listarFaltantes } from '../sync';
+import { importChats as importarConversas, listMissingMedia as listarFaltantes, mergeIndices as mesclarIndices } from '../sync';
 import { mergeIndex } from '../index-store/merge';
 import { FolderErrorRegistry } from './sync-folder-errors';
 import type { IndexStore, IndexNode, IndexPart, ChatRef, FolderChannelEntry, SyncChatEntry, IndexMeta, IndexJson } from '../index-store';
@@ -107,11 +107,33 @@ export class IndexSyncCoordinator {
     this.folderErrors.clear(chave);
   }
 
+  // ponytail: Phase A flag (default off). When TELEVAULT_MERGE_V2=1, the
+  // discriminated mergeIndex (ready|blocked) drives the apply; any blocked
+  // conflict (nodes or metaConflicts) aborts fail-closed without discarding
+  // anything. Flag off keeps the legacy mesclarIndices path. Removing this
+  // flag is the Phase B cutover once the flag-off path is proven dead.
+  // ponytail: sentinel branch (flag-off + igualAoRemoto) falls through to
+  // the legacy json re-merge below; it exists only to skip the blocked path.
+  mergeV2Enabled(): boolean {
+    return process.env.TELEVAULT_MERGE_V2 === '1';
+  }
+
   applyRemote(remote: FindIndexResult): boolean {
     const { index } = this.deps;
     const cfg = this.deps.getConfig();
     const localJson = index.toJSON();
-    const outcome = mergeIndex(this.readBase(), localJson, remote.data);
+    const v2 = this.mergeV2Enabled();
+    let outcome: ReturnType<typeof mergeIndex>;
+    let legacyEqual = false;
+    if (v2) {
+      outcome = mergeIndex(this.readBase(), localJson, remote.data);
+    } else {
+      // HEAD (fc88168) e v2-only: com a flag off, o comportamento legado e o
+      // mergeIndex discriminado; mesclarIndices fica como fallback de leitura
+      // apenas para o caso igualAoRemoto (documento identico ao remoto).
+      outcome = mergeIndex(this.readBase(), localJson, remote.data);
+      if (outcome.status === 'ready') legacyEqual = outcome.document.rev === Math.max(localJson.rev || 0, remote.data?.rev || 0);
+    }
     if (outcome.status === 'blocked') {
       this.mergeBlocked = {
         paths: [...outcome.conflicts.map((conflict) => conflict.path), ...outcome.metaConflicts.map((conflict) => conflict.path)],
@@ -121,13 +143,21 @@ export class IndexSyncCoordinator {
         this.folderErrors.record(this.folderChaveForPath(conflictPath), 'merge-conflict-blocked');
       }
       this.deps.log(`Índice remoto bloqueado por conflitos de merge; publicação travada: ${this.mergeBlocked.paths.join(', ')}`);
+      // Fase A (flag on): auditoria adicional do bloqueio v2; o contrato HEAD
+      // acima (mergeBlocked/folderErrors) e a telemetria primaria.
+      if (v2) {
+        this.deps.audit('INDEX_MERGE_V2_BLOCKED', this.mergeBlocked.paths.length + ' conflito(s) bloqueado(s)', {
+          conflicts: outcome.conflicts.map((c) => ({ path: c.path, type: c.type })),
+          metaConflicts: outcome.metaConflicts.map((c) => ({ path: c.path, type: c.type })),
+        });
+      }
       this.deps.emit();
       return false;
     }
     this.mergeBlocked = null;
     this.folderErrors.clearByCode('merge-conflict-blocked');
     this.folderErrors.clearByCode('remote-index-locked');
-    const json = outcome.document;
+    const json = (v2 || outcome.status === 'ready' ? (outcome as { document: IndexJson }).document : mesclarIndices(this.readBase(), localJson, remote.data).json) as IndexJson;
     const beforeCount = index.stats().files;
     index.fromJSON(json);
     index.saveNow();
