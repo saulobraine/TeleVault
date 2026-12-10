@@ -339,3 +339,57 @@ test('async ancestor probe never follows symlinks and unknown ancestors fail clo
   }), 'unknown');
   assert.equal(await probeCloudFilesAncestorAsync(missing, { lstat, probe: async () => 'unknown' }), 'unknown');
 });
+
+test('SafeProfile: runner lento (>250ms, <2000ms) resolve safe-local com o budget novo nas duas checagens', async () => {
+  // Fake runner honoring the timeout it receives: answers after 900ms with
+  // the ordinary-file wording (existing path) — the old 250ms budget would
+  // have timed out to 'unknown' and refused every fallback (diag 70924).
+  const slowRunner = async (executable, args, timeoutMs) => {
+    assert.equal(args[0], 'reparsepoint');
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    if (timeoutMs < 900) return { status: null, timedOut: true };
+    return { status: 1, stdout: '', stderr: 'Error 4390: The file or directory is not a reparse point.' };
+  };
+  // 1) Direct file probe with the DEFAULT budget resolves safe-local.
+  assert.equal(
+    await probeProfileFileSafetyAsync('C:\\local\\file.txt', undefined, slowRunner, 'win32'),
+    'safe-local',
+    'default budget must tolerate a >250ms cold fsutil spawn',
+  );
+  // 2) Ancestor probe (both configure checks use it) resolves safe-local too.
+  const ancestors = ['C:\\local\\televault', 'C:\\local'];
+  const lstat = async () => ({ isSymbolicLink: () => false });
+  assert.equal(
+    await probeCloudFilesAncestorAsync('C:\\local\\televault\\profile', {
+      lstat,
+      probe: (candidate) => probeProfileFileSafetyAsync(candidate, undefined, slowRunner, 'win32'),
+    }),
+    'safe-local',
+  );
+  void ancestors;
+});
+
+test('SafeProfile: configure async com runner lento redireciona em vez de lancar SafeProfileUnavailable', async () => {
+  const original = 'C:/Users/test/AppData/Roaming/televault';
+  const fallback = path.win32.join('C:/Users/test/AppData/Local', 'televault', 'profile');
+  const app = fakeApp(original);
+  const prepared = [];
+  // isCloudFilesPathAsync backed by the slow runner semantics via the real
+  // ancestor probe is covered above; here the injected tri-state probe
+  // simulates the slow-but-local answers the new budget now admits.
+  const result = await configureElectronUserDataAsync({
+    app,
+    platform: 'win32',
+    localAppData: 'C:/Users/test/AppData/Local',
+    additionalSourcePaths: [path.win32.join(original, 'dados')],
+    isCloudFilesPathAsync: async (candidate) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return candidate === original ? true : candidate === fallback ? false : null;
+    },
+    ensureDirectoryAsync: async (candidate) => { prepared.push(candidate); },
+  });
+  assert.equal(result.redirected, true);
+  assert.equal(result.activePath, fallback);
+  assert.deepEqual(prepared, [fallback]);
+  assert.deepEqual(app.setCalls, [fallback]);
+});
