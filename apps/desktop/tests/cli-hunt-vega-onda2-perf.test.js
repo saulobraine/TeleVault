@@ -138,7 +138,11 @@ test('onda2 jobs: preview/start/run em 8000 com listener coalescido', async (t) 
   );
   assert.equal(service.getStatus(started.jobId).state, 'completed');
   assert.equal(lastFinished, itemCount);
-  assert.ok(calls <= itemCount + 1, `callbacks explodiram: ${calls}`);
+  // Decisao (a) do Watchtower: terminal de item sincrono + intermedios
+  // coalescidos => ate 2 entregas/item (running+terminal). Monotonia e
+  // terminal final seguem provados acima; cancel-reentrante fica no
+  // touch-coalesce. Teto honesto: 2*itemCount+1 (16001 em 8000).
+  assert.ok(calls <= 2 * itemCount + 1, `callbacks explodiram: ${calls}`);
   assert.ok(previewMs < 5000 && startMs < 5000, `preview/start explodiu: preview=${previewMs} start=${startMs}`);
   await service.shutdown();
 });
