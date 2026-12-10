@@ -96,6 +96,31 @@ const PAIRS = [
   { app: 'arquivos-no-drive.png', stitch: 'arquivos-no-drive.png', name: 'Arquivos no Drive' },
 ];
 
+/**
+ * Drive-sync dialog pairs (Frames A/B/C, Loom routine §5).
+ *
+ * Element crops, not full frames: app side is the native <dialog> box and the
+ * Stitch side is the 560px column box. Regions are relative fractions of that
+ * box (measured geometry, never a fraction of page height); both crops
+ * normalise to 280px by integer halving. Missing either side prints PULADO
+ * (honest skip, never a vacuous PASS) and contributes no rows, so
+ * parity.json keeps total=0/screens=0 and qa-gate G18 stays N/A until real
+ * PNGs exist (official Stitch export still pending, routine §6).
+ */
+const DIALOG_PAIRS = [
+  { app: 'drive-sync-dialog-a.png', stitch: 'drive-sync-dialog-a.png', name: 'Dialog A Config', dialog: 'A' },
+  { app: 'drive-sync-dialog-b.png', stitch: 'drive-sync-dialog-b.png', name: 'Dialog B Preview', dialog: 'B' },
+  { app: 'drive-sync-dialog-c.png', stitch: 'drive-sync-dialog-c.png', name: 'Dialog C Job', dialog: 'C' },
+];
+
+const DIALOG_REGIONS = [
+  { key: 'dialog-surface', fx: 0.06, fy: 0.00, fw: 0.88, fh: 0.05 },
+  { key: 'btn-secondary', fx: 0.06, fy: 0.30, fw: 0.88, fh: 0.07 },
+  { key: 'panel-surface', fx: 0.10, fy: 0.44, fw: 0.80, fh: 0.10 },
+  { key: 'cta-primary', fx: 0.10, fy: 0.80, fw: 0.80, fh: 0.08, appliesTo: ['B'] },
+  { key: 'progress-band', fx: 0.10, fy: 0.52, fw: 0.80, fh: 0.04, appliesTo: ['C'] },
+];
+
 /** Reads a PNG into {width,height,data} with pngjs. */
 function readPng(file) {
   return PNG.sync.read(fs.readFileSync(file));
@@ -147,6 +172,16 @@ function compare(app, stitch) {
   return { meanDelta, inkDelta, ok: colourOk, colourOk };
 }
 
+/** Resolves a dialog-relative fractional box against a normalised crop. */
+function dialogRegion(img, region) {
+  return {
+    x: Math.round(region.fx * img.width),
+    y: Math.round(region.fy * img.height),
+    w: Math.max(1, Math.round(region.fw * img.width)),
+    h: Math.max(1, Math.round(region.fh * img.height)),
+  };
+}
+
 function main() {
   const rows = [];
   let failures = 0;
@@ -169,6 +204,32 @@ function main() {
     for (const region of REGIONS) {
       const a = measure(appImg, region);
       const s = measure(stitchImg, region);
+      if (!a || !s) continue;
+      const c = compare(a, s);
+      rows.push({ screen: pair.name, region: region.key, ...c, a, s });
+      if (!c.ok) failures++;
+    }
+  }
+
+  for (const pair of DIALOG_PAIRS) {
+    const appPath = path.join(DIR, pair.app);
+    const stitchPath = path.join(STITCH_DIR, pair.stitch);
+    if (!fs.existsSync(appPath) || !fs.existsSync(stitchPath)) {
+      console.log(`PULADO ${pair.name}: falta ${!fs.existsSync(appPath) ? 'captura do app' : 'captura do Stitch'}`);
+      continue;
+    }
+    const TARGET_WIDTH = 280;
+    const appImg = toComparableWidth(readPng(appPath), TARGET_WIDTH);
+    const stitchImg = toComparableWidth(readPng(stitchPath), TARGET_WIDTH);
+    if (appImg.width !== stitchImg.width) {
+      console.log(`PULADO ${pair.name}: larguras incompatíveis (${appImg.width} vs ${stitchImg.width})`);
+      continue;
+    }
+
+    for (const region of DIALOG_REGIONS) {
+      if (region.appliesTo && !region.appliesTo.includes(pair.dialog)) continue;
+      const a = measure(appImg, dialogRegion(appImg, region));
+      const s = measure(stitchImg, dialogRegion(stitchImg, region));
       if (!a || !s) continue;
       const c = compare(a, s);
       rows.push({ screen: pair.name, region: region.key, ...c, a, s });
