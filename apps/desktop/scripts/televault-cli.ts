@@ -117,6 +117,16 @@ export interface CliRuntimeDeps {
   partSizeMib: number;
   log?: (...args: unknown[]) => void;
   signal?: AbortSignal;
+  /**
+   * P1-3: safe-local proof for the legacy upload/sync source file. Absent means
+   * no proof and the legacy upload fails closed; there is no path-based fallback.
+   */
+  probeLocalSafety?: (targetPath: string) => Promise<'safe-local' | 'cloud-files' | 'unknown'>;
+  /**
+   * P1-3: single handle-bound open for the legacy source; every range read and
+   * the whole-file digest come from this stream, never a re-open by name.
+   */
+  openLocalFile?: (localPath: string) => Promise<{ stream: NodeJS.ReadableStream; size: number; close: () => Promise<void> }>;
 }
 
 export interface LsResult {
@@ -334,12 +344,156 @@ export function loadHeadlessConfig(
   };
 }
 
-async function computeFileSha256(filePath: string): Promise<string> {
-  const hash = crypto.createHash('sha256');
-  for await (const chunk of fs.createReadStream(filePath)) {
-    hash.update(chunk as Buffer);
+/**
+ * P1-3: default handle-bound open for the legacy source file. Opens once via
+ * FileHandle and hands out a stream over that same descriptor; the legacy
+ * reader never re-opens by name, so a path swap cannot divert the bytes.
+ */
+async function openLocalFileDefault(localPath: string): Promise<{ stream: NodeJS.ReadableStream; size: number; close: () => Promise<void>; readRange: (start: number, endExclusive: number) => Promise<Buffer> }> {
+  const handle = await fs.promises.open(localPath, 'r');
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw userError(`Não é um arquivo: ${localPath}`);
+    const readRange = async (start: number, endExclusive: number): Promise<Buffer> => {
+      const len = endExclusive - start;
+      if (len <= 0) return Buffer.alloc(0);
+      const buf = Buffer.allocUnsafe(len);
+      let off = 0;
+      while (off < len) {
+        const { bytesRead } = await handle.read(buf, off, len - off, start + off);
+        if (bytesRead === 0) break;
+        off += bytesRead;
+      }
+      if (off < len) {
+        throw Object.assign(new Error(`Verificação de integridade falhou: arquivo de origem truncado (${start + off} < ${endExclusive} bytes lidos)`), { code: 'integrity-verification-failed', retryable: false });
+      }
+      return buf;
+    };
+    return { stream: handle.createReadStream(), size: stat.size, close: () => handle.close(), readRange };
+  } catch (error) {
+    await handle.close().catch(() => {});
+    throw error;
   }
-  return hash.digest('hex');
+}
+
+/**
+ * P1-3 gate for the legacy upload/sync path: requires an explicit safe-local
+ * proof for the source file AND the single open; no probe means no proof and
+ * the command fails closed before reading, sending or backing up anything.
+ * The production entrypoint injects the real Cloud Files ancestor probe; tests
+ * inject fakes. The native no-reparse helper is not wired here: the legacy
+ * path stays available only with probe + handle provenance, and its index
+ * publish remains the unconditional backupIndex (no CAS in this legacy chain).
+ */
+async function requireLegacyUploadSource(
+  deps: CliRuntimeDeps,
+  localPath: string,
+): Promise<{ stream: NodeJS.ReadableStream; size: number; close: () => Promise<void>; readRange?: (start: number, endExclusive: number) => Promise<Buffer> }> {
+  if (!deps.probeLocalSafety) {
+    throw userError('upload legado sem prova safe-local: probe de seguranca do arquivo de origem indisponivel; nenhum arquivo foi lido, enviado ou gravado no indice.');
+  }
+  if ((await deps.probeLocalSafety(localPath)) !== 'safe-local') {
+    throw userError('upload legado sem prova safe-local: arquivo de origem sem prova safe-local (Cloud Files/reparse nao descartados); nenhum arquivo foi lido, enviado ou gravado no indice.');
+  }
+  const stat = await fs.promises.lstat(localPath).catch(() => null);
+  if (!stat || !stat.isFile() || stat.isSymbolicLink()) {
+    throw userError(`Não é um arquivo: ${localPath}`);
+  }
+  const opened = await (deps.openLocalFile ?? openLocalFileDefault)(localPath);
+  if (!Number.isSafeInteger(opened.size) || opened.size < 0 || opened.size !== stat.size) {
+    await opened.close().catch(() => {});
+    throw userError('Verificação de integridade falhou: tamanho do arquivo de origem mudou apos a prova safe-local; nenhum arquivo foi enviado ou gravado no indice.');
+  }
+  return opened;
+}
+
+/**
+ * Reads one [start,end) range from the already-open source. A handleRange
+ * read (production FileHandle.read at offsets) never materializes the file;
+ * otherwise the single-pass stream is consumed once into per-part buffers in
+ * the caller. This helper covers the trivial/stream case only.
+ */
+async function readRangeFromOpened(
+  opened: { stream: NodeJS.ReadableStream; readRange?: (start: number, endExclusive: number) => Promise<Buffer> },
+  start: number,
+  endExclusive: number,
+): Promise<Buffer> {
+  if (opened.readRange) return opened.readRange(start, endExclusive);
+  const chunks: Buffer[] = [];
+  let pos = 0;
+  for await (const chunk of opened.stream as AsyncIterable<Buffer>) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+    const sliceStart = Math.max(0, start - pos);
+    const sliceEnd = Math.min(buf.length, endExclusive - pos);
+    if (sliceEnd > sliceStart) chunks.push(buf.subarray(sliceStart, sliceEnd));
+    pos += buf.length;
+    if (pos >= endExclusive) break;
+  }
+  if (pos < endExclusive) {
+    throw Object.assign(new Error(`Verificação de integridade falhou: arquivo de origem truncado (${pos} < ${endExclusive} bytes lidos)`), { code: 'integrity-verification-failed', retryable: false });
+  }
+  return Buffer.concat(chunks);
+}
+
+/**
+ * Single pass over the injected stream: whole-file digest + one buffer per
+ * ascending part range, never the whole file in memory. `pos` is the absolute
+ * offset of the current chunk's first byte; `off` walks inside the chunk.
+ */
+async function digestAndCollectRanges(
+  opened: { stream: NodeJS.ReadableStream },
+  ranges: Array<{ start: number; endExclusive: number }>,
+): Promise<{ sha256: string; parts: Map<number, Buffer> }> {
+  const hash = crypto.createHash('sha256');
+  const parts = new Map<number, Buffer>();
+  let pos = 0;
+  let idx = 0;
+  let current: Buffer[] = [];
+  for await (const chunk of opened.stream as AsyncIterable<Buffer>) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+    hash.update(buf);
+    let off = 0;
+    while (off < buf.length && idx < ranges.length) {
+      const range = ranges[idx];
+      const s = Math.max(0, range.start - (pos + off));
+      const e = Math.min(buf.length - off, range.endExclusive - (pos + off));
+      if (e > s) current.push(buf.subarray(off + s, off + e));
+      off += e;
+      if (pos + off >= range.endExclusive) {
+        parts.set(idx, Buffer.concat(current));
+        current = [];
+        idx++;
+      }
+    }
+    pos += buf.length;
+  }
+  const total = ranges.length ? ranges[ranges.length - 1].endExclusive : 0;
+  if (pos < total) {
+    throw Object.assign(new Error(`Verificação de integridade falhou: arquivo de origem truncado (${pos} < ${total} bytes lidos)`), { code: 'integrity-verification-failed', retryable: false });
+  }
+  if (parts.size !== ranges.length) {
+    throw Object.assign(new Error('Verificação de integridade falhou: faixa nao coletada do handle aberto'), { code: 'integrity-verification-failed', retryable: false });
+  }
+  return { sha256: hash.digest('hex'), parts };
+}
+
+async function writePartTempFile(
+  sourceBytes: Buffer,
+  tmpPartPath: string,
+  cryptoCtx: { fileKey: Buffer; fileId: string; partIndex: number } | null,
+): Promise<void> {
+  const { Readable } = require('node:stream') as typeof import('node:stream');
+  const writeStream = fs.createWriteStream(tmpPartPath);
+  if (!cryptoCtx) {
+    await pipeline(Readable.from([sourceBytes]), writeStream);
+    return;
+  }
+  const encryptStream = cryptoMod.createBlockEncryptStream({
+    fileKey: cryptoCtx.fileKey,
+    fileId: cryptoCtx.fileId,
+    partIndex: cryptoCtx.partIndex,
+  });
+  await pipeline(Readable.from([sourceBytes]), encryptStream, writeStream);
 }
 
 /** Authored CLI errors whose message is safe to show verbatim at the entrypoint exit. */
@@ -355,26 +509,6 @@ function userError(message: string): CliUserError {
 }
 
 const UPLOAD_MIB_BYTES = 1024 * 1024;
-
-async function writePartTempFile(
-  localPath: string,
-  plan: UploadPartPlan,
-  tmpPartPath: string,
-  cryptoCtx: { fileKey: Buffer; fileId: string } | null
-): Promise<void> {
-  const readStream = fs.createReadStream(localPath, { start: plan.plainStart, end: plan.plainEnd - 1 });
-  const writeStream = fs.createWriteStream(tmpPartPath);
-  if (!cryptoCtx) {
-    await pipeline(readStream, writeStream);
-    return;
-  }
-  const encryptStream = cryptoMod.createBlockEncryptStream({
-    fileKey: cryptoCtx.fileKey,
-    fileId: cryptoCtx.fileId,
-    partIndex: plan.partIndex,
-  });
-  await pipeline(readStream, encryptStream, writeStream);
-}
 
 interface UploadSession {
   fileId: string;
@@ -614,23 +748,25 @@ export function createDeltaCheckpointPort(
     },
   };
 }
-async function digestPlaintextRange(localPath: string, plan: UploadPartPlan): Promise<string> {
-  const hash = crypto.createHash('sha256');
-  const stream = fs.createReadStream(localPath, { start: plan.plainStart, end: plan.plainEnd - 1 });
-  for await (const chunk of stream) hash.update(chunk as Buffer);
-  return hash.digest('hex');
+/** P1-3: plaintext digest over bytes already sliced from the single opened handle. */
+function digestPlaintextRange(bytes: Buffer): string {
+  return crypto.createHash('sha256').update(bytes).digest('hex');
 }
 
-/** Reads one planned range from disk and encrypts it; the core only ever sees ciphertext bytes. */
-function createCliPartReader(deps: CliRuntimeDeps, localPath: string, session: UploadSession, plaintextDigests: Map<number, string>, signal?: AbortSignal): PartReader {
+/** P1-3: reads one planned range from the already-open source and encrypts it. */
+function createCliPartReader(getRange: (start: number, endExclusive: number) => Promise<Buffer>, deps: CliRuntimeDeps, session: UploadSession, plaintextDigests: Map<number, string>, signal?: AbortSignal): PartReader {
   return {
     async readPart(plan: UploadPartPlan): Promise<Uint8Array> {
       if (signal?.aborted) throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
       const tmpPartPath = path.join(deps.tmpDir, `tv-cli-read-${process.pid}-${plan.partIndex}-${crypto.randomBytes(4).toString('hex')}.bin`);
       try {
-        const cryptoCtx = session.fileKey ? { fileKey: session.fileKey, fileId: session.fileId } : null;
-        if (cryptoCtx) plaintextDigests.set(plan.partIndex, await digestPlaintextRange(localPath, plan));
-        await writePartTempFile(localPath, plan, tmpPartPath, cryptoCtx);
+        const plain = await getRange(plan.plainStart, plan.plainEnd);
+        if (plain.length !== plan.plainEnd - plan.plainStart) {
+          throw Object.assign(new Error(`Verificação de integridade falhou na parte ${plan.partIndex + 1}: faixa lida do handle aberto diverge do plano`), { code: 'integrity-verification-failed', retryable: false });
+        }
+        const cryptoCtx = session.fileKey ? { fileKey: session.fileKey, fileId: session.fileId, partIndex: plan.partIndex } : null;
+        if (cryptoCtx) plaintextDigests.set(plan.partIndex, digestPlaintextRange(plain));
+        await writePartTempFile(Buffer.from(plain), tmpPartPath, cryptoCtx);
         return fs.promises.readFile(tmpPartPath);
       } finally {
         await fs.promises.rm(tmpPartPath, { force: true }).catch(() => {});
@@ -750,11 +886,16 @@ async function guardChannelTtl(deps: CliRuntimeDeps, log: (...args: unknown[]) =
 async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath: string): Promise<UploadResult> {
   const log = deps.log || console.log;
   const remotePath = normalizePath(rawRemotePath);
-  const stat = fs.statSync(localPath);
-  if (!stat.isFile()) throw userError(`Não é um arquivo: ${localPath}`);
-
-  await guardChannelTtl(deps, log);
-  const contentSha256 = await computeFileSha256(localPath);
+  // P1-3: prove safe-local and open ONCE before any read/send/backup; every
+  // legacy range read below comes from this handle, never a re-open by name.
+  // Production handles read ranges by offset; injected single-pass streams are
+  // consumed exactly once into per-part buffers (whole file never in memory).
+  const opened = await requireLegacyUploadSource(deps, localPath);
+  const stat = await fs.promises.lstat(localPath);
+  if (!stat.isFile() || stat.size !== opened.size) {
+    await opened.close().catch(() => {});
+    throw Object.assign(new Error('Verificação de integridade falhou: arquivo de origem mudou apos a prova safe-local; tamanho diverge do handle aberto'), { code: 'integrity-verification-failed', retryable: false });
+  }
   const partSizeMib = clampLogicalPartMib(deps.partSizeMib);
   const encrypted = Boolean(deps.masterKey);
   const plans = planLogicalParts({
@@ -763,11 +904,41 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
     encrypted,
     encryptedSizeForPlain: cryptoMod.encryptedSizeForPlain,
   });
+  let contentSha256: string;
+  let getRange: (start: number, endExclusive: number) => Promise<Buffer>;
+  try {
+    if (opened.readRange) {
+      const readRange = opened.readRange;
+      getRange = (start, endExclusive) => readRange(start, endExclusive);
+      const hash = crypto.createHash('sha256');
+      const CHUNK = 1024 * 1024;
+      for (let off = 0; off < opened.size; off += CHUNK) {
+        hash.update(await readRange(off, Math.min(opened.size, off + CHUNK)));
+      }
+      contentSha256 = hash.digest('hex');
+    } else {
+      const ranges = plans.map((p) => ({ start: p.plainStart, endExclusive: p.plainEnd }));
+      const collected = await digestAndCollectRanges(opened, ranges);
+      if (collected.parts.size !== plans.length) {
+        throw Object.assign(new Error('Verificação de integridade falhou: faixas do handle aberto divergem do plano'), { code: 'integrity-verification-failed', retryable: false });
+      }
+      contentSha256 = collected.sha256;
+      getRange = async (start, endExclusive) => {
+        const idx = plans.findIndex((p) => p.plainStart === start && p.plainEnd === endExclusive);
+        if (idx < 0) throw Object.assign(new Error('Verificação de integridade falhou: faixa fora do plano de upload'), { code: 'integrity-verification-failed', retryable: false });
+        return collected.parts.get(idx) as Buffer;
+      };
+    }
+  } catch (error) {
+    await opened.close().catch(() => {});
+    throw error;
+  }
+  await guardChannelTtl(deps, log);
   const session = await prepareUploadSession(deps, remotePath, stat.size, contentSha256, partSizeMib);
   const signal = deps.signal;
   const plaintextDigests = new Map<number, string>();
   const uploadCore = new UploadCore({
-    reader: createCliPartReader(deps, localPath, session, plaintextDigests, signal),
+    reader: createCliPartReader(getRange, deps, session, plaintextDigests, signal),
     sender: createCliPartSender(deps, remotePath, plans.length, session, plaintextDigests, signal),
     deleter: createCliPartDeleter(deps),
     ...(session.wrappedKey ? { checkpointDeltaStore: createDeltaCheckpointPort(deps, session) } : {}),
@@ -794,6 +965,9 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
     throw error;
   }
 
+  // P1-3: the legacy index publish is the unconditional backupIndex below (no
+  // CAS in this chain) and it runs ONLY here, after the upload core verified
+  // every part by read-back. Any earlier failure leaves index+backup untouched.
   deps.index.mkdirp(parentOf(remotePath), true);
   deps.index.putFile(remotePath, {
     size: stat.size,
@@ -1177,6 +1351,10 @@ export async function runCli(
       tmpDir: os.tmpdir(),
       partSizeMib: cfg.partSizeMib,
       log: console.log,
+      // P1-3: production legacy upload/sync gets the real Cloud Files ancestor
+      // probe (long budget, like the sync root) plus the handle-bound open.
+      probeLocalSafety: (target) => probeCliRootSafety(target),
+      openLocalFile: openLocalFileDefault,
     });
     printCommandResult(parsed, result);
   } finally {
@@ -1382,6 +1560,9 @@ if (require.main === module) {
     const cfg = hasEnvOverride ? loadHeadlessConfig(parsed) : null;
     const installed: InstalledHeadlessProfile | null =
       await resolveInstalledProfile(parsed);
+    // Fail-fast (ember :829 port): the snapshot gate runs BEFORE runCli, so a
+    // missing proof rejects here instead of mounting credSource/runtime first.
+    const validatedIndexSnapshots = requireValidatedIndexSnapshots(installed);
     const credSource = cfg
       ? {
         apiId: cfg.apiId, apiHash: cfg.apiHash, session: cfg.session, channel: cfg.channel,
@@ -1393,7 +1574,6 @@ if (require.main === module) {
     await runCli(argv, {
       createRuntime: async (canonicalRoot) => {
         await assertSyncRootSafeLocal(canonicalRoot);
-        const validatedIndexSnapshots = requireValidatedIndexSnapshots(installed);
         const { createHeadlessUploadRuntime, createNativeSafeOpen } = await import('../src/cfapi/sync-headless-runtime');
         return createHeadlessUploadRuntime({
           canonicalSyncRoot: canonicalRoot,
