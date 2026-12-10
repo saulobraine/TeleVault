@@ -116,6 +116,7 @@ test('VaultManager gerencia ciclo sem-cofre -> desbloqueado -> bloqueado e zera 
     meta: {},
     changed() {},
     saveNow() {},
+    async flushSave() {},
   };
   let emitted = 0;
   let postUnlocked = 0;

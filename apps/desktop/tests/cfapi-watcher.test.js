@@ -161,7 +161,13 @@ test('watcher: arquivo movido de fora para subpasta observada chega como create'
   const target = path.join(destinationDir, 'subfolder.txt');
   fs.renameSync(source, target);
   manual.notify(destinationDir, 'subfolder.txt');
-  await sleep(60);
+  // Poll for the event instead of a fixed sleep: under a loaded parallel
+  // suite the debounce + stat pass can outlast any fixed 60ms budget.
+  {
+    const deadline = Date.now() + 2000;
+    while (events.length === 0 && Date.now() < deadline) await sleep(10);
+    await sleep(20);
+  }
 
   assert.deepEqual(events.map((event) => event.kind), ['create']);
   assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
@@ -600,11 +606,17 @@ test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eve
   watcher.start();
   fs.renameSync(source, path.join(root, 'Imported'));
   watchCallbacks.get(root.replace(/\\/g, '/'))('rename', 'Imported');
-  await sleep(100);
+  // Poll for the scan to emit both creates instead of a fixed sleep: under a
+  // loaded parallel suite the recursive async walk can outlast 100ms.
+  {
+    const deadline = Date.now() + 2000;
+    const found = () => events.filter((event) => event.kind === 'create').length >= 2;
+    while (!found() && Date.now() < deadline) await sleep(10);
+  }
   // Simulate descendant notifications arriving after the directory scan.
   watchCallbacks.get(root.replace(/\\/g, '/'))('rename', 'Imported/root.txt');
   watchCallbacks.get(root.replace(/\\/g, '/'))('rename', 'Imported/nested/deeper/inside.txt');
-  await sleep(40);
+  await sleep(150);
 
   assert.deepEqual(events.map((event) => event.kind), ['create', 'create']);
   assert.deepEqual(events.map((event) => path.relative(root, event.path).replace(/\\/g, '/')).sort(), [
