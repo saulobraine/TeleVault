@@ -147,7 +147,7 @@ jobs:
           npm run compile
           npx electron-builder --win --x64 --publish never
 
-      - name: Attach artifacts to GitHub Release
+      - name: Attach artifacts to GitHub Release (draft until validated)
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -155,7 +155,7 @@ jobs:
           $tag = "${{ needs.release.outputs.new_release_git_tag || inputs.tag }}".Trim()
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -ne 0) {
-            $createArgs = @($tag, '--title', $tag, '--generate-notes')
+            $createArgs = @($tag, '--title', $tag, '--generate-notes', '--draft')
             if ($tag -match '-') { $createArgs += '--prerelease' }
             gh release create @createArgs
           }
@@ -178,3 +178,15 @@ jobs:
             throw "Nenhum artefato encontrado em apps/desktop/dist/ para anexar na release $tag"
           }
           gh release upload $tag @files --clobber
+          $expected = @(
+            "TeleVault-$ver.exe",
+            "TeleVault-$ver-portable.exe",
+            "TeleVault-$ver.exe.blockmap"
+          )
+          if ($tag -match '-') { $expected += 'dev.yml' } else { $expected += 'latest.yml' }
+          $present = @(gh release view $tag --json assets --jq '.assets[].name')
+          $missing = @($expected | Where-Object { $present -notcontains $_ })
+          if ($missing.Count -gt 0) {
+            throw "Release $tag incompleta; mantida em draft. Faltam: $($missing -join ', ')"
+          }
+          gh release edit $tag --draft=false
