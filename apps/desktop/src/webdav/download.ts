@@ -27,6 +27,42 @@ function resolveFileKey(ctx: DriveContext, res: ServerResponse, node: IndexNode)
   }
 }
 
+/**
+ * Idle watchdog for a silent download stall (parity with the upload tap
+ * backstop in upload-bridge.ts: a source that emits N chunks and then
+ * goes silent forever must fail bounded, not hang the GET forever).
+ * Production default mirrors the upload idle (120s); tests inject a short
+ * window via ctx.downloadIdleTimeoutMs. Any chunk (data or end) re-arms.
+ * ponytail: no total backstop here — the idle alone bounds a silent stall,
+ * and a slow-but-progressing download keeps re-arming on every chunk.
+ */
+export const DOWNLOAD_IDLE_TIMEOUT_MS = 120_000;
+
+function nextWithIdle<T>(iterator: AsyncIterator<T>, idleMs: number, pathName: string): Promise<IteratorResult<T>> {
+  return new Promise<IteratorResult<T>>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      const err = Object.assign(
+        new Error(`Download ${pathName}: tempo esgotado — sem progresso há ${Math.round(idleMs / 1000)}s (idle timeout)`),
+        { code: 'EDLIDLE' },
+      );
+      // Force the generator closed so its finally/runUpload unwinds and
+      // the tracker is removed by streamDownload's finally. Fire-and-forget:
+      // the stall error settles the race first; return() may itself hang on
+      // a never-settling source, so it must not block rejection.
+      void iterator.return?.(err).catch(() => {});
+      reject(err);
+    }, idleMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    iterator.next().then(
+      (v) => { if (!settled) { settled = true; clearTimeout(timer); resolve(v); } },
+      (e) => { if (!settled) { settled = true; clearTimeout(timer); reject(e); } },
+    );
+  });
+}
+
 function buildDownloadHeaders(node: IndexNode, size: number, rangeInfo: RangeInfo): OutgoingHttpHeaders {
   const ext = path.extname(node.path).toLowerCase();
   const headers: OutgoingHttpHeaders = {
@@ -54,7 +90,17 @@ async function streamPartSlice(
   const cryptoCtx: ReadCryptoContext | null = state.fileKey
     ? { fileKey: state.fileKey, fileId: node.fileId as string, partIndex }
     : null;
-  for await (const buf of ctx.storage!.readRange(part, slice.s, slice.e, cryptoCtx)) {
+  // ponytail: manual iterator so the idle watchdog can race each next()
+  // against a timer; for-await cannot be interrupted once the source hangs.
+  // The watchdog clock starts BEFORE the first chunk (parity with armCap:
+  // total silence from byte zero is still bounded).
+  const idleMs = ctx.downloadIdleTimeoutMs && ctx.downloadIdleTimeoutMs > 0
+    ? ctx.downloadIdleTimeoutMs
+    : DOWNLOAD_IDLE_TIMEOUT_MS;
+  const iterator = ctx.storage!.readRange(part, slice.s, slice.e, cryptoCtx)[Symbol.asyncIterator]();
+  for (;;) {
+    const { done, value: buf } = await nextWithIdle(iterator, idleMs, node.path);
+    if (done) break;
     await state.waitIfPaused();
     if (state.aborted) break;
     if (node.wrappedKey && (ctx.getVaultEpoch() !== state.startEpoch || !ctx.getMasterKey())) {

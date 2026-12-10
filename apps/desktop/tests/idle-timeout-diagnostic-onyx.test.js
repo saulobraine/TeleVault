@@ -9,8 +9,12 @@
  *
  *  A slow-but-progressing: server drains steadily, never silent for the idle
  *    window -> must COMPLETE (bytes renew the timer via the tap).
- *  B contention stall: server stops reading (paused receiver / flood
- *    backoff) while the client file is ready -> must FAIL by idle timeout.
+ *  B SMOKE fs-real (aposentado como prova de regime): server para de ler
+ *    com corpo de fs.ReadStream pronto. NUNCA asserta o regime tap>=2 —
+ *    quantos chunks o kernel entrega antes do stall é detalhe do runtime,
+ *    não contrato. Aceita idle OU backstop. A discriminação determinística
+ *    tap=1 (backstop) vs tap>=2 (idle) vive em
+ *    idle-timeout-discrimination.test.js (fonte sintética por chunk).
  *  C heartbeat-only: response trickle without request progress -> must
  *    still fail (backstop), proving no heartbeat keeps a stalled PUT alive.
  *
@@ -76,7 +80,13 @@ test('A: slow-but-progressing large part survives many idle windows (real bytes 
   assert.ok(elapsed > IDLE_MS, `elapsed ${elapsed}ms exceeds one idle window (${IDLE_MS}ms) yet completed on renewed progress`);
 });
 
-test('B: contention stall (server stops reading) fails by idle timeout, not hang', async (t) => {
+// SMOKE fs-real: propositalmente NÃO depende do regime tap>=2. Com o
+// fs.ReadStream atual o tap vê >=2 chunks antes do stall e o idle dispara
+// (~600ms); se o runtime entregar 1 chunk grosso, o mesmo cenário cai no
+// backstop por desenho (b1370de) — ambos são PASS aqui. A prova do regime
+// é idle-timeout-discrimination.test.js; este cenário só guarda o caminho
+// com arquivo real em TEMP (integração fs + HTTP + timers enrolados).
+test('B [smoke fs-real]: contention stall fails bounded (idle OU backstop), never hangs', async (t) => {
   const { root, filePath } = tmpFile(t, 2);
   let stallStarted = 0;
   const baseUrl = await startServer(t, (req, res) => {
@@ -86,15 +96,19 @@ test('B: contention stall (server stops reading) fails by idle timeout, not hang
     req.on('data', () => { n++; if (n === 1) { stallStarted = Date.now(); req.pause(); } });
     req.on('end', () => { res.writeHead(201); res.end(); });
   });
-  const b = bridge(baseUrl, root, { idleTimeoutMs: IDLE_MS, backstopMs: 60000 });
+  const b = bridge(baseUrl, root, { idleTimeoutMs: IDLE_MS, backstopMs: 6000 });
+  const started = Date.now();
   await assert.rejects(
     () => b.uploadFile(filePath),
     (err) => {
-      assert.match(err.message, /sem progresso.*idle timeout/);
+      assert.ok(/sem progresso.*idle timeout|limite total/.test(err.message),
+        `morreu por idle (tap>=2 do fs) ou backstop (tap=1): ${err.message}`);
       return true;
     },
   );
-  assert.ok(Date.now() - stallStarted < 5000, 'failed promptly after idle window, not at backstop');
+  const elapsed = Date.now() - started;
+  t.diagnostic(`B smoke: elapsed=${elapsed}ms stallStarted-at=${stallStarted ? Date.now() - stallStarted : 'n/a'}ms`);
+  assert.ok(elapsed < 8000, 'bounded pelo backstop curto do smoke, nunca pelo teto de produção');
 });
 
 test('C: response heartbeat alone does not fake request progress', async (t) => {
