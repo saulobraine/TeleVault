@@ -200,7 +200,7 @@ test('sem allowPartRetryPark a falha aborta na hora como antes', async (t) => {
   await assert.rejects(uploadEncryptedParts(ctx, '/doc.bin', state, isCancelled), /boom-now/);
   assert.equal(attempts, 1);
 });
-test('falha ao salvar checkpoint não aborta o PUT da parte já enviada', async (t) => {
+test('falha ao salvar checkpoint aborta o PUT logo após a parte enviada (H5)', async (t) => {
   const dir = tempDir(t);
   const checkpointAsFile = path.join(dir, 'checkpoint-as-file');
   fs.writeFileSync(checkpointAsFile, 'not-a-directory');
@@ -212,7 +212,7 @@ test('falha ao salvar checkpoint não aborta o PUT da parte já enviada', async 
   ctx.checkpointDir = checkpointAsFile;
   const state = makeState(dir, 1);
   const isCancelled = makeCancelled();
-  await uploadEncryptedParts(ctx, '/doc.bin', state, isCancelled);
-  assert.equal(state.uploadedParts.length, 1, 'parte enviada fica commitável mesmo sem checkpoint em disco');
+  await assert.rejects(uploadEncryptedParts(ctx, '/doc.bin', state, isCancelled));
+  assert.equal(state.uploadedParts.length, 1, 'a parte ja enviada fica registrada em memoria, mas o envio para sem testemunha');
   assert.equal(state.uploadedParts[0].msgId, 42);
 });

@@ -117,7 +117,7 @@ async function ensureParentDirs(
   }
 }
 
-function streamPutFile(endpoint: DriveServerEndpoint, item: ValidatedUploadItem): Promise<void> {
+function streamPutFile(endpoint: DriveServerEndpoint, item: ValidatedUploadItem, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const headers: http.OutgoingHttpHeaders = {
       'Content-Length': item.size,
@@ -148,6 +148,17 @@ function streamPutFile(endpoint: DriveServerEndpoint, item: ValidatedUploadItem)
     );
     req.on('error', reject);
     const stream = fs.createReadStream(item.localPath);
+    const onAbort = () => {
+      stream.destroy();
+      req.destroy(new Error('Upload cancelado (falha em item irmão).'));
+    };
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+      } else {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    }
     stream.on('error', (err) => {
       req.destroy(err);
       reject(err);
@@ -168,11 +179,18 @@ export async function uploadFileToDriveServer(
   await streamPutFile(endpoint, item);
 }
 
+export interface UploadArquivosResult {
+  ok: boolean;
+  uploaded: number;
+  failed: string[];
+  errors: string[];
+}
+
 /** Validates and uploads queued local files through the loopback DriveServer PUT pipeline. */
 export async function handleUploadArquivos(
   ctx: UploadActionsContext,
   rawItems: unknown,
-): Promise<{ ok: true; uploaded: number }> {
+): Promise<UploadArquivosResult> {
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
     throw new Error('Nenhum arquivo informado para envio.');
   }
@@ -183,16 +201,46 @@ export async function handleUploadArquivos(
   const concurrency = Math.min(items.length, clampTransfers(ctx.engine.config?.transfersSimultaneas));
   let cursor = 0;
 
+  // Cancelamento cooperativo entre irmãos: o primeiro erro aborta os PUTs
+  // em voo e impede os próximos itens. Antes, Promise.all rejeitava no 1º
+  // erro enquanto os irmãos seguiam sem registro.
+  const controllers = new Set<AbortController>();
+  let uploaded = 0;
+  const failed: string[] = [];
+  const errors: string[] = [];
+  let firstFailure = false;
+
   const worker = async (): Promise<void> => {
     for (;;) {
+      if (firstFailure) return;
       const idx = cursor++;
       if (idx >= items.length) return;
       const item = items[idx];
-      await ensureParentDirs(endpoint, item.remotePath, ensuredDirs, dirLocks);
-      await streamPutFile(endpoint, item);
+      const controller = new AbortController();
+      controllers.add(controller);
+      try {
+        await ensureParentDirs(endpoint, item.remotePath, ensuredDirs, dirLocks);
+        if (firstFailure) return;
+        await streamPutFile(endpoint, item, controller.signal);
+        uploaded++;
+      } catch (err) {
+        // Aborto cooperativo não é falha do item: só a causa-raiz entra.
+        if (!controller.signal.aborted) {
+          failed.push(item.remotePath);
+          errors.push(err instanceof Error ? err.message : String(err));
+        }
+        if (!firstFailure) {
+          firstFailure = true;
+          for (const other of controllers) {
+            if (other !== controller) other.abort();
+          }
+        }
+      } finally {
+        controllers.delete(controller);
+      }
     }
   };
 
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
-  return { ok: true, uploaded: items.length };
+  return { ok: failed.length === 0, uploaded, failed, errors };
 }

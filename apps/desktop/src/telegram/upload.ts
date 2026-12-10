@@ -50,7 +50,6 @@ declare module './storage' {
     _botTokens?: string[];
     _bots?: Array<{ id: string; name: string; token: string }>;
     _botSessionManager?: BotSessionManager | null;
-    _partSendTimeoutMs?: number;
     _mediaPoolFor(): MediaDcConnectionPool;
     _botSessionManagerFor(): BotSessionManager;
     _botPoolFor(): BotPool;
@@ -146,7 +145,7 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
       if (isCancelled && isCancelled()) throw abortUploadError();
       const sender = await botPool.senderFor(lease);
       const tSend = Date.now();
-      const timeoutMs = Math.max(10, Number(this._partSendTimeoutMs) || PART_SEND_TIMEOUT_MS);
+      const timeoutMs = Math.max(10, Number(this.tuning.partSendTimeoutMs) || PART_SEND_TIMEOUT_MS);
       await sendPartWithTimeout(sender, partReq, timeoutMs);
       const sendMs = Date.now() - tSend;
       state.lastBotName = lease.bot.name;
@@ -376,13 +375,22 @@ TelegramStorage.prototype.uploadFile = async function (
   const owner = await botPool.acquireEntry();
 
   const uploadViaOwner = async (entry: BotPoolEntry): Promise<TgMessage> => {
+    // Resolve o peer do bot ANTES das partes: subir 4000 chunks e só no fim
+    // descobrir que a sessão do bot não resolve o canal desperdiça o upload.
+    // O resolvePeerForBot devolve o peer primário como fallback legítimo
+    // (quem decide é o sendFile do bot) — falha cedo só quando o próprio
+    // resolve lança ou devolve nada para um peer presente (mesma rota
+    // BOT_ADMIN_ERR_RE que desabilita o bot e retenta via primary).
+    const targetPeer = await resolveOwnerPeer(entry, this._botSessionManagerFor(), peer);
+    if (!entry.isPrimary && peer && targetPeer == null) {
+      throw Object.assign(new Error('CHANNEL_PRIVATE: peer do canal nao resolvido na sessao do bot'), { errorMessage: 'CHANNEL_PRIVATE' });
+    }
     const handle = await this._tryParallelUpload(localPath, size, name, onProgress, stats, isCancelled, waitIfPaused, entry);
     if (waitIfPaused) await waitIfPaused();
     if (isCancelled && isCancelled()) throw abortUploadError();
-    const targetPeer = await resolveOwnerPeer(entry, this._botSessionManagerFor(), peer);
     if (!handle) {
       return (entry.client ?? this.client).sendFile(targetPeer, {
-        file: new CustomFile(name, size, localPath), caption: cap, forceDocument: true, workers: this.tuning.uploadLanes,
+        file: new CustomFile(name, size, localPath), caption: cap, forceDocument: true, workers: entry.pool.laneCount,
         progressCallback: onProgress ? (p: number) => onProgress(Number(p), entry.name) : undefined,
       });
     }

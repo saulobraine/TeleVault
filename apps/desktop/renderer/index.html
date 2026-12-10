@@ -1674,6 +1674,20 @@
                   <button type="button" class="pm-btn" data-step="1" data-target="optDecayEvery" aria-label="Aumentar envios limpos">+</button>
                 </div>
               </div>
+              <div class="calib-row">
+                <div class="calib-row-main">
+                  <div class="flex-ico-gap8">
+                    <b>Timeout por parte (s)</b>
+                    <span class="badge-green-sm">Sugerido: 45</span>
+                  </div>
+                  <small class="hint">Tempo máximo esperando uma parte MTProto ser aceita antes de retentar.</small>
+                </div>
+                <div class="stepper-box stepper-pm">
+                  <button type="button" class="pm-btn" data-step="-1" data-target="optPartSendTimeout" aria-label="Diminuir timeout por parte">−</button>
+                  <input id="optPartSendTimeout" type="number" min="5" max="300" step="1" value="45" aria-label="Timeout por parte em segundos">
+                  <button type="button" class="pm-btn" data-step="1" data-target="optPartSendTimeout" aria-label="Aumentar timeout por parte">+</button>
+                </div>
+              </div>
             </div>
           </div>
 
