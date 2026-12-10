@@ -395,7 +395,7 @@ test('televault-cli upload (com retomada e SetHistoryTTL), ls e download funcion
     await assert.rejects(
       () => executeCommand(
         { command: 'upload', localPath: srcFile, remotePath: '/vps/payload.bin' },
-        { storage, index, checkpointStore, masterKey, tmpDir: dir, partSizeMib: 1, log: () => {} }
+        { storage, index, checkpointStore, masterKey, tmpDir: dir, partSizeMib: 1, log: () => {}, probeLocalSafety: safeLocalProbe }
       ),
       /TRANSIENT_NET/
     );
@@ -411,7 +411,7 @@ test('televault-cli upload (com retomada e SetHistoryTTL), ls e download funcion
     storage.uploadFile = origUpload;
     const upRes = await executeCommand(
       { command: 'upload', localPath: srcFile, remotePath: '/vps/payload.bin' },
-      { storage, index, checkpointStore, masterKey, tmpDir: dir, partSizeMib: 1, log: () => {} }
+      { storage, index, checkpointStore, masterKey, tmpDir: dir, partSizeMib: 1, log: () => {}, probeLocalSafety: safeLocalProbe }
     );
     assert.equal(upRes.parts, 2);
     assert.equal(await checkpointStore.load('/vps/payload.bin'), null, 'checkpoint deve ser limpo apos concluir');
@@ -425,7 +425,7 @@ test('televault-cli upload (com retomada e SetHistoryTTL), ls e download funcion
     // ls
     const lsRes = await executeCommand(
       { command: 'ls', remotePath: '/vps' },
-      { storage, index, checkpointStore, masterKey, tmpDir: dir, partSizeMib: 1, log: () => {} }
+      { storage, index, checkpointStore, masterKey, tmpDir: dir, partSizeMib: 1, log: () => {}, probeLocalSafety: safeLocalProbe }
     );
     assert.equal(lsRes.entries.length, 1);
     assert.equal(lsRes.entries[0].path, '/vps/payload.bin');
@@ -433,7 +433,7 @@ test('televault-cli upload (com retomada e SetHistoryTTL), ls e download funcion
     // download
     await executeCommand(
       { command: 'download', remotePath: '/vps/payload.bin', localPath: dstFile },
-      { storage, index, checkpointStore, masterKey, tmpDir: dir, partSizeMib: 1, log: () => {} }
+      { storage, index, checkpointStore, masterKey, tmpDir: dir, partSizeMib: 1, log: () => {}, probeLocalSafety: safeLocalProbe }
     );
     assert.equal(fs.readFileSync(dstFile).compare(payload), 0);
   } finally {
@@ -522,14 +522,14 @@ test('televault-cli sync envia arquivos novos e pula arquivos ja sincronizados',
   try {
     const first = await executeCommand(
       { command: 'sync', localDir: syncRoot, remoteDir: '/vps-sync' },
-      { storage, index, checkpointStore, masterKey, tmpDir: dir, partSizeMib: 1, log: () => {} }
+      { storage, index, checkpointStore, masterKey, tmpDir: dir, partSizeMib: 1, log: () => {}, probeLocalSafety: safeLocalProbe }
     );
     assert.equal(first.uploaded, 2);
     assert.equal(first.skipped, 0);
 
     const second = await executeCommand(
       { command: 'sync', localDir: syncRoot, remoteDir: '/vps-sync' },
-      { storage, index, checkpointStore, masterKey, tmpDir: dir, partSizeMib: 1, log: () => {} }
+      { storage, index, checkpointStore, masterKey, tmpDir: dir, partSizeMib: 1, log: () => {}, probeLocalSafety: safeLocalProbe }
     );
     assert.equal(second.uploaded, 0);
     assert.equal(second.skipped, 2);
@@ -626,6 +626,156 @@ test('requireValidatedIndexSnapshots falha fechado sem prova safe-local em vez d
   const validatedEmpty = requireValidatedIndexSnapshots({ baseIndex: null, localIndex: null });
   assert.strictEqual(validatedEmpty.validatedBaseIndex, null);
   assert.strictEqual(validatedEmpty.validatedLocalIndex, null);
+});
+
+const { Readable } = require('node:stream');
+const { once } = require('node:events');
+
+function legacyUploadDeps(dir, storage, overrides = {}) {
+  return {
+    storage,
+    index: new IndexStore(path.join(dir, 'indice.json')),
+    checkpointStore: new UploadCheckpointStore(path.join(dir, 'checkpoints')),
+    masterKey: crypto.randomBytes(32),
+    tmpDir: dir,
+    partSizeMib: 1,
+    log: () => {},
+    probeLocalSafety: safeLocalProbe,
+    openLocalFile: async (filePath) => {
+      const handle = await fs.promises.open(filePath, 'r');
+      const stat = await handle.stat();
+      return { stream: handle.createReadStream(), size: stat.size, close: () => handle.close() };
+    },
+    ...overrides,
+  };
+}
+
+test('P1-3 legado: upload sem prova safe-local do arquivo falha fechado antes de ler/enviarGravar e sem backupIndex', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-p13-noprobe-'));
+  try {
+    const srcFile = path.join(dir, 'payload.bin');
+    fs.writeFileSync(srcFile, crypto.randomBytes(1024));
+    const storage = createFakeStorage(crypto.randomBytes(32));
+    let opened = 0;
+    const deps = legacyUploadDeps(dir, storage, {
+      openLocalFile: async (filePath) => {
+        opened++;
+        const handle = await fs.promises.open(filePath, 'r');
+        const stat = await handle.stat();
+        return { stream: handle.createReadStream(), size: stat.size, close: () => handle.close() };
+      },
+    });
+    delete deps.probeLocalSafety;
+    await assert.rejects(
+      () => executeCommand({ command: 'upload', localPath: srcFile, remotePath: '/vps/payload.bin' }, deps),
+      /safe-local|legado.*upload|upload.*legado/i,
+    );
+    assert.equal(opened, 0, 'sem prova safe-local o arquivo nao pode ser aberto pelo nome');
+    assert.equal(storage.messages.size, 0, 'nenhuma parte pode ser enviada');
+    assert.equal(storage.backups.length, 0, 'backupIndex nao pode rodar sem prova');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('P1-3 legado: probe cloud-files bloqueia upload antes de abrir/enviar e sem backupIndex', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-p13-cloud-'));
+  try {
+    const srcFile = path.join(dir, 'payload.bin');
+    fs.writeFileSync(srcFile, crypto.randomBytes(1024));
+    const storage = createFakeStorage(crypto.randomBytes(32));
+    let opened = 0;
+    const deps = legacyUploadDeps(dir, storage, {
+      probeLocalSafety: async () => 'cloud-files',
+      openLocalFile: async (filePath) => {
+        opened++;
+        const handle = await fs.promises.open(filePath, 'r');
+        const stat = await handle.stat();
+        return { stream: handle.createReadStream(), size: stat.size, close: () => handle.close() };
+      },
+    });
+    await assert.rejects(
+      () => executeCommand({ command: 'upload', localPath: srcFile, remotePath: '/vps/payload.bin' }, deps),
+      /safe-local|cloud-files/i,
+    );
+    assert.equal(opened, 0);
+    assert.equal(storage.messages.size, 0);
+    assert.equal(storage.backups.length, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('P1-3 legado: com prova safe-local o upload le do handle unico injetado (nunca reabre por nome) e faz backup uma vez', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-p13-handle-'));
+  try {
+    const srcFile = path.join(dir, 'payload.bin');
+    const payload = crypto.randomBytes(1500 * 1024);
+    fs.writeFileSync(srcFile, payload);
+    const storage = createFakeStorage(crypto.randomBytes(32));
+    let opens = 0;
+    const deps = legacyUploadDeps(dir, storage, {
+      openLocalFile: async (filePath) => {
+        opens++;
+        assert.equal(path.resolve(filePath), path.resolve(srcFile));
+        const handle = await fs.promises.open(filePath, 'r');
+        const stat = await handle.stat();
+        return { stream: handle.createReadStream(), size: stat.size, close: () => handle.close() };
+      },
+    });
+    const result = await executeCommand({ command: 'upload', localPath: srcFile, remotePath: '/vps/payload.bin' }, deps);
+    assert.equal(result.parts, 2);
+    assert.equal(opens, 1, 'todas as leituras do legado devem sair do mesmo handle aberto uma vez');
+    assert.ok(deps.index.get('/vps/payload.bin'));
+    assert.equal(storage.backups.length, 1, 'backupIndex apenas apos upload verificado');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('P1-3 legado: handle que muda de tamanho apos a prova falha fechado e nao faz backupIndex', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-p13-mutate-'));
+  try {
+    const srcFile = path.join(dir, 'payload.bin');
+    const payload = crypto.randomBytes(1500 * 1024);
+    fs.writeFileSync(srcFile, payload);
+    const storage = createFakeStorage(crypto.randomBytes(32));
+    const deps = legacyUploadDeps(dir, storage, {
+      openLocalFile: async (filePath) => {
+        const seen = fs.readFileSync(filePath);
+        const stream = Readable.from([seen.subarray(0, 1024 * 1024)]);
+        return { stream, size: payload.length, close: async () => {} };
+      },
+    });
+    await assert.rejects(
+      () => executeCommand({ command: 'upload', localPath: srcFile, remotePath: '/vps/payload.bin' }, deps),
+      /integridade|tamanho|mudou|size/i,
+    );
+    assert.equal(storage.backups.length, 0, 'sem verificacao nao ha backupIndex');
+    assert.equal(deps.index.get('/vps/payload.bin'), null, 'sem verificacao nao ha commit no indice');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('P1-3 fail-fast: sync-bidirectional standalone rejeita antes de runCli quando o helper nao devolve snapshots (cria nenhum runtime)', async () => {
+  const { spawn } = require('node:child_process');
+  const desktopDir = path.resolve(__dirname, '..');
+  const appDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-p13-failfast-'));
+  try {
+    const env = { ...process.env, APPDATA: appDataDir };
+    for (const k of ['TELEVAULT_ELECTRON_BIN', 'TELEVAULT_API_ID', 'TELEVAULT_API_HASH', 'TELEVAULT_SESSION', 'TELEVAULT_MASTER_KEY']) delete env[k];
+    const child = spawn(process.execPath, [path.join(desktopDir, 'scripts', 'televault-cli.js'), 'sync-bidirectional', appDataDir, '--all', '--execute'], { cwd: desktopDir, env });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { out += d; });
+    const [code] = await once(child, 'close');
+    assert.notEqual(code, 0, `standalone sem snapshots deve sair nonzero; saida: ${out}`);
+    assert.match(out, /safe-local/, `erro deve nomear a prova safe-local ausente; saida: ${out}`);
+    assert.doesNotMatch(out, /Credenciais ausentes|Runtime headless.*nao foi configurado/, 'gate deve preceder runCli/credenciais, nao cair nelas');
+  } finally {
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+  }
 });
 
 test('resolveSafeOpenHelperPath rejeita override relativo, inexistente ou diretorio e mantem o fallback vendor logado', () => {
@@ -741,7 +891,7 @@ test('upload retomado sobre o adapter delta mata no meio, reenvia só as faltant
     return healthyUpload(localPath, fileName);
   };
   storage.uploadFile = failingUpload;
-  const deps = { storage, index, checkpointStore, masterKey, tmpDir: dir, partSizeMib: 1, log: () => {} };
+  const deps = { storage, index, checkpointStore, masterKey, tmpDir: dir, partSizeMib: 1, log: () => {}, probeLocalSafety: safeLocalProbe };
 
   try {
     await assert.rejects(

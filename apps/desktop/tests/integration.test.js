@@ -90,7 +90,7 @@ async function startDrive(t, { getVaultEpoch } = {}) {
   t.after(async () => {
     await drive.close();
     try {
-      index.saveNow();
+      await index.saveNow();
     } finally {
       await rm(dir, { recursive: true, force: true, maxRetries: 3 });
     }
@@ -374,6 +374,7 @@ test('Engine importa TVKEY1 e restaura um índice remoto TVLT1 bloqueado', async
   assert.equal(target.config.lastBackupMsgId, msgId);
   assert.deepEqual(target.index.toJSON().meta.vault, source.index.toJSON().meta.vault);
 
+  await target.index.flushSave();
   const restored = new IndexStore(target.index.file);
   assert.equal(restored.load(), true);
   const node = restored.get(route);

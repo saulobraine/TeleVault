@@ -3,6 +3,7 @@ import path = require('path');
 import type { IndexStore as TypedIndexStore, IndexNode } from '../index-store/index-store';
 import type { TelegramStorage } from '../telegram';
 import type { DriveServer } from '../webdav/server';
+import { PART_PLAIN_MAX } from '../webdav/constants';
 
 export function resolvePackagedResourcePath(rel: string, baseDir: string): string | null {
   const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
@@ -211,7 +212,10 @@ export function parseSidecarEvent(raw: Record<string, unknown>): CfApiSidecarEve
 }
 
 function determineChunkSizes(fileSize: number): { headChunk: number; bodyChunk: number; tailChunk: number; legacyThreshold: number } {
-  const legacyThreshold = 1800 * 1024 * 1024;
+  // ponytail: derived, never hardcoded — PART_PLAIN_MAX is 1800 * PLAIN_BLOCK_SIZE
+  // (1,887,386,400 B), not 1800 MiB (1,887,436,800 B); the 50,400 B delta flipped
+  // the isPartial branch for files in between.
+  const legacyThreshold = PART_PLAIN_MAX;
   if (fileSize <= legacyThreshold) {
     return { headChunk: fileSize, bodyChunk: 0, tailChunk: 0, legacyThreshold };
   }

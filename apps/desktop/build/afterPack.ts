@@ -12,17 +12,29 @@ const REQUIRED_WIN32_RESOURCES = [
   ['resources', 'assets', 'icon.ico'],
 ] as const;
 
+const REQUIRED_LINUX_RESOURCES = [
+  ['resources', 'vendor', 'televault-cfapi', 'bin', 'televault-cfapi'],
+  ['resources', 'vendor', 'televault-safe-open', 'televault-safe-open-helper'],
+] as const;
+
 /**
- * Verifies that required Windows native binaries and icon assets exist in the packed directory.
+ * Verifies that required native binaries and icon assets exist in the packed directory.
+ * win32 and linux have gates (bare names on linux); other platforms return silently.
  */
 function verifyPackedResources(appOutDir: string, platform: string): void {
-  if (platform !== 'win32') {
+  const required = platform === 'win32'
+    ? REQUIRED_WIN32_RESOURCES
+    : platform === 'linux'
+      ? REQUIRED_LINUX_RESOURCES
+      : null;
+  if (required === null) {
     return;
   }
-  for (const segments of REQUIRED_WIN32_RESOURCES) {
+  const platformLabel = platform === 'win32' ? 'Windows' : 'Linux';
+  for (const segments of required) {
     const candidate = path.join(appOutDir, ...segments);
     if (!fs.existsSync(candidate)) {
-      throw new Error(`Recurso obrigatório ausente no pacote Windows: ${candidate}`);
+      throw new Error(`Recurso obrigatório ausente no pacote ${platformLabel}: ${candidate}`);
     }
   }
 }

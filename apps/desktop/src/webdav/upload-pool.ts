@@ -117,7 +117,8 @@ export class UploadPool {
 
   release(slot: UploadSlot): void {
     const idx = this._slots.indexOf(slot);
-    if (idx !== -1) this._slots.splice(idx, 1);
+    if (idx === -1) return; // already released: idempotent, never over-admit
+    this._slots.splice(idx, 1);
     if (slot) {
       slot.setManualPause(false);
       slot.resume();

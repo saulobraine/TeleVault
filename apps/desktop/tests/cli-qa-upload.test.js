@@ -94,6 +94,7 @@ function createFakeStorage(masterKey, options = {}) {
 function makeDeps(dir, storage, masterKey, partSizeMib) {
   return {
     storage,
+    probeLocalSafety: async () => 'safe-local',
     index: new IndexStore(path.join(dir, 'indice.json')),
     checkpointStore: new UploadCheckpointStore(path.join(dir, 'checkpoints')),
     masterKey,
