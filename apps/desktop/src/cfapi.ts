@@ -40,6 +40,7 @@ const SYNC_ROOT_DISPLAY = 'TeleVault';
 
 /** Manages Cloud Files API synchronization root and placeholders. */
 export class CfApiManager {
+  private _fetchPlaceholdersInflight = new Map<string, Promise<{ entries: unknown[]; error?: string }>>();
   private readonly config: CfApiConfig;
   private sidecar: ChildProcess | null = null;
   private readonly pendingRequests = new Map<number, {
@@ -248,21 +249,43 @@ export class CfApiManager {
   }
 
   private handleFetchPlaceholdersRpc(msg: Record<string, unknown>): void {
+    void this._handleFetchPlaceholdersRpcDebounced(msg).catch(() => { /* reply já nomeada no caminho de erro */ });
+  }
+
+  /**
+   * Rajada pós-mount do Explorer: N callbacks idênticos (dir|pattern) em
+   * ~2s viram 1 listagem — os demais reusam a MESMA promise (até o watchdog
+   * de 2s do sidecar expirar). Sem isto, o host re-listava a cada callback
+   * sob contenção (46 timeouts seguidos no final5, log vivo, dreno adiado).
+   */
+  private async _handleFetchPlaceholdersRpcDebounced(msg: Record<string, unknown>): Promise<void> {
     const reqId = msg.reqId;
-    try {
-      const targetDir = normalizeIndexDir(msg.dir);
-      const nodes = this.config.indexStore.list(targetDir);
-      const entries = nodes
-        .map(toFetchPlaceholderEntry)
-        .filter((entry) => entry.name.length > 0 && matchesWildcardPattern(entry.name, msg.pattern));
-      this.writeSidecarMessage({ rpcReply: reqId, ok: true, entries });
-    } catch (err) {
-      this.writeSidecarMessage({
-        rpcReply: reqId,
-        ok: false,
+    const key = `${String(msg.dir ?? '')}|${String(msg.pattern ?? '')}`;
+    let inflight = this._fetchPlaceholdersInflight.get(key);
+    if (!inflight) {
+      inflight = (async () => {
+        const targetDir = normalizeIndexDir(msg.dir);
+        const nodes = this.config.indexStore.list(targetDir);
+        return {
+          entries: nodes
+            .map(toFetchPlaceholderEntry)
+            .filter((entry) => entry.name.length > 0 && matchesWildcardPattern(entry.name, msg.pattern)) as unknown[],
+        };
+      })().catch((err: unknown) => ({
+        entries: [] as unknown[],
         error: err instanceof Error ? err.message : String(err),
+      }));
+      this._fetchPlaceholdersInflight.set(key, inflight);
+      void inflight.finally(() => {
+        if (this._fetchPlaceholdersInflight.get(key) === inflight) {
+          this._fetchPlaceholdersInflight.delete(key);
+        }
       });
     }
+    const { entries, error } = await inflight;
+    this.writeSidecarMessage(error
+      ? { rpcReply: reqId, ok: false, error }
+      : { rpcReply: reqId, ok: true, entries });
   }
 
   private writeSidecarMessage(payload: Record<string, unknown>): void {

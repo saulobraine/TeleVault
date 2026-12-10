@@ -126,6 +126,11 @@ test('RPC reverso fetchPlaceholders lista filhos do indexStore e filtra wildcard
     pattern: 'sub*',
   }) + '\n'));
 
+  // O reply do fetchPlaceholders é assíncrono (debounce de callbacks
+  // idênticos): aguarda os ticks antes de conferir as 3 respostas.
+  for (let i = 0; i < 50 && writtenLines.length < 3; i++) {
+    await new Promise((r) => setImmediate(r));
+  }
   assert.equal(writtenLines.length, 3);
   assert.equal(writtenLines[0].rpcReply, 91);
   assert.equal(writtenLines[0].ok, true);
