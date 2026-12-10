@@ -9,9 +9,11 @@
 //    Ordinary local files are pushed through a throwaway loopback DriveServer ->
 //    CfApiRemoteBridge PUT with expected-index-version CAS. That path is the only
 //    validated channel; TelegramStorage is used solely as DriveServer storage.
-//  - Old Telegram parts are preserved during PUT (preserveReplacedParts) and reaped
-//    synchronously in finalize only after publication is confirmed (or on a
-//    definitive conflict); on an ambiguous outcome every part is retained.
+//  - Old Telegram parts are preserved during PUT (preserveReplacedParts) and
+//    journaled in finalize (success or definitive conflict) for a later sweep;
+//    finalize never deletes inline, so a concurrent writer can never lose a live
+//    part to a stale reference. Sweep re-derives the reference from the freshest
+//    remote index. On an ambiguous outcome every part is retained inline too.
 //  - Channel auto-delete is never mutated: preview never calls SetHistoryTTL and
 //    execute performs a read-only TTL inspection, failing closed when active/unknown.
 //  - SINGLE-WRITER / SERIALIZED CHANNEL ONLY. Telegram has no server-side
@@ -27,7 +29,7 @@ import os = require('node:os');
 import path = require('node:path');
 import * as brand from '../brand';
 import * as cryptoMod from '../crypto';
-import { IndexStore } from '../index-store';
+import { IndexStore, partTag } from '../index-store';
 import type { ChatRef, IndexJson, IndexNode, IndexPart } from '../index-store';
 import { indexNodeVersionToken } from '../index-store/version';
 import { mergeIndex } from '../index-store/merge';
@@ -45,6 +47,7 @@ import { planPublication } from './sync-publish';
 import { baseEntryFromIndexNode, diskEntryToSnapshotEntry, indexNodeEntry, localIndexEntryFromNode } from './sync-snapshot';
 import type { TouchedUpload } from './sync-publish';
 import { deleteOrphanParts } from '../webdav/orphans';
+import { OrphanDeleteJournal } from '../webdav/orphan-journal';
 import type { WebdavStorage } from '../webdav/types';
 import { readInstalledProfileReadOnly } from './sync-profile-read';
 import { probeCloudFilesAncestorAsync, probeProfileFileSafetyAsync } from '../main/electron-user-data';
@@ -231,6 +234,8 @@ export interface HeadlessSyncRuntime {
   preview(request: SyncPlanRequest): Promise<{ status: 'ready'; planId: string; planRevision: number; expiresAt: number; eligibleItems: number; plan: SyncPlan } | { status: 'busy' }>;
 /** Current proven remote index revision, or null when it cannot be proven (locked/invalid/gone/root-changed/closed). */
   currentRemoteVersion(): Promise<number | null>;
+  /** Deletes journaled orphan parts still unreferenced by the freshest remote index; failures stay journaled for the next sweep. */
+  sweepOrphanDeletes(): Promise<void>;
   start(planId: string, planRevision: number): Promise<SyncJobStartResult>;
   getStatus(jobId: string): SyncJobSnapshot | null;
   cancel(jobId: string): SyncJobSnapshot | null;
@@ -271,32 +276,82 @@ function boundedJson(filePath: string): IndexJson | null {
 }
 
 /**
- * Deletes parts that a confirmed publication (or a definitive conflict) left
- * unreferenced. Failures are logged and retained parts stay reported; the
- * publication outcome itself never changes because reaping failed.
+ * Journals parts that a confirmed publication (or a definitive conflict) left
+ * unreferenced, WITHOUT deleting them inline. Deleting against the publication
+ * snapshot races a concurrent writer: Telegram has no server-side CAS on the
+ * index, so a part live in a newer remote index could be erased. Orphans are
+ * cheap and reversible; a wrong delete is not. The later sweep
+ * ({@link sweepHeadlessOrphans}) re-derives the reference from the freshest
+ * remote index at sweep time, which is safe by construction. Journal failures
+ * are logged loudly and never change the publication outcome.
  */
-export async function reapHeadlessParts(
-  telegram: HeadlessTelegram,
+export async function journalHeadlessOrphans(
   tempDir: string,
-  referenceJson: IndexJson,
   candidates: readonly IndexPart[],
   log: (...args: unknown[]) => void,
 ): Promise<void> {
   if (!candidates.length) return;
+  try {
+    await new OrphanDeleteJournal(path.join(tempDir, 'checkpoints'), log).record(candidates);
+  } catch (err) {
+    log('headless: NÃO consegui jornalizar partes órfãs; retenção registrada para sweep posterior:', err instanceof Error ? err.message : String(err));
+  }
+}
+
+/**
+ * Sweeps journaled orphan parts against a FRESH remote reference: deletes only
+ * candidates still unreferenced by the newest remote index, discards successful
+ * entries from the journal, and keeps failures for the next sweep. Never throws
+ * for delete/journal failures (publication outcomes must not depend on cleanup).
+ */
+export async function sweepHeadlessOrphans(
+  telegram: HeadlessTelegram,
+  tempDir: string,
+  freshReferenceJson: IndexJson,
+  log: (...args: unknown[]) => void,
+): Promise<void> {
+  const journal = new OrphanDeleteJournal(path.join(tempDir, 'checkpoints'), log);
+  let journaled: IndexPart[];
+  try {
+    journaled = await journal.load();
+  } catch (err) {
+    log('headless: sweep de órfãos não leu o journal:', err instanceof Error ? err.message : String(err));
+    return;
+  }
+  if (!journaled.length) return;
   if (typeof telegram.deleteMessages !== 'function') {
-    log(`headless: deleção de partes substituídas indisponível (deleteMessages ausente); ${candidates.length} parte(s) retidas para reaper posterior.`);
+    log(`headless: sweep adiado (deleteMessages ausente); ${journaled.length} parte(s) retidas no journal.`);
     return;
   }
   try {
     const referenceIndex = new IndexStore(path.join(tempDir, 'headless-reap-index.json'));
-    referenceIndex.fromJSON(referenceJson);
+    referenceIndex.fromJSON(freshReferenceJson);
     const storage = { deleteMessages: telegram.deleteMessages } as unknown as WebdavStorage;
-    const failedParts = await deleteOrphanParts(storage, referenceIndex, log, [...candidates]);
+    const failedParts = await deleteOrphanParts(storage, referenceIndex, log, journaled);
+    // deleteOrphanParts returns ONLY failures; "not failed" includes parts it
+    // deliberately kept because the fresh reference still uses them. Discard
+    // from the journal only parts actually deleted (attempted + not failed):
+    // still-referenced candidates must stay journaled for a later sweep.
+    const attemptedTags = new Set(
+      journaled.filter((part) => !(part.chat && !part.dono) && !referenceIndex.usedTags().has(partTag(part)))
+        .map((part) => partTag(part)),
+    );
+    const failedTags = new Set(failedParts.map((part) => partTag(part)));
+    const succeededParts = journaled.filter(
+      (part) => attemptedTags.has(partTag(part)) && !failedTags.has(partTag(part)),
+    );
+    if (succeededParts.length) {
+      try {
+        await journal.discard(succeededParts);
+      } catch (err) {
+        log('headless: sweep não atualizou o journal:', err instanceof Error ? err.message : String(err));
+      }
+    }
     if (failedParts.length > 0) {
-      log(`headless: ${failedParts.length} parte(s) substituídas não foram apagadas; retenção registrada para reaper posterior.`);
+      log(`headless: sweep: ${failedParts.length} parte(s) seguem retidas para a próxima varredura.`);
     }
   } catch (err) {
-    log('headless: reaper de partes substituídas falhou:', err instanceof Error ? err.message : String(err));
+    log('headless: sweep de órfãos falhou:', err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -574,10 +629,10 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
     for (let attempt = 0; attempt < 3; attempt++) {
       const plan = planPublication(currentRemoteJson, touchedList);
       if (plan.status === 'conflict') {
-        // Definitive conflict: our uploaded parts were never published; reap them
-        // against the remote index that caused the conflict. Ambiguous outcomes
-        // below retain everything.
-        await reapHeadlessParts(opts.telegram, opts.tempDir, currentRemoteJson, touchedList.flatMap((item) => item.uploadedNode.parts ?? []), log);
+        // Definitive conflict: our uploaded parts were never published. Journal
+        // them for the sweep (never delete inline against this snapshot: the
+        // remote may already have advanced). Ambiguous outcomes retain all.
+        await journalHeadlessOrphans(opts.tempDir, touchedList.flatMap((item) => item.uploadedNode.parts ?? []), log);
         return { status: 'conflict', path: plan.path, reason: plan.reason };
       }
 
@@ -604,7 +659,10 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
         const replacedParts = (currentRemoteJson.nodes ?? [])
           .filter((node) => plan.touchedPaths.includes(node.path))
           .flatMap((node) => node.parts ?? []);
-        await reapHeadlessParts(opts.telegram, opts.tempDir, plan.json, replacedParts, log);
+        // Journal only: deleting here against plan.json would race a writer that
+        // published after our verify and re-referenced these parts. The sweep
+        // re-reads the freshest remote index before deleting anything.
+        await journalHeadlessOrphans(opts.tempDir, replacedParts, log);
         return { status: 'published', msgId, touchedPaths: plan.touchedPaths };
       }
       if (verify.locked || !verify.data || !Array.isArray(verify.data.nodes)) {
@@ -660,6 +718,20 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
         return (await fetchRemote()).msgId;
       } catch {
         return null;
+      }
+    },
+    async sweepOrphanDeletes() {
+      if (closed) return;
+      try {
+        await assertRootIdentity();
+        const fresh = await opts.telegram.findLatestIndex(null, masterKey);
+        if (!fresh || fresh.locked || !fresh.data || !Array.isArray(fresh.data.nodes)) {
+          log('headless: sweep adiado (índice remoto não provado); órfãos retidos no journal.');
+          return;
+        }
+        await sweepHeadlessOrphans(opts.telegram, opts.tempDir, fresh.data, log);
+      } catch (error) {
+        log('headless: sweep de órfãos falhou:', errorCode(error));
       }
     },
     close,
@@ -925,6 +997,15 @@ async function createHeadlessUploadRuntimeImpl(
       'Headless execute requires probe-validated base/local index snapshots; by-name profile reads are preview-only.',
     );
   }
+  // Explicit-key shape is validated before any root probe: a malformed explicit
+  // key is a caller/configuration error with its own typed code, and must win
+  // over the sync-root safety code when both would fail. Fail-closed is kept:
+  // a malformed key never proceeds, it only errors earlier and more precisely.
+  // Profile-sourced keys keep their existing surface below (no explicit key
+  // supplied means nothing to shape-check here).
+  if (opts.masterKey && opts.masterKey.length !== cryptoMod.KEY_SIZE) {
+    throw new HeadlessSyncBlockedError('headless-master-key-required', 'A valid master key (explicit or installed profile) is required for headless sync.');
+  }
   const { root, identity } = await assertHeadlessSyncRoot(opts.canonicalSyncRoot, {
     lstat: (target) => fs.promises.lstat(target),
     probe: (target) => probeCloudFilesAncestorAsync(target),
@@ -1028,8 +1109,8 @@ async function createHeadlessUploadRuntimeImpl(
       getVaultEpoch: () => 1,
       getPartSizeMib: () => opts.partSizeMib,
       checkpointDir: path.join(tempDir, 'checkpoints'),
-      // Retain replaced Telegram parts during PUT; finalize reaps them only after
-      // publication is confirmed (see reapHeadlessParts).
+      // Retain replaced Telegram parts during PUT; finalize journals them after
+      // publication is confirmed and the sweep deletes against a fresh reference.
       preserveReplacedParts: true,
       log,
     });
