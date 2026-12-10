@@ -15,12 +15,15 @@ import { dispatchMethod } from './router';
 
 /** Quiet window after the last transfer before the cache is re-evaluated. */
 const DEFAULT_RECLAIM_DEBOUNCE_MS = 8000;
+/** Bounded drain for in-flight transfers on close(). After this, remaining sockets abort named. */
+const DEFAULT_CLOSE_DRAIN_MS = 5000;
 import { isAuthorized, rawPathname, stripTokenPrefix } from './paths';
 import { ERROR_STATUS_MAP } from './constants';
 import type {
   DavRequest,
   DriveContext,
   DriveHooks,
+  DriveServerCloseOptions,
   DriveServerOptions,
   ErrorLike,
   TransferControl,
@@ -28,6 +31,12 @@ import type {
   TransferTracker,
   WebdavStorage,
 } from './types';
+
+function resolveCloseDrainMs(candidate: unknown, fallback = DEFAULT_CLOSE_DRAIN_MS): number {
+  const n = Number(candidate);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return Math.min(n, 60000);
+}
 
 async function handleRequest(ctx: DriveContext, req: IncomingMessage, res: ServerResponse): Promise<void> {
   ctx.lastRequestAt = Date.now();
@@ -76,6 +85,8 @@ export class DriveServer implements DriveContext {
   private _reclaimTimer: ReturnType<typeof setTimeout> | null;
   private _reclaimHook: ((reason: 'upload' | 'download') => void) | null;
   private _reclaimDebounceMs: number;
+  private _closeDrainMs: number;
+  private _drainWaiters: Array<() => void>;
 
   constructor({
     index,
@@ -96,6 +107,7 @@ export class DriveServer implements DriveContext {
     partRetryParkMs,
     downloadIdleTimeoutMs,
     reclaimDebounceMs,
+    closeDrainTimeoutMs,
   }: DriveServerOptions) {
     this.index = index;
     this.hooks = hooks || {};
@@ -113,6 +125,8 @@ export class DriveServer implements DriveContext {
     this._reclaimTimer = null;
     this._reclaimHook = null;
     this._reclaimDebounceMs = Math.max(0, Number(reclaimDebounceMs) || DEFAULT_RECLAIM_DEBOUNCE_MS);
+    this._closeDrainMs = resolveCloseDrainMs(closeDrainTimeoutMs);
+    this._drainWaiters = [];
     this.requestCacheReclaim = (reason: 'upload' | 'download'): void => this._scheduleReclaim(reason);
     this.getMasterKey = typeof getMasterKey === 'function' ? getMasterKey : () => null;
     this.getVaultEpoch = typeof getVaultEpoch === 'function' ? getVaultEpoch : () => 0;
@@ -261,6 +275,10 @@ export class DriveServer implements DriveContext {
     this._transferControls.delete(tracker.id);
     this.active.delete(tracker.id);
     this.onActivity();
+    if (this.active.size === 0 && this._drainWaiters.length > 0) {
+      const waiters = this._drainWaiters.splice(0);
+      for (const wake of waiters) wake();
+    }
   }
 
   _listenOnce(port: number): Promise<number> {
@@ -308,13 +326,67 @@ export class DriveServer implements DriveContext {
     return this.start(port);
   }
 
-  close(): Promise<void> {
-    return new Promise((resolve) => {
-      if (!this.server) return resolve();
-      const srv = this.server;
-      this.server = null;
-      this.port = 0;
+  /**
+   * Bounded-drain shutdown (contrato ServerClose): stop accepting new
+   * connections, drop idle keep-alive at once, give in-flight transfers up
+   * to the drain bound to finish undisturbed, then abort the rest named.
+   */
+  async close(options?: DriveServerCloseOptions): Promise<void> {
+    const srv = this.server;
+    if (!srv) return;
+    this.server = null;
+    this.port = 0;
+    if (this._reclaimTimer) {
+      clearTimeout(this._reclaimTimer);
+      this._reclaimTimer = null;
+    }
+
+    // srv.close() stops accepting and resolves when every connection ends;
+    // that callback is the backstop, the drain below paces it.
+    const closed = new Promise<void>((resolve) => {
       srv.close(() => resolve());
+    });
+    srv.closeIdleConnections();
+
+    if (this.active.size > 0) {
+      const drainMs = resolveCloseDrainMs(options?.drainTimeoutMs, this._closeDrainMs);
+      const drained = await this._waitForDrain(drainMs);
+      if (!drained) {
+        let aborted = 0;
+        srv.closeIdleConnections();
+        // ponytail: Node nao expoe contagem de sockets ativos; o n nomeado e
+        // o de transferencias em voo, nao o de sockets. Upgrade: rastrear
+        // sockets via 'connection' se o log precisar do n exato de sockets.
+        aborted = this.active.size;
+        srv.closeAllConnections();
+        this.log(
+          `ServerClose drain excedido (${drainMs}ms): ${aborted} transferência(s) em voo abortada(s) no fechamento.`,
+        );
+      } else {
+        // Transfers that just finished may have left keep-alive sockets idle;
+        // drop them so the close callback is not held by the 30s timeout.
+        srv.closeIdleConnections();
+      }
+    }
+
+    await closed;
+  }
+
+  /** Resolves true when in-flight transfers empty, false when the bound hits. */
+  private _waitForDrain(ms: number): Promise<boolean> {
+    if (this.active.size === 0) return Promise.resolve(true);
+    if (ms <= 0) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => {
+        this._drainWaiters = this._drainWaiters.filter((w) => w !== wake);
+        resolve(false);
+      }, ms);
+      if (typeof timer.unref === 'function') timer.unref();
+      const wake = (): void => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      this._drainWaiters.push(wake);
     });
   }
 

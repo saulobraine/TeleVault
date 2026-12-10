@@ -99,6 +99,13 @@ export interface DriveServerOptions {
   downloadIdleTimeoutMs?: number;
   /** Debounce (ms) before the post-transfer cache reclaim runs. Default 8000. */
   reclaimDebounceMs?: number;
+  /** Bounded drain (ms) for in-flight transfers on close(). Default 5000. */
+  closeDrainTimeoutMs?: number;
+}
+
+/** Options for {@link DriveServer.close}: per-call override of the drain bound. */
+export interface DriveServerCloseOptions {
+  drainTimeoutMs?: number;
 }
 
 /** Per-part upload progress state for the Transferências accordion. */
