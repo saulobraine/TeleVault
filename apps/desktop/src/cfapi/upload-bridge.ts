@@ -302,6 +302,8 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
       : requestTimeoutMs(this._timeoutMs, opts.contentLength);
     return new Promise<HttpResult>((resolve, reject) => {
       let settled = false;
+      let bodyStarted = false;
+      let tapChunks = 0;
       let idleTimer: ReturnType<typeof setTimeout> | null = null;
       let capTimer: ReturnType<typeof setTimeout> | null = null;
       const clearTimers = (): void => {
@@ -349,8 +351,8 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         (res) => {
           const chunks: Buffer[] = [];
           res.on('data', (chunk: Buffer) => {
-            // A response arriving also proves the exchange is alive.
-            if (opts.stream) armIdle();
+            // Apos o corpo iniciar, resposta renova; nunca arma sozinha.
+            if (opts.stream && bodyStarted && idleTimer) armIdle();
             chunks.push(chunk);
           });
           res.on('end', () => finish(resolve, {
@@ -368,17 +370,29 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         return;
       }
       armCap();
-      armIdle();
-      // Renew on REAL request bytes. A 'data' listener on the source does not
-      // fire reliably: pipeline() puts the readable in paused mode, so the
-      // observer silently stops — a slow-but-progressing upload then dies at
-      // the first idle window. A Transform in the pipe sees every chunk the
-      // pipeline actually moves, without touching backpressure semantics.
+      // Contrato do idle (deliberacao Maestro/Onyx + Watchtower): o idle
+      // arma SOMENTE com chunk real sustentado do tap. Corpo nao iniciado
+      // (PUT legitimo atras da licenca de cripto/slot) nunca arma — quem
+      // cobre esse regime e o backstop total acima. O 1o chunk so marca:
+      // a rajada inicial do kernel com o servidor gateado entrega
+      // exatamente este chunk sem drenagem util (medido).
       const progressTap = new Transform({
         transform(chunk: Buffer, _enc: BufferEncoding, cb: (err?: Error | null, data?: Buffer) => void) {
-          armIdle();
+          tapChunks++;
+          if (!bodyStarted) {
+            bodyStarted = true;
+          } else {
+            armIdle();
+          }
           cb(null, chunk);
         },
+      });
+      req.on('drain', () => {
+        // Drain renova apos o inicio; arma somente quando o tap ja viu
+        // chunk sustentado (>=2) — a rajada gateada gera drain@~13ms com
+        // tap=1 e nao pode armar (medido).
+        if (bodyStarted && tapChunks >= 2) armIdle();
+        else if (idleTimer) armIdle();
       });
       progressTap.on('error', (e: Error) => fail(e));
       // pipeline destroys both ends on either error, so a timeout never leaks the fd.
