@@ -77,7 +77,7 @@ interface StatsState {
   dirs: number;
 }
 
-type UpdateState = 'idle' | 'checking' | 'downloading' | 'downloaded' | 'error' | 'unavailable';
+type UpdateState = 'idle' | 'checking' | 'downloading' | 'downloaded' | 'error' | 'unavailable' | 'disabled';
 
 interface UpdateStatusState {
   state: UpdateState;
