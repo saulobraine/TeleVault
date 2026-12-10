@@ -32,6 +32,7 @@ function makeCoordinator(cfg) {
   };
   const index = {
     meta: { sync: { chats: {} }, pastas: {} },
+    liveMeta() { return this.meta; },
     stats: () => ({ files: 0 }),
     toJSON: () => ({ rev: 0 }),
     changed() {},

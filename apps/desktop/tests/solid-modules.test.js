@@ -114,6 +114,7 @@ test('VaultManager gerencia ciclo sem-cofre -> desbloqueado -> bloqueado e zera 
   let cfg = {};
   const index = {
     meta: {},
+    liveMeta() { return this.meta; },
     changed() {},
     saveNow() {},
     async flushSave() {},
@@ -186,7 +187,7 @@ test('TelemetryCollector resume índice, transferências, categorias e projeta a
     dataDir: dir,
     cacheDir: dir,
     cacheSizeGB: 5,
-    index: { nodes },
+    index: { allNodes: () => [...nodes.values()] },
     status: 'montado',
     tg: { getDcId: () => 4, lastPingMs: 42 },
     webdavServer: { active, _uploadQueue: [{}] },
