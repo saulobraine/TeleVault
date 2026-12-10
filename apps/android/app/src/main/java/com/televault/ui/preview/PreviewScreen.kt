@@ -150,12 +150,13 @@ fun PreviewScreen(
             }
 
             state.error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                ErrorState(message = state.error!!, onRetry = viewModel::retry)
+                ErrorState(message = state.error ?: "erro desconhecido", onRetry = viewModel::retry)
             }
 
             state.item != null -> {
+                val previewItem = state.item ?: return@Box
                 PreviewChrome(
-                    item = state.item!!,
+                    item = previewItem,
                     state = state,
                     zoomIn = viewModel::zoomIn,
                     zoomOut = viewModel::zoomOut,
@@ -167,9 +168,9 @@ fun PreviewScreen(
                     toggleChrome = viewModel::toggleChrome,
                     seek = viewModel::seek,
                     onPinch = { dx, dy, factor -> viewModel.panBy(dx, dy); viewModel.pinchZoom(factor) },
-                    onShare = { shareItem(state.item!!) },
-                    onDownload = { downloadItem(state.item!!) },
-                    onCopyMsgId = { copyMsgId(state.item!!) },
+                    onShare = { shareItem(previewItem) },
+                    onDownload = { downloadItem(previewItem) },
+                    onCopyMsgId = { copyMsgId(previewItem) },
                     onClose = onClose,
                 )
             }
@@ -408,7 +409,7 @@ private fun PdfSurface(item: PreviewItem, page: Int) {
                 )
             }
             bitmap != null -> Image(
-                bitmap = bitmap!!,
+                bitmap = bitmap ?: return@Box,
                 contentDescription = "Página " + page + " do PDF",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Fit,
