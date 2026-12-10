@@ -274,7 +274,7 @@ private fun AuditLevel.color(): Color = when (this) {
     AuditLevel.Info -> TeleVaultColors.AccentCyan
     AuditLevel.Warn -> TeleVaultColors.Warning
     AuditLevel.Error -> TeleVaultColors.Error
-    AuditLevel.Critical -> Color(0xFFFF6B6B)
+    AuditLevel.Critical -> TeleVaultColors.AuditCritical
 }
 
 private fun AuditLevel.icon(): ImageVector = when (this) {

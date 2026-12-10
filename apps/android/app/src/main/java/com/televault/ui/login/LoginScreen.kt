@@ -78,6 +78,7 @@ import com.televault.ui.components.SubCard
 import com.televault.ui.components.TeleVaultButton
 import com.televault.ui.components.TeleVaultTextField
 import com.televault.ui.components.Tone
+import com.televault.telegram.TelegramPortFactory
 import com.televault.ui.components.TeleVaultBadge
 import com.televault.ui.theme.TeleVaultColors
 import com.televault.ui.theme.TeleVaultShapes
@@ -94,7 +95,15 @@ fun LoginScreen(
     onLoginSuccess: () -> Unit,
     viewModel: LoginViewModel = viewModel(),
 ) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val realViewModel: LoginViewModel = viewModel(
+        key = "login-real",
+        factory = LoginViewModel.factory(
+            portProvider = { TelegramPortFactory.create(context) },
+        ),
+    )
+    val loginViewModel = if (realViewModel.effectivePort != null) realViewModel else viewModel
+    val state by loginViewModel.uiState.collectAsStateWithLifecycle()
     var phone by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
     var password2fa by rememberSaveable { mutableStateOf("") }
@@ -138,7 +147,7 @@ fun LoginScreen(
                             showCountryPicker = showCountryPicker,
                             onShowCountryPicker = { showCountryPicker = true },
                             onDismissCountryPicker = { showCountryPicker = false },
-                            viewModel = viewModel,
+                            viewModel = loginViewModel,
                             onLoginSuccess = onLoginSuccess,
                         )
                     }
@@ -164,7 +173,7 @@ fun LoginScreen(
                             showCountryPicker = showCountryPicker,
                             onShowCountryPicker = { showCountryPicker = true },
                             onDismissCountryPicker = { showCountryPicker = false },
-                        viewModel = viewModel,
+                        viewModel = loginViewModel,
                         onLoginSuccess = onLoginSuccess,
                     )
                 }

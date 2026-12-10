@@ -1,0 +1,240 @@
+diff --git a/apps/android/app/src/main/AndroidManifest.xml b/apps/android/app/src/main/AndroidManifest.xml
+index 5684926..788d267 100644
+--- a/apps/android/app/src/main/AndroidManifest.xml
++++ b/apps/android/app/src/main/AndroidManifest.xml
+@@ -2,6 +2,8 @@
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:tools="http://schemas.android.com/tools">
+ 
++    <uses-feature android:name="android.hardware.camera" android:required="false" />
++
+     <!-- Permissions -->
+     <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+@@ -42,7 +44,7 @@
+             </intent-filter>
+ 
+             <!-- Deep links -->
+-            <intent-filter android:autoVerify="true">
++            <intent-filter>
+                 <action android:name="android.intent.action.VIEW" />
+                 <category android:name="android.intent.category.DEFAULT" />
+                 <category android:name="android.intent.category.BROWSABLE" />
+diff --git a/apps/android/app/src/main/java/com/televault/ui/audit/AuditScreen.kt b/apps/android/app/src/main/java/com/televault/ui/audit/AuditScreen.kt
+index 1aa43f9..0d58936 100644
+--- a/apps/android/app/src/main/java/com/televault/ui/audit/AuditScreen.kt
++++ b/apps/android/app/src/main/java/com/televault/ui/audit/AuditScreen.kt
+@@ -274,7 +274,7 @@ private fun AuditLevel.color(): Color = when (this) {
+     AuditLevel.Info -> TeleVaultColors.AccentCyan
+     AuditLevel.Warn -> TeleVaultColors.Warning
+     AuditLevel.Error -> TeleVaultColors.Error
+-    AuditLevel.Critical -> Color(0xFFFF6B6B)
++    AuditLevel.Critical -> TeleVaultColors.AuditCritical
+ }
+ 
+ private fun AuditLevel.icon(): ImageVector = when (this) {
+diff --git a/apps/android/app/src/main/java/com/televault/ui/drive/DriveScreen.kt b/apps/android/app/src/main/java/com/televault/ui/drive/DriveScreen.kt
+index 53507ff..e9f58c7 100644
+--- a/apps/android/app/src/main/java/com/televault/ui/drive/DriveScreen.kt
++++ b/apps/android/app/src/main/java/com/televault/ui/drive/DriveScreen.kt
+@@ -834,9 +834,9 @@ private fun DriveItem.icon(): ImageVector = when (kind) {
+ private fun DriveItem.tint(): Color = when (kind) {
+     DriveKind.Folder -> TeleVaultColors.AccentCyan
+     DriveKind.Image -> TeleVaultColors.AccentMint
+-    DriveKind.Video -> Color(0xFFB39DFF)
++    DriveKind.Video -> TeleVaultColors.KindVideo
+     DriveKind.Pdf -> TeleVaultColors.Error
+-    DriveKind.Audio -> Color(0xFFFFC46B)
+-    DriveKind.Archive -> Color(0xFF9AA4AE)
+-    DriveKind.Other -> Color(0xFF9AA4AE)
++    DriveKind.Audio -> TeleVaultColors.KindAudio
++    DriveKind.Archive -> TeleVaultColors.NeutralMuted
++    DriveKind.Other -> TeleVaultColors.NeutralMuted
+ }
+diff --git a/apps/android/app/src/main/java/com/televault/ui/login/LoginScreen.kt b/apps/android/app/src/main/java/com/televault/ui/login/LoginScreen.kt
+index c45e5ce..9cd2a19 100644
+--- a/apps/android/app/src/main/java/com/televault/ui/login/LoginScreen.kt
++++ b/apps/android/app/src/main/java/com/televault/ui/login/LoginScreen.kt
+@@ -78,6 +78,7 @@ import com.televault.ui.components.SubCard
+ import com.televault.ui.components.TeleVaultButton
+ import com.televault.ui.components.TeleVaultTextField
+ import com.televault.ui.components.Tone
++import com.televault.telegram.TelegramPortFactory
+ import com.televault.ui.components.TeleVaultBadge
+ import com.televault.ui.theme.TeleVaultColors
+ import com.televault.ui.theme.TeleVaultShapes
+@@ -94,7 +95,15 @@ fun LoginScreen(
+     onLoginSuccess: () -> Unit,
+     viewModel: LoginViewModel = viewModel(),
+ ) {
+-    val state by viewModel.uiState.collectAsStateWithLifecycle()
++    val context = LocalContext.current
++    val realViewModel: LoginViewModel = viewModel(
++        key = "login-real",
++        factory = LoginViewModel.factory(
++            portProvider = { TelegramPortFactory.create(context) },
++        ),
++    )
++    val loginViewModel = if (realViewModel.effectivePort != null) realViewModel else viewModel
++    val state by loginViewModel.uiState.collectAsStateWithLifecycle()
+     var phone by rememberSaveable { mutableStateOf("") }
+     var code by rememberSaveable { mutableStateOf("") }
+     var password2fa by rememberSaveable { mutableStateOf("") }
+@@ -138,7 +147,7 @@ fun LoginScreen(
+                             showCountryPicker = showCountryPicker,
+                             onShowCountryPicker = { showCountryPicker = true },
+                             onDismissCountryPicker = { showCountryPicker = false },
+-                            viewModel = viewModel,
++                            viewModel = loginViewModel,
+                             onLoginSuccess = onLoginSuccess,
+                         )
+                     }
+@@ -164,7 +173,7 @@ fun LoginScreen(
+                             showCountryPicker = showCountryPicker,
+                             onShowCountryPicker = { showCountryPicker = true },
+                             onDismissCountryPicker = { showCountryPicker = false },
+-                        viewModel = viewModel,
++                        viewModel = loginViewModel,
+                         onLoginSuccess = onLoginSuccess,
+                     )
+                 }
+diff --git a/apps/android/app/src/main/java/com/televault/ui/login/LoginViewModel.kt b/apps/android/app/src/main/java/com/televault/ui/login/LoginViewModel.kt
+index 365dc06..bf29c6c 100644
+--- a/apps/android/app/src/main/java/com/televault/ui/login/LoginViewModel.kt
++++ b/apps/android/app/src/main/java/com/televault/ui/login/LoginViewModel.kt
+@@ -1,7 +1,9 @@
+ package com.televault.ui.login
+ 
+ import androidx.lifecycle.ViewModel
++import androidx.lifecycle.ViewModelProvider
+ import androidx.lifecycle.viewModelScope
++import com.televault.app.BuildConfig
+ import com.televault.telegram.SendCodeResult
+ import com.televault.telegram.SignInResult
+ import com.televault.telegram.TelegramPort
+@@ -20,10 +22,24 @@ import kotlinx.coroutines.launch
+  */
+ class LoginViewModel(
+     private val telegramPort: TelegramPort? = null,
+-    private val apiId: Int = 0,
+-    private val apiHash: String = "",
++    private val apiId: Int = BuildConfig.TELEGRAM_API_ID,
++    private val apiHash: String = BuildConfig.TELEGRAM_API_HASH,
+ ) : ViewModel() {
+ 
++    val effectivePort: TelegramPort? get() = telegramPort
++
++    companion object {
++        fun factory(
++            portProvider: () -> TelegramPort? = { null },
++        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
++            @Suppress("UNCHECKED_CAST")
++            override fun <T : ViewModel> create(modelClass: Class<T>): T {
++                require(LoginViewModel::class.java.isAssignableFrom(modelClass))
++                return LoginViewModel(telegramPort = portProvider()) as T
++            }
++        }
++    }
++
+     sealed interface UiState {
+         data object Idle : UiState
+         data object SendingCode : UiState
+diff --git a/apps/android/app/src/main/java/com/televault/ui/preview/PreviewScreen.kt b/apps/android/app/src/main/java/com/televault/ui/preview/PreviewScreen.kt
+index 8037159..4fcb553 100644
+--- a/apps/android/app/src/main/java/com/televault/ui/preview/PreviewScreen.kt
++++ b/apps/android/app/src/main/java/com/televault/ui/preview/PreviewScreen.kt
+@@ -135,7 +135,7 @@ fun PreviewScreen(
+     Box(
+         modifier = Modifier
+             .fillMaxSize()
+-            .background(Color(0xFF000000)),
++            .background(TeleVaultColors.PreviewBackground),
+     ) {
+         SnackbarHost(
+             hostState = snackbar,
+@@ -253,7 +253,7 @@ private fun PreviewTopBar(
+     Row(
+         modifier = Modifier
+             .fillMaxWidth()
+-            .background(Color(0xCC0A0E15))
++            .background(TeleVaultColors.PreviewBarBackground)
+             .systemBarsPadding()
+             .padding(horizontal = 8.dp, vertical = 8.dp),
+         verticalAlignment = Alignment.CenterVertically,
+@@ -467,7 +467,7 @@ private fun PreviewControls(
+     Column(
+         modifier = Modifier
+             .fillMaxWidth()
+-            .background(Color(0xCC0A0E15))
++            .background(TeleVaultColors.PreviewBarBackground)
+             .systemBarsPadding()
+             .padding(horizontal = 16.dp, vertical = 12.dp),
+         verticalArrangement = Arrangement.spacedBy(12.dp),
+diff --git a/apps/android/app/src/main/java/com/televault/ui/theme/Color.kt b/apps/android/app/src/main/java/com/televault/ui/theme/Color.kt
+index 15b7521..9947ac0 100644
+--- a/apps/android/app/src/main/java/com/televault/ui/theme/Color.kt
++++ b/apps/android/app/src/main/java/com/televault/ui/theme/Color.kt
+@@ -110,6 +110,13 @@ object TeleVaultColors {
+     val Scrim = Color.Black.copy(alpha = 0.5f)
+     val ModalBottomSheetBackground = Tonal1
+     val TooltipBackground = Tonal4
++
++    val PreviewBackground = Color.Black
++    val PreviewBarBackground = Tonal0.copy(alpha = 0.8f)
++    val KindVideo = Color(0xFFB39DFF)
++    val KindAudio = Color(0xFFFFC46B)
++    val NeutralMuted = Color(0xFF9AA4AE)
++    val AuditCritical = Color(0xFFFF6B6B)
+ }
+ 
+ /**
+diff --git a/apps/android/app/src/main/java/com/televault/ui/theme/Theme.kt b/apps/android/app/src/main/java/com/televault/ui/theme/Theme.kt
+index e7ed0fa..6750b8d 100644
+--- a/apps/android/app/src/main/java/com/televault/ui/theme/Theme.kt
++++ b/apps/android/app/src/main/java/com/televault/ui/theme/Theme.kt
+@@ -107,7 +107,7 @@ val TeleVaultLightScheme = lightColorScheme(
+     onSurface = Color(0xFF111820),
+     surfaceVariant = Color(0xFFE6EBF0),
+     onSurfaceVariant = Color(0xFF444C55),
+-    outline = Color(0xFF9AA4AE),
++    outline = TeleVaultColors.NeutralMuted,
+     outlineVariant = Color(0xFFD3DAE1),
+     surfaceContainer = Color(0xFFF1F5F9),
+     surfaceContainerLow = Color(0xFFF7FAFC),
+diff --git a/apps/android/app/src/main/java/com/televault/ui/theme/Typography.kt b/apps/android/app/src/main/java/com/televault/ui/theme/Typography.kt
+index 147ee7a..3c69a9c 100644
+--- a/apps/android/app/src/main/java/com/televault/ui/theme/Typography.kt
++++ b/apps/android/app/src/main/java/com/televault/ui/theme/Typography.kt
+@@ -11,12 +11,16 @@ import com.televault.app.R
+ /**
+  * TeleVault Design System — Tipografia.
+  *
+- * Material 3 Type Scale (Roboto/system) + JetBrains Mono bundled em
+- * res/font/jetbrains_mono_regular.ttf. Nenhum CDN: tudo offline.
++ * Material 3 Type Scale com Roboto empacotado (400/500) + JetBrains Mono
++ * bundled em res/font/jetbrains_mono_regular.ttf. Nenhum CDN: tudo offline.
+  */
+ object TeleVaultTypography {
+ 
+-    val FontFamilyDefault: FontFamily = FontFamily.Default
++    /** Roboto real empacotado (400/500) - pixel igual em todo aparelho. */
++    val FontFamilyDefault: FontFamily = FontFamily(
++        Font(R.font.roboto_regular, FontWeight.Normal),
++        Font(R.font.roboto_medium, FontWeight.Medium),
++    )
+ 
+     /** JetBrains Mono empacotada no APK (tokens técnicos, paths, hashes). */
+     val FontFamilyMono: FontFamily = FontFamily(
+diff --git a/apps/android/app/src/main/res/values/themes.xml b/apps/android/app/src/main/res/values/themes.xml
+index 0ba5f3b..b0c05ea 100644
+--- a/apps/android/app/src/main/res/values/themes.xml
++++ b/apps/android/app/src/main/res/values/themes.xml
+@@ -7,7 +7,7 @@
+         <item name="android:statusBarColor">@android:color/transparent</item>
+         <item name="android:navigationBarColor">@android:color/transparent</item>
+         <item name="android:windowLightStatusBar">false</item>
+-        <item name="android:windowLightNavigationBar">false</item>
++        <!-- windowLightNavigationBar (API 27+) em values-v27/themes.xml - lint NewApi -->
+         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+ 
+         <!-- Edge-to-edge -->

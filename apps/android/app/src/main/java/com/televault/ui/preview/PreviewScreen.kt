@@ -135,7 +135,7 @@ fun PreviewScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF000000)),
+            .background(TeleVaultColors.PreviewBackground),
     ) {
         SnackbarHost(
             hostState = snackbar,
@@ -253,7 +253,7 @@ private fun PreviewTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xCC0A0E15))
+            .background(TeleVaultColors.PreviewBarBackground)
             .systemBarsPadding()
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -467,7 +467,7 @@ private fun PreviewControls(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xCC0A0E15))
+            .background(TeleVaultColors.PreviewBarBackground)
             .systemBarsPadding()
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),

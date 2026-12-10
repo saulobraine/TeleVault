@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 27+: nav bar icons claros (dark-only). Abaixo de 27 o tema base
+         (values/themes.xml) vale sem o item — lint NewApi limpo sem elevar minSdk. -->
+    <style name="Theme.TeleVault" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>
