@@ -70,6 +70,8 @@ export class UploadPool {
   private _queue: Array<(slot: UploadSlot) => void>;
   private _waiters: Map<Promise<UploadSlot>, (slot: UploadSlot) => void>;
   private _onActivity: () => void;
+  private _cryptoInFlight = 0;
+  private _cryptoQueue: Array<() => void> = [];
 
   constructor(maxUploads: number, onActivity: () => void) {
     this.maxUploads = maxUploads;
@@ -77,6 +79,42 @@ export class UploadPool {
     this._queue = [];
     this._waiters = new Map();
     this._onActivity = onActivity;
+  }
+
+  /** Teto de cifrações simultâneas: o dobro do limite de transferências. */
+  get cryptoLimit(): number {
+    return Math.max(1, this.maxUploads * 2);
+  }
+
+  get cryptoInFlight(): number {
+    return this._cryptoInFlight;
+  }
+
+  /**
+   * License a encrypt before the upload slot exists, so a large pending queue
+   * cannot encrypt everything at once and crowd out I/O. Never waits on an
+   * upload slot: at most cryptoLimit (2x transfers) encrypt concurrently;
+   * the rest queues here, not in crypto.
+   */
+  acquireCrypto(): Promise<() => void> {
+    if (this._cryptoInFlight < this.cryptoLimit) {
+      this._cryptoInFlight++;
+      return Promise.resolve(() => this.releaseCrypto());
+    }
+    return new Promise((resolve) => {
+      this._cryptoQueue.push(() => {
+        this._cryptoInFlight++;
+        resolve(() => this.releaseCrypto());
+      });
+    });
+  }
+
+  releaseCrypto(): void {
+    if (this._cryptoInFlight > 0) this._cryptoInFlight--;
+    while (this._cryptoInFlight < this.cryptoLimit && this._cryptoQueue.length > 0) {
+      const grant = this._cryptoQueue.shift()!;
+      grant();
+    }
   }
 
   /** Pending acquire resolvers (backward-compatible queue view). */
