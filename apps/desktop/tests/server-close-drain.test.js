@@ -19,6 +19,9 @@
  *  B download em voo completa dentro do drain: nao e abortado, bytes integrais.
  *  C download que excede o drain: aborta com erro nomeado visivel ao cliente
  *     e log com o n de conexoes abortadas.
+ *  E PUT em voo que excede o drain (porte do cenario server-close-inflight
+ *     do idle-onyx, APPROVE Watchtower R2): erro visivel ao cliente, sem
+ *     onTransferComplete fantasma, sem indexar o arquivo.
  */
 
 const test = require('node:test');
@@ -28,6 +31,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { DriveServer } = require('../src/webdav/server.js');
+const { IndexStore } = require('../src/index-store.js');
 
 const TOKEN = 'drain-test-token';
 
@@ -197,4 +201,102 @@ test('D: drainTimeoutMs de construcao vale quando close() e chamado sem opcao', 
   const result = await download;
   assert.ok(result.error, 'cliente ve o abort');
   assert.ok(logs.some((l) => /abortad/i.test(l) && /drain/i.test(l)), 'abort nomeado em log');
+});
+
+/**
+ * E (porte Watchtower R2): PUT em voo + drain curto aborta sem fantasma.
+ * uploadFile pendura ate o cancelamento (res 'close' -> triggerAbort);
+ * o handlePut so commita (putFile) e emite onTransferComplete depois do
+ * upload de partes — abort no shutdown nao pode indexar nem concluir.
+ */
+test('E: PUT em voo que excede o drain aborta sem onTransferComplete fantasma nem indexacao', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-drain-put-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const index = new IndexStore(path.join(dir, 'indice.json'));
+
+  let uploadStarted = 0;
+  const storage = {
+    async *readRange() {},
+    uploadFile(localPath, name, caption, onProgress, ref, isCancelled) {
+      uploadStarted++;
+      return new Promise((resolve, reject) => {
+        const poll = setInterval(() => {
+          if (typeof isCancelled === 'function' && isCancelled()) {
+            clearInterval(poll);
+            reject(Object.assign(new Error('cancelado pelo cliente'), { code: 'ECONNABORTED' }));
+          }
+        }, 10);
+        poll.unref?.();
+      });
+    },
+    async deleteMessages() {},
+  };
+
+  const logs = [];
+  const completed = [];
+  const server = new DriveServer({
+    index,
+    storage,
+    tmpDir: path.join(dir, 'tmp'),
+    token: TOKEN,
+    log: (...args) => logs.push(args.map(String).join(' ')),
+    onTransferComplete: (ev) => completed.push(ev),
+    getMasterKey: () => Buffer.alloc(32, 9),
+    getVaultEpoch: () => 1,
+  });
+  t.after(async () => { await server.close({ drainTimeoutMs: 10 }).catch(() => {}); });
+  await server.start(0);
+
+  let putError = null;
+  let putStatus = 0;
+  let putSettled = false;
+  const putDone = new Promise((resolve) => {
+    const settle = () => {
+      if (putSettled) return;
+      putSettled = true;
+      resolve();
+    };
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port: server.port,
+        path: '/up.bin',
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Length': String(1024) },
+      },
+      (res) => {
+        putStatus = res.statusCode;
+        res.resume();
+        res.on('end', settle);
+        res.on('error', (e) => { putError = putError || e; settle(); });
+        res.on('aborted', () => { putError = putError || new Error('aborted'); settle(); });
+      },
+    );
+    req.on('error', (e) => { putError = e; settle(); });
+    req.end(Buffer.alloc(1024, 0x61));
+  });
+
+  assert.ok(
+    await waitFor(() => uploadStarted >= 1 && server.active.size >= 1),
+    'PUT entrou em voo (parte em uploadFile pendurado)',
+  );
+
+  const startedAt = Date.now();
+  await server.close({ drainTimeoutMs: 200 });
+  const elapsed = Date.now() - startedAt;
+  assert.ok(elapsed < 5000, `close() bounded com PUT pendurado (${elapsed}ms)`);
+  assert.ok(elapsed >= 150, `close() aguardou o drain antes de abortar (${elapsed}ms)`);
+
+  await Promise.race([putDone, new Promise((r) => setTimeout(r, 3000))]);
+  assert.ok(putError, `cliente PUT ve erro de conexao encerrada (status=${putStatus})`);
+  assert.equal(putStatus, 0, 'nenhum status HTTP de sucesso/commit chegou ao cliente');
+
+  // O handler observa o socket derrubado e limpa o tracker via finally.
+  assert.ok(await waitFor(() => server.active.size === 0), 'tracker do PUT liberado apos shutdown');
+  assert.equal(completed.length, 0, 'sem onTransferComplete fantasma no shutdown');
+  assert.equal(index.get('/up.bin') ?? undefined, undefined, 'PUT abortado no shutdown nao indexa o arquivo');
+  assert.ok(
+    logs.some((l) => /abortad/i.test(l) && /drain/i.test(l)),
+    `abort pos-drain nomeado em log (logs: ${JSON.stringify(logs)})`,
+  );
 });

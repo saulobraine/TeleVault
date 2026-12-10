@@ -52,6 +52,14 @@ Regressão exigida, rodadas na mesma worktree:
 
 - `webdav-put-cas` + `webdav-put-preserve` + `idle-timeout-diagnostic-onyx`
   + `cfapi-upload-bridge`: **32/32**.
+- R2 Watchtower (APPROVE, nota `Review-ServerClose-Watchtower-2026-12-10`):
+  caso E portado do `server-close-inflight` do idle-onyx para esta árvore —
+  PUT real em voo (`uploadFile` pendurado observando `isCancelled`) + drain
+  curto de 200ms ⇒ cliente vê erro de conexão encerrada e **nenhum status
+  HTTP** (`putStatus === 0`), `onTransferComplete` **não** disparado (sem
+  fantasma), `index.get('/up.bin')` segue `undefined` (nada indexado),
+  tracker liberado via `finally` do handler ao observar o socket derrubado.
+  Suíte do drain agora **5/5**; batch nomeado + drain: **37/37**.
 - `upload-stall-timeout`: cenários 1, 3, 4, 5 verdes; cenário 2 falha com
   `esperava /sem progresso/, recebeu 'tempo esgotado (limite total de
   30000 ms)'` — **reproduzido identicamente no baseline limpo**
