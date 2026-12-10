@@ -45,7 +45,6 @@ test('Fase2 H2: flood persistente lanca apos teto finito em vez de girar para se
     attempts++;
     throw floodError();
   });
-  storage._partSendTimeoutMs = 30;
   const state = { floods: 0, floodMs: 0, retries: 0 };
   await assert.rejects(
     storage._sendPartWithRetry({ filePart: 0, fileTotalParts: 2 }, state),
@@ -79,7 +78,6 @@ test('Fase2 H2: flood via code 420 sem seconds tambem respeita o teto', async ()
     err.errorMessage = 'FLOOD_WAIT';
     throw err;
   });
-  storage._partSendTimeoutMs = 30;
   const state = { floods: 0, floodMs: 0, retries: 0 };
   await assert.rejects(
     storage._sendPartWithRetry({ filePart: 0, fileTotalParts: 2 }, state),

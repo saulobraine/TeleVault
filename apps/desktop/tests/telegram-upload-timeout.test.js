@@ -14,7 +14,7 @@ test('_sendPartWithRetry aplica timeout por parte e retenta ate concluir', async
     session: '',
     log: (...args) => logs.push(args.join(' ')),
   });
-  storage._partSendTimeoutMs = 40;
+  storage.tuning = { ...storage.tuning, partSendTimeoutMs: 40 };
 
   let attempts = 0;
   let released = 0;

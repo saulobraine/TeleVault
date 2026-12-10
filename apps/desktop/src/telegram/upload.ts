@@ -50,7 +50,6 @@ declare module './storage' {
     _botTokens?: string[];
     _bots?: Array<{ id: string; name: string; token: string }>;
     _botSessionManager?: BotSessionManager | null;
-    _partSendTimeoutMs?: number;
     _mediaPoolFor(): MediaDcConnectionPool;
     _botSessionManagerFor(): BotSessionManager;
     _botPoolFor(): BotPool;
@@ -146,7 +145,7 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
       if (isCancelled && isCancelled()) throw abortUploadError();
       const sender = await botPool.senderFor(lease);
       const tSend = Date.now();
-      const timeoutMs = Math.max(10, Number(this._partSendTimeoutMs) || PART_SEND_TIMEOUT_MS);
+      const timeoutMs = Math.max(10, Number(this.tuning.partSendTimeoutMs) || PART_SEND_TIMEOUT_MS);
       await sendPartWithTimeout(sender, partReq, timeoutMs);
       const sendMs = Date.now() - tSend;
       state.lastBotName = lease.bot.name;
