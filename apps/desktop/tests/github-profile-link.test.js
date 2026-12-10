@@ -6,7 +6,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const desktopRoot = path.join(__dirname, '..');
-const read = (relativePath) => fs.readFileSync(path.join(desktopRoot, relativePath), 'utf8');
+// Normalize CRLF->LF: windows-latest checkouts materialize CRLF; [^\n] below
+// would swallow \r and multi-line regexes stay EOL-sensitive (cf. #144).
+const normalizeEol = (text) => text.replace(/\r\n/g, '\n');
+const read = (relativePath) => normalizeEol(fs.readFileSync(path.join(desktopRoot, relativePath), 'utf8'));
 
 test('statusbar GitHub link is accessible, click-only, and opens a fixed allowlisted URL', () => {
   const html = read('renderer/index.html');

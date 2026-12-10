@@ -6,7 +6,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const desktopRoot = path.join(__dirname, '..');
-const css = fs.readFileSync(path.join(desktopRoot, 'renderer', 'style.css'), 'utf8');
+// Normalize CRLF->LF: windows-latest checkouts materialize CRLF and the
+// multi-line rootBlock regex below (\n before }) would not match (cf. #144).
+const normalizeEol = (text) => text.replace(/\r\n/g, '\n');
+const css = normalizeEol(fs.readFileSync(path.join(desktopRoot, 'renderer', 'style.css'), 'utf8'));
 const authView = fs.readFileSync(path.join(desktopRoot, 'renderer', 'modules', 'auth-view.ts'), 'utf8');
 
 function ruleFor(selectorPattern) {
