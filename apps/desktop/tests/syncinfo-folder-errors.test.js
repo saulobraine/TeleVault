@@ -76,6 +76,7 @@ function fileNode(path, size) {
 function makeCoordinator({ base, local, folders }) {
   const index = {
     meta: {},
+    liveMeta() { return this.meta; },
     rev: local.rev,
     toJSON: () => structuredClone(local),
     fromJSON: () => {},
