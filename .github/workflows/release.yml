@@ -178,6 +178,10 @@ jobs:
             throw "Nenhum artefato encontrado em apps/desktop/dist/ para anexar na release $tag"
           }
           gh release upload $tag @files --clobber
+          # $ver e local ao passo "Sync package.json version"; derive da tag aqui
+          # (run 48630055614: validacao montou "TeleVault-.exe" e lancou throw com
+          # os assets completos ja anexados).
+          $ver = $tag.TrimStart('vV')
           $expected = @(
             "TeleVault-$ver.exe",
             "TeleVault-$ver-portable.exe",
