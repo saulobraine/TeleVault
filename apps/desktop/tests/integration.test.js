@@ -375,7 +375,7 @@ test('Engine importa TVKEY1 e restaura um índice remoto TVLT1 bloqueado', async
   assert.deepEqual(target.index.toJSON().meta.vault, source.index.toJSON().meta.vault);
 
   await target.index.flushSave();
-  const restored = new IndexStore(target.index.file);
+  const restored = new IndexStore(target.index.filePath());
   assert.equal(restored.load(), true);
   const node = restored.get(route);
   assert.deepEqual(node, source.index.get(route));

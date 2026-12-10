@@ -121,7 +121,7 @@ test('Fase A flag ON sem conflito: aplica document do mergeIndex discriminado', 
   assert.equal(coordinator.mergeBlocked, null);
   assert.equal(coordinator.folderErrors.snapshot(), null);
   // Meta vem do merge-meta do merge.ts (convergente com sync.ts), nao de mesclarIndices.
-  assert.deepEqual(Object.keys(index.meta.sync.chats), ['c1']);
+  assert.deepEqual(Object.keys(index.liveMeta().sync.chats), ['c1']);
 });
 
 test('Fase A flag ON com conflito de node: aborta fail-closed byte-identico', async (t) => {
@@ -168,7 +168,7 @@ test('Fase A flag ON com conflito de meta apenas: aborta e nao sobrescreve meta'
 
   assert.equal(applied, false);
   // Meta divergente NAO foi sobrescrita (nem por mergeMeta legado nem pelo remoto).
-  assert.equal(index.meta.marker, 'local');
+  assert.equal(index.liveMeta().marker, 'local');
   assert.equal(fs.readFileSync(path.join(dir, BASE_FILE), 'utf8'), baseBefore);
   assert.ok(coordinator.mergeBlocked.paths.length >= 1);
   assert.ok(coordinator.mergeBlocked.paths.some((p) => p.includes('marker')));

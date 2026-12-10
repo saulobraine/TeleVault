@@ -19,8 +19,8 @@ export async function verifyDeletedInChannel(sync: FolderChannelSync, entry: Fol
 function collectChannelOwnedParts(index: IndexStore, dirKey: string, channelId: unknown): OwnedPart[] {
   const items: OwnedPart[] = [];
   const walk = (k: string): void => {
-    for (const ck of index.children.get(k) || []) {
-      const node = index.nodes.get(ck);
+    for (const ck of index.childKeys(k) || []) {
+      const node = index.getNode(ck);
       if (!node) continue;
       if (node.type === 'dir') { walk(ck); continue; }
       for (const pt of node.parts || []) {

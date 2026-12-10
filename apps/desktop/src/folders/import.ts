@@ -10,7 +10,7 @@ import type { FolderChannelSync } from './folder-channel-sync';
 
 export function collectKnownPartTags(sync: FolderChannelSync): Set<string> {
   const known = new Set<string>();
-  for (const node of sync.index.nodes.values()) {
+  for (const node of sync.index.allNodes()) {
     if (node.type !== 'file') continue;
     for (const pt of node.parts || []) known.add(partTagKey(pt));
   }

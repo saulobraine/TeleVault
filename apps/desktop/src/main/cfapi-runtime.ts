@@ -524,7 +524,7 @@ export class CfApiRuntime {
       mtimeMs: entry.mtimeMs,
       metadataKnown: entry.placeholderKnown === true,
     }));
-    const localIndexEntries: SyncSnapshotEntry[] = [...this._engine.index.nodes.values()].map(localIndexEntryFromNode);
+    const localIndexEntries: SyncSnapshotEntry[] = this._engine.index.allNodes().map(localIndexEntryFromNode);
     const probesByPath = new Map<string, SyncMetadataProbe>();
     for (const entry of scanEntries) {
       const probe: SyncMetadataProbe = {
@@ -551,7 +551,7 @@ export class CfApiRuntime {
 
     const initialSnapshot: SyncPlannerSnapshot = {
       syncRootPath: this._cfg.syncRootPath,
-      indexRevision: this._engine.index.rev + remoteIndex.msgId,
+      indexRevision: this._engine.index.revision() + remoteIndex.msgId,
       remoteEntries,
       localEntries,
       localIndexEntries,

@@ -374,13 +374,13 @@ test('IndexStore coalesce onChange de rajadas de changed() em uma notificação 
     store.mkdirp('/pasta', true);
     let notifications = 0;
     store.setOnChange(() => { notifications += 1; });
-    const revBefore = store.rev;
+    const revBefore = store.revision();
 
     for (let i = 0; i < 100; i++) {
       store.putFile(`/pasta/arquivo-${i}.txt`, { size: 1, parts: [{ msgId: i + 1, size: 1 }] });
     }
     assert.equal(notifications, 0, 'notificação não pode disparar no meio da rajada síncrona');
-    assert.ok(store.rev - revBefore >= 100, 'rev incrementa por mudança mesmo coalescendo a notificação');
+    assert.ok(store.revision() - revBefore >= 100, 'rev incrementa por mudança mesmo coalescendo a notificação');
 
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(notifications, 1, 'rajada inteira coalesce em uma notificação');
@@ -393,7 +393,7 @@ test('IndexStore coalesce onChange de rajadas de changed() em uma notificação 
     assert.equal(notifications, 3, 'nova rajada após o tick notifica de novo');
 
     await store.saveNow();
-    assert.ok(fs.existsSync(store.file), 'saveNow continua escrevendo o índice');
+    assert.ok(fs.existsSync(store.filePath()), 'saveNow continua escrevendo o índice');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     if (store) clearTimeout(store._saveTimer);
@@ -415,15 +415,15 @@ test('saveNow assíncrono coalescido: flush persiste o último estado da rajada 
     await first;
     await second;
 
-    const saved = JSON.parse(fs.readFileSync(store.file, 'utf8'));
-    assert.equal(saved.rev, store.rev);
+    const saved = JSON.parse(fs.readFileSync(store.filePath(), 'utf8'));
+    assert.equal(saved.rev, store.revision());
     assert.ok(saved.nodes.some((n) => n.path === '/pasta/ultimo.txt'), 'flush persiste o estado mais recente da rajada');
 
-    const mtime1 = fs.statSync(store.file).mtimeMs;
+    const mtime1 = fs.statSync(store.filePath()).mtimeMs;
     await new Promise((resolve) => setTimeout(resolve, 15));
     await store.saveNow();
     await store.flushSave();
-    assert.equal(fs.statSync(store.file).mtimeMs, mtime1, 'saveNow na mesma rev não reescreve o arquivo');
+    assert.equal(fs.statSync(store.filePath()).mtimeMs, mtime1, 'saveNow na mesma rev não reescreve o arquivo');
   } finally {
     if (store) clearTimeout(store._saveTimer);
     fs.rmSync(dir, { recursive: true, force: true });
@@ -463,19 +463,19 @@ test('IndexStore.saveNow persiste mutacao in-place de node sem rev++/changed() (
     store.putFile('/pasta/doc.bin', { size: 10, parts: [{ msgId: 111, size: 10 }] });
     await store.saveNow();
     await store.flushSave();
-    const revAfterFirst = store.rev;
-    const firstSaved = JSON.parse(fs.readFileSync(store.file, 'utf8'));
+    const revAfterFirst = store.revision();
+    const firstSaved = JSON.parse(fs.readFileSync(store.filePath(), 'utf8'));
     assert.equal(firstSaved.nodes.find((n) => n.path === '/pasta/doc.bin').parts[0].msgId, 111);
 
     const node = store.get('/pasta/doc.bin');
     node.parts[0].msgId = 222;
     node.size = 99;
     node.mtime = 123456789;
-    assert.equal(store.rev, revAfterFirst, 'mutacao in-place nao incrementa rev');
+    assert.equal(store.revision(), revAfterFirst, 'mutacao in-place nao incrementa rev');
 
     await store.saveNow();
     await store.flushSave();
-    const secondSaved = JSON.parse(fs.readFileSync(store.file, 'utf8'));
+    const secondSaved = JSON.parse(fs.readFileSync(store.filePath(), 'utf8'));
     const savedNode = secondSaved.nodes.find((n) => n.path === '/pasta/doc.bin');
     assert.equal(savedNode.parts[0].msgId, 222, 'saveNow nao pode resolver sem escrever mutacao de parts sem rev++');
     assert.equal(savedNode.size, 99);
@@ -491,25 +491,25 @@ test('P2: metaSnapshot/toJSON nao vazam nested mutavel (vault/sync/pastas)', asy
   let store = null;
   try {
     store = new IndexStore(path.join(dir, 'index.json'));
-    store.meta.vault = { salt: 'aa', masterKey: 'segredo' };
-    store.meta.sync = { chats: { '1': { key: '1', on: true } }, ultimo: 1 };
-    store.meta.pastas = { '/docs': { chave: '/docs', ref: { id: 7 } } };
+    store.liveMeta().vault = { salt: 'aa', masterKey: 'segredo' };
+    store.liveMeta().sync = { chats: { '1': { key: '1', on: true } }, ultimo: 1 };
+    store.liveMeta().pastas = { '/docs': { chave: '/docs', ref: { id: 7 } } };
 
     const snap = store.metaSnapshot();
     snap.vault.salt = 'bb';
     snap.sync.chats['1'].on = false;
     snap.sync.ultimo = 999;
     snap.pastas['/docs'].ref.id = 8;
-    assert.equal(store.meta.vault.salt, 'aa', 'mutar snapshot.vault nao pode tocar o store');
-    assert.equal(store.meta.sync.chats['1'].on, true, 'mutar snapshot.sync.chats nao pode tocar o store');
-    assert.equal(store.meta.sync.ultimo, 1);
-    assert.equal(store.meta.pastas['/docs'].ref.id, 7);
+    assert.equal(store.liveMeta().vault.salt, 'aa', 'mutar snapshot.vault nao pode tocar o store');
+    assert.equal(store.liveMeta().sync.chats['1'].on, true, 'mutar snapshot.sync.chats nao pode tocar o store');
+    assert.equal(store.liveMeta().sync.ultimo, 1);
+    assert.equal(store.liveMeta().pastas['/docs'].ref.id, 7);
 
     const doc = store.toJSON();
     doc.meta.vault.salt = 'cc';
     doc.meta.sync.chats['1'].on = false;
-    assert.equal(store.meta.vault.salt, 'aa', 'mutar toJSON().meta nao pode tocar o store');
-    assert.equal(store.meta.sync.chats['1'].on, true);
+    assert.equal(store.liveMeta().vault.salt, 'aa', 'mutar toJSON().meta nao pode tocar o store');
+    assert.equal(store.liveMeta().sync.chats['1'].on, true);
     assert.equal(doc.meta.vault.masterKey, undefined, 'serializeIndex segue redigindo masterKey');
   } finally {
     if (store) clearTimeout(store._saveTimer);

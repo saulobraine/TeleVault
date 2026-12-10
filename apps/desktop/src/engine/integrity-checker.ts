@@ -107,7 +107,7 @@ export class IntegrityChecker {
     const stats = { checkedFiles: 0, encryptedFiles: 0, plainFiles: 0, checkedParts: 0 };
     const remoteGroups = new Map<string, RemoteGroup>();
 
-    for (const node of index.nodes.values()) {
+    for (const node of index.allNodes()) {
       if (node.type !== 'file') continue;
       this._inspectFileNode(node, masterKey, verificarRemoto, stats, errors, remoteGroups);
     }

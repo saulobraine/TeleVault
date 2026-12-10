@@ -11,7 +11,8 @@ function makeSync(pastas, nodesByPath = {}) {
   const calls = { createChannel: 0, ensureNoAutoDelete: 0, relocate: 0 };
   const index = {
     meta: { pastas },
-    nodes: new Map(),
+    allNodes: () => [],
+    liveMeta() { return this.meta; },
     changed() {},
     get: (p) => nodesByPath[p] || null,
     mkdirp() {},

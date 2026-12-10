@@ -91,7 +91,7 @@ export function readKdf(raw: unknown): VaultMeta | null {
 
 export function rewrapAllFileKeys(index: IndexStore, oldKey: Buffer, newKey: Buffer): [string, EncryptedEnvelope][] {
   const rewrapped: [string, EncryptedEnvelope][] = [];
-  for (const [key, node] of index.nodes.entries()) {
+  for (const [key, node] of index.nodeEntries()) {
     if (node.type !== 'file' || !node.wrappedKey) continue;
     const fileKey = cryptoMod.unwrapFileKey(oldKey, node.wrappedKey as EncryptedEnvelope, node.fileId as string);
     try {

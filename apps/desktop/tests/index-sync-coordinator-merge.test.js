@@ -14,7 +14,8 @@ function makeCoordinator({ base, local }) {
   const calls = { fromJSON: 0, saveNow: 0, changed: 0, saveConfig: 0, writeBase: null, logs: [], emits: 0, appliedJson: null };
   const index = {
     meta: {},
-    rev: local.rev,
+    liveMeta() { return this.meta; },
+    revision() { return local.rev; },
     toJSON: () => structuredClone(local),
     fromJSON: (json) => { calls.fromJSON += 1; calls.appliedJson = json; },
     saveNow: () => { calls.saveNow += 1; },

@@ -155,7 +155,7 @@ export function runBackupNow(engine: Engine): Promise<void> {
       engine.config.lastBackupMsgId = newMsgId;
       engine.saveConfig(engine.config);
       engine.syncCoordinator.writeBase(json);
-      engine.log('Índice salvo no Telegram (rev', `${engine.index.rev}).`);
+      engine.log('Índice salvo no Telegram (rev', `${engine.index.revision()}).`);
     } finally {
       engine._backingUp = false;
     }

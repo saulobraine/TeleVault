@@ -185,7 +185,7 @@ function peerForChat(chat: ChatRef): Api.TypeInputPeer {
 
 function collectChannelGroups(index: IndexStore, mainChannel: ChatRef): ChannelGroup[] {
   const groups = new Map<string, ChannelGroup>();
-  for (const node of index.nodes.values()) {
+  for (const node of index.allNodes()) {
     if (node.type !== 'file' || !Array.isArray(node.parts)) continue;
     for (const part of node.parts) {
       if (!Number.isInteger(part.msgId)) continue;
@@ -352,7 +352,7 @@ export async function migrateTtlMessages(params: MigrateParams): Promise<Migrate
       const oldId = entry.part.msgId;
       const newId = await cloneMessageWithoutTtl(params.client, group.chat, oldId, sleepFn, log);
       entry.part.msgId = newId;
-      params.index.rev++;
+      params.index.changed();
       migratedCount++;
       oldToDelete.push({ chat: group.chat, msgId: oldId });
     }

@@ -65,7 +65,7 @@ test('TelemetryCollector usa contagem em memoria do VfsDirtyDrainer e respeita t
   const baseOpts = {
     dataDir: os.tmpdir(),
     cacheDir: path.join(os.tmpdir(), 'nonexistent-tv-cache'),
-    index: { nodes: new Map() },
+    index: { allNodes: () => [] },
     status: 'montado',
     tg: null,
     webdavServer: { active: new Map(), _uploadQueue: [] },
@@ -93,7 +93,7 @@ test('TelemetryCollector preserva total real (1000 -> 997) sem cair para tamanho
   const baseOpts = {
     dataDir: os.tmpdir(),
     cacheDir: path.join(os.tmpdir(), 'nonexistent-tv-cache'),
-    index: { nodes: new Map() },
+    index: { allNodes: () => [] },
     status: 'montado',
     tg: null,
     webdavServer: { active: new Map(), _uploadQueue: [] },

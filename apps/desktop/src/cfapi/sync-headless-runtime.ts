@@ -456,7 +456,7 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
     if (!opts.rootIdentity) return null;
     try {
       const diskHash = hashEntryList('disk', disk.map((entry) => `${entry.path}|${entry.size}|${entry.mtimeMs}`));
-      const indexHash = hashEntryList('index', [...opts.index.nodes.values()].map(
+      const indexHash = hashEntryList('index', opts.index.allNodes().map(
         (node) => `${node.path}|${node.size}|${node.mtime}|${node.fileId ?? ''}|${indexNodeVersionToken(node)}`,
       ));
       const baseHash = hashEntryList('base', baseNodes.map(
@@ -496,7 +496,7 @@ export function createHeadlessRuntimeCore(opts: HeadlessRuntimeCoreOptions): Hea
       mtimeMs: entry.mtimeMs,
       metadataKnown: true,
     }));
-    const localIndexEntries: SyncSnapshotEntry[] = [...opts.index.nodes.values()]
+    const localIndexEntries: SyncSnapshotEntry[] = opts.index.allNodes()
       .filter((node) => node.path !== '/')
       .map(localIndexEntryFromNode);
     const baseEntries: SyncSnapshotEntry[] = baseNodes

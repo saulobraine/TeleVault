@@ -29,7 +29,7 @@ export class FolderChannelSync {
   log(...args: unknown[]): void { this.engine.log(...args); }
 
   folderMap(): Record<string, FolderChannelEntry> {
-    const meta = this.index.meta;
+    const meta = this.index.liveMeta();
     if (!meta.pastas || typeof meta.pastas !== 'object') meta.pastas = {};
     return meta.pastas;
   }
@@ -245,7 +245,7 @@ export class FolderChannelSync {
   _bytesUnder(dirKey: string): number {
     let bytes = 0;
     const prefix = dirKey + '/';
-    for (const node of this.index.nodes.values()) {
+    for (const node of this.index.allNodes()) {
       if (node.type === 'file' && keyOf(node.path).startsWith(prefix)) bytes += Number(node.size) || 0;
     }
     return bytes;
@@ -254,7 +254,7 @@ export class FolderChannelSync {
   _countFilesUnder(dirKey: string): number {
     let count = 0;
     const prefix = dirKey + '/';
-    for (const node of this.index.nodes.values()) {
+    for (const node of this.index.allNodes()) {
       if (node.type === 'file' && keyOf(node.path).startsWith(prefix)) count++;
     }
     return count;

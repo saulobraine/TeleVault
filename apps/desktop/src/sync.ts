@@ -72,7 +72,7 @@ function findAvailablePath(index: IndexStore, targetPath: string): string {
 
 function collectKnownPartKeys(index: IndexStore): Set<string> {
   const known = new Set<string>();
-  for (const node of index.nodes.values()) {
+  for (const node of index.allNodes()) {
     if (node.type !== 'file') continue;
     for (const part of node.parts || []) {
       const k = partKey(part);

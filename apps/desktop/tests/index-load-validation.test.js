@@ -88,7 +88,7 @@ test('load aceita documento valido e substitui o estado', () => {
     meta: {},
   }));
   assert.equal(store.load(), true);
-  assert.equal(store.rev, 9);
+  assert.equal(store.revision(), 9);
   assert.equal(store.get('/novo/b.txt')?.size, 4);
   assert.equal(store.get('/docs'), null);
 });

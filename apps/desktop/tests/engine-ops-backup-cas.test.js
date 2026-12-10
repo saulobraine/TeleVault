@@ -68,7 +68,7 @@ function scheduleHarness() {
   fake._backupPendingSince = null;
   fake._backupWatchdogFired = false;
   fake._backingUp = false;
-  fake.index = { rev: 1 };
+  fake.index = { rev: 1, revision: function () { return this.rev; } };
   fake.config = { lastBackupMsgId: 100 };
   fake.dataDir = require('node:os').tmpdir();
   fake.backupCalls = 0;
@@ -135,7 +135,7 @@ test('teto vence com peer ausente: skip nomeado no log e pendencia REARMADA (nao
   const logs = [];
   engine.log = (...args) => logs.push(args.join(' '));
   engine.config = { lastBackupMsgId: 100 };
-  engine.index = { rev: 7 };
+  engine.index = { rev: 7, revision: function () { return this.rev; } };
   // runBackupNow real path via Engine prototype with no tg/peer:
   // _runScheduledBackup must name the skip and re-arm instead of forgetting.
   engine.backupNow = async function () {
@@ -166,7 +166,7 @@ test('teto vence e persiste: sucesso nomeado limpa a pendencia sem rearme', asyn
   engine.log = (...args) => logs.push(args.join(' '));
   engine.dataDir = require('node:os').tmpdir();
   engine.config = { lastBackupMsgId: 100 };
-  engine.index = { rev: 9, toJSON: () => ({ rev: 9, nodes: [], meta: {} }) };
+  engine.index = { rev: 9, revision: function () { return this.rev; }, toJSON: () => ({ rev: 9, nodes: [], meta: {} }) };
   engine.tg = {
     peer: {},
     async backupIndex() { return 101; },
@@ -214,7 +214,7 @@ test('teto dispara nomeado SINCRONO no dispatch (antes da fila serial resolver)'
   const logs = [];
   engine.log = (...args) => logs.push(args.join(' '));
   engine.config = { lastBackupMsgId: 100 };
-  engine.index = { rev: 11 };
+  engine.index = { rev: 11, revision: function () { return this.rev; } };
   let releaseBackup;
   engine.backupNow = () => new Promise((resolve) => { releaseBackup = resolve; });
   engine._scheduleBackup();
@@ -252,7 +252,7 @@ test('regime continuo: pending vencido dispara no proximo changed() (cause=ceili
   const logs = [];
   engine.log = (...args) => logs.push(args.join(' '));
   engine.config = { lastBackupMsgId: 100 };
-  engine.index = { rev: 21 };
+  engine.index = { rev: 21, revision: function () { return this.rev; } };
   engine._scheduleBackup();
   assert.ok(logs.some((l) => /\[backup\] armed rev=21/.test(l)), 'armado nomeado na 1a pendencia');
   // Simulate timer starvation: pending is 6min old, deadline timer never fired.
@@ -273,7 +273,7 @@ test('flatline: conclusao DURANTE o backup rearma nomeado mesmo com pending limp
   const logs = [];
   engine.log = (...args) => logs.push(args.join(' '));
   engine.config = { lastBackupMsgId: 100 };
-  engine.index = { rev: 20557 };
+  engine.index = { rev: 20557, revision: function () { return this.rev; } };
   let releaseBackup;
   let saved = false;
   engine.backupNow = () => new Promise((resolve) => { releaseBackup = resolve; });
@@ -305,7 +305,7 @@ test('flatline2: mudanca durante o dispatch NAO tem timer novo limpo pelo settle
   const logs = [];
   engine.log = (...args) => logs.push(args.join(' '));
   engine.config = { lastBackupMsgId: 100 };
-  engine.index = { rev: 20564 };
+  engine.index = { rev: 20564, revision: function () { return this.rev; } };
   let releaseBackup;
   engine.backupNow = () => new Promise((resolve) => { releaseBackup = resolve; });
   engine._scheduleBackup();

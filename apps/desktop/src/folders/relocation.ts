@@ -7,8 +7,8 @@ import type { FolderChannelSync } from './folder-channel-sync';
 export function groupPartsOutsideChannel(sync: FolderChannelSync, dirKey: string, ref: ChatRef): Map<string, PartRef[]> {
   const groups = new Map<string, PartRef[]>();
   const walk = (k: string): void => {
-    for (const ck of sync.index.children.get(k) || []) {
-      collectNodePartsForChannel(sync, sync.index.nodes.get(ck), ck, ref, groups, walk);
+    for (const ck of sync.index.childKeys(k) || []) {
+      collectNodePartsForChannel(sync, sync.index.getNode(ck), ck, ref, groups, walk);
     }
   };
   walk(dirKey);

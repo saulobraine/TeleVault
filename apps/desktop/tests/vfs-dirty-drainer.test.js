@@ -166,7 +166,7 @@ test('TelemetryCollector reflete queda de pendingSyncCount ao marcar Dirty:false
   const opts = {
     dataDir: dir,
     cacheDir,
-    index: { nodes: new Map() },
+    index: { allNodes: () => [] },
     status: 'montado',
     tg: null,
     webdavServer: { active: new Map(), _uploadQueue: [] },
