@@ -49,6 +49,7 @@ import type { TouchedUpload } from './sync-publish';
 import { deleteOrphanParts } from '../webdav/orphans';
 import { OrphanDeleteJournal } from '../webdav/orphan-journal';
 import type { WebdavStorage } from '../webdav/types';
+import { clampTransfers } from '../tuning';
 import { readInstalledProfileReadOnly } from './sync-profile-read';
 import { probeCloudFilesAncestorAsync, probeProfileFileSafetyAsync } from '../main/electron-user-data';
 
@@ -843,6 +844,14 @@ export interface HeadlessUploadFactoryOptions {
    */
   readonly decryptProtected?: (base64Value: string) => string | null;
   /**
+   * Simultaneous-upload ceiling for the throwaway loopback DriveServer pool,
+   * clamped with the same clampTransfers semantics as the GUI
+   * (engine-mount.ts). Absent => clampTransfers(undefined) = 4, never unlimited.
+   * The CLI job executor is sequential today, so the pool ceiling only binds
+   * if a caller ever drives concurrent PUTs in this process.
+   */
+  readonly transfersSimultaneas?: unknown;
+  /**
    * Durable checkpoint dir for the orphan journal (`orphan-deletes.json`).
    * Defaults to `<dataDir>/checkpoints`. Must outlive tempDir: a later
    * `sweep-orphans` process reads it after this runtime has closed.
@@ -1132,6 +1141,7 @@ async function createHeadlessUploadRuntimeImpl(
       // Retain replaced Telegram parts during PUT; finalize journals them after
       // publication is confirmed and the sweep deletes against a fresh reference.
       preserveReplacedParts: true,
+      maxUploads: clampTransfers(opts.transfersSimultaneas),
       log,
     });
     await server.start(0);

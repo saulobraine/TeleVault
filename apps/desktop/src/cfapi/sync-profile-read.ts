@@ -36,6 +36,8 @@ export type ProfileReadResult =
     readonly session: string;
     readonly channel: { id: string | number; hash: string | number };
     readonly masterKey: Buffer;
+    /** Perfil: transfers simultaneas (config.transfersSimultaneas ?? config.tuning.transfers); clamp fica no consumidor. */
+    readonly transfersSimultaneas?: unknown;
     readonly baseIndex: IndexJson | null;
   }
   | { readonly ok: false; readonly reason: string };
@@ -147,6 +149,8 @@ export async function readInstalledProfileReadOnly(dataDir: string, deps: Profil
     session,
     channel: { id: channel.id, hash: channel.hash },
     masterKey,
+    transfersSimultaneas: config.transfersSimultaneas
+      ?? (config.tuning as { transfers?: unknown } | undefined)?.transfers,
     baseIndex,
   };
 }

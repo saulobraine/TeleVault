@@ -36,6 +36,8 @@ export interface ProfileReadPayload {
   readonly channel: { id: string | number; hash: string | number };
   readonly masterKeyBase64: string;
   readonly syncRootPath: string;
+  /** Perfil: transfers simultaneas (config.transfersSimultaneas ?? config.tuning.transfers); clamp fica no consumidor. */
+  readonly transfersSimultaneas?: unknown;
   readonly baseIndex: IndexJson | null;
   /** Profile local index, read read-only under the same probe discipline. */
   readonly localIndex: IndexJson | null;
@@ -149,6 +151,8 @@ async function readProfilePayload(dataDir: string, deps: ProfileReadDeps): Promi
       channel: { id: channel.id, hash: channel.hash },
       masterKeyBase64: masterKeyText,
       syncRootPath: typeof config.syncRootPath === 'string' ? config.syncRootPath : '',
+      transfersSimultaneas: config.transfersSimultaneas
+        ?? (config.tuning as { transfers?: unknown } | undefined)?.transfers,
       baseIndex,
       localIndex,
     },

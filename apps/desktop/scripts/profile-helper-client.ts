@@ -17,6 +17,8 @@ export interface InstalledProfileCreds {
   readonly channel: { id: string | number; hash: string | number };
   readonly masterKey: Buffer;
   readonly syncRootPath: string;
+  /** Perfil: transfers simultaneas bruto do payload; clamp fica no factory headless. */
+  readonly transfersSimultaneas?: unknown;
   readonly baseIndex: IndexJson | null;
   readonly localIndex: IndexJson | null;
   readonly dataDir: string;
@@ -153,6 +155,7 @@ export async function readInstalledProfileViaHelper(deps: SpawnProfileReaderDeps
       channel: payload.channel as { id: string | number; hash: string | number },
       masterKey,
       syncRootPath: typeof payload.syncRootPath === 'string' ? payload.syncRootPath : '',
+      transfersSimultaneas: payload.transfersSimultaneas,
       baseIndex: (payload.baseIndex as IndexJson | null) ?? null,
       localIndex: (payload.localIndex as IndexJson | null) ?? null,
       dataDir: deps.sourceProfile,
