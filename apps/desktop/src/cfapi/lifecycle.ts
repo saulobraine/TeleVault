@@ -74,6 +74,7 @@ export class CfApiLifecycle {
   private _running = false;
   private _scanExclusive = false;
   private readonly _deferredEvents: Array<{ event: LocalEvent; fromSidecar: boolean }> = [];
+  private readonly _preStartEvents: LocalEvent[] = [];
 
   constructor(cfg: CfApiLifecycleConfig) {
     this._cfg = cfg;
@@ -108,10 +109,16 @@ export class CfApiLifecycle {
     this._watcher.start();
     this._retryTimer = setInterval(() => { this._retry(); }, this._retryIntervalMs);
     if (typeof this._retryTimer.unref === 'function') this._retryTimer.unref();
+    // Drain events forwarded before start() (boot discovery races the
+    // deferred lifecycle.start in CfApiRuntime). Without this they were
+    // silently dropped and the periodic baseline hid the pending file.
+    const buffered = this._preStartEvents.splice(0);
+    for (const event of buffered) void this._dispatch(event, true);
   }
 
   /** Stops watching and waits for every event already in flight. */
   async stop(): Promise<void> {
+    this._preStartEvents.length = 0;
     if (!this._running) return;
     this._running = false;
     this._watcher.stop();
@@ -173,10 +180,15 @@ export class CfApiLifecycle {
   }
 
   handleSidecarEvent(event: SidecarLifecycleEvent): Promise<void> {
-    if (!this._running) return Promise.resolve();
     const now = (this._cfg.now ?? Date.now)();
     const localEvent = toLocalEvent(this._cfg.syncRootPath, event, now);
     if (!localEvent) return Promise.resolve();
+    if (!this._running) {
+      // Boot discovery can forward before start() (runtime defers it to
+      // setImmediate). Buffer instead of dropping: start() drains these.
+      this._preStartEvents.push(localEvent);
+      return Promise.resolve();
+    }
     return this._dispatch(localEvent, true).then(() => undefined);
   }
 
