@@ -255,22 +255,34 @@ function normalizeSnapshot(snapshot: SyncPlannerSnapshot): NormalizedSnapshot {
   return { root, remote, local, localIndex, base, probes };
 }
 
-function relativeWithin(parent: string, child: string): boolean {
-  return parent === '' || child.toLowerCase().startsWith(`${parent.toLowerCase()}/`);
+interface ScopeIndex {
+  readonly all: boolean;
+  readonly exactKeys: ReadonlySet<string>;
+  readonly dirPrefixes: readonly string[];
 }
 
-function pathInScope(
+function buildScopeIndex(
   scope: { readonly kind: 'selected' | 'all'; readonly paths?: readonly string[] },
   snapshot: NormalizedSnapshot,
-  candidate: string,
-): boolean {
-  if (scope.kind === 'all') return true;
+): ScopeIndex {
+  if (scope.kind === 'all') return { all: true, exactKeys: new Set(), dirPrefixes: [] };
+  const exactKeys = new Set<string>();
+  const dirPrefixes: string[] = [];
   for (const selected of scope.paths || []) {
-    if (!selected || pathKey(selected) === pathKey(candidate)) return true;
+    if (!selected) return { all: true, exactKeys, dirPrefixes };
     const selectedKey = pathKey(selected);
+    exactKeys.add(selectedKey);
     const selectedNode = snapshot.remote.get(selectedKey) ?? snapshot.local.get(selectedKey);
-    if (selectedNode?.type === 'file') continue;
-    if (relativeWithin(selected, candidate)) return true;
+    if (selectedNode?.type !== 'file') dirPrefixes.push(selected.toLowerCase());
+  }
+  return { all: false, exactKeys, dirPrefixes };
+}
+
+function pathInScopeIndex(index: ScopeIndex, candidateKey: string): boolean {
+  if (index.all) return true;
+  if (index.exactKeys.has(candidateKey)) return true;
+  for (const prefix of index.dirPrefixes) {
+    if (candidateKey.startsWith(`${prefix}/`)) return true;
   }
   return false;
 }
@@ -279,10 +291,11 @@ function collectScopeMembers(
   snapshot: NormalizedSnapshot,
   scope: { readonly kind: 'selected' | 'all'; readonly paths?: readonly string[] },
 ): SyncPlanScopeMember[] {
+  const index = buildScopeIndex(scope, snapshot);
   const members: SyncPlanScopeMember[] = [];
   for (const [source, entries] of [['remote', snapshot.remote], ['local', snapshot.local]] as const) {
     for (const entry of entries.values()) {
-      if (!pathInScope(scope, snapshot, entry.path)) continue;
+      if (!pathInScopeIndex(index, pathKey(entry.path))) continue;
       members.push({
         identity: `${source}:${pathKey(entry.path)}:${entry.type}`,
         path: entry.path,
@@ -454,9 +467,10 @@ export function createSyncPlan(snapshot: SyncPlannerSnapshot, request: SyncPlanR
   if (request.scope.kind === 'selected') {
     for (const selected of requestedPaths) paths.set(pathKey(selected), selected);
   }
+  const scopeIndex = buildScopeIndex(canonicalScope, normalized);
   for (const source of [normalized.remote, normalized.local]) {
     for (const [key, entry] of source) {
-      if (pathInScope(canonicalScope, normalized, entry.path)) paths.set(key, entry.path);
+      if (pathInScopeIndex(scopeIndex, key)) paths.set(key, entry.path);
     }
   }
   const scopeMembers = collectScopeMembers(normalized, canonicalScope);

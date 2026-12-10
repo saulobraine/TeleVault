@@ -659,27 +659,31 @@ export class UploadCore {
   }
 
   private async persistCheckpointDelta(state: UploadRunState): Promise<void> {
-    const newParts = sortedCompleted(state.completedByIndex).filter(
-      (part) => !state.persistedIndexes.has(part.partIndex),
-    );
-    if (newParts.length === 0) return;
     const deltaStore = this.checkpointDeltaStore!;
     const key = state.request.checkpointKey;
-    const delta: UploadCheckpointDelta = {
-      version: 1,
-      checkpointKey: key,
-      totalPlainSize: state.request.totalPlainSize,
-      partSizeBytes: state.partSizeBytes,
-      contentDigest: state.request.contentDigest,
-      newParts,
-    };
-    state.checkpointQueue = state.checkpointQueue.then(() => deltaStore.appendCheckpointDelta(key, delta));
+    // Compute the delta inside the serialized queue: concurrent workers must
+    // not snapshot the same unpersisted indexes before the first append lands.
+    state.checkpointQueue = state.checkpointQueue.then(async () => {
+      const newParts = sortedCompleted(state.completedByIndex).filter(
+        (part) => !state.persistedIndexes.has(part.partIndex),
+      );
+      if (newParts.length === 0) return;
+      const delta: UploadCheckpointDelta = {
+        version: 1,
+        checkpointKey: key,
+        totalPlainSize: state.request.totalPlainSize,
+        partSizeBytes: state.partSizeBytes,
+        contentDigest: state.request.contentDigest,
+        newParts,
+      };
+      await deltaStore.appendCheckpointDelta(key, delta);
+      for (const part of newParts) state.persistedIndexes.add(part.partIndex);
+    });
     try {
       await state.checkpointQueue;
     } catch (error) {
       throw new CheckpointSaveError(error);
     }
-    for (const part of newParts) state.persistedIndexes.add(part.partIndex);
   }
 
   private emitProgress(state: UploadRunState, partIndex?: number): void {
