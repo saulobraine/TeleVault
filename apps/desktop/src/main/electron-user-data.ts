@@ -220,10 +220,26 @@ const runProfileSafetyCommand: ProfileSafetyCommandRunner = (executable, args, t
   }, Math.max(1, timeoutMs));
 });
 
-/** Asynchronous tri-state probe for main-process startup/recovery; never blocks the event loop. */
+/**
+ * Asynchronous tri-state probe for main-process startup/recovery; never
+ * blocks the event loop.
+ *
+ * Timeout budget (SafeProfile fix, 2026-12-10 diagnostic): the default was
+ * 250ms, which a cold `fsutil.exe` spawn under load routinely exceeds — the
+ * probe then returned 'unknown' for plainly-local paths and
+ * configureElectronUserDataAsync refused EVERY fallback (diagnostic 70924:
+ * cloud-files-check 572ms, temp-fallback-check 929ms, then
+ * SafeProfileUnavailable on a purely local profile). The default is now
+ * 2000ms, matching probeCliRootSafety's long budget. Trade-off: worst case
+ * adds up to ~1.75s per DISTINCT probed ancestor on a truly hung fsutil,
+ * paid once at startup (checks run in parallel per path), versus a false
+ * 'unknown' that blocks launch entirely. Retry-on-timeout was rejected:
+ * 3x250ms still loses to a >750ms cold spawn and triples the failure
+ * latency without fixing the root budget.
+ */
 export async function probeProfileFileSafetyAsync(
   targetPath: string,
-  timeoutMs = 250,
+  timeoutMs = 2000,
   runCommand: ProfileSafetyCommandRunner = runProfileSafetyCommand,
   platform: NodeJS.Platform = process.platform,
 ): Promise<'safe-local' | 'cloud-files' | 'unknown'> {
@@ -257,7 +273,7 @@ export async function probeCloudFilesAncestorAsync(
   deps: AsyncCloudFilesPathProbeDeps = {},
 ): Promise<'safe-local' | 'cloud-files' | 'unknown'> {
   const lstat = deps.lstat ?? fs.promises.lstat;
-  const probe = deps.probe ?? ((candidate: string) => probeProfileFileSafetyAsync(candidate, 250));
+  const probe = deps.probe ?? ((candidate: string) => probeProfileFileSafetyAsync(candidate));
   const candidates: string[] = [];
   let candidate = path.resolve(targetPath);
   while (true) {
