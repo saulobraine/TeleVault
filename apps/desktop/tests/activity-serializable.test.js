@@ -16,6 +16,7 @@ test('_visibleActivity devolve atividade clonável (sem a função `set`)', () =
 
   const out = Engine.prototype._visibleActivity.call(fake);
 
-  assert.deepEqual(out, [{ id: 'abc', type: 'enviando', name: 'x.bin', path: '/Pasta/Sub/x.bin', done: 4, total: 8, started: 1, speedBps: 3 }]);
+  // _changedAt=1 (1970) + enviando ativo = stall real pela janela H6 (>3s): a flag entra.
+  assert.deepEqual(out, [{ id: 'abc', type: 'enviando', name: 'x.bin', path: '/Pasta/Sub/x.bin', done: 4, total: 8, started: 1, speedBps: 3, stalled: true }]);
   assert.doesNotThrow(() => structuredClone(out));
 });
