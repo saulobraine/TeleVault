@@ -6,7 +6,7 @@
 // this module cannot create a cycle with src/cfapi.ts.
 
 import fs = require('node:fs');
-import { pipeline, type Readable } from 'node:stream';
+import { pipeline, Transform, type Readable } from 'node:stream';
 import http = require('node:http');
 import crypto = require('node:crypto');
 import { encryptedSizeForPlain } from '../crypto';
@@ -369,13 +369,20 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
       }
       armCap();
       armIdle();
-      // Bytes leaving the readable prove progress. Counting here does not touch
-      // the pipeline's backpressure: 'data' listeners only observe.
-      const onProgress = (): void => { armIdle(); };
-      opts.stream.on('data', onProgress);
+      // Renew on REAL request bytes. A 'data' listener on the source does not
+      // fire reliably: pipeline() puts the readable in paused mode, so the
+      // observer silently stops — a slow-but-progressing upload then dies at
+      // the first idle window. A Transform in the pipe sees every chunk the
+      // pipeline actually moves, without touching backpressure semantics.
+      const progressTap = new Transform({
+        transform(chunk: Buffer, _enc: BufferEncoding, cb: (err?: Error | null, data?: Buffer) => void) {
+          armIdle();
+          cb(null, chunk);
+        },
+      });
+      progressTap.on('error', (e: Error) => fail(e));
       // pipeline destroys both ends on either error, so a timeout never leaks the fd.
-      pipeline(opts.stream, req, (err) => {
-        opts.stream!.removeListener('data', onProgress);
+      pipeline(opts.stream, progressTap, req, (err) => {
         if (err) fail(err instanceof Error ? err : new Error(String(err)));
       });
     });
