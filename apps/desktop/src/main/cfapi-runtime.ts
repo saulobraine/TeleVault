@@ -287,6 +287,8 @@ export class CfApiRuntime {
       fs: createWatchFs(),
       uploads: bridge,
       placeholders: bridge,
+      // Live producer cap: reads the same setting the DriveServer pool enforces.
+      getMaxConcurrent: () => clampTransfers(this._engine.config?.transfersSimultaneas),
       isPlaceholder: async (absPath: string) => {
         const relPath = normalizeRelPath(path.relative(this._cfg.syncRootPath, absPath));
         if (!relPath) return null;
@@ -777,6 +779,11 @@ export class CfApiRuntime {
       // The sidecar may already be gone.
     }
     this._manager = null;
+  }
+
+  /** Wakes queued sync events after transfersSimultaneas rises. */
+  notifyTransfersChanged(): void {
+    this._lifecycle?.notifyConcurrencyChange();
   }
 
   async stop(): Promise<void> {

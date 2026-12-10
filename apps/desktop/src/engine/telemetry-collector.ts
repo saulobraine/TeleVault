@@ -116,6 +116,7 @@ interface ActiveItem {
   paused?: boolean;
   manualPaused?: boolean;
   queued?: boolean;
+  phase?: string;
   id?: string;
   path?: string;
   botName?: string;
@@ -123,7 +124,7 @@ interface ActiveItem {
   partsState?: PartProgressState[];
 }
 
-function summarizeTransfers(webdavServer: { active?: Map<string, ActiveItem>; activity?: ActiveItem[]; _uploadQueue?: unknown[] } | null | undefined): { transferSpeedBps: number; activeUploads: number; queuedUploads: number } {
+function summarizeTransfers(webdavServer: { active?: Map<string, ActiveItem>; activity?: ActiveItem[]; _uploadQueue?: unknown[]; uploads?: { pausedCount?: number } } | null | undefined): { transferSpeedBps: number; activeUploads: number; queuedUploads: number } {
   let transferSpeedBps = 0;
   let activeUploads = 0;
   const activeItems = webdavServer?.active
@@ -136,7 +137,18 @@ function summarizeTransfers(webdavServer: { active?: Map<string, ActiveItem>; ac
     transferSpeedBps += stalled ? 0 : (item.speedBps as number || 0);
     if (item.type === 'enviando' && !item.queued) activeUploads++;
   }
-  const queuedUploads = Array.isArray(webdavServer?._uploadQueue) ? webdavServer._uploadQueue.length : 0;
+  // Redesign: sends queue in the paused FIFO (post-encryption), not the old
+  // slot queue; also count trackers still waiting for a crypto license
+  // (phase aguardando-cripto, type enviando, never queued-flagged) so
+  // queuedUploads == admitted PUTs - active sends at every instant.
+  const legacyQueue = Array.isArray(webdavServer?._uploadQueue) ? webdavServer._uploadQueue.length : 0;
+  const pausedQueue = Number(webdavServer?.uploads?.pausedCount) || 0;
+  let cryptoWaiting = 0;
+  const itemsNow = webdavServer?.active ? webdavServer.active.values() : [];
+  for (const item of itemsNow) {
+    if (item && item.type === 'enviando' && item.phase === 'aguardando-cripto') cryptoWaiting++;
+  }
+  const queuedUploads = Math.max(legacyQueue, pausedQueue + cryptoWaiting);
   return { transferSpeedBps: Math.round(transferSpeedBps), activeUploads, queuedUploads };
 }
 

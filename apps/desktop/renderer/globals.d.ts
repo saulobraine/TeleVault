@@ -121,6 +121,7 @@ interface TransferActivityItem {
   speedBps?: number;
   paused?: boolean;
   manualPaused?: boolean;
+  queued?: boolean;
   direction?: string;
   hash?: string;
   sha256?: string;

@@ -127,6 +127,7 @@ export interface TransferTracker {
   manualPaused?: boolean;
   /** True while this upload waits for a pool slot (visible but not yet sending). */
   queued?: boolean;
+  phase?: string;
   warning?: number;
   botName?: string;
   partsState?: PartProgressState[];

@@ -6,6 +6,21 @@ export function clampMaxUploads(val: unknown): number {
   return clampTransfers(val);
 }
 
+function cryptoAbortError(): Error {
+  return Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
+}
+
+// ponytail: idempotent release so put.ts can call it from both the happy
+// path (post-encryption) and the finally safety net without double-counting.
+function idempotentCryptoRelease(pool: UploadPool): () => void {
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    pool.releaseCrypto();
+  };
+}
+
 function createUploadSlot(): UploadSlot {
   let limitPaused = false;
   let manualPaused = false;
@@ -81,7 +96,7 @@ export class UploadPool {
     this._onActivity = onActivity;
   }
 
-  /** Teto de cifrações simultâneas: o dobro do limite de transferências. */
+  /** Crypto license ceiling: 2x transfers (encrypt-only concurrency). */
   get cryptoLimit(): number {
     return Math.max(1, this.maxUploads * 2);
   }
@@ -91,29 +106,46 @@ export class UploadPool {
   }
 
   /**
-   * License a encrypt before the upload slot exists, so a large pending queue
-   * cannot encrypt everything at once and crowd out I/O. Never waits on an
-   * upload slot: at most cryptoLimit (2x transfers) encrypt concurrently;
-   * the rest queues here, not in crypto.
+   * Bounds concurrent encryption (phase 1) under queued PUTs. Cancellable:
+   * on cancel the queued waiter is dropped (or a late grant is released), so
+   * no ghost license is resurrected after release. Mirrors acquireUploadSlot.
    */
-  acquireCrypto(): Promise<() => void> {
+  acquireCrypto(isCancelled?: { (): boolean; onCancel?: (fn: () => void) => () => void }): Promise<() => void> {
+    if (isCancelled && isCancelled()) {
+      return Promise.reject(cryptoAbortError());
+    }
     if (this._cryptoInFlight < this.cryptoLimit) {
       this._cryptoInFlight++;
-      return Promise.resolve(() => this.releaseCrypto());
+      return Promise.resolve(idempotentCryptoRelease(this));
     }
-    return new Promise((resolve) => {
-      this._cryptoQueue.push(() => {
+    return new Promise<() => void>((resolve, reject) => {
+      let settled = false;
+      let offCancel: (() => void) | null = null;
+      const grant = (): void => {
+        if (settled) return;
+        settled = true;
+        if (offCancel) offCancel();
         this._cryptoInFlight++;
-        resolve(() => this.releaseCrypto());
-      });
+        resolve(idempotentCryptoRelease(this));
+      };
+      if (isCancelled && typeof isCancelled.onCancel === 'function') {
+        offCancel = isCancelled.onCancel(() => {
+          if (settled) return;
+          settled = true;
+          const idx = this._cryptoQueue.indexOf(grant);
+          if (idx >= 0) this._cryptoQueue.splice(idx, 1);
+          reject(cryptoAbortError());
+        });
+      }
+      this._cryptoQueue.push(grant);
     });
   }
 
   releaseCrypto(): void {
     if (this._cryptoInFlight > 0) this._cryptoInFlight--;
     while (this._cryptoInFlight < this.cryptoLimit && this._cryptoQueue.length > 0) {
-      const grant = this._cryptoQueue.shift()!;
-      grant();
+      const next = this._cryptoQueue.shift()!;
+      next();
     }
   }
 
@@ -126,7 +158,82 @@ export class UploadPool {
     this.maxUploads = n;
     this._rebalance();
     this._drain();
+    this._drainCrypto();
+    this._drainPaused();
     return this.maxUploads;
+  }
+
+  /** Active upload slots (send concurrency in flight). */
+  get activeCount(): number {
+    return this._slots.length;
+  }
+
+  /**
+   * FIFO send-admission waiters holding encrypted parts (paused queue).
+   * Invariant: pausedCount <= cryptoLimit. A PUT reaches send-admission
+   * only by finishing encryption under a crypto license (at most
+   * cryptoLimit concurrent encryptors), and senders finishing free their
+   * slots to the FIFO head — so encrypted-not-sending stays inside the
+   * crypto window, never growing with arrival count. (paused can equal
+   * cryptoLimit while senders hold slots: their licenses were released.)
+   * Trackers 'aguardando-cripto' waiting for a license are light (no I/O)
+   * and arrival-bounded by the producer cap (CfApi lifecycle / IPC workers).
+   */
+  private _pausedQueue: Array<{ grant: (slot: UploadSlot) => void; isCancelled?: () => boolean }> = [];
+
+  get pausedCount(): number {
+    return this._pausedQueue.length;
+  }
+
+  /**
+   * Send admission AFTER encryption (P0 redesign): if active send slots are
+   * below the live limit, grant a slot immediately (exactly 1x); otherwise
+   * park FIFO as a visible paused queue — no slot, no crypto license held.
+   * Wakes on release()/setLimit() increase. Cancellable via removePaused().
+   */
+  acquireSendSlot(isCancelled?: IsCancelledFn): Promise<UploadSlot> {
+    if (this._slots.length < this.maxUploads && this._pausedQueue.length === 0) {
+      const slot = createUploadSlot();
+      this._slots.push(slot);
+      return Promise.resolve(slot);
+    }
+    return new Promise<UploadSlot>((resolve, reject) => {
+      const entry = { grant: (slot: UploadSlot) => resolve(slot), isCancelled };
+      this._pausedQueue.push(entry);
+      if (isCancelled && typeof isCancelled.onCancel === 'function') {
+        isCancelled.onCancel(() => {
+          if (this.removePaused(entry)) {
+            reject(Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' }));
+          }
+        });
+      }
+    });
+  }
+
+  /** Removes a paused waiter (cancel); false when already granted. */
+  removePaused(entry: { grant: (slot: UploadSlot) => void; isCancelled?: () => boolean }): boolean {
+    const idx = this._pausedQueue.indexOf(entry);
+    if (idx < 0) return false;
+    this._pausedQueue.splice(idx, 1);
+    return true;
+  }
+
+  private _drainPaused(): void {
+    while (this._slots.length < this.maxUploads && this._pausedQueue.length > 0) {
+      const entry = this._pausedQueue.shift()!;
+      if (entry.isCancelled && entry.isCancelled()) continue;
+      const slot = createUploadSlot();
+      this._slots.push(slot);
+      entry.grant(slot);
+    }
+    if (this._pausedQueue.length >= 0) this._onActivity();
+  }
+
+  private _drainCrypto(): void {
+    while (this._cryptoQueue.length > 0 && this._cryptoInFlight < this.cryptoLimit) {
+      const next = this._cryptoQueue.shift()!;
+      next();
+    }
   }
 
   acquire(): Promise<UploadSlot> {
@@ -163,6 +270,7 @@ export class UploadPool {
     }
     this._rebalance();
     this._drain();
+    this._drainPaused();
   }
 
   private _rebalance(): void {

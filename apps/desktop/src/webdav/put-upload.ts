@@ -273,7 +273,10 @@ async function runUploadWithSlot(
     await prepareResumeOrCleanStale(ctx, reqPath, state, store, masterKey, isCancelled);
 
     tracker.partsState = initPartsState(state);
+    // Single-tracker reuse: recvAt.manualPaused is the same object (no-op);
+    // slot coming from send-admission is granted unpaused by construction.
     if (state.recvAt.manualPaused || queuedManualPaused) slot.setManualPause(true);
+    if (!slot.paused) { tracker.paused = false; tracker.manualPaused = false; }
     if (slot.paused) {
       tracker.paused = true;
       tracker.manualPaused = slot.manualPaused;
@@ -283,6 +286,10 @@ async function runUploadWithSlot(
     const partRetryGate: PartRetryGate = { pending: null };
     registerUploadControl(ctx, tracker, slot, isCancelled, partRetryGate);
     const waitIfPaused = (): Promise<void> => slot.waitIfPaused(isCancelled);
+    // Boreal window: stay 'queued' through prep (channelFor/checkpoint resume);
+    // clear only at the send edge so telemetry never counts prep as active.
+    tracker.queued = false;
+    ctx.onActivity();
     await sendPartsSequentially(ctx, reqPath, state, store, tracker, isCancelled, waitIfPaused, partRetryGate);
     return { id: tracker.id, started: tracker.started };
   } catch (err) {
@@ -317,7 +324,7 @@ function registerQueuedUploadControl(ctx: DriveContext, tracker: TransferTracker
   });
 }
 
-async function acquireUploadSlot(ctx: DriveContext, isCancelled: IsCancelledFn): Promise<UploadSlot> {
+export async function acquireUploadSlot(ctx: DriveContext, isCancelled: IsCancelledFn): Promise<UploadSlot> {
   const slotPromise = ctx.uploads.acquire();
   const onCancel = isCancelled.onCancel;
   if (typeof onCancel !== 'function') return slotPromise;
@@ -349,15 +356,38 @@ export async function uploadEncryptedParts(
   reqPath: string,
   state: PutState,
   isCancelled: IsCancelledFn,
+  preAcquiredSlot?: UploadSlot,
 ): Promise<{ id: string; started: number }> {
-  // Reusa o tracker do PUT (convertido na espera da licenca): 1 tracker
-  // por arquivo do nascimento a conclusao; enviando so se o caller nao criou.
+  // One tracker per PUT: handlePut already created recvAt (recebendo ->
+  // aguardando-cripto -> send-paused); reuse it as the upload tracker instead
+  // of minting a second 'enviando' object (badge/telemetry never double-count).
   const tracker = state.uploadTracker ?? ctx._track('enviando', baseOf(reqPath), state.totalEnc, reqPath);
+  if (state.uploadTracker) {
+    tracker.type = 'enviando';
+    tracker.total = state.totalEnc;
+  }
   tracker.queued = true;
   tracker.partsState = initPartsState(state);
   let queuedManualPaused = false;
   registerQueuedUploadControl(ctx, tracker, isCancelled, (paused) => { queuedManualPaused = paused; });
   let slot: UploadSlot;
+  if (preAcquiredSlot) {
+    // Ownership transferred from handlePut's send-admission: this path owns
+    // the single release (finally below); handlePut nulls its slot after
+    // the handoff so its finally release is a no-op. Exactly 1 release call.
+    slot = preAcquiredSlot;
+    // Boreal: queued stays true through prep; runUploadWithSlot clears at send edge.
+    try {
+      return await runUploadWithSlot(ctx, reqPath, state, slot, isCancelled, tracker, queuedManualPaused);
+    } catch (err) {
+      // runUploadWithSlot finally already untracked once; membership check
+      // keeps exactly-1x when the same tracker is reused (handlePut recvAt).
+      if (ctx.active?.has?.(tracker.id)) ctx._untrack(tracker);
+      throw err;
+    } finally {
+      ctx.uploads.release(slot);
+    }
+  }
   try {
     slot = await acquireUploadSlot(ctx, isCancelled);
   } catch (err) {
