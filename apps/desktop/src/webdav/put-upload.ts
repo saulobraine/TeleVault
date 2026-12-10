@@ -452,8 +452,10 @@ function waitForPartRetry(
       resolve(outcome);
     };
     const parkMs = ctx.partRetryParkMs && ctx.partRetryParkMs > 0 ? ctx.partRetryParkMs : PART_RETRY_PARK_MS_DEFAULT;
+    // Sem unref: este timer é o caminho de resolução do promise awaitado
+    // (timeout). Com unref, o processo pode encerrar com o park pendente
+    // e o runner cancela os testes seguintes (cancelledByParent).
     timer = setTimeout(() => settle('timeout'), parkMs);
-    if (typeof timer.unref === 'function') timer.unref();
     gate.pending = { partIndex, settle };
     if (typeof isCancelled.onCancel === 'function') {
       offCancel = isCancelled.onCancel(() => settle('cancelled'));
