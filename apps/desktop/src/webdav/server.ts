@@ -56,6 +56,7 @@ export class DriveServer implements DriveContext {
   preserveReplacedParts: boolean;
   allowPartRetryPark: boolean;
   partRetryParkMs: number | undefined;
+  downloadIdleTimeoutMs: number | undefined;
   token: string | null;
   log: (...args: unknown[]) => void;
   onActivity: () => void;
@@ -93,6 +94,7 @@ export class DriveServer implements DriveContext {
     preserveReplacedParts,
     allowPartRetryPark,
     partRetryParkMs,
+    downloadIdleTimeoutMs,
     reclaimDebounceMs,
   }: DriveServerOptions) {
     this.index = index;
@@ -103,6 +105,7 @@ export class DriveServer implements DriveContext {
     this.preserveReplacedParts = preserveReplacedParts === true;
     this.allowPartRetryPark = allowPartRetryPark === true;
     this.partRetryParkMs = partRetryParkMs;
+    this.downloadIdleTimeoutMs = downloadIdleTimeoutMs;
     this.token = token || null;
     this.log = log || (() => {});
     this.onActivity = onActivity || (() => {});

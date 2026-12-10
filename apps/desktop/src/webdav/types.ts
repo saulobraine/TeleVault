@@ -95,6 +95,8 @@ export interface DriveServerOptions {
   allowPartRetryPark?: boolean;
   /** How long a failed part may park before the PUT aborts with the original error. */
   partRetryParkMs?: number;
+  /** Idle watchdog window for a silent download stall; defaults to 120s (download.ts). */
+  downloadIdleTimeoutMs?: number;
   /** Debounce (ms) before the post-transfer cache reclaim runs. Default 8000. */
   reclaimDebounceMs?: number;
 }
@@ -207,6 +209,8 @@ export interface DriveContext {
   preserveReplacedParts?: boolean;
   allowPartRetryPark?: boolean;
   partRetryParkMs?: number;
+  /** Idle watchdog window for a silent download stall; defaults to 120s (download.ts). */
+  downloadIdleTimeoutMs?: number;
   token: string | null;
   log: (...args: unknown[]) => void;
   onActivity: () => void;

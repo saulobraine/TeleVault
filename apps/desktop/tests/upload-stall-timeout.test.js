@@ -105,15 +105,19 @@ test('1. an upload progressing across 3+ idle windows still completes', async ()
 });
 
 // ---- 2. stalled upload fails by inactivity -----------------------------
+// Contrato b1370de: o idle arma SOMENTE com chunk real sustentado do tap
+// (>=2). Um stall apos o inicio (>=2 chunks reais, depois silencio) e
+// governado pelo idle; 1 chunk sozinho e a rajada gateada medida em
+// producao e NAO arma — quem encerra esse regime e o backstop total.
 
-test('2. a stream that stops sending fails with a "sem progresso" message', async () => {
+test('2. a stream that stalls after sustained progress fails with a "sem progresso" message', async () => {
   const dir = tmpDir();
   const server = await startServer({ consume: false });
   try {
     const stalled = new Readable({
       read() {
-        if (this._sent) return;        // one chunk, then silence forever
-        this._sent = true;
+        if (this._sent >= 2) return;   // two real chunks, then silence forever
+        this._sent = (this._sent || 0) + 1;
         this.push(Buffer.alloc(1024, 0x62));
       },
     });
@@ -129,6 +133,40 @@ test('2. a stream that stops sending fails with a "sem progresso" message', asyn
         return true;
       },
     );
+  } finally {
+    await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- 2b. single-chunk gated burst dies on the backstop, never idle -------
+
+test('2b. a stream that stops after a single chunk dies on the total backstop, never on idle', async () => {
+  const dir = tmpDir();
+  const server = await startServer({ consume: false });
+  try {
+    const stalled = new Readable({
+      read() {
+        if (this._sent) return;        // one chunk only (gated burst, tap=1), then silence
+        this._sent = true;
+        this.push(Buffer.alloc(1024, 0x62));
+      },
+    });
+    const bridge = bridgeFor(server.baseUrl, dir, { idleTimeoutMs: 120, backstopMs: 600 });
+    const startedAt = Date.now();
+    await assert.rejects(
+      () => bridge._send('PUT', '/stalled-one-chunk.bin', {
+        stream: stalled,
+        headers: { 'Content-Length': 4096 },
+        contentLength: 4096,
+      }),
+      (err) => {
+        assert.match(err.message, /limite total/);
+        assert.doesNotMatch(err.message, /sem progresso/);
+        return true;
+      },
+    );
+    assert.ok(Date.now() - startedAt < 5000, 'bounded by the backstop, not by the 30s default');
   } finally {
     await server.close();
     fs.rmSync(dir, { recursive: true, force: true });
