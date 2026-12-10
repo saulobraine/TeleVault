@@ -423,6 +423,7 @@ function waitForPartRetry(
     };
     const parkMs = ctx.partRetryParkMs && ctx.partRetryParkMs > 0 ? ctx.partRetryParkMs : PART_RETRY_PARK_MS_DEFAULT;
     timer = setTimeout(() => settle('timeout'), parkMs);
+    if (typeof timer.unref === 'function') timer.unref();
     gate.pending = { partIndex, settle };
     if (typeof isCancelled.onCancel === 'function') {
       offCancel = isCancelled.onCancel(() => settle('cancelled'));
@@ -528,13 +529,14 @@ async function sendPartsSequentially(
 function groupPartsByChat(
   uploadedParts: IndexPart[],
   fallbackRef: ChatRef | null,
-): Array<{ chat: ChatRef | null; ids: number[] }> {
-  const groups = new Map<string, { chat: ChatRef | null; ids: number[] }>();
+): Array<{ chat: ChatRef | null; ids: number[]; parts: IndexPart[] }> {
+  const groups = new Map<string, { chat: ChatRef | null; ids: number[]; parts: IndexPart[] }>();
   for (const part of uploadedParts) {
     const targetChat = part.chat ?? fallbackRef ?? null;
     const key = targetChat ? JSON.stringify(targetChat) : '';
-    const existing = groups.get(key) ?? { chat: targetChat, ids: [] };
+    const existing = groups.get(key) ?? { chat: targetChat, ids: [], parts: [] };
     existing.ids.push(part.msgId);
+    existing.parts.push(part);
     groups.set(key, existing);
   }
   return [...groups.values()];
@@ -549,7 +551,9 @@ export async function rollbackUploadedParts(ctx: DriveContext, uploadedParts: In
       await ctx.storage.deleteMessages(group.ids, group.chat);
     } catch (err) {
       ctx.log('Não consegui apagar partes enviadas', (err as ErrorLike).message);
-      failedParts.push(...uploadedParts.filter((part) => group.ids.includes(part.msgId)));
+      // Scope the failure to this group's own parts: filtering by msgId alone
+      // would also retain parts of other chats that share the same msgId.
+      failedParts.push(...group.parts);
     }
   }
   return failedParts;

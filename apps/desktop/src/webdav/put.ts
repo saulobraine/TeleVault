@@ -105,6 +105,28 @@ async function handleCommittedOldParts(ctx: DriveContext, oldParts: IndexPart[])
   await deleteAndDiscardJournaledOrphansBestEffort(ctx, oldParts, 'commit');
 }
 
+// Best-effort intent-to-delete for the parts this PUT is about to replace.
+// Runs before the CAS point (see handlePut); failure only loses the crash
+// witness, never blocks the commit — the post-commit handler re-journals.
+async function preJournalReplacedParts(ctx: DriveContext, reqPath: string): Promise<IndexPart[]> {
+  const existing = ctx.index.get(reqPath);
+  const parts = existing && existing.type === 'file' ? (existing.parts || []) : [];
+  if (!parts.length) return [];
+  const journaled = await journalOrphanPartsBestEffort(ctx, parts, 'pre-commit');
+  return journaled ? parts : [];
+}
+
+// The commit did not land (CAS 412): pre-journaled parts are still the live
+// node's parts, so the intent-to-delete must be withdrawn without deleting.
+async function unjournalReplacedParts(ctx: DriveContext, parts: readonly IndexPart[]): Promise<void> {
+  if (!parts.length) return;
+  try {
+    await orphanJournalFor(ctx).discard(parts);
+  } catch (err) {
+    ctx.log('Não consegui retirar partes do journal após 412:', errorMessage(err));
+  }
+}
+
 async function rollbackJournaledPartsBestEffort(ctx: DriveContext, parts: readonly IndexPart[], ref: ChatRef | null, origin: string, journaled: boolean): Promise<void> {
   if (!journaled) {
     ctx.log(`Partes retidas sem apagar (${origin}): journal de órfãos indisponível.`);
@@ -309,7 +331,15 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     // covers the current in-process IndexStore; Telegram has no server-side
     // conditional-index commit, so an external write not yet fetched locally
     // remains a documented residual race.
+    // Crash window: journal the replaced parts BEFORE the commit. Recording
+    // after putFile is too late — a crash between commit and record leaks the
+    // old parts with no local witness. Intent-to-delete is safe pre-commit:
+    // every sweep re-checks usedTags(), so parts of a commit that never lands
+    // stay referenced and leave the journal undeleted.
+    const preJournaledParts = await preJournalReplacedParts(ctx, reqPath);
+    // CAS point: no await between this check and putFile.
     if (!putVersionMatches(ctx, reqPath, expectedVersion)) {
+      await unjournalReplacedParts(ctx, preJournaledParts);
       await cleanupCasConflict(ctx, reqPath, state);
       res.writeHead(412);
       res.end('A versão remota mudou durante o envio; a cópia local foi mantida como conflito.');

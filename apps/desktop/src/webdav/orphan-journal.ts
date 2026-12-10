@@ -67,8 +67,10 @@ export class OrphanDeleteJournal {
     let raw: string;
     try {
       raw = await fs.promises.readFile(this.filePath, 'utf8');
-    } catch {
-      return [];
+    } catch (err) {
+      if ((err as { code?: unknown }).code === 'ENOENT') return [];
+      this.logCorruptedJournal(err);
+      return this._loadShadowFallback();
     }
     let parsed: unknown[] | null = null;
     try {
