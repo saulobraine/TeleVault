@@ -49,7 +49,11 @@ export interface StreamingPartPayload {
 }
 /** Opens a fresh lazy stream per attempt (retry re-opens). */
 export interface StreamingPartReader { openPart(plan: UploadPartPlan): Promise<StreamingPartPayload>; }
-export interface StreamingPartSender { sendPartStream(plan: UploadPartPlan, payload: StreamingPartPayload): Promise<{ msgId: number }>; }
+export interface StreamingPartSender {
+  sendPartStream(plan: UploadPartPlan, payload: StreamingPartPayload): Promise<{ msgId: number }>;
+  /** Optional post-send integrity check (same contract as PartSender.verifyPart); throwing rejects the part before checkpoint/commit. */
+  verifyPartStream?(plan: UploadPartPlan, payload: StreamingPartPayload, msgId: number): Promise<void>;
+}
 /** Deletes already-sent parts (rollback on explicit cancel / stale resume). */
 export interface PartDeleter { deleteParts(parts: readonly CompletedPart[]): Promise<void>; }
 /** Atomic per-key checkpoint persistence used for resume across runs. */
@@ -349,6 +353,11 @@ export class UploadCore {
     if (hasStreamReader !== hasStreamSender) {
       throw new TypeError('streamReader e streamSender devem ser informados juntos.');
     }
+    const hasBytePort = Boolean(deps.reader || deps.sender);
+    const hasStreamPort = hasStreamReader || hasStreamSender;
+    if (hasBytePort && hasStreamPort) {
+      throw new TypeError('reader/sender e streamReader/streamSender nao podem coexistir; informe um unico par de portas.');
+    }
     const hasBytePair = Boolean(deps.reader && deps.sender);
     if (!hasBytePair && !hasStreamReader) {
       throw new TypeError('UploadCore requer reader+sender ou streamReader+streamSender.');
@@ -591,6 +600,7 @@ export class UploadCore {
           'Stream da parte ' + plan.partIndex + ' entregou ' + payload.bytesRead + ' de ' + plan.encSize + ' bytes.',
         );
       }
+      if (this.streamSender!.verifyPartStream) await this.streamSender!.verifyPartStream(plan, payload, msgId);
       return { partIndex: plan.partIndex, msgId, plainSize: plan.plainSize, encSize: plan.encSize };
     } finally {
       await this.closePayloadQuietly(payload);

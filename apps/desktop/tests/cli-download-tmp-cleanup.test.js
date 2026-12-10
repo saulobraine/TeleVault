@@ -65,6 +65,7 @@ test('downloads adulterados concorrentes não deixam resíduo .tmp nem tocam os 
     storage,
     index: new IndexStore(path.join(dir, 'indice.json')),
     checkpointStore: new UploadCheckpointStore(path.join(dir, 'checkpoints')),
+    probeLocalSafety: async () => 'safe-local',
     masterKey,
     tmpDir: dir,
     partSizeMib: 1,

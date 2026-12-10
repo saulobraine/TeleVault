@@ -75,8 +75,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -94,6 +96,7 @@ import com.televault.ui.model.PreviewKind
 import com.televault.ui.theme.TeleVaultColors
 import com.televault.ui.theme.TeleVaultShapes
 import com.televault.ui.theme.TeleVaultTypography
+import com.televault.ui.theme.TeleVaultSpacing
 
 /** 09 — PreviewScreen. Spec: 09-PreviewScreen Spec. */
 @Composable
@@ -109,6 +112,7 @@ fun PreviewScreen(
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
 
     LaunchedEffect(msgId, name, mime, part) {
         viewModel.load(msgId, name, mime, part)
@@ -121,6 +125,11 @@ fun PreviewScreen(
     fun downloadItem(item: PreviewItem) {
         val saved = DemoFileActions.download(context, materializeDemoFile(context, item))
         scope.launch { snackbar.showSnackbar("Download concluído: " + saved.name) }
+    }
+
+    fun copyMsgId(item: PreviewItem) {
+        clipboard.setText(AnnotatedString(item.msgId.toString()))
+        scope.launch { snackbar.showSnackbar("MsgId copiado") }
     }
 
     Box(
@@ -160,6 +169,7 @@ fun PreviewScreen(
                     onPinch = { dx, dy, factor -> viewModel.panBy(dx, dy); viewModel.pinchZoom(factor) },
                     onShare = { shareItem(state.item!!) },
                     onDownload = { downloadItem(state.item!!) },
+                    onCopyMsgId = { copyMsgId(state.item!!) },
                     onClose = onClose,
                 )
             }
@@ -183,6 +193,7 @@ private fun PreviewChrome(
     onPinch: (Float, Float, Float) -> Unit,
     onShare: () -> Unit,
     onDownload: () -> Unit,
+    onCopyMsgId: () -> Unit,
     onClose: () -> Unit,
 ) {
     var showInfo by remember { mutableStateOf(false) }
@@ -192,8 +203,8 @@ private fun PreviewChrome(
         }
 
         if (showInfo) {
-            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                PreviewInfoCard(item, state)
+            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = TeleVaultSpacing.ScreenPadding, vertical = 8.dp)) {
+                PreviewInfoCard(item, state, onCopyMsgId)
             }
         }
 
@@ -386,7 +397,7 @@ private fun PdfSurface(item: PreviewItem, page: Int) {
             failed = true
         }
     }
-    Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.fillMaxSize().padding(TeleVaultSpacing.ScreenPadding), contentAlignment = Alignment.Center) {
         when {
             failed -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = TeleVaultColors.Error, modifier = Modifier.size(72.dp))
@@ -517,7 +528,7 @@ private fun kindTone(kind: PreviewKind): Tone = when (kind) {
 }
 
 @Composable
-private fun PreviewInfoCard(item: PreviewItem, state: PreviewViewModel.State) {
+private fun PreviewInfoCard(item: PreviewItem, state: PreviewViewModel.State, onCopyMsgId: () -> Unit) {
     SubCard(containerColor = TeleVaultColors.Surface) {
         Column {
             InfoRow("Nome", item.name)
@@ -530,6 +541,7 @@ private fun PreviewInfoCard(item: PreviewItem, state: PreviewViewModel.State) {
                 PreviewKind.Other -> Unit
             }
             InfoRow("Parte", state.partIndex.toString())
+            InfoRow("MsgId", item.msgId.toString(), mono = true, onCopy = onCopyMsgId)
             InfoRow("Canal", item.chatTitle)
             InfoRow("Data", formatDate(item.date))
         }

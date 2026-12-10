@@ -71,7 +71,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.televault.ui.components.ButtonVariant
@@ -183,10 +182,10 @@ private fun BrandPanel(modifier: Modifier = Modifier) {
                     listOf(TeleVaultColors.Tonal1, TeleVaultColors.Background),
                 ),
             )
-            .padding(48.dp),
+            .padding(TeleVaultSpacing.Space12),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(TeleVaultSpacing.Space6)) {
             Box(
                 modifier = Modifier
                     .size(96.dp)
@@ -197,10 +196,10 @@ private fun BrandPanel(modifier: Modifier = Modifier) {
             ) {
                 Icon(Icons.Default.CloudQueue, contentDescription = null, tint = TeleVaultColors.AccentCyan, modifier = Modifier.size(44.dp))
             }
-            Text("TeleVault", style = TeleVaultTypography.DisplaySmall, color = TeleVaultColors.OnBackground)
+            Text("TeleVault", style = TeleVaultTypography.HeadlineMedium, color = TeleVaultColors.OnBackground)
             Text(
                 "Seu armazenamento privado, cifrado de ponta a ponta e hospedado no Telegram.",
-                style = TeleVaultTypography.BodyLarge,
+                style = TeleVaultTypography.BodyMedium,
                 color = TeleVaultColors.OnBackgroundSecondary,
                 modifier = Modifier.width(360.dp),
             )
@@ -242,7 +241,7 @@ private fun LoginCard(
         modifier = modifier
             .verticalScroll(scroll)
             .imePadding()
-            .padding(horizontal = 24.dp, vertical = 32.dp),
+            .padding(horizontal = TeleVaultSpacing.Space6, vertical = TeleVaultSpacing.Space8),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {

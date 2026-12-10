@@ -12,7 +12,7 @@
   },
   "scripts": {
     "build:cfapi": "cargo build --locked --manifest-path vendor/televault-cfapi/Cargo.toml --release && node -e \"const fs=require('fs'),p=require('path'),n=process.platform==='win32'?'televault-cfapi.exe':'televault-cfapi';fs.copyFileSync(p.join('vendor/televault-cfapi/target/release',n),p.join('vendor/televault-cfapi/bin',n))\"",
-    "build:safe-open": "cargo build --locked --manifest-path vendor/televault-safe-open/Cargo.toml --release && node -e \"const fs=require('fs'),p=require('path');fs.copyFileSync(p.join('vendor/televault-safe-open/target/release/televault-safe-open-helper.exe'),p.join('vendor/televault-safe-open/televault-safe-open-helper.exe'))\"",
+    "build:safe-open": "cargo build --locked --manifest-path vendor/televault-safe-open/Cargo.toml --release && node -e \"const fs=require('fs'),p=require('path');const n=process.platform==='win32'?'televault-safe-open-helper.exe':'televault-safe-open-helper';fs.copyFileSync(p.join('vendor/televault-safe-open/target/release',n),p.join('vendor/televault-safe-open',n))\"",
     "build:shellext": "cargo build --locked --manifest-path vendor/televault-shellext/Cargo.toml --release && node -e \"const fs=require('fs'),p=require('path');fs.copyFileSync(p.join('vendor/televault-shellext/target/release/televault_shellext.dll'),p.join('vendor/televault-shellext/bin/televault_shellext.dll'))\"",
     "compile": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json",
     "start": "npm run compile && electron .",

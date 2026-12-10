@@ -381,7 +381,12 @@ function classify(
     if (probe.isPlaceholder !== false) return { status: 'skipped-unknown', reason: 'local-source-is-not-confirmed-ordinary-file' };
     if (!localFp) return { status: 'skipped-unknown', reason: 'local-fingerprint-incomplete' };
     if (!remote) {
-      const localIndexFp = fingerprint(localIndex);
+      const localIndexGuardsPass =
+        localIndex !== undefined &&
+        localIndex.type === local.type &&
+        localIndex.exists !== false &&
+        localIndex.metadataKnown !== false;
+      const localIndexFp = localIndexGuardsPass ? fingerprint(localIndex) : null;
       if (localIndexFp && localIndexFp === localFp) {
         return { status: 'unchanged', reason: 'local-index-matches-disk-remote-unpublished' };
       }

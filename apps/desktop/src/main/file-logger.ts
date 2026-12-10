@@ -83,19 +83,27 @@ export class FileLogger {
     try {
       const cutoff = this._now().getTime() - this._retentionDays * 86_400_000;
       for (const name of fs.readdirSync(this._dir)) {
-        if (!name.endsWith('.log')) continue;
-        if (name.startsWith(`${this._prefix}-`)) {
-          const stamp = name.slice(this._prefix.length + 1, -4);
-          const when = Date.parse(`${stamp}T00:00:00`);
-          if (Number.isNaN(when) || when >= cutoff) continue;
-          fs.rmSync(path.join(this._dir, name), { force: true });
-          continue;
-        }
-        if (!this._isStaleArchivedDiagnostic(name, cutoff)) continue;
-        fs.rmSync(path.join(this._dir, name), { force: true });
+        this._pruneOne(name, cutoff);
       }
     } catch {
       // Pruning is best-effort.
+    }
+  }
+
+  private _pruneOne(name: string, cutoff: number): void {
+    try {
+      if (!name.endsWith('.log')) return;
+      if (name.startsWith(`${this._prefix}-`)) {
+        const stamp = name.slice(this._prefix.length + 1, -4);
+        const when = Date.parse(`${stamp}T00:00:00`);
+        if (Number.isNaN(when) || when >= cutoff) return;
+        fs.rmSync(path.join(this._dir, name), { force: true });
+        return;
+      }
+      if (!this._isStaleArchivedDiagnostic(name, cutoff)) return;
+      fs.rmSync(path.join(this._dir, name), { force: true });
+    } catch {
+      // One locked entry must not strand the remaining retention deletes.
     }
   }
 
