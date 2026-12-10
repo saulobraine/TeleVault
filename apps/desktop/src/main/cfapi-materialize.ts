@@ -262,11 +262,15 @@ export async function ensurePlaceholderMaterialized(
 }
 
 export function buildRemoteEntriesFromIndex(
-  indexStore: { allNodes(): Array<{ path: string; type: string; fileId?: string; size?: number; mtime?: number }> } | null | undefined,
+  indexStore: { allNodes(): Array<{ path: string; type: string; fileId?: string; size?: number; mtime?: number }> } | { nodes: Map<string, { path: string; type: string; fileId?: string; size?: number; mtime?: number }> } | null | undefined,
 ): RemoteEntry[] {
   if (!indexStore) return [];
   const entries: RemoteEntry[] = [];
-  for (const node of indexStore.allNodes()) {
+  // ponytail: pre-privatization fakes expose {nodes: Map}; real IndexStore has allNodes().
+  const nodes = typeof (indexStore as { allNodes?: unknown }).allNodes === 'function'
+    ? (indexStore as { allNodes(): Array<{ path: string; type: string; fileId?: string; size?: number; mtime?: number }> }).allNodes()
+    : [...(indexStore as { nodes: Map<string, { path: string; type: string; fileId?: string; size?: number; mtime?: number }> }).nodes.values()];
+  for (const node of nodes) {
     const relPath = normalizeRelPath(node.path || '');
     if (!relPath) continue;
     entries.push({

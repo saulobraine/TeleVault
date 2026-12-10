@@ -102,10 +102,17 @@ test('release: licenca de cripto liberada ao fim da cifra, antes do slot de uplo
     cleanupPutParts: () => {},
   };
   const putUploadMock = {
-    uploadEncryptedParts: async () => {
+    // Real uploadEncryptedParts owns the pre-acquired slot and releases it in
+    // its finally (put-upload.ts); the mock must do the same or the parked
+    // queue never drains after the gate opens.
+    uploadEncryptedParts: async (ctx2, _path, _state, _isCancelled, slot) => {
       uploadStarted += 1;
-      await uploadGate;
-      return { id: 'up', started: Date.now() };
+      try {
+        await uploadGate;
+        return { id: 'up', started: Date.now() };
+      } finally {
+        if (slot) ctx2.uploads.release(slot);
+      }
     },
     rollbackUploadedParts: async () => {},
     createCheckpointStore: () => ({ remove: async () => {}, load: async () => null }),
@@ -124,10 +131,12 @@ test('release: licenca de cripto liberada ao fim da cifra, antes do slot de uplo
   t.diagnostic(
     `encryptStarted=${encryptStarted} uploadStarted=${uploadStarted} cryptoInFlight=${pool.cryptoInFlight}`,
   );
-  // The fix: encryption finished for every PUT (no license starvation) even
-  // though every upload is still parked inside uploadEncryptedParts.
-  assert.equal(encryptStarted, N, 'todas asPUTs deveriam cifrar sem esperar slot');
-  assert.equal(uploadStarted, N);
+  // Contrato real (P0): a licenca de cripto libera ao fim da cifra e TODAS
+  // as PUTs cifram sem esperar slot; o envio (fase 2) continua limitado a
+  // transfersSimultaneas (4) — as demais estacionam na fila pausada do pool
+  // ate um slot liberar. uploadStarted==10 exigiria envio ilimitado.
+  assert.equal(encryptStarted, N, 'todas as PUTs deveriam cifrar sem esperar slot');
+  assert.equal(uploadStarted, pool.maxUploads, 'fase 2 limitada a transfersSimultaneas; resto estacionado na fila pausada');
   assert.equal(pool.cryptoInFlight, 0, 'licenca retida durante o envio: deadlock de fila');
 
   releaseUploads();
