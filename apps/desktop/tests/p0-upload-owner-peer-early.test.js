@@ -1,13 +1,13 @@
 'use strict';
 // Fase 3, H3: com owner=bot, uploadViaOwner subia TODAS as partes MTProto e
-// só no fim chamava resolveOwnerPeer. Se o peer do canal não resolvesse na
-// sessão do bot (resolvePeerForBot cai no fallback = peer primário), o
-// sendMedia falhava depois das partes já pagas. Correção mínima: resolver
-// ANTES das partes; bot com peer de canal não resolvido lança
-// CHANNEL_PRIVATE cedo (mesma rota que desabilita o bot e retenta via
-// primary em uploadFile). E o fallback sendFile usa workers=tuning
-// .uploadLanes (2) ignorando lanesPerBot do pool do owner — passa a usar
-// entry.pool.laneCount.
+// só no fim chamava resolveOwnerPeer. Correção mínima: resolver ANTES das
+// partes; se a própria resolução lançar/sem peer, CHANNEL_PRIVATE sai cedo
+// (mesma rota que desabilita o bot e retenta via primary em uploadFile).
+// Semântica preservada (fix #154 R1): resolvePeerForBot devolver o peer
+// primário como fallback é LEGÍTIMO — quem rejeita é o sendFile do bot com
+// CHAT_ADMIN_REQUIRED, e o fluxo antigo resolve-depois tratava igual.
+// O fallback sendFile usa workers=entry.pool.laneCount (não tuning
+// .uploadLanes), alinhado às lanes reais do owner.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -42,7 +42,7 @@ function makeStorage({ botEntry, primaryEntry, tryParallelImpl }) {
   return { storage, disabled };
 }
 
-test('H3: bot com peer nao resolvido falha cedo (zero partes via bot) e conclui via primary', async () => {
+test('H3: resolve do bot lancando falha cedo (zero partes via bot) e conclui via primary', async () => {
   const file = tmpFile();
   let botPartsCalls = 0;
   let primarySendFileOpts = null;
@@ -69,10 +69,13 @@ test('H3: bot com peer nao resolvido falha cedo (zero partes via bot) e conclui 
       return null; // força fallback sendFile
     },
   });
-  // Sessão do bot não resolve o peer do canal: cai no fallback (peer primário).
+  // A própria resolução levanta CHANNEL_PRIVATE (bot sem acesso ao canal):
+  // deve sair ANTES de qualquer parte via bot.
   storage._botSessionManager = {
     getOrCreateSession: async () => ({}),
-    resolvePeerForBot: async (_session, primaryPeer) => primaryPeer,
+    resolvePeerForBot: async () => {
+      throw Object.assign(new Error('CHANNEL_PRIVATE'), { errorMessage: 'CHANNEL_PRIVATE' });
+    },
   };
 
   const result = await storage.uploadFile(file);
