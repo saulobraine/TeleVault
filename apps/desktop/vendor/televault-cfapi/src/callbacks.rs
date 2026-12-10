@@ -211,6 +211,18 @@ fn build_path_candidates(volume_dos_name: &str, norm_slashes: &str, root_trimmed
 
 #[cfg(windows)]
 const SYNC_ROOT_IDENTITY: &[u8] = b"TeleVaultSyncRoot";
+
+/// Provider vazio significa leitura truncada de CfGetSyncRootInfoByPath
+/// (visto em producao: "already registered by another provider ()"), nao um
+/// dono estrangeiro. So rejeita quem se identifica como outro provider E
+/// nao carrega a nossa identidade.
+#[cfg(windows)]
+fn registration_owned_by_other(provider: &str, identity: &[u8]) -> bool {
+  !provider.is_empty()
+    && provider != "TeleVault"
+    && provider != "TeleVaultSyncRoot"
+    && identity != SYNC_ROOT_IDENTITY
+}
 #[cfg(windows)]
 const FETCH_PLACEHOLDER_BATCH: usize = 200;
 
@@ -419,10 +431,7 @@ fn register(cmd: &Value) -> Result<Value, String> {
     let root_wide = wide(&root.to_string_lossy());
     let register_flags = match existing_sync_root(&root_wide) {
         Some((provider, identity)) => {
-            if provider != "TeleVault"
-                && provider != "TeleVaultSyncRoot"
-                && identity != SYNC_ROOT_IDENTITY
-            {
+            if registration_owned_by_other(&provider, &identity) {
                 return Err(format!(
                     "SyncRoot path is already registered by another provider ({provider})"
                 ));
@@ -603,10 +612,7 @@ fn remove_sync_root(cmd: &Value) -> Result<Value, String> {
     let root_wide = wide(&root_path.to_string_lossy());
     let existing = existing_sync_root(&root_wide);
     if let Some((provider, identity)) = existing {
-        if provider != "TeleVault"
-            && provider != "TeleVaultSyncRoot"
-            && identity != SYNC_ROOT_IDENTITY
-        {
+        if registration_owned_by_other(&provider, &identity) {
             return Err(format!(
                 "refusing to unregister a root owned by another provider ({provider})"
             ));
@@ -1443,6 +1449,23 @@ fn report_sync_status(cmd: &Value) -> Result<Value, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn registration_guard_treats_empty_provider_as_ours() {
+        // (provider, identity) -> owned_by_other. Empty provider = truncated
+        // CfGetSyncRootInfoByPath read seen in production ("provider ()"),
+        // never a foreign owner.
+        let other = b"OtherProviderSyncRoot";
+        let ours = SYNC_ROOT_IDENTITY;
+        assert!(!registration_owned_by_other("", other));
+        assert!(!registration_owned_by_other("", ours));
+        assert!(!registration_owned_by_other("", b""));
+        assert!(!registration_owned_by_other("TeleVault", other));
+        assert!(!registration_owned_by_other("TeleVaultSyncRoot", other));
+        assert!(!registration_owned_by_other("Other", ours));
+        assert!(registration_owned_by_other("Other", other));
+        assert!(registration_owned_by_other("OneDrive", other));
+    }
 
     #[test]
     fn readonly_probe_policy_rejects_registration_and_mutating_placeholder_commands() {
