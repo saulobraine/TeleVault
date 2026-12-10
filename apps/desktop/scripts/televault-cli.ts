@@ -518,6 +518,7 @@ async function writePartTempFile(
   sourceBytes: Buffer,
   tmpPartPath: string,
   cryptoCtx: { fileKey: Buffer; fileId: string; partIndex: number } | null,
+  log?: (line: string) => void,
 ): Promise<void> {
   const { Readable } = require('node:stream') as typeof import('node:stream');
   const writeStream = fs.createWriteStream(tmpPartPath);
@@ -530,7 +531,12 @@ async function writePartTempFile(
     fileId: cryptoCtx.fileId,
     partIndex: cryptoCtx.partIndex,
   });
+  // Crypto hole closed: encryptor itself is silent; the CLI reader (which
+  // owns the deps.log sink) names the crypto step per part — sizes only,
+  // never plaintext, ciphertext, keys or hashes beyond the digest length.
+  log?.(`[crypto] encrypt part=${cryptoCtx.partIndex} plain=${sourceBytes.length}`);
   await pipeline(Readable.from([sourceBytes]), encryptStream, writeStream);
+  log?.(`[crypto] encrypted part=${cryptoCtx.partIndex} plain=${sourceBytes.length} enc=${encryptStream.encSize} blocks=${encryptStream.blockCount}`);
 }
 
 /**
@@ -1061,7 +1067,7 @@ function createCliStreamingPartReader(getRange: (start: number, endExclusive: nu
         }
         const cryptoCtx = session.fileKey ? { fileKey: session.fileKey, fileId: session.fileId, partIndex: plan.partIndex } : null;
         if (cryptoCtx) plaintextDigests.set(plan.partIndex, digestPlaintextRange(plain));
-        await writePartTempFile(Buffer.from(plain), tmpPartPath, cryptoCtx);
+        await writePartTempFile(Buffer.from(plain), tmpPartPath, cryptoCtx, deps.log);
         const stat = await fs.promises.stat(tmpPartPath);
         if (stat.size !== plan.encSize) {
           throw Object.assign(
@@ -1136,7 +1142,9 @@ function createCliStreamingPartSender(deps: CliRuntimeDeps, remotePath: string, 
         }
       }
       const partName = totalParts > 1 ? `${baseName}.part${plan.partIndex + 1}` : baseName;
-      return deps.storage.uploadFile(payload.tmpPartPath, partName, '', undefined, null, () => signal?.aborted ?? false);
+      const sent = await deps.storage.uploadFile(payload.tmpPartPath, partName, '', undefined, null, () => signal?.aborted ?? false);
+      deps.log?.(`[upload] sent part=${plan.partIndex} msgId=${sent.msgId} enc=${plan.encSize}`);
+      return sent;
     },
     async verifyPartStream(plan: UploadPartPlan, _payload: StreamingPartPayload, msgId: number): Promise<void> {
       void _payload;
@@ -1316,6 +1324,7 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
   const uploadCore = new UploadCore({
     streamReader: createCliStreamingPartReader(getRange, deps, session, plaintextDigests, signal),
     streamSender: createCliStreamingPartSender(deps, remotePath, plans.length, session, plaintextDigests, signal),
+    log: deps.log,
     deleter: createCliPartDeleter(deps),
     ...(session.wrappedKey ? { checkpointDeltaStore: createDeltaCheckpointPort(deps, session) } : {}),
     encryptedSizeForPlain: cryptoMod.encryptedSizeForPlain,
@@ -1373,7 +1382,9 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
   await deps.checkpointStore.remove(remotePath);
   deps.index.saveNow();
   await deps.index.flushSave(); // P1-2: indice local antes do backupIndex remoto
+  log(`[upload] publish remote=${remotePath} size=${stat.size} parts=${plans.length} rev=${deps.index.rev}`);
   await deps.storage.backupIndex(deps.index.toJSON(), deps.tmpDir, deps.masterKey);
+  log(`[upload] published remote=${remotePath}`);
   await nativeSource?.close().catch(() => {});
 
   return { remotePath, size: stat.size, parts: plans.length, resumedFrom: uploadResult.resumedParts };

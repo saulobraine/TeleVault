@@ -97,6 +97,13 @@ export interface UploadCoreDeps {
   now?: () => number;
   random?: () => number;
   isRetryable?: (error: unknown) => boolean;
+  /**
+   * Daily-log sink (same line sink the engine/CLI already use). When set,
+   * the core emits named lines for file/part lifecycle so a failure leaves
+   * evidence in `main-YYYY-MM-DD.log` instead of only in-memory progress.
+   * Lines carry sizes/indexes/error codes only — never secrets or content.
+   */
+  log?: (line: string) => void;
 }
 
 export interface PlanLogicalPartsOptions { totalPlainSize: number; partSizeMib?: number; encrypted?: boolean; encryptedSizeForPlain?: (plainSize: number) => number; }
@@ -343,6 +350,24 @@ export class UploadCore {
   private readonly random: () => number;
   private readonly isRetryable: (error: unknown) => boolean;
   private readonly sleepIsInjected: boolean;
+  private readonly log: ((line: string) => void) | undefined;
+
+  private _log(line: string): void {
+    try {
+      this.log?.(line);
+    } catch {
+      // Logging must never fail the upload it describes.
+    }
+  }
+
+  private _errCode(error: unknown): string {
+    const candidate = error as { code?: unknown; name?: unknown } | null;
+    if (candidate && typeof candidate === 'object') {
+      if (typeof candidate.code === 'string' && candidate.code) return candidate.code;
+      if (typeof candidate.name === 'string' && candidate.name) return candidate.name;
+    }
+    return 'Error';
+  }
 
   constructor(deps: UploadCoreDeps) {
     if (!deps || typeof deps !== 'object') {
@@ -376,6 +401,7 @@ export class UploadCore {
     this.random = deps.random ?? Math.random;
     this.isRetryable = deps.isRetryable ?? defaultIsRetryable;
     this.sleepIsInjected = deps.sleep !== undefined;
+    this.log = deps.log;
   }
 
   /**
@@ -409,12 +435,15 @@ export class UploadCore {
     };
     await this.restoreCheckpoint(state);
     state.pending = plans.filter((plan) => !state.completedByIndex.has(plan.partIndex));
+    this._log(`[upload] start key=${request.checkpointKey} total=${request.totalPlainSize} parts=${plans.length} resumed=${state.resumedCount} encrypted=${request.encrypted === true}`);
     if (state.resumedCount > 0) this.emitProgress(state);
     await this.runWorkers(state);
     if (this.isAborted(state)) await this.throwCancelled(state);
     if (state.failure) throw this.buildFailureError(state);
     await this.clearCheckpointOnSuccess(state);
-    return this.buildResult(state, this.now() - startedAt);
+    const result = this.buildResult(state, this.now() - startedAt);
+    this._log(`[upload] done key=${request.checkpointKey} parts=${result.parts.length} retries=${result.retries} elapsedMs=${result.elapsedMs}`);
+    return result;
   }
 
   private validateRequest(request: UploadFileRequest): void {
@@ -541,9 +570,11 @@ export class UploadCore {
       if (this.isAborted(state)) {
         throw new UploadCancelledError(sortedCompleted(state.completedByIndex));
       }
+      this._log(`[upload] part-start key=${state.request.checkpointKey} part=${plan.partIndex} attempt=${attempt} plain=${plan.plainSize} enc=${plan.encSize}`);
       try {
         const completedPart = await this.sendPlanOnce(state, plan);
         await this.recordCompleted(state, plan, completedPart);
+        this._log(`[upload] part-done key=${state.request.checkpointKey} part=${plan.partIndex} msgId=${completedPart.msgId} attempt=${attempt}`);
         return;
       } catch (error) {
         if (this.isAborted(state)) {
@@ -551,10 +582,18 @@ export class UploadCore {
         }
         if (error instanceof CheckpointSaveError) throw error.originalError;
         if (error instanceof UploadCancelledError) throw error;
-        if (!this.isRetryable(error)) throw error;
-        if (attempt >= maxAttempts) throw error;
+        if (!this.isRetryable(error)) {
+          this._log(`[upload] part-failed key=${state.request.checkpointKey} part=${plan.partIndex} attempt=${attempt} error=${this._errCode(error)}`);
+          throw error;
+        }
+        if (attempt >= maxAttempts) {
+          this._log(`[upload] part-failed key=${state.request.checkpointKey} part=${plan.partIndex} attempts=${attempt} error=${this._errCode(error)}`);
+          throw error;
+        }
         state.retries += 1;
-        await this.sleepWithAbort(state, this.retryDelayMs(state, attempt));
+        const delayMs = this.retryDelayMs(state, attempt);
+        this._log(`[upload] part-retry key=${state.request.checkpointKey} part=${plan.partIndex} attempt=${attempt} delayMs=${delayMs} error=${this._errCode(error)}`);
+        await this.sleepWithAbort(state, delayMs);
       }
     }
   }

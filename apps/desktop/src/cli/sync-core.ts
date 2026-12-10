@@ -57,6 +57,8 @@ export interface SyncCoreDeps {
   readonly runtime: SyncCoreRuntime;
   /** Must resolve exactly 'safe-local'; missing, throwing or any other value blocks every command. */
   readonly probeRootSafety?: (syncRootPath: string) => Promise<SyncCoreRootSafety>;
+  /** Daily-log sink for named publish lines (statuses/codes only, no content). */
+  readonly log?: (line: string) => void;
   /** Fallback current-remote-version proof when the runtime does not expose one. */
   readonly currentRemoteVersion?: () => Promise<SyncCoreRemoteVersionToken | null>;
   readonly now?: () => number;
@@ -330,10 +332,17 @@ export class SyncCore {
   }
 
   async finalize(): Promise<unknown> {
-    if (typeof this._deps.runtime.finalize !== 'function') throw blocked('finalize-unavailable');
+    if (typeof this._deps.runtime.finalize !== 'function') {
+      this._deps.log?.('[sync] publish-unavailable');
+      throw blocked('finalize-unavailable');
+    }
     try {
-      return await this._deps.runtime.finalize();
+      const published = await this._deps.runtime.finalize();
+      const status = (published as { status?: unknown } | null)?.status;
+      this._deps.log?.(`[sync] publish status=${typeof status === 'string' ? status : 'unknown'}`);
+      return published;
     } catch (error) {
+      this._deps.log?.(`[sync] publish-failed code=${asSyncCoreBlocked(error, 'finalize-failed').code}`);
       throw asSyncCoreBlocked(error, 'finalize-failed');
     }
   }
@@ -380,14 +389,21 @@ export class SyncCore {
 
   private async _assertSafeLocal(syncRootPath: string): Promise<void> {
     const probeRootSafety = this._deps.probeRootSafety;
-    if (typeof probeRootSafety !== 'function') throw blocked('sync-root-not-safe-local');
+    if (typeof probeRootSafety !== 'function') {
+      this._deps.log?.('[profile] sync-root probe missing: blocked sync-root-not-safe-local');
+      throw blocked('sync-root-not-safe-local');
+    }
     let safety: SyncCoreRootSafety;
     try {
       safety = await probeRootSafety(syncRootPath);
     } catch {
+      this._deps.log?.('[profile] sync-root probe threw: blocked sync-root-not-safe-local');
       throw blocked('sync-root-not-safe-local');
     }
-    if (safety !== 'safe-local') throw blocked('sync-root-not-safe-local');
+    if (safety !== 'safe-local') {
+      this._deps.log?.(`[profile] sync-root not safe-local (${String(safety)}): blocked`);
+      throw blocked('sync-root-not-safe-local');
+    }
   }
 
   private async _assertCurrentRemoteVersionProven(plan: SyncPlan): Promise<void> {
