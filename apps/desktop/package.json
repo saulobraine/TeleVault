@@ -20,7 +20,7 @@
     "dist": "npm run compile && electron-builder --win --x64",
     "dist:linux": "npm run compile && electron-builder --linux --publish never",
     "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
-    "test": "npm run compile && node --test --test-concurrency=2 tests/**/*.test.js",
+    "test": "npm run compile && node -e \"require('electron')\" && node --test --test-concurrency=2 tests/**/*.test.js",
     "test:rclone": "npm run compile && node -e \"const p=require('child_process').spawnSync(process.execPath,['--test','tests/**/*.test.js'],{stdio:'inherit',env:{...process.env,TELEDRIVE_TEST_RCLONE:'vendor/rclone.exe'}});process.exit(p.status??1);\"",
     "qa": "node scripts/qa-gate.js",
     "visual": "node scripts/visual-capture.js",
