@@ -167,7 +167,7 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
         continue;
       }
       const connected = lease ? lease.bot.pool.isConnected() : true;
-      const transient = Boolean(err.isPartTimeout) || !connected || TRANSIENT_NET_RE.test(err.errorMessage || '');
+      const transient = Boolean(err.isPartTimeout) || !connected || TRANSIENT_NET_RE.test(extractTelegramErrorText(e));
       if (transient && ++retries < 8) {
         if (err.isPartTimeout) {
           const botLabel = lease ? `${lease.bot.name} (${lease.bot.id})` : 'Principal';
