@@ -39,8 +39,12 @@ const SYNC_ROOT_ID = 'TeleVaultSyncRoot';
 const SYNC_ROOT_DISPLAY = 'TeleVault';
 
 /** Manages Cloud Files API synchronization root and placeholders. */
+/** TTL do cache de listagem do fetchPlaceholders: casa com o watchdog do sidecar. */
+export const FETCH_LISTING_CACHE_TTL_MS = 2000;
+
 export class CfApiManager {
   private _fetchPlaceholdersInflight = new Map<string, Promise<{ entries: unknown[]; error?: string }>>();
+  private _fetchPlaceholdersCache = new Map<string, { at: number; entries: unknown[] }>();
   private readonly config: CfApiConfig;
   private sidecar: ChildProcess | null = null;
   private readonly pendingRequests = new Map<number, {
@@ -269,6 +273,13 @@ export class CfApiManager {
   private async _handleFetchPlaceholdersRpcDebounced(msg: Record<string, unknown>): Promise<void> {
     const reqId = msg.reqId;
     const key = `${String(msg.dir ?? '')}|${String(msg.pattern ?? '')}`;
+    // Cache TTL curto (watchdog do Explorer): rajada de dirs distintos
+    // dentro de 2s reutiliza a listagem em vez de re-listar sob contenção.
+    const cached = this._fetchPlaceholdersCache.get(key);
+    if (cached && Date.now() - cached.at < FETCH_LISTING_CACHE_TTL_MS) {
+      this.writeSidecarMessage({ rpcReply: reqId, ok: true, entries: cached.entries });
+      return;
+    }
     let inflight = this._fetchPlaceholdersInflight.get(key);
     if (!inflight) {
       inflight = (async () => {
@@ -284,10 +295,11 @@ export class CfApiManager {
         error: err instanceof Error ? err.message : String(err),
       }));
       this._fetchPlaceholdersInflight.set(key, inflight);
-      void inflight.finally(() => {
+      void inflight.then(({ entries, error }) => {
         if (this._fetchPlaceholdersInflight.get(key) === inflight) {
           this._fetchPlaceholdersInflight.delete(key);
         }
+        if (!error) this._fetchPlaceholdersCache.set(key, { at: Date.now(), entries });
       });
     }
     const { entries, error } = await inflight;
