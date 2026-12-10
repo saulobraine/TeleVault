@@ -136,7 +136,7 @@ export function openSafeFileViaHelper(cfg: SafeOpenHelperConfig, absPath: string
     };
     armIdleTimer();
 
-    const onStdoutError = (e: Error): void => fail(`stdout-${e.message}`);
+    const onStdoutError = (_e: Error): void => fail('stdout-error');
     child.stdin.on('error', () => fail('stdin-error'));
     child.stderr.on('error', () => fail('stderr-error'));
     child.stdout.on?.('error', onStdoutError);

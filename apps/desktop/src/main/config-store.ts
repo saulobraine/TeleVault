@@ -169,7 +169,7 @@ export function saveConfig(store: ConfigStore): void {
         output.botsEnc = encrypted;
         continue;
       }
-      output.bots = bots;
+      // No safeStorage: bot tokens are secrets — never persist them in the clear.
       continue;
     }
     if (key === 'botTokens') {
@@ -180,7 +180,7 @@ export function saveConfig(store: ConfigStore): void {
         output.botTokensEnc = encrypted;
         continue;
       }
-      output.botTokens = tokens;
+      // No safeStorage: bot tokens are secrets — never persist them in the clear.
       continue;
     }
     if (!SECRET_KEYS.includes(key) || value === undefined || value === null || value === '') {
@@ -192,8 +192,10 @@ export function saveConfig(store: ConfigStore): void {
       output[`${key}Enc`] = encrypted;
       continue;
     }
-    // No safeStorage: never persist the vault key in the clear.
-    if (key !== 'masterKey') output[key] = value;
+    // No safeStorage: never persist any secret in the clear (fail closed).
+    // Omitting is the established behavior for masterKey; apiHash/session/
+    // webdavToken follow the same rule instead of silently downgrading.
+    continue;
   }
 
   const tmp = `${store.file}.tmp`;
