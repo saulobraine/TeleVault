@@ -1047,8 +1047,11 @@ export async function writeChunksWithBackpressure(
         stream.off('close', done);
         resolve();
       };
+      // Ref'ed on purpose (fix #151): an unref'ed settle timer lets the
+      // event loop drain before 250ms in a bare child process (spawned
+      // harness with no other handles) — the worker dies cancelledByParent
+      // instead of rejecting with the late stream error.
       const timer = setTimeout(done, 250);
-      if (typeof timer.unref === 'function') timer.unref();
       stream.on('error', onError);
       stream.once('finish', done);
       stream.once('close', done);
@@ -1072,7 +1075,9 @@ function nextWithIdle<T>(iterator: AsyncIterator<T>, idleMs: number, pathName: s
       void iterator.return?.(err).catch(() => {});
       reject(err);
     }, idleMs);
-    if (typeof timer.unref === 'function') timer.unref();
+    // Ref'ed on purpose (fix #151): with a silent source this timer may be
+    // the only live handle; unref lets the loop drain and the process exit
+    // 0 instead of rejecting EDLIDLE (proven by cli-hunt-vega-unref-settle).
     iterator.next().then(
       (v) => { if (!settled) { settled = true; clearTimeout(timer); resolve(v); } },
       (e) => { if (!settled) { settled = true; clearTimeout(timer); reject(e); } },
