@@ -13,7 +13,8 @@ import type { EncryptedEnvelope } from '../src/crypto';
 import type { CheckpointDeltaStorePort, CompletedPart, UploadCheckpointDelta, UploadCheckpointRecord } from '../src/cli/upload-core';
 import type { UploadCheckpoint } from '../src/webdav/upload-checkpoint';
 
-const UPLOAD_MIB_BYTES = 1024 * 1024;
+/** Bytes per MiB: single definition shared by delta checkpoint sizing and the CLI session identity check. */
+export const UPLOAD_MIB_BYTES = 1024 * 1024;
 
 /** Minimal structural slice of the CLI upload session the delta port reads. */
 export interface DeltaCheckpointSession {
