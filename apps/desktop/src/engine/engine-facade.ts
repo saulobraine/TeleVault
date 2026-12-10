@@ -513,6 +513,18 @@ export class Engine {
         if (persisted && this.index.rev === pendingRev) {
           this._backupPendingSince = null;
           this._backupWatchdogFired = false;
+        } else if (this.index.rev !== pendingRev) {
+          // New conclusions landed WHILE this backup ran: they are pending
+          // (rev advanced past pendingRev) but no line names them yet.
+          // Re-arm from NOW via _scheduleBackup — crucially this must NOT
+          // depend on _backupPendingSince still being non-null: a residual
+          // changed() during the backup may have cleared/replaced it.
+          // (Flatline diagnostic: 06:29:18/38 conclusions armed nothing
+          // because the settle side below saw pending==null and did nothing.)
+          this.log(`[backup] rearmed-after-dispatch cause=${cause} rev=${this.index.rev} persistedRev=${pendingRev}`);
+          this._backupPendingSince = null;
+          this._backupWatchdogFired = false;
+          this._scheduleBackup();
         } else if (this._backupPendingSince !== null) {
           // Skip/failure/conflict: keep pending and re-arm (ANVIL fix):
           // without this a skip forgotten the ceiling forever.
@@ -522,7 +534,12 @@ export class Engine {
       },
       (e) => {
         this.log('Falha no backup do índice:', (e as Error).message);
-        if (this._backupPendingSince !== null && this.index.rev === pendingRev) {
+        if (this.index.rev !== pendingRev) {
+          this.log(`[backup] rearmed-after-dispatch cause=${cause} rev=${this.index.rev} persistedRev=${pendingRev}`);
+          this._backupPendingSince = null;
+          this._backupWatchdogFired = false;
+          this._scheduleBackup();
+        } else if (this._backupPendingSince !== null) {
           this._backupPendingSince = pendingSince;
           this._scheduleBackup();
         }
