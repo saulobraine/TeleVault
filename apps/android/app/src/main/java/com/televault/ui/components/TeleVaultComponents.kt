@@ -490,8 +490,32 @@ fun TeleVaultTextField(
                     singleLine = singleLine,
                     visualTransformation = visualTransformation,
                     interactionSource = interactionSource,
-                    label = label?.let { { Text(it, style = TeleVaultTypography.BodyMedium) } },
-                    placeholder = placeholder?.let { { Text(it, style = TeleVaultTypography.BodyMedium) } },
+                    // fontScale 2.0: sem maxLines=1 o label/placeholder quebra
+                    // em 2 linhas dentro do campo (Telefo/ne) e estoura a altura
+                    // do OutlinedTextField; 1 linha + ellipsis mantem diagnostico
+                    // legivel. Mesmo padrao da AppBottomBar.
+                    label = label?.let {
+                        {
+                            Text(
+                                text = it,
+                                style = TeleVaultTypography.BodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                softWrap = false,
+                            )
+                        }
+                    },
+                    placeholder = placeholder?.let {
+                        {
+                            Text(
+                                text = it,
+                                style = TeleVaultTypography.BodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                softWrap = false,
+                            )
+                        }
+                    },
                     leadingIcon = leadingIcon?.let { { Icon(it, contentDescription = null, modifier = Modifier.size(20.dp)) } },
                     trailingIcon = trailingIcon,
                     colors = fieldColors,
