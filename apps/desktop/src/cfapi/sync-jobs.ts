@@ -627,10 +627,16 @@ export class SyncJobService {
       settled = true;
     });
     while (!settled) {
+      // Poll with a ceiling: awaiting a hung progress dep before the race
+      // would strand an already-settled upload unobserved and block cancel
+      // terminalization forever. Budget equals one race tick (150ms).
       const progress = this._deps.getUploadProgress
-        ? await this._deps.getUploadProgress(item.path).catch(() => null)
+        ? await Promise.race([
+            this._deps.getUploadProgress(item.path).catch(() => null),
+            delay(150).then(() => null),
+          ])
         : null;
-      if (progress && Number.isFinite(progress.fraction)) {
+      if (!settled && progress && Number.isFinite(progress.fraction)) {
         const fraction = Math.max(0, Math.min(1, progress.fraction));
         item.bytesDone = Math.max(item.bytesDone, Math.floor(item.bytesTotal * fraction));
         const job = this._jobs.get(this._activeJobId || '');
@@ -774,7 +780,15 @@ export class SyncJobService {
     if (typeof onUpdate !== 'function') return;
     job.snapshotRevision += 1;
     job.pendingSnapshotRevision = job.snapshotRevision;
-    if (job.flushingSnapshot || isTerminalJob(job.state)) {
+    // Flush synchronously when already inside a flush (reentrant touch from
+    // onUpdate), when the job just reached a terminal state, OR when any
+    // item just reached a terminal item state. Listeners that cancel on
+    // item-done (T2/V3) depend on that transition being delivered before
+    // _run advances to the next item; deferring it to a microtask lets the
+    // loop park on the next gated upload with cancel never requested.
+    // (Regression 39964ea: item-done is non-terminal at job level.)
+    const itemJustFinished = job.items.some((item) => TERMINAL_ITEM_STATES.has(item.state));
+    if (job.flushingSnapshot || isTerminalJob(job.state) || itemJustFinished) {
       this._flushSnapshot(job);
       return;
     }
