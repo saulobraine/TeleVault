@@ -44,6 +44,47 @@ function baseDeps(dir, storage) {
   };
 }
 
+function silentStorage(payload) {
+  return {
+    peer: { channelId: 1n, accessHash: 2n },
+    client: { async invoke() { return { updates: [] }; } },
+    async ensureChannel() { return { id: '1', hash: '2', created: false }; },
+    async uploadFile() { return { msgId: 42 }; },
+    async *readRange(part, start, end) {
+      yield payload.subarray(start, start + 16);
+      // Cala para sempre depois do primeiro chunk (TTL do processo é o teste).
+      await new Promise(() => {});
+    },
+    async deleteMessages() {},
+    async backupIndex() { return 9001; },
+  };
+}
+
+test('download silencioso: idle watchdog rejeita EDLIDLE em vez de pendurar', { timeout: 15000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-cli-dl-silent-'));
+  const payload = crypto.randomBytes(4096);
+  const deps = baseDeps(dir, silentStorage(payload));
+  deps.downloadIdleTimeoutMs = 300;
+  try {
+    deps.index.putFile('/data.bin', {
+      size: payload.length,
+      parts: [{ msgId: 42, size: payload.length }],
+      mtime: 100,
+    });
+    const dst = path.join(dir, 'out.bin');
+    fs.writeFileSync(dst, 'sentinel');
+    await assert.rejects(
+      () => executeCommand({ command: 'download', remotePath: '/data.bin', localPath: dst }, deps),
+      (err) => err.code === 'EDLIDLE' && /sem progresso/.test(err.message || ''),
+    );
+    assert.equal(fs.readFileSync(dst, 'utf8'), 'sentinel', 'destino intocado após idle timeout');
+    const residue = fs.readdirSync(dir).filter((n) => n.endsWith('.tmp'));
+    assert.deepEqual(residue, [], 'sem resíduo .tmp após idle timeout');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('download truncado: rejeita sem publicar, destino intocado e sem residuo', { timeout: 15000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-cli-dl-trunc-'));
   const payload = crypto.randomBytes(4096);

@@ -28,6 +28,7 @@ import { UploadCore, UploadFailedError, planLogicalParts } from '../src/cli/uplo
 import type { CheckpointDeltaStorePort, CompletedPart, PartDeleter, StreamingPartPayload, StreamingPartReader, StreamingPartSender, UploadCheckpointDelta, UploadCheckpointRecord, UploadPartPlan } from '../src/cli/upload-core';
 import { probeCloudFilesAncestorAsync, probeProfileFileSafetyAsync } from '../src/main/electron-user-data';
 import { DEFAULT_TUNING, clampLogicalPartMib } from '../src/tuning';
+import { DOWNLOAD_IDLE_TIMEOUT_MS } from '../src/webdav/download';
 import { createLegacyNativeSafeOpen, createLegacyNativeSafeOpenCapability } from './cli-legacy-native';
 export { createLegacyNativeSafeOpen, createLegacyNativeSafeOpenCapability } from './cli-legacy-native';
 export type { LegacyNativeRange, LegacyNativeSource, LegacyNativeSafeOpenOptions } from './cli-legacy-native';
@@ -130,6 +131,8 @@ export interface CliRuntimeDeps {
   partSizeMib: number;
   log?: (...args: unknown[]) => void;
   signal?: AbortSignal;
+  /** Idle watchdog for silent readRange stalls in runDownload (WebDAV GET parity: DOWNLOAD_IDLE_TIMEOUT_MS default). */
+  downloadIdleTimeoutMs?: number;
   /**
    * P1-3: safe-local proof for the legacy upload/sync source file. Absent means
    * no proof and the legacy upload fails closed; there is no path-based fallback.
@@ -988,14 +991,54 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
 
   return { remotePath, size: stat.size, parts: plans.length, resumedFrom: uploadResult.resumedParts };
 }
-/** Writes every chunk, waiting for drain whenever the stream applies backpressure. Returns bytes written. */
-export async function writeChunksWithBackpressure(stream: NodeJS.WritableStream, chunks: AsyncIterable<Buffer>): Promise<number> {
+/**
+ * Writes every chunk, waiting for drain whenever the stream applies
+ * backpressure. Returns bytes written. When idleMs > 0 each next() races
+ * the WebDAV GET idle watchdog (nextWithIdle contract, download.ts): a
+ * source that goes silent fails EDLIDLE bounded instead of hanging the CLI.
+ * Manual iterator: for-await cannot be interrupted once the source hangs.
+ */
+export async function writeChunksWithBackpressure(
+  stream: NodeJS.WritableStream,
+  chunks: AsyncIterable<Buffer>,
+  idleMs = 0,
+  pathName = '',
+): Promise<number> {
   let written = 0;
-  for await (const chunk of chunks) {
-    written += chunk.length;
-    if (!stream.write(chunk)) await once(stream, 'drain');
+  const iterator = chunks[Symbol.asyncIterator]();
+  for (;;) {
+    let step: IteratorResult<Buffer>;
+    if (idleMs > 0) {
+      step = await nextWithIdle(iterator, idleMs, pathName);
+    } else {
+      step = await iterator.next();
+    }
+    if (step.done) break;
+    written += step.value.length;
+    if (!stream.write(step.value)) await once(stream, 'drain');
   }
   return written;
+}
+
+function nextWithIdle<T>(iterator: AsyncIterator<T>, idleMs: number, pathName: string): Promise<IteratorResult<T>> {
+  return new Promise<IteratorResult<T>>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      const err = Object.assign(
+        new Error(`Download ${pathName}: tempo esgotado — sem progresso há ${Math.round(idleMs / 1000)}s (idle timeout)`),
+        { code: 'EDLIDLE' },
+      );
+      void iterator.return?.(err).catch(() => {});
+      reject(err);
+    }, idleMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    iterator.next().then(
+      (v) => { if (!settled) { settled = true; clearTimeout(timer); resolve(v); } },
+      (e) => { if (!settled) { settled = true; clearTimeout(timer); reject(e); } },
+    );
+  });
 }
 
 function resolveDownloadKey(node: IndexNode, masterKey: Buffer | null): Buffer | null {
@@ -1026,7 +1069,10 @@ async function runDownload(deps: CliRuntimeDeps, rawRemotePath: string, localPat
       const cryptoCtx: CryptoContext | null = fileKey && node.fileId
         ? { fileKey, fileId: node.fileId, partIndex: i }
         : null;
-      const written = await writeChunksWithBackpressure(outStream, deps.storage.readRange(part, 0, partSize - 1, cryptoCtx));
+      const idleMs = deps.downloadIdleTimeoutMs && deps.downloadIdleTimeoutMs > 0
+        ? deps.downloadIdleTimeoutMs
+        : DOWNLOAD_IDLE_TIMEOUT_MS;
+      const written = await writeChunksWithBackpressure(outStream, deps.storage.readRange(part, 0, partSize - 1, cryptoCtx), idleMs, remotePath);
       writtenTotal += written;
       if (written !== partSize) {
         throw Object.assign(
