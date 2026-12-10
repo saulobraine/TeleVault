@@ -14,15 +14,18 @@ export function startEngineTimers(engine: Engine): void {
   engine._tBusca = setInterval(() => {
     if (!engine.syncCoordinator.syncPromise) engine.buscarMudancas().catch((e) => engine.log('Busca de mudanças falhou:', (e as Error).message));
   }, 60 * 1000);
+  if (typeof engine._tBusca.unref === 'function') engine._tBusca.unref();
   const auto = (): void => {
     if (engine.config.syncAuto !== false && engine._syncInfo().marcadas) engine.sincronizar().catch(() => {});
   };
   engine._tSync = setInterval(auto, 15 * 60 * 1000);
+  if (typeof engine._tSync.unref === 'function') engine._tSync.unref();
   if (engine.config.pastasCanais !== true) return;
   const folders = (): void => {
     if (!engine.syncCoordinator.syncPromise) engine.cicloPastas(false).catch((e) => engine.log('Pastas:', (e as { errorMessage?: string }).errorMessage || (e as Error).message));
   };
   engine._tPastas = setInterval(folders, 2 * 60 * 1000);
+  if (typeof engine._tPastas.unref === 'function') engine._tPastas.unref();
 }
 
 export function stopEngineTimers(engine: Engine): void {

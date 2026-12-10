@@ -123,7 +123,9 @@ export class ThumbnailGenerator {
     this.active = true;
     if (this._startTimer) clearTimeout(this._startTimer);
     this._startTimer = setTimeout(() => this._runCycle(), delayMs);
+    if (typeof this._startTimer.unref === 'function') this._startTimer.unref();
     this._interval = setInterval(() => this._runCycle(), 10 * 60 * 1000);
+    if (typeof this._interval.unref === 'function') this._interval.unref();
   }
 
   stop(): void {
@@ -231,6 +233,7 @@ export class ThumbnailGenerator {
     const state = { buf: '', lastAt: Date.now(), currentIdx: -1 };
     proc.stdout.on('data', (chunk) => this._handleStdout(chunk, state, batch));
     const watchdog = setInterval(() => this._checkStall(state, batch), 10000);
+    if (typeof watchdog.unref === 'function') watchdog.unref();
     proc.on('error', () => {});
     await new Promise<void>((resolve) => proc.on('exit', resolve));
     clearInterval(watchdog);
