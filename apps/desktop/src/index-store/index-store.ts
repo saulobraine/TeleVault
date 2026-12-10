@@ -53,6 +53,13 @@ export type IndexLockRetryEvent =
   | { readonly kind: 'timer-retry'; readonly attempt: number }
   | { readonly kind: 'timer-ceiling'; readonly attempt: number; readonly error: unknown };
 
+// Absolute ceiling for the 500ms save debounce (§17): continuous changed()
+// (part conclusions during a long batch) re-arms the debounce forever, so
+// nothing persists until the batch drains. The first pending changed() arms
+// the ceiling; the debounce still wins for short bursts.
+const SAVE_DEBOUNCE_MS = 500;
+const SAVE_CEILING_MS = 1000;
+
 export class IndexLockBusyError extends Error {
   readonly code = 'index-lock-busy';
   constructor() {
@@ -308,9 +315,15 @@ export class IndexStore {
     this._scheduleNotify();
   }
 
+  private _savePendingSince: number | null = null;
+
   private _scheduleSave(): void {
+    const now = Date.now();
+    if (this._savePendingSince === null) this._savePendingSince = now;
+    const delay = Math.min(SAVE_DEBOUNCE_MS, Math.max(0, this._savePendingSince + SAVE_CEILING_MS - now));
     clearTimeout(this._saveTimer);
     this._saveTimer = setTimeout(() => {
+      this._savePendingSince = null;
       this.saveNow().catch((error: unknown) => {
         // P2(2): bounded, telemetered retry — never an infinite silent loop.
         // Each busy reschedule is reported via onLockRetry; at the ceiling
@@ -327,7 +340,7 @@ export class IndexStore {
           this._scheduleSave();
         }
       });
-    }, 500);
+    }, delay);
   }
 
   setOnChange(cb: (() => void) | null): void {
@@ -349,6 +362,7 @@ export class IndexStore {
 
   saveNow(): Promise<void> {
     clearTimeout(this._saveTimer);
+    this._savePendingSince = null;
     this._timerLockRetries = 0;
     if (this._saveError) {
       const err = this._saveError;
