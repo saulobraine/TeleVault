@@ -19,8 +19,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { Readable } = require('node:stream');
 
+// Test lives at apps/desktop/tests/, so the desktop dir is one level up.
+// TELEVAULT_DESKTOP_DIR override keeps working for staged copies elsewhere.
 const DESKTOP_DIR = process.env.TELEVAULT_DESKTOP_DIR
-  || 'C:\\Users\\admin\\AppData\\Local\\Temp\\teledrive-vega-cli-hunt\\apps\\desktop';
+  ? path.resolve(process.env.TELEVAULT_DESKTOP_DIR)
+  : path.resolve(__dirname, '..');
 const runtimeMod = require(path.join(DESKTOP_DIR, 'src', 'cfapi', 'sync-headless-runtime.js'));
 const { createHeadlessRuntimeCore, journalHeadlessOrphans, sweepHeadlessOrphans } = runtimeMod;
 const { IndexStore } = require(path.join(DESKTOP_DIR, 'src', 'index-store.js'));
