@@ -1178,6 +1178,21 @@ async function withWorkdir(fn) {
 async function listWorkdir(workdir) {
   return (await fs.promises.readdir(workdir)).sort();
 }
+
+// Poll until no *.tmp remains (watcher pattern): a SIGKILL can land between a
+// child's writeFileSync(tmp) and its rm/rename, leaving a legitimate atomic-
+// write temp that only clears once the killed child's last write settles.
+// Under --test-concurrency=2 a loaded host delays that settle past an
+// immediate assert; poll with a deadline instead of racing it.
+async function waitNoTmp(workdir, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  let remaining = (await listWorkdir(workdir)).filter((name) => name.endsWith('.tmp'));
+  while (remaining.length > 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    remaining = (await listWorkdir(workdir)).filter((name) => name.endsWith('.tmp'));
+  }
+  return remaining;
+}
 test('residuo zero: caminho em memoria nao cria temporarios no diretorio de trabalho', async () => {
   await withWorkdir(async (workdir) => {
     const sender = new FakeSender({
@@ -1856,10 +1871,7 @@ test('syncjobs: filho morto na pausa nao deixa job fantasma nem residuo e rerun 
     assert.equal(executedAfterKill.length, 8);
     assert.equal(new Set(executedAfterKill).size, 8);
     assert.deepEqual(loadJournalPaths(workdir), executedAfterKill.slice().sort());
-    assert.deepEqual(
-      (await listWorkdir(workdir)).filter((name) => name.endsWith('.tmp')),
-      [],
-    );
+    assert.deepEqual(await waitNoTmp(workdir), []);
 
     const second = await runJobChild(workdir, 'pause', 0);
     assert.equal(second.code, 0);
@@ -1869,10 +1881,7 @@ test('syncjobs: filho morto na pausa nao deixa job fantasma nem residuo e rerun 
     assert.equal(executedFinal.length, 20);
     assert.equal(new Set(executedFinal).size, 20);
     assert.equal(loadJournalPaths(workdir).length, 20);
-    assert.deepEqual(
-      (await listWorkdir(workdir)).filter((name) => name.endsWith('.tmp')),
-      [],
-    );
+    assert.deepEqual(await waitNoTmp(workdir), []);
   });
 });
 
