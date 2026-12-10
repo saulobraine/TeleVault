@@ -30,8 +30,11 @@ $Pkg = "com.televault.app"
 $Activity = "com.televault.app/.MainActivity"
 
 function Get-Device {
-    $lines = & $Adb devices 2>$null | Select-Object -Skip 1 | Where-Object { $_ -match "device$" }
-    if ($lines) { return ($lines[0] -split "\s+")[0] }
+    # Linha de device = "<serial>\tdevice"; o header ("List of devices attached")
+    # tambem termina em 'd' e ja era capturado como serial 'e' (device 'e' not found).
+    $lines = @(& $Adb devices 2>$null | Where-Object { $_ -match "^[^\s]+\s+device$" })
+    # @() forca array: com 1 device, $lines escalar faria $lines[0] = 1o caractere ('e').
+    if ($lines.Count -gt 0) { return ($lines[0] -split "\s+")[0] }
     return $null
 }
 
@@ -77,12 +80,33 @@ Write-Host "[g1] instalando APK demo (sem credenciais)..." -ForegroundColor Cyan
 & $Adb -s $device install -r $Apk | Out-Host
 
 function Shot([string]$Name) {
+    # Binario seguro: screencap no device + pull. Redirect '>' do PowerShell 5.1
+    # salva UTF-16 e destroi bytes do PNG (U+FFFD) - nunca usar p/ binario.
     $p = Join-Path $OutDir ($Name + ".png")
-    & $Adb -s $device exec-out screencap -p > $p
-    Write-Host "  print $Name"
+    & $Adb -s $device shell screencap -p /sdcard/g1.png | Out-Null
+    & $Adb -s $device pull /sdcard/g1.png $p | Out-Null
+    $bytes = [IO.File]::ReadAllBytes($p)
+    $sig = "89-50-4E-47"
+    $got = ($bytes[0..3] | ForEach-Object { $_.ToString("X2") }) -join "-"
+    if ($bytes.Length -eq 0 -or $got -ne $sig) {
+        throw "print $Name invalido (bytes=$($bytes.Length) sig=$got)"
+    }
+    Write-Host "  print $Name ($($bytes.Length) bytes)"
     return $p
 }
-function Tap([int]$X, [int]$Y) { & $Adb -s $device shell input tap $X $Y | Out-Null; Start-Sleep -Milliseconds 900 }
+function TapText($Text) {
+    # Tap por texto via hierarquia (coordenadas medidas, nunca fixas).
+    & $Adb -s $device shell uiautomator dump /sdcard/win.xml | Out-Null
+    & $Adb -s $device pull /sdcard/win.xml (Join-Path $OutDir "_tap.xml") | Out-Null
+    $x = Get-Content (Join-Path $OutDir "_tap.xml") -Raw
+    $m = [regex]::Match($x, 'text="' + [regex]::Escape($Text) + '"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"')
+    if (-not $m.Success) { throw "TapText nao achou '$Text'" }
+    $cx = [int](([int]$m.Groups[1].Value + [int]$m.Groups[3].Value) / 2)
+    $cy = [int](([int]$m.Groups[2].Value + [int]$m.Groups[4].Value) / 2)
+    Write-Host "  tap '$Text' $cx,$cy"
+    & $Adb -s $device shell input tap $cx $cy | Out-Null
+    Start-Sleep -Milliseconds 900
+}
 function DeepLink([string]$Uri) {
     & $Adb -s $device shell am start -a android.intent.action.VIEW -d $Uri $Pkg | Out-Null
     Start-Sleep -Milliseconds 1200
@@ -106,8 +130,8 @@ function Step([string]$Id, [string]$Label, [scriptblock]$Body) {
 
 # --- compact (default portrait) ---
 Step "S01" "01 Login compact" { Shot "01-login-compact"; DumpHierarchy "01-login-compact" | Out-Null }
-Step "X01" "demoLogin -> Vault" { Tap 540 1500; Shot "02-vault-compact"; DumpHierarchy "02-vault-compact" | Out-Null }
-Step "X02" "Vault -> Drive" { Tap 540 1700; Shot "03-drive-compact"; DumpHierarchy "03-drive-compact" | Out-Null }
+Step "X01" "demoLogin -> Vault" { TapText "Entrar no modo demonstração"; Shot "02-vault-compact"; DumpHierarchy "02-vault-compact" | Out-Null }
+Step "X02" "Vault -> Drive" { TapText "Abrir o Drive"; Shot "03-drive-compact"; DumpHierarchy "03-drive-compact" | Out-Null }
 Step "S04" "04 Sync via deeplink" { DeepLink "televault://sync"; Shot "04-sync-compact" }
 Step "S05" "05 Transfers via deeplink" { DeepLink "televault://transfers"; Shot "05-transfers-compact" }
 Step "S06" "06 Audit via deeplink" { DeepLink "televault://audit"; Shot "06-audit-compact" }
@@ -128,11 +152,27 @@ Step "E08" "08 Settings expanded(landscape)" { DeepLink "televault://settings"; 
 & $Adb -s $device shell settings put system user_rotation 0
 & $Adb -s $device shell settings put system accelerometer_rotation 1
 
+# --- integridade dos prints (PNG validos, >0 bytes) ---
+$pngs = Get-ChildItem $OutDir -Filter "*.png"
+$bad = @()
+foreach ($f in $pngs) {
+    $b = [IO.File]::ReadAllBytes($f.FullName)
+    $sig = if ($b.Length -ge 4) { ($b[0..3] | ForEach-Object { $_.ToString("X2") }) -join "-" } else { "" }
+    if ($b.Length -eq 0 -or $sig -ne "89-50-4E-47") { $bad += $f.Name }
+}
+if ($pngs.Count -eq 0 -or $bad.Count -gt 0) {
+    $results += "PNG`tprints integros (assinatura PNG, >0 bytes)`tFAIL (total=$($pngs.Count) invalidos=$($bad -join ','))"
+} else {
+    $results += "PNG`tprints integros (assinatura PNG, >0 bytes)`tPASS ($($pngs.Count) prints)"
+}
+
 # --- logcat gate ---
-$log = & $Adb -s $device logcat -d -t 2000 2>$null
+# Le via arquivo no device + pull: capturar p/ variavel do PS intercala bytes
+# com o stream continuo do logcat e pode pendurar lendo stdout.
+& $Adb -s $device logcat -d -t 2000 -f /sdcard/g1logcat.txt | Out-Null
+& $Adb -s $device pull /sdcard/g1logcat.txt (Join-Path $OutDir "logcat.txt") | Out-Null
+$log = Get-Content (Join-Path $OutDir "logcat.txt") -Raw
 $fatal = $log | Select-String -Pattern "FATAL EXCEPTION|AndroidRuntime.*televault"
-$logPath = Join-Path $OutDir "logcat.txt"
-$log | Out-File -Encoding utf8 $logPath -ErrorAction SilentlyContinue
 if (-not $fatal) { $results += "LOG`tlogcat sem FATAL EXCEPTION`tPASS" }
 else { $results += "LOG`tlogcat sem FATAL EXCEPTION`tFAIL ($($fatal.Count) ocorrencias)" }
 
