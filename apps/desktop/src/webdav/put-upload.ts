@@ -556,7 +556,24 @@ async function sendPartsSequentially(
     // H5: sem checkpoint persistido, a parte enviada fica sem testemunha e
     // o retry a reenvia (duplicação/órfã). Falha de persistência interrompe
     // o envio aqui — erro não-cancel, fora do rollback de handlePutFailure.
-    await store.save(buildCheckpointPayload(reqPath, state));
+    // R2 (#154): payload sem wrappedKey (estado parcial de teste/sem-confirmação
+    // de chave) não é erro de disco — rejeita com erro nomeado do save, nunca
+    // com TypeError interno de serializeCheckpoint vazando cru.
+    if (!state.wrappedKey) {
+      throw Object.assign(
+        new Error(`Não consegui salvar checkpoint da parte ${pt.partIndex} enviada para ${reqPath} (msgId=${res.msgId}): estado sem chave do arquivo (wrappedKey ausente).`),
+        { code: 'ECHECKPOINT' },
+      );
+    }
+    try {
+      await store.save(buildCheckpointPayload(reqPath, state));
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw Object.assign(
+        new Error(`Não consegui salvar checkpoint da parte ${pt.partIndex} enviada para ${reqPath} (msgId=${res.msgId}): ${detail}`),
+        { code: (err as ErrorLike)?.code ?? 'ECHECKPOINT' },
+      );
+    }
   }
 }
 

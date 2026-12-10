@@ -65,6 +65,10 @@ function makeState() {
     totalPlain: 10, totalEnc: 10, partSizeMib: 20, contentSha256: 'x',
     partsMeta: [{ partIndex: 0, plainSize: 10, encSize: 10, filePath: 'C:\\Temp\\part0.bin' }],
     uploadedParts: [], startEpoch: 1, fileKey: Buffer.alloc(32, 9), fileId: 'f1',
+    // R2 (#154): o caminho real sempre tem wrappedKey (gerado na cifra em
+    // put-receive). Sem ele, serializeCheckpoint lança TypeError cru — o
+    // fixture ganha o envelope válido p/ exercitar a janela queued.
+    wrappedKey: { v: 1, iv: 'iv', tag: 'tag', ct: 'ct' },
     ref: null, recvAt: { manualPaused: false },
   };
 }
