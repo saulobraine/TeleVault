@@ -309,6 +309,11 @@ export function planTelegramSubParts(options: PlanTelegramSubPartsOptions): Tele
     upgraded: upgradedBytes !== requestedBytes,
   };
 }
+// H5 contract: a subset is a valid resume state — every PRESENT part is
+// strictly validated (range, uniqueness, msgId, plain/enc size vs plan);
+// absent indexes simply mean "not done yet" and the run sends them. A torn
+// delta never becomes a phantom subset: parseDeltaLines drops unparsable
+// lines and an unreadable base falls back with a full resend (cli-delta).
 function completedPartsMatchPlans(parts: readonly CompletedPart[], plans: readonly UploadPartPlan[]): boolean {
   if (!Array.isArray(parts)) return false;
   const seenIndexes = new Set<number>();
