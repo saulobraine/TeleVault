@@ -1,5 +1,9 @@
 'use strict';
 // Virtual drive index: maps normalized folder/file paths to Telegram message parts.
+// Integrated design (Legado PR #59 seam + Quill async pump, per
+// Contrato-IndexStore-Quill-p-Ember): _fs/_lockTimeoutMs injectable seam and
+// lock+merge inside the single async pump; changed() is the ONLY dirty path
+// (rev++ + 500ms timer + coalesced notify).
 
 import fs = require('fs');
 import path = require('path');
@@ -20,7 +24,7 @@ import type { IndexJson, IndexMeta, IndexNode, IndexPart, IndexStats } from './t
 
 export type { IndexJson, IndexMeta, IndexNode, IndexPart, IndexStats };
 
-/** Minimal fs surface load/saveNow need; inject an in-memory fake in tests. */
+/** Minimal fs surface load/write need; inject an in-memory fake in tests (legacy seam). */
 export interface IndexStoreFs {
   mkdirSync(dirPath: string, options?: { readonly recursive?: boolean }): void;
   readFileSync(filePath: string, encoding: 'utf8'): string;
@@ -62,7 +66,7 @@ const nodeIndexStoreFs: IndexStoreFs = {
 
 function sleepSync(milliseconds: number): void {
   const until = Date.now() + milliseconds;
-  while (Date.now() < until) {}
+  while (Date.now() < until) { /* spin-wait for lock retry (legacy seam) */ }
 }
 
 function cloneIndexJson(value: IndexJson): IndexJson {
@@ -113,7 +117,13 @@ export class IndexStore {
   children: Map<string, Set<string>>;
   rev: number;
   meta: IndexMeta;
-  onChange: (() => void) | null;
+  private onChange: (() => void) | null;
+  private _notifyPending: boolean;
+  private _writePromise: Promise<void> | null;
+  private _payloadCache: { sig: string; json: string } | null;
+  private _lastWrittenSig: string | null;
+  private _saveError: unknown;
+  private _saveTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly _fs: IndexStoreFs;
   private readonly _lockTimeoutMs: number;
   private readonly _lockRetryIntervalMs: number;
@@ -121,7 +131,6 @@ export class IndexStore {
   private readonly _now: () => number;
   private readonly _waitForLockRetry: (milliseconds: number) => void;
   private _baseJson: IndexJson = { nodes: [], meta: {} };
-  private _saveTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(file: string, deps?: IndexStoreDeps) {
     this.file = file;
@@ -137,12 +146,75 @@ export class IndexStore {
     this.meta = {};
     this.onChange = null;
     this._saveTimer = undefined;
+    this._notifyPending = false;
+    this._writePromise = null;
+    this._payloadCache = null;
+    this._lastWrittenSig = null;
+    this._saveError = null;
     this._reset();
   }
 
   _reset(): void {
     resetTree(this);
     this.meta = {};
+  }
+
+  getNode(key: string): IndexNode | undefined {
+    return this.nodes.get(key);
+  }
+
+  hasNode(key: string): boolean {
+    return this.nodes.has(key);
+  }
+
+  setNode(key: string, node: IndexNode): void {
+    this.nodes.set(key, node);
+  }
+
+  deleteNode(key: string): void {
+    this.nodes.delete(key);
+    this.children.delete(key);
+  }
+
+  childKeys(key: string): string[] | undefined {
+    const set = this.children.get(key);
+    return set ? [...set] : undefined;
+  }
+
+  addChildKey(dirKey: string, key: string): void {
+    this.children.get(dirKey)?.add(key);
+  }
+
+  removeChildKey(dirKey: string, key: string): void {
+    this.children.get(dirKey)?.delete(key);
+  }
+
+  clearTree(): void {
+    this.nodes.clear();
+    this.children.clear();
+    const now = Date.now();
+    this.nodes.set('/', { path: '/', type: 'dir', mtime: now, ctime: now });
+    this.children.set('/', new Set());
+  }
+
+  allNodes(): IndexNode[] {
+    return [...this.nodes.values()];
+  }
+
+  revision(): number {
+    return this.rev;
+  }
+
+  metaSnapshot(): IndexMeta {
+    // P2: clone profundo — mutadores reais alteram nested in-place
+    // (index-sync-coordinator meta.sync.chats/pastas/ultimo, vault-manager
+    // meta.vault) e nao podem vazar para quem recebeu o snapshot via toJSON().
+    return JSON.parse(JSON.stringify(this.meta)) as IndexMeta;
+  }
+
+  replaceAll(rev: number, meta: IndexMeta): void {
+    this.rev = rev;
+    this.meta = meta;
   }
 
   load(onTiming?: (stage: string, event: 'start' | 'end' | 'error', elapsedMs: number) => void): boolean {
@@ -191,37 +263,148 @@ export class IndexStore {
     if (node.type === 'dir' && !this.children.has(k)) this.children.set(k, new Set());
   }
 
+  // SINGLE dirty path (contract): rev++ + 500ms coalesced save timer +
+  // coalesced notify. The timer fire goes through the pump; a lock-busy
+  // there is retried by rescheduling (legacy _scheduleSave semantics),
+  // other pump errors surface via flushSave/saveNow, never swallowed.
   changed(): void {
     this.rev++;
     this._scheduleSave();
-    if (this.onChange) this.onChange();
+    this._scheduleNotify();
   }
 
   private _scheduleSave(): void {
     clearTimeout(this._saveTimer);
     this._saveTimer = setTimeout(() => {
-      try {
-        this.saveNow();
-      } catch (error) {
+      this.saveNow().catch((error: unknown) => {
         if (error instanceof IndexLockBusyError) this._scheduleSave();
-        else throw error;
-      }
+      });
     }, 500);
   }
 
-  saveNow(): void {
+  setOnChange(cb: (() => void) | null): void {
+    this.onChange = cb;
+  }
+
+  emitChange(): void {
+    if (this.onChange) this.onChange();
+  }
+
+  private _scheduleNotify(): void {
+    if (this._notifyPending) return;
+    this._notifyPending = true;
+    queueMicrotask(() => {
+      this._notifyPending = false;
+      this.onChange?.();
+    });
+  }
+
+  saveNow(): Promise<void> {
     clearTimeout(this._saveTimer);
+    if (this._saveError) {
+      const err = this._saveError;
+      this._saveError = null;
+      this._kickPump();
+      const rejected = Promise.reject(err);
+      rejected.catch(() => {});
+      return rejected;
+    }
+    if (this._signature() === this._lastWrittenSig && !this._writePromise) return Promise.resolve();
+    const run = this._kickPump();
+    // Seam tests/callers that fire-and-forget saveNow() must not see an
+    // unhandled rejection when the lock is busy; awaiters still observe it
+    // via flushSave()/_saveError (named, never swallowed silently).
+    run.catch(() => {});
+    return run;
+  }
+
+  flushSave(): Promise<void> {
+    const run = this._flushSave();
+    run.catch(() => {});
+    return run;
+  }
+
+  private async _flushSave(): Promise<void> {
+    if (this._writePromise) {
+      try {
+        await this._writePromise;
+      } catch {
+        // The pump error is rethrown below via _saveError (single source).
+      }
+    }
+    if (this._saveError) {
+      const err = this._saveError;
+      this._saveError = null;
+      throw err;
+    }
+  }
+
+  private _kickPump(): Promise<void> {
+    if (this._writePromise) return this._writePromise;
+    const pump = (async (): Promise<void> => {
+      await Promise.resolve();
+      try {
+        for (;;) {
+          const snapshot = this._payloadSnapshot();
+          if (snapshot.sig === this._lastWrittenSig) break;
+          await this._writePayload(snapshot.json);
+          // _writePayload already advanced _lastWrittenSig to the merged
+          // doc it actually persisted; only fall back to the pre-write
+          // snapshot sig when it did not move (no merge happened).
+          if (this._lastWrittenSig === null || this._signature() !== this._lastWrittenSig) {
+            this._lastWrittenSig = snapshot.sig;
+          }
+        }
+        this._saveError = null;
+      } catch (err) {
+        this._saveError = err;
+        // Re-throw so awaiters of saveNow() observe the typed error (e.g.
+        // IndexLockBusyError) directly; flushSave() awaiters still see it
+        // via _saveError. Fire-and-forget callers are shielded by the
+        // catch attached in saveNow()/flushSave().
+        throw err;
+      } finally {
+        this._writePromise = null;
+      }
+    })();
+    this._writePromise = pump;
+    return pump;
+  }
+
+  // Contract: _writePayload uses the injected _fs (never fs.promises direct)
+  // so CLI seam fakes pass through the pump; the legacy lock is taken inside
+  // the pump (one writer at a time) and disk state is reload-merged under
+  // lock before writing, preserving concurrent updates instead of
+  // last-writer-wins. Unique tmp per write avoids collisions (legacy seam).
+  private async _writePayload(json: string): Promise<void> {
     this._fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const lockHandle = this._acquireIndexLock();
     try {
       this._reloadAndMergeDiskState();
-      const tmpFilePath = `${this.file}.tmp-${process.pid}-${randomUUID()}`;
-      this._fs.writeFileSync(tmpFilePath, JSON.stringify(this.toJSON()));
-      this._fs.renameSync(tmpFilePath, this.file);
-      this._baseJson = cloneIndexJson(this.toJSON());
+      const merged = this._payloadSnapshotMerged(json);
+      const tmp = `${this.file}.tmp-${process.pid}-${randomUUID()}`;
+      this._fs.writeFileSync(tmp, merged.json);
+      this._fs.renameSync(tmp, this.file);
+      this._baseJson = cloneIndexJson(JSON.parse(merged.json) as IndexJson);
+      this._lastWrittenSig = merged.sig;
     } finally {
       this._releaseIndexLock(lockHandle);
     }
+  }
+
+  private _payloadSnapshotMerged(fallbackJson: string): { sig: string; json: string } {
+    const doc = this.toJSON();
+    const sig = this._signature(doc);
+    const fallbackSig = this._signature(JSON.parse(fallbackJson) as IndexJson);
+    // No disk merge changed anything: persist the pump snapshot verbatim so
+    // _lastWrittenSig converges in one write (legacy seam writes exactly
+    // one tmp per saveNow). Only a real merge produces a new payload.
+    if (sig === fallbackSig) {
+      return { sig, json: fallbackJson };
+    }
+    const json = JSON.stringify(doc);
+    this._payloadCache = { sig, json };
+    return { sig, json };
   }
 
   private _acquireIndexLock(): { lockPath: string; token: string } {
@@ -277,6 +460,24 @@ export class IndexStore {
       return;
     }
     this.fromJSON(mergeIndexJsons(this._baseJson, this.toJSON(), diskJson));
+  }
+
+  // P1-1 (Watchtower): a assinatura cobre o payload inteiro (rev+meta+nodes),
+  // nao so rev+meta. Mutacoes in-place de node.parts/size/mtime/wrappedKey sem
+  // changed()/rev++ (migrate-ttl, rekey, vault import) mudam o payload e
+  // precisam persistir; _payloadCache so e reusado com sig identico.
+  private _signature(payload?: IndexJson): string {
+    const doc = payload ?? this.toJSON();
+    return JSON.stringify({ rev: doc.rev, meta: doc.meta, nodes: doc.nodes });
+  }
+
+  private _payloadSnapshot(): { sig: string; json: string } {
+    const doc = this.toJSON();
+    const sig = this._signature(doc);
+    if (this._payloadCache && this._payloadCache.sig === sig) return this._payloadCache;
+    const json = JSON.stringify(doc);
+    this._payloadCache = { sig, json };
+    return this._payloadCache;
   }
 
   get(p: unknown): IndexNode | null {

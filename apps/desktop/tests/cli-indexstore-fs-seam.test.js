@@ -68,7 +68,7 @@ function tmpPatternFor(indexFile) {
   return new RegExp(`^${escaped}\\.tmp-${process.pid}-[0-9a-f-]+$`);
 }
 
-test('seam: load/saveNow via fs fake em memória sem tocar o disco', () => {
+test('seam: load/saveNow via fs fake em memória sem tocar o disco', async () => {
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-indexstore-seam-'));
   const indexFile = path.join(baseDir, 'fake-root', 'indice.json');
   const fake = new MemoryFs();
@@ -78,7 +78,7 @@ test('seam: load/saveNow via fs fake em memória sem tocar o disco', () => {
 
     const seed = new IndexStore(indexFile, { fs: fake });
     seed.putFile('/seed.txt', { size: 1, parts: [], mtime: 1 });
-    seed.saveNow();
+    await seed.saveNow();
 
     assert.equal(fake.files.has(indexFile), true, 'saveNow deve escrever no fake, não no disco');
     assert.equal(fs.existsSync(indexFile), false, 'disco real não pode ser tocado via fake');
@@ -93,14 +93,14 @@ test('seam: load/saveNow via fs fake em memória sem tocar o disco', () => {
   }
 });
 
-test('seam: dois stores com fs fake compartilham save concorrente simulado sem torn-json e com tmp distintos', () => {
+test('seam: dois stores com fs fake compartilham save concorrente simulado sem torn-json e com tmp distintos', async () => {
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-indexstore-seam2-'));
   const indexFile = path.join(baseDir, 'fake-root', 'indice.json');
   const fake = new MemoryFs();
   try {
     const seed = new IndexStore(indexFile, { fs: fake });
     seed.putFile('/seed.txt', { size: 1, parts: [], mtime: 1 });
-    seed.saveNow();
+    await seed.saveNow();
     fake.writePaths.length = 0;
 
     const storeA = new IndexStore(indexFile, { fs: fake });
@@ -110,8 +110,8 @@ test('seam: dois stores com fs fake compartilham save concorrente simulado sem t
     storeA.putFile('/a.txt', { size: 10, parts: [], mtime: 100 });
     storeB.putFile('/b.txt', { size: 20, parts: [], mtime: 200 });
 
-    storeA.saveNow();
-    storeB.saveNow();
+    await storeA.saveNow();
+    await storeB.saveNow();
 
     assert.equal(fake.writePaths.length, 2, 'cada saveNow escreve exatamente um tmp');
     assert.equal(new Set(fake.writePaths).size, 2, 'tmp de cada save deve ser único');
@@ -129,13 +129,13 @@ test('seam: dois stores com fs fake compartilham save concorrente simulado sem t
   }
 });
 
-test('seam: default sem deps continua usando fs real em TEMP', () => {
+test('seam: default sem deps continua usando fs real em TEMP', async () => {
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-indexstore-seam3-'));
   const indexFile = path.join(baseDir, 'real', 'indice.json');
   try {
     const writer = new IndexStore(indexFile);
     writer.putFile('/real.txt', { size: 3, parts: [], mtime: 5 });
-    writer.saveNow();
+    await writer.saveNow();
     assert.equal(fs.existsSync(indexFile), true);
     assert.equal(fs.readdirSync(path.dirname(indexFile)).some((name) => name.includes('.tmp-')), false);
 
@@ -147,12 +147,12 @@ test('seam: default sem deps continua usando fs real em TEMP', () => {
   }
 });
 
-function seededFakeIndex() {
+async function seededFakeIndex() {
   const fake = new MemoryFs();
   const indexFile = 'indice.json';
   const seed = new IndexStore(indexFile, { fs: fake });
   seed.putFile('/seed.txt', { size: 1, parts: [], mtime: 1 });
-  seed.saveNow();
+  await seed.saveNow();
   return { fake, indexFile };
 }
 
@@ -164,8 +164,8 @@ function lockDeps(fake, clock) {
   };
 }
 
-test('lock: lock fresco de outro dono faz saveNow falhar index-lock-busy nomeado sem tocar o índice', () => {
-  const { fake, indexFile } = seededFakeIndex();
+test('lock: lock fresco de outro dono faz saveNow falhar index-lock-busy nomeado sem tocar o índice', async () => {
+  const { fake, indexFile } = await seededFakeIndex();
   const clock = { t: 1000000 };
   fake.writeFileExclusiveSync(`${indexFile}.lock`, `999:uuid-externo:${clock.t}`);
   const contentBefore = fake.files.get(indexFile);
@@ -175,7 +175,7 @@ test('lock: lock fresco de outro dono faz saveNow falhar index-lock-busy nomeado
 
   let thrown;
   try {
-    store.saveNow();
+    await store.saveNow();
   } catch (error) {
     thrown = error;
   }
@@ -185,15 +185,15 @@ test('lock: lock fresco de outro dono faz saveNow falhar index-lock-busy nomeado
   assert.equal(fake.files.has(`${indexFile}.lock`), true, 'lock alheio fresco não pode ser roubado/apagado');
 });
 
-test('lock: lock órfão além do stale é assumido, save persiste e lock é liberado ao fim', () => {
-  const { fake, indexFile } = seededFakeIndex();
+test('lock: lock órfão além do stale é assumido, save persiste e lock é liberado ao fim', async () => {
+  const { fake, indexFile } = await seededFakeIndex();
   const clock = { t: 10000000 };
   fake.writeFileExclusiveSync(`${indexFile}.lock`, `999:uuid-orfa:${clock.t - 60000}`);
   const store = new IndexStore(indexFile, lockDeps(fake, clock));
   assert.equal(store.load(), true);
   store.putFile('/saved.txt', { size: 5, parts: [], mtime: 50 });
 
-  store.saveNow();
+  await store.saveNow();
 
   assert.ok(fake.exclusiveWrites.includes(`${indexFile}.lock`), 'saveNow deve tentar o lockfile');
   assert.equal(fake.files.has(`${indexFile}.lock`), false, 'lock assumido deve ser liberado ao fim');

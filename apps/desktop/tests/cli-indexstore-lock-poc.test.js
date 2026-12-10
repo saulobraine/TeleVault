@@ -116,12 +116,12 @@ function releaseIndexLock(fakeFs, handle) {
   }
 }
 
-function saveUnderLock(store, fakeFs, indexFile, options, mutate) {
+async function saveUnderLock(store, fakeFs, indexFile, options, mutate) {
   const handle = acquireIndexLock(fakeFs, indexFile, options);
   try {
     store.load();
     mutate(store);
-    store.saveNow();
+    await store.saveNow();
   } finally {
     releaseIndexLock(fakeFs, handle);
   }
@@ -150,7 +150,7 @@ async function runLockedRound(round, firstKey) {
 
   const seed = new IndexStore(indexFile, { fs: fakeFs });
   seed.putFile('/seed.txt', { size: 1, parts: [], mtime: 1 });
-  seed.saveNow();
+  await seed.saveNow();
   fakeFs.writePaths.length = 0;
 
   const firstStore = new IndexStore(indexFile, { fs: fakeFs });
@@ -177,10 +177,10 @@ async function runLockedRound(round, firstKey) {
     `round=${round}: nada pode commitar enquanto o lock está ocupado`,
   );
 
-  firstStore.saveNow();
+  await firstStore.saveNow();
   releaseIndexLock(fakeFs, handle);
 
-  saveUnderLock(secondStore, fakeFs, indexFile, options, (store) => {
+  await saveUnderLock(secondStore, fakeFs, indexFile, options, (store) => {
     store.putFile(writers[secondKey].path, { size: writers[secondKey].size, parts: [], mtime: 200 });
   });
 

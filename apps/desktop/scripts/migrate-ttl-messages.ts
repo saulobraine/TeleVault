@@ -362,6 +362,7 @@ export async function migrateTtlMessages(params: MigrateParams): Promise<Migrate
   let deletedCount = 0;
   if (params.apply && migratedCount > 0) {
     params.index.saveNow();
+    await params.index.flushSave();
     backupMsgId = await params.backupIndexFn(params.index.toJSON());
     if (params.deleteOld) {
       deletedCount = await deleteMigratedOldMessages(params.client, oldToDelete, batchSize, sleepFn, log);

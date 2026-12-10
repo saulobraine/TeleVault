@@ -74,14 +74,16 @@ while (!fs.existsSync(goFile)) {
   while (Date.now() < until) {}
 }
 store.putFile(ownPath, { size: 10, parts: [], mtime: 100 });
-try {
-  store.saveNow();
-  process.stdout.write('SAVED\\n');
-  process.exit(0);
-} catch (error) {
-  process.stdout.write('SAVE_FAILED ' + (error.code || error.name) + '\\n');
-  process.exit(3);
-}
+(async () => {
+  try {
+    await store.saveNow();
+    process.stdout.write('SAVED\\n');
+    process.exit(0);
+  } catch (error) {
+    process.stdout.write('SAVE_FAILED ' + (error.code || error.name) + '\\n');
+    process.exit(3);
+  }
+})();
 `;
   fs.writeFileSync(scriptPath, source);
   return scriptPath;
@@ -94,7 +96,7 @@ async function runProbeRound(baseDir, round) {
   const indexFile = path.join(roundDir, 'indice.json');
   const seed = new IndexStore(indexFile);
   seed.putFile('/seed.txt', { size: 1, parts: [], mtime: 1 });
-  seed.saveNow();
+  await seed.saveNow();
 
   const scriptPath = writeChildScript(roundDir);
   const children = ['/a.txt', '/b.txt'].map((ownPath) => (
@@ -135,14 +137,13 @@ async function runProbeRound(baseDir, round) {
   };
 }
 
-test('sonda: IndexStore aceita deps.fs desde a correção da seam (construtor de 2 parâmetros)', () => {
+test('sonda: IndexStore aceita deps.fs desde a correção da seam (construtor de 2 parâmetros)', async () => {
   assert.equal(IndexStore.length, 2, 'construtor público aceita (file, deps?)');
   const store = new IndexStore({});
-  assert.throws(
-    () => store.saveNow(),
-    TypeError,
-    'caminho inválido continua quebrando em path.dirname mesmo com a seam',
-  );
+  // Integrated async pump: invalid path surfaces as a rejected promise
+  // (named via flushSave), never a synchronous throw and never silent.
+  await assert.rejects(store.saveNow(), TypeError);
+  await assert.rejects(store.flushSave(), TypeError);
 });
 
 test('sonda: dois processos saveNow no mesmo índice perdem update ou colidem no tmp (3 rodadas TEMP)', async (t) => {

@@ -978,6 +978,7 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
   });
   await deps.checkpointStore.remove(remotePath);
   deps.index.saveNow();
+  await deps.index.flushSave(); // P1-2: indice local antes do backupIndex remoto
   await deps.storage.backupIndex(deps.index.toJSON(), deps.tmpDir, deps.masterKey);
 
   return { remotePath, size: stat.size, parts: plans.length, resumedFrom: uploadResult.resumedParts };

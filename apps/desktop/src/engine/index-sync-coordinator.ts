@@ -131,6 +131,8 @@ export class IndexSyncCoordinator {
     const beforeCount = index.stats().files;
     index.fromJSON(json);
     index.saveNow();
+    // P1-2 (sitio sincrono): applyRemote/facade sao booleanos sincronos; nao aguardar aqui (quebraria a API/testes). O flush e iniciado e o erro e nomeado; o proximo saveNow/flushSave do chamador async persiste. Callers async criticos devem await flushSave apos applyRemote.
+    index.flushSave?.().catch((e) => this.deps.log('Falha ao persistir indice apos applyRemote:', (e as Error).message));
     if (remote.data) this.writeBase(remote.data);
     cfg.lastBackupMsgId = remote.msgId;
     if (index.meta.vault) cfg.vault = index.meta.vault;
