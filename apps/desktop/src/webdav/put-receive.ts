@@ -82,15 +82,22 @@ function finalizePutPart(partObj: PutPartMeta | null, state: PutState): void {
 function handlePartBoundaryOrDrain(ctx: DriveContext, req: IncomingMessage, state: PutState, needDrain: boolean): void {
   const cur = state.cur;
   if (!cur) return;
-  if (cur.plainSize >= partTargetBytes(ctx)) {
+  // ponytail: pause once on saturation; the single drain listener resumes.
+  // Reaching the part boundary while paused must not drop the resume.
+  if (needDrain) {
+    req.pause();
+    cur.stream.once('drain', () => { if (!state.recvAt.manualPaused) req.resume(); });
+    if (cur.plainSize < partTargetBytes(ctx)) return;
     const donePart = cur;
     state.cur = null;
     finalizePutPart(donePart, state);
     return;
   }
-  if (!needDrain) return;
-  req.pause();
-  cur.stream.once('drain', () => { if (!state.recvAt.manualPaused) req.resume(); });
+  if (cur.plainSize >= partTargetBytes(ctx)) {
+    const donePart = cur;
+    state.cur = null;
+    finalizePutPart(donePart, state);
+  }
 }
 
 function processIncomingChunk(ctx: DriveContext, req: IncomingMessage, state: PutState, chunk: Buffer, onStreamError: (err: unknown) => void): void {
