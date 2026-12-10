@@ -201,3 +201,52 @@ test('lock: lock órfão além do stale é assumido, save persiste e lock é lib
   const finalPaths = parsed.nodes.map((node) => node.path).sort();
   assert.deepEqual(finalPaths, ['/', '/saved.txt', '/seed.txt']);
 });
+
+test('P2 lock: backoff async mantem o event loop vivo sob contencao e salva apos o hold (sem spin)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-p2-async-'));
+  const file = path.join(dir, 'indice.json');
+  const lockPath = `${file}.lock`;
+  try {
+    // External fresh holder for 250ms (not controlled by the store clock).
+    fs.writeFileSync(lockPath, `999:uuid:${Date.now()}`, { flag: 'wx' });
+    const releaser = setTimeout(() => { try { fs.unlinkSync(lockPath); } catch {} }, 250);
+    let ticks = 0;
+    const probe = setInterval(() => { ticks++; }, 5);
+    const store = new IndexStore(file, { lockTimeoutMs: 2000, lockRetryIntervalMs: 10 });
+    store.putFile('/async.txt', { size: 1, parts: [], mtime: 1 });
+    const t0 = Date.now();
+    await store.saveNow();
+    const elapsed = Date.now() - t0;
+    clearInterval(probe);
+    clearTimeout(releaser);
+    assert.ok(ticks > 3, `event loop deve seguir vivo durante o retry async (ticks=${ticks})`);
+    assert.ok(elapsed >= 200, `save deve aguardar o hold sem spin (elapsed=${elapsed}ms)`);
+    assert.ok(store.get('/async.txt'), 'save persiste apos liberar o lock');
+    assert.equal(fs.existsSync(lockPath), false, 'lock liberado ao fim');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('P2 telemetria: timer com lock ocupado nomeia retries e respeita teto com erro no flushSave', async () => {
+  const { fake, indexFile } = await seededFakeIndex();
+  const clock = { t: 2000000 };
+  fake.writeFileExclusiveSync(`${indexFile}.lock`, `999:uuid:${clock.t}`);
+  const retries = [];
+  const store = new IndexStore(indexFile, {
+    ...lockDeps(fake, clock),
+    maxLockRetries: 2,
+    onLockRetry: (info) => retries.push(info.attempt),
+  });
+  assert.equal(store.load(), true);
+  store.putFile('/retry.txt', { size: 1, parts: [], mtime: 1 });
+  // Drive the timer path directly: changed() schedules; wait past 500ms
+  // timers (fake clock waitForLockRetry advances instantly; the reschedule
+  // under test is setTimeout(500) real-time).
+  store.changed();
+  await new Promise((resolve) => setTimeout(resolve, 1800));
+  assert.ok(retries.length >= 2, `cada retry busy deve ser nomeado (retries=${JSON.stringify(retries)})`);
+  assert.ok(retries.length <= 4, `teto de retries deve parar o loop (retries=${JSON.stringify(retries)})`);
+  await assert.rejects(store.flushSave(), (error) => error.code === 'index-lock-busy');
+  clearTimeout(store._saveTimer);
+});

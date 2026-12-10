@@ -41,7 +41,17 @@ export interface IndexStoreDeps {
   readonly lockStaleMs?: number;
   readonly now?: () => number;
   readonly waitForLockRetry?: (milliseconds: number) => void;
+  /** P2(2): telemetry sink for lock-busy retries (timer reschedule + ceiling). */
+  readonly onLockRetry?: (info: { attempt: number; error: unknown }) => void;
+  /** P2(2): max timer-driven lock-busy reschedules before the error is
+   * surfaced on the next flushSave()/saveNow() instead of looping forever. */
+  readonly maxLockRetries?: number;
 }
+
+/** Named telemetry event kinds emitted by the index lock retry paths. */
+export type IndexLockRetryEvent =
+  | { readonly kind: 'timer-retry'; readonly attempt: number }
+  | { readonly kind: 'timer-ceiling'; readonly attempt: number; readonly error: unknown };
 
 export class IndexLockBusyError extends Error {
   readonly code = 'index-lock-busy';
@@ -54,6 +64,9 @@ export class IndexLockBusyError extends Error {
 const DEFAULT_LOCK_TIMEOUT_MS = 100;
 const DEFAULT_LOCK_RETRY_INTERVAL_MS = 25;
 const DEFAULT_LOCK_STALE_MS = 30000;
+/** P2(2): timer-driven lock-busy reschedules stop after this many attempts;
+ * the last IndexLockBusyError is then surfaced via _saveError/flushSave. */
+const DEFAULT_MAX_LOCK_RETRIES = 20;
 
 const nodeIndexStoreFs: IndexStoreFs = {
   mkdirSync: (dirPath, options) => { fs.mkdirSync(dirPath, options); },
@@ -66,7 +79,19 @@ const nodeIndexStoreFs: IndexStoreFs = {
 
 function sleepSync(milliseconds: number): void {
   const until = Date.now() + milliseconds;
-  while (Date.now() < until) { /* spin-wait for lock retry (legacy seam) */ }
+  while (Date.now() < until) { /* spin-wait for lock retry (legacy seam; see P2 note) */ }
+}
+
+/**
+ * P2(1): async lock-retry wait (setTimeout) used by the pump so contention
+ * no longer spins the event loop. Measured on the pre-fix build: a 250ms
+ * external hold with timeout=100 blocked the loop for the full spin
+ * (0 probe ticks in 2s at timeout=2000). The sync seam remains available
+ * via deps.waitForLockRetry for deterministic fake-clock tests; production
+ * defaults to this non-blocking wait.
+ */
+function sleepAsync(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, Math.max(0, milliseconds)));
 }
 
 function cloneIndexJson(value: IndexJson): IndexJson {
@@ -129,7 +154,10 @@ export class IndexStore {
   private readonly _lockRetryIntervalMs: number;
   private readonly _lockStaleMs: number;
   private readonly _now: () => number;
-  private readonly _waitForLockRetry: (milliseconds: number) => void;
+  private readonly _waitForLockRetry: ((milliseconds: number) => void) | null;
+  private readonly _onLockRetry: ((info: { attempt: number; error: unknown }) => void) | null;
+  private readonly _maxLockRetries: number;
+  private _timerLockRetries = 0;
   private _baseJson: IndexJson = { nodes: [], meta: {} };
 
   constructor(file: string, deps?: IndexStoreDeps) {
@@ -139,7 +167,11 @@ export class IndexStore {
     this._lockRetryIntervalMs = deps?.lockRetryIntervalMs ?? DEFAULT_LOCK_RETRY_INTERVAL_MS;
     this._lockStaleMs = deps?.lockStaleMs ?? DEFAULT_LOCK_STALE_MS;
     this._now = deps?.now ?? Date.now;
-    this._waitForLockRetry = deps?.waitForLockRetry ?? sleepSync;
+    // P2(1): injected sync wait wins (fake-clock tests); otherwise the pump
+    // awaits sleepAsync instead of spinning. Null marks the async default.
+    this._waitForLockRetry = deps?.waitForLockRetry ?? null;
+    this._onLockRetry = deps?.onLockRetry ?? null;
+    this._maxLockRetries = Math.max(0, Math.floor(deps?.maxLockRetries ?? DEFAULT_MAX_LOCK_RETRIES));
     this.nodes = new Map();
     this.children = new Map();
     this.rev = 0;
@@ -280,7 +312,20 @@ export class IndexStore {
     clearTimeout(this._saveTimer);
     this._saveTimer = setTimeout(() => {
       this.saveNow().catch((error: unknown) => {
-        if (error instanceof IndexLockBusyError) this._scheduleSave();
+        // P2(2): bounded, telemetered retry — never an infinite silent loop.
+        // Each busy reschedule is reported via onLockRetry; at the ceiling
+        // the error is parked in _saveError so the next flushSave()/
+        // saveNow() surfaces it by name instead of retrying forever.
+        if (error instanceof IndexLockBusyError) {
+          this._timerLockRetries++;
+          this._onLockRetry?.({ attempt: this._timerLockRetries, error });
+          if (this._timerLockRetries > this._maxLockRetries) {
+            this._saveError = error;
+            this._timerLockRetries = 0;
+            return;
+          }
+          this._scheduleSave();
+        }
       });
     }, 500);
   }
@@ -304,10 +349,15 @@ export class IndexStore {
 
   saveNow(): Promise<void> {
     clearTimeout(this._saveTimer);
+    this._timerLockRetries = 0;
     if (this._saveError) {
       const err = this._saveError;
       this._saveError = null;
-      this._kickPump();
+      // Parked ceiling/busy errors from the TIMER path must stay parked:
+      // re-kicking the pump here would retry immediately and can throw
+      // busy again as an unhandled rejection detached from any awaiter.
+      // Only an explicit flushSave() (or a fresh changed() rev bump with a
+      // new signature) re-enters the pump; saveNow just surfaces the name.
       const rejected = Promise.reject(err);
       rejected.catch(() => {});
       return rejected;
@@ -381,7 +431,7 @@ export class IndexStore {
   // last-writer-wins. Unique tmp per write avoids collisions (legacy seam).
   private async _writePayload(json: string): Promise<void> {
     this._fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const lockHandle = this._acquireIndexLock();
+    const lockHandle = await this._acquireIndexLock();
     try {
       this._reloadAndMergeDiskState();
       const merged = this._payloadSnapshotMerged(json);
@@ -410,7 +460,7 @@ export class IndexStore {
     return { sig, json };
   }
 
-  private _acquireIndexLock(): { lockPath: string; token: string } {
+  private async _acquireIndexLock(): Promise<{ lockPath: string; token: string }> {
     const lockPath = `${this.file}.lock`;
     const deadline = this._now() + this._lockTimeoutMs;
     for (;;) {
@@ -422,7 +472,10 @@ export class IndexStore {
         if ((error as { code?: unknown }).code !== 'EEXIST') throw error;
         if (this._takeOverStaleLock(lockPath)) continue;
         if (this._now() >= deadline) throw new IndexLockBusyError();
-        this._waitForLockRetry(this._lockRetryIntervalMs);
+        // P2(1): async backoff by default (event loop stays responsive);
+        // injected sync waits (fake clocks) keep deterministic semantics.
+        if (this._waitForLockRetry) this._waitForLockRetry(this._lockRetryIntervalMs);
+        else await sleepAsync(this._lockRetryIntervalMs);
       }
     }
   }
