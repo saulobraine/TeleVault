@@ -261,8 +261,38 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     openProgressStream();
     if (!progressStreamOpen || res.writableEnded || res.destroyed) return;
     try {
-      res.write(`: progress part:${partIndex}/${totalParts}\n`);
+      // Índices negativos = fase 1 (parte cifrada): prefixo distinto no frame.
+      // Codificação: fase1 i viaja como partIndex=-(i+1)-1000 p/ não colidir
+      // com o -1 de entrada (ack = parte persistida usa >=0).
+      const frame = partIndex <= -1001
+        ? `: progress fase1 part:${-1001 - partIndex}/${totalParts}\n`
+        : `: progress part:${partIndex}/${totalParts}\n`;
+      res.write(frame);
     } catch { /* socket morto: o fluxo principal trata o erro real */ }
+  };
+  // Ack de espera (dev.29): PUT vivo mas estacionado (fila de envio/fase 1
+  // longa) emite frame periódico p/ o bridge não matar trabalho em fila.
+  // Decisão: renovar por frame de estado — objetivo é 'servidor vivo
+  // trabalhando'; quem quantifica a espera é o log [pool].
+  const emitQueuedAck = (detail: string): void => {
+    if (!wantsContinue) return;
+    openProgressStream();
+    if (!progressStreamOpen || res.writableEnded || res.destroyed) return;
+    try {
+      res.write(`: progress queued ${detail}\n`);
+    } catch { /* socket morto: o fluxo principal trata o erro real */ }
+  };
+  let queuedHeartbeat: ReturnType<typeof setInterval> | null = null;
+  const startQueuedHeartbeat = (): void => {
+    if (queuedHeartbeat || !wantsContinue) return;
+    emitQueuedAck('waiting-slot');
+    queuedHeartbeat = setInterval(() => emitQueuedAck('waiting-slot'), 15_000);
+    if (typeof queuedHeartbeat.unref === 'function') queuedHeartbeat.unref();
+  };
+  const stopQueuedHeartbeat = (): void => {
+    if (!queuedHeartbeat) return;
+    clearInterval(queuedHeartbeat);
+    queuedHeartbeat = null;
   };
   const check = validatePutTarget(ctx, req, res, reqPath);
   if (!check.ok) return;
@@ -410,12 +440,17 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     sendWait.queued = true;
     sendWait.paused = true;
     ctx.onActivity();
+    // Ack na espera (dev.29): estacionado emite frame imediato + heartbeat
+    // 15s enquanto espera o slot; ao adquirir, frame de aquisição e para.
+    startQueuedHeartbeat();
     // ponytail: symmetric guard to acquireCrypto above — legacy ctx fakes
     // expose only acquire(); fall back to it (cancellable) instead of
     // crashing on undefined. Real UploadPool always has acquireSendSlot.
     slot = typeof ctx.uploads?.acquireSendSlot === 'function'
       ? await ctx.uploads.acquireSendSlot(isCancelled)
       : await acquireUploadSlot(ctx, isCancelled);
+    stopQueuedHeartbeat();
+    emitQueuedAck('slot-acquired');
     sendWait.queued = false;
     sendWait.paused = false;
     let transfer: Awaited<ReturnType<typeof uploadEncryptedParts>>;
@@ -502,6 +537,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     }
     throw e;
   } finally {
+    stopQueuedHeartbeat();
     releaseSlotOnce();
     releaseCryptoOnce();
     // Safety net for paths that never reach the upload phase (cancel/failure
