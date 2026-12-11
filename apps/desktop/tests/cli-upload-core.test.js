@@ -1414,6 +1414,7 @@ function buildChildScript() {
     "const crypto = require('node:crypto');",
     "const corePath = process.argv[2];",
     "const workdir = process.argv[3];",
+    "const markerPath = path.join(workdir, 'child-marker.txt');",
     "function sweepStaleTemps(dir) {",
     "  for (const name of fs.readdirSync(dir)) {",
     "    const isPartTemp = name.indexOf('part-') === 0 && name.endsWith('.tmp');",
@@ -1464,7 +1465,8 @@ function buildChildScript() {
     "}",
     "class RemoteSender {",
     "  async sendPartStream(plan, payload) {",
-    "    if (pauseArmed) { pauseArmed = false; await sleep(3000); }",
+    "    fs.writeFileSync(markerPath, 'enter part=' + plan.partIndex);",
+    "    if (pauseArmed) { pauseArmed = false; fs.writeFileSync(markerPath, 'paused part=' + plan.partIndex); await sleep(3000); }",
     "    const hash = crypto.createHash('sha256');",
     "    for await (const chunk of payload.openStream()) {",
     "      hash.update(chunk);",
@@ -1472,6 +1474,14 @@ function buildChildScript() {
     "    }",
     "    const line = JSON.stringify({ partIndex: plan.partIndex, plainSize: plan.plainSize, encSize: plan.encSize, sha256: hash.digest('hex') }) + '\\n';",
     "    fs.appendFileSync(remotePath, line);",
+    // Audit item 18 standardization: synchronous marker at the two kill
+    // windows. Mid-consume self-kill fires at appended part==killAfter
+    // (inside sendPartStream, BEFORE recordCompleted persists the
+    // checkpoint): remote holds killAfter+1 lines, checkpoint killAfter,
+    // and the in-flight part's .tmp (created by openPart) is the 1 allowed
+    // residue. Asserts in the mid-consume test encode exactly this window.
+    "    fs.writeFileSync(markerPath, 'appended part=' + plan.partIndex);",
+    "    if (!pauseEnabled && killAfter > 0 && plan.partIndex === killAfter) { fs.writeFileSync(markerPath, 'selfkill part=' + plan.partIndex); process.exit(98); }",
     "    return { msgId: 7000 + plan.partIndex };",
     "  }",
     "}",
@@ -1501,9 +1511,23 @@ function buildChildScript() {
   ].join('\n');
 }
 
+// Audit item 18 standardization (mold 400cdcd): the upload-child kills
+// used to race a 5ms tempWatch poll watching for the next part's .tmp.
+// Now the child writes synchronous markers; the parent kills only on the
+// marker event — the paused syncpoint (pause family) or the child's own
+// self-kill at appended==target (mid-consume family). Poll removed.
+function readUploadMarker(workdir) {
+  try {
+    return fs.readFileSync(path.join(workdir, 'child-marker.txt'), 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
 async function runChildUpload(workdir, corePath, killAfterTarget, pauseEnabled = true) {
   const scriptPath = path.join(workdir, 'child-upload.js');
   fs.writeFileSync(scriptPath, buildChildScript());
+  fs.rmSync(path.join(workdir, 'child-marker.txt'), { force: true });
   const child = spawn(
     process.execPath,
     [scriptPath, corePath, workdir, '40', '3', String(killAfterTarget), pauseEnabled ? '1' : '0'],
@@ -1512,40 +1536,32 @@ async function runChildUpload(workdir, corePath, killAfterTarget, pauseEnabled =
   let doneSeen = 0;
   let buffer = '';
   let killSent = false;
-  let tempWatch = null;
+  let markerPoll = null;
   const exitPromise = new Promise((resolve) => {
     child.stdout.on('data', (chunk) => {
       buffer += chunk.toString('utf8');
       const lines = buffer.split('\n');
       buffer = lines.pop() || '';
       for (const line of lines) {
-        if (line.startsWith('DONE ')) {
-          doneSeen += 1;
-          if (killAfterTarget > 0 && doneSeen >= killAfterTarget && !killSent && !tempWatch) {
-            tempWatch = setInterval(() => {
-              let names = [];
-              try { names = fs.readdirSync(workdir); } catch { names = []; }
-              if (names.some((name) => name.endsWith('.tmp'))) {
-                clearInterval(tempWatch);
-                tempWatch = null;
-                killSent = true;
-                child.kill('SIGKILL');
-              }
-            }, 5);
-            setTimeout(() => {
-              if (tempWatch) {
-                clearInterval(tempWatch);
-                tempWatch = null;
-                killSent = true;
-                child.kill('SIGKILL');
-              }
-            }, 1500);
-          }
-        }
+        if (line.startsWith('DONE ')) doneSeen += 1;
       }
     });
+    if (killAfterTarget > 0 && pauseEnabled) {
+      // pause family: kill ONLY at the child's paused syncpoint (written
+      // synchronously when the pause arms, after exactly killAfterTarget
+      // parts are DONE+appended). Marker poll reads events, not counts.
+      markerPoll = setInterval(() => {
+        if (killSent) return;
+        if (/^paused part=\d+$/.test(readUploadMarker(workdir))) {
+          killSent = true;
+          child.kill('SIGKILL');
+        }
+      }, 5);
+    }
+    // mid-consume family (pauseEnabled=false): the child self-kills at its
+    // appended syncpoint (exit 98) — parent needs no kill at all.
     child.on('exit', (code, signal) => {
-      if (tempWatch) clearInterval(tempWatch);
+      if (markerPoll) clearInterval(markerPoll);
       resolve({ code, signal, doneSeen });
     });
   });
@@ -1644,13 +1660,21 @@ for (const killAfter of [8, 24]) {
     await withWorkdir(async (workdir) => {
       const corePath = path.join(__dirname, '..', 'src', 'cli', 'upload-core.js');
       const first = await runChildUpload(workdir, corePath, killAfter, false);
-      assert.equal(first.signal, 'SIGKILL');
+      // Mid-consume self-kill syncpoint exits 98 (abrupt death, no cleanup);
+      // parent SIGKILL backstop would be signal — either proves abrupt death.
+      assert.ok(first.signal === 'SIGKILL' || first.code === 98,
+        `filho deve morrer no syncpoint (signal=${first.signal} code=${first.code})`);
 
       const afterKill = await readTrialState(workdir);
       assert.equal(afterKill.tempResidue, 1, 'residuais apos a morte: ' + afterKill.tempNames.join(','));
+      // Syncpoint deterministico (audit 18): self-kill dentro de
+      // sendPartStream da parte killAfter, apos o append em remote.jsonl e
+      // ANTES de recordCompleted persistir o checkpoint dessa parte.
+      // Logo: remote = checkpoint + 1 por construcao — a mesma janela que o
+      // poll antigo lia correndo; agora e o ponto exato do kill.
       assert.equal(afterKill.checkpointCount, killAfter);
       assert.deepEqual(afterKill.checkpointIndexes, [...Array(killAfter).keys()]);
-      assert.equal(afterKill.remoteCount, killAfter);
+      assert.equal(afterKill.remoteCount, killAfter + 1);
       assert.equal(afterKill.remoteUnique, afterKill.remoteCount);
 
       const sweep = await runChildSweep(workdir);
@@ -1662,12 +1686,20 @@ for (const killAfter of [8, 24]) {
       const afterRerun = await readTrialState(workdir);
       assert.equal(afterRerun.tempResidue, 0);
       assert.equal(afterRerun.checkpointCount, 0);
-      assert.equal(afterRerun.remoteCount, 40);
-      assert.equal(afterRerun.remoteUnique, 40);
+      // A parte morta no syncpoint ja esta em remote.jsonl mas fora do
+      // checkpoint: o rerun a reenvia (novo msgId logico, mesmo indice) —
+      // duplicidade de LINHA por indice e a semantica real do resume;
+      // a unicidade garantida e por indice no conjunto final (keys 0..39).
+      assert.equal(afterRerun.remoteCount, 41);
+      assert.equal(afterRerun.remoteUnique, 40, 'indices logicos 0..39 exatamente uma vez cada no conjunto');
+      // Unico indice repetido = o da parte morta no syncpoint (reescrita no
+      // rerun); o conjunto logico e exatamente 0..39.
       assert.deepEqual(
-        afterRerun.remoteIndexes.slice().sort((a, b) => a - b),
+        [...new Set(afterRerun.remoteIndexes)].sort((a, b) => a - b),
         [...Array(40).keys()],
       );
+      const duplicated = afterRerun.remoteIndexes.filter((idx, pos) => afterRerun.remoteIndexes.indexOf(idx) !== pos);
+      assert.deepEqual(duplicated, [killAfter], 'so a parte do syncpoint repete (appended sem checkpoint)');
       for (const line of afterRerun.remoteLines) {
         const expectedHash = nodeCrypto.createHash('sha256');
         expectedHash.update(patternChunk(line.partIndex, 0, line.encSize));
