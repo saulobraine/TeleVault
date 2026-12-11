@@ -9,6 +9,11 @@ import type { TransferTracker } from './types';
 export const PREPARE_CEILING = 0.1;
 
 export function trackerProgressCeiling(t: Pick<TransferTracker, 'type' | 'phase'>): number {
+  // P3 (Nota A do review): a fase 1 (put.ts) mantém type='enviando' e só
+  // muda phase ('aguardando-cripto'→'recebendo') — olhar phase ANTES do type,
+  // senão o teto de preparação nunca pega a fase 1 e o % roxo sobe a ~100%
+  // antes do envio. 'concluído' nunca é preparação.
+  if (t.type !== 'concluído' && (t.phase === 'recebendo' || t.phase === 'aguardando-cripto')) return PREPARE_CEILING;
   // 'baixando' é entrega real por chunk (set após decrypt, antes do write do
   // mesmo buffer) — nunca preparação. Sem ele, o % do download travava em 10%.
   return t.type === 'enviando' || t.type === 'baixando' || (!t.type || t.type === 'concluído') ? 1 : PREPARE_CEILING;
