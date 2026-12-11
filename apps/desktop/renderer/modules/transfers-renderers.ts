@@ -129,7 +129,7 @@ namespace TeleVaultUI {
     if (item.status === 'error' || item.error) return 'error';
     if (item.paused) return 'paused';
     if (/baix|down/i.test(item.type || '')) return 'download';
-    if (item.type === 'recebendo') return 'encrypting';
+    if (item.type === 'recebendo' || item.phase === 'recebendo') return 'encrypting';
     return 'upload';
   }
 
