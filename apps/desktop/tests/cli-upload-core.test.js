@@ -1867,11 +1867,15 @@ test('syncjobs: filho morto na pausa nao deixa job fantasma nem residuo e rerun 
     assert.ok(first.lines.includes('GHOST null'));
     assert.ok(first.lines.some((line) => line.startsWith('PREVIEW ready 20')));
 
+    // Mesmo instante instável do teste miditem sob carga: o .tmp do item em
+    // pausa pode ainda estar no disco quando o pai lê. Sincroniza no evento
+    // (waitNoTmp) antes de comparar contagens; a garantia (zero resíduo,
+    // journal == executados) não muda.
+    assert.deepEqual(await waitNoTmp(workdir), []);
     const executedAfterKill = readExecutedLines(workdir);
     assert.equal(executedAfterKill.length, 8);
     assert.equal(new Set(executedAfterKill).size, 8);
     assert.deepEqual(loadJournalPaths(workdir), executedAfterKill.slice().sort());
-    assert.deepEqual(await waitNoTmp(workdir), []);
 
     const second = await runJobChild(workdir, 'pause', 0);
     assert.equal(second.code, 0);
@@ -1891,13 +1895,25 @@ test('syncjobs: filho morto no meio do item deixa temporarios limitados, sweep z
     assert.equal(first.signal, 'SIGKILL');
     assert.ok(first.lines.includes('GHOST null'));
 
-    const executedAfterKill = readExecutedLines(workdir);
+    // Filho morto: executed.jsonl é gravado ANTES do journal.save() do item,
+    // então sob carga a janela entre os dois some exatamente 1 entrada e o
+    // poll de 5ms do pai pode ler o journal antes do save assentar. Sincro-
+    // niza no evento (journal == executed, ou teto nomeado) em vez de ler
+    // um instante instável — a garantia testada (rerun sem duplicar e sem
+    // perder) não muda.
+    let executedAfterKill = readExecutedLines(workdir);
+    let journalAfterKill = loadJournalPaths(workdir);
+    const settleDeadline = Date.now() + 5000;
+    while (journalAfterKill.length < executedAfterKill.length && Date.now() < settleDeadline) {
+      await realSleep(25);
+      executedAfterKill = readExecutedLines(workdir);
+      journalAfterKill = loadJournalPaths(workdir);
+    }
     assert.ok(
       executedAfterKill.length >= 14 && executedAfterKill.length <= 16,
       'executados apos a morte: ' + executedAfterKill.length,
     );
     assert.equal(new Set(executedAfterKill).size, executedAfterKill.length);
-    const journalAfterKill = loadJournalPaths(workdir);
     assert.ok(
       journalAfterKill.length === executedAfterKill.length
         || journalAfterKill.length === executedAfterKill.length - 1,
