@@ -246,6 +246,8 @@ TelegramStorage.prototype._runUploadWorker = async function (this: TelegramStora
       ctx.state.uploaded += bytes.length;
       if (ctx.onProgress) ctx.onProgress(Math.min(1, ctx.state.uploaded / ctx.size), ctx.state.lastBotName);
     } catch (e) {
+      const err = e as { errorMessage?: string; message?: string; code?: string };
+      this.log(`[upload] worker falhou parte=${partIdx}/${ctx.partCount} classe=erro code=${String(err.code ?? '')} errorMessage=${String(err.errorMessage || '')} message=${String(err.message || '')} arquivo=${ctx.localPath}`);
       ctx.state.error = e;
     }
   }
@@ -302,10 +304,17 @@ TelegramStorage.prototype._uploadParts = async function (
   } finally {
     PREFETCH_BUFFERS.delete(ctx);
     PART_RESUME_STATE.delete(ctx);
-    await fh.close().catch(() => {});
+    await fh.close().catch((closeErr) => {
+      // Logs2 A6: close só loga se falhar DURANTE erro primário (contexto, sem mascarar).
+      if (state.error) {
+        this.log(`[upload] close do arquivo falhou durante erro primario arquivo=${localPath} erro=${closeErr instanceof Error ? closeErr.message : String(closeErr)}`);
+      }
+    });
   }
   if (state.error) {
-    if (tracker) await tracker.flush().catch(() => {});
+    if (tracker) await tracker.flush().catch((flushErr) => {
+      this.log(`[upload] flush de checkpoint falhou durante erro primario arquivo=${localPath} erro=${flushErr instanceof Error ? flushErr.message : String(flushErr)}`);
+    });
     throw state.error;
   }
   if (tracker) await tracker.finish();

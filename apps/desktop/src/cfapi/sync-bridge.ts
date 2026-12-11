@@ -270,8 +270,9 @@ export class CfApiSyncBridge {
       return 'in-sync';
     } catch (e) {
       const code = e && typeof e === 'object' && 'code' in e ? String((e as { code?: unknown }).code) : '';
+      const httpStatus = e && typeof e === 'object' && 'httpStatus' in e ? String((e as { httpStatus?: unknown }).httpStatus) : '';
       const indexVersionConflict = event.expectedIndexVersion !== undefined && code === 'EINDEXVERSIONCONFLICT';
-      this._cfg.log('CfApi sync: operação falhou:', event.kind, event.path, (e as Error).message);
+      this._cfg.log('CfApi sync: operação falhou:', event.kind, event.path, (e as Error).message, `code=${code || '-'} httpStatus=${httpStatus || '-'}`);
       if (!this._isStale(paths, seq)) {
         this._cfg.tracker.mark(startPath, 'not-in-sync', this._now());
         if (indexVersionConflict) {

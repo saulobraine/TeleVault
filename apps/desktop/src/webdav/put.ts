@@ -180,7 +180,11 @@ async function handlePutFailure(
   isCancelled: IsCancelledFn,
   err: unknown,
 ): Promise<void> {
-  if (!isCancellationFailure(err, isCancelled)) return;
+  // Logs2 A3/A5: falha não-cancel também deixa linha nomeada (antes muda).
+  if (!isCancellationFailure(err, isCancelled)) {
+    ctx.log(`[put] falha-nao-cancel path=${reqPath} uploadId=${state.recvAt.id} erro=${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
   const store = createCheckpointStore(ctx);
   if (state.uploadedParts.length > 0) {
     const journaled = await journalOrphanPartsBestEffort(ctx, state.uploadedParts, 'cancel-rollback');
@@ -253,6 +257,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     expectedVersion = expectedIndexVersion(req);
   } catch {
     req.resume();
+    ctx.log(`[put] falha-resposta method=PUT path=${reqPath} http=400 classe=outro erro=Precondição de versão inválida.`);
     res.writeHead(400);
     res.end('Precondição de versão inválida.');
     return;
