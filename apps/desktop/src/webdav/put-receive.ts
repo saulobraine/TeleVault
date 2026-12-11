@@ -77,6 +77,10 @@ function finalizePutPart(partObj: PutPartMeta | null, state: PutState): void {
   partObj.encSize = partObj.enc.encSize;
   state.totalEnc += partObj.encSize;
   state.ends.push(endStream(partObj.stream));
+  // Ack na espera (dev.29), fase 1 longa: parte lógica cifrada e fechada em
+  // disco = progresso do servidor — renova o idle do bridge durante a cifra
+  // de arquivos de vários GB. Frame distinto p/ não confundir com envio.
+  state.progressAck?.(-1001 - partObj.partIndex, state.partsMeta.length);
 }
 
 function handlePartBoundaryOrDrain(ctx: DriveContext, req: IncomingMessage, state: PutState, needDrain: boolean): void {

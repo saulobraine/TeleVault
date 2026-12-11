@@ -368,9 +368,44 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         },
         (res) => {
           const chunks: Buffer[] = [];
+          const isProgressStream = wantsProgressAck && res.statusCode === 200;
+          // Follow-up frame CAS: buffer de cauda — frame partido entre chunks
+          // TCP não escapa; progresso só remarcar com frame COMPLETO (\n).
+          let progressTail = '';
           res.on('data', (chunk: Buffer) => {
+            // Stream de progresso (200 + comentários ': progress ...' do
+            // servidor): cada frame renova o idle; NÃO entra no body final.
+            // Frame ': progress error ...' = PUT falhou com o stream aberto
+            // (status final não pôde trocar) — rejeita nomeado, nunca sucesso.
+            // Frame ': progress conflict' = corrida CAS perdida no commit
+            // (servidor fechou 412 com o stream aberto): rejeita como
+            // EINDEXVERSIONCONFLICT — mesmo code do 412 real (assertOk), que
+            // sync-bridge/sync-headless tratam especificamente.
+            if (isProgressStream) {
+              progressTail += chunk.toString('utf8');
+              let nl = progressTail.indexOf('\n');
+              while (nl >= 0) {
+                const line = progressTail.slice(0, nl).trim();
+                progressTail = progressTail.slice(nl + 1);
+                if (line.startsWith(': progress error')) {
+                  const detail = line.slice(': progress error'.length).trim();
+                  fail(new Error(`${method} ${remotePath}: ${detail || 'falha no envio (stream de progresso)'}`));
+                  return;
+                }
+                if (line.startsWith(': progress conflict')) {
+                  fail(Object.assign(
+                    new Error(`DriveServer recusou ${method} ${remotePath} (412): versão do índice mudou durante a operação.`),
+                    { code: 'EINDEXVERSIONCONFLICT' },
+                  ));
+                  return;
+                }
+                markProgress('ack-stream');
+                if (idleTimer) armIdle();
+                nl = progressTail.indexOf('\n');
+              }
+              return;
+            }
             // Apos o corpo iniciar, resposta renova; nunca arma sozinha.
-            // Data frame do servidor = progresso (ack por parte ou corpo final).
             markProgress('resposta');
             if (opts.stream && bodyStarted && idleTimer) armIdle();
             chunks.push(chunk);
@@ -394,7 +429,13 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
       };
       req.on('continue', onProgressAck);
       req.on('information', (info: { statusCode?: number; headers?: Record<string, string | string[]> }) => {
-        if (info?.statusCode === 100) onProgressAck();
+        if (info?.statusCode === 100) {
+          // ponytail: header de progresso num 100 interino é descartado pelo
+          // parser HTTP do Node (só o primeiro 100 chega com headers). Não
+          // dependemos dele p/ renovar — o EVENTO 100 já é o ack. Upgrade:
+          // chunk de progresso no corpo se precisar do índice da parte.
+          onProgressAck();
+        }
       });
       if (!opts.stream) {
         armCap();

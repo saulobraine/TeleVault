@@ -555,10 +555,6 @@ async function sendPartsSequentially(
       ctx.onActivity();
     }
     ctx.log(`Parte ${pt.partIndex} enviada: msgId=${res.msgId} plain=${pt.plainSize} B enc=${pt.encSize} B`);
-    // Logs2 item 1: ack de progresso por parte lógica (100 + header) p/ o
-    // bridge renovar o idle enquanto o servidor trabalha em fila/envio.
-    const ack = (ctx as unknown as Record<string, unknown>).__progressAck;
-    if (typeof ack === 'function') ack(pt.partIndex, state.partsMeta.length);
     const entry: IndexPart = { msgId: res.msgId, size: pt.plainSize, encSize: pt.encSize };
     if (state.ref) Object.assign(entry, { chat: state.ref, dono: true });
     state.uploadedParts.push(entry);
@@ -582,6 +578,10 @@ async function sendPartsSequentially(
       ctx.log(`[put] checkpoint-save-falhou parte=${pt.partIndex} msgId=${res.msgId} path=${reqPath} code=${String(code)} causa=${detail}`);
       throw Object.assign(named, { code });
     }
+    // Ressalva A (Watchtower): ack = parte PERSISTIDA. Só depois do save
+    // concluir o bridge renova o idle — save falho não renova nada.
+    // Ressalva B: handle por-request em state (nunca ctx compartilhado).
+    state.progressAck?.(pt.partIndex, state.partsMeta.length);
   }
 }
 

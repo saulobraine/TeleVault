@@ -402,7 +402,13 @@ export class DriveServer implements DriveContext {
       return;
     }
     if (code === 500) this.log('Erro:', e.stack || e.message);
-    if (!res.headersSent) res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' });
+    if (res.headersSent) {
+      // Stream de progresso (200-provisório) já saiu: status final não pode
+      // trocar. Fecha com o erro no corpo p/ o cliente não ver sucesso.
+      if (!res.writableEnded) res.end(`: progress error ${e.message || String(err)}\n`);
+      return;
+    }
+    res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end(String(e.message || err));
   }
 }
