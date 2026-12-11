@@ -21,6 +21,7 @@ export interface ValidatedUploadItem {
 export interface UploadActionsContext {
   engine: Pick<Engine, 'vaultStatus' | 'server'> & {
     config?: { transfersSimultaneas?: unknown };
+    log?: (...args: unknown[]) => void;
   };
 }
 
@@ -195,6 +196,8 @@ export async function handleUploadArquivos(
     throw new Error('Nenhum arquivo informado para envio.');
   }
   const endpoint = requireActiveDriveEndpoint(ctx);
+  const log = typeof ctx.engine.log === 'function' ? ctx.engine.log : () => {};
+  log(`[upload-queue] inicio itens=${rawItems.length}`);
   const items = rawItems.map((raw) => validateUploadItem((raw || {}) as UploadFileRequestItem));
   const ensuredDirs = new Set<string>();
   const dirLocks = new Map<string, Promise<void>>();
@@ -218,22 +221,29 @@ export async function handleUploadArquivos(
       const item = items[idx];
       const controller = new AbortController();
       controllers.add(controller);
+      log(`[upload-queue] item inicio idx=${idx} path=${item.remotePath} bytes=${item.size}`);
       try {
         await ensureParentDirs(endpoint, item.remotePath, ensuredDirs, dirLocks);
         if (firstFailure) return;
         await streamPutFile(endpoint, item, controller.signal);
         uploaded++;
+        log(`[upload-queue] item concluido idx=${idx} path=${item.remotePath}`);
       } catch (err) {
         // Aborto cooperativo não é falha do item: só a causa-raiz entra.
         if (!controller.signal.aborted) {
           failed.push(item.remotePath);
-          errors.push(err instanceof Error ? err.message : String(err));
+          const detail = err instanceof Error ? err.message : String(err);
+          errors.push(detail);
+          log(`[upload-queue] item falhou idx=${idx} path=${item.remotePath} causa=${detail}`);
+        } else {
+          log(`[upload-queue] item cancelado (irmao) idx=${idx} path=${item.remotePath}`);
         }
         if (!firstFailure) {
           firstFailure = true;
           for (const other of controllers) {
             if (other !== controller) other.abort();
           }
+          log(`[upload-queue] cancelando irmaos apos primeira falha idx=${idx}`);
         }
       } finally {
         controllers.delete(controller);
@@ -242,5 +252,7 @@ export async function handleUploadArquivos(
   };
 
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
-  return { ok: failed.length === 0, uploaded, failed, errors };
+  const result: UploadArquivosResult = { ok: failed.length === 0, uploaded, failed, errors };
+  log(`[upload-queue] agregado ok=${result.ok} uploaded=${uploaded} failed=${failed.length} errors=${errors.length}`);
+  return result;
 }

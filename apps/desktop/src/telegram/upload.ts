@@ -151,35 +151,64 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
       state.lastBotName = lease.bot.name;
       botPool.reportSuccess(lease.bot.id);
       if (sendMs >= SLOW_PART_MS) this.log(`Parte ${partLabel(partReq)} lenta: ${sendMs}ms (${lease.bot.name} [${lease.bot.id}] lane ${lease.lane.index})`);
+      if (retries > 0 || state.floods > 0) {
+        this.log(`[upload] parte=${partLabel(partReq)} concluida apos ${retries + state.floods + 1} tentativas latencia=${sendMs}ms floods=${state.floods} retries=${state.retries}`);
+      }
       return;
     } catch (e) {
-      const err = e as { code?: string; seconds?: number; errorMessage?: string; isPartTimeout?: boolean };
-      if (err && err.code === 'ECONNABORTED') throw e;
-      if (isCancelled && isCancelled()) throw abortUploadError();
-      if (SESSION_REVOKED_RE.test(extractTelegramErrorText(e))) throw e;
+      const err = e as { code?: string; seconds?: number; errorMessage?: string; message?: string; isPartTimeout?: boolean };
+      const label = partLabel(partReq);
+      const attempt = retries + state.floods + 1;
+      const crus = `errorMessage=${String(err.errorMessage || '')} message=${String(err.message || '')} code=${String(err.code ?? '')}`;
+      const logResumo = () => this.log(`[upload] resumo parte=${label} tentativas=${attempt} floods=${state.floods} retries=${state.retries} ${crus}`);
+      if (err && err.code === 'ECONNABORTED') {
+        this.log(`[upload] parte=${label} tentativa ${attempt} classe=cancelado throw=cancelado ${crus}`);
+        logResumo();
+        throw e;
+      }
+      if (isCancelled && isCancelled()) {
+        this.log(`[upload] parte=${label} tentativa ${attempt} classe=cancelado throw=cancelado ${crus}`);
+        logResumo();
+        throw abortUploadError();
+      }
+      if (SESSION_REVOKED_RE.test(extractTelegramErrorText(e))) {
+        this.log(`[upload] parte=${label} tentativa ${attempt} classe=session-revoked throw=session-revoked ${crus}`);
+        logResumo();
+        throw e;
+      }
       if (err.seconds || err.code === '420') {
         state.floods++;
         state.floodMs += Math.max(1, err.seconds || 5) * 1000;
         const botId = lease ? lease.bot.id : 'primary';
         const botName = lease ? lease.bot.name : 'Principal';
         const laneIdx = lease ? lease.lane.index : '?';
-        this.log(`FLOOD na parte ${partLabel(partReq)} (${botName} [${botId}] lane ${laneIdx}): retry_after=${Math.max(1, err.seconds || 5)}s`);
+        this.log(`FLOOD na parte ${label} (${botName} [${botId}] lane ${laneIdx}): retry_after=${Math.max(1, err.seconds || 5)}s`);
         botPool.reportFlood(botId, err.seconds || 0);
-        if (state.floods >= 8) throw e;
+        if (state.floods >= 8) {
+          this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${Math.max(1, err.seconds || 5)}s throw=teto-floods ${crus}`);
+          logResumo();
+          throw e;
+        }
+        this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${Math.max(1, err.seconds || 5)}s decisao=retry backoff 500ms ${crus}`);
         await sleepCancelable(500, isCancelled);
         continue;
       }
       const connected = lease ? lease.bot.pool.isConnected() : true;
-      const transient = Boolean(err.isPartTimeout) || !connected || TRANSIENT_NET_RE.test(extractTelegramErrorText(e));
+      const isTimeout = Boolean(err.isPartTimeout);
+      const transient = isTimeout || !connected || TRANSIENT_NET_RE.test(extractTelegramErrorText(e));
+      const classe = isTimeout ? 'timeout-part-send' : transient ? 'transiente' : 'outro';
       if (transient && ++retries < 8) {
-        if (err.isPartTimeout) {
+        if (isTimeout) {
           const botLabel = lease ? `${lease.bot.name} (${lease.bot.id})` : 'Principal';
-          this.log(`Timeout na parte ${partLabel(partReq)} em ${botLabel}, retentando (${retries}/8)...`);
+          this.log(`Timeout na parte ${label} em ${botLabel}, retentando (${retries}/8)...`);
         }
         state.retries++;
+        this.log(`[upload] parte=${label} tentativa ${retries}/8 classe=${classe} decisao=retry backoff 500ms ${crus}`);
         await sleepCancelable(500, isCancelled);
         continue;
       }
+      this.log(`[upload] parte=${label} tentativa ${attempt} classe=${classe} throw=final ${crus}`);
+      logResumo();
       throw e;
     } finally {
       if (lease) releaseOwnerLane(botPool, lease, Boolean(owner));
@@ -312,21 +341,37 @@ TelegramStorage.prototype._sendMedia = async function (
     try {
       const msg = await pool.run(() => client.sendFile(peer, { file: handle, caption, forceDocument: true }));
       pool.notifySuccess();
+      if (attempt > 0) this.log(`[upload:media] concluida apos ${attempt + 1} tentativas`);
       return msg;
     } catch (e) {
       const err = e as { errorMessage?: string; seconds?: number; code?: string; message?: string };
-      if (isCancelled && isCancelled()) throw abortUploadError();
+      const crus = `errorMessage=${String(err.errorMessage || '')} message=${String(err.message || '')} code=${String(err.code ?? '')}`;
+      if (isCancelled && isCancelled()) {
+        this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=cancelado throw=cancelado ${crus}`);
+        throw abortUploadError();
+      }
       const msg = extractTelegramErrorText(e);
-      if (SESSION_REVOKED_RE.test(msg)) throw e;
+      if (SESSION_REVOKED_RE.test(msg)) {
+        this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=session-revoked throw=session-revoked ${crus}`);
+        throw e;
+      }
       const isFlood = !!(err.seconds || err.code === '420');
       if (isFlood) {
         pool.notifyFlood(err.seconds || 0);
-        if (attempt >= 5) throw e;
+        if (attempt >= 5) {
+          this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=flood throw=teto ${crus}`);
+          throw e;
+        }
+        this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=flood decisao=retry ${crus}`);
         continue;
       }
-      if (!TRANSIENT_MEDIA_RE.test(msg) || attempt >= 5) throw e;
+      if (!TRANSIENT_MEDIA_RE.test(msg) || attempt >= 5) {
+        this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=${TRANSIENT_MEDIA_RE.test(msg) ? 'transiente' : 'outro'} throw=final ${crus}`);
+        throw e;
+      }
       const waitMs = 1000 * (attempt + 1);
       this.log(`Envio da mídia falhou (tentativa ${attempt + 1}), repetindo em ${Math.round(waitMs / 1000)}s:`, msg || err.message);
+      this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=transiente decisao=retry backoff ${waitMs}ms ${crus}`);
       await sleepCancelable(waitMs, isCancelled);
     }
   }

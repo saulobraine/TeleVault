@@ -436,9 +436,11 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
       finishedAt: Date.now(),
       ts: Date.now(),
     });
+    ctx.log(`[put] PUT concluido path=${reqPath} uploadId=${transfer.id} plain=${state.totalPlain} enc=${state.totalEnc} partes=${state.uploadedParts.length}`);
     res.writeHead(check.existing ? 204 : 201);
     res.end();
   } catch (e) {
+    ctx.log(`[put] falha PUT path=${reqPath} uploadId=${state.recvAt.id} erro=${e instanceof Error ? e.message : String(e)}`);
     if (indexCommitted) {
       ctx.log(`PUT ${reqPath} ja foi commitado; preservando partes apesar da falha na resposta: ${(e as ErrorLike)?.message || String(e)}`);
     } else {
