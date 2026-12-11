@@ -45,7 +45,11 @@ function loadResolveActiveMode() {
   const src = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'transfers-renderers.js'), 'utf8');
   const match = src.match(/function resolveActiveMode\(item\) \{[\s\S]*?\n    \}/);
   assert.ok(match, 'resolveActiveMode deve existir no renderer compilado');
-  const fn = vm.runInThisContext(`(${match[0].replace('function resolveActiveMode', 'function')})`);
+  // P4: resolveActiveMode agora chama hasActivePhase2Parts (mesmo módulo) —
+  // injeta a implementação real do namespace compilado.
+  const hasActive = (item) => Array.isArray(item.partsState)
+    && item.partsState.some((part) => part.status === 'done' || part.status === 'uploading');
+  const fn = new Function('hasActivePhase2Parts', `return (${match[0].replace('function resolveActiveMode', 'function')})`)(hasActive);
   return fn;
 }
 
@@ -58,6 +62,7 @@ test('resolveActiveMode: fase de cripto é encrypting, precedência preservada',
   assert.equal(resolveActiveMode({ type: 'enviando', queued: false }), 'upload', 'pós-cripto (phase limpa) é envio real, não roxo');
   assert.equal(resolveActiveMode({ type: 'baixando', phase: 'recebendo' }), 'download', 'download precede encrypting');
   assert.equal(resolveActiveMode({ type: 'enviando', phase: 'recebendo', paused: true }), 'paused');
+  assert.equal(resolveActiveMode({ type: 'enviando', phase: 'recebendo', partsState: [{ status: 'done' }] }), 'upload', 'P4: parte concluída = fase 2 ativa, phase stale não pinta roxo');
   assert.equal(resolveActiveMode({ type: 'enviando', phase: 'recebendo', error: 'x' }), 'error');
   assert.equal(resolveActiveMode({ type: 'baixando' }), 'download');
 });

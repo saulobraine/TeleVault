@@ -125,11 +125,28 @@ namespace TeleVaultUI {
     return row;
   }
 
+  // P4: fase 2 já começou (alguma parte done/uploading) — phase/type de
+  // preparação stale não pode pintar o envio real de roxo. Defesa do renderer;
+  // a causa-raiz (ciclo de phase no backend) é do Marlowe.
+  export function hasActivePhase2Parts(item: TransferActivityItem): boolean {
+    return Array.isArray(item.partsState)
+      && item.partsState.some((part) => part.status === 'done' || part.status === 'uploading');
+  }
+
+  export function isEncryptingItem(item: TransferActivityItem): boolean {
+    if (item.status === 'error' || item.error || item.manualPaused) return false;
+    if (/baix|down/i.test(item.type || '')) return false;
+    if (item.type === 'recebendo' || item.phase === 'recebendo' || item.phase === 'aguardando-cripto') {
+      return !hasActivePhase2Parts(item);
+    }
+    return false;
+  }
+
   function resolveActiveMode(item: TransferActivityItem): string {
     if (item.status === 'error' || item.error) return 'error';
     if (item.paused) return 'paused';
     if (/baix|down/i.test(item.type || '')) return 'download';
-    if (item.type === 'recebendo' || item.phase === 'recebendo') return 'encrypting';
+    if ((item.type === 'recebendo' || item.phase === 'recebendo') && !hasActivePhase2Parts(item)) return 'encrypting';
     return 'upload';
   }
 

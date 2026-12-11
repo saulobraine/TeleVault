@@ -174,7 +174,10 @@ namespace TeleVaultUI {
       if (!container) return;
       const active = state.activity || [];
       const history = this._tracker.mergedHistory(state.transferHistory);
-      const uploads = active.filter((a) => /envi|up/i.test(a.type || ''));
+      // P4: aba Uploads = envio real apenas. Criptografia/preparação
+      // (encrypting/aguardando-cripto, sem parte de fase 2 ativa) fica fora
+      // desta lista, mas segue visível em Todas/default via `active`.
+      const uploads = active.filter((a) => /envi|up/i.test(a.type || '') && !isEncryptingItem(a));
       const downloads = active.filter((a) => /baix|down/i.test(a.type || ''));
       const activeErrors = active.filter((a) => this._isTransferError(a));
       const localErrors = typeof this._tracker.errorHistory === 'function' ? this._tracker.errorHistory() : [];
