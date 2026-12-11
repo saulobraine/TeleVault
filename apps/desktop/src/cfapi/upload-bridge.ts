@@ -369,21 +369,40 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         (res) => {
           const chunks: Buffer[] = [];
           const isProgressStream = wantsProgressAck && res.statusCode === 200;
+          // Follow-up frame CAS: buffer de cauda — frame partido entre chunks
+          // TCP não escapa; progresso só remarcar com frame COMPLETO (\n).
+          let progressTail = '';
           res.on('data', (chunk: Buffer) => {
             // Stream de progresso (200 + comentários ': progress ...' do
             // servidor): cada frame renova o idle; NÃO entra no body final.
             // Frame ': progress error ...' = PUT falhou com o stream aberto
             // (status final não pôde trocar) — rejeita nomeado, nunca sucesso.
+            // Frame ': progress conflict' = corrida CAS perdida no commit
+            // (servidor fechou 412 com o stream aberto): rejeita como
+            // EINDEXVERSIONCONFLICT — mesmo code do 412 real (assertOk), que
+            // sync-bridge/sync-headless tratam especificamente.
             if (isProgressStream) {
-              const text = chunk.toString('utf8');
-              const errAt = text.indexOf(': progress error');
-              if (errAt >= 0) {
-                const detail = text.slice(errAt + ': progress error'.length).trim().split('\n')[0];
-                fail(new Error(`${method} ${remotePath}: ${detail || 'falha no envio (stream de progresso)'}`));
-                return;
+              progressTail += chunk.toString('utf8');
+              let nl = progressTail.indexOf('\n');
+              while (nl >= 0) {
+                const line = progressTail.slice(0, nl).trim();
+                progressTail = progressTail.slice(nl + 1);
+                if (line.startsWith(': progress error')) {
+                  const detail = line.slice(': progress error'.length).trim();
+                  fail(new Error(`${method} ${remotePath}: ${detail || 'falha no envio (stream de progresso)'}`));
+                  return;
+                }
+                if (line.startsWith(': progress conflict')) {
+                  fail(Object.assign(
+                    new Error(`DriveServer recusou ${method} ${remotePath} (412): versão do índice mudou durante a operação.`),
+                    { code: 'EINDEXVERSIONCONFLICT' },
+                  ));
+                  return;
+                }
+                markProgress('ack-stream');
+                if (idleTimer) armIdle();
+                nl = progressTail.indexOf('\n');
               }
-              markProgress('ack-stream');
-              if (idleTimer) armIdle();
               return;
             }
             // Apos o corpo iniciar, resposta renova; nunca arma sozinha.
