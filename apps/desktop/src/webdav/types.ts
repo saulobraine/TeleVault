@@ -189,6 +189,10 @@ export interface PutState {
   /** Tracker único do arquivo (nascido na entrada como recebendo; convertido
    *  na espera da licença e reusado como enviando). Ausente = criar no upload. */
   uploadTracker?: TransferTracker;
+  /** Logs2 ressalva B: ack de progresso DESTE request (100 + header), setado
+   *  por handlePut e lido de state em sendPartsSequentially. Nunca em ctx
+   *  compartilhado — PUTs concorrentes não cruzam handles. */
+  progressAck?: (partIndex: number, totalParts: number) => void;
 }
 
 /** Parsed HTTP byte range. */

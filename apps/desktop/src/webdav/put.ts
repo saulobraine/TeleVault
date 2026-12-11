@@ -241,16 +241,31 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
   // lógica concluída (sendPartsSequentially) — o idle do bridge renova a cada
   // ack e não mata fila/envio legítimo. Clientes sem Expect: nada muda.
   const wantsContinue = String(req.headers.expect || '').toLowerCase().includes('100-continue');
-  const emitProgressAck = (partIndex: number, totalParts: number): void => {
-    if (!wantsContinue || res.headersSent || res.writableEnded || res.destroyed) return;
+  // Ressalva A/B + parser do Node: 100 interino só chega 1x ao cliente
+  // (headers descartados). O ack por parte vai como comentário HTTP no
+  // corpo de um 200-provisório aberto na entrada — cada frame renova o
+  // idle do bridge. O status final (201/204/erro) substitui via res.end
+  // só se nenhum header final saiu; na prática o 200-provisório É aberto
+  // cedo e o commit final só fecha o stream (status 200 p/ o bridge, que
+  // mapeia 2xx como sucesso — corpo de progresso não entra no resultado).
+  let progressStreamOpen = false;
+  const openProgressStream = (): void => {
+    if (progressStreamOpen || res.headersSent || res.writableEnded || res.destroyed) return;
     try {
-      res.writeHead(100, { 'X-TeleVault-Progress': `part:${partIndex}/${totalParts}` });
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'X-TeleVault-Progress-Stream': '1' });
+      progressStreamOpen = true;
     } catch { /* socket morto: o fluxo principal trata o erro real */ }
   };
-  (ctx as unknown as Record<string, unknown>).__progressAck = emitProgressAck;
+  const emitProgressAck = (partIndex: number, totalParts: number): void => {
+    if (!wantsContinue) return;
+    openProgressStream();
+    if (!progressStreamOpen || res.writableEnded || res.destroyed) return;
+    try {
+      res.write(`: progress part:${partIndex}/${totalParts}\n`);
+    } catch { /* socket morto: o fluxo principal trata o erro real */ }
+  };
   const check = validatePutTarget(ctx, req, res, reqPath);
   if (!check.ok) return;
-  if (wantsContinue) emitProgressAck(-1, 0);
 
   let expectedVersion: ExpectedIndexVersion;
   try {
@@ -294,8 +309,10 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     ends: [],
     recvAt: ctx._track('recebendo', baseOf(reqPath), Number(req.headers['content-length']) || 0, reqPath),
     uploadTracker: undefined,
+    progressAck: emitProgressAck,
   };
   state.uploadTracker = state.recvAt;
+  if (wantsContinue) emitProgressAck(-1, 0);
 
   let aborted = false;
   let indexCommitted = false;
@@ -427,8 +444,15 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     if (!putVersionMatches(ctx, reqPath, expectedVersion)) {
       await unjournalReplacedParts(ctx, preJournaledParts);
       await cleanupCasConflict(ctx, reqPath, state);
-      res.writeHead(412);
-      res.end('A versão remota mudou durante o envio; a cópia local foi mantida como conflito.');
+      // Stream de progresso aberto: o 412 não pode mais sair como header —
+      // o frame final carrega o conflito e o bridge cai no erro nomeado.
+      if (progressStreamOpen) {
+        ctx.log(`[put] falha-resposta method=PUT path=${reqPath} http=412 classe=cas erro=A versão remota mudou durante o envio`);
+        res.end(': progress conflict\n');
+      } else {
+        res.writeHead(412);
+        res.end('A versão remota mudou durante o envio; a cópia local foi mantida como conflito.');
+      }
       releaseSlotOnce();
       return;
     }
@@ -455,14 +479,26 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
       ts: Date.now(),
     });
     ctx.log(`[put] PUT concluido path=${reqPath} uploadId=${transfer.id} plain=${state.totalPlain} enc=${state.totalEnc} partes=${state.uploadedParts.length}`);
-    res.writeHead(check.existing ? 204 : 201);
-    res.end();
+    // Stream de progresso aberto (Expect): o 200-provisório já saiu — fecha
+    // o corpo em vez de writeHead(201) (headers já enviados; cliente do
+    // bridge trata 200-provisório como sucesso e descarta os frames).
+    if (progressStreamOpen) {
+      res.end();
+    } else {
+      res.writeHead(check.existing ? 204 : 201);
+      res.end();
+    }
   } catch (e) {
     ctx.log(`[put] falha PUT path=${reqPath} uploadId=${state.recvAt.id} erro=${e instanceof Error ? e.message : String(e)}`);
     if (indexCommitted) {
       ctx.log(`PUT ${reqPath} ja foi commitado; preservando partes apesar da falha na resposta: ${(e as ErrorLike)?.message || String(e)}`);
     } else {
       await handlePutFailure(ctx, reqPath, state, isCancelled, e);
+    }
+    // Stream de progresso aberto: _fail não consegue trocar o status —
+    // fecha com frame de erro p/ o bridge não tratar como sucesso.
+    if (progressStreamOpen && !res.writableEnded && !res.destroyed) {
+      res.end(`: progress error ${e instanceof Error ? e.message : String(e)}\n`);
     }
     throw e;
   } finally {

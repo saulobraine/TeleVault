@@ -368,9 +368,25 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         },
         (res) => {
           const chunks: Buffer[] = [];
+          const isProgressStream = wantsProgressAck && res.statusCode === 200;
           res.on('data', (chunk: Buffer) => {
+            // Stream de progresso (200 + comentários ': progress ...' do
+            // servidor): cada frame renova o idle; NÃO entra no body final.
+            // Frame ': progress error ...' = PUT falhou com o stream aberto
+            // (status final não pôde trocar) — rejeita nomeado, nunca sucesso.
+            if (isProgressStream) {
+              const text = chunk.toString('utf8');
+              const errAt = text.indexOf(': progress error');
+              if (errAt >= 0) {
+                const detail = text.slice(errAt + ': progress error'.length).trim().split('\n')[0];
+                fail(new Error(`${method} ${remotePath}: ${detail || 'falha no envio (stream de progresso)'}`));
+                return;
+              }
+              markProgress('ack-stream');
+              if (idleTimer) armIdle();
+              return;
+            }
             // Apos o corpo iniciar, resposta renova; nunca arma sozinha.
-            // Data frame do servidor = progresso (ack por parte ou corpo final).
             markProgress('resposta');
             if (opts.stream && bodyStarted && idleTimer) armIdle();
             chunks.push(chunk);
@@ -394,7 +410,13 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
       };
       req.on('continue', onProgressAck);
       req.on('information', (info: { statusCode?: number; headers?: Record<string, string | string[]> }) => {
-        if (info?.statusCode === 100) onProgressAck();
+        if (info?.statusCode === 100) {
+          // ponytail: header de progresso num 100 interino é descartado pelo
+          // parser HTTP do Node (só o primeiro 100 chega com headers). Não
+          // dependemos dele p/ renovar — o EVENTO 100 já é o ack. Upgrade:
+          // chunk de progresso no corpo se precisar do índice da parte.
+          onProgressAck();
+        }
       });
       if (!opts.stream) {
         armCap();
