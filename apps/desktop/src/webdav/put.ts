@@ -232,8 +232,21 @@ function sourceMtimeMs(req: IncomingMessage): number | undefined {
 }
 
 export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: ServerResponse, reqPath: string): Promise<void> {
+  // Logs2 item 1: cliente que pede Expect: 100-continue quer ack de progresso.
+  // O servidor responde 100 já (socket vivo) e volta a emitir ack por parte
+  // lógica concluída (sendPartsSequentially) — o idle do bridge renova a cada
+  // ack e não mata fila/envio legítimo. Clientes sem Expect: nada muda.
+  const wantsContinue = String(req.headers.expect || '').toLowerCase().includes('100-continue');
+  const emitProgressAck = (partIndex: number, totalParts: number): void => {
+    if (!wantsContinue || res.headersSent || res.writableEnded || res.destroyed) return;
+    try {
+      res.writeHead(100, { 'X-TeleVault-Progress': `part:${partIndex}/${totalParts}` });
+    } catch { /* socket morto: o fluxo principal trata o erro real */ }
+  };
+  (ctx as unknown as Record<string, unknown>).__progressAck = emitProgressAck;
   const check = validatePutTarget(ctx, req, res, reqPath);
   if (!check.ok) return;
+  if (wantsContinue) emitProgressAck(-1, 0);
 
   let expectedVersion: ExpectedIndexVersion;
   try {
