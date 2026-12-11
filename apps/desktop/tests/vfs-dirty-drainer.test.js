@@ -147,6 +147,12 @@ test('VfsDirtyDrainer reprograma batch falhado apos PUT transitorio sem novo log
   while (!allClean() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(attempts, 4, 'retry deve ocorrer sem depender de um novo trigger externo');
   for (const item of items) assert.equal(JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty, false);
+  // getRemainingCount settles in the same microtask chain as the Dirty
+  // writes; poll it on the event instead of reading a racing instant.
+  const remainingDeadline = Date.now() + 2000;
+  while (drainer.getRemainingCount() !== 0 && Date.now() < remainingDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
   assert.equal(drainer.getRemainingCount(), 0);
 });
 
