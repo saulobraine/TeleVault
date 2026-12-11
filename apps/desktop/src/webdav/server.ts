@@ -135,6 +135,7 @@ export class DriveServer implements DriveContext {
     this._transferControls = new Map();
     this._tmpInUse = new Set();
     this.uploads = new UploadPool(clampMaxUploads(maxUploads), () => this.onActivity());
+    this.uploads.log = (...args: unknown[]) => this.log(...args);
     this.server = null;
     this.port = 0;
     this.lastRequestAt = 0;
@@ -283,7 +284,7 @@ export class DriveServer implements DriveContext {
 
   _listenOnce(port: number): Promise<number> {
     return new Promise((resolve, reject) => {
-      const srv = http.createServer((req, res) => handleRequest(this, req, res).catch((e) => this._fail(res, e)));
+      const srv = http.createServer((req, res) => handleRequest(this, req, res).catch((e) => this._fail(res, e, req)));
       srv.requestTimeout = 0;
       srv.headersTimeout = 60000;
       srv.keepAliveTimeout = 30000;
@@ -390,9 +391,12 @@ export class DriveServer implements DriveContext {
     });
   }
 
-  _fail(res: ServerResponse, err: unknown): void {
+  _fail(res: ServerResponse, err: unknown, req?: { method?: string; url?: string }): void {
     const e = (err || {}) as ErrorLike;
     const code = ERROR_STATUS_MAP[String(e.code)] || 500;
+    // Logs2 A3/A5: 1 linha estruturada por falha (antes só o 500 logava; 4xx eram mudos).
+    const classe = code === 499 ? 'cancel' : code === 412 ? 'cas' : code === 423 ? 'elocked' : code === 500 ? 'interno' : 'outro';
+    this.log(`[put] falha-resposta method=${req?.method || ''} path=${req?.url || ''} http=${code} classe=${classe} code=${String(e.code ?? '')} erro=${e.message || String(err)}`);
     if (code === 499 || res.destroyed) {
       if (!res.writableEnded && !res.destroyed) res.end();
       return;

@@ -506,8 +506,13 @@ async function sendOnePartWithRetryPark(
         partEntry.error = errMsg;
         ctx.onActivity();
       }
-      if (!canParkPartRetry(ctx, state, isCancelled)) throw err;
+      if (!canParkPartRetry(ctx, state, isCancelled)) {
+        ctx.log(`[put] parte=${pt.partIndex} uploadId=${tracker.id} decisao=throw-sem-park erro=${errMsg}`);
+        throw err;
+      }
+      ctx.log(`[put] parte=${pt.partIndex} uploadId=${tracker.id} retry-park entrada (aguarda clique/timeout/cancel) erro=${errMsg}`);
       const outcome = await waitForPartRetry(ctx, pt.partIndex, isCancelled, gate);
+      ctx.log(`[put] parte=${pt.partIndex} uploadId=${tracker.id} retry-park saida outcome=${outcome}`);
       if (outcome === 'cancelled') throw abortError();
       if (outcome === 'timeout') throw err;
     }
@@ -550,6 +555,10 @@ async function sendPartsSequentially(
       ctx.onActivity();
     }
     ctx.log(`Parte ${pt.partIndex} enviada: msgId=${res.msgId} plain=${pt.plainSize} B enc=${pt.encSize} B`);
+    // Logs2 item 1: ack de progresso por parte lógica (100 + header) p/ o
+    // bridge renovar o idle enquanto o servidor trabalha em fila/envio.
+    const ack = (ctx as unknown as Record<string, unknown>).__progressAck;
+    if (typeof ack === 'function') ack(pt.partIndex, state.partsMeta.length);
     const entry: IndexPart = { msgId: res.msgId, size: pt.plainSize, encSize: pt.encSize };
     if (state.ref) Object.assign(entry, { chat: state.ref, dono: true });
     state.uploadedParts.push(entry);
@@ -560,19 +569,18 @@ async function sendPartsSequentially(
     // de chave) não é erro de disco — rejeita com erro nomeado do save, nunca
     // com TypeError interno de serializeCheckpoint vazando cru.
     if (!state.wrappedKey) {
-      throw Object.assign(
-        new Error(`Não consegui salvar checkpoint da parte ${pt.partIndex} enviada para ${reqPath} (msgId=${res.msgId}): estado sem chave do arquivo (wrappedKey ausente).`),
-        { code: 'ECHECKPOINT' },
-      );
+      const named = new Error(`Não consegui salvar checkpoint da parte ${pt.partIndex} enviada para ${reqPath} (msgId=${res.msgId}): estado sem chave do arquivo (wrappedKey ausente).`);
+      ctx.log(`[put] checkpoint-save-falhou parte=${pt.partIndex} msgId=${res.msgId} path=${reqPath} code=ECHECKPOINT causa=${named.message}`);
+      throw Object.assign(named, { code: 'ECHECKPOINT' });
     }
     try {
       await store.save(buildCheckpointPayload(reqPath, state));
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
-      throw Object.assign(
-        new Error(`Não consegui salvar checkpoint da parte ${pt.partIndex} enviada para ${reqPath} (msgId=${res.msgId}): ${detail}`),
-        { code: (err as ErrorLike)?.code ?? 'ECHECKPOINT' },
-      );
+      const code = (err as ErrorLike)?.code ?? 'ECHECKPOINT';
+      const named = new Error(`Não consegui salvar checkpoint da parte ${pt.partIndex} enviada para ${reqPath} (msgId=${res.msgId}): ${detail}`);
+      ctx.log(`[put] checkpoint-save-falhou parte=${pt.partIndex} msgId=${res.msgId} path=${reqPath} code=${String(code)} causa=${detail}`);
+      throw Object.assign(named, { code });
     }
   }
 }

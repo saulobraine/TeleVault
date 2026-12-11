@@ -180,7 +180,11 @@ async function handlePutFailure(
   isCancelled: IsCancelledFn,
   err: unknown,
 ): Promise<void> {
-  if (!isCancellationFailure(err, isCancelled)) return;
+  // Logs2 A3/A5: falha não-cancel também deixa linha nomeada (antes muda).
+  if (!isCancellationFailure(err, isCancelled)) {
+    ctx.log(`[put] falha-nao-cancel path=${reqPath} uploadId=${state.recvAt.id} erro=${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
   const store = createCheckpointStore(ctx);
   if (state.uploadedParts.length > 0) {
     const journaled = await journalOrphanPartsBestEffort(ctx, state.uploadedParts, 'cancel-rollback');
@@ -232,14 +236,28 @@ function sourceMtimeMs(req: IncomingMessage): number | undefined {
 }
 
 export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: ServerResponse, reqPath: string): Promise<void> {
+  // Logs2 item 1: cliente que pede Expect: 100-continue quer ack de progresso.
+  // O servidor responde 100 já (socket vivo) e volta a emitir ack por parte
+  // lógica concluída (sendPartsSequentially) — o idle do bridge renova a cada
+  // ack e não mata fila/envio legítimo. Clientes sem Expect: nada muda.
+  const wantsContinue = String(req.headers.expect || '').toLowerCase().includes('100-continue');
+  const emitProgressAck = (partIndex: number, totalParts: number): void => {
+    if (!wantsContinue || res.headersSent || res.writableEnded || res.destroyed) return;
+    try {
+      res.writeHead(100, { 'X-TeleVault-Progress': `part:${partIndex}/${totalParts}` });
+    } catch { /* socket morto: o fluxo principal trata o erro real */ }
+  };
+  (ctx as unknown as Record<string, unknown>).__progressAck = emitProgressAck;
   const check = validatePutTarget(ctx, req, res, reqPath);
   if (!check.ok) return;
+  if (wantsContinue) emitProgressAck(-1, 0);
 
   let expectedVersion: ExpectedIndexVersion;
   try {
     expectedVersion = expectedIndexVersion(req);
   } catch {
     req.resume();
+    ctx.log(`[put] falha-resposta method=PUT path=${reqPath} http=400 classe=outro erro=Precondição de versão inválida.`);
     res.writeHead(400);
     res.end('Precondição de versão inválida.');
     return;
@@ -436,9 +454,11 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
       finishedAt: Date.now(),
       ts: Date.now(),
     });
+    ctx.log(`[put] PUT concluido path=${reqPath} uploadId=${transfer.id} plain=${state.totalPlain} enc=${state.totalEnc} partes=${state.uploadedParts.length}`);
     res.writeHead(check.existing ? 204 : 201);
     res.end();
   } catch (e) {
+    ctx.log(`[put] falha PUT path=${reqPath} uploadId=${state.recvAt.id} erro=${e instanceof Error ? e.message : String(e)}`);
     if (indexCommitted) {
       ctx.log(`PUT ${reqPath} ja foi commitado; preservando partes apesar da falha na resposta: ${(e as ErrorLike)?.message || String(e)}`);
     } else {

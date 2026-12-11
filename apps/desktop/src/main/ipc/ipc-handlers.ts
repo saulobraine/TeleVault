@@ -170,8 +170,19 @@ export function registerEnveloped<T>(
 /** Handlers that already return `{ ok, ... }` keep their contract; anything else gets wrapped. */
 function toEnvelope(value: unknown): { ok: boolean; data?: unknown; error?: string } {
   if (value && typeof value === 'object' && typeof (value as { ok?: unknown }).ok === 'boolean') {
-    const { ok: success, error, ...rest } = value as { ok: boolean; error?: string } & Record<string, unknown>;
-    if (!success) return error ? { ok: false, error } : { ok: false };
+    const { ok: success, error, ...rest } = value as { ok: boolean; error?: string; uploaded?: number; failed?: string[]; errors?: string[] } & Record<string, unknown>;
+    // Logs2 A1: ok:false com agregado (uploadArquivos) propaga a causa-raiz
+    // como error legível E mantém uploaded/failed/errors no envelope — o
+    // renderer exibe a causa, nunca 'Operação falhou.' genérico.
+    if (!success) {
+      const errors = Array.isArray(rest.errors) ? rest.errors : undefined;
+      const cause = error || (errors && errors.length > 0 ? errors[0] : undefined);
+      return {
+        ok: false,
+        ...(cause ? { error: cause } : {}),
+        data: { uploaded: rest.uploaded, failed: rest.failed, errors: rest.errors },
+      };
+    }
     return { ok: true, data: rest };
   }
   return ok(value);
