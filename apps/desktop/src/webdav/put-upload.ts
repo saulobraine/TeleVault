@@ -365,6 +365,9 @@ export async function uploadEncryptedParts(
   const tracker = state.uploadTracker ?? ctx._track('enviando', baseOf(reqPath), state.totalEnc, reqPath);
   if (state.uploadTracker) {
     tracker.type = 'enviando';
+    // P3 CriptoRoxa: fase 1 deixou phase='recebendo' no tracker reutilizado;
+    // sem limpar, o envio real herdaria a fase e a UI o pintaria de roxo.
+    delete tracker.phase;
     tracker.total = state.totalEnc;
     // Fix %: o done da fase 1 (teto de preparação) NÃO é enviado — rebaseia
     // p/ o sent retomado (checkpoint) ou 0 antes do 1º set de envio.

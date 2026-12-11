@@ -26,6 +26,18 @@ test('projeção carrega phase do tracker (e omite quando ausente)', () => {
   assert.equal(sending.phase, undefined);
 });
 
+test('pós-cripto: put-upload limpa phase ao converter p/ enviando (envio real não herda roxo)', () => {
+  // O tracker é o MESMO objeto recvAt da fase 1 (phase='recebendo'); a
+  // conversão em put-upload.ts precisa apagar phase, senão a fase 2 inteira
+  // projeta phase='recebendo' e resolveActiveMode classifica como encrypting.
+  const confirmed = project({ id: 'd', type: 'enviando', name: 'i.bin', done: 900, total: 1000 });
+  assert.equal(confirmed.phase, undefined);
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'webdav', 'put-upload.ts'), 'utf8');
+  const conv = src.match(/tracker\.type = 'enviando';[\s\S]*?tracker\.total = state\.totalEnc;/);
+  assert.ok(conv, 'conversão do tracker reutilizado deve existir em put-upload.ts');
+  assert.match(conv[0], /delete tracker\.phase|tracker\.phase = undefined/, 'phase deve ser limpo junto da conversão');
+});
+
 // resolveActiveMode é closure interna do namespace compilado — extrai o corpo
 // da função do JS gerado e exercita a precedência real (mesmo truque de
 // fixes-regression com leitura de source).
@@ -43,6 +55,7 @@ test('resolveActiveMode: fase de cripto é encrypting, precedência preservada',
   assert.equal(resolveActiveMode({ type: 'recebendo' }), 'encrypting', 'legado type=recebendo continua roxo');
   assert.equal(resolveActiveMode({ type: 'enviando', phase: 'aguardando-cripto' }), 'upload', 'esperando licença ainda não cifra');
   assert.equal(resolveActiveMode({ type: 'enviando' }), 'upload');
+  assert.equal(resolveActiveMode({ type: 'enviando', queued: false }), 'upload', 'pós-cripto (phase limpa) é envio real, não roxo');
   assert.equal(resolveActiveMode({ type: 'baixando', phase: 'recebendo' }), 'download', 'download precede encrypting');
   assert.equal(resolveActiveMode({ type: 'enviando', phase: 'recebendo', paused: true }), 'paused');
   assert.equal(resolveActiveMode({ type: 'enviando', phase: 'recebendo', error: 'x' }), 'error');
