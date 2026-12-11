@@ -133,8 +133,14 @@ namespace TeleVaultUI {
       && item.partsState.some((part) => part.status === 'done' || part.status === 'uploading');
   }
 
+  // QAV-4: pausado em qualquer forma (manualPaused ou paused) nunca é
+  // encrypting — os dois predicados compartilham esta guarda.
+  function isPausedItem(item: TransferActivityItem): boolean {
+    return !!item.paused || !!item.manualPaused;
+  }
+
   export function isEncryptingItem(item: TransferActivityItem): boolean {
-    if (item.status === 'error' || item.error || item.manualPaused) return false;
+    if (item.status === 'error' || item.error || isPausedItem(item)) return false;
     if (/baix|down/i.test(item.type || '')) return false;
     if (item.type === 'recebendo' || item.phase === 'recebendo' || item.phase === 'aguardando-cripto') {
       return !hasActivePhase2Parts(item);
@@ -142,9 +148,22 @@ namespace TeleVaultUI {
     return false;
   }
 
+  // QAV-5 (intencional, não divergência): 'aguardando-cripto' espera licença —
+  // ainda não cifra (modo upload genérico) nem envia (fora da aba Uploads):
+  // espera não é envio. Só 'recebendo' é encrypting no modo.
+  // Aba Uploads = somente envio real ativo (enviando/fila fase 2 cifrada):
+  // preparação (encrypting/aguardando-cripto sem parte ativa) e erro ficam
+  // fora — erro vive nas abas Erros/Todas, sem duplicar entre abas.
+  export function isUploadTabItem(item: TransferActivityItem): boolean {
+    if (!/envi|up/i.test(item.type || '')) return false;
+    if (item.status === 'error' || item.error) return false;
+    if (Array.isArray(item.partsState) && item.partsState.some((part) => part.status === 'error')) return false;
+    return !isEncryptingItem(item);
+  }
+
   function resolveActiveMode(item: TransferActivityItem): string {
     if (item.status === 'error' || item.error) return 'error';
-    if (item.paused) return 'paused';
+    if (isPausedItem(item)) return 'paused';
     if (/baix|down/i.test(item.type || '')) return 'download';
     if ((item.type === 'recebendo' || item.phase === 'recebendo') && !hasActivePhase2Parts(item)) return 'encrypting';
     return 'upload';

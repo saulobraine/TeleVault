@@ -52,7 +52,8 @@ function loadResolveActiveMode() {
   // injeta a implementação real do namespace compilado.
   const hasActive = (item) => Array.isArray(item.partsState)
     && item.partsState.some((part) => part.status === 'done' || part.status === 'uploading');
-  const fn = new Function('hasActivePhase2Parts', `return (${match[0].replace('function resolveActiveMode', 'function')})`)(hasActive);
+  const isPaused = (item) => !!item.paused || !!item.manualPaused;
+  const fn = new Function('hasActivePhase2Parts', 'isPausedItem', `return (${match[0].replace('function resolveActiveMode', 'function')})`)(hasActive, isPaused);
   return fn;
 }
 
