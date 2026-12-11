@@ -221,17 +221,6 @@ export async function handleEscolherSyncRoot(ctx: IpcContext): Promise<{ cancell
   return { cancelled: false, path: res.filePaths[0] };
 }
 
-export async function handleAutoStartState(ctx: IpcContext): Promise<ReturnType<AutoStartService['getState']>> {
-  return ctx.autoStart.getState();
-}
-
-export async function handleAutoStartApply(
-  ctx: IpcContext,
-  enabled: boolean,
-): Promise<ReturnType<AutoStartService['apply']>> {
-  return ctx.autoStart.apply(enabled === true);
-}
-
 /** Lists one directory of the drive index for the file browser. */
 export async function handleForceLocalCloudSync(ctx: IpcContext): Promise<{ status: 'completed' | 'busy' }> {
   const runtime = ctx.bootstrap.getCfApiRuntime();

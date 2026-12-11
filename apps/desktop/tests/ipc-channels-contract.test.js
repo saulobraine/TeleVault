@@ -191,18 +191,20 @@ const NOT_INVOKE_CHANNELS = new Set([
   'aoAvisoPerfilAntigo',
 ]);
 
-// Known gaps owned outside the renderer (do not extend without naming the owner):
-// - retentarParteTransferencia: called by transfers-view, absent from preload
-//   and main. Owner: Engine/main to add channel + handler + preload entry.
-const KNOWN_MISSING_PRELOAD = new Set(['retentarParteTransferencia']);
-const KNOWN_MISSING_MAIN = new Set(['retentarParteTransferencia']);
+// No known gaps: retentarParteTransferencia já existe nos 3 lados (preload
+// invoke list + register em ipc-handlers + chamador em transfers-view), então
+// os conjuntos KNOWN_MISSING saíram — um canal novo sem um dos lados falha aqui.
+const KNOWN_MISSING_PRELOAD = new Set();
+const KNOWN_MISSING_MAIN = new Set();
 
 // Channels exposed in preload invoke list with no renderer caller. This list
 // must stay empty: a new dead channel fails here until it is wired or removed
-// from the preload invoke list (round 3 removed autoStartApply, autoStartState,
-// nvmeCacheStats and pararReconexao after a full-repo search proved no caller;
-// their main registrations stay with the main owner).
-const EXPECTED_DEAD_CHANNELS = ['autoStartApply', 'autoStartState', 'nvmeCacheStats', 'pararReconexao'];
+// from all three sides. Round 2026-12-11 (Fiscalizacao-CanaisIPC): removidos
+// autoStartApply, autoStartState, nvmeCacheStats e pararReconexao do preload,
+// dos registers em ipc-handlers e dos handlers em system-actions/drive-actions
+// após prova process-wide de zero chamador renderer (pararReconexao era
+// duplicata morta do vivo stopReconnect, chamado por auth-view).
+const EXPECTED_DEAD_CHANNELS = [];
 
 // Dynamic dispatch sites (channel name held in a variable). Each entry names
 // the channels the variable can carry; the test verifies the variable still
@@ -219,10 +221,9 @@ const DYNAMIC_RAW_ALLOW = {
   'renderer\\modules\\transfers-view.ts': ['openDriveFile', 'openDriveFolder'],
 };
 
-// Recorded in main with no preload entry (owner: main). Round 3 removed these
-// four from the preload invoke list after a full-repo search proved no UI
-// caller; their registrations intentionally stay with the main owner.
-const KNOWN_MAIN_ONLY = new Set(['autoStartApply', 'autoStartState', 'nvmeCacheStats', 'pararReconexao']);
+// Recorded in main with no preload entry (owner: main). Empty since the
+// 2026-12-11 cleanup removed the four dead registrations above.
+const KNOWN_MAIN_ONLY = new Set();
 
 test('todo canal registrado no main está exposto no preload (exceto mortos conhecidos do main)', () => {
   const mainOnly = [...mainChannels.keys()]

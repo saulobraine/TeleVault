@@ -31,6 +31,10 @@ export class AutoStartService {
   }
 
   apply(enabled: boolean): { ok: boolean; error?: string } {
+    // Gate do contrato (era do wrapper IPC removido em 2026-12-11): so o
+    // booleano true liga; qualquer outro valor desliga. Assinatura mantem
+    // boolean, o runtime aceita o que o chamador passar (testes usam string).
+    enabled = (enabled as unknown) === true;
     if (process.platform === 'win32') {
       return this._applyWin32(enabled);
     }

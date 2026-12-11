@@ -177,10 +177,9 @@ test('partsState preserva partes retomadas do UploadCheckpointStore e marca stat
   }
 });
 
-test('IPC nvmeCacheStats, nvmeCacheClear e fileContextAction validam path traversal e suportam fallback rclone', async () => {
+test('IPC nvmeCacheClear e fileContextAction validam path traversal e suportam fallback rclone', async () => {
   const {
     normalizeSafeRelativePath,
-    handleNvmeCacheStats,
     handleNvmeCacheClear,
     handleFileContextAction,
   } = require('../src/main/ipc/drive-actions');
@@ -226,11 +225,6 @@ test('IPC nvmeCacheStats, nvmeCacheClear e fileContextAction validam path traver
     },
   };
 
-  const stats = await handleNvmeCacheStats(cfapiCtx);
-  assert.equal(stats.mode, 'cfapi');
-  assert.equal(stats.totalAllocatedBytes, 4096);
-  assert.equal(stats.hydratedFiles.length, 1);
-
   const cleared = await handleNvmeCacheClear(cfapiCtx);
   assert.equal(cleared.evictedCount, 1);
 
@@ -259,9 +253,6 @@ test('IPC nvmeCacheStats, nvmeCacheClear e fileContextAction validam path traver
     },
     driveOpener: { async openDriveFolder() { return { ok: true }; } },
   };
-  const rcloneStats = await handleNvmeCacheStats(rcloneCtx);
-  assert.equal(rcloneStats.mode, 'rclone');
-  assert.equal(rcloneStats.totalAllocatedBytes, 0);
   const rcloneCleared = await handleNvmeCacheClear(rcloneCtx);
   assert.equal(rcloneCleared.mode, 'rclone');
   assert.ok(calls.includes('rcloneClear'));
