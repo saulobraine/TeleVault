@@ -135,6 +135,7 @@ export class DriveServer implements DriveContext {
     this._transferControls = new Map();
     this._tmpInUse = new Set();
     this.uploads = new UploadPool(clampMaxUploads(maxUploads), () => this.onActivity());
+    this.uploads.log = (...args: unknown[]) => this.log(...args);
     this.server = null;
     this.port = 0;
     this.lastRequestAt = 0;
