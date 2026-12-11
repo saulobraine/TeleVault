@@ -45,14 +45,23 @@ async function makeRig(t, { storage, maxUploads, serverOpts = {} }) {
     send: async () => ({ ok: true }), log: () => {}, idleTimeoutMs: 60000, backstopMs: 120000,
   });
   const ticks = [];
-  const sampler = setInterval(() => {
+  const capture = () => {
     for (const item of projectVisibleActivity(srv, null)) {
       ticks.push({
         name: item.name, phase: item.phase || null, queued: !!item.queued, paused: !!item.paused,
         parts: (item.partsState || []).map((p) => p.status[0]).join(''),
       });
     }
-  }, 25);
+  };
+  // Amostragem por EVENTO (hardening Vega/QA5): o sampler de 25ms perdia a
+  // janela curta da fase 1 sob concurrency=2 (~1/3 das runs). onActivity
+  // dispara em TODA transicao de fase (put.ts marca phase e emite), entao a
+  // primeira projecao com phase=recebendo e capturada no tick do evento —
+  // sem depender de intervalo. O intervalo de 25ms fica como rede de
+  // seguranca p/ transicoes sem onActivity (tracker.set por chunk).
+  const origOnActivity = srv.onActivity;
+  srv.onActivity = () => { capture(); origOnActivity(); };
+  const sampler = setInterval(capture, 25);
   t.after(() => clearInterval(sampler));
   return { dir, srv, root, ticks, mkBridge, stop: () => clearInterval(sampler) };
 }
