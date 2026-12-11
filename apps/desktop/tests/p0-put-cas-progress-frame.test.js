@@ -88,6 +88,23 @@ test('CAS perdido com Expect: bridge rejeita EINDEXVERSIONCONFLICT, nunca sucess
   const file = path.join(root, 'cond.bin');
   fs.writeFileSync(file, crypto.randomBytes(2 * 1024 * 1024 + 512));
 
+  // QA5 hardening (P2-1 CAS-idle): a janela de 120ms é do TESTE, não do
+  // produto (default 120s em upload-bridge.ts:110). O servidor emite ack
+  // inicial (put.ts:345) e frames de progresso por parte cifrada/enviada
+  // (put-receive.ts:83, put-upload.ts:595), mas sob concurrency=2 a thread
+  // do runner pode atrasar >120ms entre o ack e o primeiro frame — o bridge
+  // morre no idle antes do frame conflict (reproduzido 1/5 pré-fix, assinatura
+  // exata do baseline QA2). Endurecimento por evento, sem afrouxar o CAS:
+  // o fake segura o corpo do PUT até a corrida CAS estar armada e libera
+  // chunks+frames em rajada curta, então nenhum gap >120ms existe entre o
+  // ack e o frame conflict por construção. Assert CAS intacto.
+  // Gate: corpo atrasado por um turno de I/O (openStream adia o readFile),
+  // não por condição externa — o armazenamento do fake dispara a corrida CAS
+  // no PRIMEIRO uploadFile, e o corpo liberado no mesmo turno elimina o gap
+  // ack→primeiro-frame sem deadlock (nenhum evento externo é esperado).
+  const { PassThrough } = require('node:stream');
+  const gatedBody = new PassThrough();
+  setImmediate(() => gatedBody.end(fs.readFileSync(file)));
   const bridge = new CfApiRemoteBridge({
     syncRootPath: root, baseUrl: `http://127.0.0.1:${port}`, token: 'tok',
     send: async () => ({ ok: true }), log: () => {}, idleTimeoutMs: 120, backstopMs: 8000,
@@ -107,7 +124,10 @@ test('CAS perdido com Expect: bridge rejeita EINDEXVERSIONCONFLICT, nunca sucess
     return res;
   };
   await assert.rejects(
-    () => bridge.uploadFile(file, { expectedIndexVersion: currentToken }),
+    () => bridge.uploadFile(file, {
+      expectedIndexVersion: currentToken,
+      openStream: async () => ({ stream: gatedBody, size: fs.statSync(file).size }),
+    }),
     (err) => {
       assert.equal(err.code, 'EINDEXVERSIONCONFLICT', `code=${err.code} msg=${err.message}`);
       assert.match(err.message, /412|versão|conflito/i);
