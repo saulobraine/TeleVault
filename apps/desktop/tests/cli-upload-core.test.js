@@ -1689,6 +1689,7 @@ function buildJobChildScript() {
     "const totalItems = Number(process.argv[5]);",
     "const killAfter = Number(process.argv[6]);",
     "const mode = process.argv[7];",
+    "const markerPath = path.join(workdir, 'child-marker.txt');",
     "function sweepStaleTemps(dir) {",
     "  for (const name of fs.readdirSync(dir)) {",
     "    if (name.endsWith('.tmp')) fs.rmSync(path.join(dir, name), { force: true });",
@@ -1732,15 +1733,33 @@ function buildJobChildScript() {
     "    };",
     "  },",
     "  async uploadLocal(relPath) {",
-    "    if (executedSet().has(relPath)) return { ok: true };",
-    "    if (pauseArmed) { pauseArmed = false; await sleep(3000); }",
+    "    const alreadyExecuted = executedSet().has(relPath);",
+    // QA5 hardening: synchronous event marker. Parent kills only at
+    // deterministic syncpoints below, never on a racing count poll.
+    "    fs.writeFileSync(markerPath, 'enter ' + mode + ' ' + relPath + ' dup=' + alreadyExecuted);",
+    "    if (alreadyExecuted) {",
+    // Rerun reconciliation: executed-but-unjournalized item (killed between
+    // append and save) is journalized now, then skipped — never lost/duplicated.
+    "      if (!journal.get(relPath)) { journal.upsert({ path: relPath, type: 'file', remoteFileId: 'rem-' + relPath, size: 10, remoteMtimeMs: 100, localFileId: 'loc-' + relPath, lastUsn: 0, localMtimeMs: 100, pinState: 'unspecified', hydrated: true, inSync: true, lastError: null, conflictOrigin: null }); journal.save(); }",
+    "      return { ok: true };",
+    "    }",
+    "    if (pauseArmed) { pauseArmed = false; fs.writeFileSync(markerPath, 'paused ' + relPath); await sleep(3000); }",
     "    const tmpFile = path.join(workdir, 'item-' + relPath + '.tmp');",
     "    fs.writeFileSync(tmpFile, 'payload:' + relPath);",
     "    await sleep(25);",
     "    fs.appendFileSync(executedPath, relPath + '\\n');",
     "    executedCount += 1;",
+    "    fs.writeFileSync(markerPath, 'appended ' + relPath + ' count=' + executedCount);",
+    // QA5 self-kill syncpoint: deterministic kill inside THIS item's
+    // appended-but-unsaved window (no parent poll race). Parent backstop
+    // only fires at target+2 if this somehow fails to kill. Windows has no
+    // SIGKILL delivery to self via process.kill signal name in all Node
+    // builds — exit(99) is the deterministic equivalent of abrupt death
+    // here (no cleanup, no finally); parent treats 99 as killed-by-syncpoint.
+    "    if (mode === 'miditem' && killAfter > 0 && executedCount === killAfter + 1) { fs.writeFileSync(markerPath, 'selfkill ' + relPath + ' count=' + executedCount); process.exit(99); }",
     "    journal.upsert({ path: relPath, type: 'file', remoteFileId: 'rem-' + relPath, size: 10, remoteMtimeMs: 100, localFileId: 'loc-' + relPath, lastUsn: 0, localMtimeMs: 100, pinState: 'unspecified', hydrated: true, inSync: true, lastError: null, conflictOrigin: null });",
     "    journal.save();",
+    "    fs.writeFileSync(markerPath, 'saved ' + relPath + ' count=' + executedCount);",
     "    await fs.promises.rm(tmpFile, { force: true });",
     "    if (mode === 'pause' && killAfter > 0 && executedCount === killAfter) pauseArmed = true;",
     "    return { ok: true };",
@@ -1795,9 +1814,27 @@ function loadJournalPaths(workdir) {
   return store.list().map((entry) => entry.path).sort();
 }
 
+// QA5-HARDENING: kill only on the child's synchronous marker events.
+// Count polls race append->save and produced 19!==20 / 9!==8 under load.
+function readChildMarker(workdir) {
+  try {
+    return fs.readFileSync(path.join(workdir, 'child-marker.txt'), 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+function markerCount(marker, phase) {
+  const match = new RegExp('^' + phase + ' \\S+ count=(\\d+)$').exec(marker);
+  return match ? Number(match[1]) : null;
+}
+
 async function runJobChild(workdir, mode, killAfterTarget) {
   const scriptPath = path.join(workdir, 'child-jobs.js');
   fs.writeFileSync(scriptPath, buildJobChildScript());
+  // Stale marker from a previous child in same workdir must not trigger
+  // an early kill in this run.
+  fs.rmSync(path.join(workdir, 'child-marker.txt'), { force: true });
   const jobsLib = path.join(__dirname, '..', 'src', 'cfapi', 'sync-jobs.js');
   const journalLib = path.join(__dirname, '..', 'src', 'cfapi', 'sync-journal.js');
   const child = spawn(
@@ -1810,11 +1847,20 @@ async function runJobChild(workdir, mode, killAfterTarget) {
   let killSent = false;
   const poll = setInterval(() => {
     if (killAfterTarget <= 0 || killSent) return;
-    const executedCountNow = readExecutedLines(workdir).length;
-    const journalCountNow = readJournalCount(workdir);
-    const reached = mode === 'pause'
-      ? executedCountNow >= killAfterTarget && journalCountNow >= killAfterTarget
-      : executedCountNow >= killAfterTarget;
+    const marker = readChildMarker(workdir);
+    let reached = false;
+    if (mode === 'pause') {
+      // 'paused' is written synchronously at the top of the paused item,
+      // after exactly killAfterTarget items are appended AND saved.
+      reached = /^paused \S+$/.test(marker);
+    } else {
+      // miditem: child self-kills at its own appended syncpoint (see
+      // uploadLocal: appended count==target+1 -> process.kill(SIGKILL)).
+      // Parent poll kept only as backstop if the child somehow runs past
+      // target+2 without dying.
+      const appended = markerCount(marker, 'appended');
+      reached = appended !== null && appended >= killAfterTarget + 2;
+    }
     if (reached) {
       killSent = true;
       child.kill('SIGKILL');
@@ -1870,7 +1916,9 @@ test('syncjobs: filho morto na pausa nao deixa job fantasma nem residuo e rerun 
     // Mesmo instante instável do teste miditem sob carga: o .tmp do item em
     // pausa pode ainda estar no disco quando o pai lê. Sincroniza no evento
     // (waitNoTmp) antes de comparar contagens; a garantia (zero resíduo,
-    // journal == executados) não muda.
+    // journal == executados) não muda. (Conflito #5 prep/p4-land, hunk pausa:
+    // lado develop = este comentário + waitNoTmp; lado f6bc6df vazio porque a
+    // linha já existia na base a788124 — preservado o contrato de develop.)
     assert.deepEqual(await waitNoTmp(workdir), []);
     const executedAfterKill = readExecutedLines(workdir);
     assert.equal(executedAfterKill.length, 8);
@@ -1892,27 +1940,22 @@ test('syncjobs: filho morto na pausa nao deixa job fantasma nem residuo e rerun 
 test('syncjobs: filho morto no meio do item deixa temporarios limitados, sweep zera e rerun conclui sem duplicar', { timeout: 30000 }, async () => {
   await withWorkdir(async (workdir) => {
     const first = await runJobChild(workdir, 'miditem', 14);
-    assert.equal(first.signal, 'SIGKILL');
+    // Self-kill syncpoint exits 99 on Windows (no SIGKILL-to-self delivery);
+    // abrupt death with no cleanup is the contract under test either way.
+    assert.ok(first.signal === 'SIGKILL' || first.code === 99,
+      `filho deve morrer no syncpoint (signal=${first.signal} code=${first.code})`);
     assert.ok(first.lines.includes('GHOST null'));
 
-    // Filho morto: executed.jsonl é gravado ANTES do journal.save() do item,
-    // então sob carga a janela entre os dois some exatamente 1 entrada e o
-    // poll de 5ms do pai pode ler o journal antes do save assentar. Sincro-
-    // niza no evento (journal == executed, ou teto nomeado) em vez de ler
-    // um instante instável — a garantia testada (rerun sem duplicar e sem
-    // perder) não muda.
-    let executedAfterKill = readExecutedLines(workdir);
-    let journalAfterKill = loadJournalPaths(workdir);
-    const settleDeadline = Date.now() + 5000;
-    while (journalAfterKill.length < executedAfterKill.length && Date.now() < settleDeadline) {
-      await realSleep(25);
-      executedAfterKill = readExecutedLines(workdir);
-      journalAfterKill = loadJournalPaths(workdir);
-    }
-    assert.ok(
-      executedAfterKill.length >= 14 && executedAfterKill.length <= 16,
-      'executados apos a morte: ' + executedAfterKill.length,
-    );
+    // Conflito #5 prep/p4-land, hunk miditem: lado develop = poll
+    // journal==executed (teto 5s) + faixa 14..16; lado f6bc6df = syncpoint
+    // por marker aprovado (Review-HardeningSyncjobs). Prevalece o syncpoint:
+    // o poll lia o instante instável pós-kill (fonte do 19!==20); o self-kill
+    // em appended count=15 torna a contagem exata por construção. O rerun
+    // reconcilia o item executado-mas-não-journalizado (journal==executed-1).
+    const executedAfterKill = readExecutedLines(workdir);
+    assert.equal(executedAfterKill.length, 15,
+      'executados apos a morte (self-kill syncpoint): ' + executedAfterKill.length);
+    const journalAfterKill = loadJournalPaths(workdir);
     assert.equal(new Set(executedAfterKill).size, executedAfterKill.length);
     assert.ok(
       journalAfterKill.length === executedAfterKill.length
