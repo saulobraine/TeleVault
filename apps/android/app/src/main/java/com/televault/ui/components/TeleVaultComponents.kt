@@ -530,8 +530,19 @@ fun TeleVaultTextField(
                         trailingIcon?.invoke()
                     }
                     if (label != null) {
-                        // Flutuante (como o M3): ciano focado / variante sem foco,
-                        // sobre a borda sem notch (sem fundo opaco atras).
+                        // Notch opaco (§31a): faixa da cor do fundo do campo
+                        // (unfocusedContainerColor=#181C23) apaga SO o trecho
+                        // da borda atras do texto; glyph por cima, sem clip.
+                        // Altura = espessura da borda focada apenas (sem vazar
+                        // faixa no estado desfocado).
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(start = 14.dp, top = 0.dp)
+                                .height(3.dp)
+                                .width(92.dp)
+                                .background(fieldColors.unfocusedContainerColor),
+                        )
                         Text(
                             text = label,
                             style = TeleVaultTypography.BodyMedium,
