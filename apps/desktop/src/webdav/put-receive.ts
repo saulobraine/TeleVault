@@ -180,7 +180,7 @@ function receivePutBody(ctx: DriveContext, req: IncomingMessage, state: PutState
 
 export async function receiveAndEncryptPut(ctx: DriveContext, req: IncomingMessage, state: PutState, isCancelled?: IsCancelledFn): Promise<void> {
   state.partSizeMib = Math.round(partTargetBytes(ctx) / (1024 * 1024));
-  ctx.log(`[put] inicio PUT path=${req.url || ''} contentLength=${Number(req.headers['content-length']) || 0} uploadId=${state.uploadTracker?.id || state.recvAt?.id || ''}`);
+  ctx.log(`[put] inicio PUT path=${req.url || ''} contentLength=${Number(req.headers?.['content-length']) || 0} uploadId=${state.uploadTracker?.id || state.recvAt?.id || ''}`);
   try {
     await receivePutBody(ctx, req, state, isCancelled);
     ctx.log(`Recebido+cifrado ${req.url || ''}: plain=${state.totalPlain} B enc=${state.totalEnc} B partes=${state.partsMeta.length}`);
