@@ -470,6 +470,10 @@ fun TeleVaultTextField(
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
+            // Waiver shape §30 mantido nomeado: aplicar Medium 8dp via clip
+            // cortava o label flutuante (notch dentro da caixa do DecorationBox;
+            // 3 tentativas com print: padding externo, Box clip, ordem invertida).
+            // Sem upgrade de BOM nao ha param shape no DecorationBox 1.3.1.
             modifier = Modifier.fillMaxWidth()
                 .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
             enabled = enabled,
@@ -483,6 +487,10 @@ fun TeleVaultTextField(
             interactionSource = interactionSource,
             cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
             decorationBox = { innerTextField ->
+                // ponytail: DecorationBox desenha label+notch+borda juntos;
+                // clipar so os cantos exige redesenhar — fora do minimo.
+                // Mantem waiver: raio default M3 (~3dp medidos) vs Medium 8dp.
+                // Upgrade: DecorationBox custom (label fora do clip) c/ print.
                 OutlinedTextFieldDefaults.DecorationBox(
                     value = value,
                     innerTextField = innerTextField,
