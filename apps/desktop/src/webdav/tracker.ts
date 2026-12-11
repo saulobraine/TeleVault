@@ -2,6 +2,27 @@
 import crypto = require('node:crypto');
 import type { TransferTracker } from './types';
 
+// Fix progresso (% mentindo): a fase 1 (receber+cifrar) NÃO pode subir o %
+// do envio. Durante 'recebendo'/'aguardando-cripto', done avança no máximo
+// até PREPARE_CEILING do total (etapa nomeada de preparação) — o % real de
+// envio só nasce na fase 2, via set() em modo enviando, e 100% só no commit.
+export const PREPARE_CEILING = 0.1;
+
+export function trackerProgressCeiling(t: Pick<TransferTracker, 'type' | 'phase'>): number {
+  return t.type === 'enviando' || (!t.type || t.type === 'concluído') ? 1 : PREPARE_CEILING;
+}
+
+/** Rebaseia o progresso na virada p/ envio: o que a fase 1 contou (teto de
+ *  preparação) não é enviado. Chamado ao converter o tracker p/ 'enviando'
+ *  com o sent inicial (bytes de partes retomadas já confirmadas). */
+export function rebaseTrackerToSent(t: TransferTracker, sent: number): void {
+  t.done = Math.max(0, Math.min(Number.isFinite(sent) ? sent : t.done, t.total));
+  t._sampleDone = t.done;
+  t._sampleAt = Date.now();
+  t._changedAt = Date.now();
+  t.speedBps = 0;
+}
+
 export function createTracker(
   active: Map<string, TransferTracker>,
   onActivity: () => void,
@@ -26,10 +47,17 @@ export function createTracker(
     _changedAt: started,
     // Monotonic progress + EWMA (0.7/0.3) instantaneous speed over >= 250ms windows; resets on >3s stall.
     set(done: number): void {
-      const val = Number.isFinite(done) && done > t.done ? done : t.done;
+      // Teto por fase: preparação (recebendo/aguardando-cripto) <=10%;
+      // envio sobe pelo enviado real até 100%. Monotonicidade preservada
+      // dentro de cada fase; a transição p/ enviando REBASEIA (done da fase 1
+      // não conta como enviado — é o defeito que este teto corrige).
+      const ceiling = trackerProgressCeiling(t);
+      const capped = Number.isFinite(done) ? Math.min(done, t.total * ceiling) : t.done;
+      const val = capped > t.done ? capped : t.done;
       const now = Date.now();
       const stalled = now - t._changedAt > 3000;
-      if (val > t.done) t._changedAt = now;
+      const advanced = val > t.done;
+      if (advanced) t._changedAt = now;
       t.done = val;
       const dt = now - t._sampleAt;
       if (dt < 250) return;

@@ -13,6 +13,7 @@ import {
   type UploadCheckpoint,
 } from './upload-checkpoint';
 import type { DriveContext, ErrorLike, IsCancelledFn, PartProgressState, PutPartMeta, PutState, TransferTracker, UploadSlot } from './types';
+import { rebaseTrackerToSent } from './tracker';
 
 function abortError(): Error {
   return Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
@@ -365,6 +366,9 @@ export async function uploadEncryptedParts(
   if (state.uploadTracker) {
     tracker.type = 'enviando';
     tracker.total = state.totalEnc;
+    // Fix %: o done da fase 1 (teto de preparação) NÃO é enviado — rebaseia
+    // p/ o sent retomado (checkpoint) ou 0 antes do 1º set de envio.
+    rebaseTrackerToSent(tracker, sumUploadedEncBytes(state.partsMeta, state.uploadedParts.length));
   }
   tracker.queued = true;
   tracker.partsState = initPartsState(state);
@@ -532,8 +536,7 @@ async function sendPartsSequentially(
   const startIndex = state.uploadedParts.length;
   let sent = sumUploadedEncBytes(state.partsMeta, startIndex);
   if (sent > 0) {
-    tracker.done = sent;
-    tracker._sampleDone = sent;
+    rebaseTrackerToSent(tracker, sent);
   }
   const partsState = tracker.partsState || initPartsState(state);
   tracker.partsState = partsState;
