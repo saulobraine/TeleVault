@@ -33,10 +33,36 @@ function resolveFileKey(ctx: DriveContext, res: ServerResponse, node: IndexNode)
  * goes silent forever must fail bounded, not hang the GET forever).
  * Production default mirrors the upload idle (120s); tests inject a short
  * window via ctx.downloadIdleTimeoutMs. Any chunk (data or end) re-arms.
- * ponytail: no total backstop here — the idle alone bounds a silent stall,
- * and a slow-but-progressing download keeps re-arming on every chunk.
+ * ponytail: total backstop below (R1) — a source progressing 1 byte per
+ * idle window re-arms forever; the cap kills only transfers slower than
+ * DOWNLOAD_BACKSTOP_MIN_BPS, never a legitimately slow download (C-P/L1).
  */
 export const DOWNLOAD_IDLE_TIMEOUT_MS = 120_000;
+
+/** Pessimistic floor for the download total cap: 512 KiB/s (upload parity, BACKSTOP_MIN_BPS). */
+export const DOWNLOAD_BACKSTOP_MIN_BPS = 512 * 1024;
+/** Slack on top of the pessimistic transfer time (upload parity: BACKSTOP_GRACE_MS). */
+export const DOWNLOAD_BACKSTOP_GRACE_MS = 300_000;
+/** Hard ceiling: a day. Anything slower is a hang, not a transfer (upload parity). */
+export const DOWNLOAD_BACKSTOP_MAX_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Total cap for one download, sized from the requested byte range.
+ * Configurable override: ctx.downloadBackstopMs (>0 wins verbatim, the
+ * upload backstopMs shape). Default: bytes / 512KiB/s + 5min grace,
+ * clamped to [idleWindow, 24h] so a tiny range still gets at least one
+ * idle window before the cap can fire.
+ */
+export function downloadBackstopTimeoutMs(
+  configuredMs: number | undefined,
+  rangeBytes: number,
+  idleMs: number,
+): number {
+  if (configuredMs && configuredMs > 0) return configuredMs;
+  const bytes = Math.max(0, Math.floor(Number(rangeBytes) || 0));
+  const pessimistic = Math.ceil(bytes / DOWNLOAD_BACKSTOP_MIN_BPS) * 1000 + DOWNLOAD_BACKSTOP_GRACE_MS;
+  return Math.min(DOWNLOAD_BACKSTOP_MAX_MS, Math.max(idleMs, pessimistic));
+}
 
 function nextWithIdle<T>(iterator: AsyncIterator<T>, idleMs: number, pathName: string): Promise<IteratorResult<T>> {
   return new Promise<IteratorResult<T>>((resolve, reject) => {
@@ -117,6 +143,13 @@ async function streamPartSlice(
   }
 }
 
+function totalCapError(pathName: string, capMs: number): Error {
+  return Object.assign(
+    new Error(`Download ${pathName}: tempo esgotado (limite total de ${capMs} ms)`),
+    { code: 'EDLTOTAL' },
+  );
+}
+
 async function streamDownload(
   ctx: DriveContext,
   res: ServerResponse,
@@ -127,6 +160,25 @@ async function streamDownload(
   startEpoch: number
 ): Promise<void> {
   const tracker = ctx._track('baixando', baseOf(node.path), end - start + 1, node.path);
+  // Total cap (R1): armed from the first byte of the range, never re-armed
+  // by progress — only the idle re-arms. Cleared when the download settles.
+  const capMs = downloadBackstopTimeoutMs(
+    ctx.downloadBackstopMs,
+    end - start + 1,
+    ctx.downloadIdleTimeoutMs && ctx.downloadIdleTimeoutMs > 0 ? ctx.downloadIdleTimeoutMs : DOWNLOAD_IDLE_TIMEOUT_MS,
+  );
+  const capTimer = setTimeout(() => {
+    state.aborted = true;
+    wake();
+    // Name the kill in the tracker + log BEFORE destroying the socket:
+    // res.destroy(err) alone aborts the client silently (no server-side
+    // record), unlike the idle path which throws through the catch below.
+    tracker.error = totalCapError(node.path, capMs).message;
+    ctx.onActivity();
+    ctx.log('Falha ao ler', node.path, tracker.error);
+    if (!res.destroyed && !res.writableEnded) res.destroy();
+  }, capMs);
+  if (typeof capTimer.unref === 'function') capTimer.unref();
   let paused = false;
   const resumeResolvers: Array<() => void> = [];
   const wake = (): void => {
@@ -214,6 +266,7 @@ async function streamDownload(
     ctx.log('Falha ao ler', node.path, (e as ErrorLike).message);
     res.destroy(e instanceof Error ? e : new Error(String(e)));
   } finally {
+    clearTimeout(capTimer);
     ctx._untrack(tracker);
   }
 }

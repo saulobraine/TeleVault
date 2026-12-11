@@ -97,6 +97,8 @@ export interface DriveServerOptions {
   partRetryParkMs?: number;
   /** Idle watchdog window for a silent download stall; defaults to 120s (download.ts). */
   downloadIdleTimeoutMs?: number;
+  /** Total cap override for one download (ms); defaults to downloadBackstopTimeoutMs. */
+  downloadBackstopMs?: number;
   /** Debounce (ms) before the post-transfer cache reclaim runs. Default 8000. */
   reclaimDebounceMs?: number;
   /** Bounded drain (ms) for in-flight transfers on close(). Default 5000. */
@@ -223,6 +225,8 @@ export interface DriveContext {
   partRetryParkMs?: number;
   /** Idle watchdog window for a silent download stall; defaults to 120s (download.ts). */
   downloadIdleTimeoutMs?: number;
+  /** Total cap override for one download (ms); defaults to downloadBackstopTimeoutMs. */
+  downloadBackstopMs?: number;
   token: string | null;
   log: (...args: unknown[]) => void;
   onActivity: () => void;
