@@ -64,11 +64,15 @@ test('%: fase1 instantanea + fase2 lenta expoem sent (<100 ate commit; 100 so no
   const samples = [];
   const sampler = setInterval(() => {
     for (const item of srv.active.values()) {
-      if (item && item.type === 'enviando') {
+      // Pós-rebase apenas: partsState só é inicializado em uploadEncryptedParts,
+      // junto da conversão p/ enviando + rebaseTrackerToSent. Amostras antes
+      // disso pescam a janela fase1-estourada/pre-rebase (done=total, partsDone=0)
+      // — flake ~1/3 apontado pelo Watchtower (Review-P1Downloads).
+      if (item && item.type === 'enviando' && Array.isArray(item.partsState) && item.partsState.length > 0) {
         samples.push({
           done: item.done, total: item.total,
           pct: item.total > 0 ? Math.round((item.done / item.total) * 100) : 0,
-          partsDone: (item.partsState || []).filter((p) => p.status === 'done').length,
+          partsDone: item.partsState.filter((p) => p.status === 'done').length,
         });
       }
     }
