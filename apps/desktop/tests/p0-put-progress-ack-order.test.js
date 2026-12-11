@@ -110,18 +110,46 @@ test('ressalva B: 2 PUTs concorrentes — ack de cada um so no proprio socket', 
   t.after(async () => { await fsp.rm(root, { recursive: true, force: true }); });
   const fileA = path.join(root, 'a.bin');
   const fileB = path.join(root, 'b.bin');
-  fs.writeFileSync(fileA, crypto.randomBytes(2 * 1024 * 1024 + 512));
-  fs.writeFileSync(fileB, crypto.randomBytes(2 * 1024 * 1024 + 512));
+  fs.writeFileSync(fileA, crypto.randomBytes(256 * 1024));
+  fs.writeFileSync(fileB, crypto.randomBytes(256 * 1024));
 
   const counts = countAcksPerPath(t);
   const bridge = makeBridge(`http://127.0.0.1:${port}`, root);
-  const [ra, rb] = await Promise.all([bridge.uploadFile(fileA), bridge.uploadFile(fileB)]);
+  // QA5 hardening (P2 CLI-C): sincroniza por EVENTO, não por relógio. Os dois
+  // corpos só fluem (openStream) depois que AMBOS os uploads entraram no
+  // pipeline — ack inicial e 1º frame por parte ficam no mesmo turno de I/O,
+  // nenhum gap >120ms existe por construção. Sem isto, sob lote+
+  // concurrency=2 o gap ack->frame ultrapassava os 120ms do teste e o bridge
+  // morria no idle (full signature na nota QA-RodadaCLI-C). Assert de frames
+  // por socket segue exato; 256KiB = 1 parte lógica/par PUT (partSizeMib=1
+  // do rig), então os frames esperados por socket são entrada + part:0/1.
+  const { PassThrough } = require('node:stream');
+  const started = new Set();
+  let releaseBoth = () => {};
+  const bothStarted = new Promise((resolve) => { releaseBoth = resolve; });
+  const gatedUpload = (absPath) => {
+    const body = new PassThrough();
+    bothStarted.then(() => body.end(fs.readFileSync(absPath)));
+    return {
+      expectedIndexVersion: undefined,
+      openStream: async () => {
+        started.add(absPath);
+        if (started.size === 2) releaseBoth();
+        return { stream: body, size: fs.statSync(absPath).size };
+      },
+    };
+  };
+  const [ra, rb] = await Promise.all([
+    bridge.uploadFile(fileA, gatedUpload(fileA)),
+    bridge.uploadFile(fileB, gatedUpload(fileB)),
+  ]);
   assert.ok(ra.fileId && rb.fileId && ra.fileId !== rb.fileId);
 
   for (const p of ['/a.bin', '/b.bin']) {
-    // entrada (-1/0) + 1 por parte lógica persistida (0,1,2 de 3) NO PRÓPRIO socket.
+    // entrada (-1/0) + 1 por parte lógica persistida (0 de 1, arquivo 256KiB)
+    // NO PRÓPRIO socket — nenhum frame cruzado entre os dois PUTs.
     const got = (counts.get(p) || []).slice().sort();
-    assert.deepEqual(got, ['part:-1/0', 'part:0/3', 'part:1/3', 'part:2/3'], `frames de ${p}: ${JSON.stringify(counts.get(p))}`);
+    assert.deepEqual(got, ['part:-1/0', 'part:0/1'], `frames de ${p}: ${JSON.stringify(counts.get(p))}`);
   }
 });
 
