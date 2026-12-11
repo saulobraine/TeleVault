@@ -289,6 +289,9 @@ async function runUploadWithSlot(
     const waitIfPaused = (): Promise<void> => slot.waitIfPaused(isCancelled);
     // Boreal window: stay 'queued' through prep (channelFor/checkpoint resume);
     // clear only at the send edge so telemetry never counts prep as active.
+    // P4: send edge tambem limpa qualquer phase residual — a partir daqui e
+    // envio real, nunca preparacao (inclusive retomada apos prep longo).
+    delete tracker.phase;
     tracker.queued = false;
     ctx.onActivity();
     await sendPartsSequentially(ctx, reqPath, state, store, tracker, isCancelled, waitIfPaused, partRetryGate);
@@ -363,11 +366,13 @@ export async function uploadEncryptedParts(
   // aguardando-cripto -> send-paused); reuse it as the upload tracker instead
   // of minting a second 'enviando' object (badge/telemetry never double-count).
   const tracker = state.uploadTracker ?? ctx._track('enviando', baseOf(reqPath), state.totalEnc, reqPath);
+  // P4 FaseStale: TODA entrada na fase 2 limpa phase de preparacao,
+  // reutilizado ou nao. O delete de aaedee9 so rodava no ramo
+  // state.uploadTracker; um tracker reusado via _track (chamadas diretas/
+  // legadas) herdava phase='recebendo' e a fase 2 inteira projetava roxa.
+  delete tracker.phase;
   if (state.uploadTracker) {
     tracker.type = 'enviando';
-    // P3 CriptoRoxa: fase 1 deixou phase='recebendo' no tracker reutilizado;
-    // sem limpar, o envio real herdaria a fase e a UI o pintaria de roxo.
-    delete tracker.phase;
     tracker.total = state.totalEnc;
     // Fix %: o done da fase 1 (teto de preparação) NÃO é enviado — rebaseia
     // p/ o sent retomado (checkpoint) ou 0 antes do 1º set de envio.
