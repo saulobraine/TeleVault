@@ -13,6 +13,7 @@ import {
   type UploadCheckpoint,
 } from './upload-checkpoint';
 import type { DriveContext, ErrorLike, IsCancelledFn, PartProgressState, PutPartMeta, PutState, TransferTracker, UploadSlot } from './types';
+import { rebaseTrackerToSent } from './tracker';
 
 function abortError(): Error {
   return Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
@@ -364,7 +365,13 @@ export async function uploadEncryptedParts(
   const tracker = state.uploadTracker ?? ctx._track('enviando', baseOf(reqPath), state.totalEnc, reqPath);
   if (state.uploadTracker) {
     tracker.type = 'enviando';
+    // P3 CriptoRoxa: fase 1 deixou phase='recebendo' no tracker reutilizado;
+    // sem limpar, o envio real herdaria a fase e a UI o pintaria de roxo.
+    delete tracker.phase;
     tracker.total = state.totalEnc;
+    // Fix %: o done da fase 1 (teto de preparação) NÃO é enviado — rebaseia
+    // p/ o sent retomado (checkpoint) ou 0 antes do 1º set de envio.
+    rebaseTrackerToSent(tracker, sumUploadedEncBytes(state.partsMeta, state.uploadedParts.length));
   }
   tracker.queued = true;
   tracker.partsState = initPartsState(state);
@@ -532,8 +539,7 @@ async function sendPartsSequentially(
   const startIndex = state.uploadedParts.length;
   let sent = sumUploadedEncBytes(state.partsMeta, startIndex);
   if (sent > 0) {
-    tracker.done = sent;
-    tracker._sampleDone = sent;
+    rebaseTrackerToSent(tracker, sent);
   }
   const partsState = tracker.partsState || initPartsState(state);
   tracker.partsState = partsState;

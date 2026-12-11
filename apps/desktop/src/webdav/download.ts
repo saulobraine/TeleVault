@@ -206,6 +206,11 @@ async function streamDownload(
       // Never let space accounting fail a completed read.
     }
   } catch (e) {
+    // Parity with put-upload.ts:297 — record the failure on the tracker
+    // BEFORE _untrack so the renderer routes this download to Erros
+    // (hasSnapshotError) instead of Concluídas.
+    tracker.error = e instanceof Error ? e.message : String(e);
+    ctx.onActivity();
     ctx.log('Falha ao ler', node.path, (e as ErrorLike).message);
     res.destroy(e instanceof Error ? e : new Error(String(e)));
   } finally {
