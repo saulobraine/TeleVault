@@ -624,7 +624,9 @@ private fun GridCard(
             ) {
                 ItemActionMenu(
                     item = item,
-                    buttonModifier = Modifier.size(26.dp),
+                    // Icone visivel 26dp (tamanho do botao default), alvo de
+                    // toque 48dp via size(48dp) no IconButton (sem redesenho).
+                    buttonModifier = Modifier.size(48.dp),
                     onOpen = { onOpenItem(item) },
                     onDownload = { onDownloadItem(item) },
                     onShare = { onShareItem(item) },

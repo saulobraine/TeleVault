@@ -270,9 +270,10 @@ fun TeleVaultFilterChip(
                 TeleVaultShapes.Full,
             )
             .clickable(onClick = onClick)
-            // Altura minima de toque 48dp: label ~20dp + 2x14dp de padding.
-            .heightIn(min = 48.dp)
-            .padding(horizontal = 12.dp, vertical = 14.dp),
+            .padding(horizontal = 12.dp, vertical = 14.dp)
+            // Toque 48dp sem mudar o visual: heightIn/minSize DEPOIS do padding
+            // (antes o padding anulava o minimo e o chip media 28dp no dump).
+            .heightIn(min = 48.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
