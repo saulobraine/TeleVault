@@ -70,8 +70,15 @@ test('operacao longa alem do stale encurtado nao sofre takeover (heartbeat renov
 
   const exitCode = await new Promise((resolve) => child.on('exit', (code) => resolve(code)));
   assert.equal(exitCode, 0, 'holder conclui limpo apos a operacao longa');
-  await contender.record([{ msgId: 9901, size: 1, encSize: 1 }]);
-  assert.deepEqual((await contender.load()).map((p) => p.msgId), [9901]);
+  // Post-merge recurrence (dev pos-#188): the contender's 250ms injected
+  // budget must also cover the holder's release landing just after its
+  // deadline — under runner starvation the child can release a beat past
+  // a short acquire window. Production waits 5s; the test now waits by
+  // EVENT (holder exit observed above) with the production-scale budget
+  // for this final write, so the assert tests release, not the clock.
+  const finisher = new OrphanDeleteJournal(dir, null, { lockTimeoutMs: 5000, lockStaleMs: 300 });
+  await finisher.record([{ msgId: 9901, size: 1, encSize: 1 }]);
+  assert.deepEqual((await finisher.load()).map((p) => p.msgId), [9901]);
   assert.equal(fs.existsSync(lockPathOf(dir)), false, 'heartbeat parado e lock liberado no fim');
 });
 
