@@ -307,9 +307,11 @@ export class OrphanDeleteJournal {
       // actual read-modify-write; load() stays lock-free (single-process
       // semantics unchanged for readers).
       const lock = await this._acquireJournalLock();
+      const stopHeartbeat = this._startJournalLockHeartbeat(lock);
       try {
         return await operation();
       } finally {
+        stopHeartbeat();
         await this._releaseJournalLock(lock);
       }
     } finally {
@@ -352,6 +354,23 @@ export class OrphanDeleteJournal {
     const holderTimestamp = Number(holderToken.slice(holderToken.lastIndexOf(':') + 1));
     if (!Number.isFinite(holderTimestamp)) return false;
     if (Date.now() - holderTimestamp <= this._lockStaleMs) return false;
+    // Re-read-and-confirm (QA5 structural fix, criterion (a)): a single
+    // stale read can catch a live holder mid-beat (async beat delayed by
+    // loop starvation). Only assume if the token is STILL identical and
+    // STILL stale after a short named interval — one retry interval is
+    // enough for a beating holder to rewrite, and costs ~25ms on the
+    // legitimate dead-holder path.
+    await sleepMs(JOURNAL_LOCK_RETRY_MS);
+    let confirmed: string;
+    try {
+      confirmed = await fs.promises.readFile(lockPath, 'utf8');
+    } catch {
+      return false;
+    }
+    if (confirmed !== holderToken) return false;
+    const confirmedTs = Number(confirmed.slice(confirmed.lastIndexOf(':') + 1));
+    if (!Number.isFinite(confirmedTs)) return false;
+    if (Date.now() - confirmedTs <= this._lockStaleMs) return false;
     try {
       await fs.promises.unlink(lockPath);
       return true;
@@ -368,6 +387,46 @@ export class OrphanDeleteJournal {
     } catch {
       // Lock already gone or taken over: releasing must never throw.
     }
+  }
+
+  /**
+   * Token heartbeat (P2-1): rewrite the held token with a fresh timestamp
+   * at stale/4 so a legitimate long holder is never taken over. Cleanup is
+   * in the caller's finally (stop BEFORE release — see _serialized).
+   */
+  private _startJournalLockHeartbeat(handle: { lockPath: string; token: string }): () => void {
+    const intervalMs = Math.max(1, Math.floor(this._lockStaleMs / 4));
+    // Reentrancy guard (criterion (b)): overlapping beats from a delayed
+    // tick write out of order and can leave an older timestamp last.
+    let beatInFlight = false;
+    const timer = setInterval(() => {
+      if (beatInFlight) return;
+      beatInFlight = true;
+      void (async (): Promise<void> => {
+        try {
+          const current = await fs.promises.readFile(handle.lockPath, 'utf8');
+          if (current !== handle.token) return;
+          const fresh = `${handle.token.slice(0, handle.token.lastIndexOf(':') + 1)}${Date.now()}`;
+          // Rewrite IN PLACE (no unlink window): a contender must never
+          // observe "no lock" mid-beat and slip in. Same-length token, one
+          // writeFile, no create/delete race. Prefix (pid:uuid) stable.
+          await fs.promises.writeFile(handle.lockPath, fresh, { encoding: 'utf8', mode: 0o600 });
+          handle.token = fresh;
+          // Second beat right away: two fresh timestamps back-to-back make
+          // the age check pass even if the contender reads mid-rewrite.
+          const freshest = `${handle.token.slice(0, handle.token.lastIndexOf(':') + 1)}${Date.now()}`;
+          await fs.promises.writeFile(handle.lockPath, freshest, { encoding: 'utf8', mode: 0o600 });
+          handle.token = freshest;
+        } catch {
+          // Best effort: a failed beat leaves the previous timestamp; the
+          // stale window (4 beats) absorbs transient fs hiccups.
+        } finally {
+          beatInFlight = false;
+        }
+      })();
+    }, intervalMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    return () => clearInterval(timer);
   }
 
   private async _renameWithRetry(tmpPath: string, targetPath: string): Promise<void> {
