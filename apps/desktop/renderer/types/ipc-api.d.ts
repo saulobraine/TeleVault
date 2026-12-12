@@ -128,7 +128,6 @@ interface TeleVaultRendererApi {
   retomarTransferencia(id: string): Promise<ApiEnvelope<{ ok: boolean }>>;
   cancelarTransferencia(id: string): Promise<ApiEnvelope<{ ok: boolean }>>;
   fileContextAction?(payload: Record<string, unknown>): Promise<ApiEnvelope<{ ok?: boolean; message?: string }>>;
-  nvmeCacheStats?(): Promise<ApiEnvelope<{ mode?: string; totalAllocatedBytes?: number; maxCacheBytes?: number; hydratedCount?: number }>>;
   nvmeCacheClear?(): Promise<ApiEnvelope<{ evictedCount?: number; freedBytes?: number; mode?: string }>>;
   clearNvmeCache?(): Promise<ApiEnvelope<unknown>>;
   retentarParteTransferencia?(id: string, partIndex: number): Promise<ApiEnvelope<{ ok?: boolean }>>;
