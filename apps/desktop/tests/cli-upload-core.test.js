@@ -1173,7 +1173,19 @@ async function withWorkdir(fn) {
   try {
     return await fn(workdir);
   } finally {
-    await fs.promises.rm(workdir, { recursive: true, force: true });
+    // Termination hardening (QA5): a killed child's last async writes can
+    // still be settling (lazy flush) when cleanup runs under suite load;
+    // a single rm races the settle and the file-level failure hides the
+    // real test result. Bounded named retry, only for transient fs codes.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await fs.promises.rm(workdir, { recursive: true, force: true });
+        break;
+      } catch (err) {
+        if (attempt >= 2 || !['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(err.code)) throw err;
+        await realSleep(50 * (attempt + 1));
+      }
+    }
   }
 }
 
