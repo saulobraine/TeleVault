@@ -1,6 +1,20 @@
 'use strict';
 
-const test = require('node:test');
+const { test, beforeEach, afterEach } = require('node:test');
+
+// Rastreio de termino (molde 91abae3 cli-upload-core, P2 homologacao TerminoLogs):
+// se o runner morrer no meio do arquivo (assinatura de termino sem stack),
+// o stderr nomeia o ultimo teste executado/iniciado. So escreve — exit code
+// e handles intocados, zero assert/semantica alterados.
+let ultimoTeste = '(nenhum)';
+beforeEach((t) => { ultimoTeste = t.name; });
+afterEach((t) => {
+  ultimoTeste = t.name;
+  process.stderr.write(`[electron-user-data] ultimo teste: ${t.name}\n`);
+});
+process.on('exit', () => {
+  process.stderr.write(`[electron-user-data] saida do processo; ultimo teste: ${ultimoTeste}\n`);
+});
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
