@@ -134,9 +134,24 @@ test('fsutil profile probe is tri-state and errors/status ambiguity fail closed'
   assert.equal(timedOut, process.platform === 'win32' ? 'unknown' : 'safe-local');
 });
 
+// Termination hardening (QA5): sync rm under suite load can race a still
+// settling async write in the temp tree (ENOTEMPTY/EBUSY on Windows) and
+// fail the file hook instead of the test. Bounded named retry inside the
+// (sync) hook; non-transient errors still throw.
+function rmrfRetry(p) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { fs.rmSync(p, { recursive: true, force: true }); return; }
+    catch (err) {
+      if (attempt === 2 || !['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(err.code)) throw err;
+      const until = Date.now() + 50 * (attempt + 1);
+      while (Date.now() < until) { /* settle spin: hook stays synchronous */ }
+    }
+  }
+}
+
 test('absent fallback leaf inherits safety from existing local ancestors; CloudFiles/unknown ancestor fails closed', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-profile-ancestor-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmrfRetry(root));
   const absent = path.join(root, 'not-yet-created', 'profile');
   assert.equal(probeCloudFilesAncestor(absent, { probe: () => 'safe-local' }), 'safe-local');
   assert.equal(probeCloudFilesAncestor(absent, {
