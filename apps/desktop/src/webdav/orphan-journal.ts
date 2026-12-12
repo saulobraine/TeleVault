@@ -34,6 +34,25 @@ function sleepMs(durationMs: number): Promise<void> {
   return new Promise((resolve) => { setTimeout(resolve, durationMs); });
 }
 
+// Cross-process lockfile (wave Onda 3, item 3): the in-process write chain
+// below cannot serialize two OS processes sharing one journalDir — their
+// read-modify-write interleave lost up to half the entries (probe: 15-18/30
+// surviving). House pattern = IndexStore lock (index-store.ts:506 wx lockfile
+// with pid:uuid:ts token + stale takeover): exclusive create, owner-checked
+// release, stale takeover after 30s. Wait is bounded and NAMED — on timeout
+// the caller gets OrphanJournalLockBusyError instead of a silent lost update.
+const JOURNAL_LOCK_TIMEOUT_MS = 5000;
+const JOURNAL_LOCK_RETRY_MS = 25;
+const JOURNAL_LOCK_STALE_MS = 30000;
+
+export class OrphanJournalLockBusyError extends Error {
+  readonly code = 'orphan-journal-lock-busy';
+  constructor(lockPath: string, timeoutMs: number) {
+    super(`Journal de órfãos ocupado: não consegui adquirir ${lockPath} em ${timeoutMs}ms (outro processo está escrevendo); nenhuma entrada foi perdida em silêncio — tente de novo.`);
+    this.name = 'OrphanJournalLockBusyError';
+  }
+}
+
 function serializeJournalPart(part: IndexPart): IndexPart {
   const clean: IndexPart = { msgId: part.msgId };
   if (typeof part.size === 'number') clean.size = part.size;
@@ -240,12 +259,71 @@ export class OrphanDeleteJournal {
     OrphanDeleteJournal.writeChains.set(chainKey, queuedChain);
     await previousChain.catch(() => {});
     try {
-      return await operation();
+      // Cross-process exclusion OUTSIDE the in-process chain: two OS
+      // processes never share the chain above. The lockfile serializes the
+      // actual read-modify-write; load() stays lock-free (single-process
+      // semantics unchanged for readers).
+      const lock = await this._acquireJournalLock();
+      try {
+        return await operation();
+      } finally {
+        await this._releaseJournalLock(lock);
+      }
     } finally {
       releaseCurrentChain();
       if (OrphanDeleteJournal.writeChains.get(chainKey) === queuedChain) {
         OrphanDeleteJournal.writeChains.delete(chainKey);
       }
+    }
+  }
+
+  private _lockPath(): string {
+    return `${this.filePath}.lock`;
+  }
+
+  private async _acquireJournalLock(): Promise<{ lockPath: string; token: string }> {
+    await fs.promises.mkdir(this.journalDir, { recursive: true });
+    const lockPath = this._lockPath();
+    const deadline = Date.now() + JOURNAL_LOCK_TIMEOUT_MS;
+    for (;;) {
+      const token = `${process.pid}:${crypto.randomUUID()}:${Date.now()}`;
+      try {
+        await fs.promises.writeFile(lockPath, token, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+        return { lockPath, token };
+      } catch (error) {
+        if ((error as { code?: unknown }).code !== 'EEXIST') throw error;
+        if (await this._takeOverStaleJournalLock(lockPath)) continue;
+        if (Date.now() >= deadline) throw new OrphanJournalLockBusyError(lockPath, JOURNAL_LOCK_TIMEOUT_MS);
+        await sleepMs(JOURNAL_LOCK_RETRY_MS);
+      }
+    }
+  }
+
+  private async _takeOverStaleJournalLock(lockPath: string): Promise<boolean> {
+    let holderToken: string;
+    try {
+      holderToken = await fs.promises.readFile(lockPath, 'utf8');
+    } catch {
+      return false;
+    }
+    const holderTimestamp = Number(holderToken.slice(holderToken.lastIndexOf(':') + 1));
+    if (!Number.isFinite(holderTimestamp)) return false;
+    if (Date.now() - holderTimestamp <= JOURNAL_LOCK_STALE_MS) return false;
+    try {
+      await fs.promises.unlink(lockPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async _releaseJournalLock(handle: { lockPath: string; token: string }): Promise<void> {
+    try {
+      if (await fs.promises.readFile(handle.lockPath, 'utf8') === handle.token) {
+        await fs.promises.unlink(handle.lockPath);
+      }
+    } catch {
+      // Lock already gone or taken over: releasing must never throw.
     }
   }
 
