@@ -25,8 +25,27 @@ namespace TeleVaultUI {
       this._listeners.push(listener);
     }
 
+    // Freeze fix: o main emite estado a cada tick de 1s durante atividade;
+    // payload idêntico não redesenha nada. Assinatura = referência do objeto
+    // + versão monotônica quando o main a fornece; fallback estrutural barato
+    // (contagens + atividade) evita deep-equal a cada tick.
+    private _lastSignature = '';
+
+    static signatureOf(state: RendererState): string {
+      const s = state as RendererState & { _v?: number; version?: number };
+      const v = s._v ?? s.version ?? '';
+      const act = (state.activity || []).map((a) => `${a.id ?? a.name}:${a.done ?? 0}:${a.total ?? 0}:${a.type ?? ''}:${a.phase ?? ''}`).join(',');
+      const hist = (state.transferHistory || []).length;
+      const log = (state.log || []).length;
+      return `${v}|${state.status || ''}|${act}|h${hist}|l${log}`;
+    }
+
     setState(nextState: RendererState): void {
+      const sig = StateStore.signatureOf(nextState);
+      const changed = sig !== this._lastSignature || this._state === null;
       this._state = nextState;
+      this._lastSignature = sig;
+      if (!changed) return;
       for (const listener of this._listeners) {
         listener(nextState);
       }

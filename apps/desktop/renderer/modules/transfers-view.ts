@@ -256,6 +256,16 @@ namespace TeleVaultUI {
       return items.filter((a) => String(a.name || '').toLowerCase().includes(query) || String(a.path || '').toLowerCase().includes(query));
     }
 
+    // Freeze fix: reconciliação por transferStableKey — nó existente com
+    // assinatura igual é reusado (movido, não reconstruído); só linha nova ou
+    // alterada é rebuildada. Antes: replaceChildren total a cada tick de 1s.
+    private _rowCache = new Map<string, { sig: string; node: HTMLElement }>();
+
+    private static _rowSignature(item: TransferActivityItem | TransferHistoryEntry, partSizeMib: number): string {
+      const a = item as TransferActivityItem;
+      return `${a.type ?? ''}|${a.phase ?? ''}|${a.done ?? 0}|${a.total ?? 0}|${a.name ?? ''}|${a.paused ? 1 : 0}${a.manualPaused ? 1 : 0}|${a.speedBps ?? 0}|${(a.partsState || []).length}|${item.doneFlag ? 1 : 0}|${partSizeMib}`;
+    }
+
     private _renderRows(container: HTMLElement, items: Array<TransferActivityItem | TransferHistoryEntry>, state: RendererState): void {
       const cb: TransferRowCallbacks = {
         driveLetter: state.mounted?.letter || state.letter || 'T',
@@ -268,10 +278,24 @@ namespace TeleVaultUI {
         onRetryPart: (item, part) => void this._retryPart(item, part),
       };
       const frag = document.createDocumentFragment();
+      const seen = new Set<string>();
       for (const item of items) {
-        frag.appendChild(item.doneFlag
+        const key = transferStableKey(item);
+        const sig = TransfersView._rowSignature(item, this._partSizeMib);
+        seen.add(key);
+        const cached = this._rowCache.get(key);
+        if (cached && cached.sig === sig) {
+          frag.appendChild(cached.node);
+          continue;
+        }
+        const node = item.doneFlag
           ? buildCompletedTransferRow(item as TransferHistoryEntry, cb)
-          : buildActiveTransferRow(item as TransferActivityItem, cb));
+          : buildActiveTransferRow(item as TransferActivityItem, cb);
+        this._rowCache.set(key, { sig, node });
+        frag.appendChild(node);
+      }
+      for (const key of [...this._rowCache.keys()]) {
+        if (!seen.has(key)) this._rowCache.delete(key);
       }
       container.replaceChildren(frag);
     }
