@@ -255,8 +255,8 @@ export class CfApiRuntime {
       dehydratePlaceholder: async (relPath) => {
         await send({ action: 'dehydratePlaceholder', path: relPath });
       },
-      onDehydrateError: (relPath, err) => {
-        this._cfg.log('Falha ao desidratar para liberar espaço:', relPath, err instanceof Error ? err.message : String(err));
+      onDehydrateError: ({ failures, firstError }) => {
+        this._cfg.log(`Falha ao desidratar para liberar espaço: ${failures} arquivo(s) (ex.: ${firstError instanceof Error ? firstError.message : String(firstError)}); lote continua nos próximos candidatos.`);
       },
     });
     this._journal = journal;
