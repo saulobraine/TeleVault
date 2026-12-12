@@ -96,13 +96,31 @@ export class OrphanDeleteJournal {
   }
 
   async load(): Promise<IndexPart[]> {
+    // Cross-process read race (dev.40 hunt recurrence): a concurrent writer
+    // holds the journal lock while its rename is in flight — the main file
+    // can transiently read as unreadable/torn for THIS reader (Windows
+    // rename window), and the previous code fell back to the shadow, which
+    // legitimately lags one write behind: entries vanished from the merge.
+    // Wait for the writer's lock to clear (named, bounded) and re-read the
+    // main file before declaring corruption and touching memory/shadow.
+    for (let attempt = 0; ; attempt++) {
+      const first = await this._tryLoadMain();
+      if (first !== 'retry') return first;
+      if (attempt >= 2) break;
+      if (await this._waitJournalLockClear()) continue;
+      break;
+    }
+    return this._loadShadowFallback();
+  }
+
+  private async _tryLoadMain(): Promise<IndexPart[] | 'retry'> {
     let raw: string;
     try {
       raw = await fs.promises.readFile(this.filePath, 'utf8');
     } catch (err) {
       if ((err as { code?: unknown }).code === 'ENOENT') return [];
       this.logCorruptedJournal(err);
-      return this._loadShadowFallback();
+      return 'retry';
     }
     let parsed: unknown[] | null = null;
     try {
@@ -115,10 +133,22 @@ export class OrphanDeleteJournal {
     } catch (err) {
       this.logCorruptedJournal(err);
     }
-    if (parsed === null) {
-      return this._loadShadowFallback();
-    }
+    if (parsed === null) return 'retry';
     return this._partsFromParsedEntries(parsed);
+  }
+
+  /** Bounded wait for a concurrent writer's lock to clear (dev.40 race). */
+  private async _waitJournalLockClear(): Promise<boolean> {
+    const deadline = Date.now() + this._lockTimeoutMs;
+    for (;;) {
+      try {
+        await fs.promises.stat(this._lockPath());
+      } catch {
+        return true;
+      }
+      if (Date.now() >= deadline) return false;
+      await sleepMs(JOURNAL_LOCK_RETRY_MS);
+    }
   }
 
   /** Boot sweep: removes this journal's orphaned *.tmp files left by a crashed write; main and shadow are never touched. */
