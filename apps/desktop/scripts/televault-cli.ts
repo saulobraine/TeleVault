@@ -28,7 +28,7 @@ import { UploadCore, UploadFailedError, planLogicalParts } from '../src/cli/uplo
 import type { CheckpointDeltaStorePort, CompletedPart, PartDeleter, StreamingPartPayload, StreamingPartReader, StreamingPartSender, UploadCheckpointDelta, UploadCheckpointRecord, UploadPartPlan } from '../src/cli/upload-core';
 import { probeCloudFilesAncestorAsync, probeProfileFileSafetyAsync } from '../src/main/electron-user-data';
 import { DEFAULT_TUNING, clampLogicalPartMib } from '../src/tuning';
-import { DOWNLOAD_IDLE_TIMEOUT_MS } from '../src/webdav/download';
+import { DOWNLOAD_IDLE_TIMEOUT_MS, downloadBackstopTimeoutMs } from '../src/webdav/download';
 import { createLegacyNativeSafeOpen, createLegacyNativeSafeOpenCapability } from './cli-legacy-native';
 export { createLegacyNativeSafeOpen, createLegacyNativeSafeOpenCapability } from './cli-legacy-native';
 export type { LegacyNativeRange, LegacyNativeSource, LegacyNativeSafeOpenOptions } from './cli-legacy-native';
@@ -133,6 +133,8 @@ export interface CliRuntimeDeps {
   signal?: AbortSignal;
   /** Idle watchdog for silent readRange stalls in runDownload (WebDAV GET parity: DOWNLOAD_IDLE_TIMEOUT_MS default). */
   downloadIdleTimeoutMs?: number;
+  /** Total cap override for one download (ms); defaults to downloadBackstopTimeoutMs (desktop parity, R4). */
+  downloadBackstopMs?: number;
   /**
    * P1-3: safe-local proof for the legacy upload/sync source file. Absent means
    * no proof and the legacy upload fails closed; there is no path-based fallback.
@@ -1006,6 +1008,7 @@ export async function writeChunksWithBackpressure(
   chunks: AsyncIterable<Buffer>,
   idleMs = 0,
   pathName = '',
+  raceCap?: <T>(p: Promise<T>) => Promise<T>,
 ): Promise<number> {
   let written = 0;
   // H3: a stream error outside the awaited drain window (lazy open/flush)
@@ -1019,11 +1022,8 @@ export async function writeChunksWithBackpressure(
     for (;;) {
       if (streamError) throw streamError;
       let step: IteratorResult<Buffer>;
-      if (idleMs > 0) {
-        step = await nextWithIdle(iterator, idleMs, pathName);
-      } else {
-        step = await iterator.next();
-      }
+      const nextP = idleMs > 0 ? nextWithIdle(iterator, idleMs, pathName) : iterator.next();
+      step = raceCap ? await raceCap(nextP) : await nextP;
       if (step.done) break;
       if (streamError) throw streamError;
       written += step.value.length;
@@ -1105,6 +1105,42 @@ async function runDownload(deps: CliRuntimeDeps, rawRemotePath: string, localPat
   const outStream = fs.createWriteStream(tmpOut);
   const parts = node.parts || [];
   let writtenTotal = 0;
+  // Total cap (R4, parity with desktop download.ts): armed once for the
+  // whole download, never re-armed by progress — a drip source re-arming
+  // the idle forever still dies bounded here. Range bytes = node.size
+  // when known (VERIFY below still enforces writtenTotal === declared).
+  const capIdleMs = deps.downloadIdleTimeoutMs && deps.downloadIdleTimeoutMs > 0
+    ? deps.downloadIdleTimeoutMs
+    : DOWNLOAD_IDLE_TIMEOUT_MS;
+  const capMs = downloadBackstopTimeoutMs(deps.downloadBackstopMs, node.size || 0, capIdleMs);
+  let capFired: Error | null = null;
+  const capListeners = new Set<(err: Error) => void>();
+  const capTimer = setTimeout(() => {
+    capFired = Object.assign(
+      new Error(`Download ${remotePath}: tempo esgotado (limite total de ${capMs} ms)`),
+      { code: 'EDLTOTAL' },
+    );
+    for (const fn of capListeners) fn(capFired);
+    outStream.destroy();
+  }, capMs);
+  // writeChunksWithBackpressure awaits iterator.next() per chunk; the cap
+  // must be able to interrupt THAT await too, not only the stream — a
+  // drip source yields forever and never returns to the cap check below.
+  const raceWithCap = async <T>(p: Promise<T>): Promise<T> => {
+    if (capFired) throw capFired;
+    return Promise.race([
+      p,
+      new Promise<never>((_resolve, reject) => {
+        const fn = (err: Error): void => reject(err);
+        capListeners.add(fn);
+        void p.finally(() => capListeners.delete(fn)).catch(() => {});
+      }),
+    ]);
+  };
+  // Ref'ed on purpose (same reason as nextWithIdle/settle timers, #151):
+  // a drip source keeps the loop alive via its own sleeps only while it
+  // yields; the cap must be able to fire even if the source goes quiet
+  // between yields in a bare child process.
 
   try {
     let expectedTotal = 0;
@@ -1119,7 +1155,8 @@ async function runDownload(deps: CliRuntimeDeps, rawRemotePath: string, localPat
       const idleMs = deps.downloadIdleTimeoutMs && deps.downloadIdleTimeoutMs > 0
         ? deps.downloadIdleTimeoutMs
         : DOWNLOAD_IDLE_TIMEOUT_MS;
-      const written = await writeChunksWithBackpressure(outStream, deps.storage.readRange(part, 0, partSize - 1, cryptoCtx), idleMs, remotePath);
+      const written = await writeChunksWithBackpressure(outStream, deps.storage.readRange(part, 0, partSize - 1, cryptoCtx), idleMs, remotePath, raceWithCap);
+      if (capFired) throw capFired;
       writtenTotal += written;
       if (written !== partSize) {
         throw Object.assign(
@@ -1135,12 +1172,15 @@ async function runDownload(deps: CliRuntimeDeps, rawRemotePath: string, localPat
         { code: 'download-size-mismatch' },
       );
     }
+    if (capFired) throw capFired;
     await new Promise<void>((resolve, reject) => {
       outStream.on('error', reject);
       outStream.end(resolve);
     });
+    if (capFired) throw capFired;
     await fs.promises.rename(tmpOut, localPath);
   } catch (err) {
+    if (capFired && !(err instanceof Error && (err as { code?: unknown }).code === 'EDLTOTAL')) throw capFired;
     // Wait for the stream to actually close before removing the temp file:
     // destroying and removing in the same tick races the lazy open/flush and
     // can recreate the .tmp after the removal.
@@ -1151,6 +1191,8 @@ async function runDownload(deps: CliRuntimeDeps, rawRemotePath: string, localPat
     await streamClosed;
     await fs.promises.rm(tmpOut, { force: true }).catch(() => {});
     throw err;
+  } finally {
+    clearTimeout(capTimer);
   }
 
   return { remotePath, localPath, size: writtenTotal };

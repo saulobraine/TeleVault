@@ -20,6 +20,13 @@
  * (DOWNLOAD_IDLE_TIMEOUT_MS default, deps.downloadIdleTimeoutMs injeta),
  * cada chunk rearma, erro EDLIDLE nomeado, VERIFY written==partSize e
  * writtenTotal==node.size antes do rename.
+ *
+ * R4 (paridade do cap total, molde download-backstop.test.js desktop):
+ *  C-T1: drip infinito (1 chunk mínimo por janela, < idle) morre pelo
+ *        limite TOTAL nomeado (EDLTOTAL/'limite total'), destino
+ *        intocado, sem .tmp — cap injetado via deps.downloadBackstopMs.
+ *  C-T2: fórmula downloadBackstopTimeoutMs travada (override, piso
+ *        512KiB/s+graça, teto 24h, piso 1 janela idle).
  * TEMP+fakes only; storage fake async-generator sintético por chunk.
  */
 const test = require('node:test');
@@ -32,6 +39,10 @@ const path = require('node:path');
 const { IndexStore } = require('../src/index-store');
 const { UploadCheckpointStore } = require('../src/webdav/upload-checkpoint');
 const { executeCommand } = require('../scripts/televault-cli');
+const {
+  downloadBackstopTimeoutMs,
+  DOWNLOAD_BACKSTOP_MAX_MS,
+} = require('../src/webdav/download');
 
 const IDLE_MS = 250;
 const PAYLOAD = crypto.randomBytes(64 * 1024);
@@ -152,4 +163,50 @@ test('C-V1: fonte curta que conclui rejeita download-size-mismatch sem publicar'
   );
   assert.equal(fs.readFileSync(dst, 'utf8'), 'sentinel', 'destino intocado em truncamento');
   assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp')), [], 'sem residuo');
+});
+
+test('C-T1: drip infinito no entry real morre pelo limite TOTAL nomeado (R4)', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-cli-dl-cap-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const tiny = Buffer.alloc(64, 0x62);
+  const storage = {
+    peer: { channelId: 1n, accessHash: 2n },
+    client: { async invoke() { return { updates: [] }; } },
+    async ensureChannel() { return { id: '1', hash: '2', created: false }; },
+    async uploadFile() { return { msgId: 42 }; },
+    async *readRange() {
+      // Progride 1 chunk mínimo por metade da janela idle: nunca dispara
+      // o idle, nunca entrega o total declarado (64KiB).
+      for (;;) { await sleep(IDLE_MS / 2); yield tiny; }
+    },
+    async deleteMessages() {},
+    async backupIndex() { return 9001; },
+  };
+  const deps = makeDeps(dir, storage);
+  deps.downloadBackstopMs = 600;
+  const dst = path.join(dir, 'out.bin');
+  fs.writeFileSync(dst, 'sentinel');
+  const started = Date.now();
+  await assert.rejects(
+    () => Promise.race([
+      executeCommand({ command: 'download', remotePath: '/data.bin', localPath: dst }, deps),
+      sleep(IDLE_MS * 16).then(() => { throw new Error('cap nao disparou: download pendurado'); }),
+    ]),
+    (err) => err.code === 'EDLTOTAL' && /limite total de 600 ms/.test(err.message || ''),
+  );
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed >= 600 && elapsed < IDLE_MS * 16, `cap disparou no teto injetado (${elapsed}ms)`);
+  assert.equal(fs.readFileSync(dst, 'utf8'), 'sentinel', 'destino intocado apos o cap');
+  assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp')), [], 'sem residuo apos o cap');
+});
+
+test('C-T2: formula do cap travada no CLI (mesma funcao do desktop)', () => {
+  assert.equal(downloadBackstopTimeoutMs(999, 1024 * 1024, IDLE_MS), 999, 'override deps verbatim');
+  assert.equal(
+    downloadBackstopTimeoutMs(undefined, 1024 * 1024, 120_000),
+    Math.ceil((1024 * 1024) / (512 * 1024)) * 1000 + 300_000,
+    '1MiB: 2s piso + 5min graca',
+  );
+  assert.equal(downloadBackstopTimeoutMs(undefined, 64 * 1024 * 1024 * 1024, 120_000), DOWNLOAD_BACKSTOP_MAX_MS, 'teto 24h');
+  assert.ok(downloadBackstopTimeoutMs(undefined, 1, 5_000) >= 5_000, 'piso de 1 janela idle');
 });
