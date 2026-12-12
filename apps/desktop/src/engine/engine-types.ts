@@ -62,15 +62,6 @@ export interface NvmeCacheFileEntry {
   inSync: boolean;
 }
 
-/** NVMe cache statistics for Arquivos no Drive. */
-export interface NvmeCacheStats {
-  mode: 'cfapi' | 'rclone';
-  totalAllocatedBytes: number;
-  maxCacheBytes: number;
-  hydratedCount: number;
-  hydratedFiles: NvmeCacheFileEntry[];
-}
-
 /** Native Cloud Files runtime controller injected by the main process. */
 export interface NativeMountController {
   readonly running: boolean;
@@ -79,7 +70,13 @@ export interface NativeMountController {
   start(): Promise<boolean>;
   stop(): Promise<void>;
   setSyncRootPath?(syncRootPath: string): void;
-  getCacheStats?(): Promise<NvmeCacheStats>;
+  getCacheStats?(): Promise<{
+    mode: 'cfapi' | 'rclone';
+    totalAllocatedBytes: number;
+    maxCacheBytes: number;
+    hydratedCount: number;
+    hydratedFiles: NvmeCacheFileEntry[];
+  }>;
   clearCache?(): Promise<{ evictedCount: number; freedBytes: number; mode?: string }>;
   performFileAction?(action: 'pin' | 'dehydrate' | 'syncFolder', relPath: string): Promise<{ ok: boolean; action: string; path: string }>;
   status?(): { running?: boolean; pendingOps?: number };

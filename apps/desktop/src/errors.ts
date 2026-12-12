@@ -218,16 +218,3 @@ export class TimeoutError extends TeleVaultError {
 export function isTeleVaultError(error: unknown): error is TeleVaultError {
   return error instanceof TeleVaultError;
 }
-
-/** Extracts error code from any error, falling back to 'UNKNOWN_ERROR'. */
-export function getErrorCode(error: unknown): string {
-  if (isTeleVaultError(error)) return error.code || 'TELEVAULT_ERROR';
-  if (error instanceof Error) return 'ERROR';
-  return 'UNKNOWN_ERROR';
-}
-
-/** Extracts user-friendly message from any error. */
-export function getErrorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
-}

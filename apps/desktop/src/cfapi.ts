@@ -521,7 +521,3 @@ export class CfApiManager {
     this.isReady = false;
   }
 }
-
-export function createCfApiManager(config: CfApiConfig): CfApiManager {
-  return new CfApiManager(config);
-}
