@@ -227,6 +227,4 @@ export async function listMissingMedia(
 export const importarConversas = importChats;
 export const listarFaltantes = listMissingMedia;
 export const categoria = classifyCategory;
-export const nomeSeguro = sanitizeFileName;
 export { chatRefKey, partKey as chaveDaParte };
-export const PASTA_RAIZ = ROOT_SYNC_FOLDER;

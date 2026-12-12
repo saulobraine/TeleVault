@@ -36,8 +36,3 @@ export function parseFloodWait(err: unknown): number | null {
   if (code === 420 || code === 429 || code === '420' || code === '429') return 5;
   return null;
 }
-
-/** Standardized log line for a detected flood. */
-export function floodLogMessage(chatId: string, seconds: number): string {
-  return `FLOOD_WAIT ${seconds}s no chat ${chatId}; fila pausada por ${seconds}s + margem.`;
-}

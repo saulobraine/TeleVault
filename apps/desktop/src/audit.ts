@@ -58,13 +58,3 @@ export {
 // High-level facade (AuditLog = CryptoAuditor alias)
 import { CryptoAuditor } from './audit/auditor';
 export const AuditLog = CryptoAuditor;
-
-// Compatibility aliases
-export const AUDIT_DEFAULTS = {
-  DEFAULT_MAX_EVENTS,
-  GENESIS_HASH,
-  EMPTY_ROOT_HASH,
-  VALID_LEVELS,
-  VALID_CATEGORIES,
-  METADATA_KEYS,
-} as const;

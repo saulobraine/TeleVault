@@ -8,8 +8,6 @@ import './reader';
 import './dialogs';
 import './index-backup';
 
-import { findPeIconRegion, extractMediaInfo } from './media-info';
-
 export { TelegramStorage } from './storage';
 export { ensureNoAutoDelete, inspectAutoDelete } from './channel-ttl';
 export type {
@@ -24,7 +22,6 @@ export { MediaDcConnectionPool } from './media-dc-pool';
 export type { PoolLane, MediaDcPoolStats, MediaDcPoolOptions } from './media-dc-pool';
 export { SmallFilePacker, crc32Of, SMALL_FILE_THRESHOLD, PACK_MAX_BYTES, PACK_WINDOW_MS } from './small-file-packer';
 export type { PackBatch, PackedEntry, ParsedContainer, SmallFilePackerOptions } from './small-file-packer';
-export { findPeIconRegion, extractMediaInfo };
 export type {
   ExtractedMediaInfo,
   PeIconRegion,
@@ -38,6 +35,3 @@ export type {
   FindIndexResult,
 } from './protocol';
 export { CHANNEL_TITLE, INDEX_FILE_NAME, ENC_INDEX_FILE_NAME } from './protocol';
-
-export const peIconRegion = findPeIconRegion;
-export const mediaInfo = extractMediaInfo;
