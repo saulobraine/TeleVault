@@ -1,6 +1,11 @@
-# CI de verificação: apenas instala dependências e roda a suíte de testes.
+# CI de verificação: apenas instala dependências e roda a suíte de testes + qa-gate estático.
 # NÃO contém passos de publish/deploy/release. Publicação exige aprovação explícita
 # do usuário (ver .github/workflows/release.yml, manual) e docs/RELEASE-CHECKLIST.md.
+# Harness QA (item 14 auditoria de escopo, decisão Vega 2026-12-12):
+# - qa-gate.js (estático, sem browser/rede): ENTRA como step obrigatório abaixo.
+# - token-conformance.js / visual-capture.js: MANUAIS com dono (QAV/Iris) —
+#   exigem playwright + browser + PNGs oficiais Stitch (G18 segue N/A honesto);
+#   não rodam no CI até essas deps existirem no runner. Ver Fiscalizacao-QAHarnessCI.
 name: CI
 
 on:
@@ -54,6 +59,13 @@ jobs:
 
       - name: Run syntax check
         run: npm run check
+
+      # qa-gate estático (só lê renderer/index.html + style.css; sem browser,
+      # sem rede, exit 1 em qualquer FAIL). Obrigatório desde 2026-12-12 —
+      # antes era só manual via npm run qa e nunca rodava no PR.
+      - name: Run QA gate (static)
+        working-directory: apps/desktop
+        run: node scripts/qa-gate.js
 
       - name: Run test suite
         run: npm test
