@@ -169,7 +169,21 @@ test('ressalva A: save falho nao emite ack por parte (ack = persistida)', async 
 
   const counts = countAcksPerPath(t);
   const bridge = makeBridge(`http://127.0.0.1:${port}`, root);
-  await assert.rejects(() => bridge.uploadFile(file), /Não consegui salvar checkpoint|500|ENOSPC|progress error/);
+  // QA5 hardening (ressalva A): gate de corpo por evento via openStream —
+  // o PassThrough libera num setImmediate, então ack de entrada e primeiro
+  // frame ficam no mesmo turno de I/O e nenhum gap >120ms (idle do teste)
+  // existe entre eles. Sem isto, sob suite cheia o bridge morria no idle
+  // antes do erro de save chegar (FULL suite 3abe44b). Asserts intactos:
+  // rejeita nomeado pelo save e ZERO ack por parte emitido.
+  const { PassThrough } = require('node:stream');
+  const gatedBody = new PassThrough();
+  setImmediate(() => gatedBody.end(fs.readFileSync(file)));
+  await assert.rejects(
+    () => bridge.uploadFile(file, {
+      openStream: async () => ({ stream: gatedBody, size: fs.statSync(file).size }),
+    }),
+    /Não consegui salvar checkpoint|500|ENOSPC|progress error/,
+  );
   // Só o ack de entrada (-1/0). Nenhum ack por parte: save falho não persiste.
   assert.deepEqual(counts.get('/save-falha.bin') || [], ['part:-1/0'], `frames de /save-falha.bin: ${JSON.stringify(counts.get('/save-falha.bin'))}`);
 });
