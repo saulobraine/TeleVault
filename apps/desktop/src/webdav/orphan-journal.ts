@@ -336,8 +336,15 @@ export class OrphanDeleteJournal {
         await fs.promises.writeFile(lockPath, token, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
         return { lockPath, token };
       } catch (error) {
-        if ((error as { code?: unknown }).code !== 'EEXIST') throw error;
-        if (await this._takeOverStaleJournalLock(lockPath)) continue;
+        const code = (error as { code?: unknown }).code;
+        // EPERM/EBUSY on the wx open (dev.44 attempt 3, hunt child 7300):
+        // Windows returns transient permission errors under cross-process
+        // contention on the lockfile. That is contention, not corruption —
+        // enter the same named wait until the deadline (busy at the end),
+        // never assume the lock and never surface the raw error.
+        const isContention = code === 'EEXIST' || code === 'EPERM' || code === 'EBUSY';
+        if (!isContention) throw error;
+        if (code === 'EEXIST' && await this._takeOverStaleJournalLock(lockPath)) continue;
         if (Date.now() >= deadline) throw new OrphanJournalLockBusyError(lockPath, this._lockTimeoutMs);
         await sleepMs(JOURNAL_LOCK_RETRY_MS);
       }
