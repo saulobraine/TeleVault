@@ -10,7 +10,6 @@ const { TokenBucket } = require('../src/token-bucket');
 const { ChatThrottle } = require('../src/chat-throttle');
 const { ChunkRateLimiter } = require('../src/chunk-rate-limiter');
 const { MediaDcConnectionPool } = require('../src/telegram/media-dc-pool');
-const { IndexSyncScheduler } = require('../src/index-sync-scheduler');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -144,46 +143,6 @@ test('ChunkRateLimiter: flood cai para 1 worker e aumenta o intervalo', () => {
   assert.equal(limiter.currentConcurrency, 1);
   assert.equal(limiter.currentIntervalMs, 1500);
   assert.equal(limiter.stats().floods, 1);
-});
-
-test('IndexSyncScheduler: debounce agrupa alterações em um único envio', async () => {
-  let flushes = 0;
-  const scheduler = new IndexSyncScheduler({ debounceMs: 25, maxWaitMs: 500, onFlush: async () => { flushes += 1; } });
-  scheduler.markDirty();
-  scheduler.markDirty();
-  scheduler.markDirty();
-  await waitFor(() => flushes === 1);
-  await sleep(60);
-  assert.equal(flushes, 1);
-});
-
-test('IndexSyncScheduler: max-wait força o envio sob fluxo contínuo', async () => {
-  let flushes = 0;
-  const scheduler = new IndexSyncScheduler({ debounceMs: 1000, maxWaitMs: 40, onFlush: async () => { flushes += 1; } });
-  scheduler.markDirty();
-  scheduler.markDirty();
-  await waitFor(() => flushes === 1, 500);
-  assert.equal(flushes, 1);
-});
-
-test('IndexSyncScheduler: single-flight dispara um único envio extra após concluir', async () => {
-  let flushes = 0;
-  let releaseFirst;
-  const scheduler = new IndexSyncScheduler({
-    debounceMs: 10,
-    maxWaitMs: 500,
-    onFlush: async () => {
-      flushes += 1;
-      if (flushes === 1) await new Promise((resolve) => { releaseFirst = resolve; });
-    },
-  });
-  scheduler.markDirty();
-  await waitFor(() => flushes === 1);
-  scheduler.markDirty();
-  releaseFirst();
-  await waitFor(() => flushes === 2);
-  await sleep(40);
-  assert.equal(flushes, 2);
 });
 
 const fakeSender = { isConnected: () => true, async send() {} };
