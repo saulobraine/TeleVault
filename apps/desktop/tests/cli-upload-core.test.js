@@ -1,8 +1,21 @@
 'use strict';
 // Pure-logic tests for the headless CLI upload core: injected fakes only,
 // no disk, network, Telegram or Electron. Synthetic sizes in memory.
-const test = require('node:test');
+const { test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
+
+// Rastreio de termino (QA2 JournalBusy): se o runner morrer no meio do
+// arquivo (assinatura ENOTEMPTY sem stack), o stderr nomeia o ultimo teste
+// executado/iniciado. Sem assert/semantica alterados — so observabilidade.
+let ultimoTeste = '(nenhum)';
+beforeEach((t) => { ultimoTeste = t.name; });
+afterEach((t) => {
+  ultimoTeste = t.name;
+  process.stderr.write(`[cli-upload-core] ultimo teste: ${t.name}\n`);
+});
+process.on('exit', () => {
+  process.stderr.write(`[cli-upload-core] saida do processo; ultimo teste: ${ultimoTeste}\n`);
+});
 const {
   UploadCore,
   UploadCancelledError,
