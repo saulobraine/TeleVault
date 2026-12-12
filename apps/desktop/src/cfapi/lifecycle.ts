@@ -34,6 +34,9 @@ export interface CfApiLifecycleConfig {
   suppressed?: { isSuppressed(relPath: string): boolean };
 }
 
+// F4: hard cap for the dedup map (see _recordEvent sweep).
+const RECENT_EVENTS_MAX = 8192;
+
 function resolveSyncPath(syncRootPath: string, candidatePath: string): string {
   const normalizedRoot = syncRootPath.replace(/[\\/]+$/, '').replace(/\\/g, '/');
   const normalizedCandidate = candidatePath.replace(/\\/g, '/');
@@ -245,6 +248,20 @@ export class CfApiLifecycle {
     this._recentEvents.set(this._eventKey(event.path), { kind: event.kind, at: event.at, mtimeMs });
     if (event.kind === 'rename' && event.fromPath) {
       this._recentEvents.set(this._eventKey(event.fromPath), { kind: 'delete', at: event.at, mtimeMs: null });
+    }
+    // F4: dedup entries were never pruned. Entries older than the dedup
+    // window cannot dedup anything (the check already treats them as
+    // absent), so sweeping them is behavior-identical; the hard cap only
+    // bounds pathological path churn (an evicted entry just allows one
+    // extra bridge pass, never drops an event).
+    const cutoff = event.at - this._dedupWindowMs;
+    for (const [key, entry] of this._recentEvents) {
+      if (entry.at < cutoff) this._recentEvents.delete(key);
+    }
+    while (this._recentEvents.size > RECENT_EVENTS_MAX) {
+      const oldest = this._recentEvents.keys().next().value;
+      if (oldest === undefined) break;
+      this._recentEvents.delete(oldest);
     }
   }
 

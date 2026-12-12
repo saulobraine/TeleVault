@@ -66,18 +66,37 @@ function dirsRelated(a: string, b: string): boolean {
  * whose basename and directory neighbourhood match a pending removal is
  * reported as a rename instead of create+delete.
  */
+// F4: the known-paths set was seeded for every discovered file and only
+// shrank on explicit rename/delete — temp PUT churn grew it without bound.
+// FIFO cap: an evicted path only loses change-vs-create classification
+// (a later arrival reads as create, never dropped), never rename pairing
+// (that lives in _pendingRemovals, windowed by time).
+export const RENAMER_KNOWN_MAX = 50000;
+
 export class RenamePairer {
   private readonly _known = new Set<string>();
   private readonly _pendingRemovals = new Map<string, number>();
   private readonly _windowMs: number;
+  private readonly _maxKnown: number;
 
-  constructor(windowMs = 250) {
+  constructor(windowMs = 250, maxKnown = RENAMER_KNOWN_MAX) {
     this._windowMs = windowMs;
+    this._maxKnown = Math.max(1, maxKnown);
+  }
+
+  private _addKnown(target: string): void {
+    if (this._known.has(target)) { this._known.delete(target); }
+    this._known.add(target);
+    while (this._known.size > this._maxKnown) {
+      const oldest = this._known.values().next().value;
+      if (oldest === undefined) break;
+      this._known.delete(oldest);
+    }
   }
 
   /** Records paths that exist on disk, so later renames can be paired. */
   seed(paths: Iterable<string>): void {
-    for (const p of paths) this._known.add(norm(p));
+    for (const p of paths) this._addKnown(norm(p));
   }
 
   /** True once this arrival has been claimed as a rename target. */
@@ -107,10 +126,10 @@ export class RenamePairer {
     if (best) {
       this._pendingRemovals.delete(best.removed);
       this._known.delete(best.removed);
-      this._known.add(target);
+      this._addKnown(target);
       return { from: best.removed, wasKnown };
     }
-    this._known.add(target);
+    this._addKnown(target);
     return { from: null, wasKnown };
   }
 
