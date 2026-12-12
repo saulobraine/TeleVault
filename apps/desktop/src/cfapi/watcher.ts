@@ -446,13 +446,13 @@ export class SyncRootWatcher {
       return;
     }
 
-    const { from, wasKnown } = this._pairer.classifyArrival(full, now);
+    const { from, wasKnown } = this._pairer.classifyArrival(full, this._now());
     if (from) {
       // Paired into a rename: cancel the pending delete for the old path.
       const pending = this._removalTimers.get(from);
       if (pending) { clearTimeout(pending); this._removalTimers.delete(from); }
       this._pairer.consumeRemoval(from);
-      this._emit({ kind: 'rename', path: full, fromPath: from, isPlaceholder: false, at: now });
+      this._emit({ kind: 'rename', path: full, fromPath: from, isPlaceholder: false, at: this._now() });
       return;
     }
     this._emitFileEvent(full, stat, wasKnown ? 'change' : 'create');
