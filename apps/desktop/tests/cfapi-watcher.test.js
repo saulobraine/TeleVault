@@ -140,7 +140,16 @@ test('watcher: arquivo movido de fora para a raiz chega como create sem exigir r
   const target = path.join(root, 'root.txt');
   fs.renameSync(source, target);
   manual.notify(root, 'root.txt');
-  await sleep(60);
+  // QA5 hardening (P2 Bastion): wait for the create EVENT, not a fixed 60ms.
+  // The watcher debounces 15ms then classifies async (stat+placeholder);
+  // under suite load that chain outlasts 60ms and the assert read the
+  // racing instant (observed ['change'] once). Poll on the event with a
+  // named ceiling; the exact ['create'] assert below is unchanged.
+  {
+    const deadline = Date.now() + 2000;
+    while (events.length === 0 && Date.now() < deadline) await sleep(10);
+    await sleep(20);
+  }
 
   assert.deepEqual(events.map((event) => event.kind), ['create']);
   assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
