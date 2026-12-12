@@ -533,12 +533,18 @@ fun TeleVaultTextField(
                         trailingIcon?.invoke()
                     }
                     if (label != null) {
-                        // Notch opaco (§31a + largura derivada): a faixa QUEBRA
-                        // quando o label passa de 92dp (ex. 'Digite REMOVER para
-                        // confirmar') — largura medida do texto via onTextLayout
-                        // + folga, sem largura fixa. Glyph por cima, sem clip.
-                        var labelWidthPx by remember { mutableStateOf(0) }
+                        // Notch opaco (§31a + largura derivada + 1o frame):
+                        // largura medida SINCRONAMENTE na 1a composicao via
+                        // rememberTextMeasurer (sem flash de 8dp ate o
+                        // onTextLayout); onTextLayout mantido so p/ fontScale/
+                        // rotacao. Glyph por cima, sem clip.
+                        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
                         val density = androidx.compose.ui.platform.LocalDensity.current
+                        var labelWidthPx by remember { mutableStateOf(0) }
+                        val syncWidth = remember(label) {
+                            measurer.measure(label, TeleVaultTypography.BodyMedium).size.width
+                        }
+                        val notchWidthPx = maxOf(syncWidth, labelWidthPx)
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
@@ -546,7 +552,7 @@ fun TeleVaultTextField(
                                 .height(3.dp)
                                 .width(
                                     with(density) {
-                                        ((labelWidthPx.toFloat() / density.density) + 8f).dp
+                                        ((notchWidthPx.toFloat() / density.density) + 8f).dp
                                     },
                                 )
                                 .background(fieldColors.unfocusedContainerColor),
