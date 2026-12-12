@@ -62,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -540,7 +541,7 @@ fun TeleVaultTextField(
                         // rotacao. Glyph por cima, sem clip.
                         val measurer = androidx.compose.ui.text.rememberTextMeasurer()
                         val density = androidx.compose.ui.platform.LocalDensity.current
-                        var labelWidthPx by remember { mutableStateOf(0) }
+                        var labelWidthPx by remember { mutableIntStateOf(0) }
                         val syncWidth = remember(label) {
                             measurer.measure(label, TeleVaultTypography.BodyMedium).size.width
                         }
