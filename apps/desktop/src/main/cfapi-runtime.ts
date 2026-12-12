@@ -122,6 +122,7 @@ export class CfApiRuntime {
   private _remoteSyncIndexCache: { tg: NonNullable<Engine['tg']>; peer: unknown; msgId: number; nodes: IndexNode[] } | null = null;
   private _periodicBaselineSeeded = false;
   private _bootDiscoveryPromise: Promise<void> | null = null;
+  private _reclaimInFlight: Promise<void> | null = null;
 
   constructor(engine: Engine, cfg: CfApiRuntimeConfig) {
     this._engine = engine;
@@ -707,8 +708,18 @@ export class CfApiRuntime {
    * Post-transfer cache reclaim: dehydrate whatever no longer fits the budget.
    * Never deletes; a dehydrated file stays visible and returns from the cloud on
    * open. Errors are logged, never thrown into the transfer path.
+   * Single-flight (F2): the disk-allocation walk is O(n) with a per-file RPC,
+   * so concurrent evaluations join the in-flight one instead of running
+   * parallel walks that starve the sidecar timeout.
    */
-  private async _reclaimCache(reason: 'upload' | 'download'): Promise<void> {
+  private _reclaimCache(reason: 'upload' | 'download'): Promise<void> {
+    if (this._reclaimInFlight) return this._reclaimInFlight;
+    const work = this._runReclaim(reason);
+    this._reclaimInFlight = work.finally(() => { this._reclaimInFlight = null; });
+    return this._reclaimInFlight;
+  }
+
+  private async _runReclaim(reason: 'upload' | 'download'): Promise<void> {
     const manager = this._manager;
     const journal = this._journal;
     const evictor = this._cacheEvictor;
