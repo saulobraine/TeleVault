@@ -16,7 +16,6 @@ export const FOLDER_CHANNEL_MARK = brand.folderChannelMark;
 export const INDEX_FILE_NAME = brand.indexFileName;
 export const ENC_INDEX_FILE_NAME = brand.encryptedIndexFileName || 'televault-index.bin';
 export const CHUNK_SIZE = cryptoMod.ENC_BLOCK_SIZE; // 1 MiB per request (upload.GetFile max)
-export const READ_PARALLELISM = 4;
 export const UPLOAD_CONCURRENCY = 2; // parts in flight at once (one shared, adaptive global gate — never N sockets -> AUTH_KEY_DUPLICATED)
 export const UPLOAD_MIN_INTERVAL_MS = 170; // floor of the adaptive interval between part starts (~6 starts/s -> ~3 MiB/s @512 KiB, the sustained ceiling)
 export const UPLOAD_START_INTERVAL_MS = 250; // starts a bit conservative; the gate speeds up on clean streaks toward the floor
