@@ -62,18 +62,31 @@ function serializeJournalPart(part: IndexPart): IndexPart {
   return clean;
 }
 
+/**
+ * Optional lock tuning (tests inject short windows; production defaults are
+ * the JOURNAL_LOCK_* constants above — timeout 5s / stale 30s unchanged).
+ */
+export interface OrphanJournalLockOptions {
+  readonly lockTimeoutMs?: number;
+  readonly lockStaleMs?: number;
+}
+
 /** Append/discard journal: orphan parts awaiting deletion survive restarts until a sweep confirms them gone. */
 export class OrphanDeleteJournal {
   readonly journalDir: string;
   readonly filePath: string;
   readonly shadowFilePath: string;
   private readonly corruptionLog: ((...args: unknown[]) => void) | null;
+  private readonly _lockTimeoutMs: number;
+  private readonly _lockStaleMs: number;
 
-  constructor(journalDir: string, log?: (...args: unknown[]) => void) {
+  constructor(journalDir: string, log?: ((...args: unknown[]) => void) | null, lockOptions?: OrphanJournalLockOptions) {
     this.journalDir = journalDir;
     this.filePath = path.join(journalDir, 'orphan-deletes.json');
     this.shadowFilePath = path.join(journalDir, 'orphan-deletes.json.shadow');
     this.corruptionLog = log ?? null;
+    this._lockTimeoutMs = lockOptions?.lockTimeoutMs ?? JOURNAL_LOCK_TIMEOUT_MS;
+    this._lockStaleMs = lockOptions?.lockStaleMs ?? JOURNAL_LOCK_STALE_MS;
   }
 
   private logCorruptedJournal(error: unknown): void {
@@ -284,7 +297,7 @@ export class OrphanDeleteJournal {
   private async _acquireJournalLock(): Promise<{ lockPath: string; token: string }> {
     await fs.promises.mkdir(this.journalDir, { recursive: true });
     const lockPath = this._lockPath();
-    const deadline = Date.now() + JOURNAL_LOCK_TIMEOUT_MS;
+    const deadline = Date.now() + this._lockTimeoutMs;
     for (;;) {
       const token = `${process.pid}:${crypto.randomUUID()}:${Date.now()}`;
       try {
@@ -293,7 +306,7 @@ export class OrphanDeleteJournal {
       } catch (error) {
         if ((error as { code?: unknown }).code !== 'EEXIST') throw error;
         if (await this._takeOverStaleJournalLock(lockPath)) continue;
-        if (Date.now() >= deadline) throw new OrphanJournalLockBusyError(lockPath, JOURNAL_LOCK_TIMEOUT_MS);
+        if (Date.now() >= deadline) throw new OrphanJournalLockBusyError(lockPath, this._lockTimeoutMs);
         await sleepMs(JOURNAL_LOCK_RETRY_MS);
       }
     }
@@ -308,7 +321,7 @@ export class OrphanDeleteJournal {
     }
     const holderTimestamp = Number(holderToken.slice(holderToken.lastIndexOf(':') + 1));
     if (!Number.isFinite(holderTimestamp)) return false;
-    if (Date.now() - holderTimestamp <= JOURNAL_LOCK_STALE_MS) return false;
+    if (Date.now() - holderTimestamp <= this._lockStaleMs) return false;
     try {
       await fs.promises.unlink(lockPath);
       return true;
