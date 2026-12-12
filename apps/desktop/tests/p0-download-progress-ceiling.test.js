@@ -37,9 +37,23 @@ test('download: tracker baixando set(500/1000) -> 50% (sem teto de preparacao)',
   assert.equal(t.done, 1000);
 });
 
+// Retry único e nomeado para rm no Windows: handle de arquivo do GET pode
+// ainda estar assentando quando o cleanup roda sob carga (ENOTEMPTY/EBUSY).
+async function rmWithRetry(dir) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await fsp.rm(dir, { recursive: true, force: true });
+      return;
+    } catch (err) {
+      if (attempt === 2 || !['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(err.code)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
+    }
+  }
+}
+
 test('download: caminho real do GET sobe monotonicamente ate 100% so no fim', async (t) => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-dlpct-'));
-  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rmWithRetry(dir); });
   const idx = new IndexStore(path.join(dir, 'indice.json'));
   idx.load();
   const payload = crypto.randomBytes(256 * 1024);

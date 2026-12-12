@@ -59,7 +59,33 @@ function makeBridge(baseUrl, syncRoot) {
   return new CfApiRemoteBridge({
     syncRootPath: syncRoot, baseUrl, token: 'tok',
     send: async () => ({ ok: true }), log: () => {},
-    idleTimeoutMs: 400, backstopMs: 9000,
+    // Idle 1000ms (spec Onyx): >=5x o silencio nominal entre frames
+    // (storage 60ms/parte x dreno). Em producao idle=120s vs heartbeat 15s
+    // (margem 8x) — produto intocado; so o relogio do teste estava apertado.
+    idleTimeoutMs: 1000, backstopMs: 9000,
+  });
+}
+
+// Corpo gated por evento (spec Onyx): os dois PUTs simetricos so fluem
+// depois que ambos entraram no pipeline; ack, frames de fila e frames de
+// parte ficam no mesmo regime de turno de I/O, sem depender de sleep.
+function gatedUploads(files) {
+  const { PassThrough } = require('node:stream');
+  const started = new Set();
+  let releaseBoth = () => {};
+  const bothStarted = new Promise((resolve) => { releaseBoth = resolve; });
+  const bodies = new Map();
+  for (const absPath of files) {
+    const body = new PassThrough();
+    bodies.set(absPath, body);
+    bothStarted.then(() => body.end(fs.readFileSync(absPath)));
+  }
+  return (absPath) => ({
+    openStream: async () => {
+      started.add(absPath);
+      if (started.size === files.length) releaseBoth();
+      return { stream: bodies.get(absPath), size: fs.statSync(absPath).size };
+    },
   });
 }
 
@@ -77,7 +103,11 @@ test('fila: PUT estacionado > idleTimeout com frames queued sobrevive e conclui'
   fs.writeFileSync(fileB, crypto.randomBytes(2 * 1024 * 1024 + 512));
 
   const bridge = makeBridge(`http://127.0.0.1:${port}`, root);
-  const [ra, rb] = await Promise.all([bridge.uploadFile(fileA), bridge.uploadFile(fileB)]);
+  const gated = gatedUploads([fileA, fileB]);
+  const [ra, rb] = await Promise.all([
+    bridge.uploadFile(fileA, gated(fileA)),
+    bridge.uploadFile(fileB, gated(fileB)),
+  ]);
   assert.ok(ra.fileId && rb.fileId && ra.fileId !== rb.fileId, 'ambos concluem; o estacionado nao pode morrer no idle');
 });
 
@@ -117,7 +147,11 @@ test('fila: frames queued aparecem no socket do PUT estacionado (e nao no de out
   t.after(() => { http.ClientRequest.prototype.emit = orig; });
 
   const bridge = makeBridge(`http://127.0.0.1:${port}`, root);
-  await Promise.all([bridge.uploadFile(fileA), bridge.uploadFile(fileB)]);
+  const gated = gatedUploads([fileA, fileB]);
+  await Promise.all([
+    bridge.uploadFile(fileA, gated(fileA)),
+    bridge.uploadFile(fileB, gated(fileB)),
+  ]);
 
   const queuedB = (frames.get('/esperando.bin') || []).filter((l) => /queued/.test(l));
   assert.ok(queuedB.length >= 1, `esperando deve ter frame(s) queued: ${JSON.stringify(frames.get('/esperando.bin'))}`);

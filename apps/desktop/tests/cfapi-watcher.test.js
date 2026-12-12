@@ -116,7 +116,17 @@ test('watcher: cross-directory rename emits rename and no delete for the old pat
   watcher.start();
   try {
     fs.renameSync(path.join(root, 'dirA', 'a.txt'), path.join(root, 'dirB', 'a.txt'));
-    await sleep(700);
+    // QA5 hardening (P2 Bastion, irmao do :132 endurecido): esperar o EVENTO
+    // rename por condicao, nao sleep(700) fixo. O pareamento create/delete
+    // vence em _windowMs=250 do RenamePairer (watcher.ts:74,98): sob carga o
+    // classify da chegada atrasava alem da janela e saia create+delete.
+    // O poll nao alarga a janela do produto — observa ate o rename assentar
+    // ou o teto nomeado estourar com o estado cru no assert.
+    {
+      const deadline = Date.now() + 3000;
+      while (!events.some((e) => e.kind === 'rename') && Date.now() < deadline) await sleep(10);
+      await sleep(20);
+    }
     const renames = events.filter((e) => e.kind === 'rename');
     const deletes = events.filter((e) => e.kind === 'delete');
     assert.equal(renames.length, 1, `expected one rename, got ${JSON.stringify(events)}`);
