@@ -61,6 +61,26 @@ function waitFor(predicate, label, ms = 4000) {
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
+/**
+ * Termination hardening (molde 3ca0368/8153c6e): pós-cancelamento, os
+ * handles dos .part ainda assentam (flush preguiçoso do Windows) quando
+ * o t.after remove o dir; sob carga o rmSync único devolve ENOTEMPTY e
+ * o runner fecha ✖ sem stack, escondendo o resultado real dos asserts.
+ * Retry limitado 3x só ENOTEMPTY|EBUSY|EPERM (backoff 50/100ms nomeado);
+ * qualquer outro erro — e o final esgotado — propaga. Nenhum assert tocado.
+ */
+async function rmWithRetry(dir) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.promises.rm(dir, { recursive: true, force: true });
+      return;
+    } catch (err) {
+      if (attempt >= 2 || !['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(err.code)) throw err;
+      await sleep(50 * (attempt + 1));
+    }
+  }
+}
+
 function makeServer(t, { storage, maxUploads = 1 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-put-cancel-'));
   const index = new IndexStore(path.join(dir, 'indice.json'));
@@ -90,7 +110,7 @@ function makeServer(t, { storage, maxUploads = 1 } = {}) {
   pool.releaseCrypto = () => { cryptoReleaseCalls++; return origReleaseCrypto(); };
   t.after(async () => {
     await server.close().catch(() => {});
-    fs.rmSync(dir, { recursive: true, force: true });
+    await rmWithRetry(dir);
   });
   return {
     server, index, dir, pool, untrackCalls,
