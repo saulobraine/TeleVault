@@ -21,6 +21,7 @@ test('FileLogger grava por dia e nomeia o arquivo com a data local', () => {
   const logger = new FileLogger({ logDir: dir, prefix: 'main', now: () => now });
 
   logger.log('primeira linha');
+  logger.flush();
   const day1 = path.join(dir, 'main-2026-12-04.log');
   assert.ok(fs.existsSync(day1), 'arquivo do dia 4 deve existir');
   assert.match(fs.readFileSync(day1, 'utf8'), /10:00:00\.000 primeira linha/);
@@ -28,6 +29,7 @@ test('FileLogger grava por dia e nomeia o arquivo com a data local', () => {
   // Cross midnight: a new file appears and the old one stops growing.
   now = new Date(2026, 11, 5, 0, 0, 1);
   logger.log('segunda linha');
+  logger.flush();
   const day2 = path.join(dir, 'main-2026-12-05.log');
   assert.ok(fs.existsSync(day2), 'arquivo do dia 5 deve existir');
   assert.match(fs.readFileSync(day2, 'utf8'), /00:00:01\.000 segunda linha/);
@@ -206,6 +208,7 @@ test('log completo: sync/publish/perfil nomeados caem no arquivo diario (sink in
     });
     const published = await coreOk.finalize();
     assert.equal(published.status, 'published');
+    logger.flush();
     const daily = fs.readFileSync(path.join(dir, 'main-2026-12-09.log'), 'utf8');
     assert.match(daily, /\[profile\] sync-root not safe-local \(cloud-files\): blocked/, 'safe-local negado nomeado');
     assert.match(daily, /\[sync\] publish status=published/, 'publish nomeado');
@@ -278,6 +281,7 @@ test('log completo: linhas nomeadas de cripto/envio/publish caem no arquivo diar
 
   try {
     await executeCommand({ command: 'upload', localPath: srcFile, remotePath: '/vps/payload.bin' }, deps);
+    logger.flush();
     const daily = fs.readFileSync(path.join(dir, 'main-2026-12-09.log'), 'utf8');
     assert.match(daily, /\[crypto\] encrypt part=0 plain=\d+/, 'cripto inicio por parte');
     assert.match(daily, /\[crypto\] encrypted part=0 plain=\d+ enc=\d+ blocks=\d+/, 'cripto fim por parte');

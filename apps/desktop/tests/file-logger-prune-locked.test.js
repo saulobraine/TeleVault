@@ -82,11 +82,13 @@ test('logger segue escrevendo sem lancar com stale travado no prune', () => {
   const logger = new FileLogger({ logDir: dir, prefix: 'main', now: () => now });
 
   logger.log('BOOT_MARKER prune-locked-write');
+  logger.flush();
   const day1 = path.join(dir, 'main-2026-12-04.log');
   assert.match(fs.readFileSync(day1, 'utf8'), /BOOT_MARKER prune-locked-write/);
 
   now = new Date(2026, 11, 5, 0, 0, 1); // rollover runs prune again
   logger.log('segunda linha');
+  logger.flush();
   const day2 = path.join(dir, 'main-2026-12-05.log');
   assert.match(fs.readFileSync(day2, 'utf8'), /segunda linha/);
   assert.match(fs.readFileSync(day1, 'utf8'), /BOOT_MARKER prune-locked-write/);

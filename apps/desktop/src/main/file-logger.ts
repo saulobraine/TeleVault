@@ -1,7 +1,10 @@
 'use strict';
 // Daily-rotating file logger for the main process.
 // One file per day (`main-2026-12-04.log`), oldest deleted past the retention window.
-// Every write is flushed immediately: a process that dies must still leave its last line.
+// Writes are buffered (named flush by size, time and explicit flush()):
+// log() never blocks the caller on a syscall, unlike the old appendFileSync
+// per line that stalled the main thread under upload bursts. A crash may
+// lose at most the last buffered chunk; a clean exit always flushes.
 
 import fs = require('node:fs');
 import path = require('node:path');
@@ -17,6 +20,15 @@ export interface FileLoggerOptions {
   retentionDays?: number;
   /** Injected clock so tests can cross day boundaries. */
   now?: () => Date;
+  /** Flush when the buffered bytes reach this size. Default 64 KiB. */
+  flushBytes?: number;
+  /** Timed flush interval (ms). Default 250. */
+  flushIntervalMs?: number;
+  /** Injected append (completion via onDone) so tests need no disk. Default fs.appendFile serialized. */
+  append?: (file: string, data: string, onDone: () => void) => void;
+  /** Injected timer setup so tests control time. Default setTimeout. */
+  setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  clearTimer?: (handle: ReturnType<typeof setTimeout>) => void;
 }
 
 /** `2026-12-04` in local time: a day boundary the user actually recognises. */
@@ -36,19 +48,39 @@ export function isoTime(date: Date): string {
   return `${h}:${mi}:${s}.${ms}`;
 }
 
+const DEFAULT_FLUSH_BYTES = 64 * 1024;
+const DEFAULT_FLUSH_INTERVAL_MS = 250;
+
 export class FileLogger {
   private readonly _dir: string;
   private readonly _prefix: string;
   private readonly _retentionDays: number;
   private readonly _now: () => Date;
+  private readonly _flushBytes: number;
+  private readonly _flushIntervalMs: number;
+  private readonly _append: (file: string, data: string, onDone: () => void) => void;
+  private readonly _appendSync: ((file: string, data: string) => void) | null;
+  private readonly _setTimer: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  private readonly _clearTimer: (handle: ReturnType<typeof setTimeout>) => void;
   private _file: string;
   private _stamp: string;
+  private _buffer = '';
+  private _timer: ReturnType<typeof setTimeout> | null = null;
+  private _pending: string[] = [];
 
   constructor(options: FileLoggerOptions) {
     this._dir = options.logDir;
     this._prefix = options.prefix ?? 'main';
     this._retentionDays = Math.max(1, options.retentionDays ?? DEFAULT_RETENTION_DAYS);
     this._now = options.now ?? (() => new Date());
+    this._flushBytes = Math.max(1, options.flushBytes ?? DEFAULT_FLUSH_BYTES);
+    this._flushIntervalMs = Math.max(1, options.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS);
+    this._append = options.append ?? ((file, data, onDone) => { fs.appendFile(file, data, () => onDone()); });
+    // Sync exit-drain only exists for the real (non-injected) append, so
+    // before-quit can guarantee a clean shutdown without slow-path cost.
+    this._appendSync = options.append ? null : ((file, data) => { fs.appendFileSync(file, data); });
+    this._setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+    this._clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle));
     fs.mkdirSync(this._dir, { recursive: true });
     this._stamp = dayStamp(this._now());
     this._file = this._pathFor(this._stamp);
@@ -62,21 +94,74 @@ export class FileLogger {
   log(line: string): void {
     const now = this._now();
     const stamp = dayStamp(now);
-    // Roll over at midnight without waiting for a restart.
+    // Roll over at midnight without waiting for a restart. Pending bytes
+    // belong to the old day file: drain them before switching.
     if (stamp !== this._stamp) {
+      this._drainNow();
       this._stamp = stamp;
       this._file = this._pathFor(stamp);
       this.prune();
     }
-    try {
-      fs.appendFileSync(this._file, `${isoTime(now)} ${line}\n`);
-    } catch {
-      // Never let logging break the app.
-    }
+    this._buffer += `${isoTime(now)} ${line}\n`;
+    if (this._buffer.length >= this._flushBytes) this._drainNow();
+    else this._armTimer();
   }
 
-  /** Kept for callers that used to batch; writes are immediate now. */
-  flush(): void {}
+  /**
+   * Exit-flush (before-quit / crash diagnostics): synchronous drain of
+   * buffer + queued chunks so a clean shutdown loses nothing. The hot
+   * log() path never pays this; it only runs on termination events.
+   */
+  flush(): void {
+    if (this._timer !== null) {
+      this._clearTimer(this._timer);
+      this._timer = null;
+    }
+    if (this._appendSync) {
+      const chunks = this._pending.splice(0);
+      if (this._buffer) chunks.push(this._buffer);
+      this._buffer = '';
+      if (!chunks.length) return;
+      try {
+        this._appendSync(this._file, chunks.join(''));
+      } catch {
+        // Never let logging break the app.
+      }
+      return;
+    }
+    this._drainNow();
+  }
+
+  private _armTimer(): void {
+    if (this._timer !== null || this._pending.length > 0) return;
+    this._timer = this._setTimer(() => {
+      this._timer = null;
+      this._drainNow();
+    }, this._flushIntervalMs);
+    if (typeof this._timer.unref === 'function') this._timer.unref();
+  }
+
+  private _drainNow(): void {
+    if (this._pending.length > 0) return; // serialized: one append in flight
+    if (this._timer !== null) {
+      this._clearTimer(this._timer);
+      this._timer = null;
+    }
+    if (!this._buffer) return;
+    const data = this._buffer;
+    this._buffer = '';
+    this._pending.push(data);
+    try {
+      this._append(this._file, data, () => {
+        this._pending.shift();
+        if (this._buffer) this._drainNow();
+        else if (this._pending.length === 0) this._armTimer();
+      });
+    } catch {
+      // Never let logging break the app.
+      this._pending.pop();
+    }
+  }
 
   /** Deletes daily files older than the retention window. */
   prune(): void {
