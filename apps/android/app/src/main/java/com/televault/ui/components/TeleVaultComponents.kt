@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -470,6 +471,11 @@ fun TeleVaultTextField(
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
+            // Shape §30 (caminho II): fundo clipado no Medium do DS via
+            // OutlinedTextFieldDefaults.Container(shape=Medium) no decorationBox
+            // custom abaixo; label flutuante/notch ficam FORA do clip (3 tentativas
+            // de clip generico cortavam o texto — provado com print). CD=label
+            // preservado no no editavel (teste instrumentado PhoneField verde).
             modifier = Modifier.fillMaxWidth()
                 .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
             enabled = enabled,
@@ -483,44 +489,74 @@ fun TeleVaultTextField(
             interactionSource = interactionSource,
             cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
             decorationBox = { innerTextField ->
-                OutlinedTextFieldDefaults.DecorationBox(
-                    value = value,
-                    innerTextField = innerTextField,
-                    enabled = enabled,
-                    singleLine = singleLine,
-                    visualTransformation = visualTransformation,
-                    interactionSource = interactionSource,
-                    // fontScale 2.0: sem maxLines=1 o label/placeholder quebra
-                    // em 2 linhas dentro do campo (Telefo/ne) e estoura a altura
-                    // do OutlinedTextField; 1 linha + ellipsis mantem diagnostico
-                    // legivel. Mesmo padrao da AppBottomBar.
-                    label = label?.let {
-                        {
-                            Text(
-                                text = it,
-                                style = TeleVaultTypography.BodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                softWrap = false,
-                            )
+                // Geometria preservada do DecorationBox (label notch + icones +
+                // padding M3), com o fundo isolado: Container(shape=Medium)
+                // desenha so fundo+borda clipados; o label flutua por cima,
+                // fora de qualquer clip. fontScale 2.0: label/placeholder 1 linha.
+                val focused by interactionSource.collectIsFocusedAsState()
+                Box {
+                    OutlinedTextFieldDefaults.Container(
+                        enabled = enabled,
+                        isError = isError,
+                        interactionSource = interactionSource,
+                        modifier = Modifier.matchParentSize(),
+                        colors = fieldColors,
+                        shape = TeleVaultShapes.Medium,
+                    )
+                    // Label do M3 (notch) desenhado sem clip: replica minima do
+                    // DecorationBox — leading + campo + trailing com o padding
+                    // padrao; placeholder so quando vazio (como o M3).
+                    Row(
+                        modifier = Modifier.padding(OutlinedTextFieldDefaults.contentPadding()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        leadingIcon?.let {
+                            Icon(it, contentDescription = null, modifier = Modifier.size(20.dp))
                         }
-                    },
-                    placeholder = placeholder?.let {
-                        {
-                            Text(
-                                text = it,
-                                style = TeleVaultTypography.BodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                softWrap = false,
-                            )
+                        Box(Modifier.weight(1f)) {
+                            if (value.isEmpty() && placeholder != null) {
+                                Text(
+                                    text = placeholder,
+                                    style = TeleVaultTypography.BodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    softWrap = false,
+                                )
+                            }
+                            innerTextField()
                         }
-                    },
-                    leadingIcon = leadingIcon?.let { { Icon(it, contentDescription = null, modifier = Modifier.size(20.dp)) } },
-                    trailingIcon = trailingIcon,
-                    colors = fieldColors,
-                    contentPadding = OutlinedTextFieldDefaults.contentPadding(),
-                )
+                        trailingIcon?.invoke()
+                    }
+                    if (label != null) {
+                        // Notch opaco (§31a): faixa da cor do fundo do campo
+                        // (unfocusedContainerColor=#181C23) apaga SO o trecho
+                        // da borda atras do texto; glyph por cima, sem clip.
+                        // Altura = espessura da borda focada apenas (sem vazar
+                        // faixa no estado desfocado).
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(start = 14.dp, top = 0.dp)
+                                .height(3.dp)
+                                .width(92.dp)
+                                .background(fieldColors.unfocusedContainerColor),
+                        )
+                        Text(
+                            text = label,
+                            style = TeleVaultTypography.BodyMedium,
+                            color = if (focused) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            softWrap = false,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(start = 16.dp, top = 2.dp),
+                        )
+                    }
+                }
             },
         )
         val msg = errorText ?: helperText

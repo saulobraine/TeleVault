@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -178,6 +179,9 @@ private fun LogLine(log: LogEntry) {
             .clip(TeleVaultShapes.Small)
             .background(TeleVaultColors.Tonal1)
             .clickable { expanded = !expanded }
+            // Alvo de toque 48dp (residual <48dp §30): linhas curtas de log
+            // mediam ~26dp; altura minima sem mudar o layout visual aprovado.
+            .heightIn(min = 48.dp)
             .padding(horizontal = TeleVaultSpacing.ScreenPadding, vertical = TeleVaultSpacing.Space2),
     ) {
         Row(
