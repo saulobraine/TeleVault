@@ -344,6 +344,17 @@ export class OrphanDeleteJournal {
     }
   }
 
+  /** Liveness probe for takeover: signal 0 only, never delivers a signal. */
+  private _pidIsAlive(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      // EPERM = process exists but owned by another user — still alive.
+      return (err as { code?: unknown }).code === 'EPERM';
+    }
+  }
+
   private async _takeOverStaleJournalLock(lockPath: string): Promise<boolean> {
     let holderToken: string;
     try {
@@ -360,6 +371,15 @@ export class OrphanDeleteJournal {
     // STILL stale after a short named interval — one retry interval is
     // enough for a beating holder to rewrite, and costs ~25ms on the
     // legitimate dead-holder path.
+    //
+    // Release escalation (dev.44 triple failure): when this process is
+    // itself starved (release runner, 3rd consecutive suite), the holder's
+    // beat can be delayed past BOTH reads by whole seconds — age alone
+    // cannot distinguish "slow holder" from "dead holder" in that regime.
+    // Before unlinking, probe holder liveness when the pid is ours to
+    // signal: process.kill(pid, 0) alive => never assume, however stale
+    // the token looks. Cost: one signal-0 syscall on the takeover path
+    // only; dead-holder takeover latency unchanged (+25ms confirm).
     await sleepMs(JOURNAL_LOCK_RETRY_MS);
     let confirmed: string;
     try {
@@ -371,6 +391,10 @@ export class OrphanDeleteJournal {
     const confirmedTs = Number(confirmed.slice(confirmed.lastIndexOf(':') + 1));
     if (!Number.isFinite(confirmedTs)) return false;
     if (Date.now() - confirmedTs <= this._lockStaleMs) return false;
+    const holderPid = Number(confirmed.slice(0, confirmed.indexOf(':')));
+    if (Number.isInteger(holderPid) && holderPid > 0 && holderPid !== process.pid && this._pidIsAlive(holderPid)) {
+      return false;
+    }
     try {
       await fs.promises.unlink(lockPath);
       return true;
