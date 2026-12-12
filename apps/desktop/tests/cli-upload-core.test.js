@@ -1109,6 +1109,7 @@ class TempStreamingSender {
     this.signal = options.signal || null;
     this.chunkDelayMs = options.chunkDelayMs || 0;
     this.onSuccess = options.onSuccess || null;
+    this.onChunk = options.onChunk || null;
     this.nextMsgId = 6000;
     this.calls = [];
     this.successes = [];
@@ -1125,6 +1126,7 @@ class TempStreamingSender {
     for await (const chunk of payload.openStream()) {
       hash.update(chunk);
       receivedBytes += chunk.byteLength;
+      if (this.onChunk) this.onChunk(plan, receivedBytes);
       if (this.chunkDelayMs > 0) await realSleep(this.chunkDelayMs);
       if (this.signal && this.signal.aborted) {
         throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
@@ -1273,12 +1275,19 @@ test('residuo zero: stream curta adulterada e rejeitada pelo nucleo sem residuo'
 test('residuo zero: cancelamento no meio da stream fecha o handle e faz rollback', async () => {
   await withWorkdir(async (workdir) => {
     const controller = new AbortController();
+    // Event-driven abort (QA5): abort fires from the sender's chunk hook
+    // when part 1's stream is provably mid-flight — payloads.length is then
+    // >=2 by construction, never by a winning race against a 5ms timer.
+    let abortArmed = false;
     const { core, reader, deleter, checkpointStore } = makeTempStreamingCore(workdir, {
       senderOptions: {
         signal: controller.signal,
         chunkDelayMs: 2,
-        onSuccess: (plan) => {
-          if (plan.partIndex === 0) setTimeout(() => controller.abort(), 5);
+        onChunk: (plan, receivedBytes) => {
+          if (!abortArmed && plan.partIndex === 1 && receivedBytes > 0 && receivedBytes < plan.encSize) {
+            abortArmed = true;
+            controller.abort();
+          }
         },
       },
     });
