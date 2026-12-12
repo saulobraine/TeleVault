@@ -62,7 +62,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -531,17 +533,22 @@ fun TeleVaultTextField(
                         trailingIcon?.invoke()
                     }
                     if (label != null) {
-                        // Notch opaco (§31a): faixa da cor do fundo do campo
-                        // (unfocusedContainerColor=#181C23) apaga SO o trecho
-                        // da borda atras do texto; glyph por cima, sem clip.
-                        // Altura = espessura da borda focada apenas (sem vazar
-                        // faixa no estado desfocado).
+                        // Notch opaco (§31a + largura derivada): a faixa QUEBRA
+                        // quando o label passa de 92dp (ex. 'Digite REMOVER para
+                        // confirmar') — largura medida do texto via onTextLayout
+                        // + folga, sem largura fixa. Glyph por cima, sem clip.
+                        var labelWidthPx by remember { mutableStateOf(0) }
+                        val density = androidx.compose.ui.platform.LocalDensity.current
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .padding(start = 14.dp, top = 0.dp)
                                 .height(3.dp)
-                                .width(92.dp)
+                                .width(
+                                    with(density) {
+                                        ((labelWidthPx.toFloat() / density.density) + 8f).dp
+                                    },
+                                )
                                 .background(fieldColors.unfocusedContainerColor),
                         )
                         Text(
@@ -552,6 +559,7 @@ fun TeleVaultTextField(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             softWrap = false,
+                            onTextLayout = { labelWidthPx = it.size.width },
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .padding(start = 16.dp, top = 2.dp),
