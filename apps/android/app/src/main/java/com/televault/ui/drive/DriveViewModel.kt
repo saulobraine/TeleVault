@@ -41,7 +41,14 @@ class DriveViewModel : ViewModel() {
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
-    private val folderCache = mutableMapOf<String, List<DriveItem>>()
+    // Teto de sessao (classe freeze): cache LRU de pastas visitadas.
+    // Semantica: navegacao repete paths recentes; alem de 32 pastas o mais
+    // antigo evicta (DemoData.itemsFor reconstrói no proximo navigateTo).
+    private val folderCache = object : LinkedHashMap<String, List<DriveItem>>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, List<DriveItem>>?,
+        ): Boolean = size > 32
+    }
 
     fun openFolder(folder: DriveItem) {
         if (folder.kind != DriveKind.Folder) return
