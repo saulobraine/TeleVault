@@ -25,6 +25,9 @@ class TransferExecutor(
     private val port: TelegramPort,
     private val masterKey: ByteArray,
 ) {
+
+    // Teto provado por contagem do ultimo uploadJob (blocos vivos simultaneos).
+    @Volatile var maxLiveBlocksObserved: Int = 0
     /** BlobStore sobre a porta real: save = uploadPart+sendMedia; read = downloadFile. */
     private inner class PortBlobStore : BlobStore {
         override fun save(data: ByteArray): Long = throw UnsupportedOperationException(
@@ -76,9 +79,14 @@ class TransferExecutor(
             }
         }
 
-        // Bugs de bloco simultaneos (teto): plainBuf + encBuf <= 2 * 1MiB.
+        // STREAMING TOTAL (P0-3): cifra+envia intercalados por bloco.
+        // Teto nomeado: <= 2 blocos vivos (plainBuf + enc do bloco corrente);
+        // nenhum acumulado por arquivo (1GiB nao materializa ~1GiB cifrado).
+        // Fases preservadas: Encrypting (le+cifra, progresso por bloco) ->
+        // Sending NA MESMA passada (uploadPart por bloco) -> sendMedia.
         val plainBuf = ByteArray(block)
-        val encrypted = mutableListOf<ByteArray>()
+        var maxLiveBlocks = 0
+        fun noteLive(n: Int) { if (n > maxLiveBlocks) maxLiveBlocks = n }
         source.inputStream().use { input ->
             var blockIndex = 0
             while (true) {
@@ -92,37 +100,39 @@ class TransferExecutor(
                 }
                 if (read <= 0 && blockIndex > 0) break
                 if (read < 0) break
+                noteLive(1)
                 val chunk = if (read == block) plainBuf.copyOf() else plainBuf.copyOf(maxOf(read, 0))
-                encrypted += VaultCrypto.encryptBlock(fileKey, chunk, fileId, 0, blockIndex)
+                val enc = VaultCrypto.encryptBlock(fileKey, chunk, fileId, 0, blockIndex)
+                noteLive(2)
                 blockIndex++
                 current = current.copy(partsDone = blockIndex)
                 onProgress(current)
+                if (current.phase != TransferPhase.Sending) {
+                    current = current.copy(phase = TransferPhase.Sending)
+                    onProgress(current)
+                }
+                awaitResume(TransferPhase.Sending)
+                port.uploadPart(msgId, blockIndex - 1, enc)
+                noteLive(1)
                 if (read < block) break
             }
             if (blockIndex == 0) {
                 // Arquivo vazio: 1 bloco cifrado vazio (mesma semantica anterior).
-                encrypted += VaultCrypto.encryptBlock(fileKey, ByteArray(0), fileId, 0, 0)
-                current = current.copy(partsDone = 1)
+                val enc = VaultCrypto.encryptBlock(fileKey, ByteArray(0), fileId, 0, 0)
+                noteLive(1)
+                current = current.copy(phase = TransferPhase.Sending, partsDone = 1)
                 onProgress(current)
+                awaitResume(TransferPhase.Sending)
+                port.uploadPart(msgId, 0, enc)
             }
+            maxLiveBlocksObserved = maxLiveBlocks
         }
 
-        // Fase enviando: uploadPart por bloco + sendMedia do arquivo acumulado.
-        current = current.copy(phase = TransferPhase.Sending, partsDone = 0)
-        onProgress(current)
-        encrypted.forEachIndexed { index, bytes ->
-            currentCoroutineContext().ensureActive()
-            awaitResume(TransferPhase.Sending)
-            port.uploadPart(msgId, index, bytes)
-            current = current.copy(partsDone = index + 1)
-            onProgress(current)
-        }
         port.sendMedia(selfPeer(), msgId, job.name)
         return current.copy(phase = TransferPhase.Completed, partsDone = totalBlocks, error = null)
             .also(onProgress)
     }
 
-    private fun capacityHint(totalBlocks: Int): Int = minOf(totalBlocks, 64)
 
     suspend fun downloadJob(
         job: TransferJob,
