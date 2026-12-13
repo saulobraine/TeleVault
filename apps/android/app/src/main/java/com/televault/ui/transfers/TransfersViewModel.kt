@@ -33,9 +33,24 @@ import java.util.concurrent.ConcurrentHashMap
  * [TransferQueuePolicy.HISTORY_CAP] via reconciliacao por chave estavel.
  */
 class TransfersViewModel(
-    private val portProvider: () -> TelegramPort? = { null },
-    private val masterKeyProvider: () -> ByteArray? = { null },
+    // Defaults reais (P0-2): porta da factory + chave da sessao desbloqueada
+    // (so memoria; null quando demo/bloqueada -> jobs ficam Queued honestos).
+    portProvider: (() -> TelegramPort?)? = null,
+    masterKeyProvider: (() -> ByteArray?)? = null,
 ) : ViewModel() {
+
+    private val portProvider: () -> TelegramPort? = portProvider ?: {
+        val ctx = appContextRef
+        if (ctx == null) null else com.televault.telegram.TelegramPortFactory.create(ctx)
+    }
+    private val masterKeyProvider: () -> ByteArray? = masterKeyProvider ?: {
+        com.televault.vault.VaultSessionRegistry.current?.masterKeyForTransfer()
+    }
+
+    companion object {
+        @Volatile
+        var appContextRef: android.content.Context? = null
+    }
 
     data class State(
         val tab: Int = 0,
@@ -110,6 +125,9 @@ class TransfersViewModel(
     }
 
     /** Falha nomeada manual (TEMP/fakes): entra SO na aba Erros com a causa. */
+    /** Gancho de teste de device (TEMP): aplica progresso externo da fila. */
+    fun applyExternalProgressForTest(job: TransferJob) = applyJob(job)
+
     fun failJob(id: String, cause: String) {
         val current = _state.value.transfers.firstOrNull { it.id == id } ?: return
         jobs[id]?.cancel()

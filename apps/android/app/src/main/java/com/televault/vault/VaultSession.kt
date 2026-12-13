@@ -18,6 +18,10 @@ class VaultSession(filesDir: File) {
 
     val isUnlocked get() = masterKey != null
 
+    /** Chave da sessao desbloqueada p/ VMs de transferencia (so memoria;
+     *  copia defensiva, nunca disco/log; null quando bloqueada). */
+    fun masterKeyForTransfer(): ByteArray? = masterKey?.copyOf()
+
     init { index.load() }
 
     fun unlockOrCreate(password: String): String {
@@ -36,6 +40,7 @@ class VaultSession(filesDir: File) {
     }
 
     fun lock() {
+        masterKey?.fill(0)
         masterKey = null
     }
 
