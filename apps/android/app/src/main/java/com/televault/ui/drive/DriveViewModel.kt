@@ -2,9 +2,10 @@ package com.televault.ui.drive
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.televault.ui.model.DemoData
 import com.televault.ui.model.DriveItem
 import com.televault.ui.model.DriveKind
+import com.televault.vault.VaultSession
+import com.televault.vault.VaultSessionRegistry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,14 +14,36 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** DriveViewModel — navegação, busca, seleção e ordenação do Drive. */
-class DriveViewModel : ViewModel() {
+class DriveViewModel(
+    private val sessionProvider: () -> VaultSession? = { VaultSessionRegistry.current },
+) : ViewModel() {
+
+    private fun session(): VaultSession? = runCatching { sessionProvider() }.getOrNull()
+
+    /** Mapeia nos do indice (path/type/size/mtime) p/ DriveItem. */
+    private fun nodesOf(path: String): List<DriveItem> {
+        val sess = session() ?: return emptyList()
+        val base = if (path.isBlank()) "/" else "/" + path.trim('/')
+        return sess.children(base).map { node ->
+            val p = node.optString("path")
+            DriveItem(
+                id = p,
+                name = p.substringAfterLast('/').ifBlank { p },
+                kind = if (node.optString("type") == "dir") DriveKind.Folder else DriveKind.Other,
+                sizeBytes = node.optLong("size"),
+                modifiedAt = node.optLong("mtime"),
+                childCount = sess.children(p).size,
+                mimeType = "",
+            )
+        }
+    }
 
     enum class SortMode { NameAsc, NameDesc, SizeDesc, SizeAsc, DateDesc, DateAsc }
     enum class ViewMode { Grid, List }
 
     data class State(
         val path: String = "",
-        val items: List<DriveItem> = DemoData.rootItems,
+        val items: List<DriveItem> = emptyList(),
         val loading: Boolean = false,
         val refreshing: Boolean = false,
         val query: String = "",
@@ -60,7 +83,7 @@ class DriveViewModel : ViewModel() {
         _state.update { it.copy(loading = true, query = "", searchActive = false, selectedIds = emptySet()) }
         viewModelScope.launch {
             delay(350)
-            val cached = folderCache[path] ?: DemoData.itemsFor(path)
+            val cached = folderCache.getOrPut(path) { nodesOf(path) }
             _state.update { it.copy(path = path, items = cached, loading = false) }
         }
     }
@@ -128,6 +151,20 @@ class DriveViewModel : ViewModel() {
     fun createFolder(name: String) {
         val trimmed = name.trim()
         if (trimmed.isBlank()) return
+        val parent = _state.value.path
+        val full = if (parent.isBlank()) "/$trimmed" else "/$parent/$trimmed"
+        val sess = session()
+        if (sess != null) {
+            runCatching { sess.index.mkdir(full) }
+                .onFailure { e ->
+                    _state.update { it.copy(error = e.message ?: "Não foi possível criar a pasta") }
+                    return
+                }
+            folderCache.remove(parent)
+            val updated = nodesOf(parent)
+            _state.update { it.copy(items = updated, toast = "Pasta \"$trimmed\" criada") }
+            return
+        }
         val newItem = DriveItem(
             id = "new-${System.currentTimeMillis()}",
             name = trimmed,
@@ -144,6 +181,20 @@ class DriveViewModel : ViewModel() {
     fun rename(item: DriveItem, newName: String) {
         val trimmed = newName.trim()
         if (trimmed.isBlank()) return
+        val sess = session()
+        if (sess != null) {
+            val parent = _state.value.path
+            val from = if (item.id.startsWith("/")) item.id else if (parent.isBlank()) "/${item.id}" else "/$parent/${item.id}"
+            val to = if (parent.isBlank()) "/$trimmed" else "/$parent/$trimmed"
+            runCatching { sess.index.move(from, to) }
+                .onFailure { e ->
+                    _state.update { it.copy(error = e.message ?: "Não foi possível renomear") }
+                    return
+                }
+            folderCache.remove(parent)
+            _state.update { it.copy(items = nodesOf(parent), toast = "Renomeado para \"$trimmed\"") }
+            return
+        }
         _state.update {
             val updated = it.items.map { current -> if (current.id == item.id) current.copy(name = trimmed) else current }
             folderCache[it.path] = updated
@@ -152,6 +203,25 @@ class DriveViewModel : ViewModel() {
     }
 
     fun deleteSelected() {
+        val sess = session()
+        if (sess != null) {
+            val parent = _state.value.path
+            val base = if (parent.isBlank()) "/" else "/$parent"
+            val count = _state.value.selectedIds.size
+            _state.value.selectedIds.forEach { id ->
+                val from = if (id.startsWith("/")) id else "$base/$id"
+                runCatching { sess.index.remove(from) }
+            }
+            folderCache.remove(parent)
+            _state.update {
+                it.copy(
+                    items = nodesOf(parent),
+                    selectedIds = emptySet(),
+                    toast = "$count item(ns) removido(s)",
+                )
+            }
+            return
+        }
         _state.update {
             val remaining = it.items.filterNot { item -> item.id in it.selectedIds }
             folderCache[it.path] = remaining
