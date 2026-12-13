@@ -21,6 +21,12 @@ export interface PrewarmDeps {
   previewKey: (part: IndexPart, enc: boolean) => string;
 }
 
+// F4: message cache is only deleted on explicit message deletion today;
+// entries otherwise live until process end. Sweep by the same TTL the
+// reader uses for hits, plus a hard entry cap (oldest-inserted out).
+// Expired/evicted entries only cost a refetch, never correctness.
+export const MSG_CACHE_MAX_ENTRIES = 5000;
+
 export class PrewarmCoordinator {
   private readonly deps: PrewarmDeps;
   private queue: PrewarmItem[] = [];
@@ -79,6 +85,7 @@ export class PrewarmCoordinator {
   async fetchMessageBatch(ref: ChatRef | null, ids: number[]): Promise<void> {
     const scope = partCacheScope(ref);
     const batch = this.deps.getTuning().prewarmBatch;
+    const ttlMs = (this.deps.getTuning() ?? DEFAULT_TUNING).msgCacheTtlMs;
     for (let i = 0; i < ids.length; i += batch) {
       const msgs = await this.deps.getMessages(this.deps.peerFor(ref), ids.slice(i, i + batch));
       for (const m of msgs) {
@@ -86,6 +93,19 @@ export class PrewarmCoordinator {
           this.deps.msgCache.set(scope + ':' + m.id, { msg: m, at: Date.now() });
         }
       }
+      this._sweepMsgCache(Date.now(), ttlMs);
+    }
+  }
+
+  private _sweepMsgCache(now: number, ttlMs: number): void {
+    const cache = this.deps.msgCache;
+    for (const [key, entry] of cache) {
+      if (now - entry.at > ttlMs) cache.delete(key);
+    }
+    while (cache.size > MSG_CACHE_MAX_ENTRIES) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
     }
   }
 
