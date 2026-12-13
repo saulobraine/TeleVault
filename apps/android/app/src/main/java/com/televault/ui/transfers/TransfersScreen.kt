@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
@@ -67,6 +68,7 @@ import com.televault.ui.components.formatDuration
 import com.televault.ui.components.formatSpeed
 import com.televault.ui.model.TransferDirection
 import com.televault.ui.model.TransferItem
+import com.televault.ui.model.TransferPhaseUi
 import com.televault.ui.model.TransferStatus
 import com.televault.ui.theme.TeleVaultColors
 import com.televault.ui.theme.TeleVaultShapes
@@ -91,6 +93,7 @@ fun TransfersScreen(
         "Enviando" to state.uploading,
         "Baixando" to state.downloading,
         "Concluídos" to state.completed,
+        "Erros" to state.errors,
     )
 
     TeleVaultAdaptiveScaffold(
@@ -108,6 +111,11 @@ fun TransfersScreen(
                         }
                     }
                     IconButton(onClick = {}) { Icon(Icons.Default.Tune, contentDescription = "Filtros") }
+                    // Acionador TEMP/demo P0-1: enfileira upload temporario
+                    // p/ exercitar fases criptografando->enviando no device.
+                    IconButton(onClick = { viewModel.enqueueDemoUpload() }) {
+                        Icon(Icons.Default.CloudUpload, contentDescription = "Enviar arquivo de teste")
+                    }
                 },
             )
         },
@@ -226,13 +234,15 @@ private fun TransferCard(
                     }
                 }
                 StatusChip(
-                    text = when (transfer.status) {
-                        TransferStatus.Active -> "Ativo"
-                        TransferStatus.Queued -> "Fila"
-                        TransferStatus.Paused -> "Pausado"
-                        TransferStatus.Completed -> "OK"
-                        TransferStatus.Failed -> "Falha"
-                        TransferStatus.Cancelled -> "Cancelado"
+                    text = when {
+                        transfer.phase == TransferPhaseUi.Encrypting -> "Criptografando"
+                        transfer.status == TransferStatus.Active -> "Ativo"
+                        transfer.status == TransferStatus.Queued -> "Fila"
+                        transfer.status == TransferStatus.Paused -> "Pausado"
+                        transfer.status == TransferStatus.Completed -> "OK"
+                        transfer.status == TransferStatus.Failed -> "Falha"
+                        transfer.status == TransferStatus.Cancelled -> "Cancelado"
+                        else -> "Ativo"
                     },
                     tone = when (transfer.status) {
                         TransferStatus.Active -> Tone.Primary
