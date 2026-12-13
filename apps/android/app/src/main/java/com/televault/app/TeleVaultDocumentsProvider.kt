@@ -60,7 +60,14 @@ class TeleVaultDocumentsProvider : DocumentsProvider() {
         } catch (e: Exception) {
             throw FileNotFoundException(e.message)
         }
-        val tmp = File(requireNotNull(context) { "provider sem contexto" }.cacheDir, "saf-" + documentId.trim('/').replace('/', '_'))
+        // Teto de disco: janela de 64 arquivos saf-* mais recentes; abrir um
+        // documento apaga os excedentes (semantica = mesmo caminho de leitura).
+        val cacheDir = requireNotNull(context) { "provider sem contexto" }.cacheDir
+        cacheDir.listFiles { f -> f.name.startsWith("saf-") }
+            ?.sortedByDescending { it.lastModified() }
+            ?.drop(63)
+            ?.forEach { runCatching { it.delete() } }
+        val tmp = File(cacheDir, "saf-" + documentId.trim('/').replace('/', '_'))
         tmp.writeBytes(bytes)
         return ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
     }
