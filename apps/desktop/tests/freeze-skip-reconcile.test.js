@@ -70,6 +70,19 @@ test('QAV P1 cenário Iris: error+botName sem progresso notifica; linha parada n
   assert.equal(calls, 5, 'resumo de partsState entra na assinatura');
 });
 
+test('P2 robustez: estado malformado não lança (item/parte nula, activity não-array)', () => {
+  const store = loadStore();
+  const { StateStore } = Object.getPrototypeOf(store).constructor === Function ? {} : {};
+  void StateStore;
+  const sigOf = (s) => store.constructor.signatureOf(s);
+  assert.doesNotThrow(() => sigOf(null));
+  assert.doesNotThrow(() => sigOf(undefined));
+  assert.doesNotThrow(() => sigOf({ activity: 'não-array' }));
+  assert.doesNotThrow(() => sigOf({ activity: [null, undefined, 42] }));
+  assert.doesNotThrow(() => sigOf({ activity: [{ id: 'x', partsState: [null, { status: 'done' }] }] }));
+  assert.equal(typeof sigOf({ activity: [null] }), 'string');
+});
+
 test('assinatura inclui versão quando o main fornece _v/version', () => {
   const store = loadStore();
   let calls = 0;

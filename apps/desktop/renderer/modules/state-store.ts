@@ -32,15 +32,19 @@ namespace TeleVaultUI {
     private _lastSignature = '';
 
     static signatureOf(state: RendererState): string {
+      // P2 robustez: estado malformado (item/parte nula, activity não-array)
+      // nunca lança — assinatura vazia força render em vez de derrubar o store.
+      if (!state || typeof state !== 'object') return '|malformed';
       const s = state as RendererState & { _v?: number; version?: number };
       const v = s._v ?? s.version ?? '';
-      // QAV P1: campos de estado exibível entram na assinatura — item que
-      // ganha error/status/botName sem progresso NÃO pode ser pulado pelo skip.
-      const act = (state.activity || []).map((a) =>
-        `${a.id ?? a.name}:${a.done ?? 0}:${a.total ?? 0}:${a.type ?? ''}:${a.phase ?? ''}:${a.status ?? ''}:${a.error ? 1 : 0}:${a.botName ?? ''}:${a.queued ? 1 : 0}:${(a.partsState || []).map((p) => p.status || '').join('')}`,
-      ).join(',');
-      const hist = (state.transferHistory || []).length;
-      const log = (state.log || []).length;
+      const activity = Array.isArray(state.activity) ? state.activity : [];
+      const act = activity.map((a) => {
+        if (!a || typeof a !== 'object') return 'null';
+        const parts = Array.isArray(a.partsState) ? a.partsState : [];
+        return `${a.id ?? a.name}:${a.done ?? 0}:${a.total ?? 0}:${a.type ?? ''}:${a.phase ?? ''}:${a.status ?? ''}:${a.error ? 1 : 0}:${a.botName ?? ''}:${a.queued ? 1 : 0}:${parts.map((p) => (p && typeof p === 'object' ? p.status || '' : '')).join('')}`;
+      }).join(',');
+      const hist = Array.isArray(state.transferHistory) ? state.transferHistory.length : 0;
+      const log = Array.isArray(state.log) ? state.log.length : 0;
       return `${v}|${state.status || ''}|${act}|h${hist}|l${log}`;
     }
 
