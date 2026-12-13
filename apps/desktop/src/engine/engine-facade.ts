@@ -114,7 +114,42 @@ export class Engine {
   _transferHistory: TransferEvent[];
   _lastIntegrityResult: IntegrityResult | null;
   _updateStatus: UpdateStatus;
-  _emit(): void { this.onState?.(this.state()); }
+  /** Coalescing window for _emit (named; terminal flush bypasses it). */
+  _emitTimer: ReturnType<typeof setTimeout> | null = null;
+  _emitPending = false;
+  _lastEmitStatus: string | null = null;
+  _emit(statusOverride?: string): void {
+    const status = statusOverride ?? this.status;
+    // Terminal flush only when the status CHANGED into terminal since the
+    // last delivered emit — steady-state emits in a terminal status still
+    // coalesce into the window. Delay bound is the named 150ms either way.
+    if (Engine._isTerminalEmitStatus(status) && status !== this._lastEmitStatus) {
+      this._flushEmit();
+      return;
+    }
+    if (this._emitTimer) { this._emitPending = true; return; }
+    // Leading edge NOW, window armed BEFORE the emit: followers arriving
+    // during onState (reentrant progress) coalesce instead of recursing.
+    this._emitPending = false;
+    this._emitTimer = setTimeout(() => {
+      this._emitTimer = null;
+      if (this._emitPending) this._flushEmit();
+    }, 150);
+    this._lastEmitStatus = this.status;
+    this.onState?.(this.state());
+    if (typeof this._emitTimer.unref === 'function') this._emitTimer.unref();
+  }
+  private _flushEmit(): void {
+    if (this._emitTimer) { clearTimeout(this._emitTimer); this._emitTimer = null; }
+    this._emitPending = false;
+    this._lastEmitStatus = this.status;
+    this.onState?.(this.state());
+  }
+  private static _isTerminalEmitStatus(status: string): boolean {
+    return status === 'desconectado' || status === 'montado'
+      || status === 'aguardando-codigo' || status === 'aguardando-senha'
+      || status === 'aguardando-qr';
+  }
   _fila: Promise<unknown>;
   _qrCancel: QrCancel | null;
   qr: QrPayload | null;
@@ -338,8 +373,8 @@ export class Engine {
     if (this._mountPromise) return this._mountPromise;
     this._mountPromise = this._mountImpl(letter)
       .catch((err: unknown) => { this.log('Erro ao montar:', err instanceof Error ? err.message : String(err)); throw err; })
-      .finally(() => { this._mountPromise = null; this._emit(); });
-    this._emit();
+      .finally(() => { this._mountPromise = null; this._flushEmit(); });
+    this._flushEmit();
     return this._mountPromise;
   }
   _resolveDriveLetter(letter?: string): Promise<void> { return resolveDriveLetter(this, letter); }
