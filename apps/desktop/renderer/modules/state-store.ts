@@ -34,7 +34,11 @@ namespace TeleVaultUI {
     static signatureOf(state: RendererState): string {
       const s = state as RendererState & { _v?: number; version?: number };
       const v = s._v ?? s.version ?? '';
-      const act = (state.activity || []).map((a) => `${a.id ?? a.name}:${a.done ?? 0}:${a.total ?? 0}:${a.type ?? ''}:${a.phase ?? ''}`).join(',');
+      // QAV P1: campos de estado exibível entram na assinatura — item que
+      // ganha error/status/botName sem progresso NÃO pode ser pulado pelo skip.
+      const act = (state.activity || []).map((a) =>
+        `${a.id ?? a.name}:${a.done ?? 0}:${a.total ?? 0}:${a.type ?? ''}:${a.phase ?? ''}:${a.status ?? ''}:${a.error ? 1 : 0}:${a.botName ?? ''}:${a.queued ? 1 : 0}:${(a.partsState || []).map((p) => p.status || '').join('')}`,
+      ).join(',');
       const hist = (state.transferHistory || []).length;
       const log = (state.log || []).length;
       return `${v}|${state.status || ''}|${act}|h${hist}|l${log}`;

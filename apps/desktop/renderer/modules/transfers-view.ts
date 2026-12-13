@@ -263,7 +263,10 @@ namespace TeleVaultUI {
 
     private static _rowSignature(item: TransferActivityItem | TransferHistoryEntry, partSizeMib: number): string {
       const a = item as TransferActivityItem;
-      return `${a.type ?? ''}|${a.phase ?? ''}|${a.done ?? 0}|${a.total ?? 0}|${a.name ?? ''}|${a.paused ? 1 : 0}${a.manualPaused ? 1 : 0}|${a.speedBps ?? 0}|${(a.partsState || []).length}|${item.doneFlag ? 1 : 0}|${partSizeMib}`;
+      // QAV P1/P2: error/status/botName/path/queued + resumo de statuses das
+      // partes — rótulo segue o estado real no tick seguinte, sem rebuild total.
+      const partStatuses = (a.partsState || []).map((p) => p.status || '').join('');
+      return `${a.type ?? ''}|${a.phase ?? ''}|${a.done ?? 0}|${a.total ?? 0}|${a.name ?? ''}|${a.path ?? ''}|${a.status ?? ''}|${a.error ?? ''}|${a.botName ?? ''}|${a.queued ? 1 : 0}|${a.paused ? 1 : 0}${a.manualPaused ? 1 : 0}|${a.speedBps ?? 0}|${partStatuses}|${item.doneFlag ? 1 : 0}|${partSizeMib}`;
     }
 
     private _renderRows(container: HTMLElement, items: Array<TransferActivityItem | TransferHistoryEntry>, state: RendererState): void {
