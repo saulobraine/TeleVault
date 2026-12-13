@@ -20,6 +20,22 @@ const {
   ENC_BLOCK_SIZE,
 } = require('../src/crypto');
 
+// Molde da familia de endurecimento de termino (3ca0368/8153c6e/3d19f33/
+// 6cd9cd5): rm recursivo no Windows pode pegar escrita assentando pos-teste
+// (ENOTEMPTY/EBUSY/EPERM) sob carga. Max 3 tentativas, backoff 50/100ms,
+// erro final propaga. So cleanups recursivos de diretorio usam este helper.
+async function rmWithRetry(dir) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await fsp.rm(dir, { recursive: true, force: true });
+      return;
+    } catch (err) {
+      if (attempt === 2 || !['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(err.code)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
+    }
+  }
+}
+
 function createFakeStorage() {
   let nextMsgId = 1;
   const messages = new Map();
@@ -96,7 +112,7 @@ function httpRequest(port, method, route, body) {
 
 test('UploadCheckpointStore persiste atomicamente em <dir>/<sha256(reqPath)>.json sem vazar fileKey em claro', async (t) => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-unit-'));
-  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rmWithRetry(dir); });
 
   const checkpointDir = path.join(dir, 'checkpoints');
   const store = new UploadCheckpointStore(checkpointDir);
@@ -147,7 +163,7 @@ test('UploadCheckpointStore persiste atomicamente em <dir>/<sha256(reqPath)>.jso
 
 test('UploadCheckpointStore retoma upload na parte 9/10 apos falha transiente e decifra inteiro via GET', async (t) => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-resume-'));
-  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rmWithRetry(dir); });
 
   const idx = new IndexStore(path.join(dir, 'indice.json'));
   idx.load();
@@ -216,7 +232,7 @@ test('UploadCheckpointStore retoma upload na parte 9/10 apos falha transiente e 
 
 test('UploadCheckpointStore retoma da ultima parte confirmada apos reiniciar o DriveServer', async (t) => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-restart-'));
-  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rmWithRetry(dir); });
 
   const indexPath = path.join(dir, 'indice.json');
   const idx = new IndexStore(indexPath);
@@ -286,7 +302,7 @@ test('UploadCheckpointStore retoma da ultima parte confirmada apos reiniciar o D
 
 test('UploadCheckpointStore faz rollback e remove checkpoint no cancelamento explicito (ECONNABORTED)', async (t) => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-cancel-'));
-  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rmWithRetry(dir); });
 
   const idx = new IndexStore(path.join(dir, 'indice.json'));
   idx.load();
@@ -378,7 +394,7 @@ test('UploadCheckpointStore faz rollback e remove checkpoint no cancelamento exp
 
 test('UploadCheckpointStore invalida checkpoint e limpa partes antigas quando arquivo local muda', async (t) => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-changed-'));
-  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rmWithRetry(dir); });
 
   const idx = new IndexStore(path.join(dir, 'indice.json'));
   idx.load();
@@ -438,7 +454,7 @@ test('UploadCheckpointStore invalida checkpoint e limpa partes antigas quando ar
 
 test('UploadCheckpointStore preserva checkpoint em bloqueio de cofre e retoma apos desbloqueio', async (t) => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-lock-'));
-  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rmWithRetry(dir); });
 
   const idx = new IndexStore(path.join(dir, 'indice.json'));
   idx.load();
@@ -495,7 +511,7 @@ test('UploadCheckpointStore preserva checkpoint em bloqueio de cofre e retoma ap
 
 test('UploadCheckpointStore invalida checkpoint quando partSizeMib, totalPlain ou masterKey mudam', async (t) => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-meta-'));
-  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rmWithRetry(dir); });
 
   const idx = new IndexStore(path.join(dir, 'indice.json'));
   idx.load();
@@ -563,7 +579,7 @@ test('UploadCheckpointStore invalida checkpoint quando partSizeMib, totalPlain o
 
 test('perda da resposta apos commit preserva partes referenciadas e retry PUT continua idempotente', async (t) => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-lost-ack-'));
-  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rmWithRetry(dir); });
 
   const idx = new IndexStore(path.join(dir, 'indice.json'));
   idx.load();
