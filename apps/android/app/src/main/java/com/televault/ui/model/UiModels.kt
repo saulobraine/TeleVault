@@ -21,6 +21,9 @@ enum class TransferDirection { Upload, Download }
 
 enum class TransferStatus { Queued, Active, Paused, Completed, Failed, Cancelled }
 
+/** Fase fina do item (P0-1): criptografando e separada de enviando/ativo. */
+enum class TransferPhaseUi { Queued, Encrypting, Sending, Paused, Completed, Failed, Cancelled }
+
 data class TransferItem(
     val id: String,
     val name: String,
@@ -34,6 +37,7 @@ data class TransferItem(
     val partsTotal: Int = 6,
     val startedAt: Long = System.currentTimeMillis(),
     val error: String? = null,
+    val phase: TransferPhaseUi = TransferPhaseUi.Queued,
 )
 
 enum class SyncStatus { Idle, Pending, Syncing, Downloading, Paused, Done, Error }
