@@ -7,6 +7,20 @@ const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
 
+// Termination hardening (familia ENOTEMPTY, molde electron-user-data):
+// rm recursivo sob carga pode correr contra escrita assentando pos-teste;
+// retry nomeado 3x so ENOTEMPTY|EBUSY|EPERM, backoff 50/100ms, erro final propaga.
+function rmrfRetry(p) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { fs.rmSync(p, { recursive: true, force: true }); return; }
+    catch (err) {
+      if (attempt === 2 || !['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(err.code)) throw err;
+      const until = Date.now() + 50 * (attempt + 1);
+      while (Date.now() < until) { /* settle spin: hook stays synchronous */ }
+    }
+  }
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const ctl = { readDelayMs: 0, renameDelayCall: -1, renameDelayMs: 0, renameCalls: 0 };
 const realPromises = fs.promises;
@@ -46,7 +60,7 @@ function tagsOf(parts) {
 
 test('grafias relativa e absoluta do mesmo journal disputam a mesma cadeia em vez de perder entradas', async (t) => {
   const base = fs.mkdtempSync(path.join(process.cwd(), '.tmp-jkey-'));
-  t.after(() => { resetCtl(); fs.rmSync(base, { recursive: true, force: true }); });
+  t.after(() => { resetCtl(); rmrfRetry(base); });
   const absoluteDir = path.join(base, 'checkpoints');
   const relativeDir = `.${path.sep}${path.relative(process.cwd(), absoluteDir)}`;
   resetCtl();
@@ -67,7 +81,7 @@ test('grafias relativa e absoluta do mesmo journal disputam a mesma cadeia em ve
 
 test('caminhos realmente distintos seguem cadeias independentes', async (t) => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-jkey-distinct-'));
-  t.after(() => { resetCtl(); fs.rmSync(base, { recursive: true, force: true }); });
+  t.after(() => { resetCtl(); rmrfRetry(base); });
   const dirA = path.join(base, 'a');
   const dirB = path.join(base, 'b');
   resetCtl();
