@@ -53,9 +53,14 @@ class SyncViewModel(
         val expandedChatId: Long? = null,
         val verifying: Boolean = false,
         val toast: String? = null,
+        /** Bytes reais do indice quando ha sessao; null = sem dado (nao inventar). */
+        val remoteBytes: Long? = null,
     )
 
-    private val _state = MutableStateFlow(State(chats = derivedChats()))
+    private fun derivedBytes(): Long? =
+        runCatching { sessionProvider()?.index?.stats()?.bytes }.getOrNull()
+
+    private val _state = MutableStateFlow(State(chats = derivedChats(), remoteBytes = derivedBytes()))
     val state: StateFlow<State> = _state.asStateFlow()
 
     private var job: Job? = null
