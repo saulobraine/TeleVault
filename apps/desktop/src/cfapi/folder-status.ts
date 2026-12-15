@@ -152,8 +152,11 @@ export class FolderStatusAggregator {
     const timer = setTimeout(() => {
       this._timers.delete(folderPath);
       const inSync = !NOT_IN_SYNC_STATES.has(state);
-      void this._opts.setInSyncState(folderPath, inSync);
-      void this._opts.notifyShellItem(folderPath);
+      // Both calls are fire-and-forget; without a handler a rejection here
+      // (sidecar timeout, path no longer a placeholder, ...) became an
+      // unhandledRejection the crash guard wrote to crash-reports.
+      Promise.resolve(this._opts.setInSyncState(folderPath, inSync)).catch(() => {});
+      Promise.resolve(this._opts.notifyShellItem(folderPath)).catch(() => {});
     }, this._debounceMs);
     this._timers.set(folderPath, timer);
   }

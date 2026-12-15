@@ -16,12 +16,36 @@ import * as brand from '../brand';
 
 export type SidecarSender = (cmd: Record<string, unknown>) => Promise<unknown>;
 
+/** True when the sidecar rejected with ERROR_NOT_A_CLOUD_FILE (0x80070178). */
+export function isNotACloudFileError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes('80070178') || /arquivo n[ãa]o [ée]/i.test(msg) || /not a cloud file/i.test(msg);
+}
+
 export function createFolderStatusCallbacks(
   send: SidecarSender,
+  log?: (...args: unknown[]) => void,
 ): Pick<FolderStatusOptions, 'setInSyncState' | 'notifyShellItem'> {
+  // FolderStatusAggregator fires these without awaiting, so an unhandled
+  // rejection here reached the crash guard as UNHANDLED REJECTION
+  // (CfSetInSyncState ... 0x80070178). The not-a-cloud-file outcome is expected
+  // and warned at most once per path per minute; everything else propagates.
+  const warnedAt = new Map<string, number>();
+  const warnOnce = (key: string): void => {
+    const now = Date.now();
+    if (now - (warnedAt.get(key) ?? 0) < 60_000) return;
+    if (warnedAt.size >= 1024) warnedAt.delete(warnedAt.keys().next().value as string);
+    warnedAt.set(key, now);
+    log?.('CfApi: setInSyncState ignorado (não é placeholder):', key);
+  };
   return {
     setInSyncState: async (folderPath, inSync) => {
-      await send({ action: 'setInSyncState', path: folderPath, state: inSync ? 1 : 2 });
+      try {
+        await send({ action: 'setInSyncState', path: folderPath, state: inSync ? 1 : 2 });
+      } catch (err) {
+        if (!isNotACloudFileError(err)) throw err;
+        warnOnce(folderPath.replace(/\\/g, '/'));
+      }
     },
     notifyShellItem: async (folderPath) => {
       await send({ action: 'notifyShellItem', path: folderPath, isDir: true });
