@@ -9,14 +9,14 @@
 import fs = require('node:fs');
 import path = require('node:path');
 
-const DEFAULT_RETENTION_DAYS = 14;
+const DEFAULT_RETENTION_DAYS = 3;
 
 export interface FileLoggerOptions {
   /** Directory that holds `*.log` files. */
   logDir: string;
   /** Basename prefix, e.g. 'main' -> main-2026-12-04.log */
   prefix?: string;
-  /** How many daily files to keep. Default 14. */
+  /** How many daily files to keep. Default 3. */
   retentionDays?: number;
   /** Injected clock so tests can cross day boundaries. */
   now?: () => Date;
@@ -166,7 +166,13 @@ export class FileLogger {
   /** Deletes daily files older than the retention window. */
   prune(): void {
     try {
-      const cutoff = this._now().getTime() - this._retentionDays * 86_400_000;
+      // Day-granular cutoff: exactly `retentionDays` daily files survive (today
+      // plus the previous retentionDays-1), independent of the hour. A
+      // now-minus-N-days cutoff kept an extra file just after midnight and
+      // dropped one at noon for the same window.
+      const now = this._now();
+      const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const cutoff = todayMidnight - (this._retentionDays - 1) * 86_400_000;
       for (const name of fs.readdirSync(this._dir)) {
         this._pruneOne(name, cutoff);
       }

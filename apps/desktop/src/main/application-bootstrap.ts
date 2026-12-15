@@ -109,7 +109,7 @@ export class ApplicationBootstrap {
 
       // Diagnostics must exist before anything else can fail.
       const logDir = path.join(this._dataDir, 'logs');
-      this._logger = new FileLogger({ logDir, prefix: 'main', retentionDays: 14 });
+      this._logger = new FileLogger({ logDir, prefix: 'main', retentionDays: 3 });
       for (const line of this._earlyStartupLogs.splice(0)) this._log(line);
       try { this._clearStartupFallback(); } catch { /* fallback cleanup is best-effort */ }
       this._sweepStaleStartupDiagnostics();
