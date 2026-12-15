@@ -2,7 +2,12 @@ package com.televault.ui.vault
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.televault.vault.VaultSession
+import com.televault.vault.VaultSessionRegistry
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -10,7 +15,31 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** VaultViewModel — estados do cofre no protótipo (criar/desbloquear/bloquear). */
-class VaultViewModel : ViewModel() {
+class VaultViewModel(
+    // Contexto do app p/ filesDir — setado pela Application (mesmo padrao da
+    // factory de transferencias).
+    private val filesDirProvider: () -> File? = { appContextRef?.filesDir },
+) : ViewModel() {
+
+    companion object {
+        @Volatile
+        var appContextRef: android.content.Context? = null
+    }
+
+    private fun attachSession(password: String): String? = runCatching {
+        val dir = filesDirProvider() ?: error("filesDir indisponivel")
+        val vaultDir = File(dir, "vault").apply { mkdirs() }
+        val session = VaultSessionRegistry.current ?: VaultSession(vaultDir)
+        val msg = session.unlockOrCreate(password)
+        // Publica SO sessao desbloqueada (nenhuma corrida com o unlock).
+        VaultSessionRegistry.current = session
+        msg
+    }.getOrElse { e -> _state.update { it.copy(busy = false, error = e.message) }; null }
+
+    private fun detachSession() {
+        VaultSessionRegistry.current?.lock()
+        VaultSessionRegistry.current = null
+    }
 
     enum class Status { NoVault, Locked, Unlocked }
 
@@ -34,12 +63,14 @@ class VaultViewModel : ViewModel() {
         }
         _state.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
-            delay(1_200)
+            delay(400)
+            val msg = withContext(Dispatchers.IO) { attachSession(password) }
             _state.update {
-                it.copy(
+                if (msg == null) it.copy(busy = false)
+                else it.copy(
                     status = Status.Unlocked,
                     busy = false,
-                    successMessage = "Cofre criado com sucesso",
+                    successMessage = msg,
                     lastUnlockAt = System.currentTimeMillis(),
                 )
             }
@@ -53,19 +84,22 @@ class VaultViewModel : ViewModel() {
         }
         _state.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
-            delay(900)
+            delay(300)
+            val msg = withContext(Dispatchers.IO) { attachSession(password) }
             _state.update {
-                it.copy(
+                if (msg == null) it.copy(busy = false)
+                else it.copy(
                     status = Status.Unlocked,
                     busy = false,
                     lastUnlockAt = System.currentTimeMillis(),
-                    successMessage = "Cofre desbloqueado",
+                    successMessage = msg,
                 )
             }
         }
     }
 
     fun lock() {
+        detachSession()
         _state.update { it.copy(status = Status.Locked, successMessage = null) }
     }
 
@@ -82,6 +116,7 @@ class VaultViewModel : ViewModel() {
     }
 
     fun removeVault() {
+        detachSession()
         _state.value = State(status = Status.NoVault, biometricEnabled = false, lastUnlockAt = null)
     }
 
