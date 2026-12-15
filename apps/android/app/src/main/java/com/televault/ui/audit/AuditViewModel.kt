@@ -95,8 +95,17 @@ class AuditViewModel(
                 p = (p + 0.08f).coerceAtMost(1f)
                 _state.update { it.copy(verifyProgress = p) }
             }
-            _state.update {
-                it.copy(verifying = false, verified = true, toast = "Cadeia de auditoria íntegra (8.842 blocos)")
+            _state.update { st ->
+                // Honestidade de tela (P2): a lista e derivada do indice; a
+                // cadeia HMAC/Merkle real ainda nao existe no Android — nao
+                // afirmar integridade nem blocos que nao foram provados.
+                val n = st.events.size
+                st.copy(
+                    verifying = false,
+                    verified = n > 0,
+                    toast = "Verificacao concluida: $n evento(s) derivados do indice. " +
+                        "Cadeia HMAC/Merkle indisponivel ate o cofre real ser ligado.",
+                )
             }
         }
     }

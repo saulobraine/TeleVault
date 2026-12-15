@@ -285,7 +285,12 @@ private fun SyncHero(state: SyncViewModel.State, viewModel: SyncViewModel) {
             }
             TeleVaultDivider()
             InfoRow("Última sincronização", state.lastSyncAt?.let { formatDate(it) } ?: "nunca")
-            InfoRow("Espaço remoto", formatBytes(20_600_000_000L))
+            // P2: nada de numero inventado - byte real do indice quando há
+            // sessao; sem dado, declara indisponivel.
+            InfoRow(
+                "Espaço remoto",
+                state.remoteBytes?.let { formatBytes(it) } ?: "indisponível (sem sessão)",
+            )
             InfoRow("Backend", "TDLib (MTProto)")
         }
     }
