@@ -93,7 +93,7 @@ export async function resumeSession(engine: Engine): Promise<boolean> {
   engine.log('Entrando com o login salvo...');
   if (engine.status !== 'montado') engine.status = 'reconectando';
   engine._emit();
-  await engine._triggerAutoMount().catch(() => {});
+  void engine._triggerAutoMount().catch(() => {});
   for (let attempt = 0; engine._shouldKeepReconnecting(); attempt++) {
     const outcome = await engine._attemptReconnectStep(attempt);
     if (outcome === 'connected') return true;
@@ -133,8 +133,10 @@ export async function afterLoginFlow(engine: Engine): Promise<void> {
   await engine._startServer();
   engine._iniciarTimers();
   engine._emit();
-  engine._triggerVfsDrain();
-  await engine._triggerAutoMount();
+  if (!engine._mountPromise && engine.status !== 'montado' && !engine.onLoggedIn) {
+    engine._triggerVfsDrain();
+  }
+  void engine._triggerAutoMount().catch(() => {});
 }
 
 export async function loadInitialIndex(engine: Engine, fresh: boolean): Promise<void> {

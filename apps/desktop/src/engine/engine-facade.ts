@@ -104,6 +104,9 @@ export class Engine {
 
   user: EngineUser | null;
   _mountPromise: Promise<unknown> | null;
+  _resumePromise: Promise<boolean> | null;
+  _indexLoadPromise: Promise<void> | null;
+  _postMountStabilizationMs?: number;
   _backupTimer: ReturnType<typeof setTimeout> | null;
   /** P2 persistencia final: teto do adiamento do backup (primeira mudanca pendente). */
   _backupDeadlineTimer: ReturnType<typeof setTimeout> | null;
@@ -193,6 +196,8 @@ export class Engine {
     this.server = null;
     this.user = null;
     this._mountPromise = null;
+    this._resumePromise = null;
+    this._indexLoadPromise = null;
     this._backupTimer = null;
     this._backupDeadlineTimer = null;
     this._backupPendingSince = null;
@@ -300,7 +305,11 @@ export class Engine {
   cancelQr(): void { cancelQrFlow(this); }
   _shouldKeepReconnecting(): boolean { return this.status === 'reconectando' || (this.status === 'montado' && !this.user); }
   _attemptReconnectStep(attempt: number): Promise<'revoked' | 'stopped' | 'connected' | 'retry'> { return attemptReconnectStep(this, attempt); }
-  resume(): Promise<boolean> { return resumeSession(this); }
+  resume(): Promise<boolean> {
+    if (this._resumePromise) return this._resumePromise;
+    this._resumePromise = resumeSession(this).finally(() => { this._resumePromise = null; });
+    return this._resumePromise;
+  }
   pararReconexao(): void {
     if (this.status !== 'reconectando') return;
     this.status = 'desconectado';
@@ -330,7 +339,11 @@ export class Engine {
   _afterLogin(): Promise<void> { return afterLoginFlow(this); }
   private _isConnectedAndUnlocked(): boolean { return Boolean(this.tg && (this.status === 'conectado' || this.status === 'montado') && this.vaultStatus() === 'desbloqueado'); }
   _triggerVfsDrain(): void { if (this._isConnectedAndUnlocked() && this.server?.port) void this.vfsDrainer.trigger(); }
-  _loadIndex(fresh: boolean): Promise<void> { return loadInitialIndex(this, fresh); }
+  _loadIndex(fresh: boolean): Promise<void> {
+    if (this._indexLoadPromise) return this._indexLoadPromise;
+    this._indexLoadPromise = loadInitialIndex(this, fresh).finally(() => { this._indexLoadPromise = null; });
+    return this._indexLoadPromise;
+  }
   _applyInitialRemote(remote: FindIndexResult, hasLocal: boolean): Promise<void> { return applyInitialRemoteIndex(this, remote, hasLocal); }
 
   _arqBase(): string { return this.syncCoordinator.baseIndexPath(); }

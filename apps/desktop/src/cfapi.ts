@@ -64,8 +64,26 @@ export class CfApiManager {
   async start(): Promise<void> {
     await this.launchSidecar();
     await this.waitForReady(5000);
+    this.warmPlaceholderCache();
     await this.registerSyncRoot();
+    this.warmPlaceholderCache();
     this.config.log('CfApi manager started, SyncRoot registered');
+  }
+
+  /** Pre-warm root placeholder listing in memory before SyncRoot registration. */
+  warmPlaceholderCache(): void {
+    try {
+      const nodes = this.config.indexStore.list('/');
+      const entries = nodes
+        .map(toFetchPlaceholderEntry)
+        .filter((entry) => entry.name.length > 0) as unknown[];
+      const now = Date.now();
+      for (const key of ['|', '|*', '/|', '/|*']) {
+        this._fetchPlaceholdersCache.set(key, { at: now, entries });
+      }
+    } catch {
+      // Best-effort warmup; live RPCs will still query indexStore if needed.
+    }
   }
 
   /** Read-only probe mode: initialize an in-process root path, never register/disconnect a SyncRoot. */
@@ -285,11 +303,21 @@ export class CfApiManager {
       inflight = (async () => {
         const targetDir = normalizeIndexDir(msg.dir);
         const nodes = this.config.indexStore.list(targetDir);
-        return {
-          entries: nodes
-            .map(toFetchPlaceholderEntry)
-            .filter((entry) => entry.name.length > 0 && matchesWildcardPattern(entry.name, msg.pattern)) as unknown[],
-        };
+        const entries: unknown[] = [];
+        const chunkSize = 2000;
+        for (let i = 0; i < nodes.length; i += chunkSize) {
+          const end = Math.min(i + chunkSize, nodes.length);
+          for (let j = i; j < end; j++) {
+            const entry = toFetchPlaceholderEntry(nodes[j]);
+            if (entry.name.length > 0 && matchesWildcardPattern(entry.name, msg.pattern)) {
+              entries.push(entry);
+            }
+          }
+          if (end < nodes.length) {
+            await new Promise<void>((resolve) => setImmediate(resolve));
+          }
+        }
+        return { entries };
       })().catch((err: unknown) => ({
         entries: [] as unknown[],
         error: err instanceof Error ? err.message : String(err),

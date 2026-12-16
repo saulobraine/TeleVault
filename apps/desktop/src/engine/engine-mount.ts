@@ -139,6 +139,21 @@ function isMountInvalidated(engine: Engine, statusBefore: string): boolean {
     || (statusBefore !== 'desconectado' && engine.status === 'desconectado');
 }
 
+const POST_MOUNT_STABILIZATION_MS = 3000;
+
+function schedulePostMountVfsDrain(engine: Engine): void {
+  const stabilizationMs = engine._postMountStabilizationMs ?? POST_MOUNT_STABILIZATION_MS;
+  if (stabilizationMs <= 0) {
+    engine._triggerVfsDrain();
+    return;
+  }
+  setTimeout(() => {
+    if (!engine._parando && engine.status === 'montado') {
+      engine._triggerVfsDrain();
+    }
+  }, stabilizationMs).unref?.();
+}
+
 export async function mountDriveImpl(engine: Engine, letter?: string): Promise<unknown> {
   await engine._ensureServerForMount();
   if (engine.vaultStatus() !== 'desbloqueado') {
@@ -162,7 +177,7 @@ export async function mountDriveImpl(engine: Engine, letter?: string): Promise<u
     engine.status = 'montado';
     engine.log(`Pasta sincronizada montada em ${engine._nativeMount.syncRootPath} (modo nativo).`);
     engine._emit();
-    engine._triggerVfsDrain();
+    schedulePostMountVfsDrain(engine);
     return engine.state();
   }
 
