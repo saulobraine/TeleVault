@@ -21,7 +21,15 @@ export function createFolderStatusCallbacks(
 ): Pick<FolderStatusOptions, 'setInSyncState' | 'notifyShellItem'> {
   return {
     setInSyncState: async (folderPath, inSync) => {
-      await send({ action: 'setInSyncState', path: folderPath, state: inSync ? 1 : 2 });
+      try {
+        await send({ action: 'setInSyncState', path: folderPath, state: inSync ? 1 : 2 });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/80070178|not a cloud file|não é um arquivo em nuvem/i.test(msg)) {
+          return;
+        }
+        throw err;
+      }
     },
     notifyShellItem: async (folderPath) => {
       await send({ action: 'notifyShellItem', path: folderPath, isDir: true });
