@@ -31,6 +31,9 @@ export const DEFAULT_TUNING = {
   increaseFactor: 1.5,
   decayFactor: 0.5,
   decayEvery: 10,
+  // Timeout por parte MTProto (SaveFilePart). Default = PART_SEND_TIMEOUT_MS
+  // historico de upload-helpers.ts; configuravel p/ links lentos.
+  partSendTimeoutMs: 45000,
   // ponytail: noop proposital — o wiring injeta o logger via options.log do Engine.
   // console.log aqui derruba a GUI empacotada (EPIPE, AGENTS.md §7). Upgrade: injetar logger real ao montar o Tuning.
   log: () => undefined,
@@ -158,6 +161,7 @@ export function resolveTuning(raw: unknown): Tuning {
     increaseFactor: clamp(r.increaseFactor, 1, 10, DEFAULT_TUNING.increaseFactor),
     decayFactor: clamp(r.decayFactor, 0, 1, DEFAULT_TUNING.decayFactor),
     decayEvery: clamp(r.decayEvery, 1, 100, DEFAULT_TUNING.decayEvery),
+    partSendTimeoutMs: clamp(r.partSendTimeoutMs, 5000, 300000, DEFAULT_TUNING.partSendTimeoutMs),
   };
   // Gate invariants: start >= min, max >= flood >= min.
   t.startIntervalMs = Math.max(t.startIntervalMs, t.minIntervalMs);

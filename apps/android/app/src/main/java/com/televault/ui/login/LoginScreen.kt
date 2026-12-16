@@ -561,6 +561,7 @@ private fun CountryPickerDialog(
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
+        shape = TeleVaultShapes.Medium,
         onDismissRequest = onDismiss,
         title = { Text("País do número") },
         text = {
@@ -604,6 +605,7 @@ private fun TwoFactorDialog(
 ) {
     var visible by rememberSaveable { mutableStateOf(false) }
     AlertDialog(
+        shape = TeleVaultShapes.Medium,
         onDismissRequest = onCancel,
         title = { Text("Autenticação de dois fatores") },
         text = {

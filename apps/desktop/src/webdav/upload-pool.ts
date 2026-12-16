@@ -81,6 +81,10 @@ function createUploadSlot(): UploadSlot {
 
 export class UploadPool {
   maxUploads: number;
+  /** Logs2 item 2: logger opcional de espera de fila (grant imediato não loga). */
+  log?: (...args: unknown[]) => void;
+  /** Limiar (ms) do aviso único de estacionado; default 30s. Sobrescrevível em teste. */
+  parkedWarnMs = 30_000;
   private _slots: UploadSlot[];
   private _queue: Array<(slot: UploadSlot) => void>;
   private _waiters: Map<Promise<UploadSlot>, (slot: UploadSlot) => void>;
@@ -94,6 +98,20 @@ export class UploadPool {
     this._queue = [];
     this._waiters = new Map();
     this._onActivity = onActivity;
+  }
+
+  private _queueDepth(): number {
+    return this._cryptoQueue.length + this._pausedQueue.length + this._sendWaiters.length + this._queue.length;
+  }
+
+  private _armParkedWarn(startedAt: number, fila: number, kind: string): void {
+    if (!this.log) return;
+    const warnAfter = Math.max(1, this.parkedWarnMs);
+    const timer = setTimeout(() => {
+      this.log?.(`[pool] estacionado ${kind} waitMs=${Date.now() - startedAt} fila=${fila}`);
+    }, warnAfter);
+    if (typeof timer.unref === 'function') timer.unref();
+    void startedAt;
   }
 
   /** Crypto license ceiling: 2x transfers (encrypt-only concurrency). */
@@ -132,6 +150,8 @@ export class UploadPool {
       this._cryptoInFlight++;
       return Promise.resolve(idempotentCryptoRelease(this));
     }
+    const startedAt = Date.now();
+    this._armParkedWarn(startedAt, this._queueDepth(), 'acquireCrypto');
     return new Promise<() => void>((resolve, reject) => {
       let settled = false;
       let offCancel: (() => void) | null = null;
@@ -140,6 +160,8 @@ export class UploadPool {
         settled = true;
         if (offCancel) offCancel();
         this._cryptoInFlight++;
+        const waitMs = Date.now() - startedAt;
+        if (waitMs > 0) this.log?.(`[pool] acquireCrypto grant waitMs=${waitMs} fila=${this._queueDepth()}`);
         resolve(idempotentCryptoRelease(this));
       };
       if (isCancelled && typeof isCancelled.onCancel === 'function') {
@@ -209,11 +231,13 @@ export class UploadPool {
    * Wakes on release()/setLimit() increase. Cancellable via removePaused().
    */
   async acquireSendSlot(isCancelled?: IsCancelledFn): Promise<UploadSlot> {
+    const startedAt = Date.now();
     if (this._slots.length < this.maxUploads && this._pausedQueue.length === 0 && this._sendWaiters.length === 0) {
       const slot = createUploadSlot();
       this._slots.push(slot);
       return slot;
     }
+    this._armParkedWarn(startedAt, this._queueDepth(), 'acquireSendSlot');
     // Safety net (composition): with _hasWindow reserving the send turn at
     // license time this waits rarely; it closes the bound at park time for
     // any admission path that did not reserve a window. Overflow waits FIFO
@@ -224,11 +248,13 @@ export class UploadPool {
       if (this._slots.length < this.maxUploads && this._pausedQueue.length === 0) {
         const slot = createUploadSlot();
         this._slots.push(slot);
+        const waitMs = Date.now() - startedAt;
+        if (waitMs > 0) this.log?.(`[pool] acquireSendSlot grant waitMs=${waitMs} fila=${this._queueDepth()}`);
         return slot;
       }
     }
     return new Promise<UploadSlot>((resolve, reject) => {
-      const entry = { grant: (slot: UploadSlot) => resolve(slot), isCancelled };
+      const entry = { grant: (slot: UploadSlot) => { const w = Date.now() - startedAt; if (w > 0) this.log?.(`[pool] acquireSendSlot grant waitMs=${w} fila=${this._queueDepth()}`); resolve(slot); }, isCancelled };
       this._pausedQueue.push(entry);
       if (isCancelled && typeof isCancelled.onCancel === 'function') {
         isCancelled.onCancel(() => {

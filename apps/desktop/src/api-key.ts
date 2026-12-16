@@ -115,9 +115,4 @@ export function resolveApiCredentials(config: Record<string, unknown> | null | u
   return defaultStore.resolve(config);
 }
 
-// Compatibility aliases
-export const obterCredenciaisApi = resolveApiCredentials;
-export const validarCredenciaisApi = validateApiCredentials;
-export const lerChaveEmbutida = resolveApiCredentials;
-
 export { ApiCredentials, ApiCredentialsStore };

@@ -94,8 +94,19 @@ class TDLibTelegramPort(
     private var savedChannelId: Long? = savedDriveChatId
     private var driveChatId: Long? = savedDriveChatId
 
-    /** Arquivo temporário pendente criado por [uploadPart], consumido por [sendMedia]. */
-    private val pendingUploads = mutableMapOf<Long, File>()
+    /** Arquivo temporário pendente criado por [uploadPart], consumido por [sendMedia].
+     *  Teto/TTL de sessao: entrada mais velha que 30min e expurgada (arquivo
+     *  apagado) no proximo uploadPart — upload abandonado nao vaza disco/RAM. */
+    private val pendingUploads = mutableMapOf<Long, Pair<File, Long>>()
+    private val pendingTtlMs = 30L * 60_000L
+
+    private fun purgeStaleUploads(nowMs: Long = System.currentTimeMillis()) {
+        val stale = pendingUploads.entries.filter { nowMs - it.value.second > pendingTtlMs }
+        stale.forEach { (msgId, pair) ->
+            pendingUploads.remove(msgId)
+            runCatching { pair.first.delete() }
+        }
+    }
 
     init {
         // tdjni é carregado pela própria classe Client (static block).
@@ -408,10 +419,11 @@ class TDLibTelegramPort(
         // Sem saveFilePart no TDLib: acumula o chunk em arquivo temporário
         // indexado por msgId; sendMedia envia o arquivo. partIndex é
         // registrado no nome para preservar a ordem de chamadores antigos.
+        purgeStaleUploads()
         val dir = File(filesDirectory, "uploads").apply { mkdirs() }
         val temp = pendingUploads.getOrPut(msgId) {
-            File(dir, "part-$msgId.bin").apply { writeBytes(ByteArray(0)) }
-        }
+            File(dir, "part-$msgId.bin").apply { writeBytes(ByteArray(0)) } to System.currentTimeMillis()
+        }.first
         synchronized(temp) {
             temp.appendBytes(bytes)
         }
@@ -428,7 +440,7 @@ class TDLibTelegramPort(
             is TdApi.InputFile -> fileHandle
             is File -> TdApi.InputFileLocal(fileHandle.absolutePath)
             is Long -> {
-                val temp = pendingUploads.remove(fileHandle)
+                val temp = pendingUploads.remove(fileHandle)?.first
                     ?: throw IllegalArgumentException("fileHandle=$fileHandle sem upload pendente")
                 TdApi.InputFileLocal(temp.absolutePath)
             }
@@ -447,7 +459,7 @@ class TDLibTelegramPort(
                 TdApi.FormattedText(caption.take(1024), emptyArray()),
             ),
         ))
-        (fileHandle as? Long)?.let { pendingUploads.remove(it)?.delete() }
+        (fileHandle as? Long)?.let { pendingUploads.remove(it)?.first?.delete() }
         return toTgMessage(message)
     }
 

@@ -116,7 +116,17 @@ test('watcher: cross-directory rename emits rename and no delete for the old pat
   watcher.start();
   try {
     fs.renameSync(path.join(root, 'dirA', 'a.txt'), path.join(root, 'dirB', 'a.txt'));
-    await sleep(700);
+    // QA5 hardening (P2 Bastion, irmao do :132 endurecido): esperar o EVENTO
+    // rename por condicao, nao sleep(700) fixo. O pareamento create/delete
+    // vence em _windowMs=250 do RenamePairer (watcher.ts:74,98): sob carga o
+    // classify da chegada atrasava alem da janela e saia create+delete.
+    // O poll nao alarga a janela do produto — observa ate o rename assentar
+    // ou o teto nomeado estourar com o estado cru no assert.
+    {
+      const deadline = Date.now() + 3000;
+      while (!events.some((e) => e.kind === 'rename') && Date.now() < deadline) await sleep(10);
+      await sleep(20);
+    }
     const renames = events.filter((e) => e.kind === 'rename');
     const deletes = events.filter((e) => e.kind === 'delete');
     assert.equal(renames.length, 1, `expected one rename, got ${JSON.stringify(events)}`);
@@ -140,7 +150,16 @@ test('watcher: arquivo movido de fora para a raiz chega como create sem exigir r
   const target = path.join(root, 'root.txt');
   fs.renameSync(source, target);
   manual.notify(root, 'root.txt');
-  await sleep(60);
+  // QA5 hardening (P2 Bastion): wait for the create EVENT, not a fixed 60ms.
+  // The watcher debounces 15ms then classifies async (stat+placeholder);
+  // under suite load that chain outlasts 60ms and the assert read the
+  // racing instant (observed ['change'] once). Poll on the event with a
+  // named ceiling; the exact ['create'] assert below is unchanged.
+  {
+    const deadline = Date.now() + 2000;
+    while (events.length === 0 && Date.now() < deadline) await sleep(10);
+    await sleep(20);
+  }
 
   assert.deepEqual(events.map((event) => event.kind), ['create']);
   assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));

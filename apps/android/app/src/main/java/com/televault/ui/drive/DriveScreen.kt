@@ -237,6 +237,9 @@ fun DriveScreen(
                         state.viewMode == DriveViewModel.ViewMode.Grid -> DriveGrid(
                             items = items,
                             selected = state.selectedIds,
+                            // FAB sobrepoe o conteudo por desenho do Scaffold; reserva
+                            // o espaco dele (56dp + 16dp) p/ o ultimo item nao ficar sob o FAB.
+                            bottomReserveDp = if (!state.inSelection && !state.searchActive) 72.dp else 0.dp,
                             columns = when {
                                 screenWidth >= 840.dp -> 4
                                 screenWidth >= 600.dp -> 3
@@ -269,6 +272,7 @@ fun DriveScreen(
                         else -> DriveList(
                             items = items,
                             selected = state.selectedIds,
+                            bottomReserveDp = if (!state.inSelection && !state.searchActive) 72.dp else 0.dp,
                             onClick = { item ->
                                 if (state.inSelection) viewModel.toggleSelection(item.id)
                                 else handleOpen(item, viewModel, onOpenFolder, onOpenPreview)
@@ -325,6 +329,7 @@ fun DriveScreen(
             },
             dismissButton = { TextButton(onClick = { pendingDelete = false }) { Text("Cancelar") } },
             containerColor = TeleVaultColors.Surface,
+            shape = TeleVaultShapes.Medium,
         )
     }
 }
@@ -522,6 +527,7 @@ private fun TreeRow(
 private fun DriveGrid(
     items: List<DriveItem>,
     selected: Set<String>,
+    bottomReserveDp: androidx.compose.ui.unit.Dp = 0.dp,
     columns: Int,
     onClick: (DriveItem) -> Unit,
     onLongClick: (DriveItem) -> Unit,
@@ -540,7 +546,14 @@ private fun DriveGrid(
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
-        contentPadding = PaddingValues(TeleVaultSpacing.ScreenPadding),
+        // ponytail: reserva inferior p/ FAB; subir p/ Scaffold PaddingValues quando
+        // o chrome centralizar a reserva (hoje so o Drive tem FAB).
+        contentPadding = PaddingValues(
+            start = TeleVaultSpacing.ScreenPadding,
+            top = TeleVaultSpacing.ScreenPadding,
+            end = TeleVaultSpacing.ScreenPadding,
+            bottom = TeleVaultSpacing.ScreenPadding + bottomReserveDp,
+        ),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
@@ -611,7 +624,9 @@ private fun GridCard(
             ) {
                 ItemActionMenu(
                     item = item,
-                    buttonModifier = Modifier.size(26.dp),
+                    // Icone visivel 26dp (tamanho do botao default), alvo de
+                    // toque 48dp via size(48dp) no IconButton (sem redesenho).
+                    buttonModifier = Modifier.size(48.dp),
                     onOpen = { onOpenItem(item) },
                     onDownload = { onDownloadItem(item) },
                     onShare = { onShareItem(item) },
@@ -648,6 +663,7 @@ private fun GridCard(
 private fun DriveList(
     items: List<DriveItem>,
     selected: Set<String>,
+    bottomReserveDp: androidx.compose.ui.unit.Dp = 0.dp,
     onClick: (DriveItem) -> Unit,
     onLongClick: (DriveItem) -> Unit,
     onRename: (DriveItem, String) -> Unit,
@@ -665,7 +681,12 @@ private fun DriveList(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(TeleVaultSpacing.ScreenPadding),
+        contentPadding = PaddingValues(
+            start = TeleVaultSpacing.ScreenPadding,
+            top = TeleVaultSpacing.ScreenPadding,
+            end = TeleVaultSpacing.ScreenPadding,
+            bottom = TeleVaultSpacing.ScreenPadding + bottomReserveDp,
+        ),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         items(items, key = { it.id }) { item ->
@@ -794,6 +815,7 @@ private fun ItemInfoDialog(item: DriveItem, onDismiss: () -> Unit) {
             TextButton(onClick = onDismiss) { Text("OK") }
         },
         containerColor = TeleVaultColors.Surface,
+        shape = TeleVaultShapes.Medium,
     )
 }
 
@@ -814,6 +836,7 @@ fun TextPromptDialog(
         confirmButton = { TextButton(onClick = { onConfirm(value) }, enabled = value.isNotBlank()) { Text(confirmLabel) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
         containerColor = TeleVaultColors.Surface,
+        shape = TeleVaultShapes.Medium,
     )
 }
 

@@ -12,7 +12,6 @@ import { runCommand } from '../../mount/win-process';
 import {
   handleFileContextAction,
   handleNvmeCacheClear,
-  handleNvmeCacheStats,
 } from './drive-actions';
 import { handleUploadArquivos } from './upload-actions';
 import {
@@ -33,8 +32,6 @@ import {
   handleCheckForUpdates,
   handleInstallUpdate,
   handleEscolherSyncRoot,
-  handleAutoStartState,
-  handleAutoStartApply,
   handleListarArquivos,
   handleCriarPastaDrive,
   handleForceLocalCloudSync,
@@ -170,8 +167,19 @@ export function registerEnveloped<T>(
 /** Handlers that already return `{ ok, ... }` keep their contract; anything else gets wrapped. */
 function toEnvelope(value: unknown): { ok: boolean; data?: unknown; error?: string } {
   if (value && typeof value === 'object' && typeof (value as { ok?: unknown }).ok === 'boolean') {
-    const { ok: success, error, ...rest } = value as { ok: boolean; error?: string } & Record<string, unknown>;
-    if (!success) return error ? { ok: false, error } : { ok: false };
+    const { ok: success, error, ...rest } = value as { ok: boolean; error?: string; uploaded?: number; failed?: string[]; errors?: string[] } & Record<string, unknown>;
+    // Logs2 A1: ok:false com agregado (uploadArquivos) propaga a causa-raiz
+    // como error legível E mantém uploaded/failed/errors no envelope — o
+    // renderer exibe a causa, nunca 'Operação falhou.' genérico.
+    if (!success) {
+      const errors = Array.isArray(rest.errors) ? rest.errors : undefined;
+      const cause = error || (errors && errors.length > 0 ? errors[0] : undefined);
+      return {
+        ok: false,
+        ...(cause ? { error: cause } : {}),
+        data: { uploaded: rest.uploaded, failed: rest.failed, errors: rest.errors },
+      };
+    }
     return { ok: true, data: rest };
   }
   return ok(value);
@@ -213,7 +221,6 @@ export function setupIpcHandlers(
   register('senha', async (pw: string) => handleSenha(ctx, pw));
   register('qrIniciar', async () => handleQrIniciar(ctx));
   register('qrCancelar', async () => { await handleQrCancelar(ctx); return; });
-  register('pararReconexao', async () => { await handlePararReconexao(ctx); return; });
   register('stopReconnect', async () => { await handlePararReconexao(ctx); return; });
 
   // Previews
@@ -315,12 +322,7 @@ export function setupIpcHandlers(
   // SyncRoot folder picker (native CfApi mode)
   register('escolherSyncRoot', async () => handleEscolherSyncRoot(ctx));
 
-  // Auto-start
-  register('autoStartState', async () => handleAutoStartState(ctx));
-  register('autoStartApply', async (enabled: boolean) => handleAutoStartApply(ctx, enabled));
-
   // Drive context menu & NVMe cache
-  register('nvmeCacheStats', async () => handleNvmeCacheStats(ctx));
   register('nvmeCacheClear', async () => handleNvmeCacheClear(ctx));
   register('fileContextAction', async (payload: { action?: unknown; path?: unknown }) =>
     handleFileContextAction(ctx, payload));

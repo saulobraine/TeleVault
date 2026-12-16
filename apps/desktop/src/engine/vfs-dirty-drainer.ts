@@ -241,7 +241,9 @@ export class VfsDirtyDrainer {
       this._retryTimer = null;
       void this.trigger();
     }, delayMs);
-    if (typeof this._retryTimer.unref === 'function') this._retryTimer.unref();
+    // Ref'ed on purpose (fix #151 family): after a failed refill this timer
+    // can be the only live handle; unref lets the loop drain and the test
+    // worker dies cancelledByParent instead of observing the retry.
   }
 
   private _targetConcurrency(): number {

@@ -1,6 +1,20 @@
 'use strict';
 
-const test = require('node:test');
+const { test, beforeEach, afterEach } = require('node:test');
+
+// Rastreio de termino (molde 91abae3 cli-upload-core, P2 homologacao TerminoLogs):
+// se o runner morrer no meio do arquivo (assinatura de termino sem stack),
+// o stderr nomeia o ultimo teste executado/iniciado. So escreve — exit code
+// e handles intocados, zero assert/semantica alterados.
+let ultimoTeste = '(nenhum)';
+beforeEach((t) => { ultimoTeste = t.name; });
+afterEach((t) => {
+  ultimoTeste = t.name;
+  process.stderr.write(`[electron-user-data] ultimo teste: ${t.name}\n`);
+});
+process.on('exit', () => {
+  process.stderr.write(`[electron-user-data] saida do processo; ultimo teste: ${ultimoTeste}\n`);
+});
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -134,9 +148,24 @@ test('fsutil profile probe is tri-state and errors/status ambiguity fail closed'
   assert.equal(timedOut, process.platform === 'win32' ? 'unknown' : 'safe-local');
 });
 
+// Termination hardening (QA5): sync rm under suite load can race a still
+// settling async write in the temp tree (ENOTEMPTY/EBUSY on Windows) and
+// fail the file hook instead of the test. Bounded named retry inside the
+// (sync) hook; non-transient errors still throw.
+function rmrfRetry(p) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { fs.rmSync(p, { recursive: true, force: true }); return; }
+    catch (err) {
+      if (attempt === 2 || !['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(err.code)) throw err;
+      const until = Date.now() + 50 * (attempt + 1);
+      while (Date.now() < until) { /* settle spin: hook stays synchronous */ }
+    }
+  }
+}
+
 test('absent fallback leaf inherits safety from existing local ancestors; CloudFiles/unknown ancestor fails closed', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-profile-ancestor-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmrfRetry(root));
   const absent = path.join(root, 'not-yet-created', 'profile');
   assert.equal(probeCloudFilesAncestor(absent, { probe: () => 'safe-local' }), 'safe-local');
   assert.equal(probeCloudFilesAncestor(absent, {

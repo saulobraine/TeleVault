@@ -32,12 +32,15 @@ class PreviewViewModel : ViewModel() {
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
-    private var loadedKey: String? = null
+    // Args do ultimo load, guardados tipados (nao serializados em String):
+    // name pode conter '/' (path) e o retry via split("/") quebrava mime/part.
+    private data class LoadArgs(val msgId: Long, val name: String?, val mime: String?, val part: Long)
+    private var loadedArgs: LoadArgs? = null
 
     fun load(msgId: Long, name: String?, mime: String?, part: Long = 0) {
-        val key = "$msgId/$name/$mime/$part"
-        if (loadedKey == key) return
-        loadedKey = key
+        val args = LoadArgs(msgId, name, mime, part)
+        if (loadedArgs == args) return
+        loadedArgs = args
         _state.update { it.copy(loading = true, error = null, partIndex = part, panX = 0f, panY = 0f, zoom = 1f, rotation = 0) }
         viewModelScope.launch {
             delay(650)
@@ -46,10 +49,9 @@ class PreviewViewModel : ViewModel() {
     }
 
     fun retry() {
-        val current = loadedKey ?: return
-        loadedKey = null
-        val parts = current.split("/")
-        load(parts.getOrNull(0)?.toLongOrNull() ?: 1L, parts.getOrNull(1), parts.getOrNull(2), parts.getOrNull(3)?.toLongOrNull() ?: 0L)
+        val current = loadedArgs ?: return
+        loadedArgs = null
+        load(current.msgId, current.name, current.mime, current.part)
     }
 
     fun zoomIn() = _state.update { it.copy(zoom = (it.zoom + 0.25f).coerceAtMost(5f)) }

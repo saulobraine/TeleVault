@@ -164,6 +164,11 @@ export interface VisibleActivityItem {
   paused?: boolean;
   manualPaused?: boolean;
   queued?: boolean;
+  /** Fase do tracker (ex.: 'aguardando-cripto'/'recebendo'): a fase 1 roda com
+   * type='enviando', então só phase distingue criptografia de envio p/ UI. */
+  phase?: string;
+  /** H6: item ativo (enviando/baixando, !queued, !paused) sem progresso há >3s. Distingue stall real de idle. */
+  stalled?: boolean;
   botName?: string;
   error?: string;
   partsState?: PartProgressState[];
@@ -191,6 +196,13 @@ export function projectVisibleActivity(
       if (typeof a.paused === 'boolean') projected.paused = a.paused;
       if (typeof a.manualPaused === 'boolean') projected.manualPaused = a.manualPaused;
       if (typeof a.queued === 'boolean') projected.queued = a.queued;
+      if (a.phase) projected.phase = a.phase;
+      // H6: stall real = ativo sem progresso há >3s (mesma janela do
+      // tickActivity que zera speedBps). Pausado/fila são idle intencional.
+      const isStalled = (a.type === 'enviando' || a.type === 'baixando')
+        && !a.queued && !a.paused && !a.manualPaused
+        && typeof a._changedAt === 'number' && Date.now() - a._changedAt > 3000;
+      if (isStalled) projected.stalled = true;
       if (a.botName) projected.botName = a.botName;
       if (a.error) projected.error = a.error;
       if (Array.isArray(a.partsState)) {

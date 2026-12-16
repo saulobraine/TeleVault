@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <!-- Host de teste device (P0-3A): so no build debug; release nao inclui. -->
+        <activity
+            android:name="com.televault.transfers.TransfersHostActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            tools:node="merge" />
+    </application>
+</manifest>

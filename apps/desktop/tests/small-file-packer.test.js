@@ -11,7 +11,7 @@ const {
   PACK_WINDOW_MS,
 } = require('../src/telegram/small-file-packer');
 
-// Relógio/timer determinístico, no mesmo estilo do IndexSyncScheduler.
+// Relógio/timer determinístico (fakes injetáveis de now/setTimer).
 function fakeTimers() {
   let now = 0;
   let nextId = 1;

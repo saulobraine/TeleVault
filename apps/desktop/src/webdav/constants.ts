@@ -11,12 +11,6 @@ export const PART_PLAIN_MAX = PART_SIZE_BLOCKS * PLAIN_BLOCK_SIZE;
 export const CHUNK_SIZE_KIB_VALID: readonly number[] = [20480, 102400];
 export const CHUNK_SIZE_KIB_DEFAULT = 20480; // 20 MiB
 
-/** Plaintext byte cap for one chunk, given the user's configured size in KiB. */
-export function partPlainMaxFor(chunkSizeKib: number): number {
-  const kib = CHUNK_SIZE_KIB_VALID.includes(chunkSizeKib) ? chunkSizeKib : CHUNK_SIZE_KIB_DEFAULT;
-  return Math.floor(kib / 1024) * PLAIN_BLOCK_SIZE;
-}
-
 export const FAKE_TOTAL_BYTES = 1024 ** 5; // 1 PB: Windows Explorer displays drive as practically infinite
 
 export const DAV_ALLOW_HEADER = 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, MOVE, COPY, LOCK, UNLOCK';

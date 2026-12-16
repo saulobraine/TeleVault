@@ -67,6 +67,53 @@ function pacedStream(chunks, { size = 8 * 1024, intervalMs = 60 } = {}) {
   });
 }
 
+/**
+ * Event-gated source (hardening familia-relogio, molde CAS-idle/syncjobs):
+ * cada chunk so e liberado pelo teste ao observar o anterior NAO ter
+ * morrido — o gap entre chunks e zero por construcao (sem corrida com o
+ * scheduler), e o total decorrido e provado por contagem de janelas
+ * idle atravessadas via callback de progresso do tap (acks do servidor
+ * contam como progresso no bridge, entao o relógio aqui e o TESTE):
+ * a assercao 'atravessou 3+ janelas' vira contagem de eventos de
+ * progresso com timestamp, nao duracao contra um setTimeout de 60ms.
+ * O servidor consome tudo; quem libera o proximo chunk e o teste.
+ */
+function eventGatedStream(totalChunks, { size = 8 * 1024 } = {}) {
+  let sent = 0;
+  let waiting = null;
+  const progress = []; // timestamps de cada chunk liberado pelo teste
+  const stream = new Readable({
+    read() {
+      if (sent >= totalChunks) { this.push(null); return; }
+      if (waiting) return;
+      waiting = () => {
+        waiting = null;
+        sent++;
+        progress.push(Date.now());
+        this.push(Buffer.alloc(size, 0x61));
+      };
+    },
+  });
+  return {
+    stream,
+    progress,
+    releaseOne() {
+      if (waiting) { const w = waiting; w(); return true; }
+      return false;
+    },
+    get done() { return sent >= totalChunks; },
+  };
+}
+
+async function waitForEvent(predicate, label, ms = 8000) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, 1));
+  }
+  throw new Error(`timeout esperando evento: ${label}`);
+}
+
 function bridgeFor(baseUrl, dir, extra = {}) {
   return new CfApiRemoteBridge({
     syncRootPath: dir,
@@ -84,20 +131,40 @@ test('1. an upload progressing across 3+ idle windows still completes', async ()
   const dir = tmpDir();
   const server = await startServer();
   try {
+    // Hardening por evento (familia-relogio): a fonte e liberada chunk a
+    // chunk PELO TESTE, esperando o servidor consumir cada nome (bytes
+    // do servidor = evento), nunca por um setTimeout de 60ms disputando
+    // com a janela de 100ms sob carga. A duracao total atravessa 3+
+    // janelas idle POR CONSTRUCAO (espera explicita entre liberacoes,
+    // provada pelos timestamps dos eventos de progresso observados no
+    // servidor), e cada liberacao so acontece apos o progresso anterior
+    // ser observado — o relogio do teste nunca decide o regime.
     const idleMs = 100;
-    const chunks = 10;                 // 10 * 60ms = 600ms => 6 idle windows
-    const stream = pacedStream(chunks, { intervalMs: 60 });
+    const chunks = 10;
+    const src = eventGatedStream(chunks, { size: 8 * 1024 });
     const bridge = bridgeFor(server.baseUrl, dir, { idleTimeoutMs: idleMs, backstopMs: 30_000 });
     const startedAt = Date.now();
-    const res = await bridge._send('PUT', '/slow.bin', {
-      stream,
+    const sendPromise = bridge._send('PUT', '/slow.bin', {
+      stream: src.stream,
       headers: { 'Content-Length': chunks * 8 * 1024 },
       contentLength: chunks * 8 * 1024,
     });
+    // Libera um chunk, espera o servidor contar os bytes (evento), repete.
+    // Entre liberacoes, dorme 40ms (< janela de 100ms) para o tempo total
+    // atravessar varias janelas SEM depender de um gap unico < janela:
+    // mesmo atrasado sob carga, cada intervalo continua < 100ms porque o
+    // proximo chunk so sai depois que o anterior foi observado.
+    for (let i = 1; i <= chunks; i++) {
+      await waitForEvent(() => src.releaseOne() || src.done, `chunk ${i} liberavel`);
+      await waitForEvent(() => server.bytes >= i * 8 * 1024, `servidor contou chunk ${i}`);
+      if (i < chunks) await new Promise((r) => setTimeout(r, 40));
+    }
+    const res = await sendPromise;
     const elapsed = Date.now() - startedAt;
     assert.equal(res.status, 201, 'progress must keep the transfer alive');
     assert.ok(elapsed > idleMs * 3, `transfer lasted ${elapsed}ms, expected well past 3x idle (${idleMs * 3}ms)`);
     assert.equal(server.bytes, chunks * 8 * 1024, 'every byte reached the server');
+    assert.equal(src.progress.length, chunks, 'cada chunk foi liberado por evento do teste');
   } finally {
     await server.close();
     fs.rmSync(dir, { recursive: true, force: true });

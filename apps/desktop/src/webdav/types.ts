@@ -97,6 +97,8 @@ export interface DriveServerOptions {
   partRetryParkMs?: number;
   /** Idle watchdog window for a silent download stall; defaults to 120s (download.ts). */
   downloadIdleTimeoutMs?: number;
+  /** Total cap override for one download (ms); defaults to downloadBackstopTimeoutMs. */
+  downloadBackstopMs?: number;
   /** Debounce (ms) before the post-transfer cache reclaim runs. Default 8000. */
   reclaimDebounceMs?: number;
   /** Bounded drain (ms) for in-flight transfers on close(). Default 5000. */
@@ -189,6 +191,10 @@ export interface PutState {
   /** Tracker único do arquivo (nascido na entrada como recebendo; convertido
    *  na espera da licença e reusado como enviando). Ausente = criar no upload. */
   uploadTracker?: TransferTracker;
+  /** Logs2 ressalva B: ack de progresso DESTE request (100 + header), setado
+   *  por handlePut e lido de state em sendPartsSequentially. Nunca em ctx
+   *  compartilhado — PUTs concorrentes não cruzam handles. */
+  progressAck?: (partIndex: number, totalParts: number) => void;
 }
 
 /** Parsed HTTP byte range. */
@@ -219,6 +225,8 @@ export interface DriveContext {
   partRetryParkMs?: number;
   /** Idle watchdog window for a silent download stall; defaults to 120s (download.ts). */
   downloadIdleTimeoutMs?: number;
+  /** Total cap override for one download (ms); defaults to downloadBackstopTimeoutMs. */
+  downloadBackstopMs?: number;
   token: string | null;
   log: (...args: unknown[]) => void;
   onActivity: () => void;

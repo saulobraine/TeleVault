@@ -2,7 +2,6 @@ package com.televault.ui.sync
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.televault.ui.model.DemoData
 import com.televault.ui.model.FolderChannel
 import com.televault.ui.model.MissingMedia
 import com.televault.ui.model.SyncChat
@@ -16,22 +15,52 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** SyncViewModel — progresso e controle da sincronização. */
-class SyncViewModel : ViewModel() {
+class SyncViewModel(
+    private val sessionProvider: () -> com.televault.vault.VaultSession? =
+        { com.televault.vault.VaultSessionRegistry.current },
+) : ViewModel() {
+
+    // Fronteira declarada (P1-1 seguinte): ciclo/pausa por pasta completos
+    // dependem do FolderChannelSync do desktop; aqui chats/channels derivam
+    // do indice local quando ha sessao — sem sessao, listas vazias honestas
+    // (nunca demo como se fosse dado real).
+    private fun derivedChats(): List<SyncChat> {
+        val sess = runCatching { sessionProvider() }.getOrNull() ?: return emptyList()
+        val st = sess.index.stats()
+        if (st.files == 0 && st.dirs == 0) return emptyList()
+        return listOf(
+            SyncChat(
+                id = 1L,
+                title = "Cofre local",
+                isChannel = true,
+                status = SyncStatus.Done,
+                progress = 1f,
+                mediaCount = st.files,
+                mediaDone = st.files,
+                lastSyncAt = System.currentTimeMillis(),
+            ),
+        )
+    }
 
     data class State(
         val status: SyncStatus = SyncStatus.Pending,
         val progress: Float = 0f,
-        val chats: List<SyncChat> = DemoData.syncChats,
-        val channels: List<FolderChannel> = DemoData.folderChannels,
-        val missing: List<MissingMedia> = DemoData.missingMedia,
+        val chats: List<SyncChat> = emptyList(),
+        val channels: List<FolderChannel> = emptyList(),
+        val missing: List<MissingMedia> = emptyList(),
         val lastSyncAt: Long? = null,
         val logsExpanded: Boolean = false,
         val expandedChatId: Long? = null,
         val verifying: Boolean = false,
         val toast: String? = null,
+        /** Bytes reais do indice quando ha sessao; null = sem dado (nao inventar). */
+        val remoteBytes: Long? = null,
     )
 
-    private val _state = MutableStateFlow(State())
+    private fun derivedBytes(): Long? =
+        runCatching { sessionProvider()?.index?.stats()?.bytes }.getOrNull()
+
+    private val _state = MutableStateFlow(State(chats = derivedChats(), remoteBytes = derivedBytes()))
     val state: StateFlow<State> = _state.asStateFlow()
 
     private var job: Job? = null

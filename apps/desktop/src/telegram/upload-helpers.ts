@@ -97,14 +97,19 @@ function startSliceRead(storage: SliceReaderHost, ctx: UploadCtx, partIdx: numbe
 }
 
 export function prefetchNextSlice(
-  storage: SliceReaderHost,
+  storage: SliceReaderHost & { log?: (...args: unknown[]) => void },
   ctx: UploadCtx,
   prefetched: Map<number, Promise<Buffer>>,
   partIdx: number,
 ): void {
   if (partIdx >= ctx.partCount || prefetched.has(partIdx) || ctx.state.error) return;
   const promise = startSliceRead(storage, ctx, partIdx);
-  promise.catch(() => {});
+  // Logs2 A6: prefetch que falha fica registrado (parte+path); o consumo via
+  // takeSlice continua rejeitando normalmente p/ o worker — nada é engolido.
+  promise.catch((err) => {
+    const e = err as { message?: string };
+    storage.log?.(`[upload] prefetch falhou parte=${partIdx}/${ctx.partCount} arquivo=${ctx.localPath} erro=${e?.message || String(err)}`);
+  });
   prefetched.set(partIdx, promise);
 }
 

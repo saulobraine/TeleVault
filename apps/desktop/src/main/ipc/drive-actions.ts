@@ -3,7 +3,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Engine } from '../../engine';
-import type { NvmeCacheStats } from '../../engine/engine-types';
 import type { DriveTargetOpener } from '../drive-target-opener';
 
 export type FileContextActionName =
@@ -47,22 +46,6 @@ export function normalizeSafeRelativePath(rawPath: unknown): string {
     }
   }
   return segments.join('/');
-}
-
-/** Returns NVMe hydration allocation stats in CFAPI mode, or safe fallback stats in rclone mode. */
-export async function handleNvmeCacheStats(ctx: DriveActionsContext): Promise<NvmeCacheStats> {
-  const nativeMount = ctx.engine._nativeMount;
-  if (nativeMount?.running && typeof nativeMount.getCacheStats === 'function') {
-    return nativeMount.getCacheStats();
-  }
-  const maxCacheBytes = Math.max(1, Number(ctx.engine.config?.cacheSizeGB) || 10) * 1024 * 1024 * 1024;
-  return {
-    mode: 'rclone',
-    totalAllocatedBytes: 0,
-    maxCacheBytes,
-    hydratedCount: 0,
-    hydratedFiles: [],
-  };
 }
 
 /** Dehydrates clean unpinned placeholders in CFAPI mode, or clears previews in rclone mode. */

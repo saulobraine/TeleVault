@@ -179,7 +179,7 @@ test('uma falha de desidratação não aborta o lote: o próximo candidato ainda
       if (relPath === '/broken.mp4') throw new Error('CfDehydratePlaceholder: not a cloud file (0x80070178)');
       dehydrated.push(relPath);
     },
-    onDehydrateError: (relPath, err) => failures.push([relPath, err.message]),
+    onDehydrateError: (info) => failures.push(info),
   });
   const evicted = await instance.evictIfNeeded([
     entry('/broken.mp4', 6000, { lastAccessMs: 1 }),
@@ -187,5 +187,8 @@ test('uma falha de desidratação não aborta o lote: o próximo candidato ainda
   ]);
   assert.deepEqual(evicted, ['/ok.mp4']);
   assert.deepEqual(dehydrated, ['/ok.mp4']);
-  assert.deepEqual(failures, [['/broken.mp4', 'CfDehydratePlaceholder: not a cloud file (0x80070178)']]);
+  // Aggregate per evaluation (freeze fix): 1 callback with count + first error.
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].failures, 1);
+  assert.match(String(failures[0].firstError), /not a cloud file/);
 });

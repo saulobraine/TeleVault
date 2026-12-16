@@ -108,4 +108,6 @@ interface UploadQueueInputItem {
 interface UploadQueueResult {
   ok?: boolean;
   uploaded: number;
+  failed?: string[];
+  errors?: string[];
 }

@@ -13,6 +13,7 @@ import {
   type UploadCheckpoint,
 } from './upload-checkpoint';
 import type { DriveContext, ErrorLike, IsCancelledFn, PartProgressState, PutPartMeta, PutState, TransferTracker, UploadSlot } from './types';
+import { rebaseTrackerToSent } from './tracker';
 
 function abortError(): Error {
   return Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
@@ -288,6 +289,9 @@ async function runUploadWithSlot(
     const waitIfPaused = (): Promise<void> => slot.waitIfPaused(isCancelled);
     // Boreal window: stay 'queued' through prep (channelFor/checkpoint resume);
     // clear only at the send edge so telemetry never counts prep as active.
+    // P4: send edge tambem limpa qualquer phase residual — a partir daqui e
+    // envio real, nunca preparacao (inclusive retomada apos prep longo).
+    delete tracker.phase;
     tracker.queued = false;
     ctx.onActivity();
     await sendPartsSequentially(ctx, reqPath, state, store, tracker, isCancelled, waitIfPaused, partRetryGate);
@@ -362,9 +366,17 @@ export async function uploadEncryptedParts(
   // aguardando-cripto -> send-paused); reuse it as the upload tracker instead
   // of minting a second 'enviando' object (badge/telemetry never double-count).
   const tracker = state.uploadTracker ?? ctx._track('enviando', baseOf(reqPath), state.totalEnc, reqPath);
+  // P4 FaseStale: TODA entrada na fase 2 limpa phase de preparacao,
+  // reutilizado ou nao. O delete de aaedee9 so rodava no ramo
+  // state.uploadTracker; um tracker reusado via _track (chamadas diretas/
+  // legadas) herdava phase='recebendo' e a fase 2 inteira projetava roxa.
+  delete tracker.phase;
   if (state.uploadTracker) {
     tracker.type = 'enviando';
     tracker.total = state.totalEnc;
+    // Fix %: o done da fase 1 (teto de preparação) NÃO é enviado — rebaseia
+    // p/ o sent retomado (checkpoint) ou 0 antes do 1º set de envio.
+    rebaseTrackerToSent(tracker, sumUploadedEncBytes(state.partsMeta, state.uploadedParts.length));
   }
   tracker.queued = true;
   tracker.partsState = initPartsState(state);
@@ -506,8 +518,13 @@ async function sendOnePartWithRetryPark(
         partEntry.error = errMsg;
         ctx.onActivity();
       }
-      if (!canParkPartRetry(ctx, state, isCancelled)) throw err;
+      if (!canParkPartRetry(ctx, state, isCancelled)) {
+        ctx.log(`[put] parte=${pt.partIndex} uploadId=${tracker.id} decisao=throw-sem-park erro=${errMsg}`);
+        throw err;
+      }
+      ctx.log(`[put] parte=${pt.partIndex} uploadId=${tracker.id} retry-park entrada (aguarda clique/timeout/cancel) erro=${errMsg}`);
       const outcome = await waitForPartRetry(ctx, pt.partIndex, isCancelled, gate);
+      ctx.log(`[put] parte=${pt.partIndex} uploadId=${tracker.id} retry-park saida outcome=${outcome}`);
       if (outcome === 'cancelled') throw abortError();
       if (outcome === 'timeout') throw err;
     }
@@ -527,8 +544,7 @@ async function sendPartsSequentially(
   const startIndex = state.uploadedParts.length;
   let sent = sumUploadedEncBytes(state.partsMeta, startIndex);
   if (sent > 0) {
-    tracker.done = sent;
-    tracker._sampleDone = sent;
+    rebaseTrackerToSent(tracker, sent);
   }
   const partsState = tracker.partsState || initPartsState(state);
   tracker.partsState = partsState;
@@ -553,11 +569,30 @@ async function sendPartsSequentially(
     const entry: IndexPart = { msgId: res.msgId, size: pt.plainSize, encSize: pt.encSize };
     if (state.ref) Object.assign(entry, { chat: state.ref, dono: true });
     state.uploadedParts.push(entry);
+    // H5: sem checkpoint persistido, a parte enviada fica sem testemunha e
+    // o retry a reenvia (duplicação/órfã). Falha de persistência interrompe
+    // o envio aqui — erro não-cancel, fora do rollback de handlePutFailure.
+    // R2 (#154): payload sem wrappedKey (estado parcial de teste/sem-confirmação
+    // de chave) não é erro de disco — rejeita com erro nomeado do save, nunca
+    // com TypeError interno de serializeCheckpoint vazando cru.
+    if (!state.wrappedKey) {
+      const named = new Error(`Não consegui salvar checkpoint da parte ${pt.partIndex} enviada para ${reqPath} (msgId=${res.msgId}): estado sem chave do arquivo (wrappedKey ausente).`);
+      ctx.log(`[put] checkpoint-save-falhou parte=${pt.partIndex} msgId=${res.msgId} path=${reqPath} code=ECHECKPOINT causa=${named.message}`);
+      throw Object.assign(named, { code: 'ECHECKPOINT' });
+    }
     try {
       await store.save(buildCheckpointPayload(reqPath, state));
     } catch (err) {
-      ctx.log('Não consegui salvar checkpoint da parte enviada:', (err as ErrorLike).message);
+      const detail = err instanceof Error ? err.message : String(err);
+      const code = (err as ErrorLike)?.code ?? 'ECHECKPOINT';
+      const named = new Error(`Não consegui salvar checkpoint da parte ${pt.partIndex} enviada para ${reqPath} (msgId=${res.msgId}): ${detail}`);
+      ctx.log(`[put] checkpoint-save-falhou parte=${pt.partIndex} msgId=${res.msgId} path=${reqPath} code=${String(code)} causa=${detail}`);
+      throw Object.assign(named, { code });
     }
+    // Ressalva A (Watchtower): ack = parte PERSISTIDA. Só depois do save
+    // concluir o bridge renova o idle — save falho não renova nada.
+    // Ressalva B: handle por-request em state (nunca ctx compartilhado).
+    state.progressAck?.(pt.partIndex, state.partsMeta.length);
   }
 }
 

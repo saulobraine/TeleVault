@@ -122,6 +122,7 @@ interface TransferActivityItem {
   paused?: boolean;
   manualPaused?: boolean;
   queued?: boolean;
+  phase?: string;
   direction?: string;
   hash?: string;
   sha256?: string;

@@ -16,6 +16,20 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Termination hardening (familia ENOTEMPTY, molde electron-user-data):
+// rm recursivo sob carga pode correr contra escrita assentando pos-teste;
+// retry nomeado 3x so ENOTEMPTY|EBUSY|EPERM, backoff 50/100ms, erro final propaga.
+function rmrfRetry(p) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { fs.rmSync(p, { recursive: true, force: true }); return; }
+    catch (err) {
+      if (attempt === 2 || !['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(err.code)) throw err;
+      const until = Date.now() + 50 * (attempt + 1);
+      while (Date.now() < until) { /* settle spin: hook stays synchronous */ }
+    }
+  }
+}
+
 function tmpRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'tv-periodic-missing-')).replace(/\\/g, '/');
 }
@@ -87,7 +101,7 @@ test('periodic scan: candidato usa lifecycle/bridge normal e chega ao upload fak
     isPlaceholder: async () => false,
     log: () => {},
   });
-  t.after(async () => { await lifecycle.stop(); fs.rmSync(root, { recursive: true, force: true }); });
+  t.after(async () => { await lifecycle.stop(); rmrfRetry(root); });
   lifecycle.start();
   const { instance } = scanner({
     syncRootPath: root,
@@ -130,7 +144,7 @@ test('scan worker + sidecar metadata finds new root/subfolder files and lifecycl
     isPlaceholder: async () => false,
     log: () => {},
   });
-  t.after(async () => { await lifecycle.stop(); fs.rmSync(root, { recursive: true, force: true }); });
+  t.after(async () => { await lifecycle.stop(); rmrfRetry(root); });
   lifecycle.start();
   const { instance } = scanner({
     syncRootPath: root,
@@ -153,7 +167,7 @@ test('scan worker + sidecar metadata finds new root/subfolder files and lifecycl
 
 test('file missing after disk worker snapshot is unknown and produces no periodic or boot create', async (t) => {
   const root = tmpRoot();
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmrfRetry(root));
   const sidecarCommands = [];
   const diskEntries = await scanDiskEntries(root, async (command) => {
     sidecarCommands.push(command);

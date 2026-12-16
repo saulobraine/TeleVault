@@ -1800,6 +1800,18 @@ namespace TeleVaultUI {
       const startButton = this._dom.byId<HTMLButtonElement>('btn-start-upload');
       const result = await this._ipc.call<UploadQueueResult>(startButton, 'uploadArquivos', items);
       if (!result) return;
+      // Logs2 A1: falha parcial/total exibe a causa-raiz (errors[0]) em vez
+      // do toast genérico — e mantém os itens pendentes p/ nova tentativa.
+      const failedCount = Array.isArray(result.failed) ? result.failed.length : 0;
+      if (result.ok === false || failedCount > 0) {
+        const cause = (Array.isArray(result.errors) && result.errors[0]) || 'Falha no envio.';
+        const uploadedDone = Number(result.uploaded) || 0;
+        this._toast.show(uploadedDone > 0
+          ? `${uploadedDone} enviado(s); ${failedCount} falhou(aram): ${cause}`
+          : `Falha no envio: ${cause}`, true);
+        if (uploadedDone > 0) { this._pendingUploads = []; this._renderUploadQueue(); this._closeUploadModal(); await this.load(this._currentDir); }
+        return;
+      }
       this._pendingUploads = [];
       this._renderUploadQueue();
       this._closeUploadModal();

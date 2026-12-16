@@ -4,14 +4,13 @@
 // interleavings not covered by journal-concurrency/cross-instance suites.
 // TEMP + fakes only; never the real profile.
 //
-// SINGLE-WRITER PREMISE (Maestro decision, 2026-12-09, aligned with the P1
-// threat model): one writer process per checkpoint-dir. Default dirs do not
-// collide (app: <dataDir>/temp/checkpoints; CLI: <dataDir>/upload-checkpoints);
-// a collision needs an explicit --checkpoint-dir shared by two instances,
-// which is outside the accepted model. The writers serialize in-process via
-// the static chain keyed by resolved path. If two legitimate writers per
-// directory ever become a requirement, a cross-process lockfile is a
-// prerequisite — the skipped probe below proves the loss without one.
+// CROSS-PROCESS LOCK (Onda 3 item 3, 2026-12-12): the single-writer premise
+// of 2026-12-09 was superseded — two OS processes sharing one journalDir
+// interleaved read-modify-write and silently lost up to half the entries
+// (probe: 15-18/30 surviving). OrphanDeleteJournal now serializes writers
+// cross-process with a wx lockfile (orphan-journal.ts _acquireJournalLock,
+// house pattern from IndexStore), bounded wait with named busy error, stale
+// takeover at 30s. The probe below is re-enabled and must stay green.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -70,19 +69,11 @@ test('record concorrente em rajada + discard final drena sem perder quem nao foi
   assert.deepEqual(tagsOf(await journal.load()), expected, 'todas menos a descartada, sem perda nem duplicacao');
 });
 
-// KNOWN LIMITATION (proven 2026-12-09, pending Maestro decision): the journal
-// serializes writers only inside one process (static chain keyed by resolved
-// path). Two OS processes sharing one journalDir interleave read-modify-write
-// and silently lose updates (probe observed 18/30 entries surviving). Default
-// dirs do not collide (app: <dataDir>/temp/checkpoints, CLI:
-// <dataDir>/upload-checkpoints), so this needs an explicit --checkpoint-dir or
-// two instances on the same dir. Fix = cross-process lockfile; not shipped
-// unreviewed in this wave. Re-enable this test when a lock lands.
-test.skip('dois processos escrevendo no mesmo journal nao perdem entradas silenciosamente', async (t) => {
-  // Cross-process probe: the in-process chain cannot serialize two OS processes,
-  // so read-modify-write can interleave. Each record() re-reads before writing,
-  // which usually preserves both sides; a lost update here is RED by design and
-  // the finding goes to the Maestro (fix would be a file lock).
+// Cross-process lock (Onda 3 item 3): two OS processes on one journalDir
+// serialize via the wx lockfile; busy wait is bounded and named. Pre-lock
+// this probe observed 15-18/30 entries surviving (lost updates); with the
+// lock it must preserve all 30.
+test('dois processos escrevendo no mesmo journal nao perdem entradas silenciosamente', async (t) => {
   const dir = tempDir(t, 'tv-jhunt-xproc-');
   const journalPath = path.join(__dirname, '..', 'src', 'webdav', 'orphan-journal.js');
   const childScript = path.join(dir, 'writer.cjs');

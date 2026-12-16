@@ -71,8 +71,13 @@ object TeleVaultColors {
     /** Texto secundário / hint */
     val OnBackgroundSecondary = Color.White.copy(alpha = 0.60f)
 
-    /** Texto terciário / disabled */
-    val OnBackgroundTertiary = Color.White.copy(alpha = 0.38f)
+    /**
+     * Texto terciário / hints fracos. ponytail: 0.38f media 3.54:1 sobre T0 (FAIL AA
+     * texto normal); 0.60f media ~7.25:1 — mesmo alpha do secundario, hierarquia
+     * preservada pelo tamanho/peso tipografico, nao por contraste sub-AA.
+     * Upgrade path: token de cor dedicado so se o DS exigir valor distinto AA-safe.
+     */
+    val OnBackgroundTertiary = Color.White.copy(alpha = 0.60f)
 
     /** Texto sobre AccentCyan (preto para contraste) */
     val OnAccentCyan = Color.Black
@@ -89,7 +94,9 @@ object TeleVaultColors {
 
     /** Error — vermelho suave para dark theme */
     val Error = Color(0xFFCF6679)
-    val OnError = Color.White
+    // Branco sobre Error media 3.60:1 (FAIL AA); preto media ~5.8:1. Token sem uso
+    // como fundo solido hoje (erro e usado como texto/icone sobre fundo escuro).
+    val OnError = Color.Black
 
     /** Warning — âmbar */
     val Warning = Color(0xFFF2C94C)

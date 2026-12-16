@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.televault.ui.model.AuditCategory
 import com.televault.ui.model.AuditEvent
-import com.televault.ui.model.DemoData
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,10 +12,41 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** AuditViewModel — filtros, detalhe expandido e verificação da cadeia. */
-class AuditViewModel : ViewModel() {
+class AuditViewModel(
+    private val sessionProvider: () -> com.televault.vault.VaultSession? =
+        { com.televault.vault.VaultSessionRegistry.current },
+) : ViewModel() {
+
+    // Fronteira declarada: sem a cadeia HMAC+Merkle do desktop portada,
+    // eventos derivam dos nos reais do indice (path/mtime/tamanho) quando
+    // ha sessao; verificar/exportar operam SOBRE essa lista derivada —
+    // nunca sobre demo como se fosse cadeia. Sem sessao: lista vazia honesta.
+    private fun derivedEvents(): List<AuditEvent> {
+        val sess = runCatching { sessionProvider() }.getOrNull() ?: return emptyList()
+        fun walk(path: String): List<AuditEvent> {
+            val out = mutableListOf<AuditEvent>()
+            for (node in sess.children(path)) {
+                val pth = node.optString("path")
+                val isDir = node.optString("type") == "dir"
+                out += AuditEvent(
+                    id = pth,
+                    timestamp = node.optLong("mtime"),
+                    level = com.televault.ui.model.AuditLevel.Info,
+                    category = if (isDir) AuditCategory.Index else AuditCategory.Files,
+                    message = if (isDir) "Pasta no indice: $pth" else "Arquivo no indice: $pth (${node.optLong("size")} B)",
+                    path = pth,
+                    hmac = "",
+                    merkleRoot = "",
+                )
+                if (isDir) out += walk(pth)
+            }
+            return out
+        }
+        return walk("/")
+    }
 
     data class State(
-        val events: List<AuditEvent> = DemoData.auditEvents,
+        val events: List<AuditEvent> = emptyList(),
         val categories: Set<AuditCategory> = emptySet(),
         val period: AuditPeriod = AuditPeriod.All,
         val query: String = "",
@@ -28,7 +58,7 @@ class AuditViewModel : ViewModel() {
         val toast: String? = null,
     )
 
-    private val _state = MutableStateFlow(State())
+    private val _state = MutableStateFlow(State(events = derivedEvents()))
     val state: StateFlow<State> = _state.asStateFlow()
 
     fun toggleCategory(category: AuditCategory) {
@@ -65,8 +95,17 @@ class AuditViewModel : ViewModel() {
                 p = (p + 0.08f).coerceAtMost(1f)
                 _state.update { it.copy(verifyProgress = p) }
             }
-            _state.update {
-                it.copy(verifying = false, verified = true, toast = "Cadeia de auditoria íntegra (8.842 blocos)")
+            _state.update { st ->
+                // Honestidade de tela (P2): a lista e derivada do indice; a
+                // cadeia HMAC/Merkle real ainda nao existe no Android — nao
+                // afirmar integridade nem blocos que nao foram provados.
+                val n = st.events.size
+                st.copy(
+                    verifying = false,
+                    verified = n > 0,
+                    toast = "Verificacao concluida: $n evento(s) derivados do indice. " +
+                        "Cadeia HMAC/Merkle indisponivel ate o cofre real ser ligado.",
+                )
             }
         }
     }

@@ -58,7 +58,18 @@ export function tickActivity(engine: Engine): void {
   }
   const now = Date.now();
   for (const item of engine.server.active.values()) {
-    if (item && item._changedAt && now - (item._changedAt as number) > 3000) item.speedBps = 0;
+    if (item && item._changedAt && now - (item._changedAt as number) > 3000) {
+      item.speedBps = 0;
+      // H6/log: 1 linha por transição p/ stalled (flag _stalledLogged evita spam por poll).
+      const rec = item as { _stalledLogged?: boolean; id?: string; type?: string; paused?: boolean; manualPaused?: boolean; queued?: boolean };
+      const isActiveStall = (rec.type === 'enviando' || rec.type === 'baixando') && !rec.queued && !rec.paused && !rec.manualPaused;
+      if (isActiveStall && !rec._stalledLogged) {
+        rec._stalledLogged = true;
+        engine.log(`[engine] stalled=true uploadId=${rec.id || ''} type=${rec.type || ''} sem progresso ha ${now - (item._changedAt as number)}ms`);
+      }
+    } else if (item && (item as { _stalledLogged?: boolean })._stalledLogged) {
+      (item as { _stalledLogged?: boolean })._stalledLogged = false;
+    }
   }
   engine._emit();
 }

@@ -390,7 +390,5 @@ export const checkForUpdates = (): Promise<UpdateStatus> => defaultAutoUpdaterSe
 export const setAllowPrerelease = (enabled: boolean): boolean => defaultAutoUpdaterService.setAllowPrerelease(enabled);
 export const getAllowPrerelease = (): boolean => defaultAutoUpdaterService.getAllowPrerelease();
 export const installUpdate = (): void => defaultAutoUpdaterService.installUpdate();
-export const sanitizarErro = (err: unknown): string => defaultAutoUpdaterService.sanitizeError(err);
-export const repositorioExiste = (owner: string, repo: string): Promise<boolean> => defaultAutoUpdaterService.checkRepositoryExists(owner, repo);
 
 export { AutoUpdaterService };

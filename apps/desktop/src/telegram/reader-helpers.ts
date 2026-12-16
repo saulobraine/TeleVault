@@ -10,6 +10,10 @@ import { CHUNK_SIZE, partCacheScope } from './protocol';
 const READ_AHEAD_CHUNKS = 3; // 3 MiB sequential read-ahead window (2-4 MiB)
 const READ_AHEAD_MAX_ENTRIES = 8;
 export const READ_AHEAD_TTL_MS = 15000;
+// F4: sequential-read cursors were never deleted (1 entry per part read,
+// forever). Cap with FIFO eviction; an evicted cursor only loses the
+// sequential start hint (read-ahead simply does not fire), never data.
+export const SEQ_CURSOR_MAX_ENTRIES = 1024;
 
 export interface ReadAheadEntry {
   promise: Promise<Buffer>;
@@ -118,5 +122,13 @@ export function isSequentialStart(storage: TelegramStorage, part: IndexPart, sta
 
 export function updateSequentialCursor(storage: TelegramStorage, part: IndexPart, end: number, isEncrypted: boolean): void {
   const cursorMap = getReadSeqCursor(storage);
-  cursorMap.set(safePreviewKey(storage, part, isEncrypted), end);
+  const key = safePreviewKey(storage, part, isEncrypted);
+  // Refresh order on rewrite so FIFO evicts the least-recently-read part.
+  cursorMap.delete(key);
+  cursorMap.set(key, end);
+  while (cursorMap.size > SEQ_CURSOR_MAX_ENTRIES) {
+    const oldest = cursorMap.keys().next().value;
+    if (oldest === undefined) break;
+    cursorMap.delete(oldest);
+  }
 }

@@ -10,6 +10,21 @@ const { IndexStore } = require('../src/index-store');
 const { DriveServer } = require('../src/webdav');
 const { Engine } = require('../src/engine');
 
+// Termination hardening (familia ENOTEMPTY, molde ceiling/put-inflight):
+// rm recursivo sob carga pode correr contra escrita assentando pos-teste;
+// retry nomeado 3x so ENOTEMPTY|EBUSY|EPERM, backoff 50/100ms, erro final propaga.
+async function rmWithRetry(dir) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await rm(dir, { recursive: true, force: true });
+      return;
+    } catch (err) {
+      if (attempt === 2 || !['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(err.code)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
+    }
+  }
+}
+
 function putRequest(port, token, filePath, body) {
   return new Promise((resolve, reject) => {
     const req = http.request({
@@ -32,7 +47,7 @@ function putRequest(port, token, filePath, body) {
 
 test('DriveServer respeita estritamente maxUploads e setMaxUploads dinâmico', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tv-conc-'));
-  t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rmWithRetry(dir); });
 
   const idx = new IndexStore(path.join(dir, 'indice.json'));
   idx.load();
@@ -90,7 +105,7 @@ test('DriveServer respeita estritamente maxUploads e setMaxUploads dinâmico', a
 
 test('Engine propaga transfersSimultaneas para DriveServer.setMaxUploads', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tv-eng-conc-'));
-  t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rmWithRetry(dir); });
 
   const engine = new Engine({ dataDir: dir, rclonePath: path.join(dir, 'rclone.exe'), config: { transfersSimultaneas: 2 } });
   t.after(async () => { await engine.shutdown().catch(() => {}); });

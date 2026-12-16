@@ -34,6 +34,25 @@ function sleepMs(durationMs: number): Promise<void> {
   return new Promise((resolve) => { setTimeout(resolve, durationMs); });
 }
 
+// Cross-process lockfile (wave Onda 3, item 3): the in-process write chain
+// below cannot serialize two OS processes sharing one journalDir — their
+// read-modify-write interleave lost up to half the entries (probe: 15-18/30
+// surviving). House pattern = IndexStore lock (index-store.ts:506 wx lockfile
+// with pid:uuid:ts token + stale takeover): exclusive create, owner-checked
+// release, stale takeover after 30s. Wait is bounded and NAMED — on timeout
+// the caller gets OrphanJournalLockBusyError instead of a silent lost update.
+const JOURNAL_LOCK_TIMEOUT_MS = 5000;
+const JOURNAL_LOCK_RETRY_MS = 25;
+const JOURNAL_LOCK_STALE_MS = 30000;
+
+export class OrphanJournalLockBusyError extends Error {
+  readonly code = 'orphan-journal-lock-busy';
+  constructor(lockPath: string, timeoutMs: number) {
+    super(`Journal de órfãos ocupado: não consegui adquirir ${lockPath} em ${timeoutMs}ms (outro processo está escrevendo); nenhuma entrada foi perdida em silêncio — tente de novo.`);
+    this.name = 'OrphanJournalLockBusyError';
+  }
+}
+
 function serializeJournalPart(part: IndexPart): IndexPart {
   const clean: IndexPart = { msgId: part.msgId };
   if (typeof part.size === 'number') clean.size = part.size;
@@ -43,18 +62,31 @@ function serializeJournalPart(part: IndexPart): IndexPart {
   return clean;
 }
 
+/**
+ * Optional lock tuning (tests inject short windows; production defaults are
+ * the JOURNAL_LOCK_* constants above — timeout 5s / stale 30s unchanged).
+ */
+export interface OrphanJournalLockOptions {
+  readonly lockTimeoutMs?: number;
+  readonly lockStaleMs?: number;
+}
+
 /** Append/discard journal: orphan parts awaiting deletion survive restarts until a sweep confirms them gone. */
 export class OrphanDeleteJournal {
   readonly journalDir: string;
   readonly filePath: string;
   readonly shadowFilePath: string;
   private readonly corruptionLog: ((...args: unknown[]) => void) | null;
+  private readonly _lockTimeoutMs: number;
+  private readonly _lockStaleMs: number;
 
-  constructor(journalDir: string, log?: (...args: unknown[]) => void) {
+  constructor(journalDir: string, log?: ((...args: unknown[]) => void) | null, lockOptions?: OrphanJournalLockOptions) {
     this.journalDir = journalDir;
     this.filePath = path.join(journalDir, 'orphan-deletes.json');
     this.shadowFilePath = path.join(journalDir, 'orphan-deletes.json.shadow');
     this.corruptionLog = log ?? null;
+    this._lockTimeoutMs = lockOptions?.lockTimeoutMs ?? JOURNAL_LOCK_TIMEOUT_MS;
+    this._lockStaleMs = lockOptions?.lockStaleMs ?? JOURNAL_LOCK_STALE_MS;
   }
 
   private logCorruptedJournal(error: unknown): void {
@@ -64,13 +96,31 @@ export class OrphanDeleteJournal {
   }
 
   async load(): Promise<IndexPart[]> {
+    // Cross-process read race (dev.40 hunt recurrence): a concurrent writer
+    // holds the journal lock while its rename is in flight — the main file
+    // can transiently read as unreadable/torn for THIS reader (Windows
+    // rename window), and the previous code fell back to the shadow, which
+    // legitimately lags one write behind: entries vanished from the merge.
+    // Wait for the writer's lock to clear (named, bounded) and re-read the
+    // main file before declaring corruption and touching memory/shadow.
+    for (let attempt = 0; ; attempt++) {
+      const first = await this._tryLoadMain();
+      if (first !== 'retry') return first;
+      if (attempt >= 2) break;
+      if (await this._waitJournalLockClear()) continue;
+      break;
+    }
+    return this._loadShadowFallback();
+  }
+
+  private async _tryLoadMain(): Promise<IndexPart[] | 'retry'> {
     let raw: string;
     try {
       raw = await fs.promises.readFile(this.filePath, 'utf8');
     } catch (err) {
       if ((err as { code?: unknown }).code === 'ENOENT') return [];
       this.logCorruptedJournal(err);
-      return this._loadShadowFallback();
+      return 'retry';
     }
     let parsed: unknown[] | null = null;
     try {
@@ -83,10 +133,22 @@ export class OrphanDeleteJournal {
     } catch (err) {
       this.logCorruptedJournal(err);
     }
-    if (parsed === null) {
-      return this._loadShadowFallback();
-    }
+    if (parsed === null) return 'retry';
     return this._partsFromParsedEntries(parsed);
+  }
+
+  /** Bounded wait for a concurrent writer's lock to clear (dev.40 race). */
+  private async _waitJournalLockClear(): Promise<boolean> {
+    const deadline = Date.now() + this._lockTimeoutMs;
+    for (;;) {
+      try {
+        await fs.promises.stat(this._lockPath());
+      } catch {
+        return true;
+      }
+      if (Date.now() >= deadline) return false;
+      await sleepMs(JOURNAL_LOCK_RETRY_MS);
+    }
   }
 
   /** Boot sweep: removes this journal's orphaned *.tmp files left by a crashed write; main and shadow are never touched. */
@@ -240,13 +302,162 @@ export class OrphanDeleteJournal {
     OrphanDeleteJournal.writeChains.set(chainKey, queuedChain);
     await previousChain.catch(() => {});
     try {
-      return await operation();
+      // Cross-process exclusion OUTSIDE the in-process chain: two OS
+      // processes never share the chain above. The lockfile serializes the
+      // actual read-modify-write; load() stays lock-free (single-process
+      // semantics unchanged for readers).
+      const lock = await this._acquireJournalLock();
+      const stopHeartbeat = this._startJournalLockHeartbeat(lock);
+      try {
+        return await operation();
+      } finally {
+        stopHeartbeat();
+        await this._releaseJournalLock(lock);
+      }
     } finally {
       releaseCurrentChain();
       if (OrphanDeleteJournal.writeChains.get(chainKey) === queuedChain) {
         OrphanDeleteJournal.writeChains.delete(chainKey);
       }
     }
+  }
+
+  private _lockPath(): string {
+    return `${this.filePath}.lock`;
+  }
+
+  private async _acquireJournalLock(): Promise<{ lockPath: string; token: string }> {
+    await fs.promises.mkdir(this.journalDir, { recursive: true });
+    const lockPath = this._lockPath();
+    const deadline = Date.now() + this._lockTimeoutMs;
+    for (;;) {
+      const token = `${process.pid}:${crypto.randomUUID()}:${Date.now()}`;
+      try {
+        await fs.promises.writeFile(lockPath, token, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+        return { lockPath, token };
+      } catch (error) {
+        const code = (error as { code?: unknown }).code;
+        // EPERM/EBUSY on the wx open (dev.44 attempt 3, hunt child 7300):
+        // Windows returns transient permission errors under cross-process
+        // contention on the lockfile. That is contention, not corruption —
+        // enter the same named wait until the deadline (busy at the end),
+        // never assume the lock and never surface the raw error.
+        const isContention = code === 'EEXIST' || code === 'EPERM' || code === 'EBUSY';
+        if (!isContention) throw error;
+        if (code === 'EEXIST' && await this._takeOverStaleJournalLock(lockPath)) continue;
+        if (Date.now() >= deadline) throw new OrphanJournalLockBusyError(lockPath, this._lockTimeoutMs);
+        await sleepMs(JOURNAL_LOCK_RETRY_MS);
+      }
+    }
+  }
+
+  /** Liveness probe for takeover: signal 0 only, never delivers a signal. */
+  private _pidIsAlive(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      // EPERM = process exists but owned by another user — still alive.
+      return (err as { code?: unknown }).code === 'EPERM';
+    }
+  }
+
+  private async _takeOverStaleJournalLock(lockPath: string): Promise<boolean> {
+    let holderToken: string;
+    try {
+      holderToken = await fs.promises.readFile(lockPath, 'utf8');
+    } catch {
+      return false;
+    }
+    const holderTimestamp = Number(holderToken.slice(holderToken.lastIndexOf(':') + 1));
+    if (!Number.isFinite(holderTimestamp)) return false;
+    if (Date.now() - holderTimestamp <= this._lockStaleMs) return false;
+    // Re-read-and-confirm (QA5 structural fix, criterion (a)): a single
+    // stale read can catch a live holder mid-beat (async beat delayed by
+    // loop starvation). Only assume if the token is STILL identical and
+    // STILL stale after a short named interval — one retry interval is
+    // enough for a beating holder to rewrite, and costs ~25ms on the
+    // legitimate dead-holder path.
+    //
+    // Release escalation (dev.44 triple failure): when this process is
+    // itself starved (release runner, 3rd consecutive suite), the holder's
+    // beat can be delayed past BOTH reads by whole seconds — age alone
+    // cannot distinguish "slow holder" from "dead holder" in that regime.
+    // Before unlinking, probe holder liveness when the pid is ours to
+    // signal: process.kill(pid, 0) alive => never assume, however stale
+    // the token looks. Cost: one signal-0 syscall on the takeover path
+    // only; dead-holder takeover latency unchanged (+25ms confirm).
+    await sleepMs(JOURNAL_LOCK_RETRY_MS);
+    let confirmed: string;
+    try {
+      confirmed = await fs.promises.readFile(lockPath, 'utf8');
+    } catch {
+      return false;
+    }
+    if (confirmed !== holderToken) return false;
+    const confirmedTs = Number(confirmed.slice(confirmed.lastIndexOf(':') + 1));
+    if (!Number.isFinite(confirmedTs)) return false;
+    if (Date.now() - confirmedTs <= this._lockStaleMs) return false;
+    const holderPid = Number(confirmed.slice(0, confirmed.indexOf(':')));
+    if (Number.isInteger(holderPid) && holderPid > 0 && holderPid !== process.pid && this._pidIsAlive(holderPid)) {
+      return false;
+    }
+    try {
+      await fs.promises.unlink(lockPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async _releaseJournalLock(handle: { lockPath: string; token: string }): Promise<void> {
+    try {
+      if (await fs.promises.readFile(handle.lockPath, 'utf8') === handle.token) {
+        await fs.promises.unlink(handle.lockPath);
+      }
+    } catch {
+      // Lock already gone or taken over: releasing must never throw.
+    }
+  }
+
+  /**
+   * Token heartbeat (P2-1): rewrite the held token with a fresh timestamp
+   * at stale/4 so a legitimate long holder is never taken over. Cleanup is
+   * in the caller's finally (stop BEFORE release — see _serialized).
+   */
+  private _startJournalLockHeartbeat(handle: { lockPath: string; token: string }): () => void {
+    const intervalMs = Math.max(1, Math.floor(this._lockStaleMs / 4));
+    // Reentrancy guard (criterion (b)): overlapping beats from a delayed
+    // tick write out of order and can leave an older timestamp last.
+    let beatInFlight = false;
+    const timer = setInterval(() => {
+      if (beatInFlight) return;
+      beatInFlight = true;
+      void (async (): Promise<void> => {
+        try {
+          const current = await fs.promises.readFile(handle.lockPath, 'utf8');
+          if (current !== handle.token) return;
+          const fresh = `${handle.token.slice(0, handle.token.lastIndexOf(':') + 1)}${Date.now()}`;
+          // Rewrite IN PLACE (no unlink window): a contender must never
+          // observe "no lock" mid-beat and slip in. Same-length token, one
+          // writeFile, no create/delete race. Prefix (pid:uuid) stable.
+          await fs.promises.writeFile(handle.lockPath, fresh, { encoding: 'utf8', mode: 0o600 });
+          handle.token = fresh;
+          // Second beat right away: two fresh timestamps back-to-back make
+          // the age check pass even if the contender reads mid-rewrite.
+          const freshest = `${handle.token.slice(0, handle.token.lastIndexOf(':') + 1)}${Date.now()}`;
+          await fs.promises.writeFile(handle.lockPath, freshest, { encoding: 'utf8', mode: 0o600 });
+          handle.token = freshest;
+        } catch {
+          // Best effort: a failed beat leaves the previous timestamp; the
+          // stale window (4 beats) absorbs transient fs hiccups.
+        } finally {
+          beatInFlight = false;
+        }
+      })();
+    }, intervalMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    return () => clearInterval(timer);
   }
 
   private async _renameWithRetry(tmpPath: string, targetPath: string): Promise<void> {

@@ -304,8 +304,11 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
       let settled = false;
       let bodyStarted = false;
       let tapChunks = 0;
+      let lastProgressAt = Date.now();
+      let lastProgressKind = 'inicio';
       let idleTimer: ReturnType<typeof setTimeout> | null = null;
       let capTimer: ReturnType<typeof setTimeout> | null = null;
+      const wantsProgressAck = Boolean(opts.stream) && method === 'PUT';
       const clearTimers = (): void => {
         if (idleTimer) clearTimeout(idleTimer);
         if (capTimer) clearTimeout(capTimer);
@@ -328,15 +331,23 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         reject(err);
       };
       // Restarts the inactivity deadline; a request that is still moving resets it.
+      // Logs2 item 1: progresso = byte OU ack do servidor (parte lógica
+      // concluída). Sem nenhum dos dois por idleTimeoutMs, morte nomeada.
       const armIdle = (): void => {
         if (idleTimer) clearTimeout(idleTimer);
         idleTimer = setTimeout(() => {
-          const seconds = Math.round(idleTimeoutMs / 1000);
+          const waitMs = Date.now() - lastProgressAt;
+          const seconds = Math.round(waitMs / 1000);
+          this._cfg.log?.(`[put-bridge] idle-timeout path=${remotePath} waitMs=${waitMs} lastProgress=${lastProgressKind}`);
           req.destroy(new Error(
             `${method} ${remotePath}: tempo esgotado — sem progresso há ${seconds}s (idle timeout)`,
           ));
         }, idleTimeoutMs);
         if (typeof idleTimer.unref === 'function') idleTimer.unref();
+      };
+      const markProgress = (kind: string): void => {
+        lastProgressAt = Date.now();
+        lastProgressKind = kind;
       };
       const armCap = (): void => {
         capTimer = setTimeout(() => {
@@ -347,11 +358,55 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
 
       const req = http.request(
         url,
-        { method, headers: { Authorization: `Bearer ${this._cfg.token}`, ...opts.headers } },
+        {
+          method,
+          headers: {
+            Authorization: `Bearer ${this._cfg.token}`,
+            ...opts.headers,
+            ...(wantsProgressAck ? { Expect: '100-continue' } : {}),
+          },
+        },
         (res) => {
           const chunks: Buffer[] = [];
+          const isProgressStream = wantsProgressAck && res.statusCode === 200;
+          // Follow-up frame CAS: buffer de cauda — frame partido entre chunks
+          // TCP não escapa; progresso só remarcar com frame COMPLETO (\n).
+          let progressTail = '';
           res.on('data', (chunk: Buffer) => {
+            // Stream de progresso (200 + comentários ': progress ...' do
+            // servidor): cada frame renova o idle; NÃO entra no body final.
+            // Frame ': progress error ...' = PUT falhou com o stream aberto
+            // (status final não pôde trocar) — rejeita nomeado, nunca sucesso.
+            // Frame ': progress conflict' = corrida CAS perdida no commit
+            // (servidor fechou 412 com o stream aberto): rejeita como
+            // EINDEXVERSIONCONFLICT — mesmo code do 412 real (assertOk), que
+            // sync-bridge/sync-headless tratam especificamente.
+            if (isProgressStream) {
+              progressTail += chunk.toString('utf8');
+              let nl = progressTail.indexOf('\n');
+              while (nl >= 0) {
+                const line = progressTail.slice(0, nl).trim();
+                progressTail = progressTail.slice(nl + 1);
+                if (line.startsWith(': progress error')) {
+                  const detail = line.slice(': progress error'.length).trim();
+                  fail(new Error(`${method} ${remotePath}: ${detail || 'falha no envio (stream de progresso)'}`));
+                  return;
+                }
+                if (line.startsWith(': progress conflict')) {
+                  fail(Object.assign(
+                    new Error(`DriveServer recusou ${method} ${remotePath} (412): versão do índice mudou durante a operação.`),
+                    { code: 'EINDEXVERSIONCONFLICT' },
+                  ));
+                  return;
+                }
+                markProgress('ack-stream');
+                if (idleTimer) armIdle();
+                nl = progressTail.indexOf('\n');
+              }
+              return;
+            }
             // Apos o corpo iniciar, resposta renova; nunca arma sozinha.
+            markProgress('resposta');
             if (opts.stream && bodyStarted && idleTimer) armIdle();
             chunks.push(chunk);
           });
@@ -364,6 +419,24 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         },
       );
       req.on('error', (e) => fail(e instanceof Error ? e : new Error(String(e))));
+      // Logs2 item 1: 100 Continue com header de progresso = ack do servidor
+      // trabalhando (fila/envio). Renova o idle JÁ ARMADO mesmo sem byte do
+      // cliente — nunca arma sozinho (contrato pré-1º-chunk preservado: quem
+      // cobre o silêncio total pré-byte é o backstop, como hoje).
+      const onProgressAck = (): void => {
+        markProgress('ack-100');
+        if (idleTimer) armIdle();
+      };
+      req.on('continue', onProgressAck);
+      req.on('information', (info: { statusCode?: number; headers?: Record<string, string | string[]> }) => {
+        if (info?.statusCode === 100) {
+          // ponytail: header de progresso num 100 interino é descartado pelo
+          // parser HTTP do Node (só o primeiro 100 chega com headers). Não
+          // dependemos dele p/ renovar — o EVENTO 100 já é o ack. Upgrade:
+          // chunk de progresso no corpo se precisar do índice da parte.
+          onProgressAck();
+        }
+      });
       if (!opts.stream) {
         armCap();
         req.end();
@@ -379,6 +452,7 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
       const progressTap = new Transform({
         transform(chunk: Buffer, _enc: BufferEncoding, cb: (err?: Error | null, data?: Buffer) => void) {
           tapChunks++;
+          markProgress('bytes-cliente');
           if (!bodyStarted) {
             bodyStarted = true;
           } else {

@@ -584,7 +584,7 @@ button.prim, button.sec, button.sec-danger, button.danger {
   transition: filter var(--transicao), background var(--transicao), transform var(--transicao), color var(--transicao);
 }
 button.prim:active:not(:disabled), button.sec:active:not(:disabled) { transform: scale(0.98); }
-button.prim:focus-visible, button.sec:focus-visible, button.sec-danger:focus-visible, button.danger:focus-visible, .ico-btn-sm:focus-visible, .titlebar-update-btn:focus-visible, .titlebar-update-trigger:focus-visible, .link-cyan:focus-visible, .link-muted-center:focus-visible, .tree-chevron-btn:focus-visible, .cat-btn:focus-visible, .crumb-btn:focus-visible, .stepper-arrows button:focus-visible, .pm-btn:focus-visible, .btn-eye-sm:focus-visible, .api-header:focus-visible { outline: 2px solid var(--ciano-container); outline-offset: 2px; }
+button.prim:focus-visible, button.sec:focus-visible, button.sec-danger:focus-visible, button.danger:focus-visible, .ico-btn-sm:focus-visible, .titlebar-update-btn:focus-visible, .titlebar-update-trigger:focus-visible, .link-cyan:focus-visible, .link-muted-center:focus-visible, .tree-chevron-btn:focus-visible, .cat-btn:focus-visible, .stepper-arrows button:focus-visible, .pm-btn:focus-visible, .btn-eye-sm:focus-visible, .api-header:focus-visible { outline: 2px solid var(--ciano-container); outline-offset: 2px; }
 
 button.prim {
   background: var(--ciano-container);
@@ -701,7 +701,7 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .hint { color: var(--suave); font-size: 12px; margin: 0; }
 .actions-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .actions-2col { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.v-div { width: 1px; height: 18px; background: var(--highest); flex: none; }
+/* v-div removido na Onda 4: só v-div-24 vive (index.html). */
 .v-div-24 { width: 1px; height: var(--space-xl); background: var(--highest); flex: none; }
 
 /* TELA 1: Hero Virtual Disk */
@@ -823,7 +823,7 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 
 /* Transfers Rich Rows */
 .transf-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.transf-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* transf-toolbar removido na Onda 4: zero uso no compilado. */
 .transf-filters { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 8px; background: rgba(49, 53, 61, 0.6); flex-wrap: wrap; }
 .filter-btn { background: transparent; border: 0; color: var(--suave); border-radius: 6px; padding: 5px 10px; font: 500 10.5px/14px "JetBrains Mono", Consolas, monospace; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 .filter-btn:hover { color: var(--texto); background: rgba(28, 32, 39, 0.6); }
@@ -1310,17 +1310,8 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .tr-pct.error { color: var(--erro); }
 .tr-bar.error i { background: var(--erro); box-shadow: none; }
 
-/* File browser rows (screenFiles legacy fallback) */
-.file-row {
-  display: grid;
-  grid-template-columns: 22px 1fr auto;
-  align-items: center;
-  gap: 10px;
-  padding: var(--space-sm) var(--space-lg);
-  border-bottom: 1px solid var(--outline-var);
-}
-.file-row:last-child { border-bottom: 0; }
-.file-row:hover { background: var(--low); }
+/* File browser rows (screenFiles legacy fallback): .file-row removido na
+   Onda 4 (zero uso no compilado); .file-ico/.file-name vivos abaixo. */
 .file-ico { font-size: 13px; line-height: 1; text-align: center; }
 .file-name {
   background: none;
@@ -1338,7 +1329,6 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
   white-space: nowrap;
 }
 .file-name:hover { color: var(--ciano-container); text-decoration: underline; }
-.file-row .mono-dim { white-space: nowrap; }
 .activity-list .empty-state { padding: 18px 16px; color: var(--suave); margin: 0; }
 .tr-row {
   display: flex;
@@ -1590,20 +1580,9 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
   overflow: hidden;
   min-width: 0;
 }
-.crumb-root { font-family: var(--font-mono); font-size: var(--fs-label-md); font-weight: 700; color: var(--ciano-container); flex: none; }
-.crumb-trail {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-x: auto;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: var(--fs-label-sm);
-  color: var(--suave);
-}
-.crumb-trail::-webkit-scrollbar { display: none; }
+/* crumb-root/crumb-trail removidos na Onda 4 (2026-12-12): zero uso no renderer
+   compilado (grep em *.js/*.html). crumb-sep/crumb-node/crumb-current vivos
+   (files-renderers). */
 .crumb-sep { color: var(--outline-var); flex: none; }
 .crumb-node { background: none; border: 0; padding: 0; color: var(--suave); cursor: pointer; font: inherit; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crumb-node:hover { color: var(--texto); }
@@ -1618,18 +1597,7 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.crumb-actions { display: flex; align-items: center; gap: var(--space-xs); flex: none; }
-.crumb-btn {
-  background: none;
-  border: 0;
-  padding: 5px;
-  border-radius: var(--radius-sm);
-  color: var(--suave);
-  cursor: pointer;
-  display: inline-flex;
-  line-height: 0;
-}
-.crumb-btn:hover { background: var(--high); color: var(--ciano-container); }
+/* crumb-actions/crumb-btn removidos na Onda 4: zero uso no compilado. */
 
 .grid-categories { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
 .cat-card { background: var(--surface); border-radius: 8px; padding: 7px 9px; display: flex; flex-direction: column; gap: 2px; transition: background var(--transicao); }
@@ -1704,7 +1672,7 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .chat-avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--highest); color: var(--ciano); display: grid; place-items: center; font: 600 11px/1 "JetBrains Mono", Consolas, monospace; flex: none; }
 .chat-avatar.group { color: var(--verde); }
 .chat-avatar.channel { background: var(--chat-channel-bg); color: var(--lavanda); }
-.chat-avatar.bottom-row { color: var(--erro); }
+/* .chat-avatar.bottom-row removido na Onda 4: bottom-row zero uso no compilado. */
 .chat-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .chat-top-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .chat-item .t { font-size: 13.5px; font-weight: 600; color: var(--texto); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

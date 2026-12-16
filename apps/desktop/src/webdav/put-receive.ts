@@ -77,6 +77,10 @@ function finalizePutPart(partObj: PutPartMeta | null, state: PutState): void {
   partObj.encSize = partObj.enc.encSize;
   state.totalEnc += partObj.encSize;
   state.ends.push(endStream(partObj.stream));
+  // Ack na espera (dev.29), fase 1 longa: parte lógica cifrada e fechada em
+  // disco = progresso do servidor — renova o idle do bridge durante a cifra
+  // de arquivos de vários GB. Frame distinto p/ não confundir com envio.
+  state.progressAck?.(-1001 - partObj.partIndex, state.partsMeta.length);
 }
 
 function handlePartBoundaryOrDrain(ctx: DriveContext, req: IncomingMessage, state: PutState, needDrain: boolean): void {
@@ -180,9 +184,11 @@ function receivePutBody(ctx: DriveContext, req: IncomingMessage, state: PutState
 
 export async function receiveAndEncryptPut(ctx: DriveContext, req: IncomingMessage, state: PutState, isCancelled?: IsCancelledFn): Promise<void> {
   state.partSizeMib = Math.round(partTargetBytes(ctx) / (1024 * 1024));
+  ctx.log(`[put] inicio PUT path=${req.url || ''} contentLength=${Number(req.headers?.['content-length']) || 0} uploadId=${state.uploadTracker?.id || state.recvAt?.id || ''}`);
   try {
     await receivePutBody(ctx, req, state, isCancelled);
     ctx.log(`Recebido+cifrado ${req.url || ''}: plain=${state.totalPlain} B enc=${state.totalEnc} B partes=${state.partsMeta.length}`);
+    ctx.log(`[put] recebimento concluido path=${req.url || ''} plain=${state.totalPlain} enc=${state.totalEnc} partes=${state.partsMeta.length}`);
   } catch (e) {
     // A failed part stream may still be flushing buffered blocks: destroy the
     // current part AND every part still listed in partsMeta (boundary parts

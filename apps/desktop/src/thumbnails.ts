@@ -309,4 +309,3 @@ export class ThumbnailGenerator {
 
 export const Miniaturas = ThumbnailGenerator;
 export { THUMBNAIL_EXT_RE };
-export const EXT_MINIATURA = THUMBNAIL_EXT_RE;

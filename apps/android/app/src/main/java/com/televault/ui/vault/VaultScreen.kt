@@ -466,6 +466,7 @@ private fun RemoveVaultDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
         containerColor = TeleVaultColors.Surface,
+        shape = TeleVaultShapes.Medium,
     )
 }
 
@@ -519,6 +520,7 @@ private fun ChangePasswordDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
         containerColor = TeleVaultColors.Surface,
+        shape = TeleVaultShapes.Medium,
     )
 }
 

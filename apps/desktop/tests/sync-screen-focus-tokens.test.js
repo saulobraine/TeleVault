@@ -99,7 +99,6 @@ test('classes interativas P2 compartilham :focus-visible com outline', () => {
     '.link-muted-center:focus-visible',
     '.tree-chevron-btn:focus-visible',
     '.cat-btn:focus-visible',
-    '.crumb-btn:focus-visible',
     '.stepper-arrows button:focus-visible',
     '.pm-btn:focus-visible',
     '.btn-eye-sm:focus-visible',
@@ -199,8 +198,8 @@ test('stepper-arrows e pm-btn respeitam 24px nas duas dimensoes', () => {
   }
 });
 
-test('.crumb-btn tem padding vertical de apoio (classe sem uso atual)', () => {
-  const rule = ruleFor('\\.crumb-btn');
-  assert.ok(rule, 'regra .crumb-btn nao encontrada');
-  assert.ok(paddingBlock(rule) >= 10, 'crumb-btn: padding vertical < 10px');
+// Onda 4 (2026-12-12): .crumb-btn removido do CSS após grep provar zero uso
+// no renderer compilado — asserção invertida trava a regressão (morto não volta).
+test('.crumb-btn segue removido (CSS morto provado por grep na Onda 4)', () => {
+  assert.doesNotMatch(css, /(^|[\s,}])\.crumb-btn[\s:{.,]/, '.crumb-btn voltou ao CSS sem uso no compilado');
 });

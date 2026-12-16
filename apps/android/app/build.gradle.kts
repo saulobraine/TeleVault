@@ -155,6 +155,9 @@ dependencies {
     // Test
     testImplementation(libs.junit)
     testImplementation(libs.json)
+    // runTest/UnconfinedTestDispatcher p/ ViewModels com delay() (onda final).
+    // Jar 1.9.0 já está no cache Gradle local — roda offline.
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:${libs.versions.coroutines.get()}")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
     androidTestImplementation(platform(libs.androidx.compose.bom))

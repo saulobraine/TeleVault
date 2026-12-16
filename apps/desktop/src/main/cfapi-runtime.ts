@@ -122,6 +122,7 @@ export class CfApiRuntime {
   private _remoteSyncIndexCache: { tg: NonNullable<Engine['tg']>; peer: unknown; msgId: number; nodes: IndexNode[] } | null = null;
   private _periodicBaselineSeeded = false;
   private _bootDiscoveryPromise: Promise<void> | null = null;
+  private _reclaimInFlight: Promise<void> | null = null;
 
   constructor(engine: Engine, cfg: CfApiRuntimeConfig) {
     this._engine = engine;
@@ -248,15 +249,15 @@ export class CfApiRuntime {
     fs.mkdirSync(path.dirname(journalPath), { recursive: true });
     const journal = new SyncJournalStore(journalPath);
     const suppressedPaths = new SuppressedPaths(3000);
-    const folderStatus = new FolderStatusAggregator(createFolderStatusCallbacks(send));
+    const folderStatus = new FolderStatusAggregator(createFolderStatusCallbacks(send, this._cfg.log));
     const cacheSizeGB = Number((this._engine as { config?: { cacheSizeGB?: number } }).config?.cacheSizeGB ?? 10);
     const cacheEvictor = new CacheQuotaEvictor({
       cacheSizeGB,
       dehydratePlaceholder: async (relPath) => {
         await send({ action: 'dehydratePlaceholder', path: relPath });
       },
-      onDehydrateError: (relPath, err) => {
-        this._cfg.log('Falha ao desidratar para liberar espaço:', relPath, err instanceof Error ? err.message : String(err));
+      onDehydrateError: ({ failures, firstError }) => {
+        this._cfg.log(`Falha ao desidratar para liberar espaço: ${failures} arquivo(s) (ex.: ${firstError instanceof Error ? firstError.message : String(firstError)}); lote continua nos próximos candidatos.`);
       },
     });
     this._journal = journal;
@@ -707,8 +708,18 @@ export class CfApiRuntime {
    * Post-transfer cache reclaim: dehydrate whatever no longer fits the budget.
    * Never deletes; a dehydrated file stays visible and returns from the cloud on
    * open. Errors are logged, never thrown into the transfer path.
+   * Single-flight (F2): the disk-allocation walk is O(n) with a per-file RPC,
+   * so concurrent evaluations join the in-flight one instead of running
+   * parallel walks that starve the sidecar timeout.
    */
-  private async _reclaimCache(reason: 'upload' | 'download'): Promise<void> {
+  private _reclaimCache(reason: 'upload' | 'download'): Promise<void> {
+    if (this._reclaimInFlight) return this._reclaimInFlight;
+    const work = this._runReclaim(reason);
+    this._reclaimInFlight = work.finally(() => { this._reclaimInFlight = null; });
+    return this._reclaimInFlight;
+  }
+
+  private async _runReclaim(reason: 'upload' | 'download'): Promise<void> {
     const manager = this._manager;
     const journal = this._journal;
     const evictor = this._cacheEvictor;

@@ -17,6 +17,20 @@ const {
 const { uploadFileToDriveServer } = require('../src/main/ipc/upload-actions');
 const { TelemetryCollector } = require('../src/engine/telemetry-collector');
 
+// Termination hardening (familia ENOTEMPTY, molde electron-user-data):
+// rm recursivo sob carga pode correr contra escrita assentando pos-teste;
+// retry nomeado 3x so ENOTEMPTY|EBUSY|EPERM, backoff 50/100ms, erro final propaga.
+function rmrfRetry(p) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { fs.rmSync(p, { recursive: true, force: true }); return; }
+    catch (err) {
+      if (attempt === 2 || !['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(err.code)) throw err;
+      const until = Date.now() + 50 * (attempt + 1);
+      while (Date.now() < until) { /* settle spin: hook stays synchronous */ }
+    }
+  }
+}
+
 function createVfsFixture(rootDir, relSegments, content, metaObj) {
   const metaPath = path.join(rootDir, 'vfsMeta', ...relSegments);
   const dataPath = path.join(rootDir, 'vfs', ...relSegments);
@@ -29,7 +43,7 @@ function createVfsFixture(rootDir, relSegments, content, metaObj) {
 
 test('scanDirtyVfsEntries encontra arquivos Dirty:true com colchetes [...] e ignora limpos ou sem dataPath', (t) => {
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-scan-'));
-  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+  t.after(() => rmrfRetry(cacheDir));
 
   const valid = createVfsFixture(
     cacheDir,
@@ -59,7 +73,7 @@ test('scanDirtyVfsEntries encontra arquivos Dirty:true com colchetes [...] e ign
 
 test('VfsDirtyDrainer envia via MKCOL+PUT para DriveServer loopback, marca Dirty:false e mantem Dirty:true em erro', async (t) => {
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-drain-'));
-  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+  t.after(() => rmrfRetry(cacheDir));
 
   const okItem = createVfsFixture(
     cacheDir,
@@ -116,7 +130,7 @@ test('VfsDirtyDrainer envia via MKCOL+PUT para DriveServer loopback, marca Dirty
 
 test('VfsDirtyDrainer reprograma batch falhado apos PUT transitorio sem novo login ou reinicio', async (t) => {
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-retry-'));
-  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+  t.after(() => rmrfRetry(cacheDir));
   const items = ['one.bin', 'two.bin'].map((name) =>
     createVfsFixture(cacheDir, ['：webdav{60LBI}', name], `payload-${name}`, { Dirty: true }));
   let attempts = 0;
@@ -147,12 +161,18 @@ test('VfsDirtyDrainer reprograma batch falhado apos PUT transitorio sem novo log
   while (!allClean() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(attempts, 4, 'retry deve ocorrer sem depender de um novo trigger externo');
   for (const item of items) assert.equal(JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty, false);
+  // getRemainingCount settles in the same microtask chain as the Dirty
+  // writes; poll it on the event instead of reading a racing instant.
+  const remainingDeadline = Date.now() + 2000;
+  while (drainer.getRemainingCount() !== 0 && Date.now() < remainingDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
   assert.equal(drainer.getRemainingCount(), 0);
 });
 
 test('TelemetryCollector reflete queda de pendingSyncCount ao marcar Dirty:false mesmo em modo nativo', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-tel-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmrfRetry(dir));
   const cacheDir = path.join(dir, 'cache');
 
   const item = createVfsFixture(
@@ -199,7 +219,7 @@ test('TelemetryCollector reflete queda de pendingSyncCount ao marcar Dirty:false
 
 test('VfsDirtyDrainer escaneia via worker_threads sem bloquear timer de 10ms na thread principal e limpa via markVfsEntryCleanAsync', async (t) => {
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-worker-'));
-  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+  t.after(() => rmrfRetry(cacheDir));
 
   const entries = [];
   for (let i = 0; i < 60; i++) {
@@ -242,7 +262,7 @@ test('VfsDirtyDrainer escaneia via worker_threads sem bloquear timer de 10ms na 
 
 test('VfsDirtyDrainer respeita getMaxConcurrent > 4 (ex.: 8) e escala dinamicamente via notifyConcurrencyChange', async (t) => {
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-dyn-'));
-  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+  t.after(() => rmrfRetry(cacheDir));
 
   const items = [];
   for (let i = 0; i < 10; i++) {
@@ -302,7 +322,7 @@ test('VfsDirtyDrainer respeita getMaxConcurrent > 4 (ex.: 8) e escala dinamicame
 
 test('falha na reposicao (refill) agenda retry e nao abandona itens restantes', async (t) => {
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-vfs-refill-'));
-  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+  t.after(() => rmrfRetry(cacheDir));
   const items = [];
   for (let i = 0; i < 4; i++) items.push(createVfsFixture(cacheDir, ['：webdav{60LBI}', `f${i}.bin`], 'x', { Dirty: true }));
   let scanCalls = 0;
