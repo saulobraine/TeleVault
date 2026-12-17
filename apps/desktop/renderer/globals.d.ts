@@ -370,6 +370,8 @@ interface OptionsPayload {
   modoMontagem?: string;
   syncRootPath?: string;
   partSizeMib?: number;
+  uploadLimitKibPerSec?: number;
+  downloadLimitKibPerSec?: number;
   botTokenCount?: number;
   botTokensMasked?: string[];
   bots?: MaskedBotEntry[] | BotSubmitEntry[];
@@ -379,6 +381,8 @@ interface SaveOptionsResponse {
   autoStart?: boolean;
   autoStartBloqueadoPeloWindows?: boolean;
   tuning?: Record<string, unknown>;
+  uploadLimitKibPerSec?: number;
+  downloadLimitKibPerSec?: number;
   botTokenCount?: number;
   botTokensMasked?: string[];
   bots?: MaskedBotEntry[];

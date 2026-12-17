@@ -1,5 +1,6 @@
 'use strict';
 // Composition root: builds the Engine's collaborator instances and logger.
+import type { Tuning } from '../tuning';
 import type { Engine } from '../engine';
 import { VaultManager } from './vault-manager';
 import { IndexSyncCoordinator } from './index-sync-coordinator';
@@ -78,6 +79,14 @@ export function createSyncCoordinator(engine: Engine): IndexSyncCoordinator {
   });
 }
 
+function applyTuningToTelegram(tg: Engine['tg'], tuning: Tuning): void {
+  if (!tg) return;
+  tg.tuning = tuning;
+  tg._uploadByteBucket?.setLimitKibPerSec(tuning.uploadLimitKibPerSec);
+  tg._mediaPool?.setUploadLimitKibPerSec?.(tuning.uploadLimitKibPerSec);
+  tg._downloadLimiter?.setByteLimitKibPerSec?.(tuning.downloadLimitKibPerSec);
+}
+
 /** Builds the runtime options manager bound to an Engine. */
 export function createOptionsManager(engine: Engine): OptionsManager {
   return new OptionsManager({
@@ -94,7 +103,7 @@ export function createOptionsManager(engine: Engine): OptionsManager {
     setMiniaturas: (enabled) => engine.setMiniaturas(enabled),
     setReceberPreRelease: (enabled) => { void engine.setReceberPreRelease(enabled); },
     setAtualizacaoAutomatica: (enabled) => engine.setAtualizacaoAutomatica(enabled),
-    setTuning: (tuning) => { if (engine.tg) engine.tg.tuning = tuning; },
+    setTuning: (tuning) => applyTuningToTelegram(engine.tg, tuning),
     setBotTokens: (tokens) => engine.setBotTokens(tokens),
     setBots: (bots) => engine.setBots(bots),
     onTransfersChange: () => { engine.vfsDrainer.notifyConcurrencyChange(); engine._onTransfersChanged?.(); },

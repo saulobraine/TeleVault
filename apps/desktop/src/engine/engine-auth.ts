@@ -113,7 +113,11 @@ export function createTelegramClient(engine: Engine, session?: string): void {
     log: engine.log,
     cacheDir: path.join(engine.dataDir, 'previas'),
   });
-  engine.tg.tuning = resolveTuning(engine.config.tuning);
+  const baseTuning = engine.config.tuning && typeof engine.config.tuning === 'object' ? engine.config.tuning : {};
+  const mergedTuning: Record<string, unknown> = { ...baseTuning };
+  if (engine.config.uploadLimitKibPerSec !== undefined) mergedTuning.uploadLimitKibPerSec = engine.config.uploadLimitKibPerSec;
+  if (engine.config.downloadLimitKibPerSec !== undefined) mergedTuning.downloadLimitKibPerSec = engine.config.downloadLimitKibPerSec;
+  engine.tg.tuning = resolveTuning(mergedTuning);
   engine.tg._botTokens = Array.isArray(engine.config.botTokens) ? [...engine.config.botTokens] : [];
   engine.tg._bots = Array.isArray(engine.config.bots) ? engine.config.bots.map((b) => ({ ...b })) : undefined;
 }

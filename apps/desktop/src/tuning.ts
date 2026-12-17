@@ -34,6 +34,9 @@ export const DEFAULT_TUNING = {
   // Timeout por parte MTProto (SaveFilePart). Default = PART_SEND_TIMEOUT_MS
   // historico de upload-helpers.ts; configuravel p/ links lentos.
   partSendTimeoutMs: 45000,
+  // Limite agregado de banda em KiB/s (0 = ilimitado).
+  uploadLimitKibPerSec: 0,
+  downloadLimitKibPerSec: 0,
   // ponytail: noop proposital — o wiring injeta o logger via options.log do Engine.
   // console.log aqui derruba a GUI empacotada (EPIPE, AGENTS.md §7). Upgrade: injetar logger real ao montar o Tuning.
   log: () => undefined,
@@ -162,6 +165,8 @@ export function resolveTuning(raw: unknown): Tuning {
     decayFactor: clamp(r.decayFactor, 0, 1, DEFAULT_TUNING.decayFactor),
     decayEvery: clamp(r.decayEvery, 1, 100, DEFAULT_TUNING.decayEvery),
     partSendTimeoutMs: clamp(r.partSendTimeoutMs, 5000, 300000, DEFAULT_TUNING.partSendTimeoutMs),
+    uploadLimitKibPerSec: clamp(r.uploadLimitKibPerSec, 0, Infinity, DEFAULT_TUNING.uploadLimitKibPerSec),
+    downloadLimitKibPerSec: clamp(r.downloadLimitKibPerSec, 0, Infinity, DEFAULT_TUNING.downloadLimitKibPerSec),
   };
   // Gate invariants: start >= min, max >= flood >= min.
   t.startIntervalMs = Math.max(t.startIntervalMs, t.minIntervalMs);

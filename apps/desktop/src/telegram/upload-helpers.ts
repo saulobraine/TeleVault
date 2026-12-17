@@ -50,11 +50,12 @@ export function sendPartWithTimeout(
 }
 
 export async function acquireOwnerLane(
-  botPool: { acquire(): Promise<import('./bot-pool').BotLease>; primaryEntry(): import('./bot-pool').BotPoolEntry },
+  botPool: { acquire(bytes?: number): Promise<import('./bot-pool').BotLease>; primaryEntry(): import('./bot-pool').BotPoolEntry },
   owner?: import('./bot-pool').BotPoolEntry,
+  bytes?: number,
 ): Promise<import('./bot-pool').BotLease> {
-  if (!owner) return botPool.acquire();
-  const lane = await owner.pool.acquire();
+  if (!owner) return botPool.acquire(bytes);
+  const lane = await owner.pool.acquire(bytes);
   return { bot: owner, lane };
 }
 

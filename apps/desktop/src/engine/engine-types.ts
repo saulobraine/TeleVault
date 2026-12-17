@@ -44,6 +44,10 @@ export interface EngineConfig {
   syncRootPath?: string;
   /** Logical part size in MiB (1..2048). Each part is one Telegram message. */
   partSizeMib?: number;
+  /** Aggregate upload rate limit in KiB/s (0 = unlimited). */
+  uploadLimitKibPerSec?: number;
+  /** Aggregate download rate limit in KiB/s (0 = unlimited). */
+  downloadLimitKibPerSec?: number;
   /** Persisted Telegram & upload tuning overrides. */
   tuning?: Record<string, unknown>;
   /** Legacy list of accelerator bot tokens. */

@@ -1428,6 +1428,53 @@
             </p>
           </div>
 
+          <div class="subcard-cache" data-calib-group="limites">
+            <div class="subcard-cache-top">
+              <div>
+                <div class="flex-ico-gap8">
+                  <b>Limitação de taxa (banda)</b>
+                  <span class="badge-green-sm rate-limit-badge" id="optRateLimitStatus">Ilimitado</span>
+                </div>
+                <small class="hint">Define o teto agregado de velocidade em KiB/s para uploads e downloads. Use <strong>0</strong> para Ilimitado.</small>
+              </div>
+              <button type="button" class="sec calib-reset rate-limit-reset-btn" data-reset-group="limites">Restaurar padrões</button>
+            </div>
+            <div class="calib-rows">
+              <div class="calib-row">
+                <div class="calib-row-main">
+                  <div class="flex-ico-gap8">
+                    <b>Limite de upload</b>
+                    <span class="badge-green-sm rate-limit-badge" id="optUploadLimitBadge">Ilimitado</span>
+                  </div>
+                  <small class="hint">Velocidade máxima de envio ao Telegram (0 = Ilimitado).</small>
+                </div>
+                <div class="stepper-box stepper-pm rate-limit-stepper">
+                  <button type="button" class="pm-btn" data-step="-256" data-target="optUploadLimitKib" aria-label="Diminuir limite de upload">−</button>
+                  <label for="optUploadLimitKib" class="sr-only">Limite de upload em KiB/s (0 = Ilimitado)</label>
+                  <input id="optUploadLimitKib" type="number" min="0" max="1048576" step="256" value="0" aria-label="Limite de upload em KiB/s (0 = Ilimitado)">
+                  <span class="calib-unit">KiB/s</span>
+                  <button type="button" class="pm-btn" data-step="256" data-target="optUploadLimitKib" aria-label="Aumentar limite de upload">+</button>
+                </div>
+              </div>
+              <div class="calib-row">
+                <div class="calib-row-main">
+                  <div class="flex-ico-gap8">
+                    <b>Limite de download</b>
+                    <span class="badge-green-sm rate-limit-badge" id="optDownloadLimitBadge">Ilimitado</span>
+                  </div>
+                  <small class="hint">Velocidade máxima de leitura do Telegram (0 = Ilimitado).</small>
+                </div>
+                <div class="stepper-box stepper-pm rate-limit-stepper">
+                  <button type="button" class="pm-btn" data-step="-256" data-target="optDownloadLimitKib" aria-label="Diminuir limite de download">−</button>
+                  <label for="optDownloadLimitKib" class="sr-only">Limite de download em KiB/s (0 = Ilimitado)</label>
+                  <input id="optDownloadLimitKib" type="number" min="0" max="1048576" step="256" value="0" aria-label="Limite de download em KiB/s (0 = Ilimitado)">
+                  <span class="calib-unit">KiB/s</span>
+                  <button type="button" class="pm-btn" data-step="256" data-target="optDownloadLimitKib" aria-label="Aumentar limite de download">+</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="subcard-cache">
             <div class="subcard-cache-top">
               <div>
