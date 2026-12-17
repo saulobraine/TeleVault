@@ -7,6 +7,7 @@ import { CustomFile } from 'telegram/client/uploads';
 import { readBigIntFromBuffer, generateRandomBytes } from 'telegram/Helpers';
 import { TelegramStorage } from './storage';
 import { MediaDcConnectionPool } from './media-dc-pool';
+import { ByteTokenBucket } from '../byte-token-bucket';
 import { BotPool } from './bot-pool';
 import type { BotLease, BotPoolEntry } from './bot-pool';
 import { BotSessionManager, BOT_ADMIN_ERR_RE } from './bot-sessions';
@@ -50,6 +51,8 @@ declare module './storage' {
     _botTokens?: string[];
     _bots?: Array<{ id: string; name: string; token: string }>;
     _botSessionManager?: BotSessionManager | null;
+    _uploadByteBucket?: ByteTokenBucket;
+    _uploadByteBucketFor(): ByteTokenBucket;
     _mediaPoolFor(): MediaDcConnectionPool;
     _botSessionManagerFor(): BotSessionManager;
     _botPoolFor(): BotPool;
@@ -62,6 +65,15 @@ declare module './storage' {
     uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<{ msgId: number; size: number }>;
   }
 }
+
+TelegramStorage.prototype._uploadByteBucketFor = function (this: TelegramStorage): ByteTokenBucket {
+  if (!this._uploadByteBucket) {
+    this._uploadByteBucket = new ByteTokenBucket({
+      limitKibPerSec: this.tuning?.uploadLimitKibPerSec ?? 0,
+    });
+  }
+  return this._uploadByteBucket;
+};
 
 /** Lazily builds the dedicated upload pool (one sender + N lanes). */
 TelegramStorage.prototype._mediaPoolFor = function (this: TelegramStorage): MediaDcConnectionPool {
@@ -83,6 +95,8 @@ TelegramStorage.prototype._mediaPoolFor = function (this: TelegramStorage): Medi
     increaseFactor: t.increaseFactor,
     decayFactor: t.decayFactor,
     decayEvery: t.decayEvery,
+    uploadLimitKibPerSec: t.uploadLimitKibPerSec,
+    byteBucket: this._uploadByteBucketFor(),
     log: this.log,
   });
   return this._mediaPool;
@@ -93,6 +107,7 @@ TelegramStorage.prototype._botSessionManagerFor = function (this: TelegramStorag
   this._botSessionManager = new BotSessionManager({
     apiId: this.apiId,
     apiHash: this.apiHash,
+    uploadByteBucket: this._uploadByteBucketFor(),
     getTuning: () => this.tuning,
     log: this.log,
   });
@@ -141,7 +156,8 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
     if (isCancelled && isCancelled()) throw abortUploadError();
     let lease: BotLease | undefined;
     try {
-      lease = await acquireOwnerLane(botPool, owner);
+      const partBytes = (partReq as { bytes?: { length?: number } } | null)?.bytes?.length;
+      lease = await acquireOwnerLane(botPool, owner, partBytes);
       if (isCancelled && isCancelled()) throw abortUploadError();
       const sender = await botPool.senderFor(lease);
       const tSend = Date.now();
@@ -348,7 +364,8 @@ TelegramStorage.prototype._sendMedia = async function (
     if (waitIfPaused) await waitIfPaused();
     if (isCancelled && isCancelled()) throw abortUploadError();
     try {
-      const msg = await pool.run(() => client.sendFile(peer, { file: handle, caption, forceDocument: true }));
+      const mediaBytes = typeof (handle as { size?: unknown })?.size === 'number' ? (handle as { size: number }).size : 0;
+      const msg = await pool.run(() => client.sendFile(peer, { file: handle, caption, forceDocument: true }), mediaBytes);
       pool.notifySuccess();
       if (attempt > 0) this.log(`[upload:media] concluida apos ${attempt + 1} tentativas`);
       return msg;
@@ -443,6 +460,9 @@ TelegramStorage.prototype.uploadFile = async function (
     if (waitIfPaused) await waitIfPaused();
     if (isCancelled && isCancelled()) throw abortUploadError();
     if (!handle) {
+      await this._uploadByteBucketFor().consume(size);
+      if (waitIfPaused) await waitIfPaused();
+      if (isCancelled && isCancelled()) throw abortUploadError();
       return (entry.client ?? this.client).sendFile(targetPeer, {
         file: new CustomFile(name, size, localPath), caption: cap, forceDocument: true, workers: entry.pool.laneCount,
         progressCallback: onProgress ? (p: number) => onProgress(Number(p), entry.name) : undefined,

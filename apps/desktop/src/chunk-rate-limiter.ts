@@ -2,6 +2,8 @@
 // AIMD rate limiter for Telegram chunk uploads: concurrency gate + cadence,
 // flood-aware backoff (interval doubles, whole gate pauses) and slow decay.
 
+import type { ByteTokenBucket } from './byte-token-bucket';
+
 export interface ChunkRateLimiterOptions {
   maxConcurrency?: number;
   minIntervalMs?: number;
@@ -16,6 +18,8 @@ export interface ChunkRateLimiterOptions {
   decayEvery?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<unknown>;
+  byteBucket?: ByteTokenBucket;
+  defaultChunkBytes?: number;
 }
 
 export interface ChunkRateLimiterStats {
@@ -43,6 +47,8 @@ export class ChunkRateLimiter {
   private readonly _decayEvery: number;
   private readonly _now: () => number;
   private readonly _sleep: (ms: number) => Promise<unknown>;
+  private readonly _byteBucket: ByteTokenBucket | null;
+  private readonly _defaultChunkBytes: number;
   private _active = 0;
   private _nextSlotAt = 0;
   private _pausedUntil = 0;
@@ -70,6 +76,16 @@ export class ChunkRateLimiter {
     this._decayEvery = Math.max(1, options.decayEvery ?? 6);
     this._now = options.now ?? Date.now;
     this._sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    this._byteBucket = options.byteBucket ?? null;
+    this._defaultChunkBytes = Math.max(0, options.defaultChunkBytes ?? 0);
+  }
+
+  get byteBucket(): ByteTokenBucket | null {
+    return this._byteBucket;
+  }
+
+  setByteLimitKibPerSec(limitKibPerSec: number): void {
+    this._byteBucket?.setLimitKibPerSec(limitKibPerSec);
   }
 
   get currentConcurrency(): number {
@@ -80,9 +96,9 @@ export class ChunkRateLimiter {
     return this._intervalMs;
   }
 
-  /** Runs `task` respecting concurrency and cadence. */
-  async run<T>(task: () => Promise<T>): Promise<T> {
-    await this.enter();
+  /** Runs `task` respecting concurrency, cadence, and optional byte budget. */
+  async run<T>(task: () => Promise<T>, bytes?: number): Promise<T> {
+    await this.enter(bytes);
     try {
       return await task();
     } finally {
@@ -90,11 +106,11 @@ export class ChunkRateLimiter {
     }
   }
 
-  /** Reserves a slot and waits out cadence/pause. Pair with {@link leave}. */
-  async enter(): Promise<void> {
+  /** Reserves a slot and waits out cadence/pause/byte-budget. Pair with {@link leave}. */
+  async enter(bytes?: number): Promise<void> {
     await this._acquire();
     try {
-      await this._pace();
+      await this._pace(bytes);
     } catch (error) {
       this._release();
       throw error;
@@ -166,12 +182,15 @@ export class ChunkRateLimiter {
     if (next) next();
   }
 
-  private async _pace(): Promise<void> {
+  private async _pace(bytes?: number): Promise<void> {
     const now = this._now();
     const at = Math.max(now, this._nextSlotAt, this._pausedUntil);
     this._nextSlotAt = at + this._intervalMs + this._jitter();
     const wait = at - now;
     if (wait > 0) await this._sleep(wait);
+    if (this._byteBucket) {
+      await this._byteBucket.consume(bytes ?? this._defaultChunkBytes);
+    }
   }
 
   private _limitNow(): number {

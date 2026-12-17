@@ -102,6 +102,30 @@ function parseBotsJson(raw: string): StoredBotEntry[] {
   }
 }
 
+const RATE_LIMIT_KEYS = new Set(['uploadLimitKibPerSec', 'downloadLimitKibPerSec']);
+
+function normalizeRateLimitKib(value: unknown): number {
+  if (value === undefined || value === null || value === '') return 0;
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric) || numeric < 0) return 0;
+  return numeric;
+}
+
+function normalizeTuningRateLimits(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const copy: Record<string, unknown> = { ...(value as Record<string, unknown>) };
+  for (const key of RATE_LIMIT_KEYS) {
+    if (key in copy) copy[key] = normalizeRateLimitKib(copy[key]);
+  }
+  return copy;
+}
+
+function normalizeConfigValue(key: string, value: unknown): unknown {
+  if (RATE_LIMIT_KEYS.has(key)) return normalizeRateLimitKib(value);
+  if (key === 'tuning') return normalizeTuningRateLimits(value);
+  return value;
+}
+
 function migrateLegacyBotTokens(tokens: string[]): StoredBotEntry[] {
   return tokens.map((token, idx) => ({ id: `bot-${idx + 1}`, name: `Bot ${idx + 1}`, token }));
 }
@@ -148,7 +172,7 @@ export function loadConfig(file: string): ConfigStore {
       data[decrypted !== undefined ? key.slice(0, -3) : key] = decrypted !== undefined ? decrypted : value;
       continue;
     }
-    data[key] = value;
+    data[key] = normalizeConfigValue(key, value);
   }
   if (!Array.isArray(data.bots) && Array.isArray(data.botTokens) && data.botTokens.length > 0) {
     data.bots = migrateLegacyBotTokens(data.botTokens as string[]);
@@ -184,7 +208,7 @@ export function saveConfig(store: ConfigStore): void {
       continue;
     }
     if (!SECRET_KEYS.includes(key) || value === undefined || value === null || value === '') {
-      output[key] = value;
+      output[key] = normalizeConfigValue(key, value);
       continue;
     }
     const encrypted = encryptIfAvailable(String(value));

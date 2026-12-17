@@ -27,7 +27,8 @@ export interface RuntimeOptions {
   pastaCache: string; letraPreferida: string; modoMontagem: string; miniaturas: boolean;
   receberPreRelease: boolean;
   atualizacaoAutomatica: boolean;
-  transfersSimultaneas: number; syncRootPath: string; partSizeMib: number; tuning: SerializableTuning;
+  transfersSimultaneas: number; syncRootPath: string; partSizeMib: number;
+  uploadLimitKibPerSec: number; downloadLimitKibPerSec: number; tuning: SerializableTuning;
   botTokenCount: number; botTokensMasked: string[]; bots: MaskedBotEntry[];
 }
 
@@ -163,6 +164,8 @@ export class OptionsManager {
     const merged: Record<string, unknown> = { ...base };
     if (cfg.partSizeMib !== undefined) merged.logicalPartMib = cfg.partSizeMib;
     if (cfg.transfersSimultaneas !== undefined) merged.transfers = cfg.transfersSimultaneas;
+    if (cfg.uploadLimitKibPerSec !== undefined) merged.uploadLimitKibPerSec = cfg.uploadLimitKibPerSec;
+    if (cfg.downloadLimitKibPerSec !== undefined) merged.downloadLimitKibPerSec = cfg.downloadLimitKibPerSec;
     return resolveTuning(merged);
   }
 
@@ -192,6 +195,8 @@ export class OptionsManager {
       transfersSimultaneas: resolvedTuning.transfers,
       syncRootPath,
       partSizeMib: resolvedTuning.logicalPartMib,
+      uploadLimitKibPerSec: resolvedTuning.uploadLimitKibPerSec,
+      downloadLimitKibPerSec: resolvedTuning.downloadLimitKibPerSec,
       tuning: toSerializableTuning(resolvedTuning),
       botTokenCount: botTokens.length,
       botTokensMasked: botTokens.map(maskBotToken),
@@ -297,6 +302,7 @@ export class OptionsManager {
     if (nextLogical !== undefined) merged.logicalPartMib = nextLogical;
     const nextTransfers = this._resolveTransfersField(o, incoming, cfg);
     if (nextTransfers !== undefined) merged.transfers = nextTransfers;
+    this._applyRateLimitOverrides(o, incoming, cfg, merged);
 
     // Híbrido: trio ecoado do DOM (sem edição real) re-deriva quando transfers muda;
     // edição real ou desligado (workers 0) é honrado por resolveTuning com teto.
@@ -306,6 +312,8 @@ export class OptionsManager {
     cfg.tuning = toSerializableTuning(nextTuning);
     cfg.partSizeMib = nextTuning.logicalPartMib;
     cfg.transfersSimultaneas = nextTuning.transfers;
+    cfg.uploadLimitKibPerSec = nextTuning.uploadLimitKibPerSec;
+    cfg.downloadLimitKibPerSec = nextTuning.downloadLimitKibPerSec;
 
     const server = this.deps.getServer();
     if (server && typeof server.setMaxUploads === 'function') {
@@ -364,6 +372,23 @@ export class OptionsManager {
     if ('transfersSimultaneas' in o || 'transfers' in o) return cfg.transfersSimultaneas;
     if (incoming.transfers !== undefined) return clampTransfers(incoming.transfers);
     return cfg.transfersSimultaneas;
+  }
+
+  private _applyRateLimitOverrides(
+    o: Record<string, unknown>,
+    incoming: Record<string, unknown>,
+    cfg: EngineConfig,
+    merged: Record<string, unknown>,
+  ): void {
+    const upload = 'uploadLimitKibPerSec' in o && o.uploadLimitKibPerSec !== undefined
+      ? o.uploadLimitKibPerSec
+      : (incoming.uploadLimitKibPerSec !== undefined ? incoming.uploadLimitKibPerSec : cfg.uploadLimitKibPerSec);
+    if (upload !== undefined) merged.uploadLimitKibPerSec = upload;
+
+    const download = 'downloadLimitKibPerSec' in o && o.downloadLimitKibPerSec !== undefined
+      ? o.downloadLimitKibPerSec
+      : (incoming.downloadLimitKibPerSec !== undefined ? incoming.downloadLimitKibPerSec : cfg.downloadLimitKibPerSec);
+    if (download !== undefined) merged.downloadLimitKibPerSec = download;
   }
 
   _applySyncRootOption(o: Record<string, unknown>, cfg: EngineConfig): void {

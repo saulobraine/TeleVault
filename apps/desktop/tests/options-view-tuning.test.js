@@ -105,6 +105,11 @@ function createOptionsHarness({ initialOpts = null } = {}) {
   makeEl('optPrewarmMaxFiles', '200', '0', '2000');
   makeEl('optPrewarmMaxQueue', '400', '0', '4000');
   makeEl('optPrewarmBatch', '100', '1', '200');
+  makeEl('optUploadLimitKib', '0', '0', '1048576');
+  makeEl('optDownloadLimitKib', '0', '0', '1048576');
+  makeEl('optRateLimitStatus', 'Ilimitado');
+  makeEl('optUploadLimitBadge', 'Ilimitado');
+  makeEl('optDownloadLimitBadge', 'Ilimitado');
 
   const sandbox = {
     TeleVaultUI: { Formatters: { bytes: (n) => `${n} B` } },
@@ -269,7 +274,9 @@ test('paridade dos espelhos de tuning: todo campo do main existe no renderer e n
   const fields = TeleVaultUI.OPTIONS_TUNING_FIELDS;
 
   // Transfers e parte lógica têm controles próprios; log não é serializável. O resto é paridade 1:1.
-  const mainKeys = Object.keys(DEFAULT_TUNING).filter((key) => !['transfers', 'logicalPartMib', 'log'].includes(key)).sort();
+  const mainKeys = Object.keys(DEFAULT_TUNING)
+    .filter((key) => !['transfers', 'logicalPartMib', 'log'].includes(key))
+    .sort();
   assert.equal(Array.from(fields, (field) => field.key).sort().join(','), mainKeys.join(','), 'renderer deve espelhar exatamente os campos serializáveis do main');
 
   // Faixas HTML efetivas (já com scale). Espelham os clamps de resolveTuning em src/tuning.ts;
@@ -298,6 +305,8 @@ test('paridade dos espelhos de tuning: todo campo do main existe no renderer e n
     prewarmMaxFiles: [0, 800],
     prewarmMaxQueue: [0, 1600],
     prewarmBatch: [1, 200],
+    uploadLimitKibPerSec: [0, 1048576],
+    downloadLimitKibPerSec: [0, 1048576],
   };
 
   for (const field of fields) {
@@ -440,4 +449,35 @@ test('valor digitado fora da faixa do input é clampado pela faixa do espelho an
   const tuning = savedPayloads.at(-1).tuning;
   assert.equal(tuning.msgCacheTtlMs, 60000, 'digitar 0 na validade volta ao mínimo do input (1 min)');
   assert.equal(tuning.cooldownMs, 120000, 'digitar acima do máximo volta ao máximo do input');
+});
+
+test('controles de limitacao de taxa (uploadLimitKibPerSec e downloadLimitKibPerSec) atualizam feedback visual e persistem via IPC', async () => {
+  const { view, elements, savedPayloads, setOpts } = createOptionsHarness();
+  setOpts({
+    transfersSimultaneas: 4,
+    partSizeMib: 20,
+    uploadLimitKibPerSec: 512,
+    downloadLimitKibPerSec: 0,
+    tuning: { uploadLimitKibPerSec: 512, downloadLimitKibPerSec: 0 },
+  });
+  await view.load();
+
+  assert.equal(elements.get('optUploadLimitKib').value, '512');
+  assert.equal(elements.get('optDownloadLimitKib').value, '0');
+  assert.equal(elements.get('optUploadLimitBadge').textContent, 'Ativo: 512 KiB/s');
+  assert.equal(elements.get('optUploadLimitBadge').classList.contains('active'), true);
+  assert.equal(elements.get('optDownloadLimitBadge').textContent, 'Ilimitado');
+  assert.equal(elements.get('optDownloadLimitBadge').classList.contains('active'), false);
+  assert.equal(elements.get('optRateLimitStatus').textContent, 'Ativo: ↑ 512 KiB/s');
+  assert.equal(elements.get('optRateLimitStatus').classList.contains('active'), true);
+
+  elements.get('optDownloadLimitKib').value = '1024';
+  elements.get('optDownloadLimitKib').emit('change');
+
+  assert.equal(elements.get('optDownloadLimitBadge').textContent, 'Ativo: 1024 KiB/s (1 MiB/s)');
+  assert.equal(elements.get('optRateLimitStatus').textContent, 'Ativo: ↑ 512 KiB/s · ↓ 1024 KiB/s');
+  assert.equal(savedPayloads.at(-1).uploadLimitKibPerSec, 512);
+  assert.equal(savedPayloads.at(-1).downloadLimitKibPerSec, 1024);
+  assert.equal(savedPayloads.at(-1).tuning.uploadLimitKibPerSec, 512);
+  assert.equal(savedPayloads.at(-1).tuning.downloadLimitKibPerSec, 1024);
 });

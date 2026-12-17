@@ -29,6 +29,8 @@ namespace TeleVaultUI {
     { id: 'optPrewarmMaxFiles', key: 'prewarmMaxFiles', def: 200 },
     { id: 'optPrewarmMaxQueue', key: 'prewarmMaxQueue', def: 400 },
     { id: 'optPrewarmBatch', key: 'prewarmBatch', def: 100 },
+    { id: 'optUploadLimitKib', key: 'uploadLimitKibPerSec', def: 0 },
+    { id: 'optDownloadLimitKib', key: 'downloadLimitKibPerSec', def: 0 },
   ];
 
   export const OPTIONS_PROFILES: Record<string, Record<string, number>> = {
@@ -45,6 +47,7 @@ namespace TeleVaultUI {
     ],
     leitura: ['optReadParallelism', 'optWriteParallelism', 'optMsgCacheTtl'],
     prewarm: ['optPrewarmWorkers', 'optPrewarmMaxFiles', 'optPrewarmMaxQueue', 'optPrewarmBatch'],
+    limites: ['optUploadLimitKib', 'optDownloadLimitKib'],
   };
 
   // Mirrors src/tuning.ts: 512 KiB was the ceiling and made files above
@@ -127,6 +130,7 @@ namespace TeleVaultUI {
       const value = field.scale ? raw / field.scale : raw;
       el.value = formatTuningNumber(value);
     }
+    updateRateLimitFeedbackInDom(dom);
   }
 
   export function readTuningFromDom(dom: DomHelper): Record<string, number> {
@@ -162,6 +166,7 @@ namespace TeleVaultUI {
       el.classList.toggle('active', active);
       el.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
+    updateRateLimitFeedbackInDom(dom);
     return true;
   }
 
@@ -176,7 +181,45 @@ namespace TeleVaultUI {
       const derivedValue = derivedRecord[field.key];
       el.value = formatTuningNumber(derivedValue !== undefined ? derivedValue : field.def);
     }
+    updateRateLimitFeedbackInDom(dom);
     return true;
+  }
+
+  export function clampRateLimitKib(value: number | string | undefined | null): number {
+    if (value === undefined || value === null || value === '') return 0;
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+    return Math.min(1048576, Math.round(parsed));
+  }
+
+  export function formatRateLimitBadgeText(kibPerSec: number): string {
+    const value = clampRateLimitKib(kibPerSec);
+    if (value <= 0) return 'Ilimitado';
+    if (value >= 1024 && value % 1024 === 0) return `Ativo: ${value} KiB/s (${value / 1024} MiB/s)`;
+    return `Ativo: ${value} KiB/s`;
+  }
+
+  export function updateRateLimitFeedbackInDom(dom: DomHelper): void {
+    const uploadEl = dom.byId<HTMLInputElement>('optUploadLimitKib');
+    const downloadEl = dom.byId<HTMLInputElement>('optDownloadLimitKib');
+    const uploadKib = clampRateLimitKib(uploadEl?.value);
+    const downloadKib = clampRateLimitKib(downloadEl?.value);
+
+    const applyBadge = (id: string, text: string, active: boolean): void => {
+      const badge = dom.byId(id);
+      if (!badge) return;
+      badge.textContent = text;
+      badge.classList.toggle('active', active);
+    };
+
+    applyBadge('optUploadLimitBadge', formatRateLimitBadgeText(uploadKib), uploadKib > 0);
+    applyBadge('optDownloadLimitBadge', formatRateLimitBadgeText(downloadKib), downloadKib > 0);
+
+    const anyActive = uploadKib > 0 || downloadKib > 0;
+    const summaryParts: string[] = [];
+    if (uploadKib > 0) summaryParts.push(`↑ ${uploadKib} KiB/s`);
+    if (downloadKib > 0) summaryParts.push(`↓ ${downloadKib} KiB/s`);
+    applyBadge('optRateLimitStatus', anyActive ? `Ativo: ${summaryParts.join(' · ')}` : 'Ilimitado', anyActive);
   }
 
   export function formatThumbnailStatusText(mi: ThumbnailsInfo | undefined, mounted: MountedInfo | null | undefined): string {

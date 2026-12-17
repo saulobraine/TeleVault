@@ -10,6 +10,7 @@ import { TelegramStorage } from './storage';
 import type { TgMessage, ChunkState, CryptoContext } from './protocol';
 import { CHUNK_SIZE, sleep, partCacheScope } from './protocol';
 import { ChunkRateLimiter } from '../chunk-rate-limiter';
+import { ByteTokenBucket } from '../byte-token-bucket';
 import { DEFAULT_TUNING } from '../tuning';
 import { findPeIconRegion, selectLargestPhoto } from './media-info';
 import {
@@ -293,6 +294,7 @@ async function fetchCdnChunk(
 TelegramStorage.prototype._downloadLimiterFor = function (this: TelegramStorage): ChunkRateLimiter {
   if (this._downloadLimiter) return this._downloadLimiter;
   const parallelism = Math.max(2, (this.tuning ?? DEFAULT_TUNING).readParallelism);
+  const downloadLimitKibPerSec = Number((this.tuning as Record<string, unknown> | undefined)?.downloadLimitKibPerSec ?? 0);
   this._downloadLimiter = new ChunkRateLimiter({
     maxConcurrency: parallelism,
     minIntervalMs: 0,
@@ -301,6 +303,8 @@ TelegramStorage.prototype._downloadLimiterFor = function (this: TelegramStorage)
     floodIntervalMs: 400,
     floodMarginMs: 1000,
     cooldownMs: 3000,
+    byteBucket: new ByteTokenBucket({ limitKibPerSec: downloadLimitKibPerSec }),
+    defaultChunkBytes: CHUNK_SIZE,
   });
   return this._downloadLimiter;
 };
@@ -319,10 +323,11 @@ TelegramStorage.prototype._getChunk = async function (this: TelegramStorage, par
         limit: CHUNK_SIZE,
         precise: false,
         cdnSupported,
-      }), sender));
+      }), sender), 0);
       if (isCdnRedirect(res)) {
         try {
-          const cdnBuf = await limiter.run(() => fetchCdnChunk(this, res, offset));
+          const cdnBuf = await limiter.run(() => fetchCdnChunk(this, res, offset), 0);
+          await limiter.byteBucket?.consume(cdnBuf.length);
           limiter.notifySuccess();
           return cdnBuf;
         } catch {
@@ -333,14 +338,18 @@ TelegramStorage.prototype._getChunk = async function (this: TelegramStorage, par
             limit: CHUNK_SIZE,
             precise: false,
             cdnSupported: false,
-          }), sender)) as { bytes: Uint8Array };
+          }), sender), 0) as { bytes: Uint8Array };
+          const buf = Buffer.from(fallbackRes.bytes);
+          await limiter.byteBucket?.consume(buf.length);
           limiter.notifySuccess();
-          return Buffer.from(fallbackRes.bytes);
+          return buf;
         }
       }
       const directRes = res as { bytes: Uint8Array };
+      const buf = Buffer.from(directRes.bytes);
+      await limiter.byteBucket?.consume(buf.length);
       limiter.notifySuccess();
-      return Buffer.from(directRes.bytes);
+      return buf;
     } catch (e) {
       const err = e as { seconds?: number; code?: string };
       if (err && (err.seconds || err.code === '420')) limiter.notifyFlood(err.seconds || 0);

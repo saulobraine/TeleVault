@@ -73,7 +73,14 @@ namespace TeleVaultUI {
       this._updateTransfersFloodNotice(transfers);
       this._applyMountMode(opts.modoMontagem, opts.syncRootPath);
       this._applyPartSize(opts.partSizeMib);
-      this._applyTuning(opts.tuning);
+      const tuningWithLimits: Record<string, unknown> = { ...(opts.tuning || {}) };
+      if (opts.uploadLimitKibPerSec !== undefined && tuningWithLimits.uploadLimitKibPerSec === undefined) {
+        tuningWithLimits.uploadLimitKibPerSec = opts.uploadLimitKibPerSec;
+      }
+      if (opts.downloadLimitKibPerSec !== undefined && tuningWithLimits.downloadLimitKibPerSec === undefined) {
+        tuningWithLimits.downloadLimitKibPerSec = opts.downloadLimitKibPerSec;
+      }
+      this._applyTuning(tuningWithLimits);
       this._applyBotTokensStatus(opts.botTokenCount, opts.botTokensMasked, opts.bots as MaskedBotEntry[] | undefined);
     }
 
@@ -294,7 +301,17 @@ namespace TeleVaultUI {
       }
       for (const field of OptionsView.TUNING_FIELDS) {
         const el = this._dom.byId<HTMLInputElement>(field.id);
-        if (el) el.addEventListener('change', () => this.saveCurrent({ silent: true }));
+        if (!el) continue;
+        if (field.id === 'optUploadLimitKib' || field.id === 'optDownloadLimitKib') {
+          el.addEventListener('input', () => {
+            updateRateLimitFeedbackInDom(this._dom);
+            this.scheduleAutoSave(400);
+          });
+        }
+        el.addEventListener('change', () => {
+          updateRateLimitFeedbackInDom(this._dom);
+          this.saveCurrent({ silent: true });
+        });
       }
     }
 
@@ -309,6 +326,7 @@ namespace TeleVaultUI {
       const base = Number.isFinite(current) ? current : (field ? field.def : 0);
       const next = id === 'optPartSize' ? stepPartSizeKibValue(base, step) : stepClampedNumericValue(inp, base, step);
       inp.value = formatTuningNumber(next);
+      updateRateLimitFeedbackInDom(this._dom);
       this.saveCurrent({ silent: true });
     }
 
@@ -334,6 +352,8 @@ namespace TeleVaultUI {
         transfersSimultaneas,
         modoMontagem: this._mountMode,
         partSizeMib: this._partSizeMib,
+        uploadLimitKibPerSec: tuning.uploadLimitKibPerSec,
+        downloadLimitKibPerSec: tuning.downloadLimitKibPerSec,
         syncRootPath: syncRootInput ? syncRootInput.value.trim() : undefined,
         tuning,
       };

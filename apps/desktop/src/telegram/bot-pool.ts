@@ -235,11 +235,11 @@ export class BotPool {
     return this._primary;
   }
 
-  async acquire(): Promise<BotLease> {
+  async acquire(bytes?: number): Promise<BotLease> {
     const bot = this.selectBot();
     bot.inFlight += 1;
     try {
-      const lane = await bot.pool.acquire();
+      const lane = await bot.pool.acquire(bytes);
       return { bot, lane };
     } catch (error) {
       bot.inFlight = Math.max(0, bot.inFlight - 1);

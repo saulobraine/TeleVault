@@ -11,9 +11,11 @@
 // MTProto already multiplexes over one TCP connection and opening N sockets to
 // the same DC risks AUTH_KEY_DUPLICATED, so there is exactly one sender.
 import { ChunkRateLimiter } from '../chunk-rate-limiter';
+import { ByteTokenBucket } from '../byte-token-bucket';
 import type { TgSender } from './protocol';
 import {
   UPLOAD_CONCURRENCY,
+  UPLOAD_PART_SIZE,
   UPLOAD_MIN_INTERVAL_MS,
   UPLOAD_START_INTERVAL_MS,
   UPLOAD_MAX_INTERVAL_MS,
@@ -60,6 +62,8 @@ export interface MediaDcPoolOptions {
   /** Injetável para testes determinísticos. */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  uploadLimitKibPerSec?: number;
+  byteBucket?: ByteTokenBucket;
 }
 
 /** Opaque handle returned by {@link MediaDcConnectionPool.acquire}. */
@@ -132,7 +136,17 @@ export class MediaDcConnectionPool {
       decayEvery: options.decayEvery,
       now: options.now,
       sleep: options.sleep,
+      byteBucket: options.byteBucket ?? new ByteTokenBucket({
+        limitKibPerSec: options.uploadLimitKibPerSec ?? 0,
+        now: options.now,
+        sleep: options.sleep,
+      }),
+      defaultChunkBytes: UPLOAD_PART_SIZE,
     });
+  }
+
+  setUploadLimitKibPerSec(limitKibPerSec: number): void {
+    this._gate.setByteLimitKibPerSec(limitKibPerSec);
   }
 
   get laneCount(): number {
@@ -154,12 +168,12 @@ export class MediaDcConnectionPool {
   }
 
   /** Reserva a lane menos ocupada e espera a cadência/pausa global. */
-  async acquire(): Promise<PoolLane> {
+  async acquire(bytes?: number): Promise<PoolLane> {
     await this._ensureReady();
     const lane = this._pickLane();
     lane.inFlight += 1;
     try {
-      await this._gate.enter();
+      await this._gate.enter(bytes);
     } catch (error) {
       lane.inFlight -= 1;
       throw error;
@@ -179,8 +193,8 @@ export class MediaDcConnectionPool {
    * Não resolve o sender do upload: o gate é independente de conexão e
    * `sendFile` roda no client, não no sender.
    */
-  async run<T>(task: () => Promise<T>): Promise<T> {
-    return this._gate.run(task);
+  async run<T>(task: () => Promise<T>, bytes?: number): Promise<T> {
+    return this._gate.run(task, bytes);
   }
 
   /** Pausa o gate INTEIRO por `seconds` (o flood é por conta, não por lane). */

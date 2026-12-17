@@ -99,6 +99,8 @@ interface TeleVaultRendererApi {
   openLegacyProfileFolder(): Promise<ApiEnvelope<{ opened: boolean; error?: string }>>;
   estado(): Promise<ApiEnvelope<RendererState>>;
   letras(): Promise<ApiEnvelope<string[]>>;
+  opcoes(): Promise<ApiEnvelope<OptionsPayload>>;
+  salvarOpcoes(options: OptionsPayload): Promise<ApiEnvelope<SaveOptionsResponse>>;
   qrIniciar(): Promise<ApiEnvelope<unknown>>;
   qrCancelar(): unknown;
   stopReconnect(): unknown;

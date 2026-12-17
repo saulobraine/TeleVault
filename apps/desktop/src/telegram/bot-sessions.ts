@@ -8,6 +8,7 @@ import bigInt = require('big-integer');
 import type { Tuning } from '../tuning';
 import type { TgClient, TgMessage, TgUser } from './protocol';
 import { MediaDcConnectionPool } from './media-dc-pool';
+import type { ByteTokenBucket } from '../byte-token-bucket';
 import brand = require('../brand');
 
 export type BotTgClient = Pick<TgClient, 'disconnect' | 'getSender' | 'sendFile' | 'invoke'> & {
@@ -23,7 +24,7 @@ export interface BotSessionClient {
 
 export type BotSessionFactory = (
   token: string,
-  opts: { apiId: number; apiHash: string; tuning: Tuning; log: (...args: unknown[]) => void },
+  opts: { apiId: number; apiHash: string; tuning: Tuning; log: (...args: unknown[]) => void; uploadByteBucket?: ByteTokenBucket },
 ) => Promise<{ client: BotTgClient; pool: MediaDcConnectionPool }>;
 
 export interface BotSessionManagerOptions {
@@ -32,6 +33,7 @@ export interface BotSessionManagerOptions {
   getTuning: () => Tuning;
   log?: (...args: unknown[]) => void;
   createSession?: BotSessionFactory;
+  uploadByteBucket?: ByteTokenBucket;
 }
 
 export const BOT_ADMIN_ERR_RE = /CHAT_ADMIN_REQUIRED|CHANNEL_PRIVATE|CHANNEL_INVALID|PEER_ID_INVALID/i;
@@ -92,7 +94,7 @@ function adaptBotClient(raw: TelegramClient): BotTgClient {
 
 async function defaultCreateBotSession(
   token: string,
-  opts: { apiId: number; apiHash: string; tuning: Tuning; log: (...args: unknown[]) => void },
+  opts: { apiId: number; apiHash: string; tuning: Tuning; log: (...args: unknown[]) => void; uploadByteBucket?: ByteTokenBucket },
 ): Promise<{ client: BotTgClient; pool: MediaDcConnectionPool }> {
   const raw = new TelegramClient(new StringSession(''), opts.apiId, opts.apiHash, {
     connectionRetries: 5,
@@ -121,6 +123,8 @@ async function defaultCreateBotSession(
     increaseFactor: t.increaseFactor,
     decayFactor: t.decayFactor,
     decayEvery: t.decayEvery,
+    uploadLimitKibPerSec: t.uploadLimitKibPerSec,
+    byteBucket: opts.uploadByteBucket,
     log: opts.log,
   });
   return { client, pool };
@@ -159,6 +163,7 @@ export class BotSessionManager {
       apiHash: this._opts.apiHash,
       tuning: this._opts.getTuning(),
       log: this._log,
+      uploadByteBucket: this._opts.uploadByteBucket,
     }).then((res) => {
       const entry: BotSessionClient = { client: res.client, pool: res.pool, peerCache: new Map() };
       this._resolved.set(bot.token, entry);
