@@ -11,4 +11,6 @@ pub mod transfer;
 pub use error::{CoreError, CoreErrorCode, CoreResult};
 pub use event::{CoreEvent, CoreEventKind};
 pub use runtime::{CoreRuntime, RuntimeStatus};
-pub use transfer::{TransferDirection, TransferQueue, TransferRecord, TransferStatus};
+pub use transfer::{
+    TransferDirection, TransferQueue, TransferQueueSnapshot, TransferRecord, TransferStatus,
+};

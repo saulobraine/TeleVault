@@ -123,12 +123,21 @@ Implementada em `crates/core/src/transfer.rs` como domínio puro, ainda sem inte
 - Cancelamento terminal; operações inválidas retornam códigos de erro tipados.
 - Testes unitários cobrem FIFO, duplicidade, progresso, conclusão, retry, cancelamento e pause/resume.
 
-**Limite importante:** o progresso em memória ainda não é um checkpoint durável. Não há worker, concorrência, backoff, recuperação após crash, nem chamada a APIs de rede. O estado não deve substituir os controles TypeScript existentes nem ser exposto como funcionalidade de produção nesta fase.
+### 9.1 Contrato versionado de checkpoint (serialização e validação)
+
+Implementado no mesmo módulo de domínio:
+- Snapshot JSON com `schemaVersion`, `maxAttempts`, `nextSequence` e registros ordenados por sequência.
+- Serialização com nomes camelCase e enums explícitos em snake_case; structs rejeitam campos desconhecidos.
+- Leitura limitada a 16 MiB e rejeição de JSON malformado ou versões não suportadas.
+- Validação antes de reconstruir a fila: IDs e sequências únicas, contadores e tamanhos válidos, progresso dentro do total, tentativas dentro do limite, estados coerentes e sequência seguinte superior a todas as existentes.
+- Restore preserva estados `Running`, `Paused` e `Failed` como estavam no checkpoint; o agendador de recuperação deverá decidir explicitamente como reencaminhar trabalhos que estavam ativos no crash.
+
+**Limite importante:** isso define um formato de checkpoint serializável e validado, mas ainda não persiste em disco. Não há gravação atômica, fsync, journal, worker, concorrência, backoff, recuperação automática após crash nem chamadas de rede. O estado não deve substituir os controles TypeScript existentes nem ser exposto como funcionalidade de produção nesta fase.
 
 ## Próximas etapas
 
 10. Storage/index: avaliar integração com persistência local, journal, atomicidade e rollback sem misturar o envelope remoto com o JSON local do IndexStore.
-11. Sync/transfer: persistência durável de filas/checkpoints, workers concorrentes, retries com backoff e cancelamento cooperativo com testes crash/restart.
+11. Sync/transfer: armazenamento durável cross-platform do snapshot (temp + flush + replace atômico e recuperação), política explícita de requeue de `Running` após crash, workers concorrentes, retries com backoff e cancelamento cooperativo com testes crash/restart.
 12. Adaptador GramJS: Rust orquestra; GramJS continua responsável pelo MTProto.
 13. Integração Windows e paridade de comportamento.
 14. Cutover por capacidade, nunca por reescrita simultânea.

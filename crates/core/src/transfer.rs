@@ -1,14 +1,21 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
 
 use crate::{CoreError, CoreErrorCode, CoreResult};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+const TRANSFER_CHECKPOINT_SCHEMA_VERSION: u32 = 1;
+const MAX_TRANSFER_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TransferDirection {
     Upload,
     Download,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TransferStatus {
     Queued,
     Running,
@@ -24,7 +31,8 @@ impl TransferStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TransferRecord {
     pub id: String,
     pub sequence: u64,
@@ -35,6 +43,16 @@ pub struct TransferRecord {
     pub status: TransferStatus,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TransferQueueSnapshot {
+    pub schema_version: u32,
+    pub max_attempts: u32,
+    pub next_sequence: u64,
+    pub records: Vec<TransferRecord>,
+}
+
+#[derive(Debug)]
 pub struct TransferQueue {
     records: BTreeMap<String, TransferRecord>,
     max_attempts: u32,
@@ -106,7 +124,12 @@ impl TransferQueue {
     pub fn start(&mut self, id: &str) -> CoreResult<TransferRecord> {
         let record = self.record_mut(id)?;
         require_status(record, &[TransferStatus::Queued])?;
-        record.attempts += 1;
+        record.attempts = record.attempts.checked_add(1).ok_or_else(|| {
+            CoreError::new(
+                CoreErrorCode::RetryExhausted,
+                "Transfer attempt counter exhausted",
+            )
+        })?;
         record.status = TransferStatus::Running;
         Ok(record.clone())
     }
@@ -183,10 +206,86 @@ impl TransferQueue {
         Ok(record.clone())
     }
 
+    pub fn to_snapshot(&self) -> TransferQueueSnapshot {
+        let mut records: Vec<_> = self.records.values().cloned().collect();
+        records.sort_by_key(|record| record.sequence);
+        TransferQueueSnapshot {
+            schema_version: TRANSFER_CHECKPOINT_SCHEMA_VERSION,
+            max_attempts: self.max_attempts,
+            next_sequence: self.next_sequence,
+            records,
+        }
+    }
+
+    pub fn to_json(&self) -> CoreResult<String> {
+        serde_json::to_string(&self.to_snapshot()).map_err(|_| invalid_checkpoint())
+    }
+
+    pub fn from_json(json: &str) -> CoreResult<Self> {
+        if json.len() > MAX_TRANSFER_CHECKPOINT_BYTES {
+            return Err(invalid_checkpoint());
+        }
+        let snapshot: TransferQueueSnapshot =
+            serde_json::from_str(json).map_err(|_| invalid_checkpoint())?;
+        Self::from_snapshot(snapshot)
+    }
+
+    pub fn from_snapshot(snapshot: TransferQueueSnapshot) -> CoreResult<Self> {
+        if snapshot.schema_version != TRANSFER_CHECKPOINT_SCHEMA_VERSION
+            || snapshot.max_attempts == 0
+            || snapshot.next_sequence == 0
+        {
+            return Err(invalid_checkpoint());
+        }
+
+        let mut records = BTreeMap::new();
+        let mut sequences = BTreeSet::new();
+        let mut max_sequence = 0;
+
+        for record in snapshot.records {
+            if record.id.trim().is_empty()
+                || record.total_bytes == 0
+                || record.transferred_bytes > record.total_bytes
+                || record.attempts > snapshot.max_attempts
+                || record.sequence == 0
+                || !sequences.insert(record.sequence)
+                || records.contains_key(&record.id)
+                || !valid_checkpoint_status(&record, snapshot.max_attempts)
+            {
+                return Err(invalid_checkpoint());
+            }
+            max_sequence = max_sequence.max(record.sequence);
+            records.insert(record.id.clone(), record);
+        }
+
+        if snapshot.next_sequence <= max_sequence {
+            return Err(invalid_checkpoint());
+        }
+
+        Ok(Self {
+            records,
+            max_attempts: snapshot.max_attempts,
+            next_sequence: snapshot.next_sequence,
+        })
+    }
+
     fn record_mut(&mut self, id: &str) -> CoreResult<&mut TransferRecord> {
         self.records.get_mut(id).ok_or_else(|| {
             CoreError::new(CoreErrorCode::TransferNotFound, "Transfer does not exist")
         })
+    }
+}
+
+fn valid_checkpoint_status(record: &TransferRecord, max_attempts: u32) -> bool {
+    match record.status {
+        TransferStatus::Queued => record.attempts < max_attempts,
+        TransferStatus::Running | TransferStatus::Paused | TransferStatus::Failed => {
+            record.attempts > 0
+        }
+        TransferStatus::Completed => {
+            record.attempts > 0 && record.transferred_bytes == record.total_bytes
+        }
+        TransferStatus::Cancelled => true,
     }
 }
 
@@ -201,4 +300,11 @@ fn require_status(record: &TransferRecord, allowed: &[TransferStatus]) -> CoreRe
 
 fn invalid_transfer(message: &'static str) -> CoreError {
     CoreError::new(CoreErrorCode::InvalidTransferState, message)
+}
+
+fn invalid_checkpoint() -> CoreError {
+    CoreError::new(
+        CoreErrorCode::InvalidCheckpoint,
+        "Transfer checkpoint is invalid or unsupported",
+    )
 }
