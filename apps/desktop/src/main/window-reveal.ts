@@ -39,14 +39,22 @@ export function revealWindow<T extends RevealableWindow>(
   return win;
 }
 
+/** True when the process was launched with `--oculto` (e.g. OS auto-start). */
+export function shouldStartHidden(argv: readonly string[] = process.argv): boolean {
+  return argv.includes('--oculto');
+}
+
 /**
  * Ensures a newly created window becomes visible and focused on `ready-to-show`,
  * with a cancelable `did-finish-load` fallback so it never stays hidden in tray.
+ * When `startHidden` is true, initial `show()`/`focus()` are suppressed so the
+ * app stays in the system tray until explicitly revealed.
  */
 export function attachWindowShowHandlers(
   win: RevealableWindow,
   fallbackMs = 300,
   onReady?: () => void,
+  startHidden = false,
 ): void {
   let revealed = false;
   let fallbackTimer: NodeJS.Timeout | null = null;
@@ -61,6 +69,7 @@ export function attachWindowShowHandlers(
     clearFallback();
     if (revealed || win.isDestroyed()) return;
     revealed = true;
+    if (startHidden) return;
     win.show();
     win.focus();
   };

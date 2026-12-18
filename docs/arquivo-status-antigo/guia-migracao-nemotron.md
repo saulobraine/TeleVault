@@ -23,7 +23,7 @@ maestri list
 
 ### 4. Migrar cada agente com --replace (preserva tudo)
 ```bash
-# Banda "Cofre TeleDrive" - 9 agentes:
+# Banda "Cofre TeleVault" - 9 agentes:
 maestri recruit --preset "Nemotron 3 Ultra" --replace "Stitch Designer - Loom"
 maestri recruit --preset "Nemotron 3 Ultra" --replace "QA Visual - Iris"
 maestri recruit --preset "Nemotron 3 Ultra" --replace "GitHub Manager - GitOps"
@@ -46,12 +46,12 @@ maestri list
 | Item | Preservado? |
 |------|-------------|
 | Conexões com portais (TeleVault, TeleVault #2) | ✅ |
-| Conexões com notas (Plano-TeleDrive-Criptografado) | ✅ |
+| Conexões com notas (Plano-TeleVault-Criptografado) | ✅ |
 | Roles atribuídas | ✅ |
 | Posições no canvas | ✅ |
 | Rotinas agendadas (maestri routines) | ✅ |
 | Histórico de chat Maestri | ✅ |
-| Banda (Cofre TeleDrive) e ropes internos | ✅ |
+| Banda (Cofre TeleVault) e ropes internos | ✅ |
 | Ícones/cores personalizados | ✅ |
 
 ### O que NÃO preserva (reinicia do zero)
@@ -68,7 +68,7 @@ maestri list
 
 ---
 
-### Agentes da banda "Cofre TeleDrive" (referência)
+### Agentes da banda "Cofre TeleVault" (referência)
 | # | Nome | Role |
 |---|------|------|
 | 1 | Stitch Designer - Loom | Stitch UI/UX Specialist |

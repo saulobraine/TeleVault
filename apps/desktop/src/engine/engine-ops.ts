@@ -86,6 +86,14 @@ export function recordTransferComplete(engine: Engine, item: TransferEvent | nul
   engine._emit();
 }
 
+export function recordTransferError(engine: Engine, item: (TransferEvent & { status: 'error'; error: string }) | null): void {
+  if (!item) return;
+  if (item.id && engine._transferHistory.some((h) => h.id === item.id && h.status === 'error')) return;
+  engine._transferHistory.push(item);
+  if (engine._transferHistory.length > 200) engine._transferHistory.splice(0, engine._transferHistory.length - 200);
+  engine._emit();
+}
+
 export function setSimultaneousTransfers(engine: Engine, n: unknown): number {
   const next = clampTransfers(n);
   engine.config.transfersSimultaneas = next;

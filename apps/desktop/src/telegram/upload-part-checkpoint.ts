@@ -17,6 +17,8 @@ export interface UploadPartCheckpoint {
   partBytes: number;
   completedParts: number[];
   prefixSha256: string;
+  ownerId?: string;
+  dcId?: number;
   updatedAt: number;
 }
 
@@ -26,6 +28,8 @@ export interface PartCheckpointTarget {
   totalParts: number;
   partBytes: number;
   prefixSha256: string;
+  ownerId?: string;
+  dcId?: number;
 }
 
 /** Options for {@link UploadPartCheckpointStore}. */
@@ -70,7 +74,7 @@ function parsePartCheckpoint(raw: unknown): UploadPartCheckpoint | null {
   if (typeof raw.prefixSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(raw.prefixSha256)) return null;
   const completedParts = parseCompletedParts(raw.completedParts, raw.totalParts as number);
   if (!completedParts) return null;
-  return {
+  const cp: UploadPartCheckpoint = {
     v: 1,
     fileId: raw.fileId,
     totalParts: raw.totalParts as number,
@@ -79,6 +83,9 @@ function parsePartCheckpoint(raw: unknown): UploadPartCheckpoint | null {
     prefixSha256: raw.prefixSha256,
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,
   };
+  if (typeof raw.ownerId === 'string' && raw.ownerId) cp.ownerId = raw.ownerId;
+  if (Number.isSafeInteger(raw.dcId) && (raw.dcId as number) >= 0) cp.dcId = raw.dcId as number;
+  return cp;
 }
 
 /** Computes a streaming SHA-256 of the local file prefix (up to 1 MiB) for resume validation. */
@@ -114,13 +121,16 @@ export class UploadPartCheckpointStore {
     return totalBytes >= LARGE_MESSAGE_THRESHOLD_BYTES;
   }
 
-  filePathFor(fileId: string): string {
-    return path.join(this.checkpointDir, `${sha256Hex(fileId)}.part-cp.json`);
+  filePathFor(fileId: string, ownerId?: string, dcId?: number): string {
+    const scopeKey = ownerId !== undefined || dcId !== undefined
+      ? `${fileId}|${ownerId ?? ''}|${dcId ?? ''}`
+      : fileId;
+    return path.join(this.checkpointDir, `${sha256Hex(scopeKey)}.part-cp.json`);
   }
 
-  async load(fileId: string): Promise<UploadPartCheckpoint | null> {
+  async load(fileId: string, ownerId?: string, dcId?: number): Promise<UploadPartCheckpoint | null> {
     try {
-      const raw = await fs.promises.readFile(this.filePathFor(fileId), 'utf8');
+      const raw = await fs.promises.readFile(this.filePathFor(fileId, ownerId, dcId), 'utf8');
       return parsePartCheckpoint(JSON.parse(raw) as unknown);
     } catch {
       return null;
@@ -128,10 +138,10 @@ export class UploadPartCheckpointStore {
   }
 
   async save(checkpoint: UploadPartCheckpoint): Promise<void> {
-    const targetPath = this.filePathFor(checkpoint.fileId);
+    const targetPath = this.filePathFor(checkpoint.fileId, checkpoint.ownerId, checkpoint.dcId);
     await fs.promises.mkdir(this.checkpointDir, { recursive: true });
     const tmpPath = `${targetPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    const payload = JSON.stringify({
+    const body: Record<string, unknown> = {
       v: 1,
       fileId: checkpoint.fileId,
       totalParts: checkpoint.totalParts,
@@ -139,7 +149,10 @@ export class UploadPartCheckpointStore {
       completedParts: [...new Set(checkpoint.completedParts)].sort((a, b) => a - b),
       prefixSha256: checkpoint.prefixSha256,
       updatedAt: checkpoint.updatedAt,
-    });
+    };
+    if (checkpoint.ownerId !== undefined) body.ownerId = checkpoint.ownerId;
+    if (checkpoint.dcId !== undefined) body.dcId = checkpoint.dcId;
+    const payload = JSON.stringify(body);
     try {
       await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
       await fs.promises.rename(tmpPath, targetPath);
@@ -149,20 +162,22 @@ export class UploadPartCheckpointStore {
     }
   }
 
-  async remove(fileId: string): Promise<void> {
-    await fs.promises.rm(this.filePathFor(fileId), { force: true });
+  async remove(fileId: string, ownerId?: string, dcId?: number): Promise<void> {
+    await fs.promises.rm(this.filePathFor(fileId, ownerId, dcId), { force: true });
   }
 
   async prepareResume(target: PartCheckpointTarget): Promise<Set<number>> {
-    const existing = await this.load(target.fileId);
+    const existing = await this.load(target.fileId, target.ownerId, target.dcId);
     if (!existing) return new Set<number>();
     const matches =
       existing.fileId === target.fileId &&
       existing.totalParts === target.totalParts &&
       existing.partBytes === target.partBytes &&
-      existing.prefixSha256 === target.prefixSha256;
+      existing.prefixSha256 === target.prefixSha256 &&
+      existing.ownerId === target.ownerId &&
+      existing.dcId === target.dcId;
     if (matches) return new Set<number>(existing.completedParts);
-    await this.remove(target.fileId);
+    await this.remove(target.fileId, target.ownerId, target.dcId);
     return new Set<number>();
   }
 
@@ -175,7 +190,7 @@ export class UploadPartCheckpointStore {
     const flush = async (): Promise<void> => {
       if (pendingSinceFlush === 0) return;
       pendingSinceFlush = 0;
-      const snapshot = {
+      const snapshot: UploadPartCheckpoint = {
         v: 1 as const,
         fileId: initial.fileId,
         totalParts: initial.totalParts,
@@ -184,6 +199,8 @@ export class UploadPartCheckpointStore {
         prefixSha256: initial.prefixSha256,
         updatedAt: this.now(),
       };
+      if (initial.ownerId !== undefined) snapshot.ownerId = initial.ownerId;
+      if (initial.dcId !== undefined) snapshot.dcId = initial.dcId;
       lastFlushAt = this.now();
       const persist = persistQueue.catch(() => {}).then(() => this.save(snapshot));
       persistQueue = persist;
@@ -207,7 +224,7 @@ export class UploadPartCheckpointStore {
 
     const finish = async (): Promise<void> => {
       pendingSinceFlush = 0;
-      await this.remove(initial.fileId);
+      await this.remove(initial.fileId, initial.ownerId, initial.dcId);
     };
 
     return { markCompleted, flush, finish };

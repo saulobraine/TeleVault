@@ -144,6 +144,7 @@ interface TransferSnapshot {
   total: number;
   hash: string;
   started: number | null;
+  phase?: string;
   error?: string;
   partsState?: TransferPartState[];
 }

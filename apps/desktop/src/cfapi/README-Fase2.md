@@ -81,7 +81,7 @@ Cada etapa é pequena e só libera a próxima depois dos gates:
 
 ## Contagens
 - `tsc -p tsconfig.json --noEmit`: **0 erros** (`tsconfig.renderer.json`: **0**)
-- Suíte: **161 pass / 162 total / 0 fail** (1 skip = teste que exige `TELEDRIVE_TEST_RCLONE`); 35 casos novos inclusos (21 estados + 14 watcher)
+- Suíte: **161 pass / 162 total / 0 fail** (1 skip = teste que exige `TELEVAULT_TEST_RCLONE`); 35 casos novos inclusos (21 estados + 14 watcher)
 - `any` / `as any` / `ts-ignore` / `ts-expect-error` / `ts-nocheck`: **0** (só ocorrências em prosa)
 
 ## Não tocado

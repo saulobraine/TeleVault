@@ -1,4 +1,4 @@
-📊 **Status TeleDrive - Thread Blue**
+📊 **Status TeleVault - Thread Blue**
 
 ## ✅ Tarefas Base (Concluídas)
 | Tarefa | Status |

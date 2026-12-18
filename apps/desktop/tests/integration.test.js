@@ -76,7 +76,7 @@ class MemoryTelegram {
 }
 
 async function startDrive(t, { getVaultEpoch } = {}) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'teledrive-test-'));
+  const dir = await mkdtemp(path.join(tmpdir(), 'televault-test-'));
   const index = new IndexStore(path.join(dir, 'index.json'));
   const storage = new MemoryTelegram();
   let key = masterKey;
@@ -288,13 +288,13 @@ test('merge em três vias preserva os envelopes e seleciona o meta.vault mais re
 });
 
 test('smoke opcional: rclone lista e lê o WebDAV cifrado', {
-  skip: !process.env.TELEDRIVE_TEST_RCLONE,
+  skip: !process.env.TELEVAULT_TEST_RCLONE,
 }, async (t) => {
   const { request, url } = await startDrive(t);
   const data = randomBytes(block + 23);
   assert.equal((await request('PUT', '/smoke.bin', { body: data })).status, 201);
-  const options = ['--config', path.join(tmpdir(), 'teledrive-test-nonexistent.conf'), '--webdav-url', url, '--webdav-bearer-token', token];
-  const rclone = process.env.TELEDRIVE_TEST_RCLONE;
+  const options = ['--config', path.join(tmpdir(), 'televault-test-nonexistent.conf'), '--webdav-url', url, '--webdav-bearer-token', token];
+  const rclone = process.env.TELEVAULT_TEST_RCLONE;
   const listing = await execFile(rclone, ['lsf', ':webdav:', ...options], { timeout: 10000 });
   assert.equal(listing.stdout.trim(), 'smoke.bin');
   const { stdout } = await execFile(rclone, ['cat', ':webdav:smoke.bin', '--offset', String(block - 5), '--count', '20', ...options], {
@@ -304,7 +304,7 @@ test('smoke opcional: rclone lista e lê o WebDAV cifrado', {
 });
 
 async function startEngine(t) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'teledrive-engine-test-'));
+  const dir = await mkdtemp(path.join(tmpdir(), 'televault-engine-test-'));
   const engine = new Engine({ dataDir: dir, rclonePath: path.join(dir, 'rclone.exe') });
   t.after(async () => {
     try {
@@ -511,7 +511,7 @@ test('vaultImportarPayload faz rollback de config/index se saveConfig falhar, ma
 });
 
 test('DriveServer.start usa porta preferencial e faz fallback em EADDRINUSE', async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'teledrive-port-test-'));
+  const dir = await mkdtemp(path.join(tmpdir(), 'televault-port-test-'));
   const index = new IndexStore(path.join(dir, 'index.json'));
   const storage = new MemoryTelegram();
   const blocker = net.createServer();
@@ -549,7 +549,7 @@ test('DriveServer.start usa porta preferencial e faz fallback em EADDRINUSE', as
 });
 
 test('Engine gera webdavToken uma única vez e reutiliza o token persistido', async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'teledrive-token-test-'));
+  const dir = await mkdtemp(path.join(tmpdir(), 'televault-token-test-'));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }));
 
   let saved = null;
@@ -581,7 +581,7 @@ test('Engine gera webdavToken uma única vez e reutiliza o token persistido', as
 });
 
 test('migrateOrphanVfsCaches move caches órfãos com Dirty:true sem sobrescrever existentes', async (t) => {
-  const cacheDir = await mkdtemp(path.join(tmpdir(), 'teledrive-vfsmig-test-'));
+  const cacheDir = await mkdtemp(path.join(tmpdir(), 'televault-vfsmig-test-'));
   t.after(() => rm(cacheDir, { recursive: true, force: true, maxRetries: 3 }));
 
   const active = '：webdav{active111}';

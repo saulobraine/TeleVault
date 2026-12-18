@@ -114,7 +114,7 @@ npm run dist       # instalador NSIS e portátil, Windows x64
 ## Repositório
 
 ```text
-teledrive/
+televault/
 ├── apps/desktop/          # aplicativo Electron (TypeScript)
 │   ├── main.ts            # processo principal, bandeja e IPC
 │   ├── preload.ts         # contextBridge para o renderer

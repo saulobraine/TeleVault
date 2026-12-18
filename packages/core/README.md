@@ -1,4 +1,4 @@
-# TeleDrive Core (Rust)
+# TeleVault Core (Rust)
 
 Este pacote é reservado para o futuro núcleo criptográfico e de armazenamento em Rust, compartilhável via FFI/UniFFI entre:
 
@@ -32,7 +32,7 @@ Ambas são validadas contra `shared/interop-fixture.json`.
 1. **Fase 1** — Extrair `crypto` para Rust + bindings Node.js (`napi-rs`)
 2. **Fase 2** — Extrair `index` + `blocks` + bindings Android (UniFFI/JNI)
 3. **Fase 3** — Extrair `telegram` + `sync` + unificar WebDAV mount
-4. **Fase 4** — Publicar `teledrive-core` no crates.io / npm / Maven Central
+4. **Fase 4** — Publicar `televault-core` no crates.io / npm / Maven Central
 
 ## Convenções
 

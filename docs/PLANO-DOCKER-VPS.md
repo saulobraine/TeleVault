@@ -1,4 +1,4 @@
-# Plano Técnico — TeleDrive/TeleVault na VPS via Docker (Web estilo Google Drive)
+# Plano Técnico — TeleVault na VPS via Docker (Web estilo Google Drive)
 
 > **Escopo:** documentação de arquitetura e operação. Nenhum código de aplicação nem
 > configuração real é entregue aqui — apenas referências, decisões e trechos de exemplo

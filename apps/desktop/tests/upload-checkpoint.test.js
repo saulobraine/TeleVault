@@ -641,3 +641,65 @@ test('perda da resposta apos commit preserva partes referenciadas e retry PUT co
   assert.equal(Buffer.compare(downloaded.body, payload), 0);
 });
 
+test('prepareResumeOrCleanStale descarta checkpoint quando msgId retomado nao existe mais no Telegram', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-stale-msgid-'));
+  t.after(async () => { await rmWithRetry(dir); });
+
+  const idx = new IndexStore(path.join(dir, 'indice.json'));
+  idx.load();
+  const storage = createFakeStorage();
+  let existChecks = 0;
+  storage.messagesExist = async (_ref, ids) => {
+    existChecks++;
+    return ids.map((id) => storage.messages.has(id));
+  };
+
+  const masterKey = Buffer.alloc(32, 0x79);
+  const tmpDir = path.join(dir, 'tmp');
+  const reqPath = '/stale-remote.bin';
+  const payload = crypto.randomBytes(2 * 1024 * 1024 + 512);
+
+  // First attempt fails on part 2, saving parts 0 and 1 in checkpoint
+  let failOnUpload = 2;
+  const origUpload = storage.uploadFile;
+  storage.uploadFile = async (...args) => {
+    if (failOnUpload-- === 0) throw new Error('TRANSIENT_CUT');
+    return origUpload(...args);
+  };
+
+  const srv = new DriveServer({
+    index: idx,
+    storage,
+    tmpDir,
+    token: 'tok',
+    getMasterKey: () => masterKey,
+    getVaultEpoch: () => 1,
+    getPartSizeMib: () => 1,
+  });
+  const port = await srv.start(0);
+  t.after(async () => { await srv.close(); });
+
+  const first = await httpRequest(port, 'PUT', reqPath, payload);
+  assert.equal(first.status, 500);
+  const cpStore = new UploadCheckpointStore(path.join(tmpDir, 'checkpoints'));
+  const savedCp = await cpStore.load(reqPath);
+  assert.ok(savedCp && savedCp.parts.length === 2, 'checkpoint deveria conter 2 partes');
+
+  // Simulate remote message deletion in Telegram before retry
+  storage.messages.delete(savedCp.parts[0].msgId);
+  failOnUpload = -1;
+
+  const retry = await httpRequest(port, 'PUT', reqPath, payload);
+  assert.equal(retry.status, 201);
+  assert.ok(existChecks >= 1, 'messagesExist deve ser consultado antes de confiar no checkpoint');
+
+  const committed = idx.get(reqPath);
+  assert.ok(committed);
+  assert.equal(committed.parts.length, 3);
+  assert.notEqual(committed.parts[0].msgId, savedCp.parts[0].msgId, 'parte ausente deve ser reenviada com novo msgId');
+
+  const downloaded = await httpRequest(port, 'GET', reqPath);
+  assert.equal(downloaded.status, 200);
+  assert.equal(Buffer.compare(downloaded.body, payload), 0);
+});
+

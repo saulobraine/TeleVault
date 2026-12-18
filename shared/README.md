@@ -1,6 +1,6 @@
 # Shared Contracts
 
-Este diretório contém contratos compartilhados entre as implementações desktop (Node.js/Electron) e Android (Kotlin/JVM) do TeleDrive Criptografado.
+Este diretório contém contratos compartilhados entre as implementações desktop (Node.js/Electron) e Android (Kotlin/JVM) do TeleVault Criptografado.
 
 ## `interop-fixture.json`
 

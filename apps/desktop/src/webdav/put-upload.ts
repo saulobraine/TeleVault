@@ -151,6 +151,22 @@ async function dropStaleCheckpoint(ctx: DriveContext, store: UploadCheckpointSto
   await store.remove(checkpoint.reqPath);
 }
 
+async function verifyResumedPartsExist(
+  ctx: DriveContext,
+  existing: UploadCheckpoint,
+  fallbackRef: ChatRef | null,
+): Promise<boolean> {
+  if (!existing.parts.length || typeof ctx.storage?.messagesExist !== 'function') return true;
+  const resumedParts = checkpointPartsToIndexParts(existing);
+  for (const group of groupPartsByChat(resumedParts, fallbackRef ?? existing.ref ?? null)) {
+    const exists = await ctx.storage.messagesExist(group.chat, group.ids);
+    if (!Array.isArray(exists) || exists.length !== group.ids.length || exists.some((ok) => !ok)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 async function prepareResumeOrCleanStale(
   ctx: DriveContext,
   reqPath: string,
@@ -170,6 +186,19 @@ async function prepareResumeOrCleanStale(
     masterKey,
   });
   if (!resumedKey) {
+    await dropStaleCheckpoint(ctx, store, existing);
+    return;
+  }
+  let remoteValid = false;
+  try {
+    remoteValid = await verifyResumedPartsExist(ctx, existing, state.ref);
+  } catch (err) {
+    resumedKey.fill(0);
+    throw err;
+  }
+  if (!remoteValid) {
+    ctx.log(`[put] checkpoint stale: partes ausentes no Telegram para ${reqPath}; descartando retomada.`);
+    resumedKey.fill(0);
     await dropStaleCheckpoint(ctx, store, existing);
     return;
   }
@@ -298,6 +327,7 @@ async function runUploadWithSlot(
     return { id: tracker.id, started: tracker.started };
   } catch (err) {
     tracker.error = err instanceof Error ? err.message : String(err);
+    ctx.onActivity();
     throw err;
   } finally {
     slot.tracker = null;
@@ -403,6 +433,8 @@ export async function uploadEncryptedParts(
   try {
     slot = await acquireUploadSlot(ctx, isCancelled);
   } catch (err) {
+    tracker.error = err instanceof Error ? err.message : String(err);
+    ctx.onActivity();
     ctx._untrack(tracker);
     throw err;
   }

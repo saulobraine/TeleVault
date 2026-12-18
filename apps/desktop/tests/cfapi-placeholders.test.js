@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Placeholder test cases for TeleDrive CfApi Phase 1
+ * Placeholder test cases for TeleVault CfApi Phase 1
  * Covers hidratação/desidratação/pin (hydration/dehydration/pin) of Placeholders
  */
 

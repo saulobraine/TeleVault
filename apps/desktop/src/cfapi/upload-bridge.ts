@@ -13,7 +13,7 @@ import { encryptedSizeForPlain } from '../crypto';
 import type { UploadBridge, PlaceholderStateApi, UploadConditions } from './sync-bridge';
 
 export interface CfApiRemoteBridgeConfig {
-  /** Absolute SyncRoot path (e.g. C:\TeleDrive). */
+  /** Absolute SyncRoot path (e.g. C:\TeleVault). */
   syncRootPath: string;
   /** Loopback WebDAV base (e.g. http://127.0.0.1:48721). */
   baseUrl: string;

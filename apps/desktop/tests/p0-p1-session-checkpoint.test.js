@@ -305,3 +305,59 @@ test('_uploadParts retoma do ultimo RPC confirmado com parte maior que 512 KiB p
   assert.equal(new Set(sentFileIds).size, 1, 'retomada deve reutilizar o mesmo fileId MTProto');
   assert.equal(fs.readdirSync(path.join(dir, 'checkpoints')).length, 0, 'checkpoint é removido após sucesso');
 });
+
+test('deriveDeterministicFileId e UploadPartCheckpointStore isolam sessoes por ownerId e dcId', async (t) => {
+  const { deriveDeterministicFileId } = require('../src/telegram/upload-helpers');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-part-scope-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const prefixSha = 'a'.repeat(64);
+  const fidPrimaryDc2 = deriveDeterministicFileId(prefixSha, 'video.mkv', 20 * 1024 * 1024, 512 * 1024, 'primary', 2);
+  const fidBot1Dc2 = deriveDeterministicFileId(prefixSha, 'video.mkv', 20 * 1024 * 1024, 512 * 1024, 'bot-1', 2);
+  const fidPrimaryDc4 = deriveDeterministicFileId(prefixSha, 'video.mkv', 20 * 1024 * 1024, 512 * 1024, 'primary', 4);
+
+  assert.notEqual(fidPrimaryDc2.toString(), fidBot1Dc2.toString(), 'ownerId diferente deve gerar fileId distinto');
+  assert.notEqual(fidPrimaryDc2.toString(), fidPrimaryDc4.toString(), 'dcId diferente deve gerar fileId distinto');
+
+  const store = new UploadPartCheckpointStore(dir, { flushPartInterval: 1 });
+  const tr = store.createTracker({
+    fileId: fidPrimaryDc2.toString(),
+    totalParts: 40,
+    partBytes: 512 * 1024,
+    prefixSha256: prefixSha,
+    ownerId: 'primary',
+    dcId: 2,
+  });
+  await tr.markCompleted(0);
+  await tr.markCompleted(1);
+
+  const sameScope = await store.prepareResume({
+    fileId: fidPrimaryDc2.toString(),
+    totalParts: 40,
+    partBytes: 512 * 1024,
+    prefixSha256: prefixSha,
+    ownerId: 'primary',
+    dcId: 2,
+  });
+  assert.deepEqual([...sameScope], [0, 1]);
+
+  const diffOwner = await store.prepareResume({
+    fileId: fidPrimaryDc2.toString(),
+    totalParts: 40,
+    partBytes: 512 * 1024,
+    prefixSha256: prefixSha,
+    ownerId: 'bot-1',
+    dcId: 2,
+  });
+  assert.equal(diffOwner.size, 0, 'sessao de outro bot nao pode reaproveitar partes');
+
+  const diffDc = await store.prepareResume({
+    fileId: fidPrimaryDc2.toString(),
+    totalParts: 40,
+    partBytes: 512 * 1024,
+    prefixSha256: prefixSha,
+    ownerId: 'primary',
+    dcId: 4,
+  });
+  assert.equal(diffDc.size, 0, 'sessao de outro DC nao pode reaproveitar partes');
+});

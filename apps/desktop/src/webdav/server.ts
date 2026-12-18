@@ -71,6 +71,7 @@ export class DriveServer implements DriveContext {
   log: (...args: unknown[]) => void;
   onActivity: () => void;
   onTransferComplete: (item: TransferEvent) => void;
+  onTransferError?: (item: TransferEvent & { status: 'error'; error: string }) => void;
   getMasterKey: () => Buffer | null;
   getVaultEpoch: () => number;
   getPartSizeMib: () => number;
@@ -97,6 +98,7 @@ export class DriveServer implements DriveContext {
     log,
     onActivity,
     onTransferComplete,
+    onTransferError,
     hooks,
     getMasterKey,
     getVaultEpoch,
@@ -125,6 +127,7 @@ export class DriveServer implements DriveContext {
     this.log = log || (() => {});
     this.onActivity = onActivity || (() => {});
     this.onTransferComplete = typeof onTransferComplete === 'function' ? onTransferComplete : () => {};
+    this.onTransferError = typeof onTransferError === 'function' ? onTransferError : undefined;
     this._reclaimTimer = null;
     this._reclaimHook = null;
     this._reclaimDebounceMs = Math.max(0, Number(reclaimDebounceMs) || DEFAULT_RECLAIM_DEBOUNCE_MS);
@@ -276,6 +279,24 @@ export class DriveServer implements DriveContext {
   }
 
   _untrack(tracker: TransferTracker): void {
+    const hadActive = this.active.has(tracker.id);
+    if (tracker.error && hadActive) {
+      this.onActivity();
+      this.onTransferError?.({
+        id: tracker.id,
+        type: 'erro',
+        direction: /baix|down/i.test(tracker.type || '') ? 'download' : 'upload',
+        name: tracker.name,
+        path: tracker.path,
+        done: tracker.done,
+        total: tracker.total,
+        started: tracker.started,
+        finishedAt: Date.now(),
+        ts: Date.now(),
+        status: 'error',
+        error: tracker.error,
+      });
+    }
     this._transferControls.delete(tracker.id);
     this.active.delete(tracker.id);
     this.onActivity();
