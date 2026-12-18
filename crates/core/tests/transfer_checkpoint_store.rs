@@ -146,6 +146,50 @@ fn compaction_keeps_latest_snapshot_and_reduces_journal_size() {
 }
 
 #[test]
+fn cross_process_writer_child() {
+    let Ok(path) = std::env::var("TELEVAULT_CHECKPOINT_CHILD_PATH") else {
+        return;
+    };
+    let id = std::env::var("TELEVAULT_CHECKPOINT_CHILD_ID").unwrap();
+    let store = TransferCheckpointStore::open(path).unwrap();
+    let mut queue = TransferQueue::new(2);
+    queue.enqueue(&id, TransferDirection::Upload, 100).unwrap();
+    queue.start(&id).unwrap();
+    for progress in 1..=100 {
+        queue.update_progress(&id, progress).unwrap();
+        store.save(&queue).unwrap();
+    }
+}
+
+#[test]
+fn separate_processes_serialize_writes_to_the_same_journal() {
+    let path = temp_path();
+    let executable = std::env::current_exe().unwrap();
+    let mut children = Vec::new();
+    for id in ["process-a", "process-b"] {
+        children.push(
+            std::process::Command::new(&executable)
+                .args(["--exact", "cross_process_writer_child", "--nocapture"])
+                .env("TELEVAULT_CHECKPOINT_CHILD_PATH", &path)
+                .env("TELEVAULT_CHECKPOINT_CHILD_ID", id)
+                .spawn()
+                .unwrap(),
+        );
+    }
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
+
+    let bytes = fs::read(&path).unwrap();
+    let frames = bytes.windows(4).filter(|window| *window == b"TVCP").count();
+    assert_eq!(frames, 200);
+    let store = TransferCheckpointStore::open(&path).unwrap();
+    assert!(store.load().unwrap().is_some());
+    drop(store);
+    cleanup(&path);
+}
+
+#[test]
 fn independent_store_instances_serialize_concurrent_writers() {
     let path = temp_path();
     let first = std::sync::Arc::new(TransferCheckpointStore::open(&path).unwrap());
