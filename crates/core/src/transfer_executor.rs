@@ -1,12 +1,14 @@
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, mpsc};
+use tokio::task::JoinSet;
 
 use crate::{
     CoreError, CoreErrorCode, CoreResult, TransferCheckpointStore, TransferControl, TransferQueue,
-    TransferRecord, TransferRetryPolicy,
+    TransferQueueSnapshot, TransferRecord, TransferRetryPolicy,
 };
 
 /// A transport failure with an explicit retry classification.
@@ -42,7 +44,7 @@ impl TransferProgress {
     /// Reports an offset confirmed by the transport (not merely bytes read locally).
     pub fn report(&self, confirmed_bytes: u64) -> CoreResult<()> {
         self.sender.send(confirmed_bytes).map_err(|_| {
-            crate::CoreError::new(
+            CoreError::new(
                 CoreErrorCode::Internal,
                 "Transfer executor stopped receiving progress updates",
             )
@@ -61,14 +63,11 @@ pub trait TransferTransport: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>>;
 }
 
-/// Sequential async executor composing queue state, cooperative control,
-/// bounded retry policy, and durable checkpoints.
-///
-/// The transport returns its authoritative final byte offset. Implementations
-/// must observe the supplied control while performing long-running work.
+/// Async executor composing queue state, cooperative control, bounded retry,
+/// incremental progress persistence, and a durable checkpoint journal.
 pub struct TransferExecutor {
-    queue: TransferQueue,
-    checkpoints: TransferCheckpointStore,
+    queue: Arc<Mutex<TransferQueue>>,
+    checkpoints: Arc<TransferCheckpointStore>,
     retry_policy: TransferRetryPolicy,
 }
 
@@ -79,29 +78,31 @@ impl TransferExecutor {
         retry_policy: TransferRetryPolicy,
     ) -> Self {
         Self {
-            queue,
-            checkpoints,
+            queue: Arc::new(Mutex::new(queue)),
+            checkpoints: Arc::new(checkpoints),
             retry_policy,
         }
     }
 
-    /// Runs the next queued transfer, retrying failed attempts within the queue budget.
-    /// Returns None when no transfer is queued.
+    /// Runs the next queued transfer. Concurrent callers claim distinct records
+    /// under the queue lock; returns None when no queued work remains.
     pub async fn run_next<T: TransferTransport>(
-        &mut self,
+        &self,
         transport: &T,
         control: TransferControl,
     ) -> CoreResult<Option<TransferRecord>> {
-        let Some(mut record) = self.queue.start_next()? else {
-            return Ok(None);
+        let mut record = {
+            let mut queue = self.queue.lock().await;
+            let Some(record) = queue.start_next()? else {
+                return Ok(None);
+            };
+            self.checkpoints.save(&queue)?;
+            record
         };
-        self.checkpoints.save(&self.queue)?;
 
         loop {
             if control.wait_until_running().await.is_err() {
-                let cancelled = self.queue.cancel(&record.id)?;
-                self.checkpoints.save(&self.queue)?;
-                return Ok(Some(cancelled));
+                return self.cancel_record(&record.id).await.map(Some);
             }
 
             let (progress_sender, mut progress_receiver) = mpsc::unbounded_channel();
@@ -119,24 +120,14 @@ impl TransferExecutor {
                 tokio::select! {
                     result = &mut attempt => {
                         while let Ok(confirmed_bytes) = progress_receiver.try_recv() {
-                            if let Err(error) = self.queue.update_progress(&record.id, confirmed_bytes) {
-                                self.queue.fail(&record.id)?;
-                                self.checkpoints.save(&self.queue)?;
-                                return Err(error);
-                            }
-                            self.checkpoints.save(&self.queue)?;
+                            self.persist_progress(&record.id, confirmed_bytes).await?;
                         }
                         break result;
                     }
                     update = progress_receiver.recv(), if progress_open => {
                         match update {
                             Some(confirmed_bytes) => {
-                                if let Err(error) = self.queue.update_progress(&record.id, confirmed_bytes) {
-                                    self.queue.fail(&record.id)?;
-                                    self.checkpoints.save(&self.queue)?;
-                                    return Err(error);
-                                }
-                                self.checkpoints.save(&self.queue)?;
+                                self.persist_progress(&record.id, confirmed_bytes).await?;
                             }
                             None => progress_open = false,
                         }
@@ -146,18 +137,18 @@ impl TransferExecutor {
 
             match attempt_result {
                 Ok(confirmed_bytes) => {
-                    let completion = self
-                        .queue
+                    let mut queue = self.queue.lock().await;
+                    let completion = queue
                         .update_progress(&record.id, confirmed_bytes)
-                        .and_then(|_| self.queue.complete(&record.id));
+                        .and_then(|_| queue.complete(&record.id));
                     match completion {
                         Ok(completed) => {
-                            self.checkpoints.save(&self.queue)?;
+                            self.checkpoints.save(&queue)?;
                             return Ok(Some(completed));
                         }
                         Err(error) => {
-                            self.queue.fail(&record.id)?;
-                            self.checkpoints.save(&self.queue)?;
+                            queue.fail(&record.id)?;
+                            self.checkpoints.save(&queue)?;
                             return Err(error);
                         }
                     }
@@ -166,51 +157,126 @@ impl TransferExecutor {
                     if failure.error.code == CoreErrorCode::TransferCancelled
                         || control.is_cancelled() =>
                 {
-                    let cancelled = self.queue.cancel(&record.id)?;
-                    self.checkpoints.save(&self.queue)?;
-                    return Ok(Some(cancelled));
+                    return self.cancel_record(&record.id).await.map(Some);
                 }
                 Err(failure) => {
-                    self.queue.fail(&record.id)?;
-                    self.checkpoints.save(&self.queue)?;
+                    let retry_record = {
+                        let mut queue = self.queue.lock().await;
+                        queue.fail(&record.id)?;
+                        self.checkpoints.save(&queue)?;
 
-                    if !failure.retryable || self.queue.retry(&record.id).is_err() {
-                        return Err(failure.error);
-                    }
-                    self.checkpoints.save(&self.queue)?;
+                        if !failure.retryable || queue.retry(&record.id).is_err() {
+                            return Err(failure.error);
+                        }
+                        self.checkpoints.save(&queue)?;
+                        queue.get(&record.id).cloned().ok_or_else(|| {
+                            CoreError::new(
+                                CoreErrorCode::TransferNotFound,
+                                "Transfer disappeared during retry",
+                            )
+                        })?
+                    };
 
                     let delay: Duration = self.retry_policy.delay_for_retry(record.attempts);
                     tokio::select! {
                         _ = tokio::time::sleep(delay) => {}
                         _ = control.wait_for_cancellation() => {
-                            let cancelled = self.queue.cancel(&record.id)?;
-                            self.checkpoints.save(&self.queue)?;
-                            return Ok(Some(cancelled));
+                            return self.cancel_record(&record.id).await.map(Some);
                         }
                     }
 
                     if control.wait_until_running().await.is_err() {
-                        let cancelled = self.queue.cancel(&record.id)?;
-                        self.checkpoints.save(&self.queue)?;
-                        return Ok(Some(cancelled));
+                        return self.cancel_record(&record.id).await.map(Some);
                     }
 
-                    record = self.queue.start(&record.id)?;
-                    self.checkpoints.save(&self.queue)?;
+                    record = {
+                        let mut queue = self.queue.lock().await;
+                        let started = queue.start(&retry_record.id)?;
+                        self.checkpoints.save(&queue)?;
+                        started
+                    };
                 }
             }
         }
     }
 
-    pub fn queue(&self) -> &TransferQueue {
-        &self.queue
+    /// Runs queued transfers with a real upper bound on concurrent transport workers.
+    /// A shared control pauses/cancels the whole batch.
+    pub async fn run_available<T: TransferTransport + 'static>(
+        self: &Arc<Self>,
+        max_concurrent: usize,
+        transport: Arc<T>,
+        control: TransferControl,
+    ) -> CoreResult<Vec<TransferRecord>> {
+        if max_concurrent == 0 {
+            return Ok(Vec::new());
+        }
+
+        let mut workers = JoinSet::new();
+        for _ in 0..max_concurrent {
+            let executor = Arc::clone(self);
+            let transport = Arc::clone(&transport);
+            let control = control.clone();
+            workers.spawn(async move {
+                let mut completed = Vec::new();
+                while !control.is_cancelled() {
+                    match executor
+                        .run_next(transport.as_ref(), control.clone())
+                        .await?
+                    {
+                        Some(record) => completed.push(record),
+                        None => break,
+                    }
+                }
+                CoreResult::Ok(completed)
+            });
+        }
+
+        let mut completed = Vec::new();
+        let mut first_error = None;
+        while let Some(result) = workers.join_next().await {
+            match result {
+                Ok(Ok(mut records)) => completed.append(&mut records),
+                Ok(Err(error)) if first_error.is_none() => first_error = Some(error),
+                Err(error) if first_error.is_none() => {
+                    first_error = Some(CoreError::new(
+                        CoreErrorCode::Internal,
+                        format!("Transfer worker task failed: {error}"),
+                    ));
+                }
+                _ => {}
+            }
+        }
+
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        completed.sort_by_key(|record| record.sequence);
+        Ok(completed)
+    }
+
+    pub async fn queue_snapshot(&self) -> TransferQueueSnapshot {
+        self.queue.lock().await.to_snapshot()
     }
 
     pub fn checkpoint_store(&self) -> &TransferCheckpointStore {
         &self.checkpoints
     }
 
-    pub fn into_queue(self) -> TransferQueue {
-        self.queue
+    async fn persist_progress(&self, id: &str, confirmed_bytes: u64) -> CoreResult<()> {
+        let mut queue = self.queue.lock().await;
+        if let Err(error) = queue.update_progress(id, confirmed_bytes) {
+            queue.fail(id)?;
+            self.checkpoints.save(&queue)?;
+            return Err(error);
+        }
+        self.checkpoints.save(&queue)
+    }
+
+    async fn cancel_record(&self, id: &str) -> CoreResult<TransferRecord> {
+        let mut queue = self.queue.lock().await;
+        let cancelled = queue.cancel(id)?;
+        self.checkpoints.save(&queue)?;
+        Ok(cancelled)
     }
 }
