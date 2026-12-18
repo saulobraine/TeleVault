@@ -87,17 +87,21 @@ impl UploadPartCheckpoint {
         Ok(())
     }
 
+    /// Returns whether every identity field matches the requested upload.
+    pub fn matches_target(&self, target: &PartCheckpointTarget) -> CoreResult<bool> {
+        self.validate()?;
+        Ok(self.file_id == target.file_id
+            && self.total_parts == target.total_parts
+            && self.part_bytes == target.part_bytes
+            && self.prefix_sha256 == target.prefix_sha256
+            && self.owner_id == target.owner_id
+            && self.dc_id == target.dc_id)
+    }
+
     /// Returns the sparse completed set only when every identity field matches.
     /// A mismatch is an empty resume set; callers must discard the old checkpoint.
     pub fn prepare_resume(&self, target: &PartCheckpointTarget) -> CoreResult<BTreeSet<u64>> {
-        self.validate()?;
-        if self.file_id != target.file_id
-            || self.total_parts != target.total_parts
-            || self.part_bytes != target.part_bytes
-            || self.prefix_sha256 != target.prefix_sha256
-            || self.owner_id != target.owner_id
-            || self.dc_id != target.dc_id
-        {
+        if !self.matches_target(target)? {
             return Ok(BTreeSet::new());
         }
         Ok(self.completed_parts.clone())
@@ -508,6 +512,16 @@ mod tests {
         assert!(checkpoint.prepare_resume(&changed).unwrap().is_empty());
         let mut changed = target();
         changed.prefix_sha256 = "b".repeat(64);
+        assert!(checkpoint.prepare_resume(&changed).unwrap().is_empty());
+    }
+
+    #[test]
+    fn detects_identity_mismatch_even_when_no_parts_were_completed() {
+        let checkpoint = UploadPartCheckpoint::new(&target(), [], 100).unwrap();
+        let mut changed = target();
+        changed.prefix_sha256 = "b".repeat(64);
+
+        assert!(!checkpoint.matches_target(&changed).unwrap());
         assert!(checkpoint.prepare_resume(&changed).unwrap().is_empty());
     }
 

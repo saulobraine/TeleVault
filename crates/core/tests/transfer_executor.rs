@@ -256,6 +256,292 @@ async fn batch_cancellation_stops_claiming_queued_transfers() {
     );
 }
 
+struct PartConfirmationTransport {
+    parts: Vec<u64>,
+    received_contexts: Mutex<Vec<Option<TransferProtocolContext>>>,
+}
+
+impl TransferTransport for PartConfirmationTransport {
+    fn supports_protocol_context(&self) -> bool {
+        true
+    }
+
+    fn execute<'a>(
+        &'a self,
+        transfer: TransferRecord,
+        _control: TransferControl,
+        _progress: TransferProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
+        Box::pin(async move { Ok(transfer.total_bytes) })
+    }
+
+    fn execute_with_context<'a>(
+        &'a self,
+        transfer: TransferRecord,
+        protocol: Option<TransferProtocolContext>,
+        _control: TransferControl,
+        progress: TransferProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
+        self.received_contexts.lock().unwrap().push(protocol);
+        let parts = self.parts.clone();
+        Box::pin(async move {
+            for part in parts {
+                progress
+                    .report_part_confirmed(part)
+                    .map_err(TransferFailure::permanent)?;
+            }
+            Ok(transfer.total_bytes)
+        })
+    }
+}
+
+fn part_executor(directory: &tempfile::TempDir) -> TransferExecutor {
+    let journal =
+        TransferCheckpointStore::open(directory.path().join("part-executor.journal")).unwrap();
+    let mut queue = TransferQueue::new(2);
+    queue
+        .enqueue("telegram-upload", TransferDirection::Upload, 100)
+        .unwrap();
+    TransferExecutor::new(queue, journal, TransferRetryPolicy::new(1, 2, 2).unwrap())
+        .with_upload_part_checkpoint_store(televault_core::UploadPartCheckpointStore::new(
+            directory.path().join("parts"),
+        ))
+}
+
+fn part_context() -> TransferProtocolContext {
+    TransferProtocolContext::TelegramUpload(
+        TelegramUploadContext::new(
+            PartCheckpointTarget {
+                file_id: "telegram-file-parts".into(),
+                total_parts: 2,
+                part_bytes: 64,
+                prefix_sha256: "c".repeat(64),
+                owner_id: Some("owner-parts".into()),
+                dc_id: Some(2),
+            },
+            100,
+        )
+        .unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn executor_persists_out_of_order_parts_and_derives_bytes_including_short_final_part() {
+    let directory = tempfile::tempdir().unwrap();
+    let executor = part_executor(&directory);
+    let transport = PartConfirmationTransport {
+        parts: vec![1, 0],
+        received_contexts: Mutex::new(Vec::new()),
+    };
+
+    let record = executor
+        .run_next_with_context(&transport, Some(part_context()), TransferControl::new())
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(record.status, TransferStatus::Completed);
+    assert_eq!(record.transferred_bytes, 100);
+    assert!(transport.received_contexts.lock().unwrap()[0].is_some());
+    let store = televault_core::UploadPartCheckpointStore::new(directory.path().join("parts"));
+    assert!(
+        store
+            .load("telegram-file-parts", Some("owner-parts"), Some(2))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn executor_treats_duplicate_part_confirmations_as_idempotent() {
+    let directory = tempfile::tempdir().unwrap();
+    let executor = part_executor(&directory);
+    let transport = PartConfirmationTransport {
+        parts: vec![1, 1, 0, 0],
+        received_contexts: Mutex::new(Vec::new()),
+    };
+
+    let record = executor
+        .run_next_with_context(&transport, Some(part_context()), TransferControl::new())
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(record.status, TransferStatus::Completed);
+    assert_eq!(record.transferred_bytes, 100);
+}
+
+#[tokio::test]
+async fn executor_resumes_sparse_parts_and_passes_them_to_the_transport() {
+    let directory = tempfile::tempdir().unwrap();
+    let part_store = televault_core::UploadPartCheckpointStore::new(directory.path().join("parts"));
+    let target = PartCheckpointTarget {
+        file_id: "telegram-file-parts".into(),
+        total_parts: 2,
+        part_bytes: 64,
+        prefix_sha256: "c".repeat(64),
+        owner_id: Some("owner-parts".into()),
+        dc_id: Some(2),
+    };
+    part_store
+        .save(&televault_core::UploadPartCheckpoint::new(&target, [0], 100).unwrap())
+        .unwrap();
+    let executor = part_executor(&directory);
+    let transport = PartConfirmationTransport {
+        parts: vec![1],
+        received_contexts: Mutex::new(Vec::new()),
+    };
+
+    let record = executor
+        .run_next_with_context(&transport, Some(part_context()), TransferControl::new())
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(record.transferred_bytes, 100);
+    let contexts = transport.received_contexts.lock().unwrap();
+    let Some(TransferProtocolContext::TelegramUpload(context)) = contexts[0].as_ref() else {
+        panic!("Telegram upload context expected");
+    };
+    assert_eq!(context.resumed_parts, std::collections::BTreeSet::from([0]));
+}
+
+struct RetryPartTransport {
+    calls: std::sync::atomic::AtomicUsize,
+    resumed_on_retry: Mutex<Vec<std::collections::BTreeSet<u64>>>,
+}
+
+impl TransferTransport for RetryPartTransport {
+    fn supports_protocol_context(&self) -> bool {
+        true
+    }
+
+    fn execute<'a>(
+        &'a self,
+        transfer: TransferRecord,
+        _control: TransferControl,
+        _progress: TransferProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
+        Box::pin(async move { Ok(transfer.total_bytes) })
+    }
+
+    fn execute_with_context<'a>(
+        &'a self,
+        transfer: TransferRecord,
+        protocol: Option<TransferProtocolContext>,
+        _control: TransferControl,
+        progress: TransferProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
+        let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let resumed = match protocol {
+            Some(TransferProtocolContext::TelegramUpload(context)) => context.resumed_parts,
+            _ => std::collections::BTreeSet::new(),
+        };
+        self.resumed_on_retry.lock().unwrap().push(resumed);
+        Box::pin(async move {
+            if call == 0 {
+                progress
+                    .report_part_confirmed(0)
+                    .map_err(TransferFailure::permanent)?;
+                return Err(TransferFailure::retryable(CoreError::new(
+                    CoreErrorCode::Internal,
+                    "temporary connection loss after first confirmed part",
+                )));
+            }
+            progress
+                .report_part_confirmed(1)
+                .map_err(TransferFailure::permanent)?;
+            Ok(transfer.total_bytes)
+        })
+    }
+}
+
+#[tokio::test]
+async fn executor_refreshes_resumed_parts_between_retry_attempts() {
+    let directory = tempfile::tempdir().unwrap();
+    let journal =
+        TransferCheckpointStore::open(directory.path().join("retry-parts.journal")).unwrap();
+    let mut queue = TransferQueue::new(2);
+    queue
+        .enqueue("telegram-upload", TransferDirection::Upload, 100)
+        .unwrap();
+    let executor =
+        TransferExecutor::new(queue, journal, TransferRetryPolicy::new(1, 1, 1).unwrap())
+            .with_upload_part_checkpoint_store(televault_core::UploadPartCheckpointStore::new(
+                directory.path().join("parts"),
+            ));
+    let transport = RetryPartTransport {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+        resumed_on_retry: Mutex::new(Vec::new()),
+    };
+
+    let record = executor
+        .run_next_with_context(&transport, Some(part_context()), TransferControl::new())
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(record.status, TransferStatus::Completed);
+    assert_eq!(record.attempts, 2);
+    let resumed = transport.resumed_on_retry.lock().unwrap();
+    assert!(resumed[0].is_empty());
+    assert_eq!(resumed[1], std::collections::BTreeSet::from([0]));
+}
+
+#[tokio::test]
+async fn executor_rejects_aggregate_byte_progress_in_part_checkpoint_mode() {
+    let directory = tempfile::tempdir().unwrap();
+    let executor = part_executor(&directory);
+    let transport = ContextAwareTransport {
+        received: Mutex::new(Vec::new()),
+    };
+
+    let error = executor
+        .run_next_with_context(&transport, Some(part_context()), TransferControl::new())
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code, CoreErrorCode::InvalidTransferState);
+    assert_eq!(
+        executor.queue_snapshot().await.records[0].status,
+        TransferStatus::Failed
+    );
+    assert_eq!(
+        executor.queue_snapshot().await.records[0].transferred_bytes,
+        0
+    );
+}
+
+#[tokio::test]
+async fn executor_rejects_upload_completion_when_any_part_was_not_confirmed() {
+    let directory = tempfile::tempdir().unwrap();
+    let executor = part_executor(&directory);
+    let transport = PartConfirmationTransport {
+        parts: vec![0],
+        received_contexts: Mutex::new(Vec::new()),
+    };
+
+    let error = executor
+        .run_next_with_context(&transport, Some(part_context()), TransferControl::new())
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code, CoreErrorCode::InvalidTransferState);
+    assert_eq!(
+        executor.queue_snapshot().await.records[0].status,
+        TransferStatus::Failed
+    );
+    let store = televault_core::UploadPartCheckpointStore::new(directory.path().join("parts"));
+    assert_eq!(
+        store
+            .load("telegram-file-parts", Some("owner-parts"), Some(2))
+            .unwrap()
+            .unwrap()
+            .completed_parts,
+        std::collections::BTreeSet::from([0])
+    );
+}
+
 #[tokio::test]
 async fn executor_rejects_part_confirmation_until_part_checkpoint_store_is_configured() {
     let (executor, _directory) = executor();

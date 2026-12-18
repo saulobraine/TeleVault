@@ -1,15 +1,15 @@
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinSet;
 
 use crate::{
-    CoreError, CoreErrorCode, CoreResult, TransferCheckpointStore, TransferControl,
-    TransferProtocolContext, TransferQueue, TransferQueueSnapshot, TransferRecord,
-    TransferRetryPolicy,
+    CoreError, CoreErrorCode, CoreResult, TelegramUploadContext, TransferCheckpointStore,
+    TransferControl, TransferProtocolContext, TransferQueue, TransferQueueSnapshot, TransferRecord,
+    TransferRetryPolicy, UploadPartCheckpointStore, UploadPartCheckpointTracker,
 };
 
 /// A transport failure with an explicit retry classification.
@@ -115,6 +115,7 @@ pub struct TransferExecutor {
     checkpoints: Arc<TransferCheckpointStore>,
     checkpoint_gate: Arc<Mutex<()>>,
     retry_policy: TransferRetryPolicy,
+    upload_part_checkpoints: Option<Arc<UploadPartCheckpointStore>>,
 }
 
 impl TransferExecutor {
@@ -128,7 +129,15 @@ impl TransferExecutor {
             checkpoints: Arc::new(checkpoints),
             checkpoint_gate: Arc::new(Mutex::new(())),
             retry_policy,
+            upload_part_checkpoints: None,
         }
+    }
+
+    /// Enables durable per-part Telegram checkpoints. Each confirmed part is flushed
+    /// before aggregate byte progress is advanced, preventing unsafe crash recovery.
+    pub fn with_upload_part_checkpoint_store(mut self, store: UploadPartCheckpointStore) -> Self {
+        self.upload_part_checkpoints = Some(Arc::new(store));
+        self
     }
 
     /// Runs the next queued transfer. Concurrent callers claim distinct records
@@ -148,12 +157,21 @@ impl TransferExecutor {
         protocol: Option<TransferProtocolContext>,
         control: TransferControl,
     ) -> CoreResult<Option<TransferRecord>> {
+        let mut protocol = protocol;
         if protocol.is_some() && !transport.supports_protocol_context() {
             return Err(CoreError::new(
                 CoreErrorCode::InvalidTransferState,
                 "Transport adapter does not support protocol context",
             ));
         }
+        if let Some(protocol) = protocol.as_ref() {
+            let queue = self.queue.lock().await;
+            let Some(next) = queue.next_queued() else {
+                return Ok(None);
+            };
+            protocol.validate_for(next)?;
+        }
+        let part_tracker = self.prepare_part_tracker(&mut protocol).await?;
         let mut record = {
             let mut queue = self.queue.lock().await;
             if let (Some(protocol), Some(next)) = (&protocol, queue.next_queued()) {
@@ -189,16 +207,53 @@ impl TransferExecutor {
                         while let Ok(update) = progress_receiver.try_recv() {
                             match update {
                                 TransferProgressUpdate::ConfirmedBytes(confirmed_bytes) => {
+                                    if part_tracker.is_some() {
+                                        return self.fail_record(
+                                            &record.id,
+                                            CoreError::new(
+                                                CoreErrorCode::InvalidTransferState,
+                                                "Telegram part-checkpoint transfers must report confirmed part indexes",
+                                            ),
+                                        ).await;
+                                    }
                                     self.persist_progress(&record.id, confirmed_bytes).await?;
                                 }
-                                TransferProgressUpdate::PartConfirmed(_) => {
-                                    return self.fail_record(
+                                TransferProgressUpdate::PartConfirmed(part_index) => {
+                                    let Some(tracker) = part_tracker.as_ref() else {
+                                        return self.fail_record(
+                                            &record.id,
+                                            CoreError::new(
+                                                CoreErrorCode::InvalidTransferState,
+                                                "Part confirmations require an upload part checkpoint store",
+                                            ),
+                                        ).await;
+                                    };
+                                    let Some(TransferProtocolContext::TelegramUpload(context)) = protocol.as_ref() else {
+                                        return self.fail_record(
+                                            &record.id,
+                                            CoreError::new(
+                                                CoreErrorCode::InvalidTransferState,
+                                                "Part confirmations require Telegram upload context",
+                                            ),
+                                        ).await;
+                                    };
+                                    match self.persist_confirmed_part(
                                         &record.id,
-                                        CoreError::new(
-                                            CoreErrorCode::InvalidTransferState,
-                                            "Part confirmations require an upload part checkpoint store",
-                                        ),
-                                    ).await;
+                                        tracker,
+                                        context,
+                                        part_index,
+                                    ).await {
+                                        Ok(completed_parts) => {
+                                            if let Some(TransferProtocolContext::TelegramUpload(context)) =
+                                                protocol.as_mut()
+                                            {
+                                                context.resumed_parts = completed_parts;
+                                            }
+                                        }
+                                        Err(error) => {
+                                            return self.fail_record(&record.id, error).await;
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -207,16 +262,53 @@ impl TransferExecutor {
                     update = progress_receiver.recv(), if progress_open => {
                         match update {
                             Some(TransferProgressUpdate::ConfirmedBytes(confirmed_bytes)) => {
+                                if part_tracker.is_some() {
+                                    return self.fail_record(
+                                        &record.id,
+                                        CoreError::new(
+                                            CoreErrorCode::InvalidTransferState,
+                                            "Telegram part-checkpoint transfers must report confirmed part indexes",
+                                        ),
+                                    ).await;
+                                }
                                 self.persist_progress(&record.id, confirmed_bytes).await?;
                             }
-                            Some(TransferProgressUpdate::PartConfirmed(_)) => {
-                                return self.fail_record(
+                            Some(TransferProgressUpdate::PartConfirmed(part_index)) => {
+                                let Some(tracker) = part_tracker.as_ref() else {
+                                    return self.fail_record(
+                                        &record.id,
+                                        CoreError::new(
+                                            CoreErrorCode::InvalidTransferState,
+                                            "Part confirmations require an upload part checkpoint store",
+                                        ),
+                                    ).await;
+                                };
+                                let Some(TransferProtocolContext::TelegramUpload(context)) = protocol.as_ref() else {
+                                    return self.fail_record(
+                                        &record.id,
+                                        CoreError::new(
+                                            CoreErrorCode::InvalidTransferState,
+                                            "Part confirmations require Telegram upload context",
+                                        ),
+                                    ).await;
+                                };
+                                match self.persist_confirmed_part(
                                     &record.id,
-                                    CoreError::new(
-                                        CoreErrorCode::InvalidTransferState,
-                                        "Part confirmations require an upload part checkpoint store",
-                                    ),
-                                ).await;
+                                    tracker,
+                                    context,
+                                    part_index,
+                                ).await {
+                                    Ok(completed_parts) => {
+                                        if let Some(TransferProtocolContext::TelegramUpload(context)) =
+                                            protocol.as_mut()
+                                        {
+                                            context.resumed_parts = completed_parts;
+                                        }
+                                    }
+                                    Err(error) => {
+                                        return self.fail_record(&record.id, error).await;
+                                    }
+                                }
                             }
                             None => progress_open = false,
                         }
@@ -226,6 +318,26 @@ impl TransferExecutor {
 
             match attempt_result {
                 Ok(confirmed_bytes) => {
+                    if let Some(tracker) = part_tracker.as_ref() {
+                        let Some(TransferProtocolContext::TelegramUpload(context)) =
+                            protocol.as_ref()
+                        else {
+                            return self
+                                .fail_record(
+                                    &record.id,
+                                    CoreError::new(
+                                        CoreErrorCode::InvalidTransferState,
+                                        "Part checkpoint tracker lost its Telegram context",
+                                    ),
+                                )
+                                .await;
+                        };
+                        if let Err(error) = self.ensure_all_parts_confirmed(tracker, context).await
+                        {
+                            return self.fail_record(&record.id, error).await;
+                        }
+                    }
+
                     let mut queue = self.queue.lock().await;
                     let completion = queue
                         .update_progress(&record.id, confirmed_bytes)
@@ -233,6 +345,10 @@ impl TransferExecutor {
                     match completion {
                         Ok(completed) => {
                             self.save_queue(&queue).await?;
+                            drop(queue);
+                            if let Some(tracker) = part_tracker.as_ref() {
+                                self.finish_part_tracker(tracker).await?;
+                            }
                             return Ok(Some(completed));
                         }
                         Err(error) => {
@@ -287,6 +403,180 @@ impl TransferExecutor {
                 }
             }
         }
+    }
+
+    async fn prepare_part_tracker(
+        &self,
+        protocol: &mut Option<TransferProtocolContext>,
+    ) -> CoreResult<Option<Arc<StdMutex<UploadPartCheckpointTracker>>>> {
+        let Some(TransferProtocolContext::TelegramUpload(context)) = protocol.as_mut() else {
+            return Ok(None);
+        };
+
+        let Some(store) = self.upload_part_checkpoints.as_ref().cloned() else {
+            if !context.resumed_parts.is_empty() {
+                return Err(CoreError::new(
+                    CoreErrorCode::InvalidTransferState,
+                    "Resumed Telegram parts require a durable part checkpoint store",
+                ));
+            }
+            return Ok(None);
+        };
+
+        let target = context.checkpoint_target.clone();
+        let load_store = Arc::clone(&store);
+        let (completed, discard_mismatch) = tokio::task::spawn_blocking(move || {
+            let checkpoint =
+                load_store.load(&target.file_id, target.owner_id.as_deref(), target.dc_id)?;
+            match checkpoint {
+                Some(checkpoint) => {
+                    let matches_target = checkpoint.matches_target(&target)?;
+                    let completed = checkpoint.prepare_resume(&target)?;
+                    Ok::<_, CoreError>((completed, !matches_target))
+                }
+                None => Ok((std::collections::BTreeSet::new(), false)),
+            }
+        })
+        .await
+        .map_err(|error| {
+            CoreError::new(
+                CoreErrorCode::Internal,
+                format!("Part checkpoint load task failed: {error}"),
+            )
+        })??;
+
+        if discard_mismatch {
+            let remove_store = Arc::clone(&store);
+            let remove_target = context.checkpoint_target.clone();
+            tokio::task::spawn_blocking(move || {
+                remove_store.remove(
+                    &remove_target.file_id,
+                    remove_target.owner_id.as_deref(),
+                    remove_target.dc_id,
+                )
+            })
+            .await
+            .map_err(|error| {
+                CoreError::new(
+                    CoreErrorCode::Internal,
+                    format!("Part checkpoint cleanup task failed: {error}"),
+                )
+            })??;
+        }
+
+        context.resumed_parts = completed.clone();
+        let tracker = UploadPartCheckpointTracker::new(
+            (*store).clone(),
+            context.checkpoint_target.clone(),
+            completed,
+            1,
+            Duration::from_secs(1),
+        )?;
+        Ok(Some(Arc::new(StdMutex::new(tracker))))
+    }
+
+    async fn persist_confirmed_part(
+        &self,
+        id: &str,
+        tracker: &Arc<StdMutex<UploadPartCheckpointTracker>>,
+        context: &TelegramUploadContext,
+        part_index: u64,
+    ) -> CoreResult<std::collections::BTreeSet<u64>> {
+        let tracker = Arc::clone(tracker);
+        let target = context.checkpoint_target.clone();
+        let total_bytes = context.total_bytes;
+        let (confirmed_bytes, completed_parts) = tokio::task::spawn_blocking(move || {
+            let mut tracker = tracker.lock().map_err(|_| {
+                CoreError::new(
+                    CoreErrorCode::Internal,
+                    "Part checkpoint tracker lock was poisoned",
+                )
+            })?;
+            tracker.mark_completed(part_index)?;
+            let completed_parts = tracker.completed_parts().clone();
+            let confirmed_bytes = completed_parts.iter().try_fold(0u64, |sum, index| {
+                let offset = index.checked_mul(target.part_bytes).ok_or_else(|| {
+                    CoreError::new(CoreErrorCode::InvalidTransferState, "Part offset overflow")
+                })?;
+                let remaining = total_bytes.checked_sub(offset).ok_or_else(|| {
+                    CoreError::new(
+                        CoreErrorCode::InvalidTransferState,
+                        "Part offset exceeds file size",
+                    )
+                })?;
+                sum.checked_add(remaining.min(target.part_bytes))
+                    .ok_or_else(|| {
+                        CoreError::new(
+                            CoreErrorCode::InvalidTransferState,
+                            "Confirmed byte count overflow",
+                        )
+                    })
+            })?;
+            Ok::<_, CoreError>((confirmed_bytes, completed_parts))
+        })
+        .await
+        .map_err(|error| {
+            CoreError::new(
+                CoreErrorCode::Internal,
+                format!("Part checkpoint worker task failed: {error}"),
+            )
+        })??;
+        self.persist_progress(id, confirmed_bytes).await?;
+        Ok(completed_parts)
+    }
+
+    async fn ensure_all_parts_confirmed(
+        &self,
+        tracker: &Arc<StdMutex<UploadPartCheckpointTracker>>,
+        context: &TelegramUploadContext,
+    ) -> CoreResult<()> {
+        let tracker = Arc::clone(tracker);
+        let expected_parts = context.checkpoint_target.total_parts;
+        tokio::task::spawn_blocking(move || {
+            let tracker = tracker.lock().map_err(|_| {
+                CoreError::new(
+                    CoreErrorCode::Internal,
+                    "Part checkpoint tracker lock was poisoned",
+                )
+            })?;
+            if tracker.completed_parts().len() as u64 != expected_parts {
+                return Err(CoreError::new(
+                    CoreErrorCode::InvalidTransferState,
+                    "Telegram upload completed without confirming every part",
+                ));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|error| {
+            CoreError::new(
+                CoreErrorCode::Internal,
+                format!("Part checkpoint validation task failed: {error}"),
+            )
+        })?
+    }
+
+    async fn finish_part_tracker(
+        &self,
+        tracker: &Arc<StdMutex<UploadPartCheckpointTracker>>,
+    ) -> CoreResult<()> {
+        let tracker = Arc::clone(tracker);
+        tokio::task::spawn_blocking(move || {
+            let mut tracker = tracker.lock().map_err(|_| {
+                CoreError::new(
+                    CoreErrorCode::Internal,
+                    "Part checkpoint tracker lock was poisoned",
+                )
+            })?;
+            tracker.finish()
+        })
+        .await
+        .map_err(|error| {
+            CoreError::new(
+                CoreErrorCode::Internal,
+                format!("Part checkpoint finalization task failed: {error}"),
+            )
+        })?
     }
 
     /// Runs queued transfers with a real upper bound on concurrent transport workers.

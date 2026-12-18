@@ -86,6 +86,16 @@ fn telegram_upload_context_carries_only_validated_sparse_resume_parts() {
 }
 
 #[test]
+fn telegram_upload_context_validation_rejects_out_of_range_resumed_parts() {
+    let mut context = TelegramUploadContext::new(target(2, 64), 100).unwrap();
+    context.resumed_parts.insert(2);
+    assert_eq!(
+        context.validate().unwrap_err().code.to_string(),
+        "INVALID_TRANSFER_STATE"
+    );
+}
+
+#[test]
 fn telegram_upload_context_allows_short_final_part_but_not_empty_file() {
     let context = TelegramUploadContext::new(target(2, 64), 65).unwrap();
     let mut queue = TransferQueue::new(3);

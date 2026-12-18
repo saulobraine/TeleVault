@@ -45,6 +45,13 @@ impl TelegramUploadContext {
 
         UploadPartCheckpoint::new(&self.checkpoint_target, [], 0)
             .map_err(|_| invalid_protocol_context())?;
+        if self
+            .resumed_parts
+            .iter()
+            .any(|index| *index >= self.checkpoint_target.total_parts)
+        {
+            return Err(invalid_protocol_context());
+        }
 
         let expected_parts = self.total_bytes.div_ceil(self.checkpoint_target.part_bytes);
         if expected_parts != self.checkpoint_target.total_parts {
