@@ -117,6 +117,37 @@ fn journal_rejects_corruption_in_a_complete_record() {
 }
 
 #[test]
+fn rotation_threshold_must_be_nonzero() {
+    let path = temp_path();
+    assert!(TransferCheckpointStore::open_with_rotation_threshold(&path, 0).is_err());
+    cleanup(&path);
+}
+
+#[test]
+fn save_rotates_journal_automatically_at_configured_threshold() {
+    let path = temp_path();
+    let store = TransferCheckpointStore::open_with_rotation_threshold(&path, 1_200).unwrap();
+    let mut queue = TransferQueue::new(2);
+    queue
+        .enqueue("upload", TransferDirection::Upload, 1_000)
+        .unwrap();
+    queue.start("upload").unwrap();
+
+    for progress in (1..=20).map(|step| step * 10) {
+        queue.update_progress("upload", progress).unwrap();
+        store.save(&queue).unwrap();
+    }
+
+    let bytes = fs::read(&path).unwrap();
+    let frames = bytes.windows(4).filter(|window| *window == b"TVCP").count();
+    assert!(frames < 20, "rotation should compact older snapshots");
+    let restored = store.load().unwrap().unwrap();
+    assert_eq!(restored.get("upload").unwrap().transferred_bytes, 200);
+    drop(store);
+    cleanup(&path);
+}
+
+#[test]
 fn compaction_keeps_latest_snapshot_and_reduces_journal_size() {
     let path = temp_path();
     let store = TransferCheckpointStore::open(&path).unwrap();

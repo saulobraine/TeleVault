@@ -13,6 +13,7 @@ const FRAME_HEADER_BYTES: usize = 8;
 const CHECKSUM_BYTES: usize = 32;
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const MAX_JOURNAL_BYTES: u64 = 256 * 1024 * 1024;
+const DEFAULT_ROTATION_THRESHOLD_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Append-only checkpoint journal coordinated across processes by an advisory file lock.
 ///
@@ -20,11 +21,24 @@ const MAX_JOURNAL_BYTES: u64 = 256 * 1024 * 1024;
 /// frame is ignored during recovery; corruption in a complete frame is fatal.
 pub struct TransferCheckpointStore {
     path: PathBuf,
+    rotation_threshold_bytes: u64,
     writer: Mutex<()>,
 }
 
 impl TransferCheckpointStore {
     pub fn open(path: impl AsRef<Path>) -> CoreResult<Self> {
+        Self::open_with_rotation_threshold(path, DEFAULT_ROTATION_THRESHOLD_BYTES)
+    }
+
+    /// Opens a journal with automatic atomic rotation at the configured size.
+    /// The threshold is primarily configurable for tests and constrained deployments.
+    pub fn open_with_rotation_threshold(
+        path: impl AsRef<Path>,
+        rotation_threshold_bytes: u64,
+    ) -> CoreResult<Self> {
+        if rotation_threshold_bytes == 0 || rotation_threshold_bytes > MAX_JOURNAL_BYTES {
+            return Err(invalid_checkpoint());
+        }
         let path = path.as_ref().to_path_buf();
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -39,6 +53,7 @@ impl TransferCheckpointStore {
             .map_err(storage_error)?;
         Ok(Self {
             path,
+            rotation_threshold_bytes,
             writer: Mutex::new(()),
         })
     }
@@ -52,6 +67,17 @@ impl TransferCheckpointStore {
         let payload = queue.to_json()?.into_bytes();
         let frame = encode_frame(&payload)?;
 
+        let new_len = valid_len
+            .checked_add(frame.len() as u64)
+            .ok_or_else(invalid_checkpoint)?;
+        if new_len > MAX_JOURNAL_BYTES {
+            return Err(invalid_checkpoint());
+        }
+        if new_len > self.rotation_threshold_bytes {
+            self.replace_journal(&frame)?;
+            return Ok(());
+        }
+
         let mut file = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -59,12 +85,6 @@ impl TransferCheckpointStore {
             .write(true)
             .open(&self.path)
             .map_err(storage_error)?;
-        let new_len = valid_len
-            .checked_add(frame.len() as u64)
-            .ok_or_else(invalid_checkpoint)?;
-        if new_len > MAX_JOURNAL_BYTES {
-            return Err(invalid_checkpoint());
-        }
         file.set_len(valid_len).map_err(storage_error)?;
         file.seek(SeekFrom::Start(valid_len))
             .map_err(storage_error)?;
@@ -91,13 +111,17 @@ impl TransferCheckpointStore {
             Some(queue) => encode_frame(queue.to_json()?.as_bytes())?,
             None => Vec::new(),
         };
+        self.replace_journal(&frame)
+    }
+
+    fn replace_journal(&self, frame: &[u8]) -> CoreResult<()> {
         let parent = self
             .path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(storage_error)?;
-        temporary.write_all(&frame).map_err(storage_error)?;
+        temporary.write_all(frame).map_err(storage_error)?;
         temporary.as_file().sync_all().map_err(storage_error)?;
         temporary
             .persist(&self.path)
