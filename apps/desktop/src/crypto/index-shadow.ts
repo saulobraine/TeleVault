@@ -30,7 +30,7 @@ export async function validateRustIndexEncryptionShadow(
   masterKey: Buffer | Uint8Array,
   jsonText: string,
   typescriptPayload: Buffer,
-  decryptWithTypeScript: (payload: Buffer) => unknown,
+  decryptWithTypeScript: (payload: Buffer) => Promise<unknown>,
 ): Promise<void> {
   if (!isRustIndexShadowEnabled()) return;
 
@@ -41,7 +41,7 @@ export async function validateRustIndexEncryptionShadow(
     const rust = loadRustCore();
     jsonBytes = Buffer.from(jsonText, 'utf8');
     const rustPayload = await rust.encryptIndexPayload(key, jsonBytes);
-    const rustOpenedByTypeScript = decryptWithTypeScript(Buffer.from(rustPayload));
+    const rustOpenedByTypeScript = await decryptWithTypeScript(Buffer.from(rustPayload));
     if (!areIndexJsonEquivalent(JSON.parse(jsonText), rustOpenedByTypeScript)) {
       throw new Error('Rust-produced index differs after TypeScript decryption');
     }

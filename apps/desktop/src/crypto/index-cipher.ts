@@ -72,7 +72,7 @@ export class IndexPayloadCipher {
       mk,
       jsonText,
       encrypted,
-      (payload) => IndexPayloadCipher.decryptIndexPayload(mk, payload),
+      (payload) => IndexPayloadCipher.decryptIndexPayloadAsync(mk, payload),
     );
     return encrypted;
   }
