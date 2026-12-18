@@ -24,8 +24,14 @@ export function deriveDeterministicFileId(
   name: string,
   size: number,
   partSize: number,
+  ownerId = 'primary',
+  dcId: number | string = 0,
 ): UploadCtx['fileId'] {
-  const digest = crypto.createHash('sha256').update(`${prefixSha256}|${name}|${size}|${partSize}`, 'utf8').digest().subarray(0, 8);
+  const digest = crypto
+    .createHash('sha256')
+    .update(`${prefixSha256}|${name}|${size}|${partSize}|${ownerId}|${dcId}`, 'utf8')
+    .digest()
+    .subarray(0, 8);
   digest[7] = digest[7] & 0x7f;
   return readBigIntFromBuffer(digest, true, true);
 }

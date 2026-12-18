@@ -26,6 +26,7 @@ import {
   attachWindowShowHandlers,
   revealWindow,
   runBoundedQuit,
+  shouldStartHidden,
   type QuitLifecycleState,
 } from './window-reveal';
 import {
@@ -144,7 +145,8 @@ export class ApplicationBootstrap {
 
     try {
       measureStartupSync('engine-create', (line) => this._log(line), () => this._createEngine());
-      if (!this._mainWindow) this._createWindow();
+      this._reconcileAutoStart();
+      if (!this._mainWindow) this._createWindow(shouldStartHidden());
     } catch (error) {
       this._log(`Falha crítica na inicialização: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
       app.quit();
@@ -335,6 +337,15 @@ export class ApplicationBootstrap {
     this._registerIpc();
   }
 
+  private _reconcileAutoStart(): void {
+    if (!this._autoStart || !this._engine) return;
+    const enabled = Boolean(this._engine.config.autoStart);
+    const result = this._autoStart.apply(enabled);
+    if (!result.ok && result.error) {
+      this._log(`autoStart reconcile: ${result.error}`);
+    }
+  }
+
   private _resolveRclonePath(baseDir: string): string {
     return resolveRclonePath(baseDir);
   }
@@ -392,7 +403,7 @@ export class ApplicationBootstrap {
     setupIpcHandlers(ipcMain, this._engine, this._driveOpener, this._autoStart, this, (line) => this._log(line));
   }
 
-  private _createWindow(): void {
+  private _createWindow(startHidden = false): void {
     const windowStartedAt = monotonicNowMs();
     const log = (line: string): void => this._log(line);
     logStartupEvent(log, 'create-window', 'start', windowStartedAt);
@@ -415,7 +426,7 @@ export class ApplicationBootstrap {
       if (process.env.NODE_ENV === 'development') {
         this._mainWindow?.webContents.openDevTools({ mode: 'detach' });
       }
-    });
+    }, startHidden);
 
     this._mainWindow.on('closed', () => {
       disposeRendererReadySignal();

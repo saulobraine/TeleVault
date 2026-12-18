@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Fetch Data test cases for TeleDrive CfApi Phase 1
+ * Fetch Data test cases for TeleVault CfApi Phase 1
  * Covers Range 206, cancellation, final block with encSize, tampering AAD/Tag
  */
 

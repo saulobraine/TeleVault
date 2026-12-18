@@ -423,6 +423,8 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
         ? await ctx.uploads.acquireCrypto(isCancelled)
         : () => {};
     } catch (e) {
+      state.recvAt.error = errorMessage(e);
+      ctx.onActivity();
       ctx._untrack?.(state.recvAt);
       throw e;
     }
@@ -479,6 +481,24 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     if (!putVersionMatches(ctx, reqPath, expectedVersion)) {
       await unjournalReplacedParts(ctx, preJournaledParts);
       await cleanupCasConflict(ctx, reqPath, state);
+      const casErr = 'A versão remota mudou durante o envio; a cópia local foi mantida como conflito.';
+      if (state.uploadTracker) {
+        state.uploadTracker.error = casErr;
+        ctx.onTransferError?.({
+          id: state.uploadTracker.id,
+          type: 'erro',
+          direction: 'upload',
+          name: baseOf(reqPath),
+          path: reqPath,
+          done: state.uploadTracker.done,
+          total: state.uploadTracker.total,
+          started: state.uploadTracker.started,
+          finishedAt: Date.now(),
+          ts: Date.now(),
+          status: 'error',
+          error: casErr,
+        });
+      }
       // Stream de progresso aberto: o 412 não pode mais sair como header —
       // o frame final carrega o conflito e o bridge cai no erro nomeado.
       if (progressStreamOpen) {
@@ -524,10 +544,32 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
       res.end();
     }
   } catch (e) {
-    ctx.log(`[put] falha PUT path=${reqPath} uploadId=${state.recvAt.id} erro=${e instanceof Error ? e.message : String(e)}`);
+    const errMsg = errorMessage(e);
+    ctx.log(`[put] falha PUT path=${reqPath} uploadId=${state.recvAt.id} erro=${errMsg}`);
     if (indexCommitted) {
-      ctx.log(`PUT ${reqPath} ja foi commitado; preservando partes apesar da falha na resposta: ${(e as ErrorLike)?.message || String(e)}`);
+      ctx.log(`PUT ${reqPath} ja foi commitado; preservando partes apesar da falha na resposta: ${errMsg}`);
     } else {
+      if (state.uploadTracker && !state.uploadTracker.error) {
+        state.uploadTracker.error = errMsg;
+        if (ctx.active?.has?.(state.uploadTracker.id)) {
+          ctx.onActivity();
+        } else {
+          ctx.onTransferError?.({
+            id: state.uploadTracker.id,
+            type: 'erro',
+            direction: 'upload',
+            name: baseOf(reqPath),
+            path: reqPath,
+            done: state.uploadTracker.done,
+            total: state.uploadTracker.total,
+            started: state.uploadTracker.started,
+            finishedAt: Date.now(),
+            ts: Date.now(),
+            status: 'error',
+            error: errMsg,
+          });
+        }
+      }
       await handlePutFailure(ctx, reqPath, state, isCancelled, e);
     }
     // Stream de progresso aberto: _fail não consegue trocar o status —

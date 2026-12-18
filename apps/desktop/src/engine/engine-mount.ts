@@ -38,6 +38,7 @@ export async function startDriveServer(engine: Engine): Promise<void> {
     log: engine.log,
     onActivity: () => { engine._gerenciarTickerAtividade(); engine._emit(); },
     onTransferComplete: (item) => engine._recordTransferComplete(item),
+    onTransferError: (item) => engine._recordTransferError(item),
     getMasterKey: () => engine._masterKey,
     getVaultEpoch: () => engine._vaultEpoch,
     getPartSizeMib: () => {

@@ -68,7 +68,7 @@ Navegação validada: Login → demo → Vault → Drive → abas (Sync/Envios/A
 ```powershell
 $env:JAVA_HOME="C:\Users\admin\android-dev\jdk17"
 $env:ANDROID_HOME="C:\Users\admin\AppData\Local\Android\Sdk"
-cd G:\projetos\teledrive\apps\android
+cd G:\projetos\televault\apps\android
 gradle :app:assembleDebug
 # APK: app\build\outputs\apk\debug\app-debug.apk
 ```

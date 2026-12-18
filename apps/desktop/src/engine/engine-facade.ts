@@ -63,6 +63,7 @@ import {
   listAuditEvents,
   manageActivityTicker,
   recordTransferComplete,
+  recordTransferError,
   runBackupNow,
   setSimultaneousTransfers,
   startEngineTimers,
@@ -381,6 +382,7 @@ export class Engine {
     }
   }
   _recordTransferComplete(item: TransferEvent | null): void { recordTransferComplete(this, item); }
+  _recordTransferError(item: (TransferEvent & { status: 'error'; error: string }) | null): void { recordTransferError(this, item); }
   _startServer(): Promise<void> { return startDriveServer(this); }
   async mount(letter?: string): Promise<unknown> {
     if (this._mountPromise) return this._mountPromise;

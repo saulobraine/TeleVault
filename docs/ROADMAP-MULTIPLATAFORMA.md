@@ -1,4 +1,4 @@
-# Roadmap Multiplataforma — TeleVault / TeleDrive
+# Roadmap Multiplataforma — TeleVault
 
 **Direção escolhida:** Pragmática agora (Desktop TS multiplataforma + Android Kotlin) com migração gradual do núcleo para **Rust**.
 

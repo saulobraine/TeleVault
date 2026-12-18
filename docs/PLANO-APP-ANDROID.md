@@ -1,4 +1,4 @@
-# Plano Técnico — TeleVault / TeleDrive para Android
+# Plano Técnico — TeleVault para Android
 
 Documento de engenharia para portar o TeleVault (aplicativo Electron/Windows descrito em
 `README.md`, `package.json` e `src/`) para Android, preservando **integralmente** o modelo

@@ -38,7 +38,7 @@ namespace TeleVaultUI {
     onStateChange(state: RendererState): void {
       this._partSizeMib = state.partSizeMib || DEFAULT_PART_SIZE_MIB;
       this._syncPauseAllControl(state);
-      const changed = this._tracker.track(state.activity);
+      const changed = this._tracker.track(state.activity, state.transferHistory);
       this._updateSidebarUploadSpeed(state);
       this._syncPolling(state);
       this._scheduleRender(state, changed);

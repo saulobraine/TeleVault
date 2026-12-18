@@ -122,11 +122,22 @@ namespace TeleVaultUI {
       this._cancelledKeys.add(String(id));
     }
 
-    track(activity: TransferActivityItem[]): boolean {
+    track(activity: TransferActivityItem[], serverHistory?: TransferActivityItem[]): boolean {
       const visible = (activity || []).filter((a) => /envi|up|baix|down/i.test(a.type || ''));
       const currentMap = this._buildMap(visible);
       const changed = this._hasMembershipChanged(currentMap);
-      this._recordFinished(currentMap);
+      this._recordFinished(currentMap, serverHistory);
+      if (Array.isArray(serverHistory)) {
+        for (const item of serverHistory) {
+          if (!hasSnapshotError(item)) continue;
+          const key = item.id != null ? String(item.id) : this._historyKey(item);
+          if (this._cancelledKeys.has(key)) {
+            this._cancelledKeys.delete(key);
+            continue;
+          }
+          this._appendError(key, this._snapshotItem(item));
+        }
+      }
       this._previousActive = currentMap;
       return changed;
     }
@@ -176,6 +187,7 @@ namespace TeleVaultUI {
         hash: item.hash || item.sha256 || '',
         started: item.started || null,
       };
+      if (item.phase) snap.phase = item.phase;
       if (item.error) snap.error = item.error;
       if (Array.isArray(item.partsState)) snap.partsState = item.partsState.map((part) => ({ ...part }));
       return snap;
@@ -187,9 +199,9 @@ namespace TeleVaultUI {
       return false;
     }
 
-    private _recordFinished(currentMap: Map<string, TransferSnapshot>): void {
+    private _recordFinished(currentMap: Map<string, TransferSnapshot>, serverHistory?: TransferActivityItem[]): void {
       for (const [key, prev] of this._previousActive.entries()) {
-        if (!currentMap.has(key)) this._appendCompleted(key, prev);
+        if (!currentMap.has(key)) this._appendCompleted(key, prev, serverHistory);
       }
     }
 
@@ -199,7 +211,7 @@ namespace TeleVaultUI {
       if (this._localErrors.length > MAX_ERROR_HISTORY_ITEMS) this._localErrors = this._localErrors.slice(-MAX_ERROR_HISTORY_ITEMS);
     }
 
-    private _appendCompleted(key: string, prev: TransferSnapshot): void {
+    private _appendCompleted(key: string, prev: TransferSnapshot, serverHistory?: TransferActivityItem[]): void {
       if (this._cancelledKeys.has(key) || (prev.id != null && this._cancelledKeys.has(String(prev.id)))) {
         this._cancelledKeys.delete(key);
         if (prev.id != null) this._cancelledKeys.delete(String(prev.id));
@@ -207,6 +219,21 @@ namespace TeleVaultUI {
       }
       if (hasSnapshotError(prev)) {
         this._appendError(key, prev);
+        return;
+      }
+      if (Array.isArray(serverHistory)) {
+        const matched = serverHistory.find((item) =>
+          (prev.id != null && item.id === prev.id) ||
+          (Boolean(item.path) && item.path === prev.path && item.started === prev.started),
+        );
+        if (!matched) {
+          return;
+        }
+        if (hasSnapshotError(matched)) {
+          this._appendError(key, { ...prev, error: matched.error || prev.error });
+          return;
+        }
+      } else if (prev.phase === 'recebendo' || prev.phase === 'aguardando-cripto' || (prev.total > 0 && prev.done < prev.total)) {
         return;
       }
       if (prev.id != null && this._localHistory.some((h) => h.id === prev.id)) return;

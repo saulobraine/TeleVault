@@ -494,6 +494,13 @@ async function handleSair(ctx: IpcContext): Promise<ReturnType<Engine['logout']>
   return result;
 }
 
-async function handleOpcoes(ctx: IpcContext): Promise<ReturnType<Engine['opcoes']>> {
-  return ctx.engine.opcoes();
+export async function handleOpcoes(
+  ctx: IpcContext,
+): Promise<Awaited<ReturnType<Engine['opcoes']>> & { autoStartBloqueadoPeloWindows: boolean }> {
+  const options = await ctx.engine.opcoes();
+  const autoStartState = typeof ctx.autoStart?.getState === 'function' ? ctx.autoStart.getState() : undefined;
+  return {
+    ...options,
+    autoStartBloqueadoPeloWindows: autoStartState?.blockedByWindows === true,
+  };
 }

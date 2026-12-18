@@ -349,7 +349,21 @@ function validateSyncRootOption(options: Record<string, unknown>): void {
   }
 }
 
-export async function handleSalvarOpcoes(ctx: IpcContext, o: Record<string, unknown>): Promise<ReturnType<Engine['saveOptions']>> {
+export async function handleSalvarOpcoes(
+  ctx: IpcContext,
+  o: Record<string, unknown>,
+): Promise<Awaited<ReturnType<Engine['saveOptions']>> & { autoStartBloqueadoPeloWindows?: boolean }> {
   validateSyncRootOption(o);
-  return ctx.engine.saveOptions(o);
+  const result = await ctx.engine.saveOptions(o);
+  if ('autoStart' in o && o.autoStart !== undefined) {
+    if (typeof ctx.autoStart?.apply === 'function') {
+      ctx.autoStart.apply(!!o.autoStart);
+    }
+    const autoStartState = typeof ctx.autoStart?.getState === 'function' ? ctx.autoStart.getState() : undefined;
+    return {
+      ...result,
+      autoStartBloqueadoPeloWindows: autoStartState?.blockedByWindows === true,
+    };
+  }
+  return result;
 }

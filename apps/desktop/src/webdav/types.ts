@@ -48,6 +48,7 @@ export interface WebdavStorage {
     waitIfPaused?: () => Promise<void>
   ): Promise<{ msgId: number; size: number }>;
   deleteMessages(ids: number[], ref?: ChatRef | null): Promise<void>;
+  messagesExist?(ref: ChatRef | null, ids: number[]): Promise<boolean[]>;
 }
 
 /** Folder-sync hooks wired by the engine. */
@@ -71,6 +72,8 @@ export interface TransferEvent {
   started: number;
   finishedAt: number;
   ts: number;
+  status?: 'error';
+  error?: string;
 }
 
 /** Constructor options for {@link DriveServer}. */
@@ -82,6 +85,7 @@ export interface DriveServerOptions {
   log?: (...args: unknown[]) => void;
   onActivity?: () => void;
   onTransferComplete?: (item: TransferEvent) => void;
+  onTransferError?: (item: TransferEvent & { status: 'error'; error: string }) => void;
   hooks?: DriveHooks;
   getMasterKey?: () => Buffer | null;
   getVaultEpoch?: () => number;
@@ -231,6 +235,7 @@ export interface DriveContext {
   log: (...args: unknown[]) => void;
   onActivity: () => void;
   onTransferComplete: (item: TransferEvent) => void;
+  onTransferError?: (item: TransferEvent & { status: 'error'; error: string }) => void;
   getMasterKey: () => Buffer | null;
   getVaultEpoch: () => number;
   /**
