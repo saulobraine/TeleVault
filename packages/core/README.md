@@ -18,6 +18,7 @@ Fundação implementada:
 - Interoperabilidade bidirecional validada entre Rust e TypeScript para blocos, índices TVLT1/TVLZ1 e TVKEY1.
 - Testes Rust consomem diretamente `shared/interop-fixture.json`, a mesma fonte de vetores usada no fluxo Android.
 - Bridge N-API expõe primitivas criptográficas e lifecycle por contratos Buffer/JSON; operações com scrypt, índices e TVKEY1 são assíncronas.
+- Shadow mode opcional de índices (`TELEVAULT_RUST_CORE_INDEX_SHADOW=1`) compara Rust ↔ TypeScript sem alterar o payload retornado nem interromper operações; permanece desligado por padrão até validação do binário N-API real em Windows/MSVC.
 - Loader TypeScript valida plataforma, caminho e ABI; smoke nativo cobre criptografia, export/import e lifecycle.
 - Build Windows x64 MSVC estagia o módulo em `apps/desktop/vendor/televault-node`, incluído nos recursos externos do Electron.
 - Nenhuma capacidade de produção foi redirecionada do TypeScript.

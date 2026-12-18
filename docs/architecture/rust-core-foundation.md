@@ -70,12 +70,24 @@ Implementada em `crates/node` e `apps/desktop/src/native/rust-core.ts`:
 - Não alterar MTProto nem substituir GramJS.
 - Não substituir Electron por Tauri.
 
+## 6. Shadow mode de índices (primeira integração, somente diagnóstico)
+
+Implementado no facade assíncrono `IndexPayloadCipher`:
+- Ativação explícita por `TELEVAULT_RUST_CORE_INDEX_SHADOW=1`; padrão desligado.
+- Na cifragem, TypeScript continua gerando e retornando o payload oficial. Rust gera um envelope independente; TypeScript abre o envelope Rust e Rust abre o envelope TypeScript. Os JSONs são comparados semanticamente.
+- Na decifragem, TypeScript abre e retorna o índice oficial; Rust também abre o mesmo payload e o resultado é comparado.
+- Divergências, falhas de carregamento e erros nativos são contidos; geram no máximo um aviso por operação e nunca interrompem a operação do vault.
+- Cópias locais da master key são zeradas em `finally`; logs não incluem chaves, conteúdo do índice, caminhos ou payloads.
+- O modo não altera `IndexStore`, arquivos locais, backups nem dados remotos. Métodos síncronos e comportamento padrão permanecem exclusivamente TypeScript.
+
+**Gate pendente:** executar shadow mode com o binário N-API real construído em Windows/MSVC. Só habilitar em ambiente de teste controlado após CI validar build e smoke N-API. Não habilitar por padrão nem promover Rust a fonte de verdade nesta etapa.
+
 ## Próximas etapas
 
-6. Storage/index: leitura compatível, escrita atrás de feature flag e rollback.
-7. Sync/transfer: filas, checkpoints, retries e cancelamento com testes crash/restart.
-8. Adaptador GramJS: Rust orquestra; GramJS continua responsável pelo MTProto.
-9. Integração Windows e paridade de comportamento.
-10. Cutover por capacidade, nunca por reescrita simultânea.
+7. Storage/index: leitura compatível, escrita atrás de feature flag e rollback.
+8. Sync/transfer: filas, checkpoints, retries e cancelamento com testes crash/restart.
+9. Adaptador GramJS: Rust orquestra; GramJS continua responsável pelo MTProto.
+10. Integração Windows e paridade de comportamento.
+11. Cutover por capacidade, nunca por reescrita simultânea.
 
 Cada etapa exige testes de regressão, comparação com o backend TypeScript e gate explícito antes de remover a implementação anterior.

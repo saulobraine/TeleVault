@@ -11,6 +11,10 @@ import {
 } from './constants';
 import type { IndexSlices } from './types';
 import type { IndexJson } from '../index-store';
+import {
+  validateRustIndexDecryptionShadow,
+  validateRustIndexEncryptionShadow,
+} from './index-shadow';
 // Types are re-exported from index-store barrel
 import {
   compressIndexPayload,
@@ -62,8 +66,15 @@ export class IndexPayloadCipher {
     const iv = crypto.randomBytes(IV_SIZE);
     const aad = Buffer.concat([INDEX_MAGIC, salt]);
     const indexKey = IndexPayloadCipher.deriveIndexKey(mk, salt);
+    const encrypted = IndexPayloadCipher._sealIndex(indexKey, salt, iv, aad, plain);
 
-    return IndexPayloadCipher._sealIndex(indexKey, salt, iv, aad, plain);
+    await validateRustIndexEncryptionShadow(
+      mk,
+      jsonText,
+      encrypted,
+      (payload) => IndexPayloadCipher.decryptIndexPayload(mk, payload),
+    );
+    return encrypted;
   }
 
   static _sealIndex(indexKey: Buffer, salt: Buffer, iv: Buffer, aad: Buffer, plain: Buffer): Buffer {
@@ -105,7 +116,9 @@ export class IndexPayloadCipher {
 
     const slices = IndexPayloadCipher._sliceIndexBuffer(data);
     const indexKey = IndexPayloadCipher.deriveIndexKey(mk, slices.salt);
-    return IndexPayloadCipher._openIndexAsync(indexKey, slices);
+    const result = await IndexPayloadCipher._openIndexAsync(indexKey, slices);
+    await validateRustIndexDecryptionShadow(mk, result, data);
+    return result;
   }
 
   static _sliceIndexBuffer(data: Buffer): IndexSlices {
