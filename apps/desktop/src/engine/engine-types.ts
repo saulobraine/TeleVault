@@ -48,6 +48,8 @@ export interface EngineConfig {
   uploadLimitKibPerSec?: number;
   /** Aggregate download rate limit in KiB/s (0 = unlimited). */
   downloadLimitKibPerSec?: number;
+  /** Version of the persisted adaptive upload recovery policy migration. */
+  uploadRecoveryPolicyVersion?: number;
   /** Persisted Telegram & upload tuning overrides. */
   tuning?: Record<string, unknown>;
   /** Legacy list of accelerator bot tokens. */

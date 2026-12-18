@@ -12,9 +12,10 @@ const { CfApiManager } = require('../src/cfapi');
 
 function makeManager(listImpl) {
   const manager = Object.create(CfApiManager.prototype);
+  const logs = [];
   manager.config = {
     syncRootPath: 'C:\\SyncRoot',
-    log: () => {},
+    log: (...args) => logs.push(args.join(' ')),
     indexStore: { list: listImpl },
     driveServer: { port: 0, token: '' },
   };
@@ -27,7 +28,7 @@ function makeManager(listImpl) {
   manager._fetchPlaceholdersInflight = new Map();
   manager._fetchPlaceholdersCache = new Map();
   manager.writeSidecarMessage = (payload) => replies.push(payload);
-  return { manager, replies };
+  return { manager, replies, logs };
 }
 
 function rpcMsg(reqId, dir = '', pattern = '') {
@@ -86,4 +87,30 @@ test('erro de listagem vira reply ok:false nomeado p/ todos da rajada', async ()
 
   assert.equal(replies.length, 2);
   assert.ok(replies.every((r) => r.ok === false && /indice explodiu/.test(r.error)));
+});
+
+
+test('fetchPlaceholders registra latência lenta sem expor caminhos locais', async () => {
+  const { manager, logs } = makeManager(() => {
+    const until = Date.now() + 275;
+    while (Date.now() < until) { /* simula contenção síncrona do índice */ }
+    return [];
+  });
+  manager.handleFetchPlaceholdersRpc(rpcMsg(99, 'PastaPrivada', '*'));
+  await flush(20);
+  assert.ok(logs.some((line) => /fetchPlaceholders lento elapsedMs=\d+ source=index entries=0/.test(line)), logs.join('\\n'));
+  assert.ok(logs.every((line) => !line.includes('PastaPrivada') && !line.includes('SyncRoot')));
+});
+
+
+test('variantes de caixa e separadores Windows compartilham o mesmo fetchPlaceholders', async () => {
+  let listCalls = 0;
+  const nodes = Array.from({ length: 2001 }, (_, i) => ({ path: '/Pasta/Sub/arquivo-' + i + '.txt', type: 'file', size: 1 }));
+  const { manager, replies } = makeManager(() => { listCalls += 1; return nodes; });
+  manager.handleFetchPlaceholdersRpc(rpcMsg(101, 'Pasta' + String.fromCharCode(92) + 'Sub', '*.TXT'));
+  manager.handleFetchPlaceholdersRpc(rpcMsg(102, '/pasta/sub/', '*.txt'));
+  await flush(80);
+  assert.equal(listCalls, 1, 'variações equivalentes não devem provocar listagens duplicadas');
+  assert.equal(replies.length, 2);
+  assert.ok(replies.every((reply) => reply.ok === true));
 });

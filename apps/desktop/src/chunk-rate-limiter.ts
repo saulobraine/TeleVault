@@ -16,6 +16,8 @@ export interface ChunkRateLimiterOptions {
   increaseFactor?: number;
   decayFactor?: number;
   decayEvery?: number;
+  /** Clean successful parts required before restoring concurrency after a flood. */
+  recoverySuccesses?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<unknown>;
   byteBucket?: ByteTokenBucket;
@@ -32,6 +34,8 @@ export interface ChunkRateLimiterStats {
   penaltyRemainingMs: number;
   pausedRemainingMs: number;
   streak: number;
+  recoverySuccesses: number;
+  recoverySuccessesRequired: number;
 }
 
 export class ChunkRateLimiter {
@@ -45,6 +49,9 @@ export class ChunkRateLimiter {
   private readonly _increaseFactor: number;
   private readonly _decayFactor: number;
   private readonly _decayEvery: number;
+  private readonly _recoverySuccessesRequired: number;
+  private _recoveryMode = false;
+  private _recoverySuccesses = 0;
   private readonly _now: () => number;
   private readonly _sleep: (ms: number) => Promise<unknown>;
   private readonly _byteBucket: ByteTokenBucket | null;
@@ -73,7 +80,8 @@ export class ChunkRateLimiter {
     this._cooldownMs = Math.max(0, options.cooldownMs ?? 30000);
     this._increaseFactor = Math.max(1, options.increaseFactor ?? 2);
     this._decayFactor = Math.min(1, Math.max(0.5, options.decayFactor ?? 0.85));
-    this._decayEvery = Math.max(1, options.decayEvery ?? 6);
+    this._decayEvery = Math.max(1, options.decayEvery ?? 12);
+    this._recoverySuccessesRequired = Math.max(1, Math.floor(options.recoverySuccesses ?? 24));
     this._now = options.now ?? Date.now;
     this._sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     this._byteBucket = options.byteBucket ?? null;
@@ -129,6 +137,8 @@ export class ChunkRateLimiter {
     this._floods += 1;
     this._floodWaitMs += waitMs;
     this._streak = 0;
+    this._recoveryMode = true;
+    this._recoverySuccesses = 0;
     // A flood arriving while already in penalty is the same event (2 simultaneous
     // parts). Do not multiply the interval again — that pushed cadence to 3-8 s
     // per part and strangled bandwidth.
@@ -143,6 +153,14 @@ export class ChunkRateLimiter {
 
   /** Completed send without flood: slowly step back toward the sustainable rate. */
   notifySuccess(): void {
+    if (this._recoveryMode) {
+      this._recoverySuccesses += 1;
+      if (this._recoverySuccesses < this._recoverySuccessesRequired) return;
+      this._recoveryMode = false;
+      this._recoverySuccesses = 0;
+      this._streak = 0;
+      return;
+    }
     this._streak += 1;
     if (this._streak < this._decayEvery) return;
     this._streak = 0;
@@ -160,6 +178,8 @@ export class ChunkRateLimiter {
       penaltyRemainingMs: Math.max(0, this._penaltyUntil - this._now()),
       pausedRemainingMs: Math.max(0, this._pausedUntil - this._now()),
       streak: this._streak,
+      recoverySuccesses: this._recoverySuccesses,
+      recoverySuccessesRequired: this._recoverySuccessesRequired,
     };
   }
 
@@ -194,7 +214,7 @@ export class ChunkRateLimiter {
   }
 
   private _limitNow(): number {
-    return this._inPenalty() ? 1 : this._maxConcurrency;
+    return this._inPenalty() || this._recoveryMode ? 1 : this._maxConcurrency;
   }
 
   private _inPenalty(): boolean {

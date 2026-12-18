@@ -290,12 +290,25 @@ export class CfApiManager {
    */
   private async _handleFetchPlaceholdersRpcDebounced(msg: Record<string, unknown>): Promise<void> {
     const reqId = msg.reqId;
-    const key = `${String(msg.dir ?? '')}|${String(msg.pattern ?? '')}`;
+    const startedAt = Date.now();
+    const reply = (payload: Record<string, unknown>, source: string): void => {
+      const elapsedMs = Date.now() - startedAt;
+      if (elapsedMs >= 250) {
+        const count = Array.isArray(payload.entries) ? payload.entries.length : 0;
+        this.config.log('[cfapi] fetchPlaceholders lento elapsedMs=' + elapsedMs + ' source=' + source + ' entries=' + count);
+      }
+      this.writeSidecarMessage(payload);
+    };
+    // Windows paths and wildcard matching are case-insensitive. Canonicalize
+    // before cache/coalescing so Explorer spelling variants share one listing.
+    const normalizedDir = normalizeIndexDir(msg.dir).toLocaleLowerCase('en-US');
+    const normalizedPattern = typeof msg.pattern === 'string' ? msg.pattern.trim().toLocaleLowerCase('en-US') : '';
+    const key = normalizedDir + '|' + normalizedPattern;
     // Cache TTL curto (watchdog do Explorer): rajada de dirs distintos
     // dentro de 2s reutiliza a listagem em vez de re-listar sob contenção.
     const cached = this._fetchPlaceholdersCache.get(key);
     if (cached && Date.now() - cached.at < FETCH_LISTING_CACHE_TTL_MS) {
-      this.writeSidecarMessage({ rpcReply: reqId, ok: true, entries: cached.entries });
+      reply({ rpcReply: reqId, ok: true, entries: cached.entries }, 'cache');
       return;
     }
     let inflight = this._fetchPlaceholdersInflight.get(key);
@@ -331,9 +344,9 @@ export class CfApiManager {
       });
     }
     const { entries, error } = await inflight;
-    this.writeSidecarMessage(error
+    reply(error
       ? { rpcReply: reqId, ok: false, error }
-      : { rpcReply: reqId, ok: true, entries });
+      : { rpcReply: reqId, ok: true, entries }, 'index');
   }
 
   private writeSidecarMessage(payload: Record<string, unknown>): void {
