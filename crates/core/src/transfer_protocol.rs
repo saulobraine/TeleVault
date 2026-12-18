@@ -9,6 +9,8 @@ use crate::{
 pub struct TelegramUploadContext {
     pub checkpoint_target: PartCheckpointTarget,
     pub total_bytes: u64,
+    /// Sparse parts confirmed by a prior attempt and validated against this upload identity.
+    pub resumed_parts: std::collections::BTreeSet<u64>,
 }
 
 impl TelegramUploadContext {
@@ -16,9 +18,24 @@ impl TelegramUploadContext {
         let context = Self {
             checkpoint_target,
             total_bytes,
+            resumed_parts: std::collections::BTreeSet::new(),
         };
         context.validate()?;
         Ok(context)
+    }
+
+    pub fn with_resumed_parts(
+        mut self,
+        completed_parts: std::collections::BTreeSet<u64>,
+    ) -> CoreResult<Self> {
+        if completed_parts
+            .iter()
+            .any(|index| *index >= self.checkpoint_target.total_parts)
+        {
+            return Err(invalid_protocol_context());
+        }
+        self.resumed_parts = completed_parts;
+        Ok(self)
     }
 
     pub fn validate(&self) -> CoreResult<()> {

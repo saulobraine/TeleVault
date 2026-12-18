@@ -142,7 +142,7 @@ Implementado em `crates/core/src/transfer_protocol.rs`:
 - `TransferExecutor::run_next_with_context` valida o contexto antes de reivindicar a transferência e o encaminha em todas as tentativas. Contexto inválido não altera o estado da fila.
 - Testes cobrem compatibilidade do registro genérico, arquivo com última parte curta, quantidade de partes incorreta, direção/tamanho divergentes e entrega do contexto ao transporte.
 
-**Limite atual:** o contexto já chega ao contrato do transporte, mas o executor ainda reporta progresso apenas como offset agregado. A próxima etapa é introduzir eventos de confirmação individual de parte e associar o tracker esparso à execução sem confundir índice de parte com offset de bytes.
+**Estado incremental:** `TelegramUploadContext` pode transportar o conjunto esparso de partes retomáveis (`resumed_parts`), validado contra `totalParts`. `TransferProgress::report_part_confirmed(index)` introduz um evento tipado distinto do offset agregado. Até o `UploadPartCheckpointStore` ser injetado e integrado ao executor, esse evento é rejeitado explicitamente e a transferência termina em `Failed`; nunca é convertido silenciosamente em bytes nem ignorado. O progresso agregado continua aceito pelo caminho legado. **Ainda pendente:** carregar checkpoint no início, validar identidade com `prepare_resume`, persistir partes confirmadas pelo tracker sem bloquear Tokio e calcular bytes a partir do conjunto esparso (incluindo última parte curta). Nenhum adaptador GramJS ou fluxo de produção usa esses eventos ainda.
 
 ### 9.2 Contrato versionado de checkpoint (serialização e validação)
 

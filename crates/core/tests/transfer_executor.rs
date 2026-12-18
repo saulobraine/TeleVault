@@ -84,6 +84,22 @@ impl TransferTransport for FakeTransport {
     }
 }
 
+struct PartReportingTransport;
+
+impl TransferTransport for PartReportingTransport {
+    fn execute<'a>(
+        &'a self,
+        transfer: TransferRecord,
+        _control: TransferControl,
+        progress: TransferProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
+        Box::pin(async move {
+            progress.report_part_confirmed(1).unwrap();
+            Ok(transfer.total_bytes)
+        })
+    }
+}
+
 fn executor() -> (TransferExecutor, tempfile::TempDir) {
     let directory = tempfile::tempdir().unwrap();
     let store = TransferCheckpointStore::open(directory.path().join("executor.journal")).unwrap();
@@ -238,6 +254,20 @@ async fn batch_cancellation_stops_claiming_queued_transfers() {
             .status,
         TransferStatus::Queued
     );
+}
+
+#[tokio::test]
+async fn executor_rejects_part_confirmation_until_part_checkpoint_store_is_configured() {
+    let (executor, _directory) = executor();
+    let error = executor
+        .run_next(&PartReportingTransport, TransferControl::new())
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code, CoreErrorCode::InvalidTransferState);
+    let record = executor.queue_snapshot().await.records.remove(0);
+    assert_eq!(record.status, TransferStatus::Failed);
+    assert_eq!(record.transferred_bytes, 0);
 }
 
 #[tokio::test]

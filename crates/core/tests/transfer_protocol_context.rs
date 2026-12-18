@@ -69,6 +69,23 @@ fn telegram_upload_context_must_match_upload_direction_and_exact_transfer_size()
 }
 
 #[test]
+fn telegram_upload_context_carries_only_validated_sparse_resume_parts() {
+    use std::collections::BTreeSet;
+
+    let context = TelegramUploadContext::new(target(4, 64), 200)
+        .unwrap()
+        .with_resumed_parts(BTreeSet::from([0, 2]))
+        .unwrap();
+    assert_eq!(context.resumed_parts, BTreeSet::from([0, 2]));
+
+    let error = TelegramUploadContext::new(target(4, 64), 200)
+        .unwrap()
+        .with_resumed_parts(BTreeSet::from([4]))
+        .unwrap_err();
+    assert_eq!(error.code.to_string(), "INVALID_TRANSFER_STATE");
+}
+
+#[test]
 fn telegram_upload_context_allows_short_final_part_but_not_empty_file() {
     let context = TelegramUploadContext::new(target(2, 64), 65).unwrap();
     let mut queue = TransferQueue::new(3);

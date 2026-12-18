@@ -38,18 +38,38 @@ impl TransferFailure {
 /// Cloneable progress reporter for transport-confirmed byte offsets.
 #[derive(Debug, Clone)]
 pub struct TransferProgress {
-    sender: mpsc::UnboundedSender<u64>,
+    sender: mpsc::UnboundedSender<TransferProgressUpdate>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TransferProgressUpdate {
+    ConfirmedBytes(u64),
+    PartConfirmed(u64),
 }
 
 impl TransferProgress {
     /// Reports an offset confirmed by the transport (not merely bytes read locally).
     pub fn report(&self, confirmed_bytes: u64) -> CoreResult<()> {
-        self.sender.send(confirmed_bytes).map_err(|_| {
-            CoreError::new(
-                CoreErrorCode::Internal,
-                "Transfer executor stopped receiving progress updates",
-            )
-        })
+        self.sender
+            .send(TransferProgressUpdate::ConfirmedBytes(confirmed_bytes))
+            .map_err(|_| {
+                CoreError::new(
+                    CoreErrorCode::Internal,
+                    "Transfer executor stopped receiving progress updates",
+                )
+            })
+    }
+
+    /// Reports a zero-based part index only after the remote protocol confirms it.
+    pub fn report_part_confirmed(&self, part_index: u64) -> CoreResult<()> {
+        self.sender
+            .send(TransferProgressUpdate::PartConfirmed(part_index))
+            .map_err(|_| {
+                CoreError::new(
+                    CoreErrorCode::Internal,
+                    "Transfer executor stopped receiving part confirmations",
+                )
+            })
     }
 }
 
@@ -166,15 +186,37 @@ impl TransferExecutor {
             let attempt_result = loop {
                 tokio::select! {
                     result = &mut attempt => {
-                        while let Ok(confirmed_bytes) = progress_receiver.try_recv() {
-                            self.persist_progress(&record.id, confirmed_bytes).await?;
+                        while let Ok(update) = progress_receiver.try_recv() {
+                            match update {
+                                TransferProgressUpdate::ConfirmedBytes(confirmed_bytes) => {
+                                    self.persist_progress(&record.id, confirmed_bytes).await?;
+                                }
+                                TransferProgressUpdate::PartConfirmed(_) => {
+                                    return self.fail_record(
+                                        &record.id,
+                                        CoreError::new(
+                                            CoreErrorCode::InvalidTransferState,
+                                            "Part confirmations require an upload part checkpoint store",
+                                        ),
+                                    ).await;
+                                }
+                            }
                         }
                         break result;
                     }
                     update = progress_receiver.recv(), if progress_open => {
                         match update {
-                            Some(confirmed_bytes) => {
+                            Some(TransferProgressUpdate::ConfirmedBytes(confirmed_bytes)) => {
                                 self.persist_progress(&record.id, confirmed_bytes).await?;
+                            }
+                            Some(TransferProgressUpdate::PartConfirmed(_)) => {
+                                return self.fail_record(
+                                    &record.id,
+                                    CoreError::new(
+                                        CoreErrorCode::InvalidTransferState,
+                                        "Part confirmations require an upload part checkpoint store",
+                                    ),
+                                ).await;
                             }
                             None => progress_open = false,
                         }
@@ -336,6 +378,13 @@ impl TransferExecutor {
             return Err(error);
         }
         self.save_queue(&queue).await
+    }
+
+    async fn fail_record<T>(&self, id: &str, error: CoreError) -> CoreResult<T> {
+        let mut queue = self.queue.lock().await;
+        queue.fail(id)?;
+        self.save_queue(&queue).await?;
+        Err(error)
     }
 
     async fn cancel_record(&self, id: &str) -> CoreResult<TransferRecord> {
