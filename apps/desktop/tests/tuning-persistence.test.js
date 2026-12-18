@@ -245,5 +245,5 @@ test('manager ignora valores inválidos de tuning e volta aos derivados seguros'
   });
   assert.equal(saved.tuning.prewarmWorkers, 20, 'workers inválido volta ao derivado de transfers=10');
   assert.equal(saved.tuning.increaseFactor, 1.5, 'fator inválido volta ao default do main');
-  assert.equal(saved.tuning.decayEvery, 10);
+  assert.equal(saved.tuning.decayEvery, 24);
 });

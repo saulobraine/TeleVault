@@ -369,11 +369,11 @@ test('reset de grupo e perfil padrão gravam os defaults do main; perfil conserv
 
   view._resetTuningGroup('cadencia');
   assert.equal(elements.get('optIncreaseFactor').value, '1.5');
-  assert.equal(elements.get('optDecayFactor').value, '0.5');
-  assert.equal(elements.get('optDecayEvery').value, '10');
+  assert.equal(elements.get('optDecayFactor').value, '0.9');
+  assert.equal(elements.get('optDecayEvery').value, '24');
   assert.equal(savedPayloads.at(-1).tuning.increaseFactor, 1.5);
-  assert.equal(savedPayloads.at(-1).tuning.decayFactor, 0.5);
-  assert.equal(savedPayloads.at(-1).tuning.decayEvery, 10);
+  assert.equal(savedPayloads.at(-1).tuning.decayFactor, 0.9);
+  assert.equal(savedPayloads.at(-1).tuning.decayEvery, 24);
 
   view._applyProfile('conservador');
   const tuning = savedPayloads.at(-1).tuning;

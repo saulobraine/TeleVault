@@ -29,8 +29,9 @@ export const DEFAULT_TUNING = {
   jitterMs: 100,
   cooldownMs: 5000,
   increaseFactor: 1.5,
-  decayFactor: 0.5,
-  decayEvery: 10,
+  // Slow multiplicative recovery: avoid returning immediately to the rate that caused FLOOD_WAIT.
+  decayFactor: 0.9,
+  decayEvery: 24,
   // Timeout por parte MTProto (SaveFilePart). Default = PART_SEND_TIMEOUT_MS
   // historico de upload-helpers.ts; configuravel p/ links lentos.
   partSendTimeoutMs: 45000,

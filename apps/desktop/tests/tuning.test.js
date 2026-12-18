@@ -155,7 +155,7 @@ test('resolveTuning trata campo null ou vazio como ausente (volta ao padrão em 
   assert.equal(t.minIntervalMs, 170, 'minIntervalMs null deve voltar ao padrão, não a 0');
   assert.equal(t.msgCacheTtlMs, 1800000, 'msgCacheTtlMs null deve voltar ao padrão, não ao mínimo 1000');
   assert.equal(t.increaseFactor, 1.5, 'increaseFactor null deve voltar ao padrão');
-  assert.equal(t.decayFactor, 0.5, 'decayFactor vazio deve voltar ao padrão');
+  assert.equal(t.decayFactor, 0.9, 'decayFactor vazio deve voltar ao padrão');
   assert.equal(t.prewarmWorkers, 8, 'prewarmWorkers null deve voltar ao derivado, não ao mínimo 2');
   assert.equal(t.prewarmMaxFiles, 200, 'prewarmMaxFiles null deve voltar ao derivado, não a 0');
   assert.equal(t.prewarmBatch, 100, 'prewarmBatch null deve voltar ao padrão, não ao mínimo 1');
