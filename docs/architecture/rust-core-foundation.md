@@ -95,12 +95,25 @@ Implementada em `apps/desktop/src/crypto/index-read.ts`:
 
 **Gate pendente:** o caminho real só pode ser exercitado quando o módulo N-API Windows/MSVC estiver compilado e aprovado pelo smoke test. A flag deve permanecer desligada em builds/instalações de produção até a aprovação do CI e uma rodada controlada de soak. Não remover a leitura TypeScript nem dispensar a comparação nesta etapa.
 
+## 8. Escrita candidata de índices (dual-write, experimental)
+
+Implementada em `apps/desktop/src/crypto/index-write.ts`:
+- Ativação independente por `TELEVAULT_RUST_CORE_INDEX_WRITE=1`; padrão desligado.
+- O payload TypeScript é sempre produzido primeiro e mantido como fallback.
+- Rust gera um envelope candidato; TypeScript abre esse envelope e compara o JSON semanticamente com a entrada.
+- Rust também abre o envelope TypeScript e o resultado é comparado com a mesma entrada. A saída Rust só é selecionada após as duas verificações.
+- Falha de carregamento, cifragem, abertura ou divergência mantém o payload TypeScript e emite no máximo um aviso genérico por processo.
+- Cópias temporárias da chave, JSON e buffers de plaintext/entrada Rust são zeradas. O payload de fallback nunca é alterado.
+- Quando a flag está ativa, a validação shadow de escrita é substituída por esta validação bidirecional mais forte, evitando executar a mesma verificação duas vezes.
+
+**Gate pendente:** o caminho real exige o módulo N-API Windows/MSVC e smoke aprovado. A flag permanece desligada por padrão e não deve ser habilitada em produção antes de CI e soak controlado. A escrita Rust não altera o armazenamento local do `IndexStore`; aplica-se somente aos envelopes de backup/índice TVLT1 que usam `encryptIndexPayloadAsync`.
+
 ## Próximas etapas
 
-8. Storage/index: avaliar escrita atrás de feature flag, journal, atomicidade e rollback após estabilizar a leitura candidata.
-9. Sync/transfer: filas, checkpoints, retries e cancelamento com testes crash/restart.
-10. Adaptador GramJS: Rust orquestra; GramJS continua responsável pelo MTProto.
-11. Integração Windows e paridade de comportamento.
-12. Cutover por capacidade, nunca por reescrita simultânea.
+9. Storage/index: avaliar integração com persistência local, journal, atomicidade e rollback sem misturar o envelope remoto com o JSON local do IndexStore.
+10. Sync/transfer: filas, checkpoints, retries e cancelamento com testes crash/restart.
+11. Adaptador GramJS: Rust orquestra; GramJS continua responsável pelo MTProto.
+12. Integração Windows e paridade de comportamento.
+13. Cutover por capacidade, nunca por reescrita simultânea.
 
 Cada etapa exige testes de regressão, comparação com o backend TypeScript e gate explícito antes de remover a implementação anterior.

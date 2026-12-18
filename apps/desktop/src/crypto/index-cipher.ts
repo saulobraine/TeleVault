@@ -19,6 +19,10 @@ import {
   decryptIndexPayloadWithRustRead,
   isRustIndexReadEnabled,
 } from './index-read';
+import {
+  encryptIndexPayloadWithRustWrite,
+  isRustIndexWriteEnabled,
+} from './index-write';
 // Types are re-exported from index-store barrel
 import {
   compressIndexPayload,
@@ -65,13 +69,25 @@ export class IndexPayloadCipher {
       throw new TypeError('jsonObj não é serializável em JSON');
     }
 
-    const plain = await compressIndexPayloadAsync(Buffer.from(jsonText, 'utf8'));
-    const salt = crypto.randomBytes(SALT_SIZE);
-    const iv = crypto.randomBytes(IV_SIZE);
-    const aad = Buffer.concat([INDEX_MAGIC, salt]);
-    const indexKey = IndexPayloadCipher.deriveIndexKey(mk, salt);
-    const encrypted = IndexPayloadCipher._sealIndex(indexKey, salt, iv, aad, plain);
+    const encryptWithTypeScript = async (): Promise<Buffer> => {
+      const plain = await compressIndexPayloadAsync(Buffer.from(jsonText, 'utf8'));
+      const salt = crypto.randomBytes(SALT_SIZE);
+      const iv = crypto.randomBytes(IV_SIZE);
+      const aad = Buffer.concat([INDEX_MAGIC, salt]);
+      const indexKey = IndexPayloadCipher.deriveIndexKey(mk, salt);
+      return IndexPayloadCipher._sealIndex(indexKey, salt, iv, aad, plain);
+    };
 
+    if (isRustIndexWriteEnabled()) {
+      return encryptIndexPayloadWithRustWrite(
+        mk,
+        jsonObj,
+        encryptWithTypeScript,
+        (payload) => IndexPayloadCipher.decryptIndexPayloadAsync(mk, payload),
+      );
+    }
+
+    const encrypted = await encryptWithTypeScript();
     await validateRustIndexEncryptionShadow(
       mk,
       jsonText,
