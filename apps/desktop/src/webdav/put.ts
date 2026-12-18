@@ -270,6 +270,19 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
       res.write(frame);
     } catch { /* socket morto: o fluxo principal trata o erro real */ }
   };
+  // Atividade de envio é distinta do ACK de persistência: o Telegram pode
+  // dividir uma parte lógica em centenas de subpartes MTProto. Cada callback
+  // representa bytes efetivamente enviados, mantendo o bridge vivo sem fingir
+  // que a parte lógica já foi confirmada ou gravada no checkpoint.
+  const emitProgressActivity = (partIndex: number, totalParts: number, fraction: number): void => {
+    if (!wantsContinue || !Number.isFinite(fraction)) return;
+    openProgressStream();
+    if (!progressStreamOpen || res.writableEnded || res.destroyed) return;
+    try {
+      const pct = Math.max(0, Math.min(100, Math.round(fraction * 100)));
+      res.write(`: progress sending part:${partIndex}/${totalParts} pct:${pct}\n`);
+    } catch { /* socket morto: o fluxo principal trata o erro real */ }
+  };
   // Ack de espera (dev.29): PUT vivo mas estacionado (fila de envio/fase 1
   // longa) emite frame periódico p/ o bridge não matar trabalho em fila.
   // Decisão: renovar por frame de estado — objetivo é 'servidor vivo
@@ -340,6 +353,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     recvAt: ctx._track('recebendo', baseOf(reqPath), Number(req.headers['content-length']) || 0, reqPath),
     uploadTracker: undefined,
     progressAck: emitProgressAck,
+    progressActivity: emitProgressActivity,
   };
   state.uploadTracker = state.recvAt;
   if (wantsContinue) emitProgressAck(-1, 0);

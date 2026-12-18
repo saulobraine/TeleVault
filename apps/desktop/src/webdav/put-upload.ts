@@ -537,6 +537,9 @@ async function sendOnePartWithRetryPark(
             partEntry.doneBytes = Math.min(pt.plainSize, Math.round(frac * pt.plainSize));
           }
           tracker.set(sentBeforePart + Math.round(frac * pt.encSize));
+          // Callback do Telegram sinaliza subparte MTProto realmente enviada.
+          // Não substitui progressAck: checkpoint só é confirmado após store.save.
+          state.progressActivity?.(pt.partIndex, state.partsMeta.length, frac);
         },
         state.ref,
         isCancelled,
