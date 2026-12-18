@@ -12,9 +12,18 @@ export interface NativeRuntime {
   status(): Promise<'stopped' | 'running' | 'shutting_down'>;
 }
 
+export interface NativeTransferControl {
+  pause(): void;
+  resume(): void;
+  cancel(): void;
+  isCancelled(): boolean;
+  waitUntilRunning(): Promise<void>;
+}
+
 export interface RustCoreBindings {
   coreVersion(): string;
   NativeRuntime: new () => NativeRuntime;
+  NativeTransferControl: new () => NativeTransferControl;
   deriveMasterKey(password: Buffer, salt: Buffer, n: number, r: number, p: number): Promise<Buffer>;
   generateFileKey(): Buffer;
   createKeyCheck(masterKey: Buffer): string;
@@ -62,7 +71,7 @@ export function loadRustCore(): RustCoreBindings {
   }
 
   const required: Array<keyof RustCoreBindings> = [
-    'coreVersion', 'NativeRuntime', 'deriveMasterKey', 'generateFileKey',
+    'coreVersion', 'NativeRuntime', 'NativeTransferControl', 'deriveMasterKey', 'generateFileKey',
     'createKeyCheck', 'verifyKeyCheck', 'wrapFileKey', 'unwrapFileKey',
     'encryptBlock', 'decryptBlock', 'encryptIndexPayload', 'decryptIndexPayload',
     'exportVaultKeyPayload', 'importVaultKeyPayload',

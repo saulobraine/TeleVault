@@ -94,7 +94,25 @@ async function main() {
   await runtime.stop();
   assert.equal(await runtime.status(), 'stopped');
 
-  process.stdout.write('PASS: Rust Core N-API load, bidirectional TypeScript crypto parity, TVKEY1 and runtime lifecycle.\n');
+  const transferControl = new native.NativeTransferControl();
+  assert.equal(transferControl.isCancelled(), false);
+  await transferControl.waitUntilRunning();
+  transferControl.pause();
+  let resumed = false;
+  const pausedWaiter = transferControl.waitUntilRunning().then(() => { resumed = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(resumed, false, 'paused native control must block transport workers');
+  transferControl.resume();
+  await pausedWaiter;
+  assert.equal(resumed, true, 'resume must wake native transport workers');
+  transferControl.pause();
+  transferControl.cancel();
+  assert.equal(transferControl.isCancelled(), true);
+  await assert.rejects(transferControl.waitUntilRunning(), /cancel/i);
+  assert.throws(() => transferControl.resume(), /cancel/i);
+  assert.throws(() => transferControl.pause(), /cancel/i);
+
+  process.stdout.write('PASS: Rust Core N-API load, crypto parity, TVKEY1, runtime lifecycle and transfer control.\n');
 }
 
 main().catch((error) => {

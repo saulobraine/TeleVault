@@ -1,7 +1,7 @@
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
 use serde_json::Value;
-use televault_core::{CoreRuntime, RuntimeStatus};
+use televault_core::{CoreRuntime, RuntimeStatus, TransferControl};
 
 fn native_error(error: impl std::fmt::Display) -> napi::Error {
     napi::Error::from_reason(error.to_string())
@@ -54,6 +54,56 @@ impl NativeRuntime {
 }
 
 impl Default for NativeRuntime {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Native cooperative control handle shared by Rust and JavaScript transport workers.
+#[napi]
+pub struct NativeTransferControl {
+    control: TransferControl,
+}
+
+#[napi]
+impl NativeTransferControl {
+    #[napi(constructor)]
+    pub fn new() -> Self {
+        Self {
+            control: TransferControl::new(),
+        }
+    }
+
+    #[napi]
+    pub fn pause(&self) -> napi::Result<()> {
+        self.control.pause().map_err(native_error)
+    }
+
+    #[napi]
+    pub fn resume(&self) -> napi::Result<()> {
+        self.control.resume().map_err(native_error)
+    }
+
+    #[napi]
+    pub fn cancel(&self) -> napi::Result<()> {
+        self.control.cancel().map_err(native_error)
+    }
+
+    #[napi(js_name = "isCancelled")]
+    pub fn is_cancelled(&self) -> bool {
+        self.control.is_cancelled()
+    }
+
+    #[napi(js_name = "waitUntilRunning")]
+    pub async fn wait_until_running(&self) -> napi::Result<()> {
+        self.control
+            .wait_until_running()
+            .await
+            .map_err(native_error)
+    }
+}
+
+impl Default for NativeTransferControl {
     fn default() -> Self {
         Self::new()
     }
@@ -193,4 +243,41 @@ pub async fn import_vault_key_payload(
         vault_json,
         encrypted: imported.encrypted,
     })
+}
+
+#[cfg(test)]
+mod transfer_control_tests {
+    use super::NativeTransferControl;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn native_transfer_control_pauses_and_resumes_cooperatively() {
+        let control = NativeTransferControl::new();
+        control.pause().expect("pause should succeed");
+
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), control.wait_until_running())
+                .await
+                .is_err(),
+            "wait_until_running must remain pending while paused"
+        );
+
+        control.resume().expect("resume should succeed");
+        tokio::time::timeout(Duration::from_secs(1), control.wait_until_running())
+            .await
+            .expect("resume should wake the waiter")
+            .expect("resumed control should be healthy");
+    }
+
+    #[tokio::test]
+    async fn native_transfer_control_cancellation_is_terminal_and_wakes_waiters() {
+        let control = NativeTransferControl::new();
+        control.pause().expect("pause should succeed");
+        control.cancel().expect("cancel should succeed");
+
+        assert!(control.is_cancelled());
+        assert!(control.wait_until_running().await.is_err());
+        assert!(control.resume().is_err());
+        assert!(control.pause().is_err());
+    }
 }
