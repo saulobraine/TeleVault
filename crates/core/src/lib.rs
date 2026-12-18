@@ -9,6 +9,7 @@ pub mod key_export;
 pub mod runtime;
 pub mod transfer;
 pub mod transfer_control;
+pub mod transfer_executor;
 
 pub use checkpoint_store::TransferCheckpointStore;
 pub use error::{CoreError, CoreErrorCode, CoreResult};
@@ -19,3 +20,6 @@ pub use transfer::{
     TransferStatus,
 };
 pub use transfer_control::TransferControl;
+pub use transfer_executor::{
+    TransferExecutor, TransferFailure, TransferProgress, TransferTransport,
+};

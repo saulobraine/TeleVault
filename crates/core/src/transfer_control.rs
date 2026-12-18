@@ -58,6 +58,22 @@ impl TransferControl {
         self.state.borrow().cancelled
     }
 
+    /// Waits until cancellation is requested.
+    pub async fn wait_for_cancellation(&self) -> CoreResult<()> {
+        let mut receiver = self.state.subscribe();
+        loop {
+            if receiver.borrow_and_update().cancelled {
+                return Ok(());
+            }
+            receiver.changed().await.map_err(|_| {
+                CoreError::new(
+                    CoreErrorCode::Internal,
+                    "Transfer control channel unexpectedly closed",
+                )
+            })?;
+        }
+    }
+
     /// Waits until resumed, or returns immediately with a typed cancellation error.
     pub async fn wait_until_running(&self) -> CoreResult<()> {
         let mut receiver = self.state.subscribe();

@@ -125,8 +125,10 @@ Implementada em `crates/core/src/transfer.rs` como domínio puro, ainda sem inte
 - `recover_running(id, confirmed_bytes)` aceita registros `Running` ou `Failed` e só os reencaminha após receber do adaptador um offset autoritativo. Aceita offset menor que o checkpoint anterior (rollback seguro), rejeita valores acima do total e respeita o limite de tentativas.
 - A recuperação não consulta rede nem presume que o checkpoint seja a verdade remota. `recover_interrupted()` é a transição conservadora offline; `recover_running()` só deve ser chamado depois que o adaptador verificar o offset remoto/local durável.
 - `TransferControl` fornece sinalização cooperativa compartilhável entre tarefas: pause/resume acordam workers suspensos, cancelamento acorda imediatamente workers pausados e retorna erro tipado `TRANSFER_CANCELLED`. Transições repetidas de pause/resume são idempotentes; após cancelar, pause/resume são rejeitados.
-- O controle é uma primitiva de sincronização, ainda não está conectado a workers de transporte nem à fila/checkpoint; não afirmar cancelamento efetivo de uploads GramJS nesta etapa.
-- Testes unitários cobrem FIFO, duplicidade, progresso, conclusão, retry, cancelamento, pause/resume e reconciliação de crash; testes async cobrem espera, wake-up, cancelamento e idempotência; teste de integração cobre persistir/restaurar/reconciliar/salvar novamente.
+- `TransferExecutor` compõe fila, controle, política de retry e journal. Executa uma transferência por vez, persiste transições de estado e cada offset incremental confirmado pelo transporte, aplica backoff somente a falhas explicitamente classificadas como transitórias e exige offset final autoritativo.
+- `TransferFailure` obriga o adaptador a classificar falhas como retryable/permanent; o executor não repete erros permanentes. `TransferProgress` recebe offsets confirmados por parte e os persiste em ordem; offsets regressivos ou acima do tamanho invalidam a tentativa e deixam o registro em `Failed`.
+- O contrato `TransferTransport` recebe o registro, `TransferControl` e `TransferProgress`; o adaptador deve observar pausa/cancelamento durante operações em andamento e reportar somente bytes confirmados pelo protocolo. O executor respeita controle antes de cada tentativa, durante backoff e permite interromper o backoff por cancelamento, mas ainda não implementa workers paralelos ou adaptador GramJS.
+- Testes unitários cobrem FIFO, duplicidade, progresso, conclusão, retry, cancelamento, pause/resume e reconciliação de crash; testes async cobrem espera, wake-up, cancelamento e idempotência; testes do executor usam transporte fake para validar persistência, classificação de falhas, retry e offset final.
 
 ### 9.1 Contrato versionado de checkpoint (serialização e validação)
 
@@ -142,9 +144,9 @@ Implementado no mesmo módulo de domínio:
 ## Próximas etapas
 
 10. Checkpoint storage: journal append-only, lock interprocesso advisory, compactação atômica e rotação automática por tamanho já implementados. Ainda faltam política de rotação por idade e validação de durabilidade da entrada de diretório/substituição atômica no Windows. Não confundir checksum SHA-256 (detecção de corrupção) com autenticação criptográfica contra adulteração.
-11. Sync/transfer: `start_available` fornece despacho FIFO limitado por concorrência, `TransferRetryPolicy` fornece backoff exponencial, `TransferControl` fornece pause/resume/cancelamento cooperativo e `recover_interrupted` converte estados ativos restaurados em `Failed` sem presumir confirmação remota. Ainda faltam workers async reais que componham fila, política, controle e checkpoint; integração da política ao ciclo de execução; e reconciliação autoritativa de offset no adaptador antes de reativar qualquer transferência.
-12. Adaptador GramJS: Rust orquestra; GramJS continua responsável pelo MTProto.
-13. Integração Windows e paridade de comportamento.
+11. Sync/transfer: `TransferExecutor` já executa uma transferência por vez com transporte abstrato, progresso incremental confirmado, controle cooperativo, retry classificado e persistência. Ainda faltam despacho concorrente real, política de recuperação integrada ao startup e métricas/cancelamento verificados contra um adaptador real.
+12. Adaptador GramJS: mapear os contratos reais de `upload.ts`, `upload-part-checkpoint.ts`, pools e IPC; Rust orquestra e GramJS continua responsável pelo MTProto. Não habilitar o executor em produção antes da paridade e dos testes de falhas/restart.
+13. Integração Windows: validar atomic replace/durabilidade do journal e compilar/executar o N-API com MSVC; o ambiente local GNU não substitui esse gate.
 14. Cutover por capacidade, nunca por reescrita simultânea.
 
 Cada etapa exige testes de regressão, comparação com o backend TypeScript e gate explícito antes de remover a implementação anterior.
