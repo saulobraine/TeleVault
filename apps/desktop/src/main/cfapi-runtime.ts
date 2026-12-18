@@ -280,6 +280,7 @@ export class CfApiRuntime {
       // The backstop divides its throughput floor across concurrent uploads, so
       // it must know the same parallelism the user configured.
       maxConcurrent: clampTransfers(this._engine.config?.transfersSimultaneas),
+      idleTimeoutMs: Number((this._engine as { config?: { uploadIdleTimeoutMs?: number } }).config?.uploadIdleTimeoutMs) || undefined,
       log: this._cfg.log,
     });
 

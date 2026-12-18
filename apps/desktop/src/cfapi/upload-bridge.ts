@@ -109,6 +109,31 @@ export function requestTimeoutMs(configuredMs: number | undefined, contentLength
  */
 export const IDLE_TIMEOUT_MS = 120_000;
 
+/** Faixas de piso para idle timeout conforme o tamanho do corpo (bytes). */
+export const IDLE_TIMEOUT_SMALL_BYTES = 64 * 1024 * 1024; // 64 MiB
+export const IDLE_TIMEOUT_LARGE_BYTES = 512 * 1024 * 1024; // 512 MiB
+export const IDLE_TIMEOUT_SMALL_MS = 240_000;
+export const IDLE_TIMEOUT_MEDIUM_MS = 360_000;
+export const IDLE_TIMEOUT_LARGE_MS = 600_000;
+
+/**
+ * Calcula o idle timeout efetivo respeitando um valor configurado explícito
+ * quando fornecido, ou escalando por faixa de tamanho de arquivo (com fallback
+ * para IDLE_TIMEOUT_MS quando não há contentLength).
+ */
+export function resolveIdleTimeoutMs(
+  configuredMs: number | undefined,
+  contentLength: number | undefined,
+): number {
+  if (typeof configuredMs === 'number' && Number.isFinite(configuredMs) && configuredMs > 0) {
+    return configuredMs;
+  }
+  if (!contentLength || contentLength <= 0) return IDLE_TIMEOUT_MS;
+  if (contentLength >= IDLE_TIMEOUT_LARGE_BYTES) return IDLE_TIMEOUT_LARGE_MS;
+  if (contentLength >= IDLE_TIMEOUT_SMALL_BYTES) return IDLE_TIMEOUT_MEDIUM_MS;
+  return IDLE_TIMEOUT_SMALL_MS;
+}
+
 /** Pessimistic floor for the total cap: half the throughput requestTimeoutMs assumes. */
 export const BACKSTOP_MIN_BPS = 512 * 1024;
 
@@ -296,7 +321,7 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
   ): Promise<HttpResult> {
     const url = new URL(encodeRemotePath(remotePath), this._cfg.baseUrl);
     // A body stream is judged by inactivity; a bodiless request by one deadline.
-    const idleTimeoutMs = this._cfg.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
+    const idleTimeoutMs = resolveIdleTimeoutMs(this._cfg.idleTimeoutMs, opts.contentLength);
     const totalCapMs = opts.stream
       ? (this._cfg.backstopMs ?? backstopTimeoutMs(this._timeoutMs, opts.contentLength, this._cfg.maxConcurrent))
       : requestTimeoutMs(this._timeoutMs, opts.contentLength);
