@@ -254,6 +254,35 @@ impl TransferQueue {
         Ok(record.clone())
     }
 
+    /// Marks transfers left active by a previous process as failed.
+    ///
+    /// This is deliberately conservative: a local checkpoint is not proof that
+    /// the remote transport accepted those bytes. Callers must reconcile with
+    /// an authoritative adapter offset before using recover_running to requeue.
+    /// Repeated calls are idempotent because only Running and Paused records match.
+    pub fn recover_interrupted(&mut self) -> Vec<TransferRecord> {
+        let interrupted_ids: Vec<String> = self
+            .records
+            .values()
+            .filter(|record| {
+                matches!(
+                    record.status,
+                    TransferStatus::Running | TransferStatus::Paused
+                )
+            })
+            .map(|record| record.id.clone())
+            .collect();
+
+        interrupted_ids
+            .iter()
+            .filter_map(|id| {
+                let record = self.records.get_mut(id)?;
+                record.status = TransferStatus::Failed;
+                Some(record.clone())
+            })
+            .collect()
+    }
+
     /// Reconciles a transfer that was running when the process stopped.
     ///
     /// The confirmed offset must come from the transport adapter's authoritative
