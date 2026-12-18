@@ -162,6 +162,37 @@ fn cross_process_writer_child() {
 }
 
 #[test]
+fn opening_while_compacting_never_creates_an_empty_replacement_journal() {
+    let path = temp_path();
+    let store = std::sync::Arc::new(TransferCheckpointStore::open(&path).unwrap());
+    let mut queue = TransferQueue::new(2);
+    queue
+        .enqueue("stable", TransferDirection::Upload, 100)
+        .unwrap();
+    store.save(&queue).unwrap();
+
+    let compact_store = store.clone();
+    let compact_path = path.clone();
+    let compactor = std::thread::spawn(move || {
+        for _ in 0..250 {
+            compact_store.compact().unwrap();
+        }
+    });
+    let opener = std::thread::spawn(move || {
+        for _ in 0..250 {
+            let opened = TransferCheckpointStore::open(&compact_path).unwrap();
+            assert!(opened.load().unwrap().is_some());
+        }
+    });
+    compactor.join().unwrap();
+    opener.join().unwrap();
+
+    assert!(store.load().unwrap().unwrap().get("stable").is_some());
+    drop(store);
+    cleanup(&path);
+}
+
+#[test]
 fn separate_processes_serialize_writes_to_the_same_journal() {
     let path = temp_path();
     let executable = std::env::current_exe().unwrap();

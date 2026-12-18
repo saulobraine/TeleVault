@@ -14,7 +14,7 @@ const CHECKSUM_BYTES: usize = 32;
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const MAX_JOURNAL_BYTES: u64 = 256 * 1024 * 1024;
 
-/// Append-only, single-writer checkpoint journal.
+/// Append-only checkpoint journal coordinated across processes by an advisory file lock.
 ///
 /// Each committed frame is length-prefixed and checksummed. A torn final
 /// frame is ignored during recovery; corruption in a complete frame is fatal.
@@ -31,6 +31,7 @@ impl TransferCheckpointStore {
         {
             fs::create_dir_all(parent).map_err(storage_error)?;
         }
+        let _process_lock = open_process_lock(&path, true)?;
         OpenOptions::new()
             .create(true)
             .append(true)
@@ -106,20 +107,7 @@ impl TransferCheckpointStore {
     }
 
     fn acquire_process_lock(&self, exclusive: bool) -> CoreResult<File> {
-        let lock_path = lock_path(&self.path);
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(lock_path)
-            .map_err(storage_error)?;
-        if exclusive {
-            FileExt::lock_exclusive(&lock).map_err(storage_error)?;
-        } else {
-            FileExt::lock_shared(&lock).map_err(storage_error)?;
-        }
-        Ok(lock)
+        open_process_lock(&self.path, exclusive)
     }
 
     fn scan(&self) -> CoreResult<(u64, Option<TransferQueue>)> {
@@ -190,6 +178,22 @@ fn encode_frame(payload: &[u8]) -> CoreResult<Vec<u8>> {
     frame.extend_from_slice(payload);
     frame.extend_from_slice(&Sha256::digest(payload));
     Ok(frame)
+}
+
+fn open_process_lock(path: &Path, exclusive: bool) -> CoreResult<File> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(lock_path(path))
+        .map_err(storage_error)?;
+    if exclusive {
+        FileExt::lock_exclusive(&lock).map_err(storage_error)?;
+    } else {
+        FileExt::lock_shared(&lock).map_err(storage_error)?;
+    }
+    Ok(lock)
 }
 
 fn lock_path(path: &Path) -> PathBuf {
