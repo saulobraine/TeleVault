@@ -113,12 +113,24 @@ Implementada em `apps/desktop/src/crypto/index-write.ts`:
 
 **Gate pendente:** o caminho real exige o módulo N-API Windows/MSVC e smoke aprovado. A flag permanece desligada por padrão e não deve ser habilitada em produção antes de CI e soak controlado. A escrita Rust não altera o armazenamento local do `IndexStore`; aplica-se somente aos envelopes de backup/índice TVLT1 que usam `encryptIndexPayloadAsync`.
 
+## 9. Máquina de estados de transferências (fundação, sem I/O)
+
+Implementada em `crates/core/src/transfer.rs` como domínio puro, ainda sem integração com GramJS, WebDAV, Electron ou persistência:
+- Enfileiramento FIFO determinístico, rejeitando IDs duplicados e tamanhos inválidos.
+- Estados explícitos `Queued`, `Running`, `Paused`, `Completed`, `Failed` e `Cancelled`, com transições validadas.
+- Progresso monotônico limitado ao tamanho total; conclusão só é aceita quando todos os bytes foram confirmados.
+- Retry limitado por tentativas, preservando o progresso confirmado para permitir retomada a partir do checkpoint que o adaptador fornecer.
+- Cancelamento terminal; operações inválidas retornam códigos de erro tipados.
+- Testes unitários cobrem FIFO, duplicidade, progresso, conclusão, retry, cancelamento e pause/resume.
+
+**Limite importante:** o progresso em memória ainda não é um checkpoint durável. Não há worker, concorrência, backoff, recuperação após crash, nem chamada a APIs de rede. O estado não deve substituir os controles TypeScript existentes nem ser exposto como funcionalidade de produção nesta fase.
+
 ## Próximas etapas
 
-9. Storage/index: avaliar integração com persistência local, journal, atomicidade e rollback sem misturar o envelope remoto com o JSON local do IndexStore.
-10. Sync/transfer: filas, checkpoints, retries e cancelamento com testes crash/restart.
-11. Adaptador GramJS: Rust orquestra; GramJS continua responsável pelo MTProto.
-12. Integração Windows e paridade de comportamento.
-13. Cutover por capacidade, nunca por reescrita simultânea.
+10. Storage/index: avaliar integração com persistência local, journal, atomicidade e rollback sem misturar o envelope remoto com o JSON local do IndexStore.
+11. Sync/transfer: persistência durável de filas/checkpoints, workers concorrentes, retries com backoff e cancelamento cooperativo com testes crash/restart.
+12. Adaptador GramJS: Rust orquestra; GramJS continua responsável pelo MTProto.
+13. Integração Windows e paridade de comportamento.
+14. Cutover por capacidade, nunca por reescrita simultânea.
 
 Cada etapa exige testes de regressão, comparação com o backend TypeScript e gate explícito antes de remover a implementação anterior.

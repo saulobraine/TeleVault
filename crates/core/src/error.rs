@@ -7,6 +7,10 @@ pub enum CoreErrorCode {
     AlreadyRunning,
     NotRunning,
     ShuttingDown,
+    TransferNotFound,
+    TransferConflict,
+    InvalidTransferState,
+    RetryExhausted,
     Internal,
 }
 
@@ -37,6 +41,10 @@ impl Display for CoreErrorCode {
             Self::AlreadyRunning => "ALREADY_RUNNING",
             Self::NotRunning => "NOT_RUNNING",
             Self::ShuttingDown => "SHUTTING_DOWN",
+            Self::TransferNotFound => "TRANSFER_NOT_FOUND",
+            Self::TransferConflict => "TRANSFER_CONFLICT",
+            Self::InvalidTransferState => "INVALID_TRANSFER_STATE",
+            Self::RetryExhausted => "RETRY_EXHAUSTED",
             Self::Internal => "INTERNAL",
         };
         formatter.write_str(value)
