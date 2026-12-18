@@ -13,7 +13,15 @@
     "dist:linux": "npm --workspace=apps/desktop run dist:linux",
     "check": "npm --workspace=apps/desktop run check",
     "test": "npm --workspace=apps/desktop run test",
-    "test:rclone": "npm --workspace=apps/desktop run test:rclone"
+    "test:rclone": "npm --workspace=apps/desktop run test:rclone",
+    "rust:check": "cargo check -p televault-core --locked",
+    "rust:test": "cargo test -p televault-core --locked",
+    "rust:fmt": "cargo fmt --all -- --check",
+    "rust:clippy": "cargo clippy -p televault-core --all-targets --locked -- -D warnings",
+    "rust:interop:index": "node scripts/test-rust-index-interop.cjs",
+    "rust:interop:key": "node scripts/test-rust-key-interop.cjs",
+    "rust:build:native": "node scripts/build-rust-core-native.cjs",
+    "rust:test:native": "node scripts/test-rust-native.cjs"
   },
   "devDependencies": {
     "@types/big-integer": "^0.0.30",

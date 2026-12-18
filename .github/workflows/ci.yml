@@ -36,8 +36,28 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Verify Rust workspace
+        run: |
+          cargo fmt --all -- --check
+          cargo test --workspace --locked
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+
       - name: Install dependencies
         run: npm ci
+
+      - name: Build Rust Core N-API module
+        run: npm run rust:build:native
+
+      - name: Compile TypeScript loader
+        run: npm run compile
+
+      - name: Smoke-test Rust Core N-API module
+        run: npm run rust:test:native
+
+      - name: Verify Rust/TypeScript crypto interoperability
+        run: |
+          npm run rust:interop:index
+          npm run rust:interop:key
 
       # Native reprodutibilidade (P1-4): crates Rust sao rebuildados com
       # --locked a partir do codigo versionado; o smoke executa cada binario

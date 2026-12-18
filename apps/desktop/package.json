@@ -16,8 +16,8 @@
     "build:shellext": "cargo build --locked --manifest-path vendor/televault-shellext/Cargo.toml --release && node -e \"const fs=require('fs'),p=require('path');fs.copyFileSync(p.join('vendor/televault-shellext/target/release/televault_shellext.dll'),p.join('vendor/televault-shellext/bin/televault_shellext.dll'))\"",
     "compile": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json",
     "start": "npm run compile && electron .",
-    "pack": "npm run compile && electron-builder --dir",
-    "dist": "npm run compile && electron-builder --win --x64",
+    "pack": "npm run build:rust-core && npm run compile && electron-builder --dir",
+    "dist": "npm run build:rust-core && npm run compile && electron-builder --win --x64",
     "dist:linux": "npm run compile && electron-builder --linux --publish never",
     "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "test": "npm run compile && node -e \"require('electron')\" && node --test --test-force-exit --test-concurrency=2 tests/**/*.test.js",
@@ -25,7 +25,8 @@
     "qa": "node scripts/qa-gate.js",
     "visual": "node scripts/visual-capture.js",
     "tokens": "node scripts/token-conformance.js",
-    "parity": "node scripts/visual-compare.js"
+    "parity": "node scripts/visual-compare.js",
+    "build:rust-core": "node ../../scripts/build-rust-core-native.cjs"
   },
   "build": {
     "appId": "com.televault.app",

@@ -36,3 +36,7 @@ prints/
 *.patch
 *.jar
 !apps/android/gradle/wrapper/gradle-wrapper.jar
+
+# Rust workspace artifacts
+/target/
+apps/desktop/vendor/televault-node/
