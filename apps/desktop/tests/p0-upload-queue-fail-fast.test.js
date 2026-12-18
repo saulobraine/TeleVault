@@ -1,21 +1,12 @@
 'use strict';
-// Fase 3, H4: handleUploadArquivos usava Promise.all sobre workers; o
-// primeiro erro rejeitava o invoke no renderer mas os PUTs irmãos seguiam
-// até o fim SEM registro — arquivo subia sem feedback e o modal ficava
-// preso esperando. Correção mínima sem tocar o contrato IPC/preload:
-// cancelamento cooperativo entre irmãos (flag compartilhada: o primeiro
-// erro impede os próximos itens; PUTs em voo dos irmãos são destruídos via
-// AbortController por item) + agregação { uploaded, failed[], errors[] }.
-// Contrato de sucesso intacto: { ok:true, uploaded:N }.
-// Com falha: { ok:false, uploaded, failed, errors } SEM lançar — o
-// renderer decide o toast; hoje ele lê uploaded e mostra parcial.
+// Regression: one failed item must not discard successful siblings or stop
+// the rest of the batch. Each transient item gets bounded automatic retries.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-
 const { handleUploadArquivos } = require('../src/main/ipc/upload-actions');
 
 function setupFiles(t, names) {
@@ -28,61 +19,44 @@ function setupFiles(t, names) {
   });
 }
 
-test('H4: falha no 1o PUT cancela os irmaos em voo e agrega o resultado', async (t) => {
+test('H4: falha de um item nao cancela irmaos; retry bounded preserva agregado', async (t) => {
   const items = setupFiles(t, ['a.txt', 'b.txt', 'c.txt']);
-  const putUrls = [];
+  const attempts = new Map();
   const server = http.createServer((req, res) => {
-    if (req.method === 'PUT') putUrls.push(req.url);
-    if (req.url === '/a.txt') {
-      res.writeHead(500); res.end('boom'); // falha imediata
-      return;
-    }
-    // PUTs irmãos demoram: devem ser abortados pelo cancelamento cooperativo
-    const timer = setTimeout(() => { res.writeHead(201); res.end(); }, 400);
-    req.on('close', () => clearTimeout(timer));
     req.resume();
+    req.on('end', () => {
+      if (req.method !== 'PUT') { res.writeHead(201); res.end(); return; }
+      attempts.set(req.url, (attempts.get(req.url) || 0) + 1);
+      if (req.url === '/a.txt') { res.writeHead(500); res.end('boom'); return; }
+      res.writeHead(201); res.end();
+    });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = server.address().port;
-
-  const started = Date.now();
-  const result = await handleUploadArquivos(
-    {
-      engine: {
-        vaultStatus: () => 'desbloqueado',
-        server: { port, token: 'tok-h4' },
-        config: { transfersSimultaneas: 3 },
-      },
-    },
-    items,
-  );
-  const elapsed = Date.now() - started;
+  const result = await handleUploadArquivos({ engine: {
+    vaultStatus: () => 'desbloqueado', server: { port, token: 'tok-h4' },
+    config: { transfersSimultaneas: 3 },
+  } }, items);
 
   assert.equal(result.ok, false);
-  assert.equal(result.uploaded, 0);
-  assert.deepEqual(result.failed, ['/a.txt'], 'so a causa-raiz entra em failed; irmaos abortados nao sao falha');
+  assert.equal(result.uploaded, 2);
+  assert.deepEqual(result.failed, ['/a.txt']);
   assert.equal(result.errors.length, 1);
   assert.match(result.errors[0], /a\.txt|500/);
-  assert.ok(elapsed < 350, `cancelamento cooperativo deve encerrar cedo; levou ${elapsed}ms`);
-  assert.ok(putUrls.includes('/a.txt'));
+  assert.equal(attempts.get('/a.txt'), 3, 'transient failure stops at the configured attempt ceiling');
+  assert.equal(attempts.get('/b.txt'), 1);
+  assert.equal(attempts.get('/c.txt'), 1);
 });
 
 test('H4: sucesso total mantem o contrato {ok:true, uploaded:N}', async (t) => {
   const items = setupFiles(t, ['x.txt', 'y.txt']);
-  const server = http.createServer((req, res) => {
-    req.resume();
-    req.on('end', () => { res.writeHead(201); res.end(); });
-  });
+  const server = http.createServer((req, res) => { req.resume(); req.on('end', () => { res.writeHead(201); res.end(); }); });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
-  const port = server.address().port;
-
   const result = await handleUploadArquivos(
-    { engine: { vaultStatus: () => 'desbloqueado', server: { port, token: 'tok-h4b' } } },
-    items,
+    { engine: { vaultStatus: () => 'desbloqueado', server: { port: server.address().port, token: 'tok-h4b' } } }, items,
   );
-
   assert.equal(result.ok, true);
   assert.equal(result.uploaded, 2);
   assert.deepEqual(result.failed, []);
@@ -91,11 +65,7 @@ test('H4: sucesso total mantem o contrato {ok:true, uploaded:N}', async (t) => {
 
 test('H4: erro de validacao pre-voo continua lancando (contrato atual)', async (t) => {
   const items = setupFiles(t, ['ok.txt']);
-  await assert.rejects(
-    handleUploadArquivos(
-      { engine: { vaultStatus: () => 'bloqueado', server: { port: 1234, token: 't' } } },
-      items,
-    ),
-    /cofre|bloqueado/i,
-  );
+  await assert.rejects(handleUploadArquivos(
+    { engine: { vaultStatus: () => 'bloqueado', server: { port: 1234, token: 't' } } }, items,
+  ), /cofre|bloqueado/i);
 });
