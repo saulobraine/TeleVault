@@ -35,16 +35,18 @@ export async function validateRustIndexEncryptionShadow(
   if (!isRustIndexShadowEnabled()) return;
 
   const key = Buffer.from(masterKey);
+  let jsonBytes: Buffer | undefined;
+  let typescriptOpenedByRust: Buffer | undefined;
   try {
     const rust = loadRustCore();
-    const jsonBytes = Buffer.from(jsonText, 'utf8');
+    jsonBytes = Buffer.from(jsonText, 'utf8');
     const rustPayload = await rust.encryptIndexPayload(key, jsonBytes);
     const rustOpenedByTypeScript = decryptWithTypeScript(Buffer.from(rustPayload));
     if (!areIndexJsonEquivalent(JSON.parse(jsonText), rustOpenedByTypeScript)) {
       throw new Error('Rust-produced index differs after TypeScript decryption');
     }
 
-    const typescriptOpenedByRust = await rust.decryptIndexPayload(key, Buffer.from(typescriptPayload));
+    typescriptOpenedByRust = await rust.decryptIndexPayload(key, Buffer.from(typescriptPayload));
     const parsedRustOutput = JSON.parse(typescriptOpenedByRust.toString('utf8')) as unknown;
     if (!areIndexJsonEquivalent(JSON.parse(jsonText), parsedRustOutput)) {
       throw new Error('TypeScript-produced index differs after Rust decryption');
@@ -56,6 +58,8 @@ export async function validateRustIndexEncryptionShadow(
     }
   } finally {
     key.fill(0);
+    jsonBytes?.fill(0);
+    typescriptOpenedByRust?.fill(0);
   }
 }
 
@@ -67,9 +71,10 @@ export async function validateRustIndexDecryptionShadow(
   if (!isRustIndexShadowEnabled()) return;
 
   const key = Buffer.from(masterKey);
+  let rustPlaintext: Buffer | undefined;
   try {
     const rust = loadRustCore();
-    const rustPlaintext = await rust.decryptIndexPayload(key, Buffer.from(encryptedPayload));
+    rustPlaintext = await rust.decryptIndexPayload(key, Buffer.from(encryptedPayload));
     const rustResult = JSON.parse(rustPlaintext.toString('utf8')) as unknown;
     if (!areIndexJsonEquivalent(typescriptResult, rustResult)) {
       throw new Error('Rust-decrypted index differs from TypeScript result');
@@ -81,5 +86,6 @@ export async function validateRustIndexDecryptionShadow(
     }
   } finally {
     key.fill(0);
+    rustPlaintext?.fill(0);
   }
 }
