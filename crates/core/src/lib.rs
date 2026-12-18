@@ -10,6 +10,9 @@ pub mod runtime;
 pub mod transfer;
 pub mod transfer_control;
 pub mod transfer_executor;
+pub mod upload_part_checkpoint;
+
+pub use upload_part_checkpoint::{PartCheckpointTarget, UploadPartCheckpoint};
 
 pub use checkpoint_store::TransferCheckpointStore;
 pub use error::{CoreError, CoreErrorCode, CoreResult};
