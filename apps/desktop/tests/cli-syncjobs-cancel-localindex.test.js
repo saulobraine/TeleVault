@@ -54,7 +54,7 @@ function makeHarness(workdir, hooks = {}, localIndexPaths = UNCHANGED) {
   for (const relPath of localIndexPaths) {
     journal.upsert(journalEntryFor(relPath));
   }
-  journal.save();
+  journal.saveSync();
   const gates = new Map();
   const calls = [];
   const touched = [];
@@ -76,7 +76,7 @@ function makeHarness(workdir, hooks = {}, localIndexPaths = UNCHANGED) {
       gates.set(relPath, gate);
       await gate.promise;
       journal.upsert(journalEntryFor(relPath));
-      journal.save();
+      journal.saveSync();
       touched.push({
         path: '/' + relPath,
         expectedVersion: null,

@@ -93,7 +93,7 @@ function makeInstance(workdir, tag, calls, options = {}) {
         lastError: null,
         conflictOrigin: null,
       });
-      journal.save();
+      journal.saveSync();
       return { ok: true };
     },
     async getPlaceholder(p) { return { path: p, exists: true, isPlaceholder: false, hydrated: true }; },

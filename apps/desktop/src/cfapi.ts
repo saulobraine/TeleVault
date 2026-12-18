@@ -437,10 +437,10 @@ export class CfApiManager {
   async createPlaceholdersFromIndex(): Promise<void> {
     const placeholders = buildPlaceholdersFromIndex(this.config.indexStore);
     const rootPath = this.config.syncRootPath;
-    const { existsSync } = fs;
-    const exists = (relPath: string): boolean => {
+    const existsAsync = async (relPath: string): Promise<boolean> => {
       try {
-        return existsSync(path.join(rootPath, relPath));
+        await fs.promises.access(path.join(rootPath, relPath));
+        return true;
       } catch {
         return false;
       }
@@ -449,12 +449,16 @@ export class CfApiManager {
     let converted = 0;
     let already = 0;
     const failures: string[] = [];
-    for (const ph of placeholders) {
+    for (let i = 0; i < placeholders.length; i++) {
+      if (i > 0 && i % 50 === 0) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      const ph = placeholders[i];
       // A directory always needs its placeholder chain; a file may already exist
       // on disk as a plain file, in which case it is CONVERTED (bytes kept) so
       // Windows can track and icon its state.
       if (!ph.isDir) {
-        const onDisk = exists(ph.path);
+        const onDisk = await existsAsync(ph.path);
         if (onDisk) {
           try {
             await this.sendCommand(toConvertPlaceholderCommand(ph));

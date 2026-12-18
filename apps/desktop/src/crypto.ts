@@ -140,8 +140,14 @@ export class VaultCrypto {
   static encryptIndexPayload(masterKey: Buffer | Uint8Array, jsonObj: unknown): Buffer {
     return IndexPayloadCipher.encryptIndexPayload(masterKey, jsonObj);
   }
+  static encryptIndexPayloadAsync(masterKey: Buffer | Uint8Array, jsonObj: unknown): Promise<Buffer> {
+    return IndexPayloadCipher.encryptIndexPayloadAsync(masterKey, jsonObj);
+  }
   static decryptIndexPayload(masterKey: Buffer | Uint8Array, buf: Buffer | Uint8Array): unknown {
     return IndexPayloadCipher.decryptIndexPayload(masterKey, buf);
+  }
+  static decryptIndexPayloadAsync(masterKey: Buffer | Uint8Array, buf: Buffer | Uint8Array): Promise<unknown> {
+    return IndexPayloadCipher.decryptIndexPayloadAsync(masterKey, buf);
   }
   static exportVaultKeyPayload(masterKey: Buffer | Uint8Array, vaultMeta: VaultMeta, exportPassword?: string | null): Promise<string> {
     return VaultKeyExporter.exportVaultKeyPayload(masterKey, vaultMeta, exportPassword);
@@ -171,6 +177,8 @@ export const plainToEncryptedOffset = BlockRangeMapper.plainToEncryptedOffset;
 export const mapPlainRange = BlockRangeMapper.mapPlainRange;
 export const isEncryptedIndexPayload = IndexPayloadCipher.isEncryptedIndexPayload;
 export const encryptIndexPayload = IndexPayloadCipher.encryptIndexPayload;
+export const encryptIndexPayloadAsync = IndexPayloadCipher.encryptIndexPayloadAsync;
 export const decryptIndexPayload = IndexPayloadCipher.decryptIndexPayload;
+export const decryptIndexPayloadAsync = IndexPayloadCipher.decryptIndexPayloadAsync;
 export const exportVaultKeyPayload = VaultKeyExporter.exportVaultKeyPayload;
 export const importVaultKeyPayload = VaultKeyExporter.importVaultKeyPayload;

@@ -1806,7 +1806,7 @@ function buildJobChildScript() {
     "    if (alreadyExecuted) {",
     // Rerun reconciliation: executed-but-unjournalized item (killed between
     // append and save) is journalized now, then skipped — never lost/duplicated.
-    "      if (!journal.get(relPath)) { journal.upsert({ path: relPath, type: 'file', remoteFileId: 'rem-' + relPath, size: 10, remoteMtimeMs: 100, localFileId: 'loc-' + relPath, lastUsn: 0, localMtimeMs: 100, pinState: 'unspecified', hydrated: true, inSync: true, lastError: null, conflictOrigin: null }); journal.save(); }",
+    "      if (!journal.get(relPath)) { journal.upsert({ path: relPath, type: 'file', remoteFileId: 'rem-' + relPath, size: 10, remoteMtimeMs: 100, localFileId: 'loc-' + relPath, lastUsn: 0, localMtimeMs: 100, pinState: 'unspecified', hydrated: true, inSync: true, lastError: null, conflictOrigin: null }); journal.saveSync(); }",
     "      return { ok: true };",
     "    }",
     "    if (pauseArmed) { pauseArmed = false; fs.writeFileSync(markerPath, 'paused ' + relPath); await sleep(3000); }",
@@ -1824,7 +1824,7 @@ function buildJobChildScript() {
     // here (no cleanup, no finally); parent treats 99 as killed-by-syncpoint.
     "    if (mode === 'miditem' && killAfter > 0 && executedCount === killAfter + 1) { fs.writeFileSync(markerPath, 'selfkill ' + relPath + ' count=' + executedCount); process.exit(99); }",
     "    journal.upsert({ path: relPath, type: 'file', remoteFileId: 'rem-' + relPath, size: 10, remoteMtimeMs: 100, localFileId: 'loc-' + relPath, lastUsn: 0, localMtimeMs: 100, pinState: 'unspecified', hydrated: true, inSync: true, lastError: null, conflictOrigin: null });",
-    "    journal.save();",
+    "    journal.saveSync();",
     "    fs.writeFileSync(markerPath, 'saved ' + relPath + ' count=' + executedCount);",
     "    await fs.promises.rm(tmpFile, { force: true });",
     "    if (mode === 'pause' && killAfter > 0 && executedCount === killAfter) pauseArmed = true;",

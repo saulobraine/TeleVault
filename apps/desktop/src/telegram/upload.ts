@@ -438,7 +438,7 @@ TelegramStorage.prototype.uploadFile = async function (
 ): Promise<{ msgId: number; size: number }> {
   if (waitIfPaused) await waitIfPaused();
   if (isCancelled && isCancelled()) throw abortUploadError();
-  const size = fs.statSync(localPath).size;
+  const size = (await fs.promises.stat(localPath)).size;
   const name = displayName || path.basename(localPath);
   const cap = (caption || '').slice(0, 1000);
   const peer = ref ? this._peerFor(ref) : this.peer;

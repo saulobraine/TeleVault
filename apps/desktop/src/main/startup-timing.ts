@@ -9,37 +9,112 @@ export type StartupLog = (line: string) => void;
 /** Bounded, best-effort fallback for the short period before the file logger exists. */
 export function createBoundedStartupFallback(filePath: string, maxBytes = 16 * 1024): {
   log: StartupLog;
+  flush: () => Promise<void>;
+  flushSync: () => void;
   clear: () => void;
   archiveAndClear: (destinationPath: string) => boolean;
 } {
   const limit = Math.max(1024, Math.floor(maxBytes));
-  return {
-    log: (line) => {
+  let pendingLines: string[] = [];
+  let drainPromise: Promise<void> | null = null;
+  let generation = 0;
+
+  const formatLine = (line: string): string => {
+    const flatLine = line.replace(/[\r\n]/g, ' ').replaceAll('[...truncated...]', '[..truncated..]');
+    return `${flatLine.length > 512 ? `${flatLine.slice(0, 340)} [...truncated...] ${flatLine.slice(-127)}` : flatLine}\n`;
+  };
+
+  const writeLineSync = (safeLine: string): void => {
+    try {
       try {
-        const flatLine = line.replace(/[\r\n]/g, ' ').replaceAll('[...truncated...]', '[..truncated..]');
-        const safeLine = `${flatLine.length > 512 ? `${flatLine.slice(0, 340)} [...truncated...] ${flatLine.slice(-127)}` : flatLine}\n`;
+        if (fs.statSync(filePath).size + Buffer.byteLength(safeLine, 'utf8') > limit) {
+          fs.writeFileSync(filePath, '', { mode: 0o600 });
+        }
+      } catch {
+        // File may not exist yet.
+      }
+      fs.appendFileSync(filePath, safeLine, { encoding: 'utf8', mode: 0o600 });
+    } catch {
+      // Fallback diagnostics must never affect startup.
+    }
+  };
+
+  const drainAsync = async (): Promise<void> => {
+    while (pendingLines.length > 0) {
+      const gen = generation;
+      const safeLine = pendingLines[0];
+      try {
         try {
-          if (fs.statSync(filePath).size + Buffer.byteLength(safeLine, 'utf8') > limit) fs.writeFileSync(filePath, '', { mode: 0o600 });
+          const st = await fs.promises.stat(filePath);
+          if (gen !== generation) return;
+          if (st.size + Buffer.byteLength(safeLine, 'utf8') > limit) {
+            await fs.promises.writeFile(filePath, '', { mode: 0o600 });
+          }
         } catch {
           // File may not exist yet.
         }
-        fs.appendFileSync(filePath, safeLine, { encoding: 'utf8', mode: 0o600 });
+        if (gen !== generation) return;
+        await fs.promises.appendFile(filePath, safeLine, { encoding: 'utf8', mode: 0o600 });
+        if (gen !== generation) return;
+        pendingLines.shift();
+      } catch {
+        if (gen !== generation) return;
+        pendingLines.shift();
+        // Fallback diagnostics must never affect startup.
+      }
+    }
+  };
+
+  const scheduleDrain = (): void => {
+    if (drainPromise) return;
+    drainPromise = drainAsync().finally(() => {
+      drainPromise = null;
+      if (pendingLines.length > 0) scheduleDrain();
+    });
+  };
+
+  const flushSync = (): void => {
+    generation += 1;
+    const batch = pendingLines.splice(0);
+    for (const safeLine of batch) {
+      writeLineSync(safeLine);
+    }
+  };
+
+  return {
+    log: (line) => {
+      try {
+        pendingLines.push(formatLine(line));
+        scheduleDrain();
       } catch {
         // Fallback diagnostics must never affect startup.
       }
     },
+    flush: async () => {
+      if (drainPromise) await drainPromise;
+      while (pendingLines.length > 0) {
+        scheduleDrain();
+        if (drainPromise) await drainPromise;
+      }
+    },
+    flushSync,
     clear: () => {
       // O pid é a identidade do arquivo: sob pid reciclado, o clear do boot seguinte bem-sucedido apaga o diagnóstico do boot anterior — resíduo aceito (teste 'fallback de boot com pid reciclado soma ao diagnostico anterior e o clear do novo boot o remove' em startup-timing.test.js).
+      generation += 1;
+      pendingLines = [];
       try { fs.rmSync(filePath, { force: true }); } catch { /* best-effort cleanup */ }
     },
     archiveAndClear: (destinationPath) => {
       try {
+        flushSync();
         const diagnostics = fs.readFileSync(filePath);
         fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
         let candidate = destinationPath;
         for (let attempt = 1; attempt <= 100; attempt += 1) {
           try {
             fs.writeFileSync(candidate, diagnostics, { flag: 'wx', mode: 0o600 });
+            generation += 1;
+            pendingLines = [];
             fs.rmSync(filePath, { force: true });
             return true;
           } catch (error) {

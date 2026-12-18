@@ -29,15 +29,16 @@ function createFakeWindow() {
 function makeWin32Service(execFn) {
   const service = Object.create(AutoStartService.prototype);
   service._log = () => {};
-  service._execSync = execFn;
+  service._execFile = execFn;
+  service._getExecFile = () => execFn;
   return service;
 }
 
-test('_applyWin32 formats reg add without double backslashes and quotes paths with spaces', () => {
-  const commands = [];
-  const service = makeWin32Service((cmd) => {
-    commands.push(cmd);
-    return '';
+test('_applyWin32 formats reg add without double backslashes and quotes paths with spaces', async () => {
+  const calls = [];
+  const service = makeWin32Service(async (file, args) => {
+    calls.push({ file, args });
+    return { stdout: '' };
   });
   const origExecPath = process.execPath;
   Object.defineProperty(process, 'execPath', {
@@ -45,22 +46,34 @@ test('_applyWin32 formats reg add without double backslashes and quotes paths wi
     configurable: true,
   });
   try {
-    const enableRes = service._applyWin32(true);
+    const enableRes = await service._applyWin32(true);
     assert.equal(enableRes.ok, true);
-    assert.equal(commands.length, 1);
-    assert.equal(
-      commands[0],
-      'reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "com.televault.app" /t REG_SZ /d "\\"C:\\Program Files\\TeleVault\\TeleVault.exe\\" --oculto" /f',
-    );
-    assert.equal(commands[0].includes('C:\\\\Program Files'), false);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].file, 'reg.exe');
+    assert.deepEqual(calls[0].args, [
+      'add',
+      'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run',
+      '/v',
+      'com.televault.app',
+      '/t',
+      'REG_SZ',
+      '/d',
+      '"C:\\Program Files\\TeleVault\\TeleVault.exe" --oculto',
+      '/f',
+    ]);
+    assert.equal(calls[0].args[7].includes('C:\\\\Program Files'), false);
 
-    const disableRes = service._applyWin32(false);
+    const disableRes = await service._applyWin32(false);
     assert.equal(disableRes.ok, true);
-    assert.equal(commands.length, 2);
-    assert.equal(
-      commands[1],
-      'reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "com.televault.app" /f',
-    );
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].file, 'reg.exe');
+    assert.deepEqual(calls[1].args, [
+      'delete',
+      'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run',
+      '/v',
+      'com.televault.app',
+      '/f',
+    ]);
   } finally {
     Object.defineProperty(process, 'execPath', {
       value: origExecPath,
@@ -69,37 +82,38 @@ test('_applyWin32 formats reg add without double backslashes and quotes paths wi
   }
 });
 
-test('_getWin32State detects StartupApproved blocked vs allowed states', () => {
+test('_getWin32State detects StartupApproved blocked vs allowed states', async () => {
   let approvedOutput = null;
   let runEnabled = true;
-  const service = makeWin32Service((cmd) => {
-    if (cmd.includes('CurrentVersion\\Run"')) {
+  const service = makeWin32Service(async (file, args) => {
+    const keyArg = args[1] || '';
+    if (keyArg.endsWith('CurrentVersion\\Run')) {
       if (!runEnabled) throw new Error('not found');
-      return '    com.televault.app    REG_SZ    "C:\\Program Files\\TeleVault\\TeleVault.exe" --oculto\r\n';
+      return { stdout: '    com.televault.app    REG_SZ    "C:\\Program Files\\TeleVault\\TeleVault.exe" --oculto\r\n' };
     }
-    if (cmd.includes('StartupApproved\\Run"')) {
+    if (keyArg.endsWith('StartupApproved\\Run')) {
       if (approvedOutput === null) throw new Error('not found');
-      return approvedOutput;
+      return { stdout: approvedOutput };
     }
-    throw new Error(`Unexpected command: ${cmd}`);
+    throw new Error(`Unexpected command: ${file} ${args.join(' ')}`);
   });
 
   // Allowed (0x02...)
   approvedOutput = '    com.televault.app    REG_BINARY    020000000000000000000000\r\n';
-  assert.deepEqual(service._getWin32State(), { enabled: true, blockedByWindows: false });
+  assert.deepEqual(await service._getWin32State(), { enabled: true, blockedByWindows: false });
 
   // Blocked by Windows Task Manager (0x03...)
   approvedOutput = '    com.televault.app    REG_BINARY    030000001122334455667788\r\n';
-  assert.deepEqual(service._getWin32State(), { enabled: true, blockedByWindows: true });
+  assert.deepEqual(await service._getWin32State(), { enabled: true, blockedByWindows: true });
 
   // No StartupApproved entry -> not blocked
   approvedOutput = null;
-  assert.deepEqual(service._getWin32State(), { enabled: true, blockedByWindows: false });
+  assert.deepEqual(await service._getWin32State(), { enabled: true, blockedByWindows: false });
 
   // Run key absent -> disabled and not blocked
   runEnabled = false;
   approvedOutput = '    com.televault.app    REG_BINARY    030000001122334455667788\r\n';
-  assert.deepEqual(service._getWin32State(), { enabled: false, blockedByWindows: false });
+  assert.deepEqual(await service._getWin32State(), { enabled: false, blockedByWindows: false });
 });
 
 test('handleSalvarOpcoes applies autoStart when provided and returns autoStartBloqueadoPeloWindows', async () => {
@@ -251,7 +265,7 @@ test('ApplicationBootstrap.start reconciles config.autoStart and respects --ocul
   try {
     process.argv = [...origArgv, '--oculto'];
     const { AutoStartService: FreshAutoStartService } = require('../src/main/auto-start-service');
-    FreshAutoStartService.prototype.apply = function (enabled) {
+    FreshAutoStartService.prototype.apply = async function (enabled) {
       applyCalls.push(enabled);
       return { ok: true };
     };

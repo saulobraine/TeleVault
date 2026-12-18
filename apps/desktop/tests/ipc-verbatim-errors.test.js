@@ -152,32 +152,25 @@ test('DriveTargetOpener.openMountPoint nao vaza texto de excecao com caminho par
   }
 });
 
-test('AutoStartService._applyWin32 devolve copia fixa sem o texto da excecao', () => {
+test('AutoStartService._applyWin32 devolve copia fixa sem o texto da excecao', async () => {
   const logs = [];
-  const service = new AutoStartService((line) => logs.push(line));
-  const childProcess = require('child_process');
-  const originalExecSync = childProcess.execSync;
-  childProcess.execSync = () => {
+  const service = new AutoStartService((line) => logs.push(line), async () => {
     throw new Error('reg add falhou em C:\\segredo\\Run');
-  };
-  try {
-    const res = service._applyWin32(true);
-    assert.equal(res.ok, false);
-    assert.equal(res.error, 'Não foi possível atualizar o auto-início.');
-    assert.ok(!String(res.error).includes('segredo'));
-    assert.ok(logs.some((line) => line.includes('segredo')), 'log mantem o erro completo');
-  } finally {
-    childProcess.execSync = originalExecSync;
-  }
+  });
+  const res = await service._applyWin32(true);
+  assert.equal(res.ok, false);
+  assert.equal(res.error, 'Não foi possível atualizar o auto-início.');
+  assert.ok(!String(res.error).includes('segredo'));
+  assert.ok(logs.some((line) => line.includes('segredo')), 'log mantem o erro completo');
 });
 
-test('AutoStartService._applyLinux devolve copia fixa sem o texto da excecao', () => {
+test('AutoStartService._applyLinux devolve copia fixa sem o texto da excecao', async () => {
   const blocker = makeBlocker();
   const logs = [];
   const service = new AutoStartService((line) => logs.push(line));
   service._linuxAutostartDir = path.join(blocker, 'sub');
   service._desktopFilePath = path.join(blocker, 'sub', 'televault.desktop');
-  const res = service._applyLinux(true);
+  const res = await service._applyLinux(true);
   assert.equal(res.ok, false);
   assert.equal(res.error, 'Não foi possível atualizar o auto-início.');
   assert.ok(!String(res.error).includes('blocker'));

@@ -18,7 +18,7 @@ const { setupIpcHandlers } = require('../src/main/ipc/ipc-handlers');
 
 const CONFIG_STORE_PATH = path.resolve(__dirname, '..', 'src', 'main', 'config-store.js');
 
-function withMockedElectron(fn) {
+async function withMockedElectron(fn) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-rl-userdata-'));
   const mockElectron = {
     app: { getPath: () => userData },
@@ -35,7 +35,7 @@ function withMockedElectron(fn) {
   };
   delete require.cache[CONFIG_STORE_PATH];
   try {
-    return fn({ userData, store: require(CONFIG_STORE_PATH) });
+    return await fn({ userData, store: require(CONFIG_STORE_PATH) });
   } finally {
     Module._load = origLoad;
     delete require.cache[CONFIG_STORE_PATH];
@@ -64,8 +64,8 @@ test('DEFAULT_TUNING e resolveTuning suportam uploadLimitKibPerSec e downloadLim
   assert.equal(valid.downloadLimitKibPerSec, 2048.5);
 });
 
-test('config-store persiste e valida >= 0 para uploadLimitKibPerSec e downloadLimitKibPerSec', () => {
-  withMockedElectron(({ userData, store }) => {
+test('config-store persiste e valida >= 0 para uploadLimitKibPerSec e downloadLimitKibPerSec', async () => {
+  await withMockedElectron(async ({ userData, store }) => {
     const file = path.join(userData, 'config.json');
     store.saveConfig({
       file,
@@ -78,6 +78,7 @@ test('config-store persiste e valida >= 0 para uploadLimitKibPerSec e downloadLi
         },
       },
     });
+    await store.flushConfigSaves();
 
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(raw.uploadLimitKibPerSec, 0);

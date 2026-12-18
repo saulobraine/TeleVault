@@ -42,6 +42,50 @@ export function hasVfsMetaEntries(vfsMetaDir: string): boolean {
   return false;
 }
 
+export async function hasDirtyMetaFileAsync(dirPath: string): Promise<boolean> {
+  let entries: fs.Dirent[];
+  try {
+    entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (let i = 0; i < entries.length; i++) {
+    if (i > 0 && i % 50 === 0) await new Promise<void>((r) => setImmediate(r));
+    const ent = entries[i];
+    const full = path.join(dirPath, ent.name);
+    if (ent.isDirectory()) {
+      if (await hasDirtyMetaFileAsync(full)) return true;
+    } else if (ent.isFile()) {
+      try {
+        const data: unknown = JSON.parse(await fs.promises.readFile(full, 'utf8'));
+        if (data && (data as { Dirty?: unknown }).Dirty === true) return true;
+      } catch {
+        // Ignore unreadable/corrupt meta file
+      }
+    }
+  }
+  return false;
+}
+
+export async function hasVfsMetaEntriesAsync(vfsMetaDir: string): Promise<boolean> {
+  let dirs: fs.Dirent[];
+  try {
+    dirs = await fs.promises.readdir(vfsMetaDir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (const ent of dirs) {
+    if (!ent.isDirectory() || !WEBDAV_CACHE_DIR_RE.test(ent.name)) continue;
+    try {
+      const files = await fs.promises.readdir(path.join(vfsMetaDir, ent.name));
+      if (files.length > 0) return true;
+    } catch {
+      // Ignore unreadable dir
+    }
+  }
+  return false;
+}
+
 function hasNonEmptyCacheDir(vfsMetaDir: string, ent: fs.Dirent): boolean {
   if (!ent.isDirectory() || !WEBDAV_CACHE_DIR_RE.test(ent.name)) return false;
   try {

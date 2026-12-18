@@ -12,7 +12,7 @@ function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'televault-journal-'));
 }
 
-test('SyncJournalStore persists entries and metadata atomically', () => {
+test('SyncJournalStore persists entries and metadata atomically', async () => {
   const dir = makeTempDir();
   const filePath = path.join(dir, 'sync-journal.json');
   const store = new SyncJournalStore(filePath);
@@ -34,6 +34,7 @@ test('SyncJournalStore persists entries and metadata atomically', () => {
     conflictOrigin: null,
   });
   store.save();
+  await store.flush();
 
   const reloaded = new SyncJournalStore(filePath);
   assert.equal(reloaded.journalId, 'journal-123');
@@ -48,12 +49,13 @@ test('SyncJournalStore persists entries and metadata atomically', () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('SyncJournalStore sweeps .tmp orphans left by a killed save on boot, keeps foreign files', () => {
+test('SyncJournalStore sweeps .tmp orphans left by a killed save on boot, keeps foreign files', async () => {
   const dir = makeTempDir();
   const filePath = path.join(dir, 'sync-journal.json');
   const store = new SyncJournalStore(filePath);
   store.setJournalMeta('journal-keep', 7);
   store.save();
+  await store.flush();
 
   // Orphan left when SIGKILL lands between writeFileSync(tmp) and renameSync.
   const orphan = `${filePath}.99999.1700000000000.tmp`;

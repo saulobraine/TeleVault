@@ -16,7 +16,7 @@ import type { SyncJobDryRunItem } from '../cfapi/sync-jobs';
 import { bigIntOf } from '../telegram/protocol';
 import { TelegramStorage } from '../telegram';
 import { loadConfig } from './config-store';
-import { probeCloudFilesAncestorAsync, probeProfileFileSafety } from './electron-user-data';
+import { probeCloudFilesAncestorAsync, probeProfileFileSafetyAsync } from './electron-user-data';
 import { scanDiskEntries } from './cfapi-materialize';
 import type { DiskEntry } from '../cfapi/discovery';
 import type { IndexJson, IndexNode, IndexStore } from '../index-store';
@@ -154,9 +154,9 @@ function createIsolatedUserData(): Promise<{ path: string; log: (line: string) =
   })();
 }
 
-function loadSafePreviewProfile(sourceProfile: string): PreviewOnlyProfile {
+async function loadSafePreviewProfile(sourceProfile: string): Promise<PreviewOnlyProfile> {
   const configPath = path.join(sourceProfile, 'config.json');
-  if (probeProfileFileSafety(sourceProfile) !== 'safe-local' || probeProfileFileSafety(configPath) !== 'safe-local') {
+  if (await probeProfileFileSafetyAsync(sourceProfile) !== 'safe-local' || await probeProfileFileSafetyAsync(configPath) !== 'safe-local') {
     throw new Error('profile path is not safe-local');
   }
   const configStat = fs.lstatSync(configPath);
@@ -186,7 +186,7 @@ function loadSafePreviewProfile(sourceProfile: string): PreviewOnlyProfile {
     : null;
   let baseIndex: IndexJson | null = null;
   const basePath = path.join(sourceProfile, brand.baseIndexFileName);
-  if (probeProfileFileSafety(basePath) === 'safe-local') {
+  if (await probeProfileFileSafetyAsync(basePath) === 'safe-local') {
     try {
       const st = fs.lstatSync(basePath);
       if (st.isFile() && !st.isSymbolicLink() && st.size > 0 && st.size <= 64 * 1024 * 1024) {

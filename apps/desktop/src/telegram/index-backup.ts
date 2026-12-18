@@ -29,7 +29,7 @@ TelegramStorage.prototype._uploadAndPinIndex = async function (this: TelegramSto
     if (oldMsgId && oldMsgId !== msgId) await this.deleteMessages([oldMsgId]).catch(() => {});
     return msgId;
   } finally {
-    try { fs.unlinkSync(filePath); } catch {}
+    await fs.promises.unlink(filePath).catch(() => {});
   }
 };
 
@@ -39,7 +39,8 @@ TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, j
   }
   if (masterKey) {
     const filePath = path.join(tmpDir, ENC_INDEX_FILE_NAME);
-    fs.writeFileSync(filePath, cryptoMod.encryptIndexPayload(masterKey, json));
+    const encrypted = await cryptoMod.encryptIndexPayloadAsync(masterKey, json);
+    await fs.promises.writeFile(filePath, encrypted);
     let caption = `${CHANNEL_MARK} rev ${json.rev}`;
     if (json.meta?.vault?.salt && json.meta?.vault?.scryptParams) {
       const kdfTag = Buffer.from(JSON.stringify({ s: json.meta.vault.salt, p: json.meta.vault.scryptParams })).toString('base64url');
@@ -48,7 +49,7 @@ TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, j
     return this._uploadAndPinIndex(filePath, ENC_INDEX_FILE_NAME, caption, oldMsgId);
   }
   const filePath = path.join(tmpDir, INDEX_FILE_NAME);
-  fs.writeFileSync(filePath, JSON.stringify(json));
+  await fs.promises.writeFile(filePath, JSON.stringify(json));
   return this._uploadAndPinIndex(filePath, INDEX_FILE_NAME, `${CHANNEL_MARK} índice rev ${json.rev}`, oldMsgId);
 };
 
@@ -78,7 +79,7 @@ TelegramStorage.prototype.findLatestIndex = async function (this: TelegramStorag
     const buf = Buffer.from(await this.client.downloadMedia(best, {}));
     if (cryptoMod.isEncryptedIndexPayload(buf)) {
       if (!masterKey) return { msgId: best.id, locked: true, rawBuf: buf, kdf };
-      return { msgId: best.id, data: cryptoMod.decryptIndexPayload(masterKey, buf), encrypted: true };
+      return { msgId: best.id, data: (await cryptoMod.decryptIndexPayloadAsync(masterKey, buf)) as IndexJson, encrypted: true };
     }
     try {
       return { msgId: best.id, data: JSON.parse(buf.toString('utf8')) as IndexJson, encrypted: false };

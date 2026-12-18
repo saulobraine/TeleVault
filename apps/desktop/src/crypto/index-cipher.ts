@@ -12,7 +12,12 @@ import {
 import type { IndexSlices } from './types';
 import type { IndexJson } from '../index-store';
 // Types are re-exported from index-store barrel
-import { compressIndexPayload, decompressIndexPayload } from '../compressed-index';
+import {
+  compressIndexPayload,
+  compressIndexPayloadAsync,
+  decompressIndexPayload,
+  decompressIndexPayloadAsync,
+} from '../compressed-index';
 
 const crypto = require('node:crypto') as typeof import('node:crypto');
 
@@ -37,6 +42,22 @@ export class IndexPayloadCipher {
     }
 
     const plain = compressIndexPayload(Buffer.from(jsonText, 'utf8'));
+    const salt = crypto.randomBytes(SALT_SIZE);
+    const iv = crypto.randomBytes(IV_SIZE);
+    const aad = Buffer.concat([INDEX_MAGIC, salt]);
+    const indexKey = IndexPayloadCipher.deriveIndexKey(mk, salt);
+
+    return IndexPayloadCipher._sealIndex(indexKey, salt, iv, aad, plain);
+  }
+
+  static async encryptIndexPayloadAsync(masterKey: Buffer | Uint8Array, jsonObj: unknown): Promise<Buffer> {
+    const mk = CryptoValidator.assertKey32(masterKey, 'masterKey');
+    const jsonText = JSON.stringify(jsonObj);
+    if (typeof jsonText !== 'string') {
+      throw new TypeError('jsonObj não é serializável em JSON');
+    }
+
+    const plain = await compressIndexPayloadAsync(Buffer.from(jsonText, 'utf8'));
     const salt = crypto.randomBytes(SALT_SIZE);
     const iv = crypto.randomBytes(IV_SIZE);
     const aad = Buffer.concat([INDEX_MAGIC, salt]);
@@ -72,6 +93,21 @@ export class IndexPayloadCipher {
     return IndexPayloadCipher._openIndex(indexKey, slices);
   }
 
+  static async decryptIndexPayloadAsync(masterKey: Buffer | Uint8Array, buf: unknown): Promise<IndexJson> {
+    const mk = CryptoValidator.assertKey32(masterKey, 'masterKey');
+    const data = CryptoValidator.toBuffer(buf, 'buf');
+    if (data.length < INDEX_HEADER_MIN) {
+      throw new Error('Payload de índice truncado');
+    }
+    if (!data.subarray(0, INDEX_MAGIC.length).equals(INDEX_MAGIC)) {
+      throw new Error('Cabeçalho de índice inválido (esperado TVLT1)');
+    }
+
+    const slices = IndexPayloadCipher._sliceIndexBuffer(data);
+    const indexKey = IndexPayloadCipher.deriveIndexKey(mk, slices.salt);
+    return IndexPayloadCipher._openIndexAsync(indexKey, slices);
+  }
+
   static _sliceIndexBuffer(data: Buffer): IndexSlices {
     let off = INDEX_MAGIC.length;
     const salt = data.subarray(off, off + SALT_SIZE);
@@ -95,9 +131,23 @@ export class IndexPayloadCipher {
       indexKey.fill(0);
     }
   }
+  static async _openIndexAsync(indexKey: Buffer, { iv, ct, tag, aad }: IndexSlices): Promise<IndexJson> {
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', indexKey, iv);
+      decipher.setAAD(aad);
+      decipher.setAuthTag(tag);
+      const plain = Buffer.concat([decipher.update(ct), decipher.final()]);
+      const decompressed = await decompressIndexPayloadAsync(plain);
+      return JSON.parse(decompressed.toString('utf8')) as IndexJson;
+    } finally {
+      indexKey.fill(0);
+    }
+  }
 }
 
 // Semantic English functions & compatibility aliases
 export const isEncryptedIndexPayload = IndexPayloadCipher.isEncryptedIndexPayload;
 export const encryptIndexPayload = IndexPayloadCipher.encryptIndexPayload;
+export const encryptIndexPayloadAsync = IndexPayloadCipher.encryptIndexPayloadAsync;
 export const decryptIndexPayload = IndexPayloadCipher.decryptIndexPayload;
+export const decryptIndexPayloadAsync = IndexPayloadCipher.decryptIndexPayloadAsync;

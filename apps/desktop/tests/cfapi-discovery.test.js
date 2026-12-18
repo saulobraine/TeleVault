@@ -16,7 +16,7 @@ test('runBootDiscovery faz fallback para runThreeWayWalk e salva journal quando 
   const journalPath = path.join(dir, 'cfapi-sync-journal.db');
   const journal = new SyncJournalStore(journalPath);
   journal.setJournalMeta('old-journal-id', 100);
-  journal.save();
+  journal.saveSync();
 
   const created = [];
   const usnError = new Error('FSCTL_QUERY_USN_JOURNAL: Função incorreta. (0x80070001)');
@@ -50,6 +50,7 @@ test('runBootDiscovery faz fallback para runThreeWayWalk e salva journal quando 
     onPinChange: async () => {},
   });
 
+  await journal.flush();
   assert.deepEqual(created, ['Docs/pendente.pdf']);
   assert.equal(fs.existsSync(journalPath), true);
 });

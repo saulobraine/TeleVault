@@ -12,7 +12,7 @@ const ROOT = path.resolve(__dirname, '..');
 const CONFIG_STORE = path.join(ROOT, 'src', 'main', 'config-store.js');
 const { OptionsManager } = require('../src/engine/options-manager');
 
-function withMockedElectron(encryptionAvailable, fn) {
+async function withMockedElectron(encryptionAvailable, fn) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-bot-userdata-'));
   const mockElectron = {
     app: { getPath: () => userData },
@@ -29,7 +29,7 @@ function withMockedElectron(encryptionAvailable, fn) {
   };
   delete require.cache[CONFIG_STORE];
   try {
-    return fn({ userData, store: require(CONFIG_STORE) });
+    return await fn({ userData, store: require(CONFIG_STORE) });
   } finally {
     Module._load = origLoad;
     delete require.cache[CONFIG_STORE];
@@ -229,11 +229,12 @@ function createOptionsViewHarness() {
   };
 }
 
-test('config-store cifra botTokens em botTokensEnc com safeStorage e nao grava em claro', () => {
-  withMockedElectron(true, ({ userData, store }) => {
+test('config-store cifra botTokens em botTokensEnc com safeStorage e nao grava em claro', async () => {
+  await withMockedElectron(true, async ({ userData, store }) => {
     const file = path.join(userData, 'config.json');
     const tokens = ['111111:ABC_SECRET_ONE', '222222:DEF_SECRET_TWO'];
     store.saveConfig({ file, data: { apiId: '1', botTokens: tokens } });
+    await store.flushConfigSaves();
 
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(raw.botTokens, undefined, 'botTokens nao pode ser gravado em claro com safeStorage ativo');
@@ -244,7 +245,7 @@ test('config-store cifra botTokens em botTokensEnc com safeStorage e nao grava e
     assert.equal(loaded.data.botTokensEnc, undefined);
   });
 
-  withMockedElectron(false, ({ userData, store }) => {
+  await withMockedElectron(false, async ({ userData, store }) => {
     const file = path.join(userData, 'config.json');
     const blob = Buffer.from('enc:["333:SECRET"]', 'utf8').toString('base64');
     fs.writeFileSync(file, JSON.stringify({ botTokensEnc: blob }));
@@ -254,6 +255,7 @@ test('config-store cifra botTokens em botTokensEnc com safeStorage e nao grava e
     assert.equal(loaded.data.botTokensEnc, blob);
 
     store.saveConfig({ file, data: loaded.data });
+    await store.flushConfigSaves();
     const rewritten = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(rewritten.botTokensEnc, blob);
   });

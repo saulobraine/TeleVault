@@ -71,7 +71,10 @@ async function setup(t, { base, local, flag }) {
     emit: () => {},
     audit: (type, detail, meta) => audits.push({ type, detail, meta }),
   });
-  if (base) coordinator.writeBase(doc(base.nodes, base.rev, base.meta));
+  if (base) {
+    coordinator.writeBase(doc(base.nodes, base.rev, base.meta));
+    await coordinator.flushBase();
+  }
   return { dir, index, cfg, saved, logs, audits, coordinator };
 }
 

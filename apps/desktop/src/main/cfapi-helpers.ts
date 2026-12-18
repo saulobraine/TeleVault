@@ -173,7 +173,11 @@ export function createSidecarPlaceholderOps(syncRootPath: string, send: SidecarS
     copyToConflict: async (relPath, conflictPath) => {
       const src = path.join(syncRootPath, relPath);
       const dst = path.join(syncRootPath, conflictPath);
-      if (fs.existsSync(src)) fs.copyFileSync(src, dst);
+      try {
+        await fs.promises.copyFile(src, dst);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+      }
     },
   };
 }

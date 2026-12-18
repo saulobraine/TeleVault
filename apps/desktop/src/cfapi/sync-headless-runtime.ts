@@ -868,8 +868,11 @@ export async function openRegularFile(canonicalRoot: string, absPath: string): P
       throw new HeadlessSyncBlockedError('local-file-identity-changed');
     }
     identity = { dev: Number(after.dev), ino: Number(after.ino), size: after.size, mtimeMs: Number(after.mtimeMs) };
-    // Stream from the already-opened fd: the path is never reopened here.
-    stream = fs.createReadStream(absPath, { fd: handle.fd, autoClose: true, start: 0 });
+    // Stream from the already-opened handle: the path is never reopened here.
+    // Passing the FileHandle itself (not handle.fd) hands ownership of the close
+    // to the stream; with a bare fd the FileHandle object is never closed and
+    // Node reports "FileHandle closed during garbage collection" as an error.
+    stream = fs.createReadStream(absPath, { fd: handle, autoClose: true, start: 0 });
   } catch (error) {
     await handle.close().catch(() => {});
     throw error;

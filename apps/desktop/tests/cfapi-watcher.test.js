@@ -104,6 +104,38 @@ test('pairer: consumeRemoval is single-shot so a delete cannot escape later', ()
   assert.equal(pairer.consumeRemoval('/root/dirA/a.txt'), false);
 });
 
+test('pairer: a held arrival is claimed by a late removal and becomes one rename', () => {
+  const pairer = new RenamePairer(250);
+  pairer.seed(['/root/dirA/a.txt']);
+  // Arrival in dirB is observed before the removal in dirA.
+  assert.deepEqual(pairer.classifyArrival('/root/dirB/a.txt', 100), { from: null, wasKnown: false });
+  assert.equal(pairer.hasRenameCandidate('/root/dirB/a.txt'), true);
+  pairer.holdArrival('/root/dirB/a.txt', 100);
+  assert.equal(pairer.recordRemoval('/root/dirA/a.txt', 180), '/root/dirB/a.txt');
+  // Claimed: the release timer must not emit a create, and no delete stays pending.
+  assert.equal(pairer.releaseArrival('/root/dirB/a.txt'), false);
+  assert.equal(pairer.isRemovalPending('/root/dirA/a.txt'), false);
+});
+
+test('pairer: a held arrival outside the window or in an unrelated tree is not claimed', () => {
+  const expired = new RenamePairer(50);
+  expired.seed(['/root/dirA/a.txt']);
+  expired.classifyArrival('/root/dirB/a.txt', 100);
+  expired.holdArrival('/root/dirB/a.txt', 100);
+  assert.equal(expired.recordRemoval('/root/dirA/a.txt', 400), null);
+  assert.equal(expired.isRemovalPending('/root/dirA/a.txt'), true);
+
+  const unrelated = new RenamePairer(250);
+  unrelated.seed(['/root/x/deep/a.txt']);
+  assert.equal(unrelated.hasRenameCandidate('/root/y/other/a.txt'), false);
+});
+
+test('pairer: no rename candidate means the create is never held', () => {
+  const pairer = new RenamePairer(250);
+  pairer.seed(['/root/dirA/other.txt']);
+  assert.equal(pairer.hasRenameCandidate('/root/dirB/a.txt'), false);
+});
+
 // ---- SyncRootWatcher: cross-directory rename ---------------------------
 
 test('watcher: cross-directory rename emits rename and no delete for the old path', async () => {

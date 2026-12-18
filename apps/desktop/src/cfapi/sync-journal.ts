@@ -60,6 +60,8 @@ export class SyncJournalStore {
   private _journalId: string | null = null;
   private _lastUsn = 0;
   private readonly _entries = new Map<string, SyncJournalEntry>();
+  private _saveChain: Promise<void> = Promise.resolve();
+  private _saveDirty = false;
 
   constructor(filePath: string) {
     this._filePath = filePath;
@@ -141,7 +143,38 @@ export class SyncJournalStore {
     this._entries.delete(normalizeRelPath(relPath));
   }
 
-  save(): void {
+  save(): Promise<void> {
+    this._saveDirty = true;
+    const run = this._saveChain
+      .then(async () => {
+        if (!this._saveDirty) return;
+        this._saveDirty = false;
+        // Snapshot at write time so a later save() coalesced into this run is not lost.
+        const snapshot: SyncJournalSnapshot = {
+          journalId: this._journalId,
+          lastUsn: this._lastUsn,
+          entries: Object.fromEntries(this._entries.entries()),
+        };
+        const dir = path.dirname(this._filePath);
+        await fs.promises.mkdir(dir, { recursive: true });
+        const tmpPath = `${this._filePath}.${process.pid}.${Date.now()}.tmp`;
+        await fs.promises.writeFile(tmpPath, JSON.stringify(snapshot, null, 2), { mode: 0o600 });
+        await fs.promises.rename(tmpPath, this._filePath);
+      })
+      .catch(() => {});
+    this._saveChain = run;
+    return run;
+  }
+
+  async flush(): Promise<void> {
+    for (;;) {
+      const chain = this._saveChain;
+      await chain;
+      if (chain === this._saveChain && !this._saveDirty) return;
+    }
+  }
+
+  saveSync(): void {
     const dir = path.dirname(this._filePath);
     fs.mkdirSync(dir, { recursive: true });
     const snapshot: SyncJournalSnapshot = {
@@ -152,6 +185,21 @@ export class SyncJournalStore {
     const tmpPath = `${this._filePath}.${process.pid}.${Date.now()}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(snapshot, null, 2), { mode: 0o600 });
     fs.renameSync(tmpPath, this._filePath);
+  }
+
+  async loadAsync(): Promise<void> {
+    try {
+      const raw = await fs.promises.readFile(this._filePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<SyncJournalSnapshot>;
+      this._journalId = typeof parsed.journalId === 'string' ? parsed.journalId : null;
+      this._lastUsn = typeof parsed.lastUsn === 'number' ? parsed.lastUsn : 0;
+      if (!parsed.entries || typeof parsed.entries !== 'object') return;
+      for (const [key, value] of Object.entries(parsed.entries)) {
+        if (isValidJournalEntry(value)) this._entries.set(normalizeRelPath(key), value);
+      }
+    } catch {
+      // Corrupt or unreadable journal starts clean; next boot discovery reconciles.
+    }
   }
 
   private _load(): void {

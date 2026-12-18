@@ -4,10 +4,12 @@
 import { app } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as util from 'util';
 import * as brand from '../brand';
 
 const REG_VALUE_NAME = brand.appId; // 'com.televault.app' — stable across versions
 const DESKTOP_ENTRY_NAME = 'televault.desktop';
+const REG_TIMEOUT_MS = 3000;
 
 export interface AutoStartState {
   enabled: boolean;
@@ -15,22 +17,33 @@ export interface AutoStartState {
   error?: string;
 }
 
-type ExecSyncFn = (command: string, options?: { encoding?: BufferEncoding; windowsHide?: boolean }) => string | Buffer;
+type ExecFileFn = (
+  file: string,
+  args: string[],
+  options?: { encoding?: BufferEncoding; windowsHide?: boolean; timeout?: number },
+) => Promise<{ stdout: string | Buffer; stderr?: string | Buffer }>;
 
 export class AutoStartService {
   private readonly _linuxAutostartDir: string;
   private readonly _desktopFilePath: string;
   private readonly _log: (line: string) => void;
-  private readonly _execSync?: ExecSyncFn;
+  private readonly _execFile?: ExecFileFn;
 
-  constructor(log?: (line: string) => void, execSyncFn?: ExecSyncFn) {
+  constructor(log?: (line: string) => void, execFileFn?: ExecFileFn) {
     this._linuxAutostartDir = path.join(app.getPath('home'), '.config', 'autostart');
     this._desktopFilePath = path.join(this._linuxAutostartDir, DESKTOP_ENTRY_NAME);
     this._log = log ?? (() => undefined);
-    this._execSync = execSyncFn;
+    this._execFile = execFileFn;
   }
 
-  getState(): AutoStartState {
+  private _getExecFile(): ExecFileFn {
+    if (this._execFile) return this._execFile;
+    const cp = require('node:child_process');
+    const execFileAsync = util.promisify(cp.execFile) as ExecFileFn;
+    return (file, args, opts) => execFileAsync(file, args, opts);
+  }
+
+  async getState(): Promise<AutoStartState> {
     if (process.platform === 'win32') {
       return this._getWin32State();
     }
@@ -40,7 +53,7 @@ export class AutoStartService {
     return { enabled: false, error: 'Plataforma não suportada para auto-início.' };
   }
 
-  apply(enabled: boolean): { ok: boolean; error?: string } {
+  async apply(enabled: boolean): Promise<{ ok: boolean; error?: string }> {
     // Gate do contrato (era do wrapper IPC removido em 2026-12-11): so o
     // booleano true liga; qualquer outro valor desliga. Assinatura mantem
     // boolean, o runtime aceita o que o chamador passar (testes usam string).
@@ -54,25 +67,33 @@ export class AutoStartService {
     return { ok: false, error: 'Plataforma não suportada para auto-início.' };
   }
 
-  private _getWin32State(): AutoStartState {
-    const exec: ExecSyncFn = this._execSync ?? ((cmd, opts) => require('child_process').execSync(cmd, opts));
+  private async _getWin32State(): Promise<AutoStartState> {
+    const exec = this._getExecFile();
     let enabled = false;
     try {
       const key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run`;
-      const output = String(exec(`reg query "${key}" /v "${REG_VALUE_NAME}"`, { encoding: 'utf8', windowsHide: true }));
-      enabled = output.includes(REG_VALUE_NAME);
+      const { stdout } = await exec('reg.exe', ['query', key, '/v', REG_VALUE_NAME], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: REG_TIMEOUT_MS,
+      });
+      enabled = String(stdout).includes(REG_VALUE_NAME);
     } catch {
       enabled = false;
     }
-    const blockedByWindows = enabled ? this._isWin32StartupBlocked(exec) : false;
+    const blockedByWindows = enabled ? await this._isWin32StartupBlocked(exec) : false;
     return { enabled, blockedByWindows };
   }
 
-  private _isWin32StartupBlocked(exec: ExecSyncFn): boolean {
+  private async _isWin32StartupBlocked(exec: ExecFileFn): Promise<boolean> {
     try {
       const approvedKey = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run`;
-      const output = String(exec(`reg query "${approvedKey}" /v "${REG_VALUE_NAME}"`, { encoding: 'utf8', windowsHide: true }));
-      const match = /REG_BINARY\s+([0-9a-fA-F]+)/i.exec(output);
+      const { stdout } = await exec('reg.exe', ['query', approvedKey, '/v', REG_VALUE_NAME], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: REG_TIMEOUT_MS,
+      });
+      const match = /REG_BINARY\s+([0-9a-fA-F]+)/i.exec(String(stdout));
       if (!match) return false;
       const firstByte = parseInt(match[1].slice(0, 2), 16);
       // Windows StartupApproved uses 0x02 (even) for enabled and 0x03 (odd) for disabled by user/OS.
@@ -82,16 +103,23 @@ export class AutoStartService {
     }
   }
 
-  private _applyWin32(enabled: boolean): { ok: boolean; error?: string } {
-    const exec: ExecSyncFn = this._execSync ?? ((cmd, opts) => require('child_process').execSync(cmd, opts));
+  private async _applyWin32(enabled: boolean): Promise<{ ok: boolean; error?: string }> {
+    const exec = this._getExecFile();
     try {
       const key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run`;
       if (enabled) {
         const exePath = process.execPath;
-        exec(`reg add "${key}" /v "${REG_VALUE_NAME}" /t REG_SZ /d "\\"${exePath}\\" --oculto" /f`, { windowsHide: true });
+        await exec(
+          'reg.exe',
+          ['add', key, '/v', REG_VALUE_NAME, '/t', 'REG_SZ', '/d', `"${exePath}" --oculto`, '/f'],
+          { windowsHide: true, timeout: REG_TIMEOUT_MS },
+        );
         return { ok: true };
       }
-      exec(`reg delete "${key}" /v "${REG_VALUE_NAME}" /f`, { windowsHide: true });
+      await exec('reg.exe', ['delete', key, '/v', REG_VALUE_NAME, '/f'], {
+        windowsHide: true,
+        timeout: REG_TIMEOUT_MS,
+      });
       return { ok: true };
     } catch (err) {
       this._log('autoStart Win32: ' + String(err));
@@ -99,18 +127,19 @@ export class AutoStartService {
     }
   }
 
-  private _getLinuxState(): { enabled: boolean; error?: string } {
+  private async _getLinuxState(): Promise<{ enabled: boolean; error?: string }> {
     try {
-      return { enabled: fs.existsSync(this._desktopFilePath) };
+      await fs.promises.access(this._desktopFilePath);
+      return { enabled: true };
     } catch {
       return { enabled: false };
     }
   }
 
-  private _applyLinux(enabled: boolean): { ok: boolean; error?: string } {
+  private async _applyLinux(enabled: boolean): Promise<{ ok: boolean; error?: string }> {
     try {
       if (enabled) {
-        fs.mkdirSync(this._linuxAutostartDir, { recursive: true });
+        await fs.promises.mkdir(this._linuxAutostartDir, { recursive: true });
         const exePath = process.execPath;
         const content = `[Desktop Entry]
 Type=Application
@@ -120,11 +149,13 @@ Icon=televault
 Comment=Iniciar ${brand.appName} automaticamente no login
 X-GNOME-Autostart-enabled=true
 `;
-        fs.writeFileSync(this._desktopFilePath, content, 'utf8');
+        await fs.promises.writeFile(this._desktopFilePath, content, 'utf8');
         return { ok: true };
       }
-      if (fs.existsSync(this._desktopFilePath)) {
-        fs.unlinkSync(this._desktopFilePath);
+      try {
+        await fs.promises.unlink(this._desktopFilePath);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
       }
       return { ok: true };
     } catch (err) {

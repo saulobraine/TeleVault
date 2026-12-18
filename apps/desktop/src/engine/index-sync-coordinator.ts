@@ -57,6 +57,8 @@ export class IndexSyncCoordinator {
   missingMedia: Record<string, unknown> | null;
   mergeBlocked: { paths: string[]; at: number } | null;
   folderErrors: FolderErrorRegistry;
+  private _baseCache: IndexJson | null | undefined;
+  private _writeBaseChain: Promise<void>;
 
   constructor(deps: IndexSyncCoordinatorDeps) {
     this.deps = deps;
@@ -66,6 +68,8 @@ export class IndexSyncCoordinator {
     this.missingMedia = null;
     this.mergeBlocked = null;
     this.folderErrors = new FolderErrorRegistry();
+    this._baseCache = undefined;
+    this._writeBaseChain = Promise.resolve();
   }
 
   baseIndexPath(): string {
@@ -73,17 +77,39 @@ export class IndexSyncCoordinator {
   }
 
   readBase(): IndexJson | null {
+    if (this._baseCache !== undefined) return this._baseCache;
     try {
-      return JSON.parse(fs.readFileSync(this.baseIndexPath(), 'utf8')) as IndexJson;
+      this._baseCache = JSON.parse(fs.readFileSync(this.baseIndexPath(), 'utf8')) as IndexJson;
+      return this._baseCache;
     } catch {
+      this._baseCache = null;
+      return null;
+    }
+  }
+
+  async readBaseAsync(): Promise<IndexJson | null> {
+    if (this._baseCache !== undefined) return this._baseCache;
+    try {
+      const raw = await fs.promises.readFile(this.baseIndexPath(), 'utf8');
+      this._baseCache = JSON.parse(raw) as IndexJson;
+      return this._baseCache;
+    } catch {
+      this._baseCache = null;
       return null;
     }
   }
 
   writeBase(json: IndexJson): void {
-    try {
-      fs.writeFileSync(this.baseIndexPath(), JSON.stringify(json));
-    } catch {}
+    this._baseCache = json;
+    const filePath = this.baseIndexPath();
+    const payload = JSON.stringify(json);
+    this._writeBaseChain = this._writeBaseChain
+      .then(() => fs.promises.writeFile(filePath, payload))
+      .catch(() => {});
+  }
+
+  async flushBase(): Promise<void> {
+    await this._writeBaseChain;
   }
 
   folderChaveForPath(filePath: string): string {

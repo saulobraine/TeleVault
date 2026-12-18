@@ -222,9 +222,49 @@ export function saveConfig(store: ConfigStore): void {
     continue;
   }
 
-  const tmp = `${store.file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(output, null, 2));
-  fs.renameSync(tmp, store.file);
+  const payload = JSON.stringify(output, null, 2);
+  const existing = pendingConfigWrites.get(store.file);
+  if (existing) {
+    existing.payload = payload;
+    existing.dirty = true;
+    existing.chain = existing.chain.then(() => drainConfigWrite(store.file)).catch(() => {});
+  } else {
+    const entry = { payload, dirty: true, chain: Promise.resolve() };
+    pendingConfigWrites.set(store.file, entry);
+    entry.chain = drainConfigWrite(store.file).catch(() => {});
+  }
+}
+
+const pendingConfigWrites = new Map<string, { payload: string; chain: Promise<void>; dirty: boolean }>();
+
+async function drainConfigWrite(file: string): Promise<void> {
+  const entry = pendingConfigWrites.get(file);
+  if (!entry) return;
+  while (entry.dirty) {
+    entry.dirty = false;
+    const payload = entry.payload;
+    const tmp = `${file}.tmp`;
+    await fs.promises.writeFile(tmp, payload);
+    await fs.promises.rename(tmp, file);
+  }
+}
+
+export async function flushConfigSaves(): Promise<void> {
+  await Promise.all([...pendingConfigWrites.values()].map((e) => e.chain));
+}
+
+export function flushConfigSavesSync(): void {
+  for (const [file, entry] of pendingConfigWrites.entries()) {
+    if (!entry.dirty) continue;
+    entry.dirty = false;
+    try {
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(tmp, entry.payload);
+      fs.renameSync(tmp, file);
+    } catch {
+      // Best-effort flush on exit
+    }
+  }
 }
 
 export function getConfigPath(dataDir: string): string {

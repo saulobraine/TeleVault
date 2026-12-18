@@ -83,7 +83,7 @@ test('boot: novo/modificado/movido/removido local entram sozinhos na fila apos d
     localFileId: 'loc-deleted', lastUsn: 0, localMtimeMs: 100, pinState: 'unspecified',
     hydrated: true, inSync: true, lastError: null, conflictOrigin: null,
   });
-  journal.save();
+  journal.saveSync();
 
   // Remote index knows edited/moved-from/deleted, not new/moved-to.
   const indexStore = {
@@ -139,7 +139,7 @@ test('boot: probe inconclusivo no discovery nao enterra o pendente no baseline d
   fs.writeFileSync(path.join(root, 'deferred.txt'), 'deferred payload');
 
   const journal = new SyncJournalStore(path.join(root, 'journal.json'));
-  journal.save();
+  journal.saveSync();
 
   const calls = { uploads: [], deletes: [], renames: [], conflicts: [], logs: [] };
   const lifecycle = makeLifecycle(root, calls);
