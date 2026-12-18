@@ -36,6 +36,50 @@ fn start_next_dispatches_transfers_in_enqueue_order() {
 }
 
 #[test]
+fn start_available_respects_concurrency_limit_and_fifo_order() {
+    let mut queue = TransferQueue::new(3);
+    for id in ["first", "second", "third", "fourth"] {
+        queue.enqueue(id, TransferDirection::Upload, 100).unwrap();
+    }
+
+    let started = queue.start_available(2).unwrap();
+    assert_eq!(
+        started
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        ["first", "second"]
+    );
+    assert_eq!(queue.start_available(2).unwrap().len(), 0);
+
+    queue.complete("first").unwrap_err();
+    queue.update_progress("first", 100).unwrap();
+    queue.complete("first").unwrap();
+    let next = queue.start_available(2).unwrap();
+    assert_eq!(
+        next.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+        ["third"]
+    );
+}
+
+#[test]
+fn paused_transfers_keep_their_worker_slot_until_resumed_or_cancelled() {
+    let mut queue = TransferQueue::new(3);
+    queue
+        .enqueue("active", TransferDirection::Upload, 100)
+        .unwrap();
+    queue
+        .enqueue("waiting", TransferDirection::Upload, 100)
+        .unwrap();
+    queue.start("active").unwrap();
+    queue.pause("active").unwrap();
+
+    assert!(queue.start_available(1).unwrap().is_empty());
+    queue.cancel("active").unwrap();
+    assert_eq!(queue.start_available(1).unwrap()[0].id, "waiting");
+}
+
+#[test]
 fn progress_is_monotonic_and_cannot_exceed_total_bytes() {
     let mut queue = TransferQueue::new(3);
     queue

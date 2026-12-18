@@ -121,6 +121,39 @@ impl TransferQueue {
         self.start(&id).map(Some)
     }
 
+    /// Starts FIFO-ordered queued transfers until the active worker limit is reached.
+    /// Paused transfers retain their slots so a pause cannot silently oversubscribe
+    /// the transport when the transfer is resumed.
+    pub fn start_available(&mut self, max_concurrent: usize) -> CoreResult<Vec<TransferRecord>> {
+        if max_concurrent == 0 {
+            return Ok(Vec::new());
+        }
+        let active = self
+            .records
+            .values()
+            .filter(|record| {
+                matches!(
+                    record.status,
+                    TransferStatus::Running | TransferStatus::Paused
+                )
+            })
+            .count();
+        let available = max_concurrent.saturating_sub(active);
+        let mut queued: Vec<(u64, String)> = self
+            .records
+            .values()
+            .filter(|record| record.status == TransferStatus::Queued)
+            .map(|record| (record.sequence, record.id.clone()))
+            .collect();
+        queued.sort_by_key(|(sequence, _)| *sequence);
+        let queued: Vec<String> = queued
+            .into_iter()
+            .take(available)
+            .map(|(_, id)| id)
+            .collect();
+        queued.iter().map(|id| self.start(id)).collect()
+    }
+
     pub fn start(&mut self, id: &str) -> CoreResult<TransferRecord> {
         let record = self.record_mut(id)?;
         require_status(record, &[TransferStatus::Queued])?;
