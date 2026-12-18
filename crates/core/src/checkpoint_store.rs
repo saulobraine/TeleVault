@@ -3,6 +3,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use fs2::FileExt;
 use sha2::{Digest, Sha256};
 
 use crate::{CoreError, CoreErrorCode, CoreResult, TransferQueue};
@@ -41,9 +42,10 @@ impl TransferCheckpointStore {
         })
     }
 
-    /// Appends a durable snapshot. Use exactly one store instance as writer
-    /// and ensure no other process writes the same journal concurrently.
+    /// Appends a durable snapshot while holding the journal's interprocess lock.
+    /// All readers and writers must use this store protocol.
     pub fn save(&self, queue: &TransferQueue) -> CoreResult<()> {
+        let _process_lock = self.acquire_process_lock(true)?;
         let _guard = self.writer.lock().map_err(|_| storage_error_message())?;
         let (valid_len, _) = self.scan()?;
         let payload = queue.to_json()?.into_bytes();
@@ -81,8 +83,26 @@ impl TransferCheckpointStore {
 
     /// Returns the most recent complete, validated snapshot, if one exists.
     pub fn load(&self) -> CoreResult<Option<TransferQueue>> {
+        let _process_lock = self.acquire_process_lock(false)?;
         let _guard = self.writer.lock().map_err(|_| storage_error_message())?;
         self.scan().map(|(_, latest)| latest)
+    }
+
+    fn acquire_process_lock(&self, exclusive: bool) -> CoreResult<File> {
+        let lock_path = lock_path(&self.path);
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(lock_path)
+            .map_err(storage_error)?;
+        if exclusive {
+            FileExt::lock_exclusive(&lock).map_err(storage_error)?;
+        } else {
+            FileExt::lock_shared(&lock).map_err(storage_error)?;
+        }
+        Ok(lock)
     }
 
     fn scan(&self) -> CoreResult<(u64, Option<TransferQueue>)> {
@@ -141,6 +161,12 @@ impl TransferCheckpointStore {
 
         Ok((offset as u64, latest))
     }
+}
+
+fn lock_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".lock");
+    PathBuf::from(name)
 }
 
 fn invalid_checkpoint() -> CoreError {

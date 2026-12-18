@@ -6,6 +6,13 @@ use televault_core::{TransferCheckpointStore, TransferDirection, TransferQueue, 
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+fn cleanup(path: &PathBuf) {
+    let _ = fs::remove_file(path);
+    let mut lock_path = path.as_os_str().to_os_string();
+    lock_path.push(".lock");
+    let _ = fs::remove_file(lock_path);
+}
+
 fn temp_path() -> PathBuf {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
@@ -20,7 +27,7 @@ fn empty_journal_has_no_recoverable_snapshot() {
     let store = TransferCheckpointStore::open(&path).unwrap();
     assert!(store.load().unwrap().is_none());
     drop(store);
-    fs::remove_file(path).unwrap();
+    cleanup(&path);
 }
 
 #[test]
@@ -43,7 +50,7 @@ fn journal_round_trip_and_append_preserve_latest_snapshot() {
     assert_eq!(record.transferred_bytes, 40);
 
     drop(store);
-    fs::remove_file(path).unwrap();
+    cleanup(&path);
 }
 
 #[test]
@@ -82,7 +89,7 @@ fn journal_ignores_incomplete_tail_and_recovers_last_durable_snapshot() {
     );
 
     drop(store);
-    fs::remove_file(path).unwrap();
+    cleanup(&path);
 }
 
 #[test]
@@ -105,5 +112,40 @@ fn journal_rejects_corruption_in_a_complete_record() {
     assert!(store.load().is_err());
 
     drop(store);
-    fs::remove_file(path).unwrap();
+    cleanup(&path);
+}
+
+#[test]
+fn independent_store_instances_serialize_concurrent_writers() {
+    let path = temp_path();
+    let first = std::sync::Arc::new(TransferCheckpointStore::open(&path).unwrap());
+    let second = std::sync::Arc::new(TransferCheckpointStore::open(&path).unwrap());
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+    let mut workers = Vec::new();
+
+    for (store, id) in [(first.clone(), "first"), (second.clone(), "second")] {
+        let barrier = barrier.clone();
+        workers.push(std::thread::spawn(move || {
+            let mut queue = TransferQueue::new(2);
+            queue.enqueue(id, TransferDirection::Upload, 100).unwrap();
+            queue.start(id).unwrap();
+            barrier.wait();
+            for progress in (1..=20).map(|step| step * 5) {
+                queue.update_progress(id, progress).unwrap();
+                store.save(&queue).unwrap();
+            }
+        }));
+    }
+
+    barrier.wait();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+
+    let restored = first.load().unwrap().unwrap();
+    assert!(restored.get("first").is_some() || restored.get("second").is_some());
+    assert!(fs::metadata(&path).unwrap().len() > 0);
+    drop(first);
+    drop(second);
+    cleanup(&path);
 }
