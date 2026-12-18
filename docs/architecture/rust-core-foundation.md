@@ -164,3 +164,15 @@ Implementado no mesmo módulo de domínio:
 14. Cutover por capacidade, nunca por reescrita simultânea.
 
 Cada etapa exige testes de regressão, comparação com o backend TypeScript e gate explícito antes de remover a implementação anterior.
+
+
+### 9.3 Primeira superfície de controle N-API para transportes
+
+Implementado em `crates/node/src/lib.rs`:
+- `NativeTransferControl` encapsula o `TransferControl` do domínio Rust e expõe `pause()`, `resume()`, `cancel()`, `isCancelled()` e `waitUntilRunning()` pelo N-API.
+- A API preserva a semântica terminal de cancelamento: depois de cancelar, pause/resume são rejeitados e waiters são acordados.
+- `apps/desktop/src/native/rust-core.ts` declara e valida o novo export obrigatório. O smoke test N-API exercita o ciclo pause/resume/cancel quando executado no runner Windows/MSVC.
+- `apps/desktop/src/native/telegram-transfer-control.ts` adapta o handle para os callbacks `isCancelled` e `waitIfPaused` já consumidos pelos workers GramJS. O adaptador não inicia uploads nem altera a seleção de bot/DC.
+- Testes Rust verificam bloqueio durante pause, wake-up no resume e cancelamento terminal. Testes TypeScript verificam o mapeamento dos callbacks e propagação do erro de cancelamento.
+
+**Limite atual:** a superfície de controle já existe no N-API, mas ainda não é criada/gerenciada por um `NativeTransferExecutor`; o adaptador GramJS ainda não é invocado pelo fluxo de produção. O próximo gate é expor a fila/journal e o executor com transporte JS assíncrono, incluindo propagação de erros e confirmação por parte com backpressure. O smoke N-API real ainda depende de build e execução no Windows x64 MSVC.
