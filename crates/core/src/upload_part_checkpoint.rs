@@ -1,6 +1,11 @@
 use std::collections::BTreeSet;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{CoreError, CoreErrorCode, CoreResult};
 
@@ -121,6 +126,139 @@ fn invalid_part_checkpoint() -> CoreError {
     )
 }
 
+/// Atomic, interprocess-coordinated storage for Telegram part checkpoints.
+/// File naming matches the TypeScript store's SHA-256(fileId|ownerId|dcId) convention.
+pub struct UploadPartCheckpointStore {
+    directory: PathBuf,
+}
+
+impl UploadPartCheckpointStore {
+    pub fn new(directory: impl AsRef<Path>) -> Self {
+        Self {
+            directory: directory.as_ref().to_path_buf(),
+        }
+    }
+
+    pub fn file_path_for(
+        &self,
+        file_id: &str,
+        owner_id: Option<&str>,
+        dc_id: Option<u32>,
+    ) -> PathBuf {
+        let scope = if owner_id.is_some() || dc_id.is_some() {
+            format!(
+                "{}|{}|{}",
+                file_id,
+                owner_id.unwrap_or(""),
+                dc_id.map(|value| value.to_string()).unwrap_or_default()
+            )
+        } else {
+            file_id.to_owned()
+        };
+        let digest = Sha256::digest(scope.as_bytes());
+        self.directory.join(format!("{:x}.part-cp.json", digest))
+    }
+
+    pub fn save(&self, checkpoint: &UploadPartCheckpoint) -> CoreResult<()> {
+        checkpoint.validate()?;
+        fs::create_dir_all(&self.directory).map_err(storage_error)?;
+        let path = self.file_path_for(
+            &checkpoint.file_id,
+            checkpoint.owner_id.as_deref(),
+            checkpoint.dc_id,
+        );
+        let _lock = open_lock(&path, true)?;
+        let payload = checkpoint.to_json()?;
+        let mut temporary =
+            tempfile::NamedTempFile::new_in(&self.directory).map_err(storage_error)?;
+        temporary
+            .write_all(payload.as_bytes())
+            .map_err(storage_error)?;
+        temporary.as_file().sync_all().map_err(storage_error)?;
+        temporary
+            .persist(&path)
+            .map_err(|error| storage_error(error.error))?;
+        sync_parent_directory(&self.directory)?;
+        Ok(())
+    }
+
+    pub fn load(
+        &self,
+        file_id: &str,
+        owner_id: Option<&str>,
+        dc_id: Option<u32>,
+    ) -> CoreResult<Option<UploadPartCheckpoint>> {
+        let path = self.file_path_for(file_id, owner_id, dc_id);
+        if !self.directory.exists() {
+            return Ok(None);
+        }
+        let _lock = open_lock(&path, false)?;
+        let payload = match fs::read_to_string(&path) {
+            Ok(payload) => payload,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(storage_error(error)),
+        };
+        UploadPartCheckpoint::from_json(&payload).map(Some)
+    }
+
+    pub fn remove(
+        &self,
+        file_id: &str,
+        owner_id: Option<&str>,
+        dc_id: Option<u32>,
+    ) -> CoreResult<()> {
+        let path = self.file_path_for(file_id, owner_id, dc_id);
+        if !self.directory.exists() {
+            return Ok(());
+        }
+        let _lock = open_lock(&path, true)?;
+        match fs::remove_file(&path) {
+            Ok(()) => sync_parent_directory(&self.directory),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(storage_error(error)),
+        }
+    }
+}
+
+fn open_lock(path: &Path, exclusive: bool) -> CoreResult<File> {
+    let mut lock_name = path.as_os_str().to_os_string();
+    lock_name.push(".lock");
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(PathBuf::from(lock_name))
+        .map_err(storage_error)?;
+    if exclusive {
+        FileExt::lock_exclusive(&lock).map_err(storage_error)?;
+    } else {
+        FileExt::lock_shared(&lock).map_err(storage_error)?;
+    }
+    Ok(lock)
+}
+
+fn sync_parent_directory(directory: &Path) -> CoreResult<()> {
+    #[cfg(unix)]
+    {
+        File::open(directory)
+            .and_then(|file| file.sync_all())
+            .map_err(storage_error)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = directory;
+        Ok(())
+    }
+}
+
+fn storage_error(error: std::io::Error) -> CoreError {
+    CoreError::new(
+        CoreErrorCode::Internal,
+        format!("Upload part checkpoint storage failed: {error}"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,6 +272,53 @@ mod tests {
             owner_id: Some("bot-42".into()),
             dc_id: Some(4),
         }
+    }
+
+    #[test]
+    fn atomic_store_round_trips_and_removes_scoped_checkpoint() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = UploadPartCheckpointStore::new(directory.path());
+        let checkpoint = UploadPartCheckpoint::new(&target(), [0, 3, 7], 100).unwrap();
+
+        store.save(&checkpoint).unwrap();
+        let updated = UploadPartCheckpoint::new(&target(), [1, 4, 7], 200).unwrap();
+        store.save(&updated).unwrap();
+        let loaded = store
+            .load("123456789", Some("bot-42"), Some(4))
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded, updated);
+
+        store.remove("123456789", Some("bot-42"), Some(4)).unwrap();
+        assert!(
+            store
+                .load("123456789", Some("bot-42"), Some(4))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn missing_store_directory_load_and_remove_are_noops() {
+        let directory = tempfile::tempdir().unwrap();
+        let missing = directory.path().join("not-created");
+        let store = UploadPartCheckpointStore::new(&missing);
+        assert!(store.load("id", None, None).unwrap().is_none());
+        store.remove("id", None, None).unwrap();
+        assert!(!missing.exists());
+    }
+
+    #[test]
+    fn store_uses_the_same_scoped_filename_as_typescript() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = UploadPartCheckpointStore::new(directory.path());
+        assert_eq!(
+            store
+                .file_path_for("123456789", Some("bot-42"), Some(4))
+                .file_name()
+                .unwrap(),
+            "1190e5f8efbd070a88c4718d6f4a983f1bee135d7bc56f9c31ff736b9d4da26b.part-cp.json"
+        );
     }
 
     #[test]
