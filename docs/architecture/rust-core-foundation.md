@@ -82,12 +82,25 @@ Implementado no facade assíncrono `IndexPayloadCipher`:
 
 **Gate pendente:** executar shadow mode com o binário N-API real construído em Windows/MSVC. Só habilitar em ambiente de teste controlado após CI validar build e smoke N-API. Não habilitar por padrão nem promover Rust a fonte de verdade nesta etapa.
 
+## 7. Leitura candidata de índices (dual-read, experimental)
+
+Implementada em `apps/desktop/src/crypto/index-read.ts`:
+- Ativação independente por `TELEVAULT_RUST_CORE_INDEX_READ=1`; padrão desligado.
+- Afeta somente `decryptIndexPayloadAsync`; APIs síncronas e todos os caminhos de escrita continuam TypeScript.
+- Rust tenta abrir TVLT1 e produzir JSON; TypeScript abre independentemente o mesmo payload.
+- O resultado Rust só é devolvido quando a comparação semântica confirma igualdade. Em erro nativo, JSON inválido ou divergência, o resultado TypeScript é retornado.
+- Falhas nativas geram no máximo um aviso genérico por processo; nenhum payload, caminho, chave ou conteúdo é registrado.
+- Cópias locais da master key, do payload cifrado e do plaintext Rust são zeradas em `finally`.
+- A validação TypeScript continua obrigatória nesta fase, portanto o dual-read é um mecanismo de paridade/segurança, não uma otimização de desempenho.
+
+**Gate pendente:** o caminho real só pode ser exercitado quando o módulo N-API Windows/MSVC estiver compilado e aprovado pelo smoke test. A flag deve permanecer desligada em builds/instalações de produção até a aprovação do CI e uma rodada controlada de soak. Não remover a leitura TypeScript nem dispensar a comparação nesta etapa.
+
 ## Próximas etapas
 
-7. Storage/index: leitura compatível, escrita atrás de feature flag e rollback.
-8. Sync/transfer: filas, checkpoints, retries e cancelamento com testes crash/restart.
-9. Adaptador GramJS: Rust orquestra; GramJS continua responsável pelo MTProto.
-10. Integração Windows e paridade de comportamento.
-11. Cutover por capacidade, nunca por reescrita simultânea.
+8. Storage/index: avaliar escrita atrás de feature flag, journal, atomicidade e rollback após estabilizar a leitura candidata.
+9. Sync/transfer: filas, checkpoints, retries e cancelamento com testes crash/restart.
+10. Adaptador GramJS: Rust orquestra; GramJS continua responsável pelo MTProto.
+11. Integração Windows e paridade de comportamento.
+12. Cutover por capacidade, nunca por reescrita simultânea.
 
 Cada etapa exige testes de regressão, comparação com o backend TypeScript e gate explícito antes de remover a implementação anterior.

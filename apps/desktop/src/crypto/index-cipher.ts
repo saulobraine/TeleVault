@@ -15,6 +15,10 @@ import {
   validateRustIndexDecryptionShadow,
   validateRustIndexEncryptionShadow,
 } from './index-shadow';
+import {
+  decryptIndexPayloadWithRustRead,
+  isRustIndexReadEnabled,
+} from './index-read';
 // Types are re-exported from index-store barrel
 import {
   compressIndexPayload,
@@ -115,10 +119,15 @@ export class IndexPayloadCipher {
       throw new Error('Cabeçalho de índice inválido (esperado TVLT1)');
     }
 
-    const slices = IndexPayloadCipher._sliceIndexBuffer(data);
-    const indexKey = IndexPayloadCipher.deriveIndexKey(mk, slices.salt);
-    const result = await IndexPayloadCipher._openIndexAsync(indexKey, slices);
-    await validateRustIndexDecryptionShadow(mk, result, data);
+    const decryptWithTypeScript = async (): Promise<IndexJson> => {
+      const slices = IndexPayloadCipher._sliceIndexBuffer(data);
+      const indexKey = IndexPayloadCipher.deriveIndexKey(mk, slices.salt);
+      return IndexPayloadCipher._openIndexAsync(indexKey, slices);
+    };
+    const result = await decryptIndexPayloadWithRustRead(mk, data, decryptWithTypeScript);
+    if (!isRustIndexReadEnabled()) {
+      await validateRustIndexDecryptionShadow(mk, result, data);
+    }
     return result;
   }
 
