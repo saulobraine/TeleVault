@@ -123,8 +123,9 @@ Implementada em `crates/core/src/transfer.rs` como domínio puro, ainda sem inte
 - `TransferRetryPolicy` fornece backoff exponencial determinístico configurável (atraso inicial, teto e multiplicador), com saturação contra overflow. A política é uma primitiva do domínio; ainda não substitui os retries específicos do pipeline GramJS nem é aplicada automaticamente pelo agendador.
 - `recover_running(id, confirmed_bytes)` trata explicitamente uma transferência restaurada em `Running`: exige offset autoritativo reconciliado pelo adaptador, aceita offset menor que o checkpoint (rollback seguro), rejeita valores acima do total e reencaminha para `Queued` somente se ainda houver tentativas; caso contrário mantém `Failed`.
 - A recuperação não consulta rede nem presume que o checkpoint seja a verdade remota. A chamada deve ocorrer somente depois que o adaptador verificar o offset remoto/local durável.
-- Cancelamento terminal; operações inválidas retornam códigos de erro tipados.
-- Testes unitários cobrem FIFO, duplicidade, progresso, conclusão, retry, cancelamento, pause/resume e reconciliação de crash; teste de integração cobre persistir/restaurar/reconciliar/salvar novamente.
+- `TransferControl` fornece sinalização cooperativa compartilhável entre tarefas: pause/resume acordam workers suspensos, cancelamento acorda imediatamente workers pausados e retorna erro tipado `TRANSFER_CANCELLED`. Transições repetidas de pause/resume são idempotentes; após cancelar, pause/resume são rejeitados.
+- O controle é uma primitiva de sincronização, ainda não está conectado a workers de transporte nem à fila/checkpoint; não afirmar cancelamento efetivo de uploads GramJS nesta etapa.
+- Testes unitários cobrem FIFO, duplicidade, progresso, conclusão, retry, cancelamento, pause/resume e reconciliação de crash; testes async cobrem espera, wake-up, cancelamento e idempotência; teste de integração cobre persistir/restaurar/reconciliar/salvar novamente.
 
 ### 9.1 Contrato versionado de checkpoint (serialização e validação)
 
@@ -140,7 +141,7 @@ Implementado no mesmo módulo de domínio:
 ## Próximas etapas
 
 10. Checkpoint storage: journal append-only, lock interprocesso advisory, compactação atômica e rotação automática por tamanho já implementados. Ainda faltam política de rotação por idade e validação de durabilidade da entrada de diretório/substituição atômica no Windows. Não confundir checksum SHA-256 (detecção de corrupção) com autenticação criptográfica contra adulteração.
-11. Sync/transfer: `start_available` fornece despacho FIFO limitado por concorrência e `TransferRetryPolicy` fornece backoff exponencial configurável no domínio. Ainda faltam workers async reais, integração da política ao ciclo de execução e cancelamento cooperativo. Definir protocolo de reconciliação de offset confirmado pelo adaptador antes de reativar qualquer transferência que estava `Running`; cobrir crash/restart.
+11. Sync/transfer: `start_available` fornece despacho FIFO limitado por concorrência, `TransferRetryPolicy` fornece backoff exponencial e `TransferControl` fornece pause/resume/cancelamento cooperativo. Ainda faltam workers async reais que componham fila, política, controle e checkpoint; integração da política ao ciclo de execução; e reconciliação autoritativa de offset no adaptador antes de reativar qualquer transferência restaurada em `Running`.
 12. Adaptador GramJS: Rust orquestra; GramJS continua responsável pelo MTProto.
 13. Integração Windows e paridade de comportamento.
 14. Cutover por capacidade, nunca por reescrita simultânea.

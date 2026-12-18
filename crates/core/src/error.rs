@@ -11,6 +11,7 @@ pub enum CoreErrorCode {
     TransferConflict,
     InvalidTransferState,
     RetryExhausted,
+    TransferCancelled,
     InvalidCheckpoint,
     Internal,
 }
@@ -46,6 +47,7 @@ impl Display for CoreErrorCode {
             Self::TransferConflict => "TRANSFER_CONFLICT",
             Self::InvalidTransferState => "INVALID_TRANSFER_STATE",
             Self::RetryExhausted => "RETRY_EXHAUSTED",
+            Self::TransferCancelled => "TRANSFER_CANCELLED",
             Self::InvalidCheckpoint => "INVALID_CHECKPOINT",
             Self::Internal => "INTERNAL",
         };

@@ -8,6 +8,7 @@ pub mod index_crypto;
 pub mod key_export;
 pub mod runtime;
 pub mod transfer;
+pub mod transfer_control;
 
 pub use checkpoint_store::TransferCheckpointStore;
 pub use error::{CoreError, CoreErrorCode, CoreResult};
@@ -17,3 +18,4 @@ pub use transfer::{
     TransferDirection, TransferQueue, TransferQueueSnapshot, TransferRecord, TransferRetryPolicy,
     TransferStatus,
 };
+pub use transfer_control::TransferControl;
