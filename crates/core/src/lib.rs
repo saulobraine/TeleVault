@@ -10,6 +10,7 @@ pub mod runtime;
 pub mod transfer;
 pub mod transfer_control;
 pub mod transfer_executor;
+pub mod transfer_protocol;
 pub mod upload_part_checkpoint;
 
 pub use upload_part_checkpoint::{
@@ -29,3 +30,4 @@ pub use transfer_control::TransferControl;
 pub use transfer_executor::{
     TransferExecutor, TransferFailure, TransferProgress, TransferTransport,
 };
+pub use transfer_protocol::{TelegramUploadContext, TransferProtocolContext};

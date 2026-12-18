@@ -7,8 +7,9 @@ use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinSet;
 
 use crate::{
-    CoreError, CoreErrorCode, CoreResult, TransferCheckpointStore, TransferControl, TransferQueue,
-    TransferQueueSnapshot, TransferRecord, TransferRetryPolicy,
+    CoreError, CoreErrorCode, CoreResult, TransferCheckpointStore, TransferControl,
+    TransferProtocolContext, TransferQueue, TransferQueueSnapshot, TransferRecord,
+    TransferRetryPolicy,
 };
 
 /// A transport failure with an explicit retry classification.
@@ -61,6 +62,30 @@ pub trait TransferTransport: Send + Sync {
         control: TransferControl,
         progress: TransferProgress,
     ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>>;
+
+    /// Whether this adapter consumes typed protocol metadata.
+    fn supports_protocol_context(&self) -> bool {
+        false
+    }
+
+    /// Context-aware extension point. Legacy adapters reject metadata rather than silently dropping it.
+    fn execute_with_context<'a>(
+        &'a self,
+        transfer: TransferRecord,
+        _protocol: Option<TransferProtocolContext>,
+        control: TransferControl,
+        progress: TransferProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
+        if _protocol.is_some() {
+            return Box::pin(async {
+                Err(TransferFailure::permanent(CoreError::new(
+                    CoreErrorCode::InvalidTransferState,
+                    "Transport adapter does not support protocol context",
+                )))
+            });
+        }
+        self.execute(transfer, control, progress)
+    }
 }
 
 /// Async executor composing queue state, cooperative control, bounded retry,
@@ -93,8 +118,27 @@ impl TransferExecutor {
         transport: &T,
         control: TransferControl,
     ) -> CoreResult<Option<TransferRecord>> {
+        self.run_next_with_context(transport, None, control).await
+    }
+
+    /// Runs one transfer while supplying protocol metadata separately from its queue record.
+    pub async fn run_next_with_context<T: TransferTransport>(
+        &self,
+        transport: &T,
+        protocol: Option<TransferProtocolContext>,
+        control: TransferControl,
+    ) -> CoreResult<Option<TransferRecord>> {
+        if protocol.is_some() && !transport.supports_protocol_context() {
+            return Err(CoreError::new(
+                CoreErrorCode::InvalidTransferState,
+                "Transport adapter does not support protocol context",
+            ));
+        }
         let mut record = {
             let mut queue = self.queue.lock().await;
+            if let (Some(protocol), Some(next)) = (&protocol, queue.next_queued()) {
+                protocol.validate_for(next)?;
+            }
             let Some(record) = queue.start_next()? else {
                 return Ok(None);
             };
@@ -108,8 +152,9 @@ impl TransferExecutor {
             }
 
             let (progress_sender, mut progress_receiver) = mpsc::unbounded_channel();
-            let attempt = transport.execute(
+            let attempt = transport.execute_with_context(
                 record.clone(),
+                protocol.clone(),
                 control.clone(),
                 TransferProgress {
                     sender: progress_sender,

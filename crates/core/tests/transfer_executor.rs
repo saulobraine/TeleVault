@@ -4,9 +4,10 @@ use std::pin::Pin;
 use std::sync::Mutex;
 
 use televault_core::{
-    CoreError, CoreErrorCode, TransferCheckpointStore, TransferControl, TransferDirection,
-    TransferExecutor, TransferFailure, TransferProgress, TransferQueue, TransferRecord,
-    TransferRetryPolicy, TransferStatus, TransferTransport,
+    CoreError, CoreErrorCode, PartCheckpointTarget, TelegramUploadContext, TransferCheckpointStore,
+    TransferControl, TransferDirection, TransferExecutor, TransferFailure, TransferProgress,
+    TransferProtocolContext, TransferQueue, TransferRecord, TransferRetryPolicy, TransferStatus,
+    TransferTransport,
 };
 
 struct FakeOutcome {
@@ -530,4 +531,146 @@ async fn executor_leaves_exhausted_transfer_failed_and_durable() {
     let record = restored.get("upload-1").unwrap();
     assert_eq!(record.status, TransferStatus::Failed);
     assert_eq!(record.attempts, 3);
+}
+
+struct ContextAwareTransport {
+    received: Mutex<Vec<Option<TransferProtocolContext>>>,
+}
+
+impl TransferTransport for ContextAwareTransport {
+    fn supports_protocol_context(&self) -> bool {
+        true
+    }
+
+    fn execute<'a>(
+        &'a self,
+        transfer: TransferRecord,
+        _control: TransferControl,
+        progress: TransferProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
+        Box::pin(async move {
+            progress.report(transfer.total_bytes).unwrap();
+            Ok(transfer.total_bytes)
+        })
+    }
+
+    fn execute_with_context<'a>(
+        &'a self,
+        transfer: TransferRecord,
+        protocol: Option<TransferProtocolContext>,
+        control: TransferControl,
+        progress: TransferProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
+        self.received.lock().unwrap().push(protocol);
+        self.execute(transfer, control, progress)
+    }
+}
+
+fn telegram_context(total_bytes: u64) -> TransferProtocolContext {
+    let part_bytes = 64;
+    let total_parts = total_bytes.div_ceil(part_bytes);
+    TransferProtocolContext::TelegramUpload(
+        TelegramUploadContext::new(
+            PartCheckpointTarget {
+                file_id: "file-ctx".to_owned(),
+                total_parts,
+                part_bytes,
+                prefix_sha256: "b".repeat(64),
+                owner_id: Some("owner-ctx".to_owned()),
+                dc_id: Some(2),
+            },
+            total_bytes,
+        )
+        .unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn executor_passes_typed_protocol_context_to_transport_without_changing_record() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = TransferCheckpointStore::open(directory.path().join("context.journal")).unwrap();
+    let mut queue = TransferQueue::new(2);
+    let queued = queue
+        .enqueue("upload-context", TransferDirection::Upload, 100)
+        .unwrap();
+    let executor = TransferExecutor::new(queue, store, TransferRetryPolicy::new(1, 2, 2).unwrap());
+    let transport = ContextAwareTransport {
+        received: Mutex::new(Vec::new()),
+    };
+
+    let completed = executor
+        .run_next_with_context(
+            &transport,
+            Some(telegram_context(100)),
+            TransferControl::new(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(completed.id, queued.id);
+    assert_eq!(completed.total_bytes, queued.total_bytes);
+    assert_eq!(transport.received.lock().unwrap().len(), 1);
+    assert!(matches!(
+        transport.received.lock().unwrap()[0],
+        Some(TransferProtocolContext::TelegramUpload(_))
+    ));
+}
+
+#[tokio::test]
+async fn executor_rejects_protocol_context_mismatch_before_claiming_transfer() {
+    let directory = tempfile::tempdir().unwrap();
+    let store =
+        TransferCheckpointStore::open(directory.path().join("context-mismatch.journal")).unwrap();
+    let mut queue = TransferQueue::new(2);
+    queue
+        .enqueue("download-context", TransferDirection::Download, 100)
+        .unwrap();
+    let executor = TransferExecutor::new(queue, store, TransferRetryPolicy::new(1, 2, 2).unwrap());
+    let transport = FakeTransport::new([FakeOutcome::success(100)]);
+
+    let error = executor
+        .run_next_with_context(
+            &transport,
+            Some(telegram_context(100)),
+            TransferControl::new(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code, CoreErrorCode::InvalidTransferState);
+    assert!(transport.calls().is_empty());
+    assert_eq!(
+        executor.queue_snapshot().await.records[0].status,
+        TransferStatus::Queued
+    );
+}
+
+#[tokio::test]
+async fn executor_rejects_protocol_context_for_legacy_adapter_before_claiming_transfer() {
+    let directory = tempfile::tempdir().unwrap();
+    let store =
+        TransferCheckpointStore::open(directory.path().join("legacy-context.journal")).unwrap();
+    let mut queue = TransferQueue::new(2);
+    queue
+        .enqueue("upload-legacy", TransferDirection::Upload, 100)
+        .unwrap();
+    let executor = TransferExecutor::new(queue, store, TransferRetryPolicy::new(1, 2, 2).unwrap());
+    let transport = FakeTransport::new([FakeOutcome::success(100)]);
+
+    let error = executor
+        .run_next_with_context(
+            &transport,
+            Some(telegram_context(100)),
+            TransferControl::new(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code, CoreErrorCode::InvalidTransferState);
+    assert!(transport.calls().is_empty());
+    assert_eq!(
+        executor.queue_snapshot().await.records[0].status,
+        TransferStatus::Queued
+    );
 }
