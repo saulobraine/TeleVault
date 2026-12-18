@@ -99,6 +99,21 @@ test('PersistentDcSession invalidacao seletiva de dcId remove apenas o DC alvo',
   assert.equal(reloaded.getAuthKey(5).getKey().equals(Buffer.alloc(256, 0x55)), true);
 });
 
+test('UploadPartCheckpointStore lê a fixture compartilhada de contrato v1 usada pelo Rust', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-part-cp-shared-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new UploadPartCheckpointStore(dir);
+  const fixturePath = path.resolve(__dirname, '../../../shared/telegram-upload-part-checkpoint-v1.json');
+  const fixture = fs.readFileSync(fixturePath, 'utf8').trim();
+  fs.writeFileSync(store.filePathFor('123456789', 'bot-42', 4), fixture, 'utf8');
+
+  const loaded = await store.load('123456789', 'bot-42', 4);
+  assert.ok(loaded);
+  assert.deepEqual(loaded.completedParts, [0, 3, 7]);
+  assert.equal(loaded.prefixSha256, 'a'.repeat(64));
+  assert.equal(loaded.updatedAt, 1730000000000);
+});
+
 test('UploadPartCheckpointStore persiste em lotes de 16 partes ou 1s, retoma e remove ao concluir', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-part-cp-'));
   const filePath = path.join(dir, 'big.bin');

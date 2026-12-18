@@ -14,6 +14,7 @@ pub mod upload_part_checkpoint;
 
 pub use upload_part_checkpoint::{
     PartCheckpointTarget, UploadPartCheckpoint, UploadPartCheckpointStore,
+    UploadPartCheckpointTracker,
 };
 
 pub use checkpoint_store::TransferCheckpointStore;

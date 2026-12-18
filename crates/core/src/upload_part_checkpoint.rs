@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -128,6 +129,7 @@ fn invalid_part_checkpoint() -> CoreError {
 
 /// Atomic, interprocess-coordinated storage for Telegram part checkpoints.
 /// File naming matches the TypeScript store's SHA-256(fileId|ownerId|dcId) convention.
+#[derive(Debug, Clone)]
 pub struct UploadPartCheckpointStore {
     directory: PathBuf,
 }
@@ -220,6 +222,97 @@ impl UploadPartCheckpointStore {
     }
 }
 
+/// Stateful batching tracker equivalent to the TypeScript PartCheckpointTracker.
+/// A part is recorded only after the protocol adapter confirms its RPC succeeded.
+pub struct UploadPartCheckpointTracker {
+    store: UploadPartCheckpointStore,
+    target: PartCheckpointTarget,
+    completed: BTreeSet<u64>,
+    pending_since_flush: usize,
+    flush_part_interval: usize,
+    flush_time: Duration,
+    last_flush: Instant,
+}
+
+impl UploadPartCheckpointTracker {
+    pub fn new(
+        store: UploadPartCheckpointStore,
+        target: PartCheckpointTarget,
+        completed_parts: impl IntoIterator<Item = u64>,
+        flush_part_interval: usize,
+        flush_time: Duration,
+    ) -> CoreResult<Self> {
+        if flush_part_interval == 0 || flush_time.is_zero() {
+            return Err(invalid_part_checkpoint());
+        }
+        let completed: BTreeSet<u64> = completed_parts.into_iter().collect();
+        if completed.iter().any(|index| *index >= target.total_parts) {
+            return Err(invalid_part_checkpoint());
+        }
+        let _ = UploadPartCheckpoint::new(&target, completed.iter().copied(), 0)?;
+        Ok(Self {
+            store,
+            target,
+            completed,
+            pending_since_flush: 0,
+            flush_part_interval,
+            flush_time,
+            last_flush: Instant::now(),
+        })
+    }
+
+    pub fn completed_parts(&self) -> &BTreeSet<u64> {
+        &self.completed
+    }
+
+    pub fn mark_completed(&mut self, part_index: u64) -> CoreResult<()> {
+        if part_index >= self.target.total_parts {
+            return Err(invalid_part_checkpoint());
+        }
+        if self.completed.insert(part_index) {
+            self.pending_since_flush += 1;
+        }
+        if self.pending_since_flush >= self.flush_part_interval
+            || self.last_flush.elapsed() >= self.flush_time
+        {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    pub fn flush(&mut self) -> CoreResult<()> {
+        if self.pending_since_flush == 0 {
+            return Ok(());
+        }
+        let checkpoint = UploadPartCheckpoint::new(
+            &self.target,
+            self.completed.iter().copied(),
+            unix_time_ms(),
+        )?;
+        self.store.save(&checkpoint)?;
+        self.pending_since_flush = 0;
+        self.last_flush = Instant::now();
+        Ok(())
+    }
+
+    pub fn finish(&mut self) -> CoreResult<()> {
+        self.pending_since_flush = 0;
+        self.store.remove(
+            &self.target.file_id,
+            self.target.owner_id.as_deref(),
+            self.target.dc_id,
+        )
+    }
+}
+
+fn unix_time_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(u128::from(MAX_SAFE_JS_INTEGER)) as u64
+}
+
 fn open_lock(path: &Path, exclusive: bool) -> CoreResult<File> {
     let mut lock_name = path.as_os_str().to_os_string();
     lock_name.push(".lock");
@@ -275,6 +368,76 @@ mod tests {
     }
 
     #[test]
+    fn tracker_batches_confirmed_parts_and_flushes_sparse_indexes() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = UploadPartCheckpointStore::new(directory.path());
+        let target = target();
+        let mut tracker = UploadPartCheckpointTracker::new(
+            store.clone(),
+            target.clone(),
+            [],
+            3,
+            Duration::from_secs(60),
+        )
+        .unwrap();
+
+        tracker.mark_completed(5).unwrap();
+        tracker.mark_completed(1).unwrap();
+        assert!(
+            store
+                .load(&target.file_id, target.owner_id.as_deref(), target.dc_id)
+                .unwrap()
+                .is_none()
+        );
+        tracker.mark_completed(3).unwrap();
+
+        let checkpoint = store
+            .load(&target.file_id, target.owner_id.as_deref(), target.dc_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(checkpoint.completed_parts, BTreeSet::from([1, 3, 5]));
+        assert_eq!(tracker.completed_parts(), &BTreeSet::from([1, 3, 5]));
+    }
+
+    #[test]
+    fn tracker_flush_preserves_pending_parts_after_storage_failure_for_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = target();
+        let store = UploadPartCheckpointStore::new(directory.path().join("not-a-directory"));
+        fs::write(directory.path().join("not-a-directory"), b"file").unwrap();
+        let mut tracker =
+            UploadPartCheckpointTracker::new(store, target, [], 1, Duration::from_secs(60))
+                .unwrap();
+
+        assert!(tracker.mark_completed(2).is_err());
+        assert_eq!(tracker.completed_parts(), &BTreeSet::from([2]));
+        assert!(tracker.flush().is_err());
+    }
+
+    #[test]
+    fn tracker_finish_removes_persisted_checkpoint() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = UploadPartCheckpointStore::new(directory.path());
+        let target = target();
+        let mut tracker = UploadPartCheckpointTracker::new(
+            store.clone(),
+            target.clone(),
+            [],
+            1,
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        tracker.mark_completed(4).unwrap();
+        tracker.finish().unwrap();
+        assert!(
+            store
+                .load(&target.file_id, target.owner_id.as_deref(), target.dc_id)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn atomic_store_round_trips_and_removes_scoped_checkpoint() {
         let directory = tempfile::tempdir().unwrap();
         let store = UploadPartCheckpointStore::new(directory.path());
@@ -323,7 +486,7 @@ mod tests {
 
     #[test]
     fn matches_typescript_v1_fixture_and_preserves_sparse_out_of_order_parts() {
-        let json = r#"{"v":1,"fileId":"123456789","totalParts":8,"partBytes":524288,"completedParts":[0,3,7],"prefixSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ownerId":"bot-42","dcId":4,"updatedAt":1730000000000}"#;
+        let json = include_str!("../../../shared/telegram-upload-part-checkpoint-v1.json").trim();
         let checkpoint = UploadPartCheckpoint::from_json(json).unwrap();
         assert_eq!(checkpoint.completed_parts, BTreeSet::from([0, 3, 7]));
         assert_eq!(checkpoint.to_json().unwrap(), json);
