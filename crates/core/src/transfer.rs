@@ -90,7 +90,7 @@ pub struct TransferQueueSnapshot {
     pub records: Vec<TransferRecord>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct TransferQueue {
     records: BTreeMap<String, TransferRecord>,
     max_attempts: u32,

@@ -68,6 +68,7 @@ pub trait TransferTransport: Send + Sync {
 pub struct TransferExecutor {
     queue: Arc<Mutex<TransferQueue>>,
     checkpoints: Arc<TransferCheckpointStore>,
+    checkpoint_gate: Arc<Mutex<()>>,
     retry_policy: TransferRetryPolicy,
 }
 
@@ -80,6 +81,7 @@ impl TransferExecutor {
         Self {
             queue: Arc::new(Mutex::new(queue)),
             checkpoints: Arc::new(checkpoints),
+            checkpoint_gate: Arc::new(Mutex::new(())),
             retry_policy,
         }
     }
@@ -96,7 +98,7 @@ impl TransferExecutor {
             let Some(record) = queue.start_next()? else {
                 return Ok(None);
             };
-            self.checkpoints.save(&queue)?;
+            self.save_queue(&queue).await?;
             record
         };
 
@@ -143,12 +145,12 @@ impl TransferExecutor {
                         .and_then(|_| queue.complete(&record.id));
                     match completion {
                         Ok(completed) => {
-                            self.checkpoints.save(&queue)?;
+                            self.save_queue(&queue).await?;
                             return Ok(Some(completed));
                         }
                         Err(error) => {
                             queue.fail(&record.id)?;
-                            self.checkpoints.save(&queue)?;
+                            self.save_queue(&queue).await?;
                             return Err(error);
                         }
                     }
@@ -163,12 +165,12 @@ impl TransferExecutor {
                     let retry_record = {
                         let mut queue = self.queue.lock().await;
                         queue.fail(&record.id)?;
-                        self.checkpoints.save(&queue)?;
+                        self.save_queue(&queue).await?;
 
                         if !failure.retryable || queue.retry(&record.id).is_err() {
                             return Err(failure.error);
                         }
-                        self.checkpoints.save(&queue)?;
+                        self.save_queue(&queue).await?;
                         queue.get(&record.id).cloned().ok_or_else(|| {
                             CoreError::new(
                                 CoreErrorCode::TransferNotFound,
@@ -192,7 +194,7 @@ impl TransferExecutor {
                     record = {
                         let mut queue = self.queue.lock().await;
                         let started = queue.start(&retry_record.id)?;
-                        self.checkpoints.save(&queue)?;
+                        self.save_queue(&queue).await?;
                         started
                     };
                 }
@@ -259,6 +261,24 @@ impl TransferExecutor {
         self.queue.lock().await.to_snapshot()
     }
 
+    async fn save_queue(&self, queue: &TransferQueue) -> CoreResult<()> {
+        let checkpoints = Arc::clone(&self.checkpoints);
+        let checkpoint_gate = Arc::clone(&self.checkpoint_gate);
+        let guard = checkpoint_gate.lock_owned().await;
+        let snapshot = queue.clone();
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            checkpoints.save(&snapshot)
+        })
+        .await
+        .map_err(|error| {
+            CoreError::new(
+                CoreErrorCode::Internal,
+                format!("Checkpoint worker task failed: {error}"),
+            )
+        })?
+    }
+
     pub fn checkpoint_store(&self) -> &TransferCheckpointStore {
         &self.checkpoints
     }
@@ -267,16 +287,16 @@ impl TransferExecutor {
         let mut queue = self.queue.lock().await;
         if let Err(error) = queue.update_progress(id, confirmed_bytes) {
             queue.fail(id)?;
-            self.checkpoints.save(&queue)?;
+            self.save_queue(&queue).await?;
             return Err(error);
         }
-        self.checkpoints.save(&queue)
+        self.save_queue(&queue).await
     }
 
     async fn cancel_record(&self, id: &str) -> CoreResult<TransferRecord> {
         let mut queue = self.queue.lock().await;
         let cancelled = queue.cancel(id)?;
-        self.checkpoints.save(&queue)?;
+        self.save_queue(&queue).await?;
         Ok(cancelled)
     }
 }
