@@ -77,12 +77,15 @@ fn decompress_index_payload(payload: &[u8]) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("invalid Zstandard index frame: {e}"))?;
     let mut limited = decoder.take((MAX_DECOMPRESSED_INDEX_BYTES + 1) as u64);
     let mut output = Vec::new();
-    limited
-        .read_to_end(&mut output)
-        .map_err(|e| format!("Zstandard index decompression failed: {e}"))?;
+    if let Err(error) = limited.read_to_end(&mut output) {
+        output.fill(0);
+        return Err(format!("Zstandard index decompression failed: {error}"));
+    }
     if output.len() > MAX_DECOMPRESSED_INDEX_BYTES {
+        let actual_size = output.len();
+        output.fill(0);
         return Err(format!(
-            "decompressed index exceeds {} byte limit",
+            "decompressed index exceeds {} byte limit (received {actual_size})",
             MAX_DECOMPRESSED_INDEX_BYTES
         ));
     }
@@ -109,13 +112,20 @@ pub fn encrypt_index_payload(master_key: &[u8], json: &[u8]) -> Result<Vec<u8>, 
         OsRng.fill_bytes(&mut v);
         v
     };
-    let plain = compress_index_payload(json)?;
+    let mut plain = compress_index_payload(json)?;
     let mut aad = Vec::with_capacity(INDEX_MAGIC.len() + SALT_SIZE);
     aad.extend_from_slice(INDEX_MAGIC);
     aad.extend_from_slice(&salt);
-    let mut key = derive_index_key(master_key, &salt)?;
+    let mut key = match derive_index_key(master_key, &salt) {
+        Ok(key) => key,
+        Err(error) => {
+            plain.fill(0);
+            return Err(error);
+        }
+    };
     let result = seal(&key, &iv, &plain, &aad);
     key.fill(0);
+    plain.fill(0);
     let encrypted = result?;
     let mut output = Vec::with_capacity(INDEX_MAGIC.len() + SALT_SIZE + IV_SIZE + encrypted.len());
     output.extend_from_slice(INDEX_MAGIC);
@@ -149,11 +159,16 @@ pub fn decrypt_index_payload(master_key: &[u8], payload: &[u8]) -> Result<Vec<u8
     aad.extend_from_slice(INDEX_MAGIC);
     aad.extend_from_slice(salt);
     let mut key = derive_index_key(master_key, salt)?;
-    let result = open(&key, iv, encrypted, &aad);
+    let opened = open(&key, iv, encrypted, &aad);
     key.fill(0);
-    let json = decompress_index_payload(&result?)?;
-    serde_json::from_slice::<serde_json::Value>(&json)
-        .map_err(|e| format!("decrypted index is not valid JSON: {e}"))?;
+    let mut opened = opened?;
+    let decompressed = decompress_index_payload(&opened);
+    opened.fill(0);
+    let mut json = decompressed?;
+    if let Err(error) = serde_json::from_slice::<serde_json::Value>(&json) {
+        json.fill(0);
+        return Err(format!("decrypted index is not valid JSON: {error}"));
+    }
     Ok(json)
 }
 
@@ -176,6 +191,53 @@ mod tests {
             raw.as_bytes()
         );
     }
+    fn seal_legacy_raw_payload(master_key: &[u8], plain: &[u8]) -> Vec<u8> {
+        let salt = [0x31; SALT_SIZE];
+        let iv = [0x72; IV_SIZE];
+        let mut aad = Vec::with_capacity(INDEX_MAGIC.len() + SALT_SIZE);
+        aad.extend_from_slice(INDEX_MAGIC);
+        aad.extend_from_slice(&salt);
+        let mut key = derive_index_key(master_key, &salt).unwrap();
+        let encrypted = seal(&key, &iv, plain, &aad).unwrap();
+        key.fill(0);
+
+        let mut payload =
+            Vec::with_capacity(INDEX_MAGIC.len() + SALT_SIZE + IV_SIZE + encrypted.len());
+        payload.extend_from_slice(INDEX_MAGIC);
+        payload.extend_from_slice(&salt);
+        payload.extend_from_slice(&iv);
+        payload.extend_from_slice(&encrypted);
+        payload
+    }
+
+    #[test]
+    fn decrypts_legacy_tvlt1_payloads_with_raw_json_plaintext() {
+        let master_key = [0x5a; KEY_SIZE];
+        let legacy_json = br#"{"legacy":true,"nodes":[]}"#;
+        let payload = seal_legacy_raw_payload(&master_key, legacy_json);
+
+        assert_eq!(
+            decrypt_index_payload(&master_key, &payload).unwrap(),
+            legacy_json
+        );
+    }
+
+    #[test]
+    fn rejects_authenticated_index_payloads_that_are_not_json() {
+        let master_key = [0x5a; KEY_SIZE];
+        let payload = seal_legacy_raw_payload(&master_key, b"not-json");
+
+        let error = decrypt_index_payload(&master_key, &payload).unwrap_err();
+        assert!(error.contains("decrypted index is not valid JSON"));
+    }
+
+    #[test]
+    fn rejects_unsupported_tvlz1_versions() {
+        let payload = [COMPRESSED_MAGIC.as_slice(), &[2]].concat();
+        let error = decompress_index_payload(&payload).unwrap_err();
+        assert!(error.contains("unsupported TVLZ1 version"));
+    }
+
     #[test]
     fn decompression_enforces_the_64_mib_limit() {
         let raw = vec![b'x'; MAX_DECOMPRESSED_INDEX_BYTES + 1];
