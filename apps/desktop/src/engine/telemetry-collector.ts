@@ -133,8 +133,10 @@ function summarizeTransfers(webdavServer: { active?: Map<string, ActiveItem>; ac
   const now = Date.now();
   for (const item of activeItems) {
     if (!item || (item.type !== 'enviando' && item.type !== 'baixando')) continue;
+    const isPrepOrEncrypting = item.type === 'enviando'
+      && (item.phase === 'recebendo' || item.phase === 'aguardando-cripto');
     const stalled = item._changedAt && (now - (item._changedAt as number) > 3000);
-    transferSpeedBps += stalled ? 0 : (item.speedBps as number || 0);
+    transferSpeedBps += (stalled || isPrepOrEncrypting) ? 0 : (item.speedBps as number || 0);
     if (item.type === 'enviando' && !item.queued) activeUploads++;
   }
   // Redesign: sends queue in the paused FIFO (post-encryption), not the old
