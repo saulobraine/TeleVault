@@ -4,8 +4,10 @@ use aes_gcm::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rand_core::{OsRng, RngCore};
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use zeroize::Zeroizing;
 
 const KEY_SIZE: usize = 32;
 const IV_SIZE: usize = 12;
@@ -21,6 +23,36 @@ pub struct ImportedVaultKey {
     pub master_key: Vec<u8>,
     pub vault: Option<Value>,
     pub encrypted: bool,
+}
+
+/// A base64-encoded master key whose allocation is zeroized on every exit path.
+struct SecretString(Zeroizing<String>);
+
+impl<'de> Deserialize<'de> for SecretString {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        String::deserialize(deserializer).map(|value| Self(Zeroizing::new(value)))
+    }
+}
+
+#[derive(Deserialize)]
+struct EncryptedInnerPayload {
+    #[serde(rename = "masterKey")]
+    master_key: SecretString,
+    vault: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct OuterKeyPayload {
+    format: Option<String>,
+    encrypted: Option<bool>,
+    #[serde(rename = "masterKey")]
+    master_key: Option<SecretString>,
+    vault: Option<Value>,
+    kdf: Option<Value>,
+    cipher: Option<Value>,
 }
 
 fn decode_field(value: &Value, name: &str) -> Result<Vec<u8>, String> {
@@ -170,17 +202,21 @@ pub fn export_vault_key_payload(
         let salt = random_bytes::<32>();
         let iv = random_bytes::<IV_SIZE>();
         let (n, r, p) = (DEFAULT_N, DEFAULT_R, DEFAULT_P);
-        let mut transport_key =
-            crate::crypto::derive_master_key(password.as_bytes(), &salt, n, r, p)?;
-        let mut inner = serde_json::to_vec(&json!({
-            "masterKey": STANDARD.encode(master_key),
-            "vault": vault
-        }))
-        .map_err(|e| e.to_string())?;
-        let result = seal(&transport_key, &iv, &inner);
-        transport_key.fill(0);
-        inner.fill(0);
-        let encrypted = result?;
+        let transport_key = Zeroizing::new(crate::crypto::derive_master_key(
+            password.as_bytes(),
+            &salt,
+            n,
+            r,
+            p,
+        )?);
+        let inner = Zeroizing::new(
+            serde_json::to_vec(&json!({
+                "masterKey": STANDARD.encode(master_key),
+                "vault": vault
+            }))
+            .map_err(|e| e.to_string())?,
+        );
+        let encrypted = seal(transport_key.as_slice(), &iv, inner.as_slice())?;
         if encrypted.len() < TAG_SIZE {
             return Err("invalid encrypted TVKEY1 payload".into());
         }
@@ -216,24 +252,26 @@ pub fn import_vault_key_payload(
         return Err("key file exceeds the 1 MiB limit".into());
     }
     let text = std::str::from_utf8(raw).map_err(|e| format!("key file is not UTF-8: {e}"))?;
-    let outer: Value =
+    let outer: OuterKeyPayload =
         serde_json::from_str(text).map_err(|_| "invalid key file JSON".to_owned())?;
-    if !outer.is_object() || outer["format"].as_str() != Some("TVKEY1") {
+    if outer.format.as_deref() != Some("TVKEY1") {
         return Err("invalid key file format (expected TVKEY1)".into());
     }
-    let encrypted = outer["encrypted"]
-        .as_bool()
+    let encrypted = outer
+        .encrypted
         .ok_or("key file encrypted field is missing or invalid")?;
     let (mut master_key, vault) = if encrypted {
         let password = export_password
             .filter(|p| !p.is_empty())
             .ok_or("EXPORT_PASSWORD_REQUIRED: this key file is password protected")?;
         let kdf = outer
-            .get("kdf")
+            .kdf
+            .as_ref()
             .and_then(Value::as_object)
             .ok_or("encrypted key file is missing kdf")?;
         let cipher = outer
-            .get("cipher")
+            .cipher
+            .as_ref()
             .and_then(Value::as_object)
             .ok_or("encrypted key file is missing cipher")?;
         let salt = decode_field(kdf.get("salt").ok_or("kdf.salt is missing")?, "kdf.salt")?;
@@ -250,31 +288,27 @@ pub fn import_vault_key_payload(
         if iv.len() != IV_SIZE || tag.len() != TAG_SIZE {
             return Err("invalid cryptographic parameters in key file".into());
         }
-        let mut transport_key =
-            crate::crypto::derive_master_key(password.as_bytes(), &salt, n, r, p)?;
+        let transport_key = Zeroizing::new(crate::crypto::derive_master_key(
+            password.as_bytes(),
+            &salt,
+            n,
+            r,
+            p,
+        )?);
         let mut combined = ct;
         combined.extend_from_slice(&tag);
-        let result = open(&transport_key, &iv, &combined);
-        transport_key.fill(0);
-        let mut plain = result?;
-        let parsed = serde_json::from_slice::<Value>(&plain)
-            .map_err(|_| "invalid inner TVKEY1 payload".to_owned());
-        plain.fill(0);
-        let mut inner = parsed?;
-        if !inner.is_object() {
-            return Err("incomplete inner TVKEY1 payload".into());
+        let plain = Zeroizing::new(open(transport_key.as_slice(), &iv, &combined)?);
+        let inner = serde_json::from_slice::<EncryptedInnerPayload>(plain.as_slice())
+            .map_err(|_| "invalid inner TVKEY1 payload".to_owned())?;
+        if inner.master_key.0.is_empty() {
+            return Err("inner TVKEY1 masterKey is missing".into());
         }
-        let key = inner
-            .get("masterKey")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or("inner TVKEY1 masterKey is missing")?;
         let mut master = STANDARD
-            .decode(key)
+            .decode(inner.master_key.0.as_bytes())
             .map_err(|e| format!("invalid inner masterKey: {e}"))?;
-        inner["masterKey"] = Value::Null;
-        let vault_result = match inner.get("vault") {
-            None | Some(Value::Null) => Ok(None),
+        let vault_result = match inner.vault.as_ref() {
+            None => Ok(None),
+            Some(v) if v.is_null() => Ok(None),
             Some(v) => sanitize_vault(v).map(Some),
         };
         let vault = match vault_result {
@@ -287,15 +321,17 @@ pub fn import_vault_key_payload(
         (master, vault)
     } else {
         let key = outer
-            .get("masterKey")
-            .and_then(Value::as_str)
+            .master_key
+            .as_ref()
+            .map(|secret| secret.0.as_str())
             .filter(|s| !s.is_empty())
             .ok_or("TVKEY1 masterKey is missing")?;
         let mut master = STANDARD
             .decode(key)
             .map_err(|e| format!("invalid masterKey: {e}"))?;
-        let vault_result = match outer.get("vault") {
-            None | Some(Value::Null) => Ok(None),
+        let vault_result = match outer.vault.as_ref() {
+            None => Ok(None),
+            Some(v) if v.is_null() => Ok(None),
             Some(v) => sanitize_vault(v).map(Some),
         };
         let vault = match vault_result {
@@ -332,6 +368,41 @@ mod tests {
             "updatedAt": 123,
             "ignored": "removed"
         })
+    }
+
+    #[test]
+    fn encrypted_inner_payload_deserializes_master_key_into_zeroizing_string() {
+        let payload = serde_json::json!({
+            "masterKey": STANDARD.encode([0x5au8; KEY_SIZE]),
+            "vault": { "v": 1 }
+        });
+        let encoded = serde_json::to_vec(&payload).unwrap();
+        let parsed: EncryptedInnerPayload = serde_json::from_slice(&encoded).unwrap();
+
+        assert_eq!(
+            STANDARD.decode(parsed.master_key.0.as_str()).unwrap(),
+            [0x5au8; KEY_SIZE]
+        );
+        assert_eq!(parsed.vault.unwrap()["v"], 1);
+    }
+
+    #[test]
+    fn outer_tvkey1_payload_deserializes_plain_master_key_into_zeroizing_string() {
+        let payload = serde_json::json!({
+            "format": "TVKEY1",
+            "encrypted": false,
+            "masterKey": STANDARD.encode([0x3cu8; KEY_SIZE]),
+            "vault": null
+        });
+        let encoded = serde_json::to_vec(&payload).unwrap();
+        let parsed: OuterKeyPayload = serde_json::from_slice(&encoded).unwrap();
+
+        assert_eq!(
+            STANDARD
+                .decode(parsed.master_key.unwrap().0.as_bytes())
+                .unwrap(),
+            [0x3cu8; KEY_SIZE]
+        );
     }
 
     #[test]

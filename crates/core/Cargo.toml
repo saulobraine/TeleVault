@@ -16,3 +16,4 @@ hkdf = "0.12"
 sha2 = "0.10"
 zstd = "0.13"
 time = { version = "0.3", features = ["formatting"] }
+zeroize = "1"

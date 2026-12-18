@@ -48,7 +48,9 @@ Implementado em `crates/core/src/key_export.rs`:
 - Exportação protegida por senha: scrypt com parâmetros padrão, AES-256-GCM e AAD `televault:keyexport:v1`.
 - Importação dos dois formatos, validação de limite de 1 MiB, versões, parâmetros scrypt, tamanhos IV/tag e integridade GCM.
 - Validação da masterKey contra o keyCheck do vault antes de devolver a chave.
-- Limpeza explícita dos buffers de chave de transporte e plaintext nos caminhos implementados.
+- Chaves de transporte e plaintext de TVKEY1 protegidos por `Zeroizing`, garantindo limpeza também em retornos antecipados e erros.
+- Os campos Base64 `masterKey` são desserializados em `SecretString(Zeroizing<String>)` tanto no envelope externo direto quanto no payload interno protegido; evita deixar cópias temporárias de chave em strings comuns do `serde_json::Value`.
+- O buffer de plaintext cifrado é mantido em `Zeroizing<Vec<u8>>`; a chave mestra decodificada continua sendo propriedade explícita do resultado de importação e é zerada nos caminhos de erro.
 - `npm run rust:interop:key` valida importação/exportação bidirecional Rust ↔ TypeScript nos formatos direto e protegido.
 
 ### 5. Bridge N-API (primeira integração)
