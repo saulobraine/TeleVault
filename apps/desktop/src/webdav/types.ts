@@ -199,6 +199,8 @@ export interface PutState {
    *  por handlePut e lido de state em sendPartsSequentially. Nunca em ctx
    *  compartilhado — PUTs concorrentes não cruzam handles. */
   progressAck?: (partIndex: number, totalParts: number) => void;
+  /** Progresso real do envio ao Telegram (não equivale a checkpoint persistido). */
+  progressActivity?: (partIndex: number, totalParts: number, fraction: number) => void;
 }
 
 /** Parsed HTTP byte range. */
