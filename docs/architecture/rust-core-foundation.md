@@ -28,6 +28,8 @@ Implementado em `crates/core/src/crypto.rs`:
 - Wrap/unwrap de file key com AAD `televault:fk:<fileId>`.
 - Encrypt/decrypt de bloco no formato `IV || ciphertext || tag`, com AAD contendo fileId, partIndex, blockIndex e plainLen.
 - Nonces gerados pelo CSPRNG do sistema operacional.
+- Saída intermediária de scrypt protegida por `Zeroizing` até a transferência explícita ao chamador.
+- Plaintext temporário de key-check é zerado após comparação; file key descriptografada com tamanho inválido é zerada antes de retornar erro.
 
 Os testes usam `shared/interop-fixture.json` diretamente e cobrem derivação, key-check, unwrap, decrypt de bloco, AAD, adulteração, parâmetros inválidos e round-trip Rust.
 

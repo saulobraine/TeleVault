@@ -5,6 +5,7 @@ use aes_gcm::{
 use rand_core::{OsRng, RngCore};
 use scrypt::{Params, scrypt};
 use serde_json::{Value, json};
+use zeroize::{Zeroize, Zeroizing};
 const IV: usize = 12;
 const TAG: usize = 16;
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -50,9 +51,9 @@ pub fn derive_master_key(
     }
     let log_n = (u32::BITS - 1 - n.leading_zeros()) as u8;
     let params = Params::new(log_n, r, p, 32).map_err(|e| e.to_string())?;
-    let mut output = vec![0; 32];
-    scrypt(password, salt, &params, &mut output).map_err(|e| e.to_string())?;
-    Ok(output)
+    let mut output = Zeroizing::new(vec![0; 32]);
+    scrypt(password, salt, &params, output.as_mut_slice()).map_err(|e| e.to_string())?;
+    Ok(std::mem::take(&mut *output))
 }
 pub fn verify_key_check(key: &[u8], env: &Value) -> Result<bool, String> {
     if key.len() != 32 {
@@ -65,8 +66,13 @@ pub fn verify_key_check(key: &[u8], env: &Value) -> Result<bool, String> {
         (Ok(i), Ok(t), Ok(c)) => (i, t, c),
         _ => return Ok(false),
     };
-    Ok(open(key, &iv, &ct, &tag, b"televault:keycheck")
-        .is_ok_and(|p| p == b"televault:keycheck:v1"))
+    let mut plaintext = match open(key, &iv, &ct, &tag, b"televault:keycheck") {
+        Ok(plaintext) => plaintext,
+        Err(_) => return Ok(false),
+    };
+    let valid = plaintext == b"televault:keycheck:v1";
+    plaintext.zeroize();
+    Ok(valid)
 }
 pub fn unwrap_file_key(key: &[u8], env: &Value, file_id: &str) -> Result<Vec<u8>, String> {
     if key.len() != 32 || file_id.trim().is_empty() {
@@ -79,8 +85,9 @@ pub fn unwrap_file_key(key: &[u8], env: &Value, file_id: &str) -> Result<Vec<u8>
     let tag = decode(env, "tag")?;
     let ct = decode(env, "ct")?;
     let aad = format!("televault:fk:{file_id}");
-    let result = open(key, &iv, &ct, &tag, aad.as_bytes())?;
+    let mut result = open(key, &iv, &ct, &tag, aad.as_bytes())?;
     if result.len() != 32 {
+        result.zeroize();
         return Err("unwrapped file key must be 32 bytes".into());
     }
     Ok(result)
