@@ -1807,9 +1807,11 @@ namespace TeleVaultUI {
         const cause = (Array.isArray(result.errors) && result.errors[0]) || 'Falha no envio.';
         const uploadedDone = Number(result.uploaded) || 0;
         this._toast.show(uploadedDone > 0
-          ? `${uploadedDone} enviado(s); ${failedCount} falhou(aram): ${cause}`
-          : `Falha no envio: ${cause}`, true);
-        if (uploadedDone > 0) { this._pendingUploads = []; this._renderUploadQueue(); this._closeUploadModal(); await this.load(this._currentDir); }
+          ? `${uploadedDone} enviado(s); ${failedCount} item(ns) mantido(s) na fila para nova tentativa: ${cause}`
+          : `Envio não concluído; ${failedCount} item(ns) mantido(s) na fila: ${cause}`, true);
+        this._pendingUploads = retainFailedUploadItems(this._currentDir, this._pendingUploads, Array.isArray(result.failed) ? result.failed : []);
+        this._renderUploadQueue();
+        if (uploadedDone > 0) await this.load(this._currentDir);
         return;
       }
       this._pendingUploads = [];
