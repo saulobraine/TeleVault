@@ -50,6 +50,7 @@ Implementado em `crates/core/src/key_export.rs`:
 - Validação da masterKey contra o keyCheck do vault antes de devolver a chave.
 - Chaves de transporte e plaintext de TVKEY1 protegidos por `Zeroizing`, garantindo limpeza também em retornos antecipados e erros.
 - Os campos Base64 `masterKey` são desserializados em `SecretString(Zeroizing<String>)` tanto no envelope externo direto quanto no payload interno protegido; evita deixar cópias temporárias de chave em strings comuns do `serde_json::Value`.
+- Na exportação, as representações Base64 temporárias também usam `Zeroizing<String>`; structs Serde tipadas serializam diretamente sem criar um `serde_json::Value` intermediário contendo a chave.
 - O buffer de plaintext cifrado é mantido em `Zeroizing<Vec<u8>>`; a chave mestra decodificada continua sendo propriedade explícita do resultado de importação e é zerada nos caminhos de erro.
 - `npm run rust:interop:key` valida importação/exportação bidirecional Rust ↔ TypeScript nos formatos direto e protegido.
 

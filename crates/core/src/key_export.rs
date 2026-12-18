@@ -4,7 +4,7 @@ use aes_gcm::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rand_core::{OsRng, RngCore};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use zeroize::Zeroizing;
@@ -53,6 +53,24 @@ struct OuterKeyPayload {
     vault: Option<Value>,
     kdf: Option<Value>,
     cipher: Option<Value>,
+}
+
+#[derive(Serialize)]
+struct EncryptedInnerExport<'a> {
+    #[serde(rename = "masterKey")]
+    master_key: &'a str,
+    vault: &'a Value,
+}
+
+#[derive(Serialize)]
+struct PlainOuterExport<'a> {
+    format: &'static str,
+    encrypted: bool,
+    #[serde(rename = "createdAt")]
+    created_at: &'a str,
+    #[serde(rename = "masterKey")]
+    master_key: &'a str,
+    vault: &'a Value,
 }
 
 fn decode_field(value: &Value, name: &str) -> Result<Vec<u8>, String> {
@@ -209,11 +227,12 @@ pub fn export_vault_key_payload(
             r,
             p,
         )?);
+        let encoded_master_key = Zeroizing::new(STANDARD.encode(master_key));
         let inner = Zeroizing::new(
-            serde_json::to_vec(&json!({
-                "masterKey": STANDARD.encode(master_key),
-                "vault": vault
-            }))
+            serde_json::to_vec(&EncryptedInnerExport {
+                master_key: encoded_master_key.as_str(),
+                vault: &vault,
+            })
             .map_err(|e| e.to_string())?,
         );
         let encrypted = seal(transport_key.as_slice(), &iv, inner.as_slice())?;
@@ -234,13 +253,14 @@ pub fn export_vault_key_payload(
         });
         return serde_json::to_string_pretty(&outer).map_err(|e| e.to_string());
     }
-    let outer = json!({
-        "format": "TVKEY1",
-        "encrypted": false,
-        "createdAt": created_at,
-        "masterKey": STANDARD.encode(master_key),
-        "vault": vault
-    });
+    let encoded_master_key = Zeroizing::new(STANDARD.encode(master_key));
+    let outer = PlainOuterExport {
+        format: "TVKEY1",
+        encrypted: false,
+        created_at: &created_at,
+        master_key: encoded_master_key.as_str(),
+        vault: &vault,
+    };
     serde_json::to_string_pretty(&outer).map_err(|e| e.to_string())
 }
 
