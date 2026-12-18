@@ -246,6 +246,8 @@ export interface UploadCtx {
   isCancelled?: () => boolean;
   waitIfPaused?: () => Promise<void>;
   owner?: BotPoolEntry;
+  /** Called only after GramJS confirms the remote SaveFilePart RPC. */
+  onPartConfirmed?: (partIndex: number) => void | Promise<void>;
 }
 
 /** Read state carried between chunk attempts. */

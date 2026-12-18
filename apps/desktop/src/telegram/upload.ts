@@ -59,7 +59,7 @@ declare module './storage' {
     _readFileSlice(fh: fs.promises.FileHandle, localPath: string, begin: number, len: number): Promise<Buffer>;
     _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<void>;
     _runUploadWorker(ctx: UploadCtx): Promise<void>;
-    _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
+    _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onPartConfirmed?: (partIndex: number) => void | Promise<void>): Promise<unknown>;
     _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<TgMessage>;
     _tryParallelUpload(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
     uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<{ msgId: number; size: number }>;
@@ -259,6 +259,8 @@ TelegramStorage.prototype._runUploadWorker = async function (this: TelegramStora
         : new Api.upload.SaveFilePart({ fileId: ctx.fileId, filePart: partIdx, bytes });
       await this._sendPartWithRetry(req, ctx.state, ctx.isCancelled, ctx.waitIfPaused, ctx.owner);
       if (resumeState && resumeState.tracker) await resumeState.tracker.markCompleted(partIdx);
+      // Expose the transport confirmation only after the remote RPC and local checkpoint succeed.
+      if (ctx.onPartConfirmed) await ctx.onPartConfirmed(partIdx);
       ctx.state.uploaded += bytes.length;
       if (ctx.onProgress) ctx.onProgress(Math.min(1, ctx.state.uploaded / ctx.size), ctx.state.lastBotName);
     } catch (e) {
@@ -279,6 +281,7 @@ TelegramStorage.prototype._uploadParts = async function (
   isCancelled?: () => boolean,
   waitIfPaused?: () => Promise<void>,
   owner?: BotPoolEntry,
+  onPartConfirmed?: (partIndex: number) => void | Promise<void>,
 ): Promise<unknown> {
   const t0 = Date.now();
   const botPool = this._botPoolFor();
@@ -315,7 +318,7 @@ TelegramStorage.prototype._uploadParts = async function (
 
   const fh = await fs.promises.open(localPath, 'r');
   const state: UploadState = { uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0, lastBotName: owner?.name };
-  const ctx: UploadCtx = { fh, localPath, size, partSize, partCount, fileId, isLarge, state, onProgress, isCancelled, waitIfPaused, owner };
+  const ctx: UploadCtx = { fh, localPath, size, partSize, partCount, fileId, isLarge, state, onProgress, isCancelled, waitIfPaused, owner, onPartConfirmed };
   if (tracker) PART_RESUME_STATE.set(ctx, { completed, tracker });
   try {
     await Promise.allSettled(Array.from({ length: workerCount }, () => this._runUploadWorker(ctx)));
