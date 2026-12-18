@@ -63,7 +63,7 @@ export async function importIntoRemoteLocked(
   if (!remote) throw new Error('Nenhum índice remoto bloqueado.');
   let data: IndexJson;
   try {
-    data = cryptoMod.decryptIndexPayload(importedKey, remote.rawBuf);
+    data = (await cryptoMod.decryptIndexPayloadAsync(importedKey, remote.rawBuf)) as IndexJson;
   } catch {
     throw new Error('A chave importada não decifra o índice remoto deste cofre.');
   }

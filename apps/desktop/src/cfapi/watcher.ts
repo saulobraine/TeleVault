@@ -73,9 +73,18 @@ function dirsRelated(a: string, b: string): boolean {
 // (that lives in _pendingRemovals, windowed by time).
 export const RENAMER_KNOWN_MAX = 50000;
 
+/** How long an unpaired create with a rename candidate waits for a late removal. */
+const ARRIVAL_HOLD_MS = 250;
+
 export class RenamePairer {
   private readonly _known = new Set<string>();
+  // basename -> known paths, so a candidate lookup for an arrival is O(bucket)
+  // instead of a scan over up to RENAMER_KNOWN_MAX entries.
+  private readonly _knownByBase = new Map<string, Set<string>>();
   private readonly _pendingRemovals = new Map<string, number>();
+  // Arrivals held back as possible rename targets: the removal half of a move
+  // can be observed *after* the arrival (cross-directory moves under load).
+  private readonly _heldArrivals = new Map<string, number>();
   private readonly _windowMs: number;
   private readonly _maxKnown: number;
 
@@ -85,13 +94,26 @@ export class RenamePairer {
   }
 
   private _addKnown(target: string): void {
-    if (this._known.has(target)) { this._known.delete(target); }
+    if (this._known.has(target)) { this._removeKnown(target); }
     this._known.add(target);
+    const base = path.posix.basename(target);
+    let bucket = this._knownByBase.get(base);
+    if (!bucket) { bucket = new Set(); this._knownByBase.set(base, bucket); }
+    bucket.add(target);
     while (this._known.size > this._maxKnown) {
       const oldest = this._known.values().next().value;
       if (oldest === undefined) break;
-      this._known.delete(oldest);
+      this._removeKnown(oldest);
     }
+  }
+
+  private _removeKnown(target: string): void {
+    if (!this._known.delete(target)) return;
+    const base = path.posix.basename(target);
+    const bucket = this._knownByBase.get(base);
+    if (!bucket) return;
+    bucket.delete(target);
+    if (bucket.size === 0) this._knownByBase.delete(base);
   }
 
   /** Records paths that exist on disk, so later renames can be paired. */
@@ -125,7 +147,7 @@ export class RenamePairer {
     }
     if (best) {
       this._pendingRemovals.delete(best.removed);
-      this._known.delete(best.removed);
+      this._removeKnown(best.removed);
       this._addKnown(target);
       return { from: best.removed, wasKnown };
     }
@@ -133,10 +155,64 @@ export class RenamePairer {
     return { from: null, wasKnown };
   }
 
-  /** Records a removal, to be matched against a possible arrival. */
-  recordRemoval(removed: string, now: number): void {
-    this._known.delete(norm(removed));
-    this._pendingRemovals.set(norm(removed), now);
+  /**
+   * True when a known path elsewhere in the neighbourhood shares the arrival's
+   * basename — i.e. this arrival could be the target of a move whose removal
+   * half has not been observed yet. Only then is it worth holding the create.
+   */
+  hasRenameCandidate(arrival: string): boolean {
+    const target = norm(arrival);
+    const bucket = this._knownByBase.get(path.posix.basename(target));
+    if (!bucket) return false;
+    for (const candidate of bucket) {
+      if (candidate !== target && dirsRelated(candidate, target)) return true;
+    }
+    return false;
+  }
+
+  /** Holds an unpaired create so a late removal can still claim it as a rename. */
+  holdArrival(arrival: string, now: number): void {
+    this._heldArrivals.set(norm(arrival), now);
+  }
+
+  /**
+   * Claims a held arrival for its release timer. Returns false when a removal
+   * already paired it into a rename, so no spurious create escapes.
+   */
+  releaseArrival(arrival: string): boolean {
+    return this._heldArrivals.delete(norm(arrival));
+  }
+
+  isArrivalHeld(arrival: string): boolean {
+    return this._heldArrivals.has(norm(arrival));
+  }
+
+  /**
+   * Records a removal. If a held arrival with the same basename in a related
+   * directory is still inside the window, the two halves are one rename: the
+   * arrival is claimed and returned (the caller cancels its create and emits
+   * the rename); otherwise the removal stays pending for a later arrival.
+   */
+  recordRemoval(removed: string, now: number): string | null {
+    const source = norm(removed);
+    this._removeKnown(source);
+    let best: { arrival: string; at: number } | null = null;
+    for (const [arrival, at] of this._heldArrivals) {
+      if (now - at > this._windowMs) {
+        this._heldArrivals.delete(arrival);
+        continue;
+      }
+      if (arrival === source) continue;
+      if (path.posix.basename(arrival) !== path.posix.basename(source)) continue;
+      if (!dirsRelated(arrival, source)) continue;
+      if (!best || at > best.at) best = { arrival, at };
+    }
+    if (best) {
+      this._heldArrivals.delete(best.arrival);
+      return best.arrival;
+    }
+    this._pendingRemovals.set(source, now);
+    return null;
   }
 
   /**
@@ -156,7 +232,8 @@ export class RenamePairer {
   }
 
   forget(p: string): void {
-    this._known.delete(norm(p));
+    this._removeKnown(norm(p));
+    this._heldArrivals.delete(norm(p));
   }
 }
 
@@ -171,6 +248,7 @@ export class SyncRootWatcher {
   private readonly _depth = new Map<string, number>();
   private readonly _debounceTimers = new Map<string, NodeJS.Timeout>();
   private readonly _removalTimers = new Map<string, NodeJS.Timeout>();
+  private readonly _arrivalTimers = new Map<string, NodeJS.Timeout>();
   private readonly _debounceMs: number;
   private readonly _arrivalDedupMs: number;
   private readonly _placeholderRetryMs: number;
@@ -185,6 +263,9 @@ export class SyncRootWatcher {
       watch: fs.watch.bind(fs),
       readdirSync: fs.readdirSync.bind(fs),
       statSync: fs.statSync.bind(fs),
+      readdir: fs.promises.readdir.bind(fs.promises),
+      stat: fs.promises.stat.bind(fs.promises),
+      lstat: fs.promises.lstat.bind(fs.promises),
     };
     this._recursive = opts.recursive ?? (process.platform === 'win32');
     this._debounceMs = opts.debounceMs ?? 250;
@@ -226,6 +307,8 @@ export class SyncRootWatcher {
     this._debounceTimers.clear();
     for (const t of this._removalTimers.values()) clearTimeout(t);
     this._removalTimers.clear();
+    for (const t of this._arrivalTimers.values()) clearTimeout(t);
+    this._arrivalTimers.clear();
     for (const t of this._scanRetryTimers.values()) clearTimeout(t);
     this._scanRetryTimers.clear();
   }
@@ -262,6 +345,12 @@ export class SyncRootWatcher {
     if (removal) {
       clearTimeout(removal);
       this._removalTimers.delete(normalizedPath);
+    }
+    const arrival = this._arrivalTimers.get(normalizedPath);
+    if (arrival) {
+      clearTimeout(arrival);
+      this._arrivalTimers.delete(normalizedPath);
+      this._pairer.releaseArrival(normalizedPath);
     }
   }
 
@@ -435,7 +524,12 @@ export class SyncRootWatcher {
 
     if (!stat) {
       if (!this._recursive && !this._pairer.isKnown(full)) return;
-      this._pairer.recordRemoval(full, now);
+      // Symmetric pairing: the arrival half of this move may already be held.
+      const arrival = this._pairer.recordRemoval(full, now);
+      if (arrival) {
+        this._claimHeldArrival(arrival, full);
+        return;
+      }
       this._later(full);
       return;
     }
@@ -474,7 +568,40 @@ export class SyncRootWatcher {
       this._emit({ kind: 'rename', path: full, fromPath: from, isPlaceholder: false, at: this._now() });
       return;
     }
+    // A create whose removal half may simply not have been observed yet (the
+    // watcher can see the arrival in dirB before the removal in dirA, or the
+    // removal beyond the pairing window under load): hold it briefly so the
+    // late removal can still turn it into a rename instead of create+delete.
+    if (!wasKnown && this._pairer.hasRenameCandidate(full)) {
+      this._holdCreate(full, stat);
+      return;
+    }
     this._emitFileEvent(full, stat, wasKnown ? 'change' : 'create');
+  }
+
+  private _holdCreate(full: string, stat: fs.Stats): void {
+    if (this._pairer.isArrivalHeld(full)) return; // already held; release re-stats
+    this._pairer.holdArrival(full, this._now());
+    const timer = setTimeout(() => {
+      this._arrivalTimers.delete(full);
+      void this._releaseHeldCreate(full, stat);
+    }, ARRIVAL_HOLD_MS);
+    this._arrivalTimers.set(full, timer);
+  }
+
+  private async _releaseHeldCreate(full: string, heldStat: fs.Stats): Promise<void> {
+    // A removal may have claimed this arrival while the timer was pending.
+    if (!this._pairer.releaseArrival(full)) return;
+    const fresh = await this._stat(full).catch(() => heldStat);
+    if (!this._started) return;
+    this._emitFileEvent(full, fresh, 'create');
+  }
+
+  /** The removal half of a move arrived after the held arrival: emit the rename. */
+  private _claimHeldArrival(arrival: string, from: string): void {
+    const timer = this._arrivalTimers.get(arrival);
+    if (timer) { clearTimeout(timer); this._arrivalTimers.delete(arrival); }
+    this._emit({ kind: 'rename', path: arrival, fromPath: from, isPlaceholder: false, at: this._now() });
   }
 
   /** Declares an unmatched removal a delete only if it is still unpaired. */

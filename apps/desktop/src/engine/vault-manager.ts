@@ -177,7 +177,7 @@ export class VaultManager {
       candidate.fill(0);
       throw new Error('Desbloqueio cancelado: o cofre foi bloqueado durante a operação.');
     }
-    const data = this._decryptRemoteIndexOrFail(candidate, remote.rawBuf);
+    const data = await this._decryptRemoteIndexOrFail(candidate, remote.rawBuf);
     this._swapMasterKey(candidate);
     this.remoteLockedIndex = null;
     this.deps.index.fromJSON(data);
@@ -194,10 +194,10 @@ export class VaultManager {
     return this.deps.getVaultState();
   }
 
-  _decryptRemoteIndexOrFail(candidate: Buffer, rawBuf: Buffer): IndexJson {
+  async _decryptRemoteIndexOrFail(candidate: Buffer, rawBuf: Buffer): Promise<IndexJson> {
     let data: IndexJson;
     try {
-      data = cryptoMod.decryptIndexPayload(candidate, rawBuf);
+      data = (await cryptoMod.decryptIndexPayloadAsync(candidate, rawBuf)) as IndexJson;
     } catch {
       candidate.fill(0);
       throw new Error('Senha mestra incorreta.');

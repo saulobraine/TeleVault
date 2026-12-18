@@ -83,7 +83,7 @@ export class CfApiReconciler {
       await this._handleRemoteDelete(existing);
     }
 
-    this._journal.save();
+    await this._journal.save();
   }
 
   private async _reconcileRemoteEntry(

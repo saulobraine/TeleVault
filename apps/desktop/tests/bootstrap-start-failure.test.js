@@ -210,6 +210,7 @@ test('startup: falha no mkdir inicial deixa diagnostico no fallback, sai limpo e
     const fallback = createBoundedStartupFallback(fallbackFile);
     const boot = new ApplicationBootstrap(ROOT, FakeEngine, [], fallback.clear, fallback.log);
     await boot.start();
+    await fallback.flush();
     assert.equal(holder.quitCalls, 1, 'processo deve sair por quit controlado');
     assert.equal(holder.windowCount, 0);
     assert.deepEqual(holder.dialogCalls, []);
@@ -387,9 +388,11 @@ test('startup: fallback pre-cheio perto do teto preserva a mensagem critica inte
     const filler = 'x'.repeat(500);
     while (!fs.existsSync(fallbackFile) || fs.statSync(fallbackFile).size < 15_000) {
       fallback.log(filler);
+      await fallback.flush();
     }
     const boot = new ApplicationBootstrap(ROOT, FakeEngine, [], fallback.clear, fallback.log);
     await boot.start();
+    await fallback.flush();
     assert.equal(holder.quitCalls, 1, 'processo sai por quit controlado');
     assert.equal(holder.windowCount, 0);
     const emergency = fs.readFileSync(fallbackFile, 'utf8');

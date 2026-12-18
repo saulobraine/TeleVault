@@ -14,14 +14,16 @@ const {
   observePersistentStartupSignal,
 } = require('../src/main/startup-timing');
 
-test('fallback persiste logs anonimos com limite e permite limpeza', (t) => {
+test('fallback persiste logs anonimos com limite e permite limpeza', async (t) => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tv-startup-fallback-')), 'diagnostics.log');
   t.after(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }));
   const fallback = createBoundedStartupFallback(file, 1024);
   fallback.log('[startup] stage=entrypoint event=start elapsedMs=0.0');
   fallback.log('[startup] stage=entrypoint event=end elapsedMs=1.0');
+  await fallback.flush();
   assert.match(fs.readFileSync(file, 'utf8'), /stage=entrypoint event=start/);
   fallback.log(`oversize=${'x'.repeat(1200)}`);
+  await fallback.flush();
   assert.ok(fs.statSync(file).size <= 1024);
   fallback.clear();
   assert.equal(fs.existsSync(file), false);
@@ -146,33 +148,36 @@ test('archiveAndClear com destino ilegivel preserva a fonte e nao lanca', (t) =>
   assert.match(fs.readFileSync(path.join(dir, 'fallback.log'), 'utf8'), /single-instance-lock/);
 });
 
-test('fallback ao estourar o teto reinicia apagando o historico e preserva a linha disparadora', (t) => {
+test('fallback ao estourar o teto reinicia apagando o historico e preserva a linha disparadora', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-fallback-overflow-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'emergency.log');
   const fallback = createBoundedStartupFallback(file, 1024);
   fallback.log('INICIO-' + 'a'.repeat(400));
   fallback.log('MEIO-' + 'b'.repeat(400));
+  await fallback.flush();
   assert.match(fs.readFileSync(file, 'utf8'), /INICIO-/);
   fallback.log('CRITICO-' + 'c'.repeat(400));
+  await fallback.flush();
   const content = fs.readFileSync(file, 'utf8');
   assert.doesNotMatch(content, /INICIO-/);
   assert.match(content, /CRITICO-c{100}/);
 });
 
-test('fallback preserva cabeca e cauda de linha longa acima do slice por linha', (t) => {
+test('fallback preserva cabeca e cauda de linha longa acima do slice por linha', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-fallback-longline-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'emergency.log');
   const fallback = createBoundedStartupFallback(file, 16_384);
   fallback.log('Error: ' + 'm'.repeat(600) + ' CAUDA-MARCADOR');
+  await fallback.flush();
   const content = fs.readFileSync(file, 'utf8');
   assert.match(content, /Error: m{50}/);
   assert.match(content, /CAUDA-MARCADOR/);
   assert.match(content, /truncated/);
 });
 
-test('fallback segue junction plantado como componente do caminho para fora do TEMP de fixture', (t) => {
+test('fallback segue junction plantado como componente do caminho para fora do TEMP de fixture', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-fallback-junction-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const outside = path.join(dir, 'outside');
@@ -186,12 +191,13 @@ test('fallback segue junction plantado como componente do caminho para fora do T
   const file = path.join(linkDir, 'televault-startup-diagnostics-4242.log');
   const fallback = createBoundedStartupFallback(file, 1024);
   fallback.log('linha de diagnostico');
+  await fallback.flush();
   const landed = path.join(outside, 'televault-startup-diagnostics-4242.log');
   assert.equal(fs.existsSync(landed), true);
   assert.match(fs.readFileSync(landed, 'utf8'), /linha de diagnostico/);
 });
 
-test('fallback diante de symlink de arquivo plantado no caminho exato', (t) => {
+test('fallback diante de symlink de arquivo plantado no caminho exato', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-fallback-symlink-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const target = path.join(dir, 'alvo-fora.log');
@@ -204,11 +210,12 @@ test('fallback diante de symlink de arquivo plantado no caminho exato', (t) => {
   }
   const fallback = createBoundedStartupFallback(link, 1024);
   fallback.log('linha via link');
+  await fallback.flush();
   assert.match(fs.readFileSync(target, 'utf8'), /original/);
   assert.match(fs.readFileSync(target, 'utf8'), /linha via link/);
 });
 
-test('fallback reutiliza arquivo pre-existente sem restringir permissoes', (t) => {
+test('fallback reutiliza arquivo pre-existente sem restringir permissoes', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-fallback-perms-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'emergency.log');
@@ -216,6 +223,7 @@ test('fallback reutiliza arquivo pre-existente sem restringir permissoes', (t) =
   const modeBefore = fs.statSync(file).mode & 0o777;
   const fallback = createBoundedStartupFallback(file, 1024);
   fallback.log('novo');
+  await fallback.flush();
   const content = fs.readFileSync(file, 'utf8');
   assert.match(content, /velho/);
   assert.match(content, /novo/);
@@ -223,7 +231,7 @@ test('fallback reutiliza arquivo pre-existente sem restringir permissoes', (t) =
   assert.equal(modeAfter, modeBefore);
 });
 
-test('fallback aplica o teto atraves de junction plantado truncando o destino', (t) => {
+test('fallback aplica o teto atraves de junction plantado truncando o destino', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-fallback-junction-cap-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const outside = path.join(dir, 'outside');
@@ -239,6 +247,7 @@ test('fallback aplica o teto atraves de junction plantado truncando o destino', 
   fallback.log('INICIO-' + 'a'.repeat(400));
   fallback.log('MEIO-' + 'b'.repeat(400));
   fallback.log('CRITICO-' + 'c'.repeat(400));
+  await fallback.flush();
   const landed = path.join(outside, 'emergency.log');
   const content = fs.readFileSync(landed, 'utf8');
   assert.doesNotMatch(content, /INICIO-/);
@@ -246,12 +255,13 @@ test('fallback aplica o teto atraves de junction plantado truncando o destino', 
   assert.ok(fs.statSync(landed).size <= 1024 + 512);
 });
 
-test('fallback neutraliza marcador de truncamento forjado na mensagem', (t) => {
+test('fallback neutraliza marcador de truncamento forjado na mensagem', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-fallback-marker-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'emergency.log');
   const fallback = createBoundedStartupFallback(file, 16_384);
   fallback.log('Error: ' + 'm'.repeat(200) + ' [...truncated...] ' + 'n'.repeat(400) + ' CAUDA-MARCADOR');
+  await fallback.flush();
   const content = fs.readFileSync(file, 'utf8');
   const intactMarkers = content.match(/\[\.\.\.truncated\.\.\.\]/g) ?? [];
   assert.equal(intactMarkers.length, 1, `unica ocorrencia integra deve ser a fronteira real: ${JSON.stringify(content.slice(0, 200))}`);
@@ -260,18 +270,21 @@ test('fallback neutraliza marcador de truncamento forjado na mensagem', (t) => {
   const shortFile = path.join(dir, 'short.log');
   const shortFallback = createBoundedStartupFallback(shortFile, 16_384);
   shortFallback.log('curto [...truncated...] fim');
+  await shortFallback.flush();
   const shortContent = fs.readFileSync(shortFile, 'utf8');
   assert.equal(shortContent.match(/\[\.\.\.truncated\.\.\.\]/g), null);
 });
 
-test('fallback de boot com pid reciclado soma ao diagnostico anterior e o clear do novo boot o remove', (t) => {
+test('fallback de boot com pid reciclado soma ao diagnostico anterior e o clear do novo boot o remove', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-fallback-recycled-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'televault-startup-diagnostics-4242.log');
   const bootA = createBoundedStartupFallback(file);
   bootA.log('[startup] Falha critica do boot A');
+  await bootA.flush();
   const bootB = createBoundedStartupFallback(file);
   bootB.log('[startup] linha inicial do boot B');
+  await bootB.flush();
   const merged = fs.readFileSync(file, 'utf8');
   assert.match(merged, /Falha critica do boot A/);
   assert.match(merged, /linha inicial do boot B/);
@@ -279,39 +292,45 @@ test('fallback de boot com pid reciclado soma ao diagnostico anterior e o clear 
   assert.equal(fs.existsSync(file), false);
 });
 
-test('fallback com dois escritores sequenciais no mesmo pid soma dentro do teto e reinicia no overflow', (t) => {
+test('fallback com dois escritores sequenciais no mesmo pid soma dentro do teto e reinicia no overflow', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-fallback-two-writers-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'emergency.log');
   const writerA = createBoundedStartupFallback(file);
   writerA.log('PRIMEIRO-' + 'a'.repeat(491));
   for (let i = 0; i < 9; i += 1) writerA.log('x'.repeat(500));
+  await writerA.flush();
   const writerB = createBoundedStartupFallback(file);
   writerB.log('SEGUNDO-' + 'b'.repeat(492));
   for (let i = 0; i < 9; i += 1) writerB.log('y'.repeat(500));
+  await writerB.flush();
   const merged = fs.readFileSync(file, 'utf8');
   assert.match(merged, /PRIMEIRO-/);
   assert.match(merged, /SEGUNDO-/);
   for (let i = 0; i < 14; i += 1) writerB.log('z'.repeat(500));
+  await writerB.flush();
   const afterOverflow = fs.readFileSync(file, 'utf8');
   assert.doesNotMatch(afterOverflow, /PRIMEIRO-/);
   assert.match(afterOverflow, /z{100}/);
 });
 
-test('fallback recria com os mesmos bits de modo apos o clear no mesmo caminho', (t) => {
+test('fallback recria com os mesmos bits de modo apos o clear no mesmo caminho', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-fallback-recreate-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'emergency.log');
   const fallback = createBoundedStartupFallback(file);
   fallback.log('antes do clear');
+  await fallback.flush();
   fallback.clear();
   assert.equal(fs.existsSync(file), false);
   fallback.log('depois do clear');
+  await fallback.flush();
   assert.match(fs.readFileSync(file, 'utf8'), /depois do clear/);
   const recreatedMode = fs.statSync(file).mode & 0o777;
   const control = path.join(dir, 'control.log');
   const controlFallback = createBoundedStartupFallback(control);
   controlFallback.log('controle');
+  await controlFallback.flush();
   const controlMode = fs.statSync(control).mode & 0o777;
   assert.equal(recreatedMode, controlMode);
 });

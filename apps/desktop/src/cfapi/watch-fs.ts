@@ -10,6 +10,9 @@ export interface WatchFsAdapter {
   exists(path: string): boolean;
   /** True when another process holds the file open for writing. */
   isOpenForWriting(path: string): boolean;
+  statAsync?(path: string): Promise<{ isDirectory(): boolean; mtimeMs: number; size: number }>;
+  existsAsync?(path: string): Promise<boolean>;
+  isOpenForWritingAsync?(path: string): Promise<boolean>;
 }
 
 /**
@@ -45,6 +48,19 @@ function isOpenForWriting(filePath: string): boolean {
   }
 }
 
+async function isOpenForWritingAsync(filePath: string): Promise<boolean> {
+  let handle: fs.promises.FileHandle | null = null;
+  try {
+    handle = await fs.promises.open(filePath, 'r');
+    return false;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? '';
+    return WRITER_CODES.has(code);
+  } finally {
+    if (handle) await handle.close().catch(() => {});
+  }
+}
+
 export function createWatchFs(): WatchFsAdapter {
   return {
     stat: (filePath: string) => {
@@ -53,5 +69,18 @@ export function createWatchFs(): WatchFsAdapter {
     },
     exists: (filePath: string) => fs.existsSync(filePath),
     isOpenForWriting,
+    statAsync: async (filePath: string) => {
+      const s = await fs.promises.stat(filePath);
+      return { isDirectory: () => s.isDirectory(), mtimeMs: s.mtimeMs, size: s.size };
+    },
+    existsAsync: async (filePath: string) => {
+      try {
+        await fs.promises.access(filePath);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    isOpenForWritingAsync,
   };
 }

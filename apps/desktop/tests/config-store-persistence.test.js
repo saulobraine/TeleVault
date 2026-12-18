@@ -11,7 +11,7 @@ const Module = require('node:module');
 const ROOT = path.resolve(__dirname, '..');
 const CONFIG_STORE = path.join(ROOT, 'src', 'main', 'config-store.js');
 
-function withMockedElectron(encryptionAvailable, fn) {
+async function withMockedElectron(encryptionAvailable, fn) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-userdata-'));
   const mockElectron = {
     app: { getPath: () => userData },
@@ -28,7 +28,7 @@ function withMockedElectron(encryptionAvailable, fn) {
   };
   delete require.cache[CONFIG_STORE];
   try {
-    return fn({ userData, store: require(CONFIG_STORE) });
+    return await fn({ userData, store: require(CONFIG_STORE) });
   } finally {
     Module._load = origLoad;
     delete require.cache[CONFIG_STORE];
@@ -39,13 +39,14 @@ function tempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test('saveConfig criptografa segredos e loadConfig os devolve em claro', () => {
-  withMockedElectron(true, ({ store }) => {
+test('saveConfig criptografa segredos e loadConfig os devolve em claro', async () => {
+  await withMockedElectron(true, async ({ store }) => {
     const file = path.join(tempDir('tv-cfg-'), 'config.json');
     store.saveConfig({
       file,
       data: { apiId: '123', apiHash: 'abc', session: 'sess', masterKey: 'key', webdavToken: 'tok', autoMount: true },
     });
+    await store.flushConfigSaves();
 
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(raw.apiHash, undefined, 'apiHash não pode ficar em texto puro');
@@ -62,8 +63,8 @@ test('saveConfig criptografa segredos e loadConfig os devolve em claro', () => {
   });
 });
 
-test('loadConfig preserva blob cifrado quando safeStorage ainda não está disponível', () => {
-  withMockedElectron(false, ({ store }) => {
+test('loadConfig preserva blob cifrado quando safeStorage ainda não está disponível', async () => {
+  await withMockedElectron(false, async ({ store }) => {
     const file = path.join(tempDir('tv-cfg-'), 'config.json');
     const blob = Buffer.from('enc:legacysession', 'utf8').toString('base64');
     fs.writeFileSync(file, JSON.stringify({ apiId: '27483716', sessionEnc: blob }));
@@ -73,15 +74,17 @@ test('loadConfig preserva blob cifrado quando safeStorage ainda não está dispo
     assert.equal(loaded.data.sessionEnc, blob, 'o blob precisa sobreviver para uma tentativa futura');
 
     store.saveConfig({ file, data: loaded.data });
+    await store.flushConfigSaves();
     const rewritten = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(rewritten.sessionEnc, blob, 'gravar sem DPAPI não pode destruir a sessão salva');
   });
 });
 
-test('saveConfig nunca grava masterKey em texto puro', () => {
-  withMockedElectron(false, ({ store }) => {
+test('saveConfig nunca grava masterKey em texto puro', async () => {
+  await withMockedElectron(false, async ({ store }) => {
     const file = path.join(tempDir('tv-cfg-'), 'config.json');
     store.saveConfig({ file, data: { masterKey: 'super-secret', apiId: '1' } });
+    await store.flushConfigSaves();
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(raw.masterKey, undefined);
     assert.equal(raw.apiId, '1');

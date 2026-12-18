@@ -58,8 +58,21 @@ test('operacao longa alem do stale encurtado nao sofre takeover (heartbeat renov
   assert.ok(out().includes('HELD'), 'holder deve adquirir e segurar o lock');
 
   await sleep(700); // >2x o stale encurtado (300ms): sem heartbeat, seria assumivel
-  const token = fs.readFileSync(lockPathOf(dir), 'utf8');
-  const ts = Number(token.slice(token.lastIndexOf(':') + 1));
+  // O heartbeat reescreve o token no lugar (truncate + write), entao uma leitura
+  // pode cair no meio da reescrita e ver o arquivo vazio/parcial (sob carga isso
+  // acontece). Reler ate observar um token completo; a asserção de frescura
+  // abaixo continua intacta: um heartbeat morto deixaria o timestamp velho.
+  let ts = NaN;
+  {
+    const deadline = Date.now() + 1000;
+    do {
+      let token = '';
+      try { token = fs.readFileSync(lockPathOf(dir), 'utf8'); } catch { /* reescrita em voo */ }
+      ts = token.includes(':') ? Number(token.slice(token.lastIndexOf(':') + 1)) : NaN;
+      if (Number.isFinite(ts) && ts > 0) break;
+      await sleep(5);
+    } while (Date.now() < deadline);
+  }
   assert.ok(Date.now() - ts < 300, `heartbeat deve manter o token fresco (idade=${Date.now() - ts}ms)`);
 
   const contender = new OrphanDeleteJournal(dir, null, { lockTimeoutMs: 250, lockStaleMs: 300 });

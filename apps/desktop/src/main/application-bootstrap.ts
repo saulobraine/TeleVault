@@ -20,7 +20,7 @@ import { setupCrashGuard } from './crash-guard';
 import { TrayService } from './tray-service';
 import { loopWatchEnabled, startLoopWatch } from './loop-watch';
 import * as brand from '../brand';
-import { loadConfig, saveConfig, getConfigPath, recoverLegacyDataDir, isEncryptionAvailable } from './config-store';
+import { flushConfigSavesSync, loadConfig, saveConfig, getConfigPath, recoverLegacyDataDir, isEncryptionAvailable } from './config-store';
 import { buildWindowOptions } from './window-options';
 import {
   attachWindowShowHandlers,
@@ -119,6 +119,7 @@ export class ApplicationBootstrap {
         path.join(this._dataDir, 'crash-reports'),
       );
       app.on('before-quit', () => this._logger?.flush());
+      app.on('will-quit', () => this._logger?.flush());
     } catch (error) {
       earlyLog(`[startup] Falha crítica na inicialização inicial: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
       app.quit();
@@ -145,10 +146,11 @@ export class ApplicationBootstrap {
 
     try {
       measureStartupSync('engine-create', (line) => this._log(line), () => this._createEngine());
-      this._reconcileAutoStart();
+      await this._reconcileAutoStart();
       if (!this._mainWindow) this._createWindow(shouldStartHidden());
     } catch (error) {
       this._log(`Falha crítica na inicialização: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+      this._logger?.flush();
       app.quit();
       return;
     }
@@ -161,6 +163,7 @@ export class ApplicationBootstrap {
     }
     this._initAutoUpdater();
     logStartupEvent((line) => this._log(line), 'app-bootstrap', 'end', bootstrapStartedAt);
+    this._logger?.flush();
   }
 
   /** Tray is optional sugar: a failure here must never stop the app booting. */
@@ -239,8 +242,6 @@ export class ApplicationBootstrap {
     // logger is the only output that can be relied on.
     if (!this._logger) return;
     this._logger.log(line);
-    // Startup/crash diagnosis is worthless buffered: a dying process never flushes.
-    this._logger.flush();
   }
 
   private async _recoverLegacyProfileMetadata(): Promise<void> {
@@ -337,10 +338,10 @@ export class ApplicationBootstrap {
     this._registerIpc();
   }
 
-  private _reconcileAutoStart(): void {
+  private async _reconcileAutoStart(): Promise<void> {
     if (!this._autoStart || !this._engine) return;
     const enabled = Boolean(this._engine.config.autoStart);
-    const result = this._autoStart.apply(enabled);
+    const result = await this._autoStart.apply(enabled);
     if (!result.ok && result.error) {
       this._log(`autoStart reconcile: ${result.error}`);
     }
@@ -370,6 +371,7 @@ export class ApplicationBootstrap {
         async () => {
           await this._cfapi?.stop();
           if (this._engine) await this._engine.shutdown();
+          flushConfigSavesSync();
           this._logger?.flush();
         },
         () => app.quit(),

@@ -2,6 +2,7 @@
 // Falls back to raw JSON when compression doesn't shrink the payload.
 // Compatible with legacy TVLT1 outer container (raw JSON inner plaintext).
 
+import * as util from 'node:util';
 import * as zlib from 'node:zlib';
 
 interface ZstdCapableZlib {
@@ -118,29 +119,30 @@ export function decompressIndexPayload(buf: Buffer | Uint8Array): Buffer {
   return decompressFrameWithinCap(input.subarray(6));
 }
 
-/** Async compress; falls back to the synchronous path when the sync call is unavailable. */
+/** Async compress using util.promisify(zlib.zstdCompress). */
 export async function compressIndexPayloadAsync(raw: Buffer | Uint8Array): Promise<Buffer> {
   const input = Buffer.isBuffer(raw) ? raw : Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
   if (input.length === 0 || !ZSTD_AVAILABLE) return input;
 
-  const compressed = await new Promise<Buffer>((resolve, reject) => {
-    zlib.zstdCompress(input, (err: Error | null, result: Buffer) => (err ? reject(err) : resolve(result)));
-  });
+  const zstdCompressAsync = util.promisify(zlib.zstdCompress);
+  const compressed = await zstdCompressAsync(input);
   if (compressed.length >= input.length) return input;
   return wrapCompressed(compressed);
 }
 
-/** Async decompress; passes through raw/legacy buffers. */
+/** Async decompress using util.promisify(zlib.zstdDecompress); passes through raw/legacy buffers. */
 export async function decompressIndexPayloadAsync(buf: Buffer | Uint8Array): Promise<Buffer> {
   const input = Buffer.isBuffer(buf) ? buf : Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength);
   if (!isCompressedIndexPayload(input) || !ZSTD_AVAILABLE) return input;
 
   const frame = input.subarray(6);
   assertFrameWithinCap(frame);
+  const zstdDecompressAsync = util.promisify(zlib.zstdDecompress) as (
+    buf: Uint8Array,
+    options?: { maxOutputLength: number },
+  ) => Promise<Buffer>;
   try {
-    return await new Promise<Buffer>((resolve, reject) => {
-      zlib.zstdDecompress(frame, { maxOutputLength: MAX_DECOMPRESSED_INDEX_BYTES }, (err: Error | null, result: Buffer) => (err ? reject(err) : resolve(result)));
-    });
+    return await zstdDecompressAsync(frame, { maxOutputLength: MAX_DECOMPRESSED_INDEX_BYTES });
   } catch (error) {
     throw asTooLargeError(error, frame);
   }

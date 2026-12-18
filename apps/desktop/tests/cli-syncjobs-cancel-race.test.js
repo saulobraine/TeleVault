@@ -68,7 +68,7 @@ function makeHarness(workdir, hooks = {}) {
         lastError: null,
         conflictOrigin: null,
       });
-      journal.save();
+      journal.saveSync();
       return { ok: true };
     },
     async getPlaceholder(p) { return probe(p); },

@@ -75,6 +75,9 @@ export class ThumbnailGenerator {
   private _startTimer: ReturnType<typeof setTimeout> | null;
   private _interval: ReturnType<typeof setInterval> | null;
   private _nextTimer: ReturnType<typeof setTimeout> | null;
+  private _saveDirty = false;
+  private _saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private _saveChain: Promise<void> = Promise.resolve();
 
   constructor(options: {
     dir: string;
@@ -133,8 +136,12 @@ export class ThumbnailGenerator {
     if (this._startTimer) clearTimeout(this._startTimer);
     if (this._nextTimer) clearTimeout(this._nextTimer);
     if (this._interval) clearInterval(this._interval);
+    if (this._saveTimer) {
+      clearTimeout(this._saveTimer);
+      this._saveTimer = null;
+    }
     this._killProcess();
-    this._saveCompleted();
+    this._flushCompletedSync();
     this.onChange();
   }
 
@@ -288,7 +295,44 @@ export class ThumbnailGenerator {
   }
 
   private _saveCompleted(): void {
+    this._saveDirty = true;
+    if (this._saveTimer) return;
+    this._saveTimer = setTimeout(() => {
+      this._saveTimer = null;
+      this._drainCompletedAsync();
+    }, 500);
+    if (typeof this._saveTimer.unref === 'function') this._saveTimer.unref();
+  }
+
+  private _drainCompletedAsync(): void {
+    if (!this._saveDirty) return;
+    this._saveDirty = false;
+    const payload = JSON.stringify(Object.fromEntries(this.completed));
+    const tmp = `${this.storeFile}.tmp`;
+    this._saveChain = this._saveChain
+      .then(async () => {
+        await fsp.writeFile(tmp, payload);
+        await fsp.rename(tmp, this.storeFile);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (this._saveDirty) this._drainCompletedAsync();
+      });
+  }
+
+  private _flushCompletedSync(): void {
+    if (!this._saveDirty) return;
+    this._saveDirty = false;
     try { fs.writeFileSync(this.storeFile, JSON.stringify(Object.fromEntries(this.completed))); } catch {}
+  }
+
+  async flushSave(): Promise<void> {
+    if (this._saveTimer) {
+      clearTimeout(this._saveTimer);
+      this._saveTimer = null;
+    }
+    this._drainCompletedAsync();
+    await this._saveChain;
   }
 
   info(): { ativo: boolean; rodando: boolean; feitos: number; total: number; atual: string | null } {

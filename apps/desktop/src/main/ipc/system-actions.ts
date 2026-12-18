@@ -357,9 +357,9 @@ export async function handleSalvarOpcoes(
   const result = await ctx.engine.saveOptions(o);
   if ('autoStart' in o && o.autoStart !== undefined) {
     if (typeof ctx.autoStart?.apply === 'function') {
-      ctx.autoStart.apply(!!o.autoStart);
+      await ctx.autoStart.apply(!!o.autoStart);
     }
-    const autoStartState = typeof ctx.autoStart?.getState === 'function' ? ctx.autoStart.getState() : undefined;
+    const autoStartState = typeof ctx.autoStart?.getState === 'function' ? await ctx.autoStart.getState() : undefined;
     return {
       ...result,
       autoStartBloqueadoPeloWindows: autoStartState?.blockedByWindows === true,

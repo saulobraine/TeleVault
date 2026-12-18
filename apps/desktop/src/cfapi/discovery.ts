@@ -195,7 +195,7 @@ async function tryUsnDiscovery(opts: BootDiscoveryOptions): Promise<boolean> {
   if (!result || result.wrapped) return false;
   await applyUsnChanges(result.changes, opts);
   opts.journal.setJournalMeta(journalId, result.nextUsn);
-  opts.journal.save();
+  await opts.journal.save();
   return true;
 }
 
@@ -206,5 +206,5 @@ export async function runBootDiscovery(opts: BootDiscoveryOptions): Promise<void
     const info = await safeQueryUsn(opts.usnSource);
     if (info) opts.journal.setJournalMeta(info.journalId, info.nextUsn);
   }
-  opts.journal.save();
+  await opts.journal.save();
 }

@@ -55,10 +55,33 @@ export class DriveMounter implements MounterHost {
   hasRclone(): boolean {
     if (fs.existsSync(this.rclonePath)) return true;
     if (process.platform !== 'win32') {
+      const pathEnv = process.env.PATH || '';
+      for (const dir of pathEnv.split(path.delimiter)) {
+        if (!dir) continue;
+        try {
+          fs.accessSync(path.join(dir, 'rclone'), fs.constants.X_OK);
+          return true;
+        } catch {
+          // Try next PATH entry
+        }
+      }
+    }
+    return false;
+  }
+
+  async hasRcloneAsync(): Promise<boolean> {
+    try {
+      await fs.promises.access(this.rclonePath);
+      return true;
+    } catch {
+      // Not at bundled path
+    }
+    if (process.platform !== 'win32') {
+      const { execFile } = require('node:child_process');
+      const { promisify } = require('node:util');
+      const execFileAsync = promisify(execFile);
       try {
-        // Check if rclone is available in PATH
-        const { execFileSync } = require('node:child_process');
-        execFileSync('which', ['rclone'], { stdio: 'ignore' });
+        await execFileAsync('which', ['rclone']);
         return true;
       } catch {
         return false;
@@ -139,10 +162,12 @@ export class DriveMounter implements MounterHost {
 
     if (isLinux && mountPath) {
       // Try fusermount3, then fusermount, then umount
+      const { execFile } = require('node:child_process');
+      const { promisify } = require('node:util');
+      const execFileAsync = promisify(execFile);
       for (const cmd of ['fusermount3', 'fusermount', 'umount']) {
         try {
-          const { execFileSync } = require('node:child_process');
-          execFileSync(cmd, ['-u', mountPath], { stdio: 'ignore' });
+          await execFileAsync(cmd, ['-u', mountPath]);
           break;
         } catch {
           // Try next command

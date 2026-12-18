@@ -32,6 +32,12 @@ export interface IndexStoreFs {
   writeFileExclusiveSync(filePath: string, data: string): void;
   renameSync(fromPath: string, toPath: string): void;
   unlinkSync(filePath: string): void;
+  mkdir?: (dirPath: string, options?: { readonly recursive?: boolean }) => Promise<void>;
+  readFile?: (filePath: string, encoding: 'utf8') => Promise<string>;
+  writeFile?: (filePath: string, data: string) => Promise<void>;
+  writeFileExclusive?: (filePath: string, data: string) => Promise<void>;
+  rename?: (fromPath: string, toPath: string) => Promise<void>;
+  unlink?: (filePath: string) => Promise<void>;
 }
 
 export interface IndexStoreDeps {
@@ -82,6 +88,12 @@ const nodeIndexStoreFs: IndexStoreFs = {
   writeFileExclusiveSync: (filePath, data) => { fs.writeFileSync(filePath, data, { flag: 'wx' }); },
   renameSync: (fromPath, toPath) => { fs.renameSync(fromPath, toPath); },
   unlinkSync: (filePath) => { fs.unlinkSync(filePath); },
+  mkdir: async (dirPath, options) => { await fs.promises.mkdir(dirPath, options); },
+  readFile: (filePath, encoding) => fs.promises.readFile(filePath, encoding),
+  writeFile: (filePath, data) => fs.promises.writeFile(filePath, data),
+  writeFileExclusive: (filePath, data) => fs.promises.writeFile(filePath, data, { flag: 'wx' }),
+  rename: (fromPath, toPath) => fs.promises.rename(fromPath, toPath),
+  unlink: (filePath) => fs.promises.unlink(filePath),
 };
 
 function sleepSync(milliseconds: number): void {
@@ -471,19 +483,22 @@ export class IndexStore {
   // lock before writing, preserving concurrent updates instead of
   // last-writer-wins. Unique tmp per write avoids collisions (legacy seam).
   private async _writePayload(json: string): Promise<string> {
-    this._fs.mkdirSync(path.dirname(this._file), { recursive: true });
+    if (this._fs.mkdir) await this._fs.mkdir(path.dirname(this._file), { recursive: true });
+    else this._fs.mkdirSync(path.dirname(this._file), { recursive: true });
     const lockHandle = await this._acquireIndexLock();
     try {
-      this._reloadAndMergeDiskState();
+      await this._reloadAndMergeDiskState();
       const merged = this._payloadSnapshotMerged(json);
       const tmp = `${this._file}.tmp-${process.pid}-${randomUUID()}`;
-      this._fs.writeFileSync(tmp, merged.json);
-      this._fs.renameSync(tmp, this._file);
-      this._baseJson = cloneIndexJson(JSON.parse(merged.json) as IndexJson);
+      if (this._fs.writeFile) await this._fs.writeFile(tmp, merged.json);
+      else this._fs.writeFileSync(tmp, merged.json);
+      if (this._fs.rename) await this._fs.rename(tmp, this._file);
+      else this._fs.renameSync(tmp, this._file);
+      this._baseJson = JSON.parse(merged.json) as IndexJson;
       this._lastWrittenSig = merged.sig;
       return merged.sig;
     } finally {
-      this._releaseIndexLock(lockHandle);
+      await this._releaseIndexLock(lockHandle);
     }
   }
 
@@ -508,11 +523,12 @@ export class IndexStore {
     for (;;) {
       const token = `${process.pid}:${randomUUID()}:${this._now()}`;
       try {
-        this._fs.writeFileExclusiveSync(lockPath, token);
+        if (this._fs.writeFileExclusive) await this._fs.writeFileExclusive(lockPath, token);
+        else this._fs.writeFileExclusiveSync(lockPath, token);
         return { lockPath, token };
       } catch (error) {
         if ((error as { code?: unknown }).code !== 'EEXIST') throw error;
-        if (this._takeOverStaleLock(lockPath)) continue;
+        if (await this._takeOverStaleLock(lockPath)) continue;
         if (this._now() >= deadline) throw new IndexLockBusyError();
         // P2(1): async backoff by default (event loop stays responsive);
         // injected sync waits (fake clocks) keep deterministic semantics.
@@ -522,10 +538,12 @@ export class IndexStore {
     }
   }
 
-  private _takeOverStaleLock(lockPath: string): boolean {
+  private async _takeOverStaleLock(lockPath: string): Promise<boolean> {
     let holderToken: string;
     try {
-      holderToken = this._fs.readFileSync(lockPath, 'utf8');
+      holderToken = this._fs.readFile
+        ? await this._fs.readFile(lockPath, 'utf8')
+        : this._fs.readFileSync(lockPath, 'utf8');
     } catch {
       return false;
     }
@@ -533,27 +551,35 @@ export class IndexStore {
     if (!Number.isFinite(holderTimestamp)) return false;
     if (this._now() - holderTimestamp <= this._lockStaleMs) return false;
     try {
-      this._fs.unlinkSync(lockPath);
+      if (this._fs.unlink) await this._fs.unlink(lockPath);
+      else this._fs.unlinkSync(lockPath);
       return true;
     } catch {
       return false;
     }
   }
 
-  private _releaseIndexLock(handle: { lockPath: string; token: string }): void {
+  private async _releaseIndexLock(handle: { lockPath: string; token: string }): Promise<void> {
     try {
-      if (this._fs.readFileSync(handle.lockPath, 'utf8') === handle.token) {
-        this._fs.unlinkSync(handle.lockPath);
+      const current = this._fs.readFile
+        ? await this._fs.readFile(handle.lockPath, 'utf8')
+        : this._fs.readFileSync(handle.lockPath, 'utf8');
+      if (current === handle.token) {
+        if (this._fs.unlink) await this._fs.unlink(handle.lockPath);
+        else this._fs.unlinkSync(handle.lockPath);
       }
     } catch {
       // Lock already gone or taken over: releasing must never throw.
     }
   }
 
-  private _reloadAndMergeDiskState(): void {
+  private async _reloadAndMergeDiskState(): Promise<void> {
     let diskJson: IndexJson;
     try {
-      diskJson = JSON.parse(this._fs.readFileSync(this._file, 'utf8')) as IndexJson;
+      const raw = this._fs.readFile
+        ? await this._fs.readFile(this._file, 'utf8')
+        : this._fs.readFileSync(this._file, 'utf8');
+      diskJson = JSON.parse(raw) as IndexJson;
     } catch {
       return;
     }

@@ -140,6 +140,8 @@ function maskPositionalArgs(channel: string, args: unknown[]): unknown[] {
   return args.map((value, index) => (indexes.includes(index) ? '[redacted]' : value));
 }
 
+const QUIET_POLL_CHANNELS = new Set(['estado', 'getDriveSyncJob', 'logs']);
+
 /** Registers a channel that always answers with the { ok, data } / { ok, error } envelope. */
 export function registerEnveloped<T>(
   ipc: typeof ipcMain,
@@ -151,10 +153,15 @@ export function registerEnveloped<T>(
   // Drop the IpcMainInvokeEvent: registered handlers take only business arguments.
   ipc.handle(channel, async (_event: IpcMainInvokeEvent, ...args: unknown[]) => {
     const startedAt = Date.now();
-    log(`[IPC] → ${channel} ${redactArgs(maskPositionalArgs(channel, args))}`);
+    const quiet = QUIET_POLL_CHANNELS.has(channel) && process.env.TELEVAULT_VERBOSE_IPC !== '1';
+    if (!quiet) {
+      log(`[IPC] → ${channel} ${redactArgs(maskPositionalArgs(channel, args))}`);
+    }
     try {
       const value = await call(...args);
-      log(`[IPC] ← ${channel} ok ${Date.now() - startedAt}ms`);
+      if (!quiet) {
+        log(`[IPC] ← ${channel} ok ${Date.now() - startedAt}ms`);
+      }
       return toEnvelope(value);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -498,7 +505,7 @@ export async function handleOpcoes(
   ctx: IpcContext,
 ): Promise<Awaited<ReturnType<Engine['opcoes']>> & { autoStartBloqueadoPeloWindows: boolean }> {
   const options = await ctx.engine.opcoes();
-  const autoStartState = typeof ctx.autoStart?.getState === 'function' ? ctx.autoStart.getState() : undefined;
+  const autoStartState = typeof ctx.autoStart?.getState === 'function' ? await ctx.autoStart.getState() : undefined;
   return {
     ...options,
     autoStartBloqueadoPeloWindows: autoStartState?.blockedByWindows === true,

@@ -30,15 +30,20 @@ export interface DriveServerEndpoint {
   token: string;
 }
 
-function validateUploadItem(raw: UploadFileRequestItem): ValidatedUploadItem {
+async function validateUploadItem(raw: UploadFileRequestItem): Promise<ValidatedUploadItem> {
   const localPath = typeof raw?.localPath === 'string' ? raw.localPath.trim() : '';
   if (!localPath) {
     throw new Error('Caminho local do arquivo não informado.');
   }
-  if (!fs.existsSync(localPath)) {
-    throw new Error(`Arquivo local não encontrado: ${localPath}`);
+  let stat: fs.Stats;
+  try {
+    stat = await fs.promises.stat(localPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      throw new Error(`Arquivo local não encontrado: ${localPath}`);
+    }
+    throw err;
   }
-  const stat = fs.statSync(localPath);
   if (!stat.isFile()) {
     throw new Error(`Caminho local não é um arquivo: ${localPath}`);
   }
@@ -175,7 +180,7 @@ export async function uploadFileToDriveServer(
   remotePath: string,
   ensuredDirs: Set<string> = new Set<string>(),
 ): Promise<void> {
-  const item = validateUploadItem({ localPath, remotePath });
+  const item = await validateUploadItem({ localPath, remotePath });
   await ensureParentDirs(endpoint, item.remotePath, ensuredDirs);
   await streamPutFile(endpoint, item);
 }
@@ -198,7 +203,7 @@ export async function handleUploadArquivos(
   const endpoint = requireActiveDriveEndpoint(ctx);
   const log = typeof ctx.engine.log === 'function' ? ctx.engine.log : () => {};
   log(`[upload-queue] inicio itens=${rawItems.length}`);
-  const items = rawItems.map((raw) => validateUploadItem((raw || {}) as UploadFileRequestItem));
+  const items = await Promise.all(rawItems.map((raw) => validateUploadItem((raw || {}) as UploadFileRequestItem)));
   const ensuredDirs = new Set<string>();
   const dirLocks = new Map<string, Promise<void>>();
   const concurrency = Math.min(items.length, clampTransfers(ctx.engine.config?.transfersSimultaneas));

@@ -148,7 +148,7 @@ export class CfApiSyncBridge {
   private _handleUpload(event: LocalEvent, paths: string[], seq: number): Promise<SyncState> {
     return this._run(event, paths, seq, event.at || this._now(), async (at) => {
       // A file still open for writing elsewhere must not be shipped half-written.
-      const action = this._uploadAction(event.path, at);
+      const action = await this._uploadAction(event.path, at);
       if (action === 'requeue') return DEFERRED;
       if (action === 'keep-remote') return null;
       if (action === 'conflict-copy') {
@@ -180,14 +180,28 @@ export class CfApiSyncBridge {
    * The tracker knows whether this path had an upload in flight; an open handle
    * or a newer local write forces a requeue rather than a truncated upload.
    */
-  private _uploadAction(path: string, at: number): 'upload' | 'requeue' | 'conflict-copy' | 'keep-remote' {
+  private async _uploadAction(path: string, at: number): Promise<'upload' | 'requeue' | 'conflict-copy' | 'keep-remote'> {
     // Refresh the observation fields from disk before deciding: the tracker's
     // lastChangeAt is what tells a real edit from a stale in-memory entry.
-    const watchFs = this._cfg.fs as { isOpenForWriting?: (p: string) => boolean };
+    const watchFs = this._cfg.fs as {
+      isOpenForWriting?: (p: string) => boolean;
+      isOpenForWritingAsync?: (p: string) => Promise<boolean>;
+      existsAsync?: (p: string) => Promise<boolean>;
+      statAsync?: (p: string) => Promise<{ mtimeMs: number }>;
+    };
     let openHandle = false;
     try {
-      if (typeof watchFs.isOpenForWriting === 'function') openHandle = watchFs.isOpenForWriting(path);
-      const stat = this._cfg.fs.exists(path) ? this._cfg.fs.stat(path) : null;
+      if (typeof watchFs.isOpenForWritingAsync === 'function') {
+        openHandle = await watchFs.isOpenForWritingAsync(path);
+      } else if (typeof watchFs.isOpenForWriting === 'function') {
+        openHandle = watchFs.isOpenForWriting(path);
+      }
+      let stat: { mtimeMs: number } | null = null;
+      if (typeof watchFs.existsAsync === 'function' && typeof watchFs.statAsync === 'function') {
+        stat = (await watchFs.existsAsync(path)) ? await watchFs.statAsync(path) : null;
+      } else {
+        stat = this._cfg.fs.exists(path) ? this._cfg.fs.stat(path) : null;
+      }
       this._cfg.tracker.observeLocalChange(path, stat ? stat.mtimeMs : null, openHandle);
     } catch {
       // A vanished file is handled by the delete path, not here.

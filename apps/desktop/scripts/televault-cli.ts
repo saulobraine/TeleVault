@@ -920,81 +920,88 @@ async function runUpload(deps: CliRuntimeDeps, localPath: string, rawRemotePath:
     await nativeSource?.close().catch(() => {});
     throw error;
   }
-  const stat = { size: statSize, mtimeMs: statMtimeMs } as fs.Stats;
-  await guardChannelTtl(deps, log);
-  const session = await prepareUploadSession(deps, remotePath, stat.size, contentSha256, partSizeMib);
-  const signal = deps.signal;
-  const plaintextDigests = new Map<number, string>();
-  const uploadCore = new UploadCore({
-    streamReader: createCliStreamingPartReader(getRange, deps, session, plaintextDigests, signal),
-    streamSender: createCliStreamingPartSender(deps, remotePath, plans.length, session, plaintextDigests, signal),
-    log: deps.log,
-    deleter: createCliPartDeleter(deps),
-    ...(session.wrappedKey ? { checkpointDeltaStore: createDeltaCheckpointPort(deps, session) } : {}),
-    encryptedSizeForPlain: cryptoMod.encryptedSizeForPlain,
-    // CLI contract (H4, affirmed at the edge): fail fast and resume from the
-    // checkpoint on the next run. Only errors the storage layer explicitly
-    // flags retryable === true retry in-process; unflagged network errors
-    // (ECONNRESET & co) do NOT retry here, unlike the UploadCore default.
-    // Pinned end-to-end by tests/cli-hunt-vega-retry-contract.test.js.
-    isRetryable: (error) => (error as { retryable?: unknown } | null)?.retryable === true,
-  });
-  let uploadResult: Awaited<ReturnType<UploadCore['uploadFile']>>;
+  // Everything below runs with the source open. Close it on EVERY exit (success,
+  // upload failure, verification failure), not only on errors during the open phase
+  // above: a leaked FileHandle is closed by the GC, which newer Node versions report
+  // as an uncaught error. close() is idempotent for FileHandle.
   try {
-    uploadResult = await uploadCore.uploadFile({
-      checkpointKey: remotePath,
-      totalPlainSize: stat.size,
-      contentDigest: contentSha256,
-      partSizeMib,
-      encrypted,
-      // Streaming reader bounds memory by chunk, not part, so logical parts
-      // may overlap; TelegramStorage still parallelizes sub-parts inside one
-      // message. Concurrency stays 1 until parallel faixa opens are
-      // contract-tested under the P1-3 handle.
-      concurrency: 1,
-      signal,
+    const stat = { size: statSize, mtimeMs: statMtimeMs } as fs.Stats;
+    await guardChannelTtl(deps, log);
+    const session = await prepareUploadSession(deps, remotePath, stat.size, contentSha256, partSizeMib);
+    const signal = deps.signal;
+    const plaintextDigests = new Map<number, string>();
+    const uploadCore = new UploadCore({
+      streamReader: createCliStreamingPartReader(getRange, deps, session, plaintextDigests, signal),
+      streamSender: createCliStreamingPartSender(deps, remotePath, plans.length, session, plaintextDigests, signal),
+      log: deps.log,
+      deleter: createCliPartDeleter(deps),
+      ...(session.wrappedKey ? { checkpointDeltaStore: createDeltaCheckpointPort(deps, session) } : {}),
+      encryptedSizeForPlain: cryptoMod.encryptedSizeForPlain,
+      // CLI contract (H4, affirmed at the edge): fail fast and resume from the
+      // checkpoint on the next run. Only errors the storage layer explicitly
+      // flags retryable === true retry in-process; unflagged network errors
+      // (ECONNRESET & co) do NOT retry here, unlike the UploadCore default.
+      // Pinned end-to-end by tests/cli-hunt-vega-retry-contract.test.js.
+      isRetryable: (error) => (error as { retryable?: unknown } | null)?.retryable === true,
     });
-  } catch (error) {
-    if (error instanceof UploadFailedError && error.cause instanceof Error) throw error.cause;
-    throw error;
-  }
-
-
-  // P1-3 option B: with a native source, publish requires verifyUnchanged()
-  // === true (helper VERIFY ok on the still-open handle) BEFORE any index
-  // mutation or backup — a changed handle leaves index+backup untouched.
-  if (nativeSource) {
-    let verified = false;
+    let uploadResult: Awaited<ReturnType<UploadCore['uploadFile']>>;
     try {
-      verified = await nativeSource.verifyUnchanged();
-    } catch {
-      verified = false;
+      uploadResult = await uploadCore.uploadFile({
+        checkpointKey: remotePath,
+        totalPlainSize: stat.size,
+        contentDigest: contentSha256,
+        partSizeMib,
+        encrypted,
+        // Streaming reader bounds memory by chunk, not part, so logical parts
+        // may overlap; TelegramStorage still parallelizes sub-parts inside one
+        // message. Concurrency stays 1 until parallel faixa opens are
+        // contract-tested under the P1-3 handle.
+        concurrency: 1,
+        signal,
+      });
+    } catch (error) {
+      if (error instanceof UploadFailedError && error.cause instanceof Error) throw error.cause;
+      throw error;
     }
-    if (verified !== true) {
-      await nativeSource.close().catch(() => {});
-      throw Object.assign(new Error('Verificação nativa falhou: handle de origem mudou durante o upload; nenhum indice foi gravado nem backup feito.'), { code: 'integrity-verification-failed', retryable: false });
-    }
-  }
-  // P1-3: the legacy index publish is the unconditional backupIndex below (no
-  // CAS in this chain) and it runs ONLY here, after the upload core verified
-  // every part by read-back. Any earlier failure leaves index+backup untouched.
-  deps.index.mkdirp(parentOf(remotePath), true);
-  deps.index.putFile(remotePath, {
-    size: stat.size,
-    parts: toIndexParts(session, uploadResult.parts),
-    mtime: Math.floor(stat.mtimeMs),
-    fileId: session.fileId || undefined,
-    wrappedKey: session.wrappedKey || undefined,
-  });
-  await deps.checkpointStore.remove(remotePath);
-  deps.index.saveNow();
-  await deps.index.flushSave(); // P1-2: indice local antes do backupIndex remoto
-  log(`[upload] publish remote=${remotePath} size=${stat.size} parts=${plans.length} rev=${deps.index.revision()}`);
-  await deps.storage.backupIndex(deps.index.toJSON(), deps.tmpDir, deps.masterKey);
-  log(`[upload] published remote=${remotePath}`);
-  await nativeSource?.close().catch(() => {});
 
-  return { remotePath, size: stat.size, parts: plans.length, resumedFrom: uploadResult.resumedParts };
+
+    // P1-3 option B: with a native source, publish requires verifyUnchanged()
+    // === true (helper VERIFY ok on the still-open handle) BEFORE any index
+    // mutation or backup — a changed handle leaves index+backup untouched.
+    if (nativeSource) {
+      let verified = false;
+      try {
+        verified = await nativeSource.verifyUnchanged();
+      } catch {
+        verified = false;
+      }
+      if (verified !== true) {
+        throw Object.assign(new Error('Verificação nativa falhou: handle de origem mudou durante o upload; nenhum indice foi gravado nem backup feito.'), { code: 'integrity-verification-failed', retryable: false });
+      }
+    }
+    // P1-3: the legacy index publish is the unconditional backupIndex below (no
+    // CAS in this chain) and it runs ONLY here, after the upload core verified
+    // every part by read-back. Any earlier failure leaves index+backup untouched.
+    deps.index.mkdirp(parentOf(remotePath), true);
+    deps.index.putFile(remotePath, {
+      size: stat.size,
+      parts: toIndexParts(session, uploadResult.parts),
+      mtime: Math.floor(stat.mtimeMs),
+      fileId: session.fileId || undefined,
+      wrappedKey: session.wrappedKey || undefined,
+    });
+    await deps.checkpointStore.remove(remotePath);
+    deps.index.saveNow();
+    await deps.index.flushSave(); // P1-2: indice local antes do backupIndex remoto
+    log(`[upload] publish remote=${remotePath} size=${stat.size} parts=${plans.length} rev=${deps.index.revision()}`);
+    await deps.storage.backupIndex(deps.index.toJSON(), deps.tmpDir, deps.masterKey);
+    log(`[upload] published remote=${remotePath}`);
+
+    return { remotePath, size: stat.size, parts: plans.length, resumedFrom: uploadResult.resumedParts };
+  } finally {
+    await opened?.close().catch(() => {});
+    await nativeSource?.close().catch(() => {});
+  }
 }
 /**
  * Writes every chunk, waiting for drain whenever the stream applies
