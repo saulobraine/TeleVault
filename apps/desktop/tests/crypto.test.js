@@ -142,6 +142,19 @@ test('mapPlainRange mapeia offsets, fim inclusivo e último bloco parcial', () =
   assert.throws(() => mapPlainRange(-1, 0, 1), RangeError);
 });
 
+test('cifragem de índice zera a chave derivada e o buffer temporário de plaintext', () => {
+  const { IndexPayloadCipher } = require('../src/crypto/index-cipher');
+  const indexKey = Buffer.alloc(32, 0x6a);
+  const plain = Buffer.from('conteúdo privado do índice', 'utf8');
+  const salt = Buffer.alloc(32, 0x31);
+  const iv = Buffer.alloc(12, 0x72);
+  const aad = Buffer.concat([Buffer.from('TVLT1', 'ascii'), salt]);
+  const encrypted = IndexPayloadCipher._sealIndex(indexKey, salt, iv, aad, plain);
+  assert.equal(encrypted.length, plain.length + 16 + 5 + 32 + 12);
+  assert.deepEqual(indexKey, Buffer.alloc(32));
+  assert.deepEqual(plain, Buffer.alloc(plain.length));
+});
+
 test('índice TVLT1 é identificado e autenticado antes de decodificar JSON', () => {
   const json = { rev: 3, nodes: [{ path: '/Relatório privado.txt' }], meta: { vault: { v: 1 } } };
   const encrypted = encryptIndexPayload(masterKey, json);

@@ -86,6 +86,7 @@ export class IndexPayloadCipher {
       return Buffer.concat([INDEX_MAGIC, salt, iv, ct, tag]);
     } finally {
       indexKey.fill(0);
+      plain.fill(0);
     }
   }
 
@@ -134,26 +135,35 @@ export class IndexPayloadCipher {
   }
 
   static _openIndex(indexKey: Buffer, { iv, ct, tag, aad }: IndexSlices): IndexJson {
+    let plain: Buffer | undefined;
+    let decompressed: Buffer | undefined;
     try {
       const decipher = crypto.createDecipheriv('aes-256-gcm', indexKey, iv);
       decipher.setAAD(aad);
       decipher.setAuthTag(tag);
-      const plain = Buffer.concat([decipher.update(ct), decipher.final()]);
-      return JSON.parse(decompressIndexPayload(plain).toString('utf8')) as IndexJson;
-    } finally {
-      indexKey.fill(0);
-    }
-  }
-  static async _openIndexAsync(indexKey: Buffer, { iv, ct, tag, aad }: IndexSlices): Promise<IndexJson> {
-    try {
-      const decipher = crypto.createDecipheriv('aes-256-gcm', indexKey, iv);
-      decipher.setAAD(aad);
-      decipher.setAuthTag(tag);
-      const plain = Buffer.concat([decipher.update(ct), decipher.final()]);
-      const decompressed = await decompressIndexPayloadAsync(plain);
+      plain = Buffer.concat([decipher.update(ct), decipher.final()]);
+      decompressed = decompressIndexPayload(plain);
       return JSON.parse(decompressed.toString('utf8')) as IndexJson;
     } finally {
       indexKey.fill(0);
+      plain?.fill(0);
+      if (decompressed !== plain) decompressed?.fill(0);
+    }
+  }
+  static async _openIndexAsync(indexKey: Buffer, { iv, ct, tag, aad }: IndexSlices): Promise<IndexJson> {
+    let plain: Buffer | undefined;
+    let decompressed: Buffer | undefined;
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', indexKey, iv);
+      decipher.setAAD(aad);
+      decipher.setAuthTag(tag);
+      plain = Buffer.concat([decipher.update(ct), decipher.final()]);
+      decompressed = await decompressIndexPayloadAsync(plain);
+      return JSON.parse(decompressed.toString('utf8')) as IndexJson;
+    } finally {
+      indexKey.fill(0);
+      plain?.fill(0);
+      if (decompressed !== plain) decompressed?.fill(0);
     }
   }
 }
