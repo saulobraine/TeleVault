@@ -278,6 +278,7 @@ impl TransferQueue {
             .filter_map(|id| {
                 let record = self.records.get_mut(id)?;
                 record.status = TransferStatus::Failed;
+                record.transferred_bytes = 0;
                 Some(record.clone())
             })
             .collect()
@@ -296,7 +297,7 @@ impl TransferQueue {
     ) -> CoreResult<TransferRecord> {
         let max_attempts = self.max_attempts;
         let record = self.record_mut(id)?;
-        require_status(record, &[TransferStatus::Running])?;
+        require_status(record, &[TransferStatus::Running, TransferStatus::Failed])?;
         if server_confirmed_bytes > record.total_bytes {
             return Err(invalid_transfer(
                 "Reconciled transfer progress exceeds total size",

@@ -23,9 +23,9 @@ fn interrupted_running_and_paused_transfers_become_failed_without_advancing_prog
 
     assert_eq!(recovered.len(), 2);
     assert_eq!(queue.get("running").unwrap().status, TransferStatus::Failed);
-    assert_eq!(queue.get("running").unwrap().transferred_bytes, 40);
+    assert_eq!(queue.get("running").unwrap().transferred_bytes, 0);
     assert_eq!(queue.get("paused").unwrap().status, TransferStatus::Failed);
-    assert_eq!(queue.get("paused").unwrap().transferred_bytes, 80);
+    assert_eq!(queue.get("paused").unwrap().transferred_bytes, 0);
     assert_eq!(queue.get("queued").unwrap().status, TransferStatus::Queued);
 }
 
@@ -44,6 +44,22 @@ fn interrupted_recovery_is_idempotent_and_failed_transfers_can_be_reconciled_lat
         queue.retry("upload").unwrap().status,
         TransferStatus::Queued
     );
+}
+
+#[test]
+fn interrupted_transfer_can_be_requeued_only_after_authoritative_offset_reconciliation() {
+    let mut queue = TransferQueue::new(3);
+    queue
+        .enqueue("upload", TransferDirection::Upload, 100)
+        .unwrap();
+    queue.start("upload").unwrap();
+    queue.update_progress("upload", 70).unwrap();
+
+    queue.recover_interrupted();
+    let recovered = queue.recover_running("upload", 45).unwrap();
+
+    assert_eq!(recovered.status, TransferStatus::Queued);
+    assert_eq!(recovered.transferred_bytes, 45);
 }
 
 #[test]
@@ -71,5 +87,5 @@ fn interrupted_recovery_can_be_persisted_and_restored_without_auto_resuming() {
         after_recovery.get("upload").unwrap().status,
         TransferStatus::Failed
     );
-    assert_eq!(after_recovery.get("upload").unwrap().transferred_bytes, 45);
+    assert_eq!(after_recovery.get("upload").unwrap().transferred_bytes, 0);
 }
