@@ -49,15 +49,7 @@ impl TransferCheckpointStore {
         let _guard = self.writer.lock().map_err(|_| storage_error_message())?;
         let (valid_len, _) = self.scan()?;
         let payload = queue.to_json()?.into_bytes();
-        if payload.len() > MAX_FRAME_BYTES {
-            return Err(invalid_checkpoint());
-        }
-
-        let mut frame = Vec::with_capacity(FRAME_HEADER_BYTES + payload.len() + CHECKSUM_BYTES);
-        frame.extend_from_slice(FRAME_MAGIC);
-        frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        frame.extend_from_slice(&payload);
-        frame.extend_from_slice(&Sha256::digest(&payload));
+        let frame = encode_frame(&payload)?;
 
         let mut file = OpenOptions::new()
             .create(true)
@@ -86,6 +78,31 @@ impl TransferCheckpointStore {
         let _process_lock = self.acquire_process_lock(false)?;
         let _guard = self.writer.lock().map_err(|_| storage_error_message())?;
         self.scan().map(|(_, latest)| latest)
+    }
+
+    /// Atomically replaces the journal with its latest valid snapshot.
+    /// A torn final frame is discarded; complete-frame corruption remains fatal.
+    pub fn compact(&self) -> CoreResult<()> {
+        let _process_lock = self.acquire_process_lock(true)?;
+        let _guard = self.writer.lock().map_err(|_| storage_error_message())?;
+        let (_, latest) = self.scan()?;
+        let frame = match latest {
+            Some(queue) => encode_frame(queue.to_json()?.as_bytes())?,
+            None => Vec::new(),
+        };
+        let parent = self
+            .path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(storage_error)?;
+        temporary.write_all(&frame).map_err(storage_error)?;
+        temporary.as_file().sync_all().map_err(storage_error)?;
+        temporary
+            .persist(&self.path)
+            .map_err(|error| storage_error(error.error))?;
+        sync_parent_directory(&self.path)?;
+        Ok(())
     }
 
     fn acquire_process_lock(&self, exclusive: bool) -> CoreResult<File> {
@@ -161,6 +178,18 @@ impl TransferCheckpointStore {
 
         Ok((offset as u64, latest))
     }
+}
+
+fn encode_frame(payload: &[u8]) -> CoreResult<Vec<u8>> {
+    if payload.is_empty() || payload.len() > MAX_FRAME_BYTES {
+        return Err(invalid_checkpoint());
+    }
+    let mut frame = Vec::with_capacity(FRAME_HEADER_BYTES + payload.len() + CHECKSUM_BYTES);
+    frame.extend_from_slice(FRAME_MAGIC);
+    frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    frame.extend_from_slice(payload);
+    frame.extend_from_slice(&Sha256::digest(payload));
+    Ok(frame)
 }
 
 fn lock_path(path: &Path) -> PathBuf {

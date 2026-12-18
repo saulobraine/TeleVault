@@ -72,6 +72,7 @@ fn journal_ignores_incomplete_tail_and_recovers_last_durable_snapshot() {
     let store = TransferCheckpointStore::open(&path).unwrap();
     let restored = store.load().unwrap().unwrap();
     assert_eq!(restored.get("download").unwrap().transferred_bytes, 0);
+    store.compact().unwrap();
 
     let mut updated = restored;
     updated.start("download").unwrap();
@@ -111,6 +112,35 @@ fn journal_rejects_corruption_in_a_complete_record() {
     let store = TransferCheckpointStore::open(&path).unwrap();
     assert!(store.load().is_err());
 
+    drop(store);
+    cleanup(&path);
+}
+
+#[test]
+fn compaction_keeps_latest_snapshot_and_reduces_journal_size() {
+    let path = temp_path();
+    let store = TransferCheckpointStore::open(&path).unwrap();
+    let mut queue = TransferQueue::new(2);
+    queue
+        .enqueue("upload", TransferDirection::Upload, 100)
+        .unwrap();
+    for progress in [0, 10, 20, 30, 40] {
+        if progress > 0 {
+            if progress == 10 {
+                queue.start("upload").unwrap();
+            }
+            queue.update_progress("upload", progress).unwrap();
+        }
+        store.save(&queue).unwrap();
+    }
+    let before = fs::metadata(&path).unwrap().len();
+
+    store.compact().unwrap();
+
+    let after = fs::metadata(&path).unwrap().len();
+    assert!(after < before);
+    let restored = store.load().unwrap().unwrap();
+    assert_eq!(restored.get("upload").unwrap().transferred_bytes, 40);
     drop(store);
     cleanup(&path);
 }
