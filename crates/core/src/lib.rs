@@ -1,5 +1,6 @@
 //! Stable, platform-independent contracts for the TeleVault Rust core.
 
+pub mod checkpoint_store;
 pub mod crypto;
 pub mod error;
 pub mod event;
@@ -8,6 +9,7 @@ pub mod key_export;
 pub mod runtime;
 pub mod transfer;
 
+pub use checkpoint_store::TransferCheckpointStore;
 pub use error::{CoreError, CoreErrorCode, CoreResult};
 pub use event::{CoreEvent, CoreEventKind};
 pub use runtime::{CoreRuntime, RuntimeStatus};
