@@ -1,10 +1,48 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::{CoreError, CoreErrorCode, CoreResult};
 
 const TRANSFER_CHECKPOINT_SCHEMA_VERSION: u32 = 1;
+
+/// Deterministic exponential retry schedule shared by transfer adapters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransferRetryPolicy {
+    initial_delay_ms: u64,
+    max_delay_ms: u64,
+    multiplier: u32,
+}
+
+impl TransferRetryPolicy {
+    /// Creates a retry schedule with a non-zero initial delay and a bounded ceiling.
+    pub fn new(initial_delay_ms: u64, max_delay_ms: u64, multiplier: u32) -> CoreResult<Self> {
+        if initial_delay_ms == 0 || max_delay_ms < initial_delay_ms || multiplier == 0 {
+            return Err(invalid_transfer("Retry backoff configuration is invalid"));
+        }
+        Ok(Self {
+            initial_delay_ms,
+            max_delay_ms,
+            multiplier,
+        })
+    }
+
+    /// Returns the delay for a 1-based retry number; zero is treated as the first retry.
+    pub fn delay_for_retry(&self, retry_number: u32) -> Duration {
+        let mut delay = self.initial_delay_ms;
+        for _ in 1..retry_number {
+            if delay >= self.max_delay_ms || self.multiplier == 1 {
+                break;
+            }
+            delay = delay
+                .checked_mul(u64::from(self.multiplier))
+                .unwrap_or(self.max_delay_ms)
+                .min(self.max_delay_ms);
+        }
+        Duration::from_millis(delay)
+    }
+}
 const MAX_TRANSFER_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

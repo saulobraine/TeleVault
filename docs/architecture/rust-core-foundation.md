@@ -120,6 +120,7 @@ Implementada em `crates/core/src/transfer.rs` como domínio puro, ainda sem inte
 - Estados explícitos `Queued`, `Running`, `Paused`, `Completed`, `Failed` e `Cancelled`, com transições validadas.
 - Progresso monotônico limitado ao tamanho total; conclusão só é aceita quando todos os bytes foram confirmados.
 - Retry limitado por tentativas, preservando o progresso confirmado para permitir retomada a partir do checkpoint que o adaptador fornecer. `start_available(max_concurrent)` inicia trabalhos FIFO até o limite de concorrência; estados `Running` e `Paused` ocupam slots para impedir oversubscription após pausa/retomada.
+- `TransferRetryPolicy` fornece backoff exponencial determinístico configurável (atraso inicial, teto e multiplicador), com saturação contra overflow. A política é uma primitiva do domínio; ainda não substitui os retries específicos do pipeline GramJS nem é aplicada automaticamente pelo agendador.
 - `recover_running(id, confirmed_bytes)` trata explicitamente uma transferência restaurada em `Running`: exige offset autoritativo reconciliado pelo adaptador, aceita offset menor que o checkpoint (rollback seguro), rejeita valores acima do total e reencaminha para `Queued` somente se ainda houver tentativas; caso contrário mantém `Failed`.
 - A recuperação não consulta rede nem presume que o checkpoint seja a verdade remota. A chamada deve ocorrer somente depois que o adaptador verificar o offset remoto/local durável.
 - Cancelamento terminal; operações inválidas retornam códigos de erro tipados.
@@ -139,7 +140,7 @@ Implementado no mesmo módulo de domínio:
 ## Próximas etapas
 
 10. Checkpoint storage: journal append-only, lock interprocesso advisory, compactação atômica e rotação automática por tamanho já implementados. Ainda faltam política de rotação por idade e validação de durabilidade da entrada de diretório/substituição atômica no Windows. Não confundir checksum SHA-256 (detecção de corrupção) com autenticação criptográfica contra adulteração.
-11. Sync/transfer: `start_available` fornece despacho FIFO limitado por concorrência no domínio. Ainda faltam workers async reais, retries com backoff configurável e cancelamento cooperativo. Definir protocolo de reconciliação de offset confirmado pelo adaptador antes de reativar qualquer transferência que estava `Running`; cobrir crash/restart.
+11. Sync/transfer: `start_available` fornece despacho FIFO limitado por concorrência e `TransferRetryPolicy` fornece backoff exponencial configurável no domínio. Ainda faltam workers async reais, integração da política ao ciclo de execução e cancelamento cooperativo. Definir protocolo de reconciliação de offset confirmado pelo adaptador antes de reativar qualquer transferência que estava `Running`; cobrir crash/restart.
 12. Adaptador GramJS: Rust orquestra; GramJS continua responsável pelo MTProto.
 13. Integração Windows e paridade de comportamento.
 14. Cutover por capacidade, nunca por reescrita simultânea.
