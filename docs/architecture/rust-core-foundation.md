@@ -120,8 +120,10 @@ Implementada em `crates/core/src/transfer.rs` como domínio puro, ainda sem inte
 - Estados explícitos `Queued`, `Running`, `Paused`, `Completed`, `Failed` e `Cancelled`, com transições validadas.
 - Progresso monotônico limitado ao tamanho total; conclusão só é aceita quando todos os bytes foram confirmados.
 - Retry limitado por tentativas, preservando o progresso confirmado para permitir retomada a partir do checkpoint que o adaptador fornecer.
+- `recover_running(id, confirmed_bytes)` trata explicitamente uma transferência restaurada em `Running`: exige offset autoritativo reconciliado pelo adaptador, aceita offset menor que o checkpoint (rollback seguro), rejeita valores acima do total e reencaminha para `Queued` somente se ainda houver tentativas; caso contrário mantém `Failed`.
+- A recuperação não consulta rede nem presume que o checkpoint seja a verdade remota. A chamada deve ocorrer somente depois que o adaptador verificar o offset remoto/local durável.
 - Cancelamento terminal; operações inválidas retornam códigos de erro tipados.
-- Testes unitários cobrem FIFO, duplicidade, progresso, conclusão, retry, cancelamento e pause/resume.
+- Testes unitários cobrem FIFO, duplicidade, progresso, conclusão, retry, cancelamento, pause/resume e reconciliação de crash; teste de integração cobre persistir/restaurar/reconciliar/salvar novamente.
 
 ### 9.1 Contrato versionado de checkpoint (serialização e validação)
 

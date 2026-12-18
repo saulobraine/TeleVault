@@ -183,6 +183,35 @@ impl TransferQueue {
         Ok(record.clone())
     }
 
+    /// Reconciles a transfer that was running when the process stopped.
+    ///
+    /// The confirmed offset must come from the transport adapter's authoritative
+    /// remote/local durable-offset reconciliation, never from the stale checkpoint
+    /// alone. It may be lower than checkpointed progress. Exhausted transfers
+    /// become Failed instead of being requeued.
+    pub fn recover_running(
+        &mut self,
+        id: &str,
+        server_confirmed_bytes: u64,
+    ) -> CoreResult<TransferRecord> {
+        let max_attempts = self.max_attempts;
+        let record = self.record_mut(id)?;
+        require_status(record, &[TransferStatus::Running])?;
+        if server_confirmed_bytes > record.total_bytes {
+            return Err(invalid_transfer(
+                "Reconciled transfer progress exceeds total size",
+            ));
+        }
+
+        record.transferred_bytes = server_confirmed_bytes;
+        record.status = if record.attempts < max_attempts {
+            TransferStatus::Queued
+        } else {
+            TransferStatus::Failed
+        };
+        Ok(record.clone())
+    }
+
     pub fn pause(&mut self, id: &str) -> CoreResult<TransferRecord> {
         let record = self.record_mut(id)?;
         require_status(record, &[TransferStatus::Running])?;
