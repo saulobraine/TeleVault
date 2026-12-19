@@ -115,6 +115,8 @@ struct ConcurrencyTransport {
     active: std::sync::atomic::AtomicUsize,
     maximum_active: std::sync::atomic::AtomicUsize,
     completed: std::sync::atomic::AtomicUsize,
+    first_wave: std::sync::atomic::AtomicUsize,
+    first_wave_barrier: std::sync::Arc<tokio::sync::Barrier>,
 }
 
 impl ConcurrencyTransport {
@@ -123,6 +125,8 @@ impl ConcurrencyTransport {
             active: std::sync::atomic::AtomicUsize::new(0),
             maximum_active: std::sync::atomic::AtomicUsize::new(0),
             completed: std::sync::atomic::AtomicUsize::new(0),
+            first_wave: std::sync::atomic::AtomicUsize::new(0),
+            first_wave_barrier: std::sync::Arc::new(tokio::sync::Barrier::new(2)),
         }
     }
 }
@@ -138,6 +142,10 @@ impl TransferTransport for ConcurrencyTransport {
             use std::sync::atomic::Ordering;
             let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
             self.maximum_active.fetch_max(active, Ordering::SeqCst);
+            let wave_position = self.first_wave.fetch_add(1, Ordering::SeqCst);
+            if wave_position < 2 {
+                self.first_wave_barrier.wait().await;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             progress.report(transfer.total_bytes).unwrap();
             self.active.fetch_sub(1, Ordering::SeqCst);
@@ -165,10 +173,13 @@ async fn executor_runs_multiple_transfers_with_a_bounded_worker_limit() {
     ));
     let transport = Arc::new(ConcurrencyTransport::new());
 
-    let completed = Arc::clone(&executor)
-        .run_available(2, Arc::clone(&transport), TransferControl::new())
-        .await
-        .unwrap();
+    let completed = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        Arc::clone(&executor).run_available(2, Arc::clone(&transport), TransferControl::new()),
+    )
+    .await
+    .expect("two workers must enter the transport concurrently")
+    .unwrap();
 
     assert_eq!(completed.len(), 3);
     assert_eq!(transport.completed.load(Ordering::SeqCst), 3);

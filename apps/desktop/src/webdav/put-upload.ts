@@ -14,6 +14,9 @@ import {
 } from './upload-checkpoint';
 import type { DriveContext, ErrorLike, IsCancelledFn, PartProgressState, PutPartMeta, PutState, TransferTracker, UploadSlot } from './types';
 import { rebaseTrackerToSent } from './tracker';
+import { loadRustCore } from '../native/rust-core';
+import { createNativeTelegramTransferControl } from '../native/telegram-transfer-control';
+import type { TelegramTransferControlCallbacks } from '../native/telegram-transfer-control';
 
 function abortError(): Error {
   return Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
@@ -260,17 +263,35 @@ interface PartRetryGate {
 // by the client and lose the checkpoint-preserving abort semantics.
 const PART_RETRY_PARK_MS_DEFAULT = 90_000;
 
-function registerUploadControl(ctx: DriveContext, tracker: TransferTracker, slot: { setManualPause(p: boolean): boolean }, isCancelled: IsCancelledFn, gate: PartRetryGate): void {
+function registerUploadControl(
+  ctx: DriveContext,
+  tracker: TransferTracker,
+  slot: { setManualPause(p: boolean): boolean },
+  isCancelled: IsCancelledFn,
+  gate: PartRetryGate,
+  nativeControl: TelegramTransferControlCallbacks | null,
+): void {
+  const mirror = (action: 'pause' | 'resume' | 'cancel'): void => {
+    if (!nativeControl) return;
+    try {
+      nativeControl[action]();
+    } catch (error) {
+      ctx.log(`[rust-transfer] controle nativo ${action} falhou; controle TypeScript permanece ativo: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   ctx.registerTransferControl(tracker.id, {
     pause: () => {
+      mirror('pause');
       if (slot.setManualPause(true)) ctx.onActivity();
       return true;
     },
     resume: () => {
+      mirror('resume');
       if (slot.setManualPause(false)) ctx.onActivity();
       return true;
     },
     cancel: () => {
+      mirror('cancel');
       if (typeof isCancelled.cancel === 'function') isCancelled.cancel();
     },
     retryPart: (partIndex: number) => {
@@ -313,9 +334,51 @@ async function runUploadWithSlot(
       tracker.speedBps = 0;
       ctx.onActivity();
     }
+
+    const nativeControl = createNativeTelegramTransferControl(
+      process.env.TELEVAULT_RUST_CORE_TRANSFER_CONTROL === '1',
+      () => new (loadRustCore().NativeTransferControl)(),
+      (error) => ctx.log(`[rust-transfer] módulo nativo indisponível; usando controle TypeScript: ${error instanceof Error ? error.message : String(error)}`),
+    );
+    const mirrorNative = (action: 'pause' | 'resume' | 'cancel'): void => {
+      if (!nativeControl) return;
+      try {
+        nativeControl[action]();
+      } catch (error) {
+        ctx.log(`[rust-transfer] controle nativo ${action} falhou; controle TypeScript permanece ativo: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
+    if (slot.paused) mirrorNative('pause');
+
+    const controlledIsCancelled = (() => {
+      if (isCancelled()) return true;
+      try {
+        return nativeControl?.isCancelled() ?? false;
+      } catch {
+        return isCancelled();
+      }
+    }) as IsCancelledFn;
+    if (typeof isCancelled.onCancel === 'function') {
+      controlledIsCancelled.onCancel = isCancelled.onCancel.bind(isCancelled);
+    }
+    controlledIsCancelled.cancel = () => {
+      if (typeof isCancelled.cancel === 'function') isCancelled.cancel();
+    };
+
     const partRetryGate: PartRetryGate = { pending: null };
-    registerUploadControl(ctx, tracker, slot, isCancelled, partRetryGate);
-    const waitIfPaused = (): Promise<void> => slot.waitIfPaused(isCancelled);
+    registerUploadControl(ctx, tracker, slot, controlledIsCancelled, partRetryGate, nativeControl);
+    const waitIfPaused = async (): Promise<void> => {
+      await slot.waitIfPaused(controlledIsCancelled);
+      if (!nativeControl) return;
+      try {
+        await nativeControl.waitIfPaused();
+      } catch (error) {
+        let nativeCancelled = false;
+        try { nativeCancelled = nativeControl.isCancelled(); } catch {}
+        if (nativeCancelled || controlledIsCancelled()) throw error;
+        ctx.log(`[rust-transfer] espera nativa falhou; mantendo controle TypeScript: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
     // Boreal window: stay 'queued' through prep (channelFor/checkpoint resume);
     // clear only at the send edge so telemetry never counts prep as active.
     // P4: send edge tambem limpa qualquer phase residual — a partir daqui e
@@ -323,7 +386,7 @@ async function runUploadWithSlot(
     delete tracker.phase;
     tracker.queued = false;
     ctx.onActivity();
-    await sendPartsSequentially(ctx, reqPath, state, store, tracker, isCancelled, waitIfPaused, partRetryGate);
+    await sendPartsSequentially(ctx, reqPath, state, store, tracker, controlledIsCancelled, waitIfPaused, partRetryGate);
     return { id: tracker.id, started: tracker.started };
   } catch (err) {
     tracker.error = err instanceof Error ? err.message : String(err);

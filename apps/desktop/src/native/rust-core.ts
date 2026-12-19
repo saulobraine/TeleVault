@@ -20,10 +20,20 @@ export interface NativeTransferControl {
   waitUntilRunning(): Promise<void>;
 }
 
+export interface NativeTransferQueue {
+  enqueue(id: string, direction: 'upload' | 'download', totalBytes: number): string;
+  startNext(): string | null;
+  pause(id: string): string;
+  resume(id: string): string;
+  cancel(id: string): string;
+  snapshot(): string;
+}
+
 export interface RustCoreBindings {
   coreVersion(): string;
   NativeRuntime: new () => NativeRuntime;
   NativeTransferControl: new () => NativeTransferControl;
+  NativeTransferQueue: new (maxAttempts: number) => NativeTransferQueue;
   deriveMasterKey(password: Buffer, salt: Buffer, n: number, r: number, p: number): Promise<Buffer>;
   generateFileKey(): Buffer;
   createKeyCheck(masterKey: Buffer): string;
@@ -71,7 +81,7 @@ export function loadRustCore(): RustCoreBindings {
   }
 
   const required: Array<keyof RustCoreBindings> = [
-    'coreVersion', 'NativeRuntime', 'NativeTransferControl', 'deriveMasterKey', 'generateFileKey',
+    'coreVersion', 'NativeRuntime', 'NativeTransferControl', 'NativeTransferQueue', 'deriveMasterKey', 'generateFileKey',
     'createKeyCheck', 'verifyKeyCheck', 'wrapFileKey', 'unwrapFileKey',
     'encryptBlock', 'decryptBlock', 'encryptIndexPayload', 'decryptIndexPayload',
     'exportVaultKeyPayload', 'importVaultKeyPayload',

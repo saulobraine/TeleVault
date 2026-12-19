@@ -1,7 +1,9 @@
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
 use serde_json::Value;
-use televault_core::{CoreRuntime, RuntimeStatus, TransferControl};
+use televault_core::{
+    CoreRuntime, RuntimeStatus, TransferControl, TransferDirection, TransferQueue,
+};
 
 fn native_error(error: impl std::fmt::Display) -> napi::Error {
     napi::Error::from_reason(error.to_string())
@@ -107,6 +109,96 @@ impl Default for NativeTransferControl {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// JSON-serialized queue boundary for JavaScript orchestration. The native
+/// executor/transport bridge is intentionally a separate, later capability.
+#[napi]
+pub struct NativeTransferQueue {
+    queue: std::sync::Mutex<TransferQueue>,
+}
+
+#[napi]
+impl NativeTransferQueue {
+    #[napi(constructor)]
+    pub fn new(max_attempts: u32) -> Self {
+        Self {
+            queue: std::sync::Mutex::new(TransferQueue::new(max_attempts)),
+        }
+    }
+
+    #[napi]
+    pub fn enqueue(&self, id: String, direction: String, total_bytes: f64) -> napi::Result<String> {
+        let direction = match direction.as_str() {
+            "upload" => TransferDirection::Upload,
+            "download" => TransferDirection::Download,
+            _ => {
+                return Err(native_error(
+                    "Transfer direction must be upload or download",
+                ));
+            }
+        };
+        let total_bytes = js_safe_integer(total_bytes)?;
+        let mut queue = self.queue.lock().map_err(native_error)?;
+        let record = queue
+            .enqueue(id, direction, total_bytes)
+            .map_err(native_error)?;
+        serde_json::to_string(&record).map_err(native_error)
+    }
+
+    #[napi(js_name = "startNext")]
+    pub fn start_next(&self) -> napi::Result<Option<String>> {
+        let mut queue = self.queue.lock().map_err(native_error)?;
+        queue
+            .start_next()
+            .map_err(native_error)?
+            .map(|record| serde_json::to_string(&record).map_err(native_error))
+            .transpose()
+    }
+
+    #[napi]
+    pub fn pause(&self, id: String) -> napi::Result<String> {
+        transition_queue(&self.queue, &id, |queue, id| queue.pause(id))
+    }
+
+    #[napi]
+    pub fn resume(&self, id: String) -> napi::Result<String> {
+        transition_queue(&self.queue, &id, |queue, id| queue.resume(id))
+    }
+
+    #[napi]
+    pub fn cancel(&self, id: String) -> napi::Result<String> {
+        transition_queue(&self.queue, &id, |queue, id| queue.cancel(id))
+    }
+
+    #[napi]
+    pub fn snapshot(&self) -> napi::Result<String> {
+        let queue = self.queue.lock().map_err(native_error)?;
+        queue.to_json().map_err(native_error)
+    }
+}
+
+fn transition_queue(
+    queue: &std::sync::Mutex<TransferQueue>,
+    id: &str,
+    operation: impl FnOnce(
+        &mut TransferQueue,
+        &str,
+    ) -> televault_core::CoreResult<televault_core::TransferRecord>,
+) -> napi::Result<String> {
+    let mut queue = queue.lock().map_err(native_error)?;
+    let record = operation(&mut queue, id).map_err(native_error)?;
+    serde_json::to_string(&record).map_err(native_error)
+}
+
+fn js_safe_integer(value: f64) -> napi::Result<u64> {
+    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+    if !value.is_finite() || value.fract() != 0.0 || value <= 0.0 || value > MAX_SAFE_INTEGER {
+        return Err(native_error(
+            "Byte count must be a positive JavaScript safe integer",
+        ));
+    }
+    Ok(value as u64)
 }
 
 #[napi(js_name = "deriveMasterKey")]
@@ -243,6 +335,68 @@ pub async fn import_vault_key_payload(
         vault_json,
         encrypted: imported.encrypted,
     })
+}
+
+#[cfg(test)]
+mod transfer_queue_tests {
+    use super::NativeTransferQueue;
+    use serde_json::Value;
+
+    #[test]
+    fn native_queue_exposes_fifo_state_transitions_as_json() {
+        let queue = NativeTransferQueue::new(3);
+        let first = queue
+            .enqueue("first".into(), "upload".into(), 1024.0)
+            .expect("first transfer should enqueue");
+        let second = queue
+            .enqueue("second".into(), "download".into(), 2048.0)
+            .expect("second transfer should enqueue");
+
+        assert_eq!(
+            serde_json::from_str::<Value>(&first).unwrap()["status"],
+            "queued"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&second).unwrap()["direction"],
+            "download"
+        );
+
+        let started = queue.start_next().expect("queue should start");
+        let started: Value =
+            serde_json::from_str(&started.expect("first item should start")).unwrap();
+        assert_eq!(started["id"], "first");
+        assert_eq!(started["status"], "running");
+
+        let paused: Value = serde_json::from_str(&queue.pause("first".into()).unwrap()).unwrap();
+        assert_eq!(paused["status"], "paused");
+        let resumed: Value = serde_json::from_str(&queue.resume("first".into()).unwrap()).unwrap();
+        assert_eq!(resumed["status"], "running");
+
+        let snapshot: Value = serde_json::from_str(&queue.snapshot().unwrap()).unwrap();
+        assert_eq!(snapshot["records"].as_array().unwrap().len(), 2);
+        assert_eq!(snapshot["records"][0]["id"], "first");
+        assert_eq!(snapshot["records"][1]["id"], "second");
+    }
+
+    #[test]
+    fn native_queue_rejects_invalid_direction_and_unsafe_byte_counts() {
+        let queue = NativeTransferQueue::new(2);
+        assert!(
+            queue
+                .enqueue("bad".into(), "telegram".into(), 10.0)
+                .is_err()
+        );
+        assert!(
+            queue
+                .enqueue("bad".into(), "upload".into(), f64::NAN)
+                .is_err()
+        );
+        assert!(
+            queue
+                .enqueue("bad".into(), "upload".into(), 9_007_199_254_740_992.0)
+                .is_err()
+        );
+    }
 }
 
 #[cfg(test)]

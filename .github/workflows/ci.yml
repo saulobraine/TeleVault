@@ -36,6 +36,14 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      # Rust native dependencies (e.g. zstd-sys) compile C code for the
+      # x86_64-pc-windows-msvc target. GitHub's Windows image has Visual Studio,
+      # but cl.exe is not guaranteed to be on PATH outside a developer prompt.
+      - name: Configure MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Verify Rust workspace
         run: |
           cargo fmt --all -- --check

@@ -92,6 +92,20 @@ jobs:
           node-version: 22
           cache: 'npm'
 
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Configure MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Verify Rust workspace
+        run: |
+          cargo fmt --all -- --check
+          cargo test --workspace --locked
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+
       - name: Cache Electron Builder artifacts
         uses: actions/cache@v6
         with:
@@ -104,6 +118,17 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Build Rust Core N-API module
+        run: npm run rust:build:native
+
+      - name: Smoke-test Rust Core N-API module
+        run: npm run rust:test:native
+
+      - name: Verify Rust/TypeScript crypto interoperability
+        run: |
+          npm run rust:interop:index
+          npm run rust:interop:key
 
       - name: Sync package.json version with release tag
         working-directory: apps/desktop
