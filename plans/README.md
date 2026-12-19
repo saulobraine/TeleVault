@@ -53,7 +53,7 @@ Este diretório é a fonte operacional do plano. Cada etapa possui especificaç�
 ## Estado de execução
 
 Última referência documental: `docs/architecture/rust-core-foundation.md`.
-Último commit confirmado: `133d9c3` (fila N-API inicial e planos).
+Último commit confirmado: `e48ec8b` (fila N-API persistente).
 Ajuste este registro quando houver nova verificação de Git ou novos commits.
 
 ## Atualização de execução — 2026-12-19
