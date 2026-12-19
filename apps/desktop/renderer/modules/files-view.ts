@@ -287,6 +287,35 @@ namespace TeleVaultUI {
     }
 
     refresh(): Promise<void> { return this.load(this._currentDir); }
+
+    async navigateToPath(rawPath: string): Promise<void> {
+      if (typeof rawPath !== 'string' || !rawPath.trim() || rawPath.includes('\\0') || rawPath.includes(':') || rawPath.startsWith('\\\\') || rawPath.startsWith('//')) {
+        this._showFileToast('O caminho recebido pelo menu do Windows é inválido.');
+        return;
+      }
+      const segments = rawPath.replace(/\\\\/g, '/').split('/').filter(Boolean);
+      if (!segments.length || segments.some((segment) => segment === '.' || segment === '..')) {
+        this._showFileToast('O caminho recebido pelo menu do Windows é inválido.');
+        return;
+      }
+      const targetPath = `/${segments.join('/')}`;
+      const parentPath = targetPath.slice(0, targetPath.lastIndexOf('/')) || '/';
+      await this.load(parentPath);
+      const target = this._entries.find((entry) => entry.path.replace(/\\\\/g, '/') === targetPath);
+      if (!target) {
+        this._showFileToast('O item não foi encontrado na listagem atualizada do TeleVault.');
+        return;
+      }
+      this._selectedPaths.clear();
+      this._selectedPaths.add(target.path);
+      this._syncSelectionBar();
+      this._renderEntries();
+      const row = this._dom.query(`[data-path="${CSS.escape(target.path)}"]`);
+      row?.scrollIntoView?.({ block: 'nearest' });
+      const focusTarget = row?.querySelector<HTMLElement>('button, input, [tabindex]') || row;
+      focusTarget?.focus?.();
+    }
+
     renderCategories(state: RendererState): void { this.render(state); }
 
     async load(dir: string): Promise<void> {

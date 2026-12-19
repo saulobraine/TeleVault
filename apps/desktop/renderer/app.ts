@@ -67,6 +67,7 @@ class TeleVaultApp {
     this._bindKeyboardShortcuts();
     this._ipc.raw.aoMudarEstado((state) => this.render(state));
     this._ipc.raw.aoAvisoPerfilAntigo((warning) => this._showLegacyProfileNotice(warning));
+    this._ipc.raw.aoAbrirArquivoNoTeleVault((relPath) => { void this._navigateToDrivePath(relPath); });
     this._dom.byId<HTMLButtonElement>('legacyProfileDismiss')?.addEventListener('click', () => {
       this._dom.toggleHidden('legacyProfileNotice', true);
     });
@@ -79,6 +80,13 @@ class TeleVaultApp {
     void this._ipc.call<RendererState>(null, 'estado').then((state) => {
       if (state) this.render(state);
     });
+  }
+
+  private async _navigateToDrivePath(relPath: string): Promise<void> {
+    if (!this._store.isLoggedIn()) return;
+    const nav = this._dom.query('.nav[data-tela="arquivos"]');
+    if (nav) this._navigateTo(nav);
+    await this._views.files.navigateToPath(relPath);
   }
 
   private _showLegacyProfileNotice(warning: { originalPath: string; dataPath: string; activeDataPath: string; message: string }): void {

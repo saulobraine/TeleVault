@@ -436,6 +436,8 @@ test('carregamento de renderer/app.js sobre renderer/index.html e renders inicia
     aoMudarEstado(cb) { stateCallback = cb; },
     // a6f9128 added the preserved-profile warning channel; app.ts:71 subscribes to it.
     aoAvisoPerfilAntigo() {},
+    // Native Explorer context-menu Open forwards a SyncRoot-relative path to the renderer.
+    aoAbrirArquivoNoTeleVault() {},
     // preload.buildApi() always exposes rendererStartupReady (app.ts:74 calls it).
     rendererStartupReady() {},
     aoErro() {},

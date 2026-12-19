@@ -329,6 +329,14 @@ export class ApplicationBootstrap {
       syncRootPath: configuredRoot,
       log: (...args: unknown[]) => this._log(`[cfapi] ${args.map(String).join(' ')}`),
       onStateChange: () => this._sendState(engine.state()),
+      onOpenInApp: async (relPath) => {
+        const window = this._mainWindow;
+        if (!window || window.isDestroyed()) return;
+        if (window.isMinimized()) window.restore();
+        window.show();
+        window.focus();
+        window.webContents.send('navigate-to-drive-path', relPath);
+      },
     });
     engine.setNativeMount?.(this._cfapi);
     engine.setOnTransfersChanged?.(() => this._cfapi?.notifyTransfersChanged());

@@ -8,10 +8,11 @@ use crate::pipe_client::{
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
+use windows_collections::{IIterable, IVector};
 use windows::core::{Interface, GUID, HRESULT, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_FAIL, E_INVALIDARG, E_NOINTERFACE,
-    E_NOTIMPL, E_POINTER, HINSTANCE, MAX_PATH, S_FALSE, S_OK,
+    E_POINTER, HINSTANCE, MAX_PATH, S_FALSE, S_OK,
 };
 use windows::Win32::Graphics::Gdi::{
     CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
@@ -33,7 +34,7 @@ use windows::Win32::UI::Shell::{
     ISIOI_ICONFILE, ISIOI_ICONINDEX, SIGDN_FILESYSPATH, WTSAT_ARGB, WTS_ALPHATYPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    InsertMenuW, HMENU, MF_BYPOSITION, MF_STRING,
+    CreatePopupMenu, DestroyMenu, InsertMenuW, HMENU, MF_BYPOSITION, MF_POPUP, MF_STRING,
 };
 
 pub const CLSID_CONTEXT_MENU: GUID = GUID::from_u128(0xA1B2C3D4_7E1E_4A01_9001_000000000001);
@@ -418,15 +419,23 @@ unsafe extern "system" fn cm_query_context_menu(
             // CMF_DEFAULTONLY
             return make_success_hresult(0);
         }
+        let submenu = match CreatePopupMenu() {
+            Ok(menu) => menu,
+            Err(_) => return E_FAIL,
+        };
+
         for (offset, item) in MENU_ITEMS.iter().enumerate() {
             let label = wide(item.label);
-            let _ = InsertMenuW(
-                hmenu,
-                index_menu + offset as u32,
-                MF_BYPOSITION | MF_STRING,
-                (id_cmd_first + offset as u32) as usize,
-                PCWSTR::from_raw(label.as_ptr()),
-            );
+            if InsertMenuW(submenu, offset as u32, MF_BYPOSITION | MF_STRING, (id_cmd_first + offset as u32) as usize, PCWSTR::from_raw(label.as_ptr())).is_err() {
+                let _ = DestroyMenu(submenu);
+                return E_FAIL;
+            }
+        }
+
+        let root_label = wide("TeleVault");
+        if InsertMenuW(hmenu, index_menu, MF_BYPOSITION | MF_POPUP | MF_STRING, submenu.0 as usize, PCWSTR::from_raw(root_label.as_ptr())).is_err() {
+            let _ = DestroyMenu(submenu);
+            return E_FAIL;
         }
         make_success_hresult(MENU_ITEMS.len() as u16)
     });
@@ -1033,6 +1042,22 @@ unsafe extern "system" fn cs_get_trust_level(
     S_OK
 }
 
+fn custom_state_label(state: Option<&ShellItemState>) -> (&'static str, i32) {
+    let Some(state) = state else {
+        return ("Estado indisponível", 2);
+    };
+    let status = state.status.to_ascii_lowercase();
+    if state.in_sync || status == "synced" {
+        ("Sincronizado", 0)
+    } else if status == "syncing" || status == "hydrating" {
+        ("Sincronizando", 1)
+    } else if status == "error" || status == "conflict" {
+        ("Erro de sincronização", 2)
+    } else {
+        ("Pendente de sincronização", 2)
+    }
+}
+
 unsafe extern "system" fn cs_get_item_properties(
     _this: *mut c_void,
     item_path: *mut c_void,
@@ -1043,13 +1068,38 @@ unsafe extern "system" fn cs_get_item_properties(
             return E_POINTER;
         }
         *result__ = std::ptr::null_mut();
-        if !item_path.is_null() {
+
+        let state = if item_path.is_null() {
+            None
+        } else {
             let hstr: std::mem::ManuallyDrop<HSTRING> =
                 std::mem::ManuallyDrop::new(std::mem::transmute_copy(&item_path));
-            let path = hstr.to_string_lossy();
-            let _state = query_item_state(&path);
-        }
-        E_NOTIMPL
+            query_item_state(&hstr.to_string_lossy())
+        };
+
+        let properties = if let Some(state) = state.as_ref() {
+            let (label, _icon_index) = custom_state_label(Some(state));
+            let Ok(property) = windows::Storage::Provider::StorageProviderItemProperty::new() else {
+                return E_FAIL;
+            };
+            if property.SetId(1).is_err()
+                || property.SetValue(&HSTRING::from(label)).is_err()
+            {
+                return E_FAIL;
+            }
+            vec![Some(property)]
+        } else {
+            Vec::new()
+        };
+
+        let Ok(vector) = IVector::<windows::Storage::Provider::StorageProviderItemProperty>::from_marshaled(properties) else {
+            return E_FAIL;
+        };
+        let Ok(iterable) = vector.cast::<IIterable<windows::Storage::Provider::StorageProviderItemProperty>>() else {
+            return E_FAIL;
+        };
+        *result__ = Interface::into_raw(iterable).cast();
+        S_OK
     });
     result.unwrap_or(E_FAIL)
 }
@@ -1082,6 +1132,19 @@ mod tests {
         assert_eq!(classify_clsid(&CLSID_OVERLAY_ERROR), Some(ShellExtensionKind::OverlayError));
         assert_eq!(classify_clsid(&CLSID_CUSTOM_STATE), Some(ShellExtensionKind::CustomState));
         assert_eq!(classify_clsid(&GUID::zeroed()), None);
+    }
+
+    #[test]
+    fn custom_state_labels_cover_synced_syncing_error_and_pending() {
+        let synced = ShellItemState { status: "synced".into(), in_sync: true, message: String::new() };
+        let syncing = ShellItemState { status: "hydrating".into(), in_sync: false, message: String::new() };
+        let failed = ShellItemState { status: "conflict".into(), in_sync: false, message: String::new() };
+        let pending = ShellItemState { status: "pending".into(), in_sync: false, message: String::new() };
+        assert_eq!(custom_state_label(Some(&synced)), ("Sincronizado", 0));
+        assert_eq!(custom_state_label(Some(&syncing)), ("Sincronizando", 1));
+        assert_eq!(custom_state_label(Some(&failed)), ("Erro de sincronização", 2));
+        assert_eq!(custom_state_label(Some(&pending)), ("Pendente de sincronização", 2));
+        assert_eq!(custom_state_label(None), ("Estado indisponível", 2));
     }
 
     #[test]
