@@ -75,6 +75,7 @@ const EVENT_BINDINGS = Object.freeze({
   aoIntegridade: 'integridade',
   aoMudarEstado: 'estado',
   aoAvisoPerfilAntigo: 'legacy-profile-warning',
+  aoAbrirArquivoNoTeleVault: 'navigate-to-drive-path',
 });
 
 /** Callback handed to the renderer for each pushed event. */

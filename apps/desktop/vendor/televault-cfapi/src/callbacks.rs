@@ -361,6 +361,49 @@ fn set_read_only_root(cmd: &Value) -> Result<Value, String> {
     Ok(json!({ "readOnly": true }))
 }
 
+/// Completes the two-layer SyncRoot registration as one fail-closed transaction.
+/// CfAPI registration is performed by the caller before entering this helper.
+fn complete_sync_root_registration<T>(
+    register_winrt: impl FnOnce() -> Result<(), String>,
+    connect_cfapi: impl FnOnce() -> Result<T, String>,
+    rollback_winrt: impl FnOnce() -> Result<(), String>,
+    rollback_cfapi: impl FnOnce() -> Result<(), String>,
+) -> Result<T, String> {
+    if let Err(error) = register_winrt() {
+        let rollback = rollback_cfapi();
+        return Err(match rollback {
+            Ok(()) => format!("WinRT SyncRoot registration failed: {error}; CfAPI registration rolled back"),
+            Err(rollback_error) => format!(
+                "WinRT SyncRoot registration failed: {error}; CfAPI rollback also failed: {rollback_error}"
+            ),
+        });
+    }
+
+    match connect_cfapi() {
+        Ok(connection) => Ok(connection),
+        Err(error) => {
+            let winrt_rollback = rollback_winrt();
+            let cfapi_rollback = rollback_cfapi();
+            let mut details = format!("CfConnectSyncRoot failed: {error}");
+            if let Err(rollback_error) = winrt_rollback {
+                details.push_str(&format!("; WinRT rollback failed: {rollback_error}"));
+            }
+            if let Err(rollback_error) = cfapi_rollback {
+                details.push_str(&format!("; CfAPI rollback failed: {rollback_error}"));
+            }
+            Err(details)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn unregister_cfapi_root(root_wide: &[u16]) -> Result<(), String> {
+    unsafe {
+        CfUnregisterSyncRoot(PCWSTR::from_raw(root_wide.as_ptr()))
+            .map_err(|e| format!("CfUnregisterSyncRoot rollback: {e}"))
+    }
+}
+
 #[cfg(windows)]
 fn register(cmd: &Value) -> Result<Value, String> {
     if read_only_probe_mode() {
@@ -450,7 +493,7 @@ fn register(cmd: &Value) -> Result<Value, String> {
         .map_err(|e| format!("CfRegisterSyncRoot: {e}"))?;
     }
 
-    if let Err(err) = register_winrt_sync_root(&WinrtSyncRootConfig {
+    let winrt_config = WinrtSyncRootConfig {
         root_path: root.to_string_lossy().into_owned(),
         display_name,
         icon_resource,
@@ -458,9 +501,7 @@ fn register(cmd: &Value) -> Result<Value, String> {
         identity: SYNC_ROOT_IDENTITY.to_vec(),
         thumbnail_provider_clsid,
         custom_state_handler_clsid,
-    }) {
-        eprintln!("WinRT sync root registration failed: {err}");
-    }
+    };
 
     let callbacks = [
         CF_CALLBACK_REGISTRATION {
@@ -526,15 +567,20 @@ fn register(cmd: &Value) -> Result<Value, String> {
         token,
     });
     let callback_context = (&*config as *const CallbackConfig).cast::<c_void>();
-    let connection = unsafe {
-        CfConnectSyncRoot(
-            PCWSTR::from_raw(root_wide.as_ptr()),
-            callbacks.as_ptr(),
-            Some(callback_context),
-            CF_CONNECT_FLAGS(0),
-        )
-        .map_err(|e| format!("CfConnectSyncRoot: {e}"))?
-    };
+    let connection = complete_sync_root_registration(
+        || register_winrt_sync_root(&winrt_config),
+        || unsafe {
+            CfConnectSyncRoot(
+                PCWSTR::from_raw(root_wide.as_ptr()),
+                callbacks.as_ptr(),
+                Some(callback_context),
+                CF_CONNECT_FLAGS(0),
+            )
+            .map_err(|e| format!("CfConnectSyncRoot: {e}"))
+        },
+        unregister_winrt_sync_root,
+        || unregister_cfapi_root(&root_wide),
+    )?;
     *current = Some(RegisteredRoot {
         connection: Some(connection),
         _config: config,
@@ -1449,6 +1495,43 @@ fn report_sync_status(cmd: &Value) -> Result<Value, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn sync_root_registration_rolls_back_cfapi_when_winrt_registration_fails() {
+        use std::cell::Cell;
+        let cfapi_rollback = Cell::new(false);
+        let result = complete_sync_root_registration::<()>(
+            || Err("WinRT unavailable".into()),
+            || panic!("CfConnectSyncRoot must not run after WinRT failure"),
+            || Ok(()),
+            || {
+                cfapi_rollback.set(true);
+                Ok(())
+            },
+        );
+        assert!(result.unwrap_err().contains("CfAPI registration rolled back"));
+        assert!(cfapi_rollback.get());
+    }
+
+    #[test]
+    fn sync_root_registration_rolls_back_both_layers_when_connect_fails() {
+        use std::cell::RefCell;
+        let rollbacks = RefCell::new(Vec::new());
+        let result = complete_sync_root_registration(
+            || Ok(()),
+            || Err::<(), _>("connect unavailable".into()),
+            || {
+                rollbacks.borrow_mut().push("winrt");
+                Ok(())
+            },
+            || {
+                rollbacks.borrow_mut().push("cfapi");
+                Ok(())
+            },
+        );
+        assert!(result.unwrap_err().contains("CfConnectSyncRoot failed"));
+        assert_eq!(*rollbacks.borrow(), vec!["winrt", "cfapi"]);
+    }
 
     #[test]
     fn registration_guard_treats_empty_provider_as_ours() {

@@ -96,6 +96,7 @@ interface TeleVaultRendererApi {
   rendererStartupReady(): void;
   aoMudarEstado(callback: (state: RendererState) => void): void;
   aoAvisoPerfilAntigo(callback: (warning: { originalPath: string; dataPath: string; activeDataPath: string; message: string }) => void): void;
+  aoAbrirArquivoNoTeleVault(callback: (relPath: string) => void): void;
   openLegacyProfileFolder(): Promise<ApiEnvelope<{ opened: boolean; error?: string }>>;
   estado(): Promise<ApiEnvelope<RendererState>>;
   letras(): Promise<ApiEnvelope<string[]>>;

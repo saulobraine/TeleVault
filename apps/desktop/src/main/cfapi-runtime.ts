@@ -28,6 +28,8 @@ import { FolderStatusAggregator } from '../cfapi/folder-status';
 import { CacheQuotaEvictor } from '../cfapi/cache-evictor';
 import { NavigationPaneHelper, deriveNamespaceClsid } from '../cfapi/navigation-pane';
 import { ShellSocketServer } from '../cfapi/shell-socket-server';
+import { createShellCommandHandler } from '../cfapi/shell-command-handler';
+import { ThumbnailService, resolveLocalThumbnailPath } from './thumbnail-service';
 import * as brand from '../brand';
 import {
   clearSidecarCache,
@@ -96,6 +98,7 @@ export interface CfApiRuntimeConfig {
   onStateChange?: () => void;
   onHydrationProgress?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationProgress' }>) => void;
   onHydrationError?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationError' }>) => void;
+  onOpenInApp?: (relPath: string) => Promise<void> | void;
 }
 
 /**
@@ -359,21 +362,40 @@ export class CfApiRuntime {
     });
     const iconPath = resolveIconPath();
     const dllPath = resolveShellExtDllPath();
+    const thumbnailService = new ThumbnailService({
+      getIndexNode: (indexPath) => this._engine.index.get(indexPath),
+      getTelegram: () => this._engine.tg,
+      getLocalPath: (relPath) => resolveLocalThumbnailPath(this._cfg.syncRootPath, relPath),
+      isPlaceholder: (relPath) => this.isPlaceholder(relPath),
+    });
     const shellSocket = new ShellSocketServer({
       syncRootPath: this._cfg.syncRootPath,
       getState: async (relPath) => {
         const entry = journal.get(relPath);
+        const visualState = folderStatus.getFileState(relPath);
+        const status = visualState === 'error' || visualState === 'conflict' ||
+          visualState === 'syncing' || visualState === 'pending'
+          ? visualState
+          : entry?.inSync === true ? 'synced' : 'pending';
         return {
-          status: entry?.inSync ? 'synced' : 'pending',
-          inSync: entry?.inSync ?? true,
+          status,
+          inSync: status === 'synced',
         };
       },
-      getThumbnail: async () => ({ ok: false, reason: 'not-cached' }),
-      invokeCommand: async (command, relPath) => {
-        if (command === 'pin') await send({ action: 'hydratePlaceholder', path: relPath });
-        if (command === 'unpin') await send({ action: 'dehydratePlaceholder', path: relPath });
-        if (command === 'sync') this._forwardLifecycleEvent({ event: 'fileClosed', path: relPath });
+      getThumbnail: async (relPath, _size) => {
+        const result = await thumbnailService.get(relPath);
+        if (!result.ok || !result.dataUrl) {
+          return { ok: false, reason: result.reason ?? 'not-cached' };
+        }
+        const match = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i.exec(result.dataUrl);
+        if (!match) return { ok: false, reason: 'unsupported' };
+        return { ok: true, mime: match[1], dataBase64: match[2] };
       },
+      invokeCommand: createShellCommandHandler({
+        performFileAction: (action, relPath) => this.performFileAction(action, relPath),
+        forwardLifecycleEvent: (event) => this._forwardLifecycleEvent(event),
+        openInApp: async (relPath) => { await this._cfg.onOpenInApp?.(relPath); },
+      }),
     });
     this._shellSocket = shellSocket;
     void shellSocket.start().catch((err) => {
