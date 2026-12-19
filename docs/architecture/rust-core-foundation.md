@@ -161,11 +161,13 @@ Implementada em `crates/node/src/lib.rs`:
 - `NativeTransferQueue` encapsula a fila de domínio Rust atrás de um `Mutex`, sem expor referências internas ao JavaScript.
 - `enqueue(id, direction, totalBytes)` aceita somente `upload`/`download` e valida `totalBytes` como inteiro positivo dentro do limite seguro de Number do JavaScript.
 - `startNext()` reivindica o próximo item FIFO; `pause(id)`, `resume(id)` e `cancel(id)` usam as transições validadas pelo domínio.
+- O segundo argumento opcional `checkpointPath` abre `TransferCheckpointStore`; quando fornecido, cada transição é aplicada a uma cópia candidata, gravada no journal e só então publicada na memória. Falha de persistência não confirma a transição em memória.
+- A abertura restaura o último snapshot válido. Estados `Running`/`Paused` restaurados não são retomados automaticamente: exigem reconciliação autoritativa com o transporte antes de requeue.
 - `snapshot()` devolve o snapshot versionado serializado pelo core. Os retornos de registro são JSON para manter explícita a fronteira de serialização.
 - `apps/desktop/src/native/rust-core.ts` declara a classe e o loader exige o export `NativeTransferQueue`, rejeitando ABI antiga/incompleta.
-- Testes do crate N-API cobrem FIFO, transições, snapshot, direção inválida, NaN e overflow do inteiro seguro JavaScript.
+- Testes do crate N-API cobrem FIFO, transições, snapshot, validação numérica/direção e restauração de journal após reabertura.
 
-**Limite deliberado:** esta API expõe operações de fila síncronas e serializadas; não inicia I/O, não persiste journal, não coordena workers e não é usada pelo fluxo de produção. Não representa ainda o `TransferExecutor` nem o contrato assíncrono GramJS. A integração só deve avançar depois de definir ownership, cancelamento, backpressure e ciclo de vida do transporte JS.
+**Limite deliberado:** a fila persistente não inicia I/O, não despacha `TransferExecutor`, não coordena workers e não é usada pelo fluxo de produção. O journal conserva o estado da fila, mas não prova confirmação remota nem permite retomada segura sem reconciliação. Ainda falta o contrato assíncrono GramJS com ownership, cancelamento, backpressure e ciclo de vida do transporte JS.
 
 ## Próximas etapas
 

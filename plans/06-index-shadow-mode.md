@@ -1,1 +1,44 @@
-# Etapa 06 — Shadow mode de índices\n\n**Status:** Implementado; gate de execução real e soak permanece pendente.\n**Objetivo:** comparar resultados Rust e TypeScript em paralelo, sem alterar o resultado retornado ao usuário nem persistir dados Rust.\n\n## Contrato operacional\n\n- Flag: `TELEVAULT_RUST_CORE_INDEX_SHADOW=1`.\n- Padrão: desligado.\n- TypeScript continua gerando/abrindo e retornando o resultado oficial.\n- Rust executa caminho paralelo e resultados são comparados semanticamente.\n- Falhas Rust são contidas e nunca interrompem o vault.\n\n## Checklist de implementação\n\n- [x] Implementar ativação explícita por variável de ambiente.\n- [x] Manter flag desligada por padrão.\n- [x] Comparar cifragem e decifragem em paralelo.\n- [x] Fazer validação cruzada dos envelopes entre runtimes.\n- [x] Comparar JSON semanticamente.\n- [x] Conter falha de carregamento, erro nativo e divergência.\n- [x] Limitar avisos para evitar spam.\n- [x] Não registrar chave, payload, caminho ou conteúdo do índice.\n- [x] Zerar cópias locais da masterKey em `finally`.\n- [x] Não alterar IndexStore, backups ou dados remotos.\n\n## Checklist de validação\n\n- [x] Testes de fallback/flag e contenção de falhas aprovados no runner local (caminho sem binário).\n- [ ] Build N-API Windows/MSVC aprovado.\n- [ ] Executar shadow mode com binário nativo real.\n- [ ] Validar casos compactados e não compactados.\n- [ ] Validar falha nativa e divergência sem interromper operação TS.\n- [ ] Executar soak em ambiente de teste controlado.\n- [ ] Medir overhead de CPU, memória e latência.\n- [ ] Confirmar ausência de dados sensíveis nos logs.\n- [ ] Registrar taxa de divergência (esperada: zero) e erros nativos.\n\n## Critérios de aceite\n\n- Resultado oficial continua 100% TypeScript.\n- Zero divergências não explicadas.\n- Nenhuma falha do caminho Rust afeta a operação principal.\n- Soak e CI aprovados antes de considerar habilitação controlada.\n
+# Etapa 06 — Shadow mode de índices
+
+**Status:** Implementado; gate de execução real e soak permanece pendente.
+**Objetivo:** comparar resultados Rust e TypeScript em paralelo, sem alterar o resultado retornado ao usuário nem persistir dados Rust.
+
+## Contrato operacional
+
+- Flag: `TELEVAULT_RUST_CORE_INDEX_SHADOW=1`.
+- Padrão: desligado.
+- TypeScript continua gerando/abrindo e retornando o resultado oficial.
+- Rust executa caminho paralelo e resultados são comparados semanticamente.
+- Falhas Rust são contidas e nunca interrompem o vault.
+
+## Checklist de implementação
+
+- [x] Implementar ativação explícita por variável de ambiente.
+- [x] Manter flag desligada por padrão.
+- [x] Comparar cifragem e decifragem em paralelo.
+- [x] Fazer validação cruzada dos envelopes entre runtimes.
+- [x] Comparar JSON semanticamente.
+- [x] Conter falha de carregamento, erro nativo e divergência.
+- [x] Limitar avisos para evitar spam.
+- [x] Não registrar chave, payload, caminho ou conteúdo do índice.
+- [x] Zerar cópias locais da masterKey em `finally`.
+- [x] Não alterar IndexStore, backups ou dados remotos.
+
+## Checklist de validação
+
+- [x] Testes de fallback/flag e contenção de falhas aprovados no runner local (caminho sem binário).
+- [ ] Build N-API Windows/MSVC aprovado.
+- [ ] Executar shadow mode com binário nativo real.
+- [ ] Validar casos compactados e não compactados.
+- [ ] Validar falha nativa e divergência sem interromper operação TS.
+- [ ] Executar soak em ambiente de teste controlado.
+- [ ] Medir overhead de CPU, memória e latência.
+- [ ] Confirmar ausência de dados sensíveis nos logs.
+- [ ] Registrar taxa de divergência (esperada: zero) e erros nativos.
+
+## Critérios de aceite
+
+- Resultado oficial continua 100% TypeScript.
+- Zero divergências não explicadas.
+- Nenhuma falha do caminho Rust afeta a operação principal.
+- Soak e CI aprovados antes de considerar habilitação controlada.

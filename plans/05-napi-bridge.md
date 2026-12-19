@@ -1,1 +1,53 @@
-# Etapa 05 — Bridge nativa N-API\n\n**Status:** Implementada no código; manter validação de build/smoke nativo como gate de cada ambiente-alvo.\n**Objetivo:** expor as capacidades Rust ao Node/Electron por contrato N-API estável, com carregamento explícito e sem bloquear o event loop.\n\n## Escopo técnico\n\n- Crate `crates/node`.\n- Adaptador TypeScript em `apps/desktop/src/native/rust-core.ts`.\n- Buffers Node para dados binários; JSON validado para envelopes.\n- Operações pesadas assíncronas.\n- Loader com validação de plataforma, arquitetura, caminho e ABI.\n- Empacotamento como recurso do Electron.\n\n## Checklist de implementação\n\n- [x] Expor scrypt e geração de file key.\n- [x] Expor keyCheck, wrap/unwrap e encrypt/decrypt de bloco.\n- [x] Expor TVLT1 e TVKEY1.\n- [x] Transportar binários como Node Buffer.\n- [x] Validar JSON/metadados estruturados.\n- [x] Executar scrypt, índices e TVKEY1 de forma assíncrona.\n- [x] Validar plataforma/arquitetura no loader.\n- [x] Resolver caminho de desenvolvimento e recursos empacotados.\n- [x] Falhar explicitamente em ausência/incompatibilidade de ABI.\n- [x] Incluir build nativo nos fluxos Windows pack/dist.\n- [x] Incluir build e smoke no CI configurado.\n\n## Checklist de validação operacional\n\n- [x] Script `npm run rust:build:native` disponível.\n- [x] Script `npm run rust:test:native` disponível.\n- [x] Configurar explicitamente o ambiente MSVC x64 no workflow de CI (`ilammy/msvc-dev-cmd`).\n- [ ] Executar build em Windows x64 com MSVC no runner suportado.\n- [ ] Executar smoke real contra o binário recém-compilado.\n- [ ] Confirmar resolução do binário no diretório de desenvolvimento.\n- [ ] Confirmar resolução do binário dentro do pacote Electron instalado.\n- [ ] Confirmar que ausência/ABI incompatível produz erro claro e não fallback silencioso.\n- [ ] Registrar artefatos, versão do Node/N-API, target e logs sanitizados do CI.\n\n## Critérios de aceite\n\n- O módulo compila no toolchain oficialmente suportado.\n- O smoke chama efetivamente as APIs exportadas, não apenas valida existência do arquivo.\n- O pacote Electron contém o binário correto.\n- Operações pesadas não bloqueiam o event loop.\n- A bridge não é confundida com integração de produção: consumidores só são promovidos em etapas posteriores.\n\n## Riscos\n\n- Divergência de ABI/Node entre desenvolvimento, CI e Electron empacotado.\n- Dependências nativas ou runtime MSVC ausentes na máquina-alvo.\n- Artefato correto no build, mas caminho incorreto no pacote final.\n
+# Etapa 05 — Bridge nativa N-API
+
+**Status:** Implementada no código; manter validação de build/smoke nativo como gate de cada ambiente-alvo.
+**Objetivo:** expor as capacidades Rust ao Node/Electron por contrato N-API estável, com carregamento explícito e sem bloquear o event loop.
+
+## Escopo técnico
+
+- Crate `crates/node`.
+- Adaptador TypeScript em `apps/desktop/src/native/rust-core.ts`.
+- Buffers Node para dados binários; JSON validado para envelopes.
+- Operações pesadas assíncronas.
+- Loader com validação de plataforma, arquitetura, caminho e ABI.
+- Empacotamento como recurso do Electron.
+
+## Checklist de implementação
+
+- [x] Expor scrypt e geração de file key.
+- [x] Expor keyCheck, wrap/unwrap e encrypt/decrypt de bloco.
+- [x] Expor TVLT1 e TVKEY1.
+- [x] Transportar binários como Node Buffer.
+- [x] Validar JSON/metadados estruturados.
+- [x] Executar scrypt, índices e TVKEY1 de forma assíncrona.
+- [x] Validar plataforma/arquitetura no loader.
+- [x] Resolver caminho de desenvolvimento e recursos empacotados.
+- [x] Falhar explicitamente em ausência/incompatibilidade de ABI.
+- [x] Incluir build nativo nos fluxos Windows pack/dist.
+- [x] Incluir build e smoke no CI configurado.
+
+## Checklist de validação operacional
+
+- [x] Script `npm run rust:build:native` disponível.
+- [x] Script `npm run rust:test:native` disponível.
+- [x] Configurar explicitamente o ambiente MSVC x64 no workflow de CI (`ilammy/msvc-dev-cmd`).
+- [ ] Executar build em Windows x64 com MSVC no runner suportado.
+- [ ] Executar smoke real contra o binário recém-compilado.
+- [ ] Confirmar resolução do binário no diretório de desenvolvimento.
+- [ ] Confirmar resolução do binário dentro do pacote Electron instalado.
+- [ ] Confirmar que ausência/ABI incompatível produz erro claro e não fallback silencioso.
+- [ ] Registrar artefatos, versão do Node/N-API, target e logs sanitizados do CI.
+
+## Critérios de aceite
+
+- O módulo compila no toolchain oficialmente suportado.
+- O smoke chama efetivamente as APIs exportadas, não apenas valida existência do arquivo.
+- O pacote Electron contém o binário correto.
+- Operações pesadas não bloqueiam o event loop.
+- A bridge não é confundida com integração de produção: consumidores só são promovidos em etapas posteriores.
+
+## Riscos
+
+- Divergência de ABI/Node entre desenvolvimento, CI e Electron empacotado.
+- Dependências nativas ou runtime MSVC ausentes na máquina-alvo.
+- Artefato correto no build, mas caminho incorreto no pacote final.

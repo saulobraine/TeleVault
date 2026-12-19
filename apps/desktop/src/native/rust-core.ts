@@ -33,7 +33,7 @@ export interface RustCoreBindings {
   coreVersion(): string;
   NativeRuntime: new () => NativeRuntime;
   NativeTransferControl: new () => NativeTransferControl;
-  NativeTransferQueue: new (maxAttempts: number) => NativeTransferQueue;
+  NativeTransferQueue: new (maxAttempts: number, checkpointPath?: string) => NativeTransferQueue;
   deriveMasterKey(password: Buffer, salt: Buffer, n: number, r: number, p: number): Promise<Buffer>;
   generateFileKey(): Buffer;
   createKeyCheck(masterKey: Buffer): string;

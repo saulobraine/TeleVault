@@ -1,1 +1,56 @@
-# Etapa 13 — Windows x64, MSVC e empacotamento nativo\n\n**Status:** Pendente de validação integral no ambiente-alvo.\n**Objetivo:** provar que o core e o módulo N-API funcionam no Windows real, com toolchain e pacote Electron suportados.\n\n## Matriz mínima\n\n- Windows x64 suportado pelo produto.\n- Rust stable com target MSVC.\n- Visual Studio Build Tools / linker MSVC.\n- Versão de Node e ABI/N-API usada pelo Electron.\n- Runtime Microsoft Visual C++ necessário no ambiente de execução.\n- NTFS como filesystem de referência para durabilidade.\n\n## Checklist de build\n\n- [x] Configurar CI e release para ativar explicitamente o ambiente MSVC x64 via `ilammy/msvc-dev-cmd`.\n- [ ] Confirmar versão exata de Windows do runner.\n- [ ] Confirmar `rustc -Vv`, target e linker MSVC.\n- [ ] Instalar/validar Visual Studio Build Tools e Windows SDK.\n- [ ] Executar `cargo check --locked` para workspace/targets relevantes.\n- [ ] Executar `cargo test -p televault-core --locked`.\n- [ ] Executar `cargo fmt --all -- --check`.\n- [ ] Executar `cargo clippy -p televault-core --all-targets --locked -- -D warnings`.\n- [~] Build N-API incluído como gate obrigatório do CI e da release; execução local segue bloqueada porque `cl.exe`/Visual Studio Build Tools não estão instalados.\n- [ ] Executar `npm run rust:build:native`.\n- [ ] Executar `npm run rust:test:native` contra o artefato recém-compilado.\n- [ ] Registrar hashes e metadados do binário gerado.\n\n## Checklist de integração Electron\n\n- [ ] Validar loader em desenvolvimento.\n- [ ] Executar build `pack`.\n- [ ] Executar build `dist`.\n- [ ] Inspecionar conteúdo de `extraResources/vendor`.\n- [ ] Instalar pacote em máquina limpa.\n- [ ] Confirmar carregamento e chamadas N-API reais no app instalado.\n- [ ] Confirmar comportamento quando o binário está ausente ou incompatível.\n- [ ] Validar assinatura/antivírus/SmartScreen conforme política de distribuição.\n\n## Checklist de durabilidade Windows\n\n- [ ] Testar substituição atômica no mesmo volume.\n- [ ] Testar locks interprocessos e encerramento forçado.\n- [ ] Testar journal e store de partes em NTFS.\n- [ ] Simular encerramento nos pontos críticos de gravação.\n- [ ] Validar recuperação após reboot abrupto no ambiente de teste.\n- [ ] Documentar garantias e limites reais de flush/directory metadata.\n\n## Critérios de aceite\n\n- Build e smoke N-API aprovados no Windows x64/MSVC.\n- Pacote Electron instalado carrega o binário correto.\n- Testes de persistência Windows aprovados.\n- Logs e artefatos do CI permitem reproduzir a validação.\n- Toolchain GNU local nunca é usado como substituto desta evidência.\n
+# Etapa 13 — Windows x64, MSVC e empacotamento nativo
+
+**Status:** Pendente de validação integral no ambiente-alvo.
+**Objetivo:** provar que o core e o módulo N-API funcionam no Windows real, com toolchain e pacote Electron suportados.
+
+## Matriz mínima
+
+- Windows x64 suportado pelo produto.
+- Rust stable com target MSVC.
+- Visual Studio Build Tools / linker MSVC.
+- Versão de Node e ABI/N-API usada pelo Electron.
+- Runtime Microsoft Visual C++ necessário no ambiente de execução.
+- NTFS como filesystem de referência para durabilidade.
+
+## Checklist de build
+
+- [x] Configurar CI e release para ativar explicitamente o ambiente MSVC x64 via `ilammy/msvc-dev-cmd`.
+- [ ] Confirmar versão exata de Windows do runner.
+- [ ] Confirmar `rustc -Vv`, target e linker MSVC.
+- [ ] Instalar/validar Visual Studio Build Tools e Windows SDK.
+- [ ] Executar `cargo check --locked` para workspace/targets relevantes.
+- [ ] Executar `cargo test -p televault-core --locked`.
+- [ ] Executar `cargo fmt --all -- --check`.
+- [ ] Executar `cargo clippy -p televault-core --all-targets --locked -- -D warnings`.
+- [~] Build N-API incluído como gate obrigatório do CI e da release; execução local segue bloqueada porque `cl.exe`/Visual Studio Build Tools não estão instalados.
+- [ ] Executar `npm run rust:build:native`.
+- [ ] Executar `npm run rust:test:native` contra o artefato recém-compilado.
+- [ ] Registrar hashes e metadados do binário gerado.
+
+## Checklist de integração Electron
+
+- [ ] Validar loader em desenvolvimento.
+- [ ] Executar build `pack`.
+- [ ] Executar build `dist`.
+- [ ] Inspecionar conteúdo de `extraResources/vendor`.
+- [ ] Instalar pacote em máquina limpa.
+- [ ] Confirmar carregamento e chamadas N-API reais no app instalado.
+- [ ] Confirmar comportamento quando o binário está ausente ou incompatível.
+- [ ] Validar assinatura/antivírus/SmartScreen conforme política de distribuição.
+
+## Checklist de durabilidade Windows
+
+- [ ] Testar substituição atômica no mesmo volume.
+- [ ] Testar locks interprocessos e encerramento forçado.
+- [ ] Testar journal e store de partes em NTFS.
+- [ ] Simular encerramento nos pontos críticos de gravação.
+- [ ] Validar recuperação após reboot abrupto no ambiente de teste.
+- [ ] Documentar garantias e limites reais de flush/directory metadata.
+
+## Critérios de aceite
+
+- Build e smoke N-API aprovados no Windows x64/MSVC.
+- Pacote Electron instalado carrega o binário correto.
+- Testes de persistência Windows aprovados.
+- Logs e artefatos do CI permitem reproduzir a validação.
+- Toolchain GNU local nunca é usado como substituto desta evidência.

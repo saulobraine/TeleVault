@@ -2,7 +2,8 @@ use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
 use serde_json::Value;
 use televault_core::{
-    CoreRuntime, RuntimeStatus, TransferControl, TransferDirection, TransferQueue,
+    CoreRuntime, RuntimeStatus, TransferCheckpointStore, TransferControl, TransferDirection,
+    TransferQueue,
 };
 
 fn native_error(error: impl std::fmt::Display) -> napi::Error {
@@ -116,15 +117,30 @@ impl Default for NativeTransferControl {
 #[napi]
 pub struct NativeTransferQueue {
     queue: std::sync::Mutex<TransferQueue>,
+    checkpoints: Option<TransferCheckpointStore>,
 }
 
 #[napi]
 impl NativeTransferQueue {
     #[napi(constructor)]
-    pub fn new(max_attempts: u32) -> Self {
-        Self {
-            queue: std::sync::Mutex::new(TransferQueue::new(max_attempts)),
-        }
+    pub fn new(max_attempts: u32, checkpoint_path: Option<String>) -> napi::Result<Self> {
+        let checkpoints = checkpoint_path
+            .map(TransferCheckpointStore::open)
+            .transpose()
+            .map_err(native_error)?;
+        let queue = match checkpoints
+            .as_ref()
+            .map(TransferCheckpointStore::load)
+            .transpose()
+        {
+            Ok(Some(Some(queue))) => queue,
+            Ok(Some(None)) | Ok(None) => TransferQueue::new(max_attempts),
+            Err(error) => return Err(native_error(error)),
+        };
+        Ok(Self {
+            queue: std::sync::Mutex::new(queue),
+            checkpoints,
+        })
     }
 
     #[napi]
@@ -139,36 +155,36 @@ impl NativeTransferQueue {
             }
         };
         let total_bytes = js_safe_integer(total_bytes)?;
-        let mut queue = self.queue.lock().map_err(native_error)?;
-        let record = queue
-            .enqueue(id, direction, total_bytes)
-            .map_err(native_error)?;
-        serde_json::to_string(&record).map_err(native_error)
+        self.transition(|queue| queue.enqueue(id, direction, total_bytes))
     }
 
     #[napi(js_name = "startNext")]
     pub fn start_next(&self) -> napi::Result<Option<String>> {
         let mut queue = self.queue.lock().map_err(native_error)?;
-        queue
-            .start_next()
-            .map_err(native_error)?
+        let mut candidate = queue.clone();
+        let record = candidate.start_next().map_err(native_error)?;
+        if record.is_some() {
+            self.persist(&candidate)?;
+            *queue = candidate;
+        }
+        record
             .map(|record| serde_json::to_string(&record).map_err(native_error))
             .transpose()
     }
 
     #[napi]
     pub fn pause(&self, id: String) -> napi::Result<String> {
-        transition_queue(&self.queue, &id, |queue, id| queue.pause(id))
+        self.transition(|queue| queue.pause(&id))
     }
 
     #[napi]
     pub fn resume(&self, id: String) -> napi::Result<String> {
-        transition_queue(&self.queue, &id, |queue, id| queue.resume(id))
+        self.transition(|queue| queue.resume(&id))
     }
 
     #[napi]
     pub fn cancel(&self, id: String) -> napi::Result<String> {
-        transition_queue(&self.queue, &id, |queue, id| queue.cancel(id))
+        self.transition(|queue| queue.cancel(&id))
     }
 
     #[napi]
@@ -178,17 +194,27 @@ impl NativeTransferQueue {
     }
 }
 
-fn transition_queue(
-    queue: &std::sync::Mutex<TransferQueue>,
-    id: &str,
-    operation: impl FnOnce(
-        &mut TransferQueue,
-        &str,
-    ) -> televault_core::CoreResult<televault_core::TransferRecord>,
-) -> napi::Result<String> {
-    let mut queue = queue.lock().map_err(native_error)?;
-    let record = operation(&mut queue, id).map_err(native_error)?;
-    serde_json::to_string(&record).map_err(native_error)
+impl NativeTransferQueue {
+    fn persist(&self, queue: &TransferQueue) -> napi::Result<()> {
+        if let Some(checkpoints) = &self.checkpoints {
+            checkpoints.save(queue).map_err(native_error)?;
+        }
+        Ok(())
+    }
+
+    fn transition(
+        &self,
+        operation: impl FnOnce(
+            &mut TransferQueue,
+        ) -> televault_core::CoreResult<televault_core::TransferRecord>,
+    ) -> napi::Result<String> {
+        let mut queue = self.queue.lock().map_err(native_error)?;
+        let mut candidate = queue.clone();
+        let record = operation(&mut candidate).map_err(native_error)?;
+        self.persist(&candidate)?;
+        *queue = candidate;
+        serde_json::to_string(&record).map_err(native_error)
+    }
 }
 
 fn js_safe_integer(value: f64) -> napi::Result<u64> {
@@ -344,7 +370,7 @@ mod transfer_queue_tests {
 
     #[test]
     fn native_queue_exposes_fifo_state_transitions_as_json() {
-        let queue = NativeTransferQueue::new(3);
+        let queue = NativeTransferQueue::new(3, None).unwrap();
         let first = queue
             .enqueue("first".into(), "upload".into(), 1024.0)
             .expect("first transfer should enqueue");
@@ -379,8 +405,36 @@ mod transfer_queue_tests {
     }
 
     #[test]
+    fn native_queue_restores_durable_snapshot_after_reopen() {
+        let path = std::env::temp_dir().join(format!(
+            "televault-native-queue-{}-persist-reopen.journal",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(format!("{}.lock", path.display()));
+
+        {
+            let queue = NativeTransferQueue::new(3, Some(path.to_string_lossy().into_owned()))
+                .expect("durable queue should open");
+            queue
+                .enqueue("persisted".into(), "upload".into(), 4096.0)
+                .expect("enqueue should persist");
+            queue.start_next().expect("start should persist");
+        }
+
+        let restored = NativeTransferQueue::new(3, Some(path.to_string_lossy().into_owned()))
+            .expect("durable queue should reopen");
+        let snapshot: Value = serde_json::from_str(&restored.snapshot().unwrap()).unwrap();
+        assert_eq!(snapshot["records"][0]["id"], "persisted");
+        assert_eq!(snapshot["records"][0]["status"], "running");
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(format!("{}.lock", path.display()));
+    }
+
+    #[test]
     fn native_queue_rejects_invalid_direction_and_unsafe_byte_counts() {
-        let queue = NativeTransferQueue::new(2);
+        let queue = NativeTransferQueue::new(2, None).unwrap();
         assert!(
             queue
                 .enqueue("bad".into(), "telegram".into(), 10.0)
