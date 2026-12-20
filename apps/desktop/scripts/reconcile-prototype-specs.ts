@@ -251,6 +251,23 @@ add('registro', 'logout',
     spec.confirmation = { required: true, message: 'Sair da conta? A unidade será desmontada. Os arquivos continuam no canal do Telegram.', confirmAction: 'Executar IPC sair', cancelAction: 'Manter sessão ativa' };
   });
 
+add('drive-sync-navigation-f1', 'button-6',
+  'A ação contextual Manter offline corresponde a fileContextAction(action=pin), implementada em FilesView._executeContextAction e disponível nos controles de linha/contexto da listagem.',
+  (spec, control) => {
+    spec.expectedBehavior = 'Marca o arquivo selecionado para cache offline por fileContextAction com action=pin; o estado de fixação é atualizado pelo backend.';
+    spec.productionMapping = { module: 'renderer/modules/files-view.ts', method: 'FilesView._executeContextAction', ipcChannel: 'fileContextAction', action: 'pin' };
+    const evidence = Array.isArray(control.evidence) ? control.evidence as JsonRecord[] : [];
+    evidence.push({ source: 'renderer/modules/files-renderers.ts + renderer/modules/files-view.ts', type: 'PRODUCTION', description: 'Ações de linha e menu contextual chamam onExecuteAction(entry, "pin"), que encaminha fileContextAction(action=pin).' });
+    control.evidence = evidence;
+  });
+
+add('drive-sync-pane-errors-pause', 'button-6',
+  'O botão Trazer de volta é implementado por buildFolderCard e SyncView._reactivateFolder, que chama IPC reativarPasta com a chave do canal.',
+  (spec) => {
+    spec.expectedBehavior = 'Para uma pasta fora da unidade e não apagada, chama reativarPasta com a chave do canal e informa que a pasta voltou à unidade.';
+    spec.productionMapping = { module: 'renderer/modules/sync-view.ts', method: 'SyncView._reactivateFolder', ipcChannel: 'reativarPasta' };
+  });
+
 add('opcoes', 'button-24',
   'OptionsView vincula o botão de limpeza do cache de carregamento a limparPrevias e só confirma sucesso quando o IPC retorna sucesso.',
   (spec) => {
@@ -353,7 +370,7 @@ for (const entry of fs.readdirSync(PROTOTYPES, { withFileTypes: true }).filter((
   const controls = Array.isArray(document.controls) ? document.controls as JsonRecord[] : [];
   totalResolved += controls.filter((control) => record(control.resolution).decision === 'production-source-of-truth').length;
 }
-if (totalResolved !== 97) throw new Error(`Expected 97 evidence-backed reconciliations, found ${totalResolved}.`);
-console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/97 total); the unresolved 2FA help destination remains untouched.`);
+if (totalResolved !== 99) throw new Error(`Expected 99 evidence-backed reconciliations, found ${totalResolved}.`);
+console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/99 total); the unresolved 2FA help destination remains untouched.`);
 
 export {};

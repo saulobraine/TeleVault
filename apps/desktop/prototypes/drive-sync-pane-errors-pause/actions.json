@@ -573,7 +573,7 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Ação de recuperação/diagnóstico no painel de erros (Trazer de volta)",
+        "expectedBehavior": "Para uma pasta fora da unidade e não apagada, chama reativarPasta com a chave do canal e informa que a pasta voltou à unidade.",
         "stateChanges": [
           "Atualiza estado local/IPC referente a 'Trazer de volta'"
         ],
@@ -608,9 +608,14 @@
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/sync-view.ts",
+          "method": "SyncView._reactivateFolder",
+          "ipcChannel": "reativarPasta"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
@@ -653,7 +658,12 @@
             "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O botão Trazer de volta é implementado por buildFolderCard e SyncView._reactivateFolder, que chama IPC reativarPasta com a chave do canal.",
+        "resolvedAt": "2026-12-20T02:57:07.750Z"
+      }
     },
     {
       "id": "button-7",
