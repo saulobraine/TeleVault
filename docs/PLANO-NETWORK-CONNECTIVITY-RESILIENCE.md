@@ -71,7 +71,7 @@ Evitar que oscilações de internet deixem transferências presas e impedir mens
 8. [x] Logs correlacionam operationId, randomId, owner e decisão de resultado ambíguo sem registrar credenciais.
 9. [x] Line endings normalizados para evitar churn de CRLF/LF.
 10. [x] `npm run check`, `npm run compile`, testes focados, `npm test` (1842 testes: 1839 passaram, 3 skip, 0 falhas), `npm run qa` (14 PASS, 4 N/A) e `git diff --check` executados.
-11. [ ] Revisão final, commits e verificação do worktree limpo.
+11. [x] Revisão final, commits `e7a9372` e `2372193`, e verificação pós-commit do worktree limpo.
 
 ## Pendências conhecidas / validação externa
 
@@ -82,10 +82,7 @@ Evitar que oscilações de internet deixem transferências presas e impedir mens
 ## Commits previstos
 
 - [x] `feat(network): pause transfers during connectivity loss`
-- [ ] `feat(upload): persist Telegram publication idempotency` (em revisão)
-- [ ] `fix(upload): recover ambiguous publications after restart` (em revisão)
-- [ ] `test(upload): cover Telegram publication recovery` (em revisão)
-- [ ] `docs(network): document publication recovery guarantees` (em revisão)
+- [x] `e7a9372 feat(upload): persist Telegram publication idempotency` — implementação, recuperação, testes e documentação consolidados no mesmo commit.
 
 ## Limites operacionais
 
