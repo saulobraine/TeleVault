@@ -41,6 +41,33 @@ for (const [label, makeError] of [
   });
 }
 
+test('cancelamento enquanto aguarda lane impede iniciar SendMedia', async () => {
+  let cancelled = false;
+  let startTask;
+  let sends = 0;
+  const { storage } = makeStorage(async () => { sends++; return { id: 1 }; });
+  storage._mediaPool.run = (task) => new Promise((resolve, reject) => {
+    startTask = () => Promise.resolve().then(task).then(resolve, reject);
+  });
+  const pending = storage._sendMedia('peer', 'handle', 'cap', () => cancelled);
+  cancelled = true;
+  await startTask();
+  await assert.rejects(pending, (error) => error.code === 'ECONNABORTED');
+  assert.equal(sends, 0, 'a tarefa enfileirada deve verificar cancelamento antes do RPC');
+});
+
+test('cancelamento preserva a marca de resultado ambiguo do SendMedia', async () => {
+  let cancelled = false;
+  const { storage } = makeStorage(async () => {
+    cancelled = true;
+    throw Object.assign(new Error('read ECONNRESET'), { isMediaCommitAmbiguous: true });
+  });
+  await assert.rejects(
+    () => storage._sendMedia('peer', 'handle', 'cap', () => cancelled, undefined, undefined, undefined, '123456789'),
+    (error) => error.code === 'ECONNABORTED' && error.isMediaCommitAmbiguous === true,
+  );
+});
+
 test('SendMedia ainda retenta FLOOD_WAIT explicito, que confirma rejeicao do servidor', async () => {
   let calls = 0;
   const { storage, getRuns, getFloods } = makeStorage(async () => {

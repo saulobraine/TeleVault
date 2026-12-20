@@ -64,9 +64,9 @@ declare module './storage' {
     _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<void>;
     _runUploadWorker(ctx: UploadCtx): Promise<void>;
     _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
-    _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void): Promise<TgMessage>;
+    _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void, randomId?: string): Promise<TgMessage>;
     _tryParallelUpload(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
-    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<{ msgId: number; size: number }>;
+    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, randomId?: string, preferredOwnerId?: string, onOwnerSelected?: (ownerId: string) => Promise<void>): Promise<{ msgId: number; size: number }>;
   }
 }
 
@@ -423,6 +423,7 @@ TelegramStorage.prototype._sendMedia = async function (
   waitIfPaused?: () => Promise<void>,
   owner?: BotPoolEntry,
   onProgress?: (p: number, botName?: string) => void,
+  randomId?: string,
 ): Promise<TgMessage> {
   const pool = owner ? owner.pool : this._mediaPoolFor();
   const client = owner?.client ?? this.client;
@@ -431,7 +432,10 @@ TelegramStorage.prototype._sendMedia = async function (
     if (isCancelled && isCancelled()) throw abortUploadError();
     try {
       const mediaBytes = typeof (handle as { size?: unknown })?.size === 'number' ? (handle as { size: number }).size : 0;
-      const msg = await pool.run(() => client.sendFile(peer, { file: handle, caption, forceDocument: true, workers: pool.laneCount, progressCallback: onProgress ? (p: number) => onProgress(Number(p), owner?.name) : undefined }), mediaBytes);
+      const msg = await pool.run(() => {
+        if (isCancelled && isCancelled()) throw abortUploadError();
+        return client.sendFile(peer, { file: handle, caption, forceDocument: true, workers: pool.laneCount, progressCallback: onProgress ? (p: number) => onProgress(Number(p), owner?.name) : undefined, ...(randomId ? { randomId } : {}) });
+      }, mediaBytes);
       pool.notifySuccess();
       if (attempt > 0) this.log(`[upload:media] concluida apos ${attempt + 1} tentativas`);
       return msg;
@@ -440,7 +444,11 @@ TelegramStorage.prototype._sendMedia = async function (
       const crus = `errorMessage=${String(err.errorMessage || '')} message=${String(err.message || '')} code=${String(err.code ?? '')}`;
       if (isCancelled && isCancelled()) {
         this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=cancelado throw=cancelado ${crus}`);
-        throw abortUploadError();
+        const cancelled = abortUploadError();
+        if ((err as { isMediaCommitAmbiguous?: boolean }).isMediaCommitAmbiguous) {
+          Object.assign(cancelled, { isMediaCommitAmbiguous: true });
+        }
+        throw cancelled;
       }
       const msg = extractTelegramErrorText(e);
       if (SESSION_REVOKED_RE.test(msg)) {
@@ -509,7 +517,10 @@ TelegramStorage.prototype.uploadFile = async function (
   onProgress?: (p: number, botName?: string) => void,
   ref?: ChatRef | null,
   isCancelled?: () => boolean,
-  waitIfPaused?: () => Promise<void>
+  waitIfPaused?: () => Promise<void>,
+  randomId?: string,
+  preferredOwnerId?: string,
+  onOwnerSelected?: (ownerId: string) => Promise<void>,
 ): Promise<{ msgId: number; size: number }> {
   if (waitIfPaused) await waitIfPaused();
   if (isCancelled && isCancelled()) throw abortUploadError();
@@ -520,9 +531,12 @@ TelegramStorage.prototype.uploadFile = async function (
   const stats: UploadStats = {};
   const t0 = Date.now();
   const botPool = this._botPoolFor();
-  const owner = await botPool.acquireEntry();
+  const owner = await botPool.acquireEntry(preferredOwnerId);
 
   const uploadViaOwner = async (entry: BotPoolEntry): Promise<TgMessage> => {
+    if (onOwnerSelected) await onOwnerSelected(entry.id);
+    // Persist the selected account before any part upload or SendMedia RPC.
+    // A retry of this operation must never rotate to another Telegram account.
     // Resolve o peer do bot ANTES das partes: subir 4000 chunks e só no fim
     // descobrir que a sessão do bot não resolve o canal desperdiça o upload.
     // O resolvePeerForBot devolve o peer primário como fallback legítimo
@@ -538,9 +552,9 @@ TelegramStorage.prototype.uploadFile = async function (
     if (isCancelled && isCancelled()) throw abortUploadError();
     if (!handle) {
       const fallbackFile = new CustomFile(name, size, localPath);
-      return this._sendMedia(targetPeer, fallbackFile, cap, isCancelled, waitIfPaused, entry, onProgress);
+      return this._sendMedia(targetPeer, fallbackFile, cap, isCancelled, waitIfPaused, entry, onProgress, randomId);
     }
-    return this._sendMedia(targetPeer, handle, cap, isCancelled, waitIfPaused, entry);
+    return this._sendMedia(targetPeer, handle, cap, isCancelled, waitIfPaused, entry, onProgress, randomId);
   };
 
   const tMedia = Date.now();

@@ -180,9 +180,12 @@ async function handlePutFailure(
   isCancelled: IsCancelledFn,
   err: unknown,
 ): Promise<void> {
-  // Logs2 A3/A5: falha não-cancel também deixa linha nomeada (antes muda).
-  if (!isCancellationFailure(err, isCancelled)) {
-    ctx.log(`[put] falha-nao-cancel path=${reqPath} uploadId=${state.recvAt.id} erro=${err instanceof Error ? err.message : String(err)}`);
+  // A cancelled SendMedia may already have been accepted by Telegram. Keep
+  // its pre-persisted randomId witness so a later retry is deduplicated.
+  const mediaCommitAmbiguous = Boolean((err as { isMediaCommitAmbiguous?: boolean } | null)?.isMediaCommitAmbiguous);
+  // Logs2 A3/A5: non-cancel failures and ambiguous media commits preserve the checkpoint.
+  if (!isCancellationFailure(err, isCancelled) || mediaCommitAmbiguous) {
+    ctx.log(`[put] falha-preservada path=${reqPath} uploadId=${state.recvAt.id} mediaCommitAmbiguous=${mediaCommitAmbiguous} erro=${err instanceof Error ? err.message : String(err)}`);
     return;
   }
   const store = createCheckpointStore(ctx);

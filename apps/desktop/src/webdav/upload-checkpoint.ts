@@ -16,8 +16,15 @@ export interface CheckpointPart {
 }
 
 /** Serializable upload checkpoint persisted on disk between retries. */
+export interface PendingPublicationOwner {
+  partIndex: number;
+  ownerId: string;
+}
+
 export interface UploadCheckpoint {
   v: number;
+  /** 0 = legacy sendFile without durable randomId; 1 = explicit SendMedia identity. */
+  publicationVersion?: number;
   reqPath: string;
   totalPlain: number;
   partSizeMib: number;
@@ -26,6 +33,7 @@ export interface UploadCheckpoint {
   wrappedKey: EncryptedEnvelope;
   ref: ChatRef | null;
   parts: CheckpointPart[];
+  pendingPublication?: PendingPublicationOwner;
 }
 
 /** Local upload characteristics checked before resuming an existing checkpoint. */
@@ -34,6 +42,7 @@ export interface CheckpointMatchTarget {
   totalPlain: number;
   partSizeMib: number;
   contentSha256: string;
+  ref?: ChatRef | null;
   partsMeta: readonly { plainSize: number; encSize: number }[];
   masterKey: Buffer;
 }
@@ -85,6 +94,13 @@ function parsePartsList(rawParts: unknown): CheckpointPart[] | null {
   return parsed;
 }
 
+function parsePendingPublication(raw: unknown): PendingPublicationOwner | null {
+  if (!isPlainRecord(raw)) return null;
+  if (!Number.isSafeInteger(raw.partIndex) || (raw.partIndex as number) < 0) return null;
+  if (typeof raw.ownerId !== 'string' || !raw.ownerId.trim() || raw.ownerId.length > 128) return null;
+  return { partIndex: raw.partIndex as number, ownerId: raw.ownerId };
+}
+
 function parseCheckpoint(raw: unknown): UploadCheckpoint | null {
   if (!isPlainRecord(raw) || raw.v !== 1) return null;
   if (typeof raw.reqPath !== 'string' || typeof raw.fileId !== 'string') return null;
@@ -94,8 +110,13 @@ function parseCheckpoint(raw: unknown): UploadCheckpoint | null {
   if (!isValidWrappedKey(raw.wrappedKey)) return null;
   const parts = parsePartsList(raw.parts);
   if (!parts) return null;
+  const publicationVersion = raw.publicationVersion === undefined ? 0 : raw.publicationVersion;
+  if (publicationVersion !== 0 && publicationVersion !== 1) return null;
+  const pendingPublication = raw.pendingPublication === undefined ? undefined : parsePendingPublication(raw.pendingPublication);
+  if (raw.pendingPublication !== undefined && (!pendingPublication || pendingPublication.partIndex !== parts.length)) return null;
   return {
     v: 1,
+    publicationVersion: publicationVersion as number,
     reqPath: raw.reqPath,
     totalPlain: raw.totalPlain as number,
     partSizeMib: raw.partSizeMib as number,
@@ -109,6 +130,7 @@ function parseCheckpoint(raw: unknown): UploadCheckpoint | null {
     },
     ref: parseChatRef(raw.ref),
     parts,
+    ...(pendingPublication ? { pendingPublication } : {}),
   };
 }
 
@@ -127,6 +149,7 @@ function serializePart(part: CheckpointPart): CheckpointPart {
 function serializeCheckpoint(cp: UploadCheckpoint): UploadCheckpoint {
   return {
     v: 1,
+    publicationVersion: cp.publicationVersion ?? 0,
     reqPath: cp.reqPath,
     totalPlain: cp.totalPlain,
     partSizeMib: cp.partSizeMib,
@@ -140,7 +163,15 @@ function serializeCheckpoint(cp: UploadCheckpoint): UploadCheckpoint {
     },
     ref: cp.ref ?? null,
     parts: cp.parts.map(serializePart),
+    ...(cp.pendingPublication ? { pendingPublication: { ...cp.pendingPublication } } : {}),
   };
+}
+
+function sameChatRef(a: ChatRef | null, b: ChatRef | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.type === b.type
+    && String(a.id ?? '') === String(b.id ?? '')
+    && String(a.hash ?? '') === String(b.hash ?? '');
 }
 
 function partsMatchMeta(
@@ -182,12 +213,32 @@ export class UploadCheckpointStore {
 
   async load(reqPath: string): Promise<UploadCheckpoint | null> {
     const targetPath = this.filePathFor(reqPath);
+    let raw: string;
     try {
-      const raw = await fs.promises.readFile(targetPath, 'utf8');
-      return parseCheckpoint(JSON.parse(raw) as unknown);
-    } catch {
-      return null;
+      raw = await fs.promises.readFile(targetPath, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
     }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw) as unknown;
+    } catch (cause) {
+      const error = Object.assign(new Error(`Checkpoint de upload corrompido: ${targetPath}`), {
+        code: 'ECHECKPOINTCORRUPT',
+        cause,
+      });
+      throw error;
+    }
+
+    const checkpoint = parseCheckpoint(parsed);
+    if (!checkpoint) {
+      throw Object.assign(new Error(`Checkpoint de upload inválido: ${targetPath}`), {
+        code: 'ECHECKPOINTCORRUPT',
+      });
+    }
+    return checkpoint;
   }
 
   async save(checkpoint: UploadCheckpoint): Promise<void> {
@@ -224,6 +275,7 @@ export class UploadCheckpointStore {
     if (checkpoint.totalPlain !== target.totalPlain) return null;
     if (checkpoint.partSizeMib !== target.partSizeMib) return null;
     if (checkpoint.contentSha256 !== target.contentSha256) return null;
+    if (target.ref !== undefined && !sameChatRef(checkpoint.ref, target.ref ?? null)) return null;
     if (!partsMatchMeta(checkpoint.parts, target.partsMeta)) return null;
     try {
       return cryptoMod.unwrapFileKey(target.masterKey, checkpoint.wrappedKey, checkpoint.fileId);

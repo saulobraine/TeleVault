@@ -115,7 +115,7 @@ test('uploadFile envia fallback sequencial pelo caminho protegido _sendMedia', a
     let args;
     tg._sendMedia = async (...received) => { args = received; return { id: 43 }; };
 
-    const result = await tg.uploadFile(p, 'fallback.bin', 'caption', () => {});
+    const result = await tg.uploadFile(p, 'fallback.bin', 'caption', () => {}, undefined, undefined, undefined, '1234567890123456789');
 
     assert.equal(result.msgId, 43);
     assert.equal(args[0], tg.peer);
@@ -124,6 +124,7 @@ test('uploadFile envia fallback sequencial pelo caminho protegido _sendMedia', a
     assert.equal(args[2], 'caption');
     assert.equal(args[5], owner);
     assert.equal(typeof args[6], 'function');
+    assert.equal(args[7], '1234567890123456789');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

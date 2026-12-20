@@ -4,6 +4,7 @@
 
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions';
+import { sendFileWithRandomId } from './send-media';
 import bigInt = require('big-integer');
 import type { Tuning } from '../tuning';
 import type { TgClient, TgMessage, TgUser } from './protocol';
@@ -87,7 +88,15 @@ function adaptBotClient(raw: TelegramClient): BotTgClient {
     disconnect: () => raw.disconnect(),
     getInputEntity: (e: unknown) => raw.getInputEntity(e as never),
     invoke: (req: unknown) => raw.invoke(req as Parameters<TelegramClient['invoke']>[0]),
-    sendFile: async (peer: unknown, opts: Record<string, unknown>) => toTgMessage(await raw.sendFile(peer as never, opts as never)),
+    sendFile: async (peer: unknown, opts: Record<string, unknown>) => {
+      const randomId = opts.randomId;
+      if (typeof randomId === 'string') {
+        const sendOptions = { ...opts };
+        delete sendOptions.randomId;
+        return toTgMessage(await sendFileWithRandomId(raw, peer, sendOptions, randomId));
+      }
+      return toTgMessage(await raw.sendFile(peer as never, opts as never));
+    },
     getSender: (dcId?: number) => raw.getSender(dcId as number) as Promise<ReturnType<TgClient['getSender']> extends Promise<infer R> ? R : never>,
   };
 }

@@ -2,7 +2,9 @@
 // Index backup upload/pin and latest-index lookup.
 import fs = require('node:fs');
 import path = require('node:path');
+import { createHash } from 'node:crypto';
 import { Api } from 'telegram';
+import { deriveSendMediaRandomId } from './send-media';
 import * as cryptoMod from '../crypto';
 import type { IndexJson } from '../index-store';
 import { TelegramStorage } from './storage';
@@ -11,16 +13,28 @@ import { ENC_INDEX_FILE_NAME, INDEX_FILE_NAME, CHANNEL_MARK, parseKdfTag } from 
 
 declare module './storage' {
   interface TelegramStorage {
-    _uploadAndPinIndex(filePath: string, fileName: string, caption: string, oldMsgId?: number | null): Promise<number>;
+    _uploadAndPinIndex(filePath: string, fileName: string, caption: string, oldMsgId?: number | null, operationId?: string): Promise<number>;
     backupIndex(json: IndexJson, tmpDir: string, masterKey?: Buffer | null, oldMsgId?: number | null): Promise<number>;
     _findLatestIndexMessage(): Promise<TgMessage | null>;
     findLatestIndex(knownMsgId?: number | null, masterKey?: Buffer | null): Promise<FindIndexResult | null>;
   }
 }
 
-TelegramStorage.prototype._uploadAndPinIndex = async function (this: TelegramStorage, filePath: string, fileName: string, caption: string, oldMsgId?: number | null): Promise<number> {
+async function hashPublicationPayload(filePath: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(filePath)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+TelegramStorage.prototype._uploadAndPinIndex = async function (this: TelegramStorage, filePath: string, fileName: string, caption: string, oldMsgId?: number | null, operationId?: string): Promise<number> {
   try {
-    const { msgId } = await this.uploadFile(filePath, fileName, caption);
+    // The previous message ID stays unchanged until the caller commits the new
+    // backup ID. Together with peer + payload hash it gives crash retries the
+    // same publication identity without tying it to an in-memory attempt.
+    const peerId = this.peer?.channelId?.toString() ?? 'unknown-peer';
+    const stableOperationId = operationId ?? `index-backup:v1:${peerId}:${oldMsgId ?? 'none'}:${fileName}:${caption}:${await hashPublicationPayload(filePath)}`;
+    const randomId = deriveSendMediaRandomId(stableOperationId, 0);
+    const { msgId } = await this.uploadFile(filePath, fileName, caption, undefined, undefined, undefined, undefined, randomId, 'primary');
     try {
       await this.client.invoke(new Api.messages.UpdatePinnedMessage({ peer: this.peer!, id: msgId, silent: true }));
     } catch {}
@@ -37,6 +51,12 @@ TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, j
   if (json?.meta?.vault && !masterKey) {
     throw new Error('Recusado backup em texto claro com cofre configurado (masterKey ausente).');
   }
+  // Hash the logical index, not the encrypted bytes: AES-GCM uses a fresh IV
+  // on each backup attempt, but a crash retry of the same revision must retain
+  // the same SendMedia randomId until lastBackupMsgId is committed by the caller.
+  const peerId = this.peer?.channelId?.toString() ?? 'unknown-peer';
+  const sourceHash = createHash('sha256').update(JSON.stringify(json), 'utf8').digest('hex');
+  const operationId = `index-backup:v1:${peerId}:${oldMsgId ?? 'none'}:${sourceHash}`;
   if (masterKey) {
     const filePath = path.join(tmpDir, ENC_INDEX_FILE_NAME);
     const encrypted = await cryptoMod.encryptIndexPayloadAsync(masterKey, json);
@@ -46,11 +66,12 @@ TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, j
       const kdfTag = Buffer.from(JSON.stringify({ s: json.meta.vault.salt, p: json.meta.vault.scryptParams })).toString('base64url');
       caption += ` kdf:${kdfTag}`;
     }
-    return this._uploadAndPinIndex(filePath, ENC_INDEX_FILE_NAME, caption, oldMsgId);
+    return this._uploadAndPinIndex(filePath, ENC_INDEX_FILE_NAME, caption, oldMsgId, operationId);
   }
   const filePath = path.join(tmpDir, INDEX_FILE_NAME);
-  await fs.promises.writeFile(filePath, JSON.stringify(json));
-  return this._uploadAndPinIndex(filePath, INDEX_FILE_NAME, `${CHANNEL_MARK} índice rev ${json.rev}`, oldMsgId);
+  const payload = Buffer.from(JSON.stringify(json), 'utf8');
+  await fs.promises.writeFile(filePath, payload);
+  return this._uploadAndPinIndex(filePath, INDEX_FILE_NAME, `${CHANNEL_MARK} índice rev ${json.rev}`, oldMsgId, operationId);
 };
 
 TelegramStorage.prototype._findLatestIndexMessage = async function (this: TelegramStorage): Promise<TgMessage | null> {
