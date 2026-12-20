@@ -14,6 +14,7 @@ const { TelegramStorage } = require('../src/telegram');
 const {
   UploadPartCheckpointStore,
   computeFileSha256,
+  computeFileHandleSha256,
   LARGE_MESSAGE_THRESHOLD_BYTES,
 } = require('../src/telegram/upload-part-checkpoint');
 
@@ -171,6 +172,56 @@ test('computeFileSha256 detecta alteracoes fora do primeiro MiB', async (t) => {
   const secondHash = await computeFileSha256(filePath);
 
   assert.notEqual(firstHash, secondHash, 'mudanca apos o primeiro MiB deve invalidar a identidade do upload');
+});
+
+test('computeFileHandleSha256 calcula hash pelo descritor aberto', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-fd-hash-'));
+  const filePath = path.join(dir, 'content.bin');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const content = crypto.randomBytes(2 * 1024 * 1024 + 17);
+  fs.writeFileSync(filePath, content);
+  const file = await fs.promises.open(filePath, 'r');
+  try {
+    assert.equal(await computeFileHandleSha256(file, content.length), crypto.createHash('sha256').update(content).digest('hex'));
+  } finally {
+    await file.close();
+  }
+});
+
+test('_uploadParts invalida checkpoint quando o arquivo muda durante o envio', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-upload-mutated-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const checkpointDir = path.join(dir, 'checkpoints');
+  const filePath = path.join(dir, 'large.bin');
+  const original = crypto.randomBytes(10 * 1024 * 1024);
+  fs.writeFileSync(filePath, original);
+  const storage = new TelegramStorage({ apiId: 12345, apiHash: 'hash', partCheckpointDir: checkpointDir, log: () => {} });
+  let changed = false;
+  storage._botPool = {
+    laneCount: 1,
+    async acquire() { return { bot: { id: 'primary', pool: { isConnected: () => true } }, lane: { index: 0 } }; },
+    async senderFor() {
+      return {
+        async send(req) {
+          if (!changed && req.filePart === 0) {
+            changed = true;
+            const fd = await fs.promises.open(filePath, 'r+');
+            try { await fd.write(Buffer.from([original[0] ^ 0xff]), 0, 1, 0); } finally { await fd.close(); }
+          }
+        },
+      };
+    },
+    reportSuccess() {},
+    reportFlood() {},
+    release() {},
+  };
+
+  await assert.rejects(
+    () => storage._uploadParts(filePath, original.length, 'large.bin'),
+    /alterado durante o upload/,
+  );
+  assert.equal(changed, true);
+  assert.deepEqual(await fs.promises.readdir(checkpointDir), [], 'checkpoint de conteúdo mutável não pode ser retomado');
 });
 
 test('UploadPartCheckpointStore invalida e reinicia do zero quando contentSha256 muda', async () => {

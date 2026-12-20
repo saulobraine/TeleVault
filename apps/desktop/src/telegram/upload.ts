@@ -11,7 +11,7 @@ import { ByteTokenBucket } from '../byte-token-bucket';
 import { BotPool } from './bot-pool';
 import type { BotLease, BotPoolEntry } from './bot-pool';
 import { BotSessionManager, BOT_ADMIN_ERR_RE } from './bot-sessions';
-import { computeFileSha256 } from './upload-part-checkpoint';
+import { computeFileHandleSha256 } from './upload-part-checkpoint';
 import type { PartCheckpointTracker } from './upload-part-checkpoint';
 import type { TgMessage, UploadStats, UploadState, UploadCtx, ChatRef } from './protocol';
 import {
@@ -43,6 +43,10 @@ function getPrefetchMap(ctx: UploadCtx): Map<number, Promise<Buffer>> {
     PREFETCH_BUFFERS.set(ctx, map);
   }
   return map;
+}
+
+function fileVersion(stat: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }): string {
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 }
 
 declare module './storage' {
@@ -315,42 +319,82 @@ TelegramStorage.prototype._uploadParts = async function (
 
   const cpStore = this._partCheckpointStore;
   const trackParts = Boolean(cpStore && cpStore.shouldTrack(size));
-  const contentSha256 = trackParts ? await computeFileSha256(localPath) : '';
+  const fh = await fs.promises.open(localPath, 'r');
+  let initialVersion = '';
   const ownerId = owner?.id ?? 'primary';
   const dcId = Number((owner?.client as { session?: { dcId?: number } } | undefined)?.session?.dcId ?? this.getDcId() ?? 0) || 0;
-  const fileId = trackParts
-    ? deriveDeterministicFileId(contentSha256, name, size, partSize, ownerId, dcId)
-    : readBigIntFromBuffer(generateRandomBytes(8), true, true);
-  const completed = trackParts
-    ? await cpStore!.prepareResume({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, contentSha256, ownerId, dcId })
-    : new Set<number>();
-  const tracker = trackParts
-    ? cpStore!.createTracker({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, contentSha256, ownerId, dcId, completedParts: completed })
-    : null;
+  let fileId: UploadCtx['fileId'] | undefined = undefined;
+  let contentSha256 = '';
+  let completed = new Set<number>();
+  let tracker: PartCheckpointTracker | null = null;
+  let state: UploadState | null = null;
+  let ctx: UploadCtx | null = null;
+  let fileChanged = false;
 
-  const fh = await fs.promises.open(localPath, 'r');
-  const state: UploadState = { uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0, lastBotName: owner?.name };
-  const ctx: UploadCtx = { fh, localPath, size, partSize, partCount, fileId, isLarge, state, onProgress, isCancelled, waitIfPaused, owner };
-  if (tracker) PART_RESUME_STATE.set(ctx, { completed, tracker });
   try {
-    await Promise.allSettled(Array.from({ length: workerCount }, () => this._runUploadWorker(ctx)));
+    const initialStat = await fh.stat({ bigint: true });
+    initialVersion = fileVersion(initialStat);
+    if (trackParts && initialStat.size !== BigInt(size)) {
+      throw new Error(`Arquivo mudou antes do upload: tamanho esperado=${size}, atual=${initialStat.size}`);
+    }
+    if (trackParts) {
+      contentSha256 = await computeFileHandleSha256(fh, size);
+      if (fileVersion(await fh.stat({ bigint: true })) !== initialVersion) {
+        throw new Error('Arquivo foi alterado durante o cálculo do hash; upload cancelado.');
+      }
+    }
+    fileId = trackParts
+      ? deriveDeterministicFileId(contentSha256, name, size, partSize, ownerId, dcId)
+      : readBigIntFromBuffer(generateRandomBytes(8), true, true);
+    completed = trackParts
+      ? await cpStore!.prepareResume({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, contentSha256, ownerId, dcId })
+      : new Set<number>();
+    tracker = trackParts
+      ? cpStore!.createTracker({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, contentSha256, ownerId, dcId, completedParts: completed })
+      : null;
+
+    state = { uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0, lastBotName: owner?.name };
+    ctx = { fh, localPath, size, partSize, partCount, fileId, isLarge, state, onProgress, isCancelled, waitIfPaused, owner };
+    if (tracker) PART_RESUME_STATE.set(ctx, { completed, tracker });
+    await Promise.allSettled(Array.from({ length: workerCount }, () => this._runUploadWorker(ctx!)));
+
+    fileChanged = fileVersion(await fh.stat({ bigint: true })) !== initialVersion;
+    if (fileChanged) {
+      if (tracker) await cpStore!.remove(fileId.toString(), ownerId, dcId);
+      throw new Error('Arquivo foi alterado durante o upload; checkpoint invalidado e envio precisa ser reiniciado.');
+    }
+    if (state.error) {
+      if (tracker) await tracker.flush().catch((flushErr) => {
+        this.log(`[upload] flush de checkpoint falhou durante erro primario arquivo=${localPath} erro=${flushErr instanceof Error ? flushErr.message : String(flushErr)}`);
+      });
+      throw state.error;
+    }
+    if (tracker) await tracker.finish();
+  } catch (error) {
+    try {
+      fileChanged = initialVersion !== '' && fileVersion(await fh.stat({ bigint: true })) !== initialVersion;
+    } catch {
+      // If the descriptor cannot be inspected, invalidate resume state conservatively.
+      fileChanged = trackParts && tracker !== null;
+    }
+    if (fileChanged && tracker && fileId !== undefined) {
+      await cpStore!.remove(fileId.toString(), ownerId, dcId).catch((removeErr) => {
+        this.log(`[upload] checkpoint nao pode ser invalidado apos mutacao arquivo=${localPath} erro=${removeErr instanceof Error ? removeErr.message : String(removeErr)}`);
+      });
+    }
+    throw error;
   } finally {
-    PREFETCH_BUFFERS.delete(ctx);
-    PART_RESUME_STATE.delete(ctx);
+    if (ctx) {
+      PREFETCH_BUFFERS.delete(ctx);
+      PART_RESUME_STATE.delete(ctx);
+    }
     await fh.close().catch((closeErr) => {
-      // Logs2 A6: close só loga se falhar DURANTE erro primário (contexto, sem mascarar).
-      if (state.error) {
+      if (state?.error) {
         this.log(`[upload] close do arquivo falhou durante erro primario arquivo=${localPath} erro=${closeErr instanceof Error ? closeErr.message : String(closeErr)}`);
       }
     });
   }
-  if (state.error) {
-    if (tracker) await tracker.flush().catch((flushErr) => {
-      this.log(`[upload] flush de checkpoint falhou durante erro primario arquivo=${localPath} erro=${flushErr instanceof Error ? flushErr.message : String(flushErr)}`);
-    });
-    throw state.error;
-  }
-  if (tracker) await tracker.finish();
+  if (fileId === undefined || !state) throw new Error('Estado interno do upload incompleto.');
   if (stats) {
     Object.assign(stats, {
       partSize,

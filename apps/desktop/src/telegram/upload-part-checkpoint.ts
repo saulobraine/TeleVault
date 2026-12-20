@@ -87,13 +87,30 @@ function parsePartCheckpoint(raw: unknown): UploadPartCheckpoint | null {
   return cp;
 }
 
-/** Computes a streaming SHA-256 of the entire file for collision-safe resume validation. */
-export async function computeFileSha256(filePath: string): Promise<string> {
+/** Computes a streaming SHA-256 from an already-open descriptor. */
+export async function computeFileHandleSha256(file: fs.promises.FileHandle, size: number): Promise<string> {
   const hash = crypto.createHash('sha256');
-  for await (const chunk of fs.createReadStream(filePath)) {
-    hash.update(chunk as Buffer);
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
+  let position = 0;
+  while (position < size) {
+    const length = Math.min(buffer.length, size - position);
+    const { bytesRead } = await file.read(buffer, 0, length, position);
+    if (bytesRead === 0) throw new Error(`Leitura curta durante hash SHA-256 no offset ${position}`);
+    hash.update(buffer.subarray(0, bytesRead));
+    position += bytesRead;
   }
   return hash.digest('hex');
+}
+
+/** Computes a streaming SHA-256 of the entire file for collision-safe resume validation. */
+export async function computeFileSha256(filePath: string): Promise<string> {
+  const file = await fs.promises.open(filePath, 'r');
+  try {
+    const stat = await file.stat();
+    return await computeFileHandleSha256(file, stat.size);
+  } finally {
+    await file.close();
+  }
 }
 
 /**
