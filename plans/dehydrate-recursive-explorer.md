@@ -457,8 +457,17 @@ A implementação só será considerada concluída quando:
 | Explorer | Teste manual dos quatro comandos em arquivo/pasta | Pendente | — |
 | Renderer | Teste manual de todas as ações internas | Pendente | — |
 
-## Estado atual do plano
+## Estado atual do plano — retificação em 2026-12-20
 
-- Estado: **Planejamento ampliado; implementação e validação ainda não concluídas**.
-- Próxima etapa: E0 — baseline/auditoria das alterações já feitas.
-- Commit: não autorizado/não realizado.
+As evidências detalhadas das etapas E0–E9 acima prevalecem sobre este resumo histórico. Estado atual:
+
+- Implementação TypeScript/JavaScript E1–E7 concluída; E8 automatizada aprovada conforme evidências registradas.
+- Branch confirmada: fix/windows-native-workthree; HEAD fb30c8e; git diff --check aprovado.
+- Reexecução nesta sessão: 80 testes direcionados aprovados, 0 falhas; npm run compile aprovado.
+- npm run check não pôde ser aprovado nesta sessão: electron-builder está ausente na instalação local, causando TS2307 em build/afterPack.ts. Revalidar após restaurar dependências.
+- A única alteração no working tree é apps/desktop/vendor/televault-cfapi/src/placeholders.rs, pertencente à worktree Rust separada. Não foi editada, testada, staged ou commitada.
+- Rust fmt/test/build, validação real no Windows Explorer/CFAPI, menu interno autenticado, overlays e conteúdo real no Telegram permanecem pendentes.
+- Captura visual/paridade continua inconclusiva.
+- Não houve push, PR, merge ou deploy.
+
+Próxima etapa: aceite operacional no Windows e validação Rust na worktree proprietária. A entrega global permanece aberta até essas evidências.
