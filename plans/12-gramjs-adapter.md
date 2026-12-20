@@ -33,10 +33,11 @@
 - [x] Integrar controle Rust opcional ao ciclo de vida de upload WebDAV → Telegram: pause/resume/cancel são espelhados ao handle nativo e os callbacks existentes do GramJS consultam o controle nativo.
 - [x] Manter o recurso opt-in (`TELEVAULT_RUST_CORE_TRANSFER_CONTROL=1`); ausência/falha do módulo mantém o controle TypeScript como fallback.
 - [x] Testar opt-in desligado, falha de loader, pause/resume/cancel e propagação de cancelamento.
-- [~] Definir contrato inicial JS assíncrono N-API: `NativeTransportBridge` usa `ThreadsafeFunction` + Promise, serializa chamadas e valida envelopes JSON; ainda não está conectado ao `TransferExecutor`.
-- [x] Expor fila FIFO por N-API com journal opcional (`checkpointPath`), persistência antes de confirmar transições e restauração do último snapshot; `cargo test -p televault-node --locked` (5 testes) aprovado.
-- [ ] Expor/despachar `TransferExecutor` por N-API; a fila persistente ainda não executa transporte.
-- [~] Implementar backpressure serial na ponte N-API (mutex async + TSFN queue size 1); integração de concorrência com `TransferExecutor` permanece pendente.
+- [x] Definir contrato JS assíncrono N-API com `ThreadsafeFunction` + Promise, serialização e envelopes JSON validados; a fachada do executor usa o mesmo padrão por adaptador próprio.
+- [x] Adicionar `NativeTransferExecutor` N-API conectado ao `TransferExecutor` real para transferências genéricas, com journal único, enqueue durável, retry classificado, snapshot e controle na fronteira do callback. Smoke nativo preparado, aguardando MSVC.
+- [~] A antiga fachada FIFO `NativeTransferQueue` foi removida após ser substituída por `NativeTransferExecutor`, que usa a fila interna real do core e o journal obrigatório.
+- [~] Despachar `TransferExecutor` por N-API para transporte genérico; contexto Telegram, progresso incremental e integração GramJS permanecem pendentes.
+- [~] Backpressure serial implementado (mutex async + TSFN queue size 1) e `runNext` único por executor; multiplexação/concorrência por transferência permanece pendente.
 - [ ] Propagar erros GramJS tipados sem perder stack/contexto útil.
 - [ ] Encaminhar contexto de protocolo e identidade do checkpoint.
 - [ ] Carregar partes confirmadas e passar `resumed_parts` ao worker.

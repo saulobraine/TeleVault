@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const fixture = JSON.parse(fs.readFileSync(path.join(root, 'shared/interop-fixture.json'), 'utf8'));
@@ -146,7 +147,102 @@ async function main() {
     /native transport callback rejection/i,
   );
 
-  process.stdout.write('PASS: Rust Core N-API load, crypto parity, TVKEY1, runtime lifecycle, transfer control and async transport bridge.\n');
+  const executorDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'televault-native-executor-'));
+  const executorJournal = path.join(executorDirectory, 'transfers.journal');
+  let executorTransportCalls = 0;
+  let retryTransportCalls = 0;
+  const nativeExecutor = new native.NativeTransferExecutor(
+    3,
+    executorJournal,
+    1,
+    4,
+    2,
+    async (requestJson) => {
+      const request = JSON.parse(requestJson);
+      assert.equal(request.schemaVersion, 1);
+      assert.equal(typeof request.transfer.id, 'string');
+      executorTransportCalls += 1;
+      if (request.transfer.id === 'retry-me' && retryTransportCalls++ === 0) {
+        return JSON.stringify({ ok: false, retryable: true, message: 'temporary transport failure' });
+      }
+      return JSON.stringify({ ok: true, confirmedBytes: request.transfer.totalBytes });
+    },
+  );
+  assert.throws(
+    () => new native.NativeTransferExecutor(3, executorJournal, 1, 4, 2, async () => '{}'),
+    /already owns this checkpoint journal/i,
+    'a journal must have only one live executor owner',
+  );
+  const nativeQueued = JSON.parse(await nativeExecutor.enqueue('native-upload', 'upload', 4096));
+  assert.equal(nativeQueued.status, 'queued');
+  const nativeCompleted = JSON.parse(await nativeExecutor.runNext());
+  assert.equal(nativeCompleted.id, 'native-upload');
+  assert.equal(nativeCompleted.status, 'completed');
+  assert.equal(nativeCompleted.transferredBytes, 4096);
+  assert.equal(JSON.parse(await nativeExecutor.snapshot()).records[0].status, 'completed');
+
+  await nativeExecutor.enqueue('retry-me', 'download', 2048);
+  const retried = JSON.parse(await nativeExecutor.runNext());
+  assert.equal(retried.id, 'retry-me');
+  assert.equal(retried.status, 'completed');
+  assert.equal(retried.attempts, 2, 'retryable transport errors must use the core retry policy');
+  assert.equal(retryTransportCalls, 2);
+
+  nativeExecutor.close();
+  await assert.rejects(nativeExecutor.snapshot(), /closed/i);
+  const reopenedExecutor = new native.NativeTransferExecutor(
+    3,
+    executorJournal,
+    1,
+    4,
+    2,
+    async () => { throw new Error('completed transfers must not be dispatched after reopen'); },
+  );
+  const reopenedSnapshot = JSON.parse(await reopenedExecutor.snapshot());
+  assert.equal(reopenedSnapshot.records.length, 2);
+  assert.ok(reopenedSnapshot.records.every((record) => record.status === 'completed'));
+  assert.equal(await reopenedExecutor.runNext(), null);
+  reopenedExecutor.close();
+  assert.equal(executorTransportCalls, 3, 'executor must call the JS transport once per attempt');
+
+  const pauseJournal = path.join(executorDirectory, 'pause.journal');
+  let signalTransportStarted;
+  let resolvePausedTransport;
+  const transportStarted = new Promise((resolve) => { signalTransportStarted = resolve; });
+  const pausableExecutor = new native.NativeTransferExecutor(
+    2,
+    pauseJournal,
+    1,
+    2,
+    2,
+    async () => {
+      signalTransportStarted();
+      return new Promise((resolve) => { resolvePausedTransport = resolve; });
+    },
+  );
+  await pausableExecutor.enqueue('pause-boundary', 'upload', 1024);
+  let runSettled = false;
+  const pausedRun = pausableExecutor.runNext().then((value) => {
+    runSettled = true;
+    return value;
+  });
+  await transportStarted;
+  pausableExecutor.pause();
+  assert.throws(
+    () => pausableExecutor.close(),
+    /while an operation is active/i,
+    'executor must not release its journal lease while transport is active',
+  );
+  resolvePausedTransport(JSON.stringify({ ok: true, confirmedBytes: 1024 }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(runSettled, false, 'pause must hold completion at the transport boundary');
+  pausableExecutor.resume();
+  const pauseBoundaryResult = JSON.parse(await pausedRun);
+  assert.equal(pauseBoundaryResult.status, 'completed');
+  pausableExecutor.close();
+  fs.rmSync(executorDirectory, { recursive: true, force: true });
+
+  process.stdout.write('PASS: Rust Core N-API load, crypto parity, TVKEY1, runtime lifecycle, transfer control, async bridge and real TransferExecutor dispatch.\\n');
 }
 
 main().catch((error) => {

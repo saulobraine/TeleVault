@@ -1,6 +1,6 @@
 # Subetapa 15 — Despacho real do TransferExecutor pela N-API
 
-**Status:** Planejada; implementação não iniciada. Esta subetapa detalha o próximo incremento da etapa 12 sem declarar a bridge genérica atual como executor.
+**Status:** Parcial. A fachada N-API agora despacha o `TransferExecutor` real para transferências genéricas; smoke nativo e integração Telegram incremental permanecem pendentes.
 
 ## Objetivo
 
@@ -18,13 +18,15 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 
 ## Contrato da primeira integração (transferências genéricas)
 
-- [ ] Criar adaptador `TransferTransport` no crate N-API que invoque callback JS assíncrono.
-- [ ] Serializar `TransferRecord` com schema versionado e validar tamanho/forma antes de atravessar N-API.
-- [ ] Mapear respostas de sucesso e falha para `Result<u64, TransferFailure>`, preservando classificação retryable.
-- [ ] Expor uma fachada `NativeTransferExecutor` que possua `Arc<TransferExecutor>`, adaptador e controle.
-- [~] Core agora expõe `TransferExecutor::enqueue`, persistindo snapshot candidato antes de publicar a mutação; teste de reopen aprovado. Falta expor essa operação pela N-API e consolidar a fila N-API em uma única máquina de estados.
-- [ ] Expor `runNext`/execução limitada, snapshot, pause, resume e cancel com semântica consistente.
-- [ ] Garantir que falha de persistência impeça publicação do estado em memória.
+- [x] Criar adaptador `TransferTransport` no crate N-API que invoque callback JS assíncrono via `ThreadsafeFunction` + Promise.
+- [x] Serializar `TransferRecord` em envelope `schemaVersion: 1` e validar tamanho/forma antes de atravessar N-API.
+- [x] Mapear sucesso e falha para `Result<u64, TransferFailure>`, preservando classificação retryable/permanent.
+- [x] Expor `NativeTransferExecutor` com `Arc<TransferExecutor>`, adaptador, controle e journal.
+- [x] Expor enqueue durável, `runNext`, snapshot, pause, resume, cancel e close.
+- [x] Remover a fachada N-API `NativeTransferQueue` independente; a fila pública N-API agora pertence ao executor real.
+- [x] Impedir duas instâncias ativas no mesmo processo de assumirem o mesmo journal; lease liberado por `close` e protegido durante execução.
+- [x] Falha de persistência continua impedindo publicação de mutação no core; teste de journal/reopen aprovado na etapa anterior.
+- [~] Pause solicitado durante callback assíncrono segura a confirmação de conclusão na fronteira do callback; pausa granular dentro da operação ainda depende de cooperação do adaptador JS.
 - [ ] Não declarar suporte a contexto Telegram ou confirmação esparsa nesta primeira integração.
 - [ ] Manter feature flag desligada e TypeScript como fonte oficial.
 
@@ -41,13 +43,14 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 
 ## Testes obrigatórios
 
-- [ ] TDD do adaptador: sucesso, falha retryable, falha permanente, rejeição de Promise e JSON inválido.
-- [ ] Testar que execução real altera o mesmo snapshot/journal que a fachada expõe.
-- [ ] Testar concorrência limitada e backpressure sem starvation.
-- [ ] Testar pause/cancel durante callback pendente e durante retry.
-- [ ] Testar falha de checkpoint antes/depois do callback e recuperação após reopen.
+- [x] Testar contrato puro dos envelopes: sucesso, falha retryable, malformed JSON, limites e campos extras.
+- [x] Adicionar smoke Node real para sucesso, retry, snapshot, reopen, lease exclusivo e pause na fronteira do callback.
+- [x] Testar lease exclusivo do journal no crate N-API.
+- [~] Smoke real N-API preparado, mas ainda não executado: build Windows x64/MSVC bloqueado pela ausência de `cl.exe`.
+- [ ] Testar concorrência/backpressure do executor real sem starvation em módulo nativo.
+- [ ] Testar cancelamento real durante callback pendente e recuperação após restart.
+- [ ] Testar falha de checkpoint antes/depois do callback e recuperação após reopen no módulo nativo.
 - [ ] Testar confirmação de partes fora de ordem, duplicada, inválida e falha de persistência.
-- [ ] Smoke real N-API em Windows x64/MSVC com callback Promise real do Node.
 - [ ] Testes de integração GramJS comparando resultados, erros e telemetria com TypeScript.
 
 ## Critérios de aceite
@@ -65,4 +68,7 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 - A bridge atual serializa callbacks globalmente; avaliar multiplexação por transferência antes de ativar concorrência maior.
 - O controle compartilhado do `run_available` pausa/cancela o lote inteiro. A API N-API deve decidir explicitamente entre controle por transferência e controle por lote.
 - A API atual de callback request/response não transporta eventos de progresso em streaming; não reutilizá-la como se suportasse confirmação de partes.
-- A fila N-API atual e o executor não podem manter cópias independentes do mesmo journal em execução simultânea.
+- O adaptador serializa callbacks e permite apenas um `runNext` por instância; concorrência por transferência exige multiplexação/backpressure explícitos.
+- Pause durante callback só segura a confirmação de conclusão na fronteira; o adaptador GramJS deve cooperar internamente para pausar o envio de partes.
+- A lease evita múltiplos executores no mesmo processo para o mesmo journal; coordenação de ownership entre processos e executores concorrentes ainda requer validação específica.
+- A antiga fachada N-API de fila foi removida para não manter duas máquinas de estado públicas divergentes.

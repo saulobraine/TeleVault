@@ -37,7 +37,7 @@ Este diretório é a fonte operacional do plano. Cada etapa possui especificaç�
 | 12 — Adaptador GramJS/Telegram | [12-gramjs-adapter.md](12-gramjs-adapter.md) | Parcial; controles e contratos iniciados, integração de produção pendente |
 | 13 — Integração Windows/MSVC | [13-windows-msvc-validation.md](13-windows-msvc-validation.md) | Pendente de validação completa |
 | 14 — Cutover controlado | [14-controlled-cutover.md](14-controlled-cutover.md) | Bloqueado até aprovação das etapas anteriores |
-| 15 — Despacho real do executor N-API | [15-native-executor-dispatch.md](15-native-executor-dispatch.md) | Planejado; fila e bridge atuais ainda não despacham o executor |
+| 15 — Despacho real do executor N-API | [15-native-executor-dispatch.md](15-native-executor-dispatch.md) | Parcial; fachada N-API despacha o executor real para transporte genérico, smoke MSVC pendente |
 
 ## Gates globais para declarar a migração estabilizada
 
@@ -86,3 +86,17 @@ Este diretório é a fonte operacional do plano. Cada etapa possui especificaç�
 - [x] Criada a especificação `15-native-executor-dispatch.md` para impedir que a bridge request/response seja confundida com o executor real e para separar o primeiro despacho genérico do gate de progresso Telegram.
 - [ ] Build/smoke N-API real continua sem evidência nesta sessão; não foi declarado aprovado.
 - [ ] `npm test` completo, stress/soak, integração GramJS e validação MSVC permanecem gates abertos.
+
+## Atualização de execução — 2026-12-19 (executor N-API)
+
+- [x] Implementado `NativeTransferExecutor`, fachada N-API que instancia e despacha o `televault_core::TransferExecutor` real por callback JavaScript Promise.
+- [x] O request de transporte usa envelope versionado `schemaVersion: 1` e inclui o `TransferRecord`; respostas mantêm validação estrita e classificação retryable/permanent.
+- [x] Enqueue, execução, snapshot e controle operam sobre o mesmo estado/journal do executor Rust.
+- [x] Removida a API experimental `NativeTransferQueue` independente para eliminar a segunda máquina de estados N-API.
+- [x] Lease em processo impede dois executores simultâneos no mesmo journal; `close()` libera a lease e recusa fechamento durante execução ativa.
+- [x] Smoke Node ampliado para sucesso, retry, reopen, lease exclusiva e pausa na fronteira do callback; script validado sintaticamente, mas não executado contra módulo nativo real.
+- [x] `cargo test -p televault-node --locked` aprovado: 7 testes; `cargo clippy -p televault-node --all-targets --locked -- -D warnings` aprovado.
+- [x] `cargo test -p televault-core --locked` aprovado; `cargo clippy -p televault-core --all-targets --locked -- -D warnings` aprovado.
+- [x] `cargo fmt --all -- --check`, `npm run check`, `npm run compile`, `node --check scripts/test-rust-native.cjs` e `git diff --check` aprovados.
+- [!] Build/smoke real N-API segue bloqueado: `where cl.exe` não encontrou MSVC nesta máquina.
+- [ ] Streaming de progresso/confirmations de partes, contexto Telegram, concorrência por transferência, cancelamento cooperativo GramJS e integração final MTProto permanecem pendentes.

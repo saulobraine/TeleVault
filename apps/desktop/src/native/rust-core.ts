@@ -20,15 +20,6 @@ export interface NativeTransferControl {
   waitUntilRunning(): Promise<void>;
 }
 
-export interface NativeTransferQueue {
-  enqueue(id: string, direction: 'upload' | 'download', totalBytes: number): string;
-  startNext(): string | null;
-  pause(id: string): string;
-  resume(id: string): string;
-  cancel(id: string): string;
-  snapshot(): string;
-}
-
 export interface NativeTransportBridge {
   /**
    * Executes one JSON transport request through a serialized async JS callback.
@@ -38,12 +29,34 @@ export interface NativeTransportBridge {
   execute(requestJson: string): Promise<string>;
 }
 
+/**
+ * Owns the Rust TransferExecutor and its durable journal. The callback handles
+ * one generic transfer request and returns a validated final confirmed-byte
+ * envelope; Telegram part streaming is not part of this initial contract.
+ */
+export interface NativeTransferExecutor {
+  enqueue(id: string, direction: 'upload' | 'download', totalBytes: number): Promise<string>;
+  runNext(): Promise<string | null>;
+  snapshot(): Promise<string>;
+  pause(): void;
+  resume(): void;
+  cancel(): void;
+  close(): void;
+}
+
 export interface RustCoreBindings {
   coreVersion(): string;
   NativeRuntime: new () => NativeRuntime;
   NativeTransferControl: new () => NativeTransferControl;
-  NativeTransferQueue: new (maxAttempts: number, checkpointPath?: string) => NativeTransferQueue;
   NativeTransportBridge: new (callback: (requestJson: string) => Promise<string>) => NativeTransportBridge;
+  NativeTransferExecutor: new (
+    maxAttempts: number,
+    checkpointPath: string,
+    initialDelayMs: number,
+    maxDelayMs: number,
+    multiplier: number,
+    callback: (requestJson: string) => Promise<string>,
+  ) => NativeTransferExecutor;
   deriveMasterKey(password: Buffer, salt: Buffer, n: number, r: number, p: number): Promise<Buffer>;
   generateFileKey(): Buffer;
   createKeyCheck(masterKey: Buffer): string;
@@ -91,7 +104,7 @@ export function loadRustCore(): RustCoreBindings {
   }
 
   const required: Array<keyof RustCoreBindings> = [
-    'coreVersion', 'NativeRuntime', 'NativeTransferControl', 'NativeTransferQueue', 'NativeTransportBridge', 'deriveMasterKey', 'generateFileKey',
+    'coreVersion', 'NativeRuntime', 'NativeTransferControl', 'NativeTransportBridge', 'NativeTransferExecutor', 'deriveMasterKey', 'generateFileKey',
     'createKeyCheck', 'verifyKeyCheck', 'wrapFileKey', 'unwrapFileKey',
     'encryptBlock', 'decryptBlock', 'encryptIndexPayload', 'decryptIndexPayload',
     'exportVaultKeyPayload', 'importVaultKeyPayload',

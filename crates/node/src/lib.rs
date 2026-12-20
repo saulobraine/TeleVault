@@ -1,10 +1,18 @@
+use std::collections::HashSet;
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
 use napi::bindgen_prelude::{Buffer, Function, Promise};
 use napi::threadsafe_function::ThreadsafeFunction;
 use napi_derive::napi;
 use serde_json::Value;
 use televault_core::{
-    CoreRuntime, RuntimeStatus, TransferCheckpointStore, TransferControl, TransferDirection,
-    TransferQueue,
+    CoreError, CoreErrorCode, CoreRuntime, RuntimeStatus, TransferCheckpointStore, TransferControl,
+    TransferDirection, TransferExecutor, TransferFailure, TransferProgress, TransferQueue,
+    TransferRecord, TransferRetryPolicy, TransferTransport,
 };
 
 fn native_error(error: impl std::fmt::Display) -> napi::Error {
@@ -113,111 +121,6 @@ impl Default for NativeTransferControl {
     }
 }
 
-/// JSON-serialized queue boundary for JavaScript orchestration. The native
-/// executor/transport bridge is intentionally a separate, later capability.
-#[napi]
-pub struct NativeTransferQueue {
-    queue: std::sync::Mutex<TransferQueue>,
-    checkpoints: Option<TransferCheckpointStore>,
-}
-
-#[napi]
-impl NativeTransferQueue {
-    #[napi(constructor)]
-    pub fn new(max_attempts: u32, checkpoint_path: Option<String>) -> napi::Result<Self> {
-        let checkpoints = checkpoint_path
-            .map(TransferCheckpointStore::open)
-            .transpose()
-            .map_err(native_error)?;
-        let queue = match checkpoints
-            .as_ref()
-            .map(TransferCheckpointStore::load)
-            .transpose()
-        {
-            Ok(Some(Some(queue))) => queue,
-            Ok(Some(None)) | Ok(None) => TransferQueue::new(max_attempts),
-            Err(error) => return Err(native_error(error)),
-        };
-        Ok(Self {
-            queue: std::sync::Mutex::new(queue),
-            checkpoints,
-        })
-    }
-
-    #[napi]
-    pub fn enqueue(&self, id: String, direction: String, total_bytes: f64) -> napi::Result<String> {
-        let direction = match direction.as_str() {
-            "upload" => TransferDirection::Upload,
-            "download" => TransferDirection::Download,
-            _ => {
-                return Err(native_error(
-                    "Transfer direction must be upload or download",
-                ));
-            }
-        };
-        let total_bytes = js_safe_integer(total_bytes)?;
-        self.transition(|queue| queue.enqueue(id, direction, total_bytes))
-    }
-
-    #[napi(js_name = "startNext")]
-    pub fn start_next(&self) -> napi::Result<Option<String>> {
-        let mut queue = self.queue.lock().map_err(native_error)?;
-        let mut candidate = queue.clone();
-        let record = candidate.start_next().map_err(native_error)?;
-        if record.is_some() {
-            self.persist(&candidate)?;
-            *queue = candidate;
-        }
-        record
-            .map(|record| serde_json::to_string(&record).map_err(native_error))
-            .transpose()
-    }
-
-    #[napi]
-    pub fn pause(&self, id: String) -> napi::Result<String> {
-        self.transition(|queue| queue.pause(&id))
-    }
-
-    #[napi]
-    pub fn resume(&self, id: String) -> napi::Result<String> {
-        self.transition(|queue| queue.resume(&id))
-    }
-
-    #[napi]
-    pub fn cancel(&self, id: String) -> napi::Result<String> {
-        self.transition(|queue| queue.cancel(&id))
-    }
-
-    #[napi]
-    pub fn snapshot(&self) -> napi::Result<String> {
-        let queue = self.queue.lock().map_err(native_error)?;
-        queue.to_json().map_err(native_error)
-    }
-}
-
-impl NativeTransferQueue {
-    fn persist(&self, queue: &TransferQueue) -> napi::Result<()> {
-        if let Some(checkpoints) = &self.checkpoints {
-            checkpoints.save(queue).map_err(native_error)?;
-        }
-        Ok(())
-    }
-
-    fn transition(
-        &self,
-        operation: impl FnOnce(
-            &mut TransferQueue,
-        ) -> televault_core::CoreResult<televault_core::TransferRecord>,
-    ) -> napi::Result<String> {
-        let mut queue = self.queue.lock().map_err(native_error)?;
-        let mut candidate = queue.clone();
-        let record = operation(&mut candidate).map_err(native_error)?;
-        self.persist(&candidate)?;
-        *queue = candidate;
-        serde_json::to_string(&record).map_err(native_error)
-    }
-}
-
 /// Bounded, serialized bridge for asynchronous JavaScript transport callbacks.
 /// The callback must resolve to a validated transport result JSON envelope.
 #[napi]
@@ -253,6 +156,317 @@ impl NativeTransportBridge {
             .map_err(native_error)?;
         let response = response.await.map_err(native_error)?;
         validate_transport_response(&response)
+    }
+}
+
+type JsTransportCallback =
+    ThreadsafeFunction<String, Promise<String>, (String,), napi::Status, false, false, 1>;
+
+/// JavaScript transport adapter used by the real core TransferExecutor.
+/// Callback calls are serialized and each request is tied to one queue record.
+struct JsTransferTransport {
+    callback: JsTransportCallback,
+    gate: tokio::sync::Mutex<()>,
+}
+
+impl TransferTransport for JsTransferTransport {
+    fn execute<'a>(
+        &'a self,
+        transfer: TransferRecord,
+        control: TransferControl,
+        _progress: TransferProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
+        Box::pin(async move {
+            control
+                .wait_until_running()
+                .await
+                .map_err(TransferFailure::permanent)?;
+            let request = serde_json::json!({
+                "schemaVersion": 1,
+                "transfer": transfer,
+            });
+            let request_json = serde_json::to_string(&request).map_err(|error| {
+                TransferFailure::permanent(CoreError::new(
+                    CoreErrorCode::Internal,
+                    format!("Unable to serialize native transfer request: {error}"),
+                ))
+            })?;
+            validate_transport_request(&request_json).map_err(|error| {
+                TransferFailure::permanent(CoreError::new(
+                    CoreErrorCode::InvalidTransferState,
+                    error.to_string(),
+                ))
+            })?;
+
+            let _guard = self.gate.lock().await;
+            let promise = self
+                .callback
+                .call_async_catch(request_json)
+                .await
+                .map_err(|error| {
+                    TransferFailure::permanent(CoreError::new(
+                        CoreErrorCode::Internal,
+                        format!("JavaScript transport callback failed: {error}"),
+                    ))
+                })?;
+            let response = promise.await.map_err(|error| {
+                TransferFailure::permanent(CoreError::new(
+                    CoreErrorCode::Internal,
+                    format!("JavaScript transport promise rejected: {error}"),
+                ))
+            })?;
+            let response = validate_transport_response(&response).map_err(|error| {
+                TransferFailure::permanent(CoreError::new(
+                    CoreErrorCode::InvalidTransferState,
+                    error.to_string(),
+                ))
+            })?;
+            let value: Value = serde_json::from_str(&response).map_err(|error| {
+                TransferFailure::permanent(CoreError::new(
+                    CoreErrorCode::InvalidTransferState,
+                    error.to_string(),
+                ))
+            })?;
+
+            if value["ok"] == true {
+                let confirmed_bytes = value["confirmedBytes"].as_u64().ok_or_else(|| {
+                    TransferFailure::permanent(CoreError::new(
+                        CoreErrorCode::InvalidTransferState,
+                        "Transport success omitted confirmedBytes",
+                    ))
+                })?;
+                // A pause requested while the JS operation was in flight takes
+                // effect before the executor commits completion. The adapter can
+                // still implement finer-grained pause inside its own operation.
+                if let Err(error) = control.wait_until_running().await
+                    && error.code != CoreErrorCode::TransferCancelled
+                {
+                    return Err(TransferFailure::permanent(error));
+                }
+                // A transport acknowledgement is authoritative even if a cancel
+                // request arrived after the remote side accepted the operation.
+                Ok(confirmed_bytes)
+            } else {
+                let retryable = value["retryable"].as_bool().unwrap_or(false);
+                let message = value["message"]
+                    .as_str()
+                    .unwrap_or("JavaScript transport failed");
+                let error = CoreError::new(CoreErrorCode::Internal, message);
+                Err(if retryable {
+                    TransferFailure::retryable(error)
+                } else {
+                    TransferFailure::permanent(error)
+                })
+            }
+        })
+    }
+}
+
+static ACTIVE_EXECUTOR_JOURNALS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+
+/// Prevents two native executor instances in this process from holding stale
+/// in-memory snapshots for the same journal.
+struct ExecutorJournalLease {
+    path: PathBuf,
+}
+
+struct ExecutorRunGuard<'a>(&'a AtomicBool);
+
+struct ExecutorOperationGuard<'a>(&'a AtomicUsize);
+
+impl Drop for ExecutorOperationGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl Drop for ExecutorRunGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+impl ExecutorJournalLease {
+    fn acquire(path: &str) -> napi::Result<Self> {
+        let canonical_path = std::fs::canonicalize(path).map_err(native_error)?;
+        let active = ACTIVE_EXECUTOR_JOURNALS.get_or_init(|| Mutex::new(HashSet::new()));
+        let mut active = active.lock().map_err(native_error)?;
+        if !active.insert(canonical_path.clone()) {
+            return Err(native_error(
+                "A NativeTransferExecutor already owns this checkpoint journal",
+            ));
+        }
+        Ok(Self {
+            path: canonical_path,
+        })
+    }
+}
+
+impl Drop for ExecutorJournalLease {
+    fn drop(&mut self) {
+        if let Some(active) = ACTIVE_EXECUTOR_JOURNALS.get()
+            && let Ok(mut active) = active.lock()
+        {
+            active.remove(&self.path);
+        }
+    }
+}
+
+/// N-API façade over the actual core executor. It owns one queue state and one
+/// checkpoint journal; JavaScript supplies only the transport operation.
+#[napi]
+pub struct NativeTransferExecutor {
+    executor: Arc<TransferExecutor>,
+    transport: JsTransferTransport,
+    control: TransferControl,
+    journal_lease: Mutex<Option<ExecutorJournalLease>>,
+    closed: AtomicBool,
+    running: AtomicBool,
+    active_operations: AtomicUsize,
+}
+
+#[napi]
+impl NativeTransferExecutor {
+    #[napi(constructor)]
+    pub fn new(
+        max_attempts: u32,
+        checkpoint_path: String,
+        initial_delay_ms: u32,
+        max_delay_ms: u32,
+        multiplier: u32,
+        callback: Function<'_, (String,), Promise<String>>,
+    ) -> napi::Result<Self> {
+        if checkpoint_path.trim().is_empty() {
+            return Err(native_error(
+                "Transfer executor checkpoint path is required",
+            ));
+        }
+        let checkpoints = TransferCheckpointStore::open(&checkpoint_path).map_err(native_error)?;
+        let journal_lease = ExecutorJournalLease::acquire(&checkpoint_path)?;
+        let queue = checkpoints
+            .load()
+            .map_err(native_error)?
+            .unwrap_or_else(|| TransferQueue::new(max_attempts));
+        let retry = TransferRetryPolicy::new(
+            u64::from(initial_delay_ms),
+            u64::from(max_delay_ms),
+            multiplier,
+        )
+        .map_err(native_error)?;
+        let callback = callback
+            .build_threadsafe_function::<String>()
+            .max_queue_size::<1>()
+            .build_callback::<(String,), _>(|context| Ok((context.value,)))?;
+        Ok(Self {
+            executor: Arc::new(TransferExecutor::new(queue, checkpoints, retry)),
+            transport: JsTransferTransport {
+                callback,
+                gate: tokio::sync::Mutex::new(()),
+            },
+            control: TransferControl::new(),
+            journal_lease: Mutex::new(Some(journal_lease)),
+            closed: AtomicBool::new(false),
+            running: AtomicBool::new(false),
+            active_operations: AtomicUsize::new(0),
+        })
+    }
+
+    fn begin_operation(&self) -> napi::Result<ExecutorOperationGuard<'_>> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(native_error("NativeTransferExecutor is closed"));
+        }
+        self.active_operations.fetch_add(1, Ordering::AcqRel);
+        if self.closed.load(Ordering::Acquire) {
+            self.active_operations.fetch_sub(1, Ordering::AcqRel);
+            return Err(native_error("NativeTransferExecutor is closed"));
+        }
+        Ok(ExecutorOperationGuard(&self.active_operations))
+    }
+
+    #[napi]
+    pub fn close(&self) -> napi::Result<()> {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        if self.active_operations.load(Ordering::Acquire) != 0 {
+            self.closed.store(false, Ordering::Release);
+            return Err(native_error(
+                "Cannot close NativeTransferExecutor while an operation is active",
+            ));
+        }
+        self.journal_lease.lock().map_err(native_error)?.take();
+        Ok(())
+    }
+
+    #[napi]
+    pub async fn enqueue(
+        &self,
+        id: String,
+        direction: String,
+        total_bytes: f64,
+    ) -> napi::Result<String> {
+        let _operation = self.begin_operation()?;
+        let direction = parse_transfer_direction(&direction)?;
+        let total_bytes = js_safe_integer(total_bytes)?;
+        let record = self
+            .executor
+            .enqueue(id, direction, total_bytes)
+            .await
+            .map_err(native_error)?;
+        serde_json::to_string(&record).map_err(native_error)
+    }
+
+    #[napi(js_name = "runNext")]
+    pub async fn run_next(&self) -> napi::Result<Option<String>> {
+        let _operation = self.begin_operation()?;
+        self.running
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| {
+                native_error("NativeTransferExecutor already has an active runNext call")
+            })?;
+        let _run_guard = ExecutorRunGuard(&self.running);
+        let record = self
+            .executor
+            .run_next(&self.transport, self.control.clone())
+            .await
+            .map_err(native_error)?;
+        record
+            .map(|record| serde_json::to_string(&record).map_err(native_error))
+            .transpose()
+    }
+
+    #[napi]
+    pub async fn snapshot(&self) -> napi::Result<String> {
+        let _operation = self.begin_operation()?;
+        serde_json::to_string(&self.executor.queue_snapshot().await).map_err(native_error)
+    }
+
+    #[napi]
+    pub fn pause(&self) -> napi::Result<()> {
+        let _operation = self.begin_operation()?;
+        self.control.pause().map_err(native_error)
+    }
+
+    #[napi]
+    pub fn resume(&self) -> napi::Result<()> {
+        let _operation = self.begin_operation()?;
+        self.control.resume().map_err(native_error)
+    }
+
+    #[napi]
+    pub fn cancel(&self) -> napi::Result<()> {
+        let _operation = self.begin_operation()?;
+        self.control.cancel().map_err(native_error)
+    }
+}
+
+fn parse_transfer_direction(direction: &str) -> napi::Result<TransferDirection> {
+    match direction {
+        "upload" => Ok(TransferDirection::Upload),
+        "download" => Ok(TransferDirection::Download),
+        _ => Err(native_error(
+            "Transfer direction must be upload or download",
+        )),
     }
 }
 
@@ -503,92 +717,58 @@ mod transport_bridge_tests {
 }
 
 #[cfg(test)]
-mod transfer_queue_tests {
-    use super::NativeTransferQueue;
-    use serde_json::Value;
+mod transfer_input_tests {
+    use super::{js_safe_integer, parse_transfer_direction};
+    use televault_core::TransferDirection;
 
     #[test]
-    fn native_queue_exposes_fifo_state_transitions_as_json() {
-        let queue = NativeTransferQueue::new(3, None).unwrap();
-        let first = queue
-            .enqueue("first".into(), "upload".into(), 1024.0)
-            .expect("first transfer should enqueue");
-        let second = queue
-            .enqueue("second".into(), "download".into(), 2048.0)
-            .expect("second transfer should enqueue");
-
+    fn executor_validates_transfer_direction_and_javascript_safe_byte_counts() {
         assert_eq!(
-            serde_json::from_str::<Value>(&first).unwrap()["status"],
-            "queued"
+            parse_transfer_direction("upload").unwrap(),
+            TransferDirection::Upload
         );
         assert_eq!(
-            serde_json::from_str::<Value>(&second).unwrap()["direction"],
-            "download"
+            parse_transfer_direction("download").unwrap(),
+            TransferDirection::Download
         );
+        assert!(parse_transfer_direction("telegram").is_err());
 
-        let started = queue.start_next().expect("queue should start");
-        let started: Value =
-            serde_json::from_str(&started.expect("first item should start")).unwrap();
-        assert_eq!(started["id"], "first");
-        assert_eq!(started["status"], "running");
-
-        let paused: Value = serde_json::from_str(&queue.pause("first".into()).unwrap()).unwrap();
-        assert_eq!(paused["status"], "paused");
-        let resumed: Value = serde_json::from_str(&queue.resume("first".into()).unwrap()).unwrap();
-        assert_eq!(resumed["status"], "running");
-
-        let snapshot: Value = serde_json::from_str(&queue.snapshot().unwrap()).unwrap();
-        assert_eq!(snapshot["records"].as_array().unwrap().len(), 2);
-        assert_eq!(snapshot["records"][0]["id"], "first");
-        assert_eq!(snapshot["records"][1]["id"], "second");
+        assert_eq!(js_safe_integer(1.0).unwrap(), 1);
+        assert_eq!(
+            js_safe_integer(9_007_199_254_740_991.0).unwrap(),
+            9_007_199_254_740_991
+        );
+        assert!(js_safe_integer(0.0).is_err());
+        assert!(js_safe_integer(-1.0).is_err());
+        assert!(js_safe_integer(1.5).is_err());
+        assert!(js_safe_integer(f64::NAN).is_err());
+        assert!(js_safe_integer(9_007_199_254_740_992.0).is_err());
     }
+}
+
+#[cfg(test)]
+mod executor_journal_lease_tests {
+    use super::ExecutorJournalLease;
 
     #[test]
-    fn native_queue_restores_durable_snapshot_after_reopen() {
+    fn one_live_executor_owns_a_journal_until_closed() {
         let path = std::env::temp_dir().join(format!(
-            "televault-native-queue-{}-persist-reopen.journal",
+            "televault-executor-lease-{}.journal",
             std::process::id()
         ));
+        std::fs::write(&path, b"").unwrap();
+        let path = path.to_string_lossy().into_owned();
+
+        let first = ExecutorJournalLease::acquire(&path).unwrap();
+        assert!(
+            ExecutorJournalLease::acquire(&path).is_err(),
+            "a second live executor must not hold a stale in-memory queue for the same journal"
+        );
+
+        drop(first);
+        let second = ExecutorJournalLease::acquire(&path).unwrap();
+        drop(second);
         let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(format!("{}.lock", path.display()));
-
-        {
-            let queue = NativeTransferQueue::new(3, Some(path.to_string_lossy().into_owned()))
-                .expect("durable queue should open");
-            queue
-                .enqueue("persisted".into(), "upload".into(), 4096.0)
-                .expect("enqueue should persist");
-            queue.start_next().expect("start should persist");
-        }
-
-        let restored = NativeTransferQueue::new(3, Some(path.to_string_lossy().into_owned()))
-            .expect("durable queue should reopen");
-        let snapshot: Value = serde_json::from_str(&restored.snapshot().unwrap()).unwrap();
-        assert_eq!(snapshot["records"][0]["id"], "persisted");
-        assert_eq!(snapshot["records"][0]["status"], "running");
-
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(format!("{}.lock", path.display()));
-    }
-
-    #[test]
-    fn native_queue_rejects_invalid_direction_and_unsafe_byte_counts() {
-        let queue = NativeTransferQueue::new(2, None).unwrap();
-        assert!(
-            queue
-                .enqueue("bad".into(), "telegram".into(), 10.0)
-                .is_err()
-        );
-        assert!(
-            queue
-                .enqueue("bad".into(), "upload".into(), f64::NAN)
-                .is_err()
-        );
-        assert!(
-            queue
-                .enqueue("bad".into(), "upload".into(), 9_007_199_254_740_992.0)
-                .is_err()
-        );
     }
 }
 
