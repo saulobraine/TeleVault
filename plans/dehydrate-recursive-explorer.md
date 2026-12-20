@@ -601,7 +601,36 @@ Se o Edge mudar de local ou não estiver instalado, ajustar a variável para um 
 5. [ ] Realizar aceite operacional em SyncRoot descartável no Explorer e menu interno, documentando overlays, estados, resultados parciais e integridade remota.
 6. [ ] Revisar diff final e consolidar evidências antes do fechamento E9.
 
-#### Estado ao final desta retomada
-- Runner em lotes implementado e validado isoladamente; execução integral aguardando janela sem processos concorrentes.
-- A alteração Rust externa continua preservada.
+#### Atualização da retomada — auditoria de continuidade (2026-12-20)
+
+##### Baseline revalidado
+- Branch: `fix/windows-native-workthree`.
+- HEAD: `69034e3 test(qa): validate batched TAP summaries`.
+- `git diff --check`: aprovado.
+- Working tree: somente `apps/desktop/vendor/televault-cfapi/src/placeholders.rs` modificado; pertence à worktree Rust externa e permanece intocado, fora do stage e fora de commits.
+- Inventário independente por PowerShell: **309 arquivos `*.test.js`** em `apps/desktop/tests`.
+- O runner continua configurado para lotes de 20 por padrão (16 lotes), concorrência 2, timeout individual 60 s e timeout externo por lote 150 s.
+
+##### Condição operacional observada
+- Há múltiplos processos Node ativos simultaneamente em diferentes worktrees, incluindo execuções de testes gerais, testes focados, TypeScript e instalação do Chromium Playwright.
+- Processos observados na worktree atual incluem a instalação Playwright e seu processo de download. Não foram encerrados, sinalizados ou modificados.
+- **E8.1 não foi iniciada nesta retomada**: executar outra bateria enquanto o host está ocupado poderia competir por CPU/IO e produzir falsos timeouts. A suíte integral de 309 arquivos continua pendente; os 5 testes unitários do runner e o smoke isolado anteriormente registrados não substituem essa evidência.
+
+##### Revisão estática do runner
+- Revisados `scripts/run-tests-batched.js` e `tests/test-batch-runner.test.js`.
+- O runner enumera recursivamente, ordena os caminhos, rejeita inventário vazio, limita concorrência/timeout, exige resumo TAP completo e consistente, interrompe no primeiro lote inválido e grava relatório fora do repositório.
+- Nenhuma falha de implementação foi confirmada nesta revisão estática; não foi alterado código de produção nem o runner.
+- `package.json` mantém `test:batched` como compile seguido pelo executor, sem alterar o comando padrão `npm test`.
+
+##### Próximas ações
+1. [ ] Aguardar o término natural das execuções concorrentes e da instalação Playwright; reconsultar processos antes de executar testes.
+2. [ ] Executar `npm run test:batched` (compile + 16 lotes) e guardar o relatório JSON; se necessário, reduzir o tamanho do lote para 10.
+3. [ ] Corrigir falhas reproduzíveis por lote e repetir os lotes afetados; só marcar E8.1 após relatório completo.
+4. [ ] Obter referências Stitch e executar paridade com regiões reais (>0); 0/0 permanece N/A.
+5. [ ] Validar Rust somente na worktree proprietária e realizar aceite operacional Windows/CFAPI em SyncRoot descartável.
+6. [ ] Consolidar evidências e revisar E9; não declarar o projeto concluído antes de E8.2–E8.4.
+
+##### Estado ao final desta auditoria
+- Nenhuma alteração de implementação foi necessária ou segura enquanto o host permanece concorrido.
+- Esta atualização documental registra a condição observada e a sequência de retomada; o gate de suíte completa permanece aberto.
 - Nenhum push, PR, merge ou deploy foi realizado.
