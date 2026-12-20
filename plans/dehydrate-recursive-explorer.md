@@ -580,15 +580,15 @@ Se o Edge mudar de local ou não estiver instalado, ajustar a variável para um 
 #### Implementação desta retomada
 - [x] Criado `apps/desktop/scripts/run-tests-batched.js`: enumera recursivamente testes `*.test.js`, ordena caminhos, divide em lotes configuráveis e executa cada lote em processo Node separado.
 - [x] Cada lote usa concorrência limitada a 2, timeout individual de teste configurável (padrão 60 s) e timeout externo por lote (padrão 150 s).
-- [x] O runner agrega contagens TAP, interrompe a sequência no primeiro lote com falha/timeout/resumo inválido e grava relatório JSON fora do repositório (por padrão no diretório temporário do sistema).
+- [x] O runner agrega contagens TAP, interrompe a sequência no primeiro lote com falha/timeout/resumo inválido e grava relatório JSON fora do repositório (por padrão no diretório temporário do sistema).\n- [x] O runner rejeita resumos TAP ausentes, vazios ou com contagens classificadas inconsistentes; um lote sem testes não pode ser contado como aprovado.
 - [x] Configuração por ambiente: `TELEVAULT_TEST_BATCH_SIZE`, `TELEVAULT_TEST_BATCH_TIMEOUT_MS`, `TELEVAULT_TEST_TIMEOUT_MS` e `TELEVAULT_TEST_BATCH_REPORT`.
 - [x] Adicionado comando `npm run test:batched` no workspace Desktop. O comando padrão `npm test` permanece inalterado.
 - [x] Criados 4 testes unitários para particionamento sem perda/duplicação, validação do tamanho do lote, rejeição de suíte vazia e parsing do resumo TAP.
 
 #### Validação realizada
 - `node --check` no runner e no teste: aprovado.
-- `node --test --test-force-exit --test-concurrency=1 tests/test-batch-runner.test.js`: **4 aprovados, 0 falhas**.
-- Smoke test do executor chamando o próprio runner com um lote isolado: **4 testes, 4 aprovados, 0 falhas**; relatório temporário gerado com sucesso.
+- `node --test --test-force-exit --test-concurrency=1 tests/test-batch-runner.test.js`: **5 aprovados, 0 falhas**.
+- Smoke test do executor chamando o próprio runner com um lote isolado: **5 testes, 5 aprovados, 0 falhas**; relatório temporário gerado com sucesso.
 - Inventário atual: **309 arquivos de teste**, distribuídos em **16 lotes de até 20 arquivos**.
 - `git diff --check`: aprovado.
 - A suíte completa de 309 arquivos **não foi executada** nesta retomada, pois havia execuções Node concorrentes no host. Não declarar E8.1 aprovada com base apenas no smoke test.

@@ -51,6 +51,13 @@ function parseTapSummary(output) {
   };
 }
 
+function isCompleteTapSummary(summary) {
+  const keys = ['tests', 'passed', 'failed', 'cancelled', 'skipped', 'todo'];
+  if (keys.some((key) => !Number.isInteger(summary[key]) || summary[key] < 0)) return false;
+  const classified = summary.passed + summary.failed + summary.cancelled + summary.skipped + summary.todo;
+  return summary.tests > 0 && classified === summary.tests;
+}
+
 function positiveInteger(value, fallback, label) {
   if (value === undefined) return fallback;
   const parsed = Number(value);
@@ -108,7 +115,7 @@ function runBatches(options = {}) {
       '; falhas=' + (summary.failed === null ? 'N/A' : summary.failed) + '\n'
     );
 
-    if (timedOut || execution.error || execution.status !== 0 || summary.tests === null) {
+    if (timedOut || execution.error || execution.status !== 0 || !isCompleteTapSummary(summary)) {
       result.outputTail = output.slice(-12000);
       break;
     }
@@ -131,7 +138,7 @@ function runBatches(options = {}) {
     completedBatches: results.length,
     totalBatches: batches.length,
     complete: results.length === batches.length && results.every((item) =>
-      !item.timedOut && !item.error && item.status === 0 && item.summary.tests !== null
+      !item.timedOut && !item.error && item.status === 0 && isCompleteTapSummary(item.summary)
     ),
     totals,
     batches: results,
@@ -160,4 +167,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { collectTestFiles, chunkFiles, parseTapSummary, runBatches };
+module.exports = { collectTestFiles, chunkFiles, parseTapSummary, isCompleteTapSummary, runBatches };

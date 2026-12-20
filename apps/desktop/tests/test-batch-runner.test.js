@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { chunkFiles, parseTapSummary, runBatches } = require('../scripts/run-tests-batched');
+const { chunkFiles, parseTapSummary, isCompleteTapSummary, runBatches } = require('../scripts/run-tests-batched');
 
 test('divide a lista em lotes estáveis sem perder ou duplicar arquivos', () => {
   const files = ['a.test.js', 'b.test.js', 'c.test.js', 'd.test.js', 'e.test.js'];
@@ -45,4 +45,11 @@ test('extrai contagens do resumo TAP sem confundir suites sem testes', () => {
     todo: 0,
   });
   assert.equal(parseTapSummary('TAP version 13').tests, null);
+});
+
+test('não aceita resumo TAP incompleto, vazio ou com contagens inconsistentes', () => {
+  assert.equal(isCompleteTapSummary({ tests: 0, passed: 0, failed: 0, cancelled: 0, skipped: 0, todo: 0 }), false);
+  assert.equal(isCompleteTapSummary({ tests: 2, passed: 1, failed: 0, cancelled: 0, skipped: 0, todo: 0 }), false);
+  assert.equal(isCompleteTapSummary({ tests: 1, passed: 1, failed: null, cancelled: 0, skipped: 0, todo: 0 }), false);
+  assert.equal(isCompleteTapSummary({ tests: 2, passed: 1, failed: 1, cancelled: 0, skipped: 0, todo: 0 }), true);
 });
