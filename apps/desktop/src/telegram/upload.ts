@@ -11,7 +11,7 @@ import { ByteTokenBucket } from '../byte-token-bucket';
 import { BotPool } from './bot-pool';
 import type { BotLease, BotPoolEntry } from './bot-pool';
 import { BotSessionManager, BOT_ADMIN_ERR_RE } from './bot-sessions';
-import { computePrefixSha256 } from './upload-part-checkpoint';
+import { computeFileSha256 } from './upload-part-checkpoint';
 import type { PartCheckpointTracker } from './upload-part-checkpoint';
 import type { TgMessage, UploadStats, UploadState, UploadCtx, ChatRef } from './protocol';
 import {
@@ -315,17 +315,17 @@ TelegramStorage.prototype._uploadParts = async function (
 
   const cpStore = this._partCheckpointStore;
   const trackParts = Boolean(cpStore && cpStore.shouldTrack(size));
-  const prefixSha256 = trackParts ? await computePrefixSha256(localPath) : '';
+  const contentSha256 = trackParts ? await computeFileSha256(localPath) : '';
   const ownerId = owner?.id ?? 'primary';
   const dcId = Number((owner?.client as { session?: { dcId?: number } } | undefined)?.session?.dcId ?? this.getDcId() ?? 0) || 0;
   const fileId = trackParts
-    ? deriveDeterministicFileId(prefixSha256, name, size, partSize, ownerId, dcId)
+    ? deriveDeterministicFileId(contentSha256, name, size, partSize, ownerId, dcId)
     : readBigIntFromBuffer(generateRandomBytes(8), true, true);
   const completed = trackParts
-    ? await cpStore!.prepareResume({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, prefixSha256, ownerId, dcId })
+    ? await cpStore!.prepareResume({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, contentSha256, ownerId, dcId })
     : new Set<number>();
   const tracker = trackParts
-    ? cpStore!.createTracker({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, prefixSha256, ownerId, dcId, completedParts: completed })
+    ? cpStore!.createTracker({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, contentSha256, ownerId, dcId, completedParts: completed })
     : null;
 
   const fh = await fs.promises.open(localPath, 'r');

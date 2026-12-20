@@ -13,7 +13,7 @@ const { PersistentDcSession } = require('../src/telegram/storage');
 const { TelegramStorage } = require('../src/telegram');
 const {
   UploadPartCheckpointStore,
-  computePrefixSha256,
+  computeFileSha256,
   LARGE_MESSAGE_THRESHOLD_BYTES,
 } = require('../src/telegram/upload-part-checkpoint');
 
@@ -115,12 +115,12 @@ test('UploadPartCheckpointStore persiste em lotes de 16 partes ou 1s, retoma e r
     assert.equal(store.shouldTrack(LARGE_MESSAGE_THRESHOLD_BYTES - 1), false);
     assert.equal(store.shouldTrack(LARGE_MESSAGE_THRESHOLD_BYTES), true);
 
-    const prefixSha256 = await computePrefixSha256(filePath);
+    const contentSha256 = await computeFileSha256(filePath);
     const tracker = store.createTracker({
       fileId: '99887766',
       totalParts: 40,
       partBytes: 512 * 1024,
-      prefixSha256,
+      contentSha256,
     });
 
     // 15 partes com tempo < 1s ainda nao gravam em disco
@@ -141,12 +141,12 @@ test('UploadPartCheckpointStore persiste em lotes de 16 partes ou 1s, retoma e r
     const cp17 = await store.load('99887766');
     assert.equal(cp17.completedParts.length, 17);
 
-    // Retomada com mesmo prefixSha256 pula as 17 partes
+    // Retomada com mesmo contentSha256 pula as 17 partes
     const resumed = await store.prepareResume({
       fileId: '99887766',
       totalParts: 40,
       partBytes: 512 * 1024,
-      prefixSha256,
+      contentSha256,
     });
     assert.equal(resumed.size, 17);
     assert.equal(resumed.has(0), true);
@@ -159,18 +159,32 @@ test('UploadPartCheckpointStore persiste em lotes de 16 partes ou 1s, retoma e r
   }
 });
 
-test('UploadPartCheckpointStore invalida e reinicia do zero quando prefixSha256 muda', async () => {
+test('computeFileSha256 detecta alteracoes fora do primeiro MiB', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-full-file-hash-'));
+  const filePath = path.join(dir, 'same-prefix.bin');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const stablePrefix = Buffer.alloc(1024 * 1024, 0x5a);
+  fs.writeFileSync(filePath, Buffer.concat([stablePrefix, Buffer.from('conteudo A')]));
+  const firstHash = await computeFileSha256(filePath);
+  fs.writeFileSync(filePath, Buffer.concat([stablePrefix, Buffer.from('conteudo B')]));
+  const secondHash = await computeFileSha256(filePath);
+
+  assert.notEqual(firstHash, secondHash, 'mudanca apos o primeiro MiB deve invalidar a identidade do upload');
+});
+
+test('UploadPartCheckpointStore invalida e reinicia do zero quando contentSha256 muda', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-part-cp-inv-'));
   const store = new UploadPartCheckpointStore(dir);
 
   try {
     await store.save({
-      v: 1,
+      v: 2,
       fileId: 'fid-123',
       totalParts: 20,
       partBytes: 512 * 1024,
       completedParts: [0, 1, 2, 3, 4],
-      prefixSha256: 'a'.repeat(64),
+      contentSha256: 'a'.repeat(64),
       updatedAt: Date.now(),
     });
 
@@ -178,10 +192,10 @@ test('UploadPartCheckpointStore invalida e reinicia do zero quando prefixSha256 
       fileId: 'fid-123',
       totalParts: 20,
       partBytes: 512 * 1024,
-      prefixSha256: 'b'.repeat(64),
+      contentSha256: 'b'.repeat(64),
     });
 
-    assert.equal(resumed.size, 0, 'divergencia de prefixSha256 deve reiniciar do zero');
+    assert.equal(resumed.size, 0, 'divergencia de contentSha256 deve reiniciar do zero');
     assert.equal(await store.load('fid-123'), null, 'checkpoint antigo deve ser removido');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -291,7 +305,7 @@ test('deriveDeterministicFileId e UploadPartCheckpointStore isolam sessoes por o
     fileId: fidPrimaryDc2.toString(),
     totalParts: 40,
     partBytes: 512 * 1024,
-    prefixSha256: prefixSha,
+    contentSha256: prefixSha,
     ownerId: 'primary',
     dcId: 2,
   });
@@ -302,7 +316,7 @@ test('deriveDeterministicFileId e UploadPartCheckpointStore isolam sessoes por o
     fileId: fidPrimaryDc2.toString(),
     totalParts: 40,
     partBytes: 512 * 1024,
-    prefixSha256: prefixSha,
+    contentSha256: prefixSha,
     ownerId: 'primary',
     dcId: 2,
   });
@@ -312,7 +326,7 @@ test('deriveDeterministicFileId e UploadPartCheckpointStore isolam sessoes por o
     fileId: fidPrimaryDc2.toString(),
     totalParts: 40,
     partBytes: 512 * 1024,
-    prefixSha256: prefixSha,
+    contentSha256: prefixSha,
     ownerId: 'bot-1',
     dcId: 2,
   });
@@ -322,7 +336,7 @@ test('deriveDeterministicFileId e UploadPartCheckpointStore isolam sessoes por o
     fileId: fidPrimaryDc2.toString(),
     totalParts: 40,
     partBytes: 512 * 1024,
-    prefixSha256: prefixSha,
+    contentSha256: prefixSha,
     ownerId: 'primary',
     dcId: 4,
   });

@@ -7,16 +7,15 @@ import path = require('node:path');
 export const LARGE_MESSAGE_THRESHOLD_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_FLUSH_PART_INTERVAL = 1;
 export const DEFAULT_FLUSH_TIME_MS = 1000;
-export const PREFIX_HASH_BYTES = 1024 * 1024;
 
 /** Persisted intra-message checkpoint payload. */
 export interface UploadPartCheckpoint {
-  v: 1;
+  v: 2;
   fileId: string;
   totalParts: number;
   partBytes: number;
   completedParts: number[];
-  prefixSha256: string;
+  contentSha256: string;
   ownerId?: string;
   dcId?: number;
   updatedAt: number;
@@ -27,7 +26,7 @@ export interface PartCheckpointTarget {
   fileId: string;
   totalParts: number;
   partBytes: number;
-  prefixSha256: string;
+  contentSha256: string;
   ownerId?: string;
   dcId?: number;
 }
@@ -67,20 +66,20 @@ function parseCompletedParts(raw: unknown, totalParts: number): number[] | null 
 }
 
 function parsePartCheckpoint(raw: unknown): UploadPartCheckpoint | null {
-  if (!isPlainRecord(raw) || raw.v !== 1) return null;
+  if (!isPlainRecord(raw) || raw.v !== 2) return null;
   if (typeof raw.fileId !== 'string' || !raw.fileId) return null;
   if (!Number.isSafeInteger(raw.totalParts) || (raw.totalParts as number) < 1) return null;
   if (!Number.isSafeInteger(raw.partBytes) || (raw.partBytes as number) < 1) return null;
-  if (typeof raw.prefixSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(raw.prefixSha256)) return null;
+  if (typeof raw.contentSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(raw.contentSha256)) return null;
   const completedParts = parseCompletedParts(raw.completedParts, raw.totalParts as number);
   if (!completedParts) return null;
   const cp: UploadPartCheckpoint = {
-    v: 1,
+    v: 2,
     fileId: raw.fileId,
     totalParts: raw.totalParts as number,
     partBytes: raw.partBytes as number,
     completedParts,
-    prefixSha256: raw.prefixSha256,
+    contentSha256: raw.contentSha256,
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,
   };
   if (typeof raw.ownerId === 'string' && raw.ownerId) cp.ownerId = raw.ownerId;
@@ -88,13 +87,10 @@ function parsePartCheckpoint(raw: unknown): UploadPartCheckpoint | null {
   return cp;
 }
 
-/** Computes a streaming SHA-256 of the local file prefix (up to 1 MiB) for resume validation. */
-export async function computePrefixSha256(filePath: string, maxBytes = PREFIX_HASH_BYTES): Promise<string> {
-  const stat = await fs.promises.stat(filePath);
+/** Computes a streaming SHA-256 of the entire file for collision-safe resume validation. */
+export async function computeFileSha256(filePath: string): Promise<string> {
   const hash = crypto.createHash('sha256');
-  if (stat.size <= 0 || maxBytes <= 0) return hash.digest('hex');
-  const end = Math.min(stat.size, maxBytes) - 1;
-  for await (const chunk of fs.createReadStream(filePath, { start: 0, end })) {
+  for await (const chunk of fs.createReadStream(filePath)) {
     hash.update(chunk as Buffer);
   }
   return hash.digest('hex');
@@ -102,7 +98,7 @@ export async function computePrefixSha256(filePath: string, maxBytes = PREFIX_HA
 
 /**
  * Atomic JSON store for intra-message upload part progress (`>= 10 MiB`),
- * flushing each confirmed part (or after `flushTimeMs`) and invalidating on `prefixSha256` drift.
+ * flushing each confirmed part (or after `flushTimeMs`) and invalidating on `contentSha256` drift.
  */
 export class UploadPartCheckpointStore {
   readonly checkpointDir: string;
@@ -142,12 +138,12 @@ export class UploadPartCheckpointStore {
     await fs.promises.mkdir(this.checkpointDir, { recursive: true });
     const tmpPath = `${targetPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     const body: Record<string, unknown> = {
-      v: 1,
+      v: 2,
       fileId: checkpoint.fileId,
       totalParts: checkpoint.totalParts,
       partBytes: checkpoint.partBytes,
       completedParts: [...new Set(checkpoint.completedParts)].sort((a, b) => a - b),
-      prefixSha256: checkpoint.prefixSha256,
+      contentSha256: checkpoint.contentSha256,
       updatedAt: checkpoint.updatedAt,
     };
     if (checkpoint.ownerId !== undefined) body.ownerId = checkpoint.ownerId;
@@ -173,7 +169,7 @@ export class UploadPartCheckpointStore {
       existing.fileId === target.fileId &&
       existing.totalParts === target.totalParts &&
       existing.partBytes === target.partBytes &&
-      existing.prefixSha256 === target.prefixSha256 &&
+      existing.contentSha256 === target.contentSha256 &&
       existing.ownerId === target.ownerId &&
       existing.dcId === target.dcId;
     if (matches) return new Set<number>(existing.completedParts);
@@ -191,12 +187,12 @@ export class UploadPartCheckpointStore {
       if (pendingSinceFlush === 0) return;
       pendingSinceFlush = 0;
       const snapshot: UploadPartCheckpoint = {
-        v: 1 as const,
+        v: 2 as const,
         fileId: initial.fileId,
         totalParts: initial.totalParts,
         partBytes: initial.partBytes,
         completedParts: [...completed],
-        prefixSha256: initial.prefixSha256,
+        contentSha256: initial.contentSha256,
         updatedAt: this.now(),
       };
       if (initial.ownerId !== undefined) snapshot.ownerId = initial.ownerId;
