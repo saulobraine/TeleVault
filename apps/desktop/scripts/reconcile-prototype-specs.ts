@@ -268,6 +268,17 @@ add('drive-sync-pane-errors-pause', 'button-6',
     spec.productionMapping = { module: 'renderer/modules/sync-view.ts', method: 'SyncView._reactivateFolder', ipcChannel: 'reativarPasta' };
   });
 
+for (const id of ['button-1', 'button-2']) {
+  add('drive-sync-pane-errors-pause', id,
+    'O frame F1 declara explicitamente que os dois atalhos Tentar de novo reabrem o diálogo de sincronização com escopo selected=[pasta], para revalidar os itens sem repetir cegamente o job. FilesView._onSyncedFolderAction implementa esse caminho para estado error via _openDriveSyncDialog.',
+    (spec) => {
+      spec.expectedBehavior = 'Reabre o diálogo de sincronização com escopo selected contendo somente o caminho da pasta afetada; a prévia é recalculada antes de qualquer alteração e o job anterior não é repetido cegamente.';
+      spec.preconditions = [...(Array.isArray(spec.preconditions) ? spec.preconditions : []), 'A pasta afetada está identificada e possui estado error.'];
+      spec.productionMapping = { module: 'renderer/modules/files-view.ts', method: 'FilesView._onSyncedFolderAction', delegatedMethod: 'FilesView._openDriveSyncDialog', scope: 'selected:[pasta.path]' };
+      spec.testability = { ...record(spec.testability), recommendedAssertions: ['O diálogo abre com escopo selected contendo apenas a pasta afetada.', 'A prévia deve ser executada antes de iniciar qualquer mutação.', 'Nenhum job anterior é reenviado automaticamente.'] };
+    });
+}
+
 add('sincronizar', 'button-27',
   'SyncView._createFolderChannel vincula o botão de criação ao IPC criarCanalPasta. O campo #inpNewFolderChannel é uma entrada complementar presente em produção, mas ausente no protótipo; a reconciliação confirma somente o comportamento do botão e registra a divergência de inventário sem afirmar paridade visual do campo.',
   (spec) => {
@@ -379,7 +390,7 @@ for (const entry of fs.readdirSync(PROTOTYPES, { withFileTypes: true }).filter((
   const controls = Array.isArray(document.controls) ? document.controls as JsonRecord[] : [];
   totalResolved += controls.filter((control) => record(control.resolution).decision === 'production-source-of-truth').length;
 }
-if (totalResolved !== 100) throw new Error(`Expected 100 evidence-backed reconciliations, found ${totalResolved}.`);
-console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/100 total); the unresolved 2FA help destination remains untouched.`);
+if (totalResolved !== 102) throw new Error(`Expected 102 evidence-backed reconciliations, found ${totalResolved}.`);
+console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/102 total); the unresolved 2FA help destination remains untouched.`);
 
 export {};

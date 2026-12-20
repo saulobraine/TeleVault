@@ -38,14 +38,15 @@
       "functionalSpec": {
         "purpose": "Ação de recuperação/diagnóstico no painel de erros (Tentar de novo)",
         "preconditions": [
-          "Superfície ativa no desktop TeleVault"
+          "Superfície ativa no desktop TeleVault",
+          "A pasta afetada está identificada e possui estado error."
         ],
         "trigger": {
           "event": "click",
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Ação de recuperação/diagnóstico no painel de erros (Tentar de novo)",
+        "expectedBehavior": "Reabre o diálogo de sincronização com escopo selected contendo somente o caminho da pasta afetada; a prévia é recalculada antes de qualquer alteração e o job anterior não é repetido cegamente.",
         "stateChanges": [
           "Atualiza estado local/IPC referente a 'Tentar de novo'"
         ],
@@ -75,14 +76,21 @@
         "testability": {
           "automationId": "button-1",
           "recommendedAssertions": [
-            "Elemento 'button-1' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "O diálogo abre com escopo selected contendo apenas a pasta afetada.",
+            "A prévia deve ser executada antes de iniciar qualquer mutação.",
+            "Nenhum job anterior é reenviado automaticamente."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-view.ts",
+          "method": "FilesView._onSyncedFolderAction",
+          "delegatedMethod": "FilesView._openDriveSyncDialog",
+          "scope": "selected:[pasta.path]"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
@@ -125,7 +133,12 @@
             "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O frame F1 declara explicitamente que os dois atalhos Tentar de novo reabrem o diálogo de sincronização com escopo selected=[pasta], para revalidar os itens sem repetir cegamente o job. FilesView._onSyncedFolderAction implementa esse caminho para estado error via _openDriveSyncDialog.",
+        "resolvedAt": "2026-12-20T03:07:11.809Z"
+      }
     },
     {
       "id": "button-2",
@@ -141,14 +154,15 @@
       "functionalSpec": {
         "purpose": "Ação de recuperação/diagnóstico no painel de erros (Tentar de novo)",
         "preconditions": [
-          "Superfície ativa no desktop TeleVault"
+          "Superfície ativa no desktop TeleVault",
+          "A pasta afetada está identificada e possui estado error."
         ],
         "trigger": {
           "event": "click",
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Ação de recuperação/diagnóstico no painel de erros (Tentar de novo)",
+        "expectedBehavior": "Reabre o diálogo de sincronização com escopo selected contendo somente o caminho da pasta afetada; a prévia é recalculada antes de qualquer alteração e o job anterior não é repetido cegamente.",
         "stateChanges": [
           "Atualiza estado local/IPC referente a 'Tentar de novo'"
         ],
@@ -178,14 +192,21 @@
         "testability": {
           "automationId": "button-2",
           "recommendedAssertions": [
-            "Elemento 'button-2' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "O diálogo abre com escopo selected contendo apenas a pasta afetada.",
+            "A prévia deve ser executada antes de iniciar qualquer mutação.",
+            "Nenhum job anterior é reenviado automaticamente."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-view.ts",
+          "method": "FilesView._onSyncedFolderAction",
+          "delegatedMethod": "FilesView._openDriveSyncDialog",
+          "scope": "selected:[pasta.path]"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
@@ -228,7 +249,12 @@
             "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O frame F1 declara explicitamente que os dois atalhos Tentar de novo reabrem o diálogo de sincronização com escopo selected=[pasta], para revalidar os itens sem repetir cegamente o job. FilesView._onSyncedFolderAction implementa esse caminho para estado error via _openDriveSyncDialog.",
+        "resolvedAt": "2026-12-20T03:07:11.810Z"
+      }
     },
     {
       "id": "button-3",

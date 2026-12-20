@@ -37,7 +37,7 @@ npm run test:qa
 - Inventário: 14 telas, 421 controles e 424 casos de teste.
 - Mapeamento: nenhum controle sem código ou disposição explícita justificada.
 - Cobertura: nenhum controle sem caso de teste ou justificativa; todos os casos têm assertions e pré-condições.
-- Reconciliação: 100 divergências/semânticas resolvidas usando o comportamento do renderer como fonte funcional, incluindo navegação de arquivos, controles da janela, upload, atualização, logout, cache, ações de sincronização, pin offline e criação de canal privado.
+- Reconciliação: 102 divergências/semânticas resolvidas usando o comportamento do renderer como fonte funcional, incluindo navegação de arquivos, controles da janela, upload, atualização, logout, cache, ações de sincronização, pin offline, criação de canal privado e retry de sincronização por pasta.
 - Especificações: 389 confirmadas, 31 parciais e 1 pendente de decisão de produto.
 - Captura: 17/17 estados visíveis, sem erros de console/renderer.
 - Tokens: 252/252 conformes com os protótipos HTML locais.
