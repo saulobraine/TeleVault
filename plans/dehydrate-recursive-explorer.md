@@ -683,6 +683,31 @@ Se o Edge mudar de local ou não estiver instalado, ajustar a variável para um 
 6. Executar validacao Rust somente na worktree proprietaria e aceite operacional em SyncRoot descartavel/autorizada.
 7. Preservar placeholders.rs; nao fazer push, PR, merge ou deploy.
 
+### Retomada — 2026-12-20 (auditoria após bf6fbc5)
+
+#### Estado revalidado
+- Worktree: `G:\\projetos\\teledrive\\worktrees\\televault-windows-native`.
+- Branch: `fix/windows-native-workthree`.
+- HEAD: `bf6fbc5` (`docs: record validation concurrency blockers`).
+- `git status --short --branch`: somente `apps/desktop/vendor/televault-cfapi/src/placeholders.rs` modificado.
+- O diff desse arquivo é amplo (2.606 linhas afetadas) e pertence à worktree Rust externa. Não foi alterado, staged, testado nem incluído em commit; deve permanecer preservado.
+- `git diff --check`: aprovado.
+- Inventário de processos no host: 63 processos `node` e 33 processos `msedge` ativos. A concorrência continua elevada; nenhum teste, build, compilação ou instalação foi iniciado nesta retomada.
+
+#### Decisão de execução
+- Não há alteração funcional TypeScript/JavaScript própria e segura para implementar enquanto o host está ocupado e as dependências E8.1/E8.2 continuam sem insumos completos.
+- Não executar `npm run test:batched`, `npm run parity`, `npm run visual` ou `npm run tokens` até a liberação do host.
+- Não executar comandos Rust nesta worktree; a alteração Rust continua pertencendo a outro contexto.
+- O único commit seguro nesta retomada é documental: registrar a auditoria e manter as pendências explícitas. Não criar commit contendo `placeholders.rs`.
+
+#### Próximo ciclo executável
+1. Recontar processos e iniciar validação somente quando não houver suítes concorrentes.
+2. Executar isoladamente `visual-compare-outcome.test.js`; validar `npm run parity` e confirmar que 0 regiões Stitch gera N/A/exit code 2.
+3. Executar `npm run test:batched` para os 310 testes (recontar antes), guardar o relatório JSON e corrigir falhas reais.
+4. Obter referências Stitch oficiais para E8.2.
+5. Validar Rust na worktree proprietária e executar aceite operacional em SyncRoot descartável/autorizada.
+6. Fechar E9 apenas com evidências reais; preservar `placeholders.rs` e não fazer push, PR, merge ou deploy.
+
 #### Resultado desta retomada
 - Nenhuma alteracao funcional propria foi identificada como segura enquanto o host permanece ocupado.
 - Esta nota registra o bloqueio observado; E8 e E9 permanecem abertas.
