@@ -334,7 +334,7 @@ TelegramStorage.prototype._uploadParts = async function (
   try {
     const initialStat = await fh.stat({ bigint: true });
     initialVersion = fileVersion(initialStat);
-    if (trackParts && initialStat.size !== BigInt(size)) {
+    if (initialStat.size !== BigInt(size)) {
       throw new Error(`Arquivo mudou antes do upload: tamanho esperado=${size}, atual=${initialStat.size}`);
     }
     if (trackParts) {
@@ -359,6 +359,7 @@ TelegramStorage.prototype._uploadParts = async function (
     await Promise.allSettled(Array.from({ length: workerCount }, () => this._runUploadWorker(ctx!)));
 
     fileChanged = fileVersion(await fh.stat({ bigint: true })) !== initialVersion;
+    if (trackParts && await computeFileHandleSha256(fh, size) !== contentSha256) fileChanged = true;
     if (fileChanged) {
       if (tracker) await cpStore!.remove(fileId.toString(), ownerId, dcId);
       throw new Error('Arquivo foi alterado durante o upload; checkpoint invalidado e envio precisa ser reiniciado.');
@@ -373,8 +374,11 @@ TelegramStorage.prototype._uploadParts = async function (
   } catch (error) {
     try {
       fileChanged = initialVersion !== '' && fileVersion(await fh.stat({ bigint: true })) !== initialVersion;
+      if (trackParts && tracker && !fileChanged) {
+        fileChanged = await computeFileHandleSha256(fh, size) !== contentSha256;
+      }
     } catch {
-      // If the descriptor cannot be inspected, invalidate resume state conservatively.
+      // If the descriptor cannot be inspected or re-hashed, invalidate resume state conservatively.
       fileChanged = trackParts && tracker !== null;
     }
     if (fileChanged && tracker && fileId !== undefined) {

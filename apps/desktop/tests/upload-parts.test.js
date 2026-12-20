@@ -77,7 +77,7 @@ test('_uploadParts distribui as partes nas lanes e reconstrói o arquivo', async
   }
 });
 
-test('_uploadParts falha em leitura curta em vez de enviar parte truncada', async () => {
+test('_uploadParts rejeita tamanho divergente antes de enviar parte truncada', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tdc-up-'));
   try {
     const p = path.join(dir, 'short.bin');
@@ -85,7 +85,7 @@ test('_uploadParts falha em leitura curta em vez de enviar parte truncada', asyn
     const tg = new TelegramStorage({ apiId: 1, apiHash: 'x', log() {} });
     const enviados = [];
     installPool(tg, { isConnected: () => true, async send(req) { enviados.push(req); } });
-    await assert.rejects(() => tg._uploadParts(p, 100 + 5000, 'short.bin', null), /Leitura curta/);
+    await assert.rejects(() => tg._uploadParts(p, 100 + 5000, 'short.bin', null), /tamanho esperado=5100, atual=100/);
     assert.equal(enviados.length, 0);
   } finally {
     await rm(dir, { recursive: true, force: true });

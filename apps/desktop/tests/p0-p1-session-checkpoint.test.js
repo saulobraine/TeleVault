@@ -195,6 +195,7 @@ test('_uploadParts invalida checkpoint quando o arquivo muda durante o envio', a
   const filePath = path.join(dir, 'large.bin');
   const original = crypto.randomBytes(10 * 1024 * 1024);
   fs.writeFileSync(filePath, original);
+  const originalStat = await fs.promises.stat(filePath);
   const storage = new TelegramStorage({ apiId: 12345, apiHash: 'hash', partCheckpointDir: checkpointDir, log: () => {} });
   let changed = false;
   storage._botPool = {
@@ -207,6 +208,7 @@ test('_uploadParts invalida checkpoint quando o arquivo muda durante o envio', a
             changed = true;
             const fd = await fs.promises.open(filePath, 'r+');
             try { await fd.write(Buffer.from([original[0] ^ 0xff]), 0, 1, 0); } finally { await fd.close(); }
+            await fs.promises.utimes(filePath, originalStat.atime, originalStat.mtime);
           }
         },
       };
@@ -304,6 +306,16 @@ test('TelegramStorage.setBotTokens normaliza tokens e _uploadParts retoma mensag
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('_uploadParts rejeita tamanho divergente entre argumento e descritor antes de enviar', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-tg-size-drift-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const filePath = path.join(dir, 'small.bin');
+  fs.writeFileSync(filePath, Buffer.alloc(1024, 7));
+  const storage = new TelegramStorage({ apiId: 12345, apiHash: 'hash', log: () => {} });
+  storage._botPool = { laneCount: 1 };
+  await assert.rejects(() => storage._uploadParts(filePath, 512, 'small.bin'), /tamanho esperado=512, atual=1024/);
 });
 
 test('_uploadParts rejeita mensagem acima de 4000 subpartes sem exceder 512 KiB', async (t) => {
