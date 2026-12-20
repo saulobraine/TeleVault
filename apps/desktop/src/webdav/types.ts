@@ -51,6 +51,7 @@ export interface WebdavStorage {
     publicationId?: string
   ): Promise<{ msgId: number; size: number }>;
   completePublication?(publicationId: string): Promise<void>;
+  listConfirmedPublications?(): Promise<Array<{ operationId: string; msgId: number }>>;
   deleteMessages(ids: number[], ref?: ChatRef | null): Promise<void>;
   messagesExist?(ref: ChatRef | null, ids: number[]): Promise<boolean[]>;
 }

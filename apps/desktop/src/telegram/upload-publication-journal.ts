@@ -114,6 +114,24 @@ export class UploadPublicationJournal {
     if (record?.state === 'confirmed') await fs.promises.rm(this.filePath(operationId), { force: true });
   }
 
+  /** Enumerates valid confirmed publications; malformed records remain untouched for diagnosis. */
+  async listConfirmed(): Promise<PublicationRecord[]> {
+    let entries: import('node:fs').Dirent[];
+    try { entries = await fs.promises.readdir(this.directory, { withFileTypes: true }); }
+    catch (error) { if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return []; throw error; }
+    const records: PublicationRecord[] = [];
+    for (const entry of entries) {
+      if (!entry.isFile() || !/^[a-f0-9]{64}\.publication\.json$/.test(entry.name)) continue;
+      try {
+        const raw = JSON.parse(await fs.promises.readFile(path.join(this.directory, entry.name), 'utf8')) as unknown;
+        const record = parseRecord(raw);
+        if (!record || this.filePath(record.operationId) !== path.join(this.directory, entry.name)) continue;
+        if (record.state === 'confirmed') records.push(record);
+      } catch { /* Preserve malformed/unreadable journals; never auto-delete them. */ }
+    }
+    return records;
+  }
+
   /** Remove only abandoned atomic-write temp files; never infer that a publication is safe to forget. */
   async cleanupStaleTemporaryFiles(maxAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
     let entries: import('node:fs').Dirent[];

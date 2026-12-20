@@ -117,6 +117,12 @@ export class TelegramStorage {
     return this.client?.session?.dcId || null;
   }
 
+  /** Lists confirmed publication IDs for conservative WebDAV checkpoint reconciliation. */
+  async listConfirmedPublications(): Promise<Array<{ operationId: string; msgId: number }>> {
+    const records = await this._publicationJournal?.listConfirmed() ?? [];
+    return records.flatMap((record) => record.msgId ? [{ operationId: record.operationId, msgId: record.msgId }] : []);
+  }
+
   /** Reclaims abandoned atomic-write temp files without age-pruning recoverable records. */
   async cleanupPersistenceArtifacts(): Promise<{ publicationTemps: number; partCheckpointTemps: number }> {
     const [publicationTemps, partCheckpointTemps] = await Promise.all([

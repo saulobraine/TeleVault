@@ -10,6 +10,8 @@ import { clampMaxUploads, UploadPool } from './upload-pool';
 import { cleanupTempFiles as cleanupOrphanTempFiles } from './temp-files';
 import { deleteOrphanParts } from './orphans';
 import { OrphanDeleteJournal } from './orphan-journal';
+import { UploadCheckpointStore } from './upload-checkpoint';
+import { reconcileConfirmedPublications } from './publication-reconciliation';
 import { createTracker } from './tracker';
 import { dispatchMethod } from './router';
 
@@ -335,9 +337,24 @@ export class DriveServer implements DriveContext {
 
   async start(preferredPort = 0): Promise<number> {
     const requestedPort = Number.isInteger(preferredPort) && preferredPort > 0 ? preferredPort : 0;
+    await this.reconcilePublicationJournals();
     const resolvedPort = await this._listenOnRequestedPort(requestedPort);
     await this.sweepOrphanDeletes();
     return resolvedPort;
+  }
+
+  /** Acknowledges only confirmed publications proven by a matching durable WebDAV checkpoint. */
+  async reconcilePublicationJournals(): Promise<void> {
+    if (!this.storage?.listConfirmedPublications || !this.storage.completePublication) return;
+    try {
+      const checkpoints = await new UploadCheckpointStore(this.checkpointDir).listAll();
+      const result = await reconcileConfirmedPublications(this.storage as Required<Pick<WebdavStorage, 'listConfirmedPublications' | 'completePublication'>>, checkpoints, this.index.allNodes(), this.log);
+      if (result.inspected) {
+        this.log(`[publication-reconcile] inspected=${result.inspected} acknowledged=${result.acknowledged} unmatched=${result.unmatched} failed=${result.failed}`);
+      }
+    } catch (error) {
+      this.log('[publication-reconcile] varredura adiada:', error instanceof Error ? error.message : String(error));
+    }
   }
 
   private async _listenOnRequestedPort(requestedPort: number): Promise<number> {

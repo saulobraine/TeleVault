@@ -219,6 +219,24 @@ export class UploadCheckpointStore {
     await fs.promises.rm(this.filePathFor(reqPath), { force: true });
   }
 
+  /** Enumerates valid persisted checkpoints without modifying malformed or unknown files. */
+  async listAll(): Promise<UploadCheckpoint[]> {
+    let entries: import('node:fs').Dirent[];
+    try { entries = await fs.promises.readdir(this.checkpointDir, { withFileTypes: true }); }
+    catch (error) { if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return []; throw error; }
+    const checkpoints: UploadCheckpoint[] = [];
+    for (const entry of entries) {
+      if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) continue;
+      try {
+        const raw = JSON.parse(await fs.promises.readFile(path.join(this.checkpointDir, entry.name), 'utf8')) as unknown;
+        const checkpoint = parseCheckpoint(raw);
+        if (!checkpoint || this.filePathFor(checkpoint.reqPath) !== path.join(this.checkpointDir, entry.name)) continue;
+        checkpoints.push(checkpoint);
+      } catch { /* Invalid checkpoints are intentionally left untouched. */ }
+    }
+    return checkpoints;
+  }
+
   validateMatch(checkpoint: UploadCheckpoint, target: CheckpointMatchTarget): Buffer | null {
     if (checkpoint.reqPath !== target.reqPath) return null;
     if (checkpoint.totalPlain !== target.totalPlain) return null;

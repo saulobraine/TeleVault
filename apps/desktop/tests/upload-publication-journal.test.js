@@ -6,6 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { UploadPublicationJournal } = require('../src/telegram/upload-publication-journal');
 const { UploadPartCheckpointStore } = require('../src/telegram/upload-part-checkpoint');
+const { UploadCheckpointStore } = require('../src/webdav/upload-checkpoint');
+const { reconcileConfirmedPublications } = require('../src/webdav/publication-reconciliation');
 
 
 test('concorrência na preparação de uma operação mantém um único randomId', async () => {
@@ -166,4 +168,85 @@ test('cleanup removes only stale atomic temp files and preserves journals/checkp
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+
+test('reconciliação só confirma journal quando checkpoint WebDAV prova fileId/partIndex/msgId exatos', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-publication-reconcile-'));
+  try {
+    const journal = new UploadPublicationJournal(path.join(dir, 'publications'));
+    const checkpoints = new UploadCheckpointStore(path.join(dir, 'webdav'));
+    const operationId = 'file-abc:part:2';
+    const pending = await journal.prepare(operationId, 'primary', '987');
+    await journal.confirm(pending, 654);
+    const checkpoint = {
+      v: 1,
+      reqPath: '/docs/file.bin',
+      totalPlain: 100,
+      partSizeMib: 1,
+      contentSha256: 'a'.repeat(64),
+      fileId: 'file-abc',
+      wrappedKey: { v: 1, iv: 'iv', tag: 'tag', ct: 'cipher' },
+      ref: null,
+      parts: [{ partIndex: 2, msgId: 654, plainSize: 40, encSize: 56 }],
+    };
+    await checkpoints.save(checkpoint);
+    const persisted = await checkpoints.listAll();
+    assert.equal(persisted.length, 1);
+    const removed = [];
+    const result = await reconcileConfirmedPublications({
+      listConfirmedPublications: () => journal.listConfirmed().then((items) => items.map(({ operationId: id, msgId }) => ({ operationId: id, msgId }))),
+      completePublication: async (id) => { removed.push(id); await journal.acknowledge(id); },
+    }, persisted);
+    assert.deepEqual(result, { inspected: 1, acknowledged: 1, unmatched: 0, failed: 0 });
+    assert.deepEqual(removed, [operationId]);
+    assert.equal(await journal.load(operationId), null);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('reconciliação preserva journals quando msgId/fileId não coincidem ou evidência é ambígua', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-publication-reconcile-safe-'));
+  try {
+    const journal = new UploadPublicationJournal(path.join(dir, 'publications'));
+    const records = [];
+    for (const [id, msgId] of [['file-a:part:0', 100], ['file-b:part:1', 200], ['not-a-put-operation', 300]]) {
+      const pending = await journal.prepare(id, 'primary', String(msgId));
+      await journal.confirm(pending, msgId);
+      records.push({ operationId: id, msgId });
+    }
+    const checkpoint = (fileId, partIndex, msgId, reqPath) => ({
+      v: 1, reqPath, totalPlain: 1, partSizeMib: 1, contentSha256: 'b'.repeat(64), fileId,
+      wrappedKey: { v: 1, iv: 'iv', tag: 'tag', ct: 'cipher' }, ref: null,
+      parts: [{ partIndex, msgId, plainSize: 1, encSize: 17 }],
+    });
+    const removed = [];
+    const result = await reconcileConfirmedPublications({
+      listConfirmedPublications: async () => records,
+      completePublication: async (id) => { removed.push(id); },
+    }, [
+      checkpoint('file-a', 0, 999, '/wrong-msg'),
+      checkpoint('file-b', 1, 200, '/match-one'),
+      checkpoint('file-b', 1, 200, '/match-two'),
+    ]);
+    assert.deepEqual(result, { inspected: 3, acknowledged: 0, unmatched: 3, failed: 0 });
+    assert.deepEqual(removed, []);
+    assert.equal((await journal.listConfirmed()).length, 3);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('reconciliação também usa o índice durável quando checkpoint WebDAV já foi removido', async () => {
+  const removed = [];
+  const result = await reconcileConfirmedPublications({
+    listConfirmedPublications: async () => [{ operationId: 'file-indexed:part:2', msgId: 903 }],
+    completePublication: async (id) => { removed.push(id); },
+  }, [], [
+    { type: 'file', fileId: 'file-indexed', parts: [{ msgId: 901 }, { msgId: 902 }, { msgId: 903 }] },
+  ]);
+  assert.deepEqual(result, { inspected: 1, acknowledged: 1, unmatched: 0, failed: 0 });
+  assert.deepEqual(removed, ['file-indexed:part:2']);
 });

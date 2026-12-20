@@ -47,7 +47,8 @@ Uma falha isolada não pausa a aplicação. A recuperação também usa histeres
 - O caminho alternativo de upload também faz `uploadFile` + `messages.SendMedia` com o `randomId` do journal; não usa `sendFile` para publicar diretamente.
 - Em resultado ambíguo (`TIMEOUT`, `ECONNRESET`, socket fechado), não há fallback bot -> principal. Uma nova tentativa da mesma operação reutiliza o `randomId`, permitindo que o Telegram deduplique a publicação.
 - Para partes grandes, o checkpoint MTProto é mantido até a publicação estar confirmada e o checkpoint WebDAV com `msgId` estar salvo. A confirmação final remove o checkpoint de partes e o journal. Se houver reinício entre o envio e o checkpoint WebDAV, a recuperação reaproveita as partes e a identidade da publicação.
-- No startup desktop/headless, arquivos temporários abandonados das gravações atômicas do journal e dos checkpoints de partes com mais de 24h são removidos. Registros `.publication.json` e `.part-cp.json` nunca são apagados por idade: a reconciliação de um journal confirmado residual depende de validar o checkpoint WebDAV correspondente e permanece pendente.
+- No startup desktop/headless, arquivos temporários abandonados das gravações atômicas do journal e dos checkpoints de partes com mais de 24h são removidos. Registros `.publication.json` e `.part-cp.json` nunca são apagados por idade.
+- No startup WebDAV, journals confirmados são reconciliados com os checkpoints persistidos ou com o índice canônico já commitado. O ack só ocorre quando há correspondência única de `fileId`, `partIndex` e `msgId`; ausência, divergência ou ambiguidade preserva o journal e gera diagnóstico.
 - Timeout de parte MTProto continua sem retry imediato no worker. A retomada externa passa pelo fluxo de checkpoint e só ocorre quando o monitor confirmou recuperação.
 - `Request Payload is too big` continua sendo erro de protocolo/tamanho, não falha de conectividade; o fallback de conexão única não deve mascará-lo.
 
