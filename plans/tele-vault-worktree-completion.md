@@ -2,8 +2,8 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `853f520` (inclui proteção pre-journal fail-closed; alteração de teste de crash-window em validação nesta rodada)
-Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/FreeBSD implementados, ainda sem runner nativo. Evidências anteriores: runner padrão 1.834 PASS / 0 FAIL / 3 SKIP; `npm run test:rclone` 1.835 PASS / 0 FAIL / 2 SKIP. Nesta rodada, `crash-window-queue-hunt.test.js` passou 2/2; pre-journal 3/3; publicação + CAS 18/18; `npm --workspace=apps/desktop run test` terminou com exit 0 (saída truncada antes do resumo). `npm run check`, `npm run compile` e QA estático (17 PASS / 0 FAIL / 1 N/A) também passaram. Validação remota Telegram segue pendente.
+HEAD de referência: `4d5b816` (proteção pre-journal fail-closed e contrato de crash-window testados e comitados; E2E de crash de processo em validação para commit)
+Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/FreeBSD implementados, ainda sem runner nativo. Nesta rodada, crash-window queue 2/2, testes correlatos de journal/pre-journal 20/20 e E2E de crash entre commit do índice e remoção do checkpoint 1/1 passaram. `npm test` integral após incluir o E2E terminou com exit 0; saída truncada antes do resumo, portanto sem contagem global. `npm run check` e `npm run compile` retornaram exit 0. Validação remota Telegram segue pendente.
 
 ## Objetivo
 
@@ -60,8 +60,8 @@ Aceite: baseline reproduzível e inventário completo.
 - [x] Limpar checkpoint após commit do índice (`removeCheckpointBestEffort` existente); o estado `committed` da parte permanece até o commit do índice.
 - [x] Falhar fechado se o journal pré-commit das partes substituídas não puder ser persistido: `EORPHANJOURNALUNAVAILABLE`, sem chamar `IndexStore.putFile` nem apagar as partes antigas (`prejournal-cancel-hunt.test.js`, 3/3).
 - [x] Cobrir retomada com checkpoint `committed` preservado após falha de limpeza pós-commit: o retry restaura a parte persistida e não chama `SendMedia` novamente (`put-publication-intent.test.js`).
-- [ ] E2E de processo completo interrompido entre `IndexStore.putFile` persistido e remoção do checkpoint; o teste acima cobre a fronteira de retomada no uploader, mas não simula encerramento abrupto do processo nem persistência/reload do índice.
-Aceite parcial: journal e recuperação do `msgId` confirmado estão implementados; falta E2E de processo completo entre commit do índice e remoção do checkpoint, além da prova remota de deduplicação `randomId`. Lock multi-processo implementado e validado no Windows.
+- [x] E2E multiprocesso em Windows: processo filho executa PUT real via `DriveServer`, persiste o `IndexStore` e termina abruptamente antes de remover o checkpoint; processo pai reabre índice, checkpoint e orphan journal e confirma novo `msgId`, testemunha de retomada e partes antigas protegidas (`put-crash-process-e2e.test.js`, 1/1).
+Aceite parcial: journal pré-commit, recuperação do `msgId` confirmado e E2E de crash entre commit do índice e remoção do checkpoint estão implementados e validados localmente; falta a prova remota de deduplicação `randomId`. Lock multi-processo implementado e validado no Windows.
 
 ### F2 — Publicação idempotente
 - [x] Adaptador explícito `_fileToMedia → messages.SendMedia(randomId)`; GramJS `long` validado com `big-integer`.
@@ -96,6 +96,7 @@ Aceite: retomada previsível, sem sucesso falso ou reenvio cego; logs diagnostic
 - [x] Concorrência no mesmo processo: duas tentativas do mesmo caminho não publicam em paralelo; a segunda falha fechada antes do RPC.
 - [x] Checkpoint `committed` deixado após falha de remoção pós-commit restaura a parte e não emite novo RPC (`put-publication-intent.test.js`, 5/5).
 - [x] Concorrência entre processos distintos: teste cobre owner vivo após 1,1s, crash do owner e quatro recuperadores simultâneos; exatamente um novo owner vence. Recuperação usa mutex/flock do SO para impedir que um recuperador remova lock recém-criado.
+- [x] E2E local de crash entre commit do índice e remoção do checkpoint, com processo filho encerrado abruptamente e reload do índice/checkpoint/journal (`put-crash-process-e2e.test.js`, 1/1 PASS).
 - [ ] Teste real em sessão Telegram isolada/canal de teste; credenciais fora do chat.
 - [x] Testes existentes validam SHA-256/fingerprint após retomada; falta teste real end-to-end do `SendMedia(randomId)`.
 - [x] Não usar perfil pessoal nem registrar SyncRoot real.
@@ -124,7 +125,7 @@ Aceite: build reproduzível, runtime limpo e riscos restantes explícitos.
 ### F7 — Revisão e entrega
 - [x] Revisar diff integral, arquivos gerados, EOL e ignorados; normalizar EOL para evitar churn.
 - [x] Gates antes da alteração pre-journal: runner padrão (1.834 PASS / 0 FAIL / 3 SKIP; 105,0s), runner rclone (1.835 PASS / 0 FAIL / 2 SKIP; 90,1s), QA estático (17 PASS / 0 FAIL / 1 N/A), `npm audit --omit=dev` (0) e `npm run pack` aprovados.
-- [x] Nesta alteração: `npm run check`, `npm run compile`, `prejournal-cancel-hunt` + `put-publication-intent` + `webdav-put-cas` (21/21) e QA estático (17 PASS / 0 FAIL / 1 N/A) aprovados; `git diff --check` PASS. A suíte completa não foi repetida após o fail-closed do pre-journal.
+- [x] Nesta alteração: `npm run check`, `npm run compile`, testes focados de crash/journal/publicação/pre-journal/retomada (20/20) e `git diff --check` PASS. QA estático, suíte completa, runner rclone, pack e auditoria não foram repetidos após o E2E de crash.
 - [x] Atualizar este plano com evidências e estado de cada requisito.
 - [x] Commits Conventional Commits pequenos após gates; stage explícito.
 - [x] Confirmar status, branch, HEAD e histórico; árvore limpa.
@@ -162,17 +163,17 @@ Aceite final: requisitos críticos concluídos, árvore limpa, commits rastreáv
 | Fase | Estado | Evidência |
 |---|---|---|
 | F0 — Baseline | Completed | `npm run check` PASS; `npm test` PASS em repetição integral: 1.812 PASS / 0 FAIL / 3 SKIP (93,2s). Primeira execução terminou exit=1 sem falha persistente reproduzida; repetição completa passou. QA estático: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch). Auditoria runtime: 0 vulnerabilidades; auditoria completa: 23 moderate / 2 high (npm/tar). `_sendMedia` e dois caminhos `sendFile` mapeados; GramJS `sendFile` não expõe `randomId`. |
-| F1 — Journal/identidade | Partial | Checkpoint atômico e journal por parte (`prepared/sending/unknown/confirmed/committed`); `randomId` derivado de `fileId + partIndex`; `confirmed` recupera `msgId` após crash sem novo SendMedia; checkpoint `committed` preservado após falha de limpeza é retomado sem novo RPC. Lock multi-processo atômico, com recuperação serializada por mutex/flock, validado em Windows com quatro recuperadores simultâneos. Checkpoint corrompido falha fechado; checkpoint legado incompleto bloqueia retry. Falta E2E de encerramento abrupto entre commit do índice e remoção do checkpoint. |
+| F1 — Journal/identidade | Partial | Checkpoint atômico e journal por parte (`prepared/sending/unknown/confirmed/committed`); `randomId` derivado de `fileId + partIndex`; `confirmed` recupera `msgId` após crash sem novo SendMedia; checkpoint `committed` preservado após falha de limpeza é retomado sem novo RPC. Lock multi-processo atômico, com recuperação serializada por mutex/flock, validado em Windows com quatro recuperadores simultâneos. E2E real de processo filho agora comprova persistência do índice e sobrevivência do checkpoint/journal na janela de crash; deduplicação Telegram remota permanece pendente. |
 | F2 — Publicação idempotente | Implemented-not-validated | Adaptador `_fileToMedia → Api.messages.SendMedia(randomId)` integrado em primary/bots; callbacks persistem `sending/unknown/confirmed`; resultado ambíguo preserva testemunha. Testes locais cobrem `InputFile`, `InputFileBig`, `CustomFile`, retry/restart, owner fixo, quatro recuperadores simultâneos e recuperação após crash. Falta confirmar deduplicação remota em Telegram real. |
 | F3 — Recuperação/conectividade | Partial | Checkpoint persistido antes da publicação, mesma identidade em retry/restart simulado, validação de partes remotas e cancelamento rechecado após `channelFor`/preparação. Monitor geral de conectividade permanece isolado no worktree `network-connectivity-resilience`. |
 | F4 — Integração | Partial | Runner padrão: 1.834 PASS / 0 FAIL / 3 SKIP (105,0s, exit 0). Runner rclone: 1.835 PASS / 0 FAIL / 2 SKIP (90,1s, exit 0). `put-publication-intent` cobre concorrência same-process, owner ativo entre processos após limiar de stale, recuperação pós-crash e quatro recuperadores concorrentes com exatamente um vencedor. Falta teste com Telegram real isolado e runner POSIX nativo. |
 | F5 — CFAPI/QA | Partial | QA estático: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch); `npm run test:rclone` PASS 1.835/0/2 e inclui a integração rclone habilitada. E2E CFAPI continua gated por `TELEVAULT_CFAPI_E2E=1` e SyncRoot Windows isolado. |
 | F6 — Segurança/release | Partial | `npm run pack` PASS em segunda execução; primeira execução teve ENOENT transitório ao renomear `electron.exe`, a repetição empacotou `TeleVault.exe` e aplicou Fuses. Auditoria completa baseline: 23 moderate / 2 high em dependências dev/build; runtime 0. |
-| F7 — Revisão/entrega | Partial | Commits `0e1c6a9`, `817f3ab`, `7499e2c`, `ff0e47e`, `1bcc01d` e `808d954` implementam lock multi-processo, recuperação concorrente, estabilização dos testes P0/rclone e fail-closed do pre-journal. Nesta rodada: `npm run check`, `npm run compile`, testes relacionados (21/21), QA (17/0/1 N/A) e `git diff --check` aprovados. Suites padrão (1.834/0/3) e rclone (1.835/0/2) passaram antes da última alteração; pack/audit têm evidência anterior, não reexecutados após ela. Sem push/merge; validação remota Telegram, POSIX nativo e CFAPI continuam pendentes. |
+| F7 — Revisão/entrega | Partial | Commits `0e1c6a9`, `817f3ab`, `7499e2c`, `ff0e47e`, `1bcc01d`, `808d954` e `4d5b816` implementam lock multi-processo, recuperação concorrente, estabilização P0/rclone e fail-closed pre-journal. Nesta rodada: check, compile, QA (17/0/1 N/A), crash-window queue (2/2), pre-journal (3/3), publicação + CAS (18/18), E2E crash-process (1/1) e suíte completa (exit 0; resumo truncado) aprovados. Pack/audit têm evidência anterior, não reexecutados após as últimas alterações. Sem push/merge; Telegram remoto, POSIX nativo, Node 22/24 e CFAPI continuam pendentes. |
 
 Estados permitidos: Completed, Partial, Blocked, Implemented-not-validated, Planned.
 
-**Próxima etapa:** cobrir encerramento abrupto do processo entre persistência do índice e remoção do checkpoint; validar `randomId` em sessão/canal Telegram isolado (sem credenciais no chat); exercitar Linux/FreeBSD em runner nativo; revalidar gates em Node 22/24; e executar E2E CFAPI apenas em ambiente isolado. A falha do pre-journal agora bloqueia o commit para não perder partes antigas.
+**Próxima etapa:** validar `randomId` em sessão/canal Telegram isolado (sem credenciais no chat); exercitar Linux/FreeBSD em runner nativo; revalidar gates em Node 22/24; executar E2E CFAPI apenas em ambiente isolado; e repetir a suíte completa/pack após as alterações desta rodada. A falha do pre-journal agora bloqueia o commit para não perder partes antigas.
 
 ## Atualização — 20/12/2026 (primeira implementação de lock multi-processo)
 
@@ -222,7 +223,23 @@ Estado desta rodada: **implementação e regressões locais validadas; commits d
 - [x] `node --test apps/desktop/tests/crash-window-queue-hunt.test.js`: 2/2 PASS.
 - [x] Testes focados: crash-window queue 2/2; pre-journal 3/3; publicação + CAS 18/18; crash-window journal 5/5.
 - [x] `npm run check`, `npm run compile`, QA estático (17 PASS / 0 FAIL / 1 N/A) e `git diff --check`: PASS.
-- [x] Repetir a suíte completa após a mudança do teste: `npm --workspace=apps/desktop run test` terminou com exit 0; saída truncada antes do resumo final, portanto não registrar contagem nova. Testes focados pós-ajuste: crash-window queue 2/2, pre-journal 3/3, publicação + CAS 18/18.
-- [ ] Fazer commit explícito da alteração do teste e desta atualização do plano após revisão final do diff.
+- [x] Repetir a suíte completa após a mudança do teste: `npm --workspace=apps/desktop run test` terminou com exit 0; saída truncada antes do resumo final, portanto não registrar contagem nova. Testes focados: crash-window queue 2/2, pre-journal 3/3, publicação + CAS 18/18 e crash de processo real 1/1.
+- [x] Commit explícito da alteração do contrato ENOSPC e do plano: `4d5b816 test(upload): enforce pre-journal crash contract`.
+- [x] E2E com processo filho real após persistência do índice e antes da remoção do checkpoint: `put-crash-process-e2e.test.js` 1/1 PASS; o índice novo, checkpoint e journal são reabertos pelo processo pai.
 
 A alteração reforça a regra de segurança: sem testemunha durável das partes substituídas, o PUT não pode confirmar a substituição. Não foi alterado código de produção nesta rodada; a implementação fail-closed já estava em `808d954`. Sem push/merge.
+
+
+## Atualização — 20/12/2026 (E2E de crash do PUT entre commit do índice e limpeza do checkpoint)
+
+- [x] Adicionado `apps/desktop/tests/put-crash-process-e2e.test.js`: processo filho executa PUT HTTP real pelo `DriveServer`, com armazenamento Telegram fake e persistência real em disco.
+- [x] O teste encerra o processo filho com `process.exit(73)` imediatamente após `IndexStore.saveNow()` concluir e antes de `UploadCheckpointStore.remove()` poder remover o checkpoint.
+- [x] Processo pai reabre `IndexStore`, `UploadCheckpointStore` e `OrphanDeleteJournal`; confirma que o novo índice contém `msgId=99`, o checkpoint ainda referencia a parte publicada e o journal ainda protege a parte substituída `msgId=41`.
+- [x] Teste isolado no Windows: 1/1 PASS (aprox. 0,54s).
+- [x] `npm run check`, `npm run compile` e `git diff --check` PASS.
+- [x] Testes focados de crash, journal, publicação, pre-journal e retomada: 20/20 PASS (inclui lock cross-processo com quatro recuperadores concorrentes).
+- [x] `npm test` completo repetido após adicionar o E2E: exit 0; saída extensa truncada antes do resumo final, sem registrar contagem global.
+- [ ] Runner rclone, QA, pack e auditoria não foram repetidos após esta adição.
+- [ ] Telegram real/isolado para prova de deduplicação remota; Linux/FreeBSD nativos; Node 22/24; E2E CFAPI isolado permanecem pendentes.
+
+Resultado: a lacuna E2E local de crash foi fechada com um processo filho real e armazenamento persistente, sem adicionar hook de produção. O teste valida a fronteira de durabilidade no Windows; não prova deduplicação remota do Telegram nem substitui os gates de outras plataformas. Sem push/merge.
