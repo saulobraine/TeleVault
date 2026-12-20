@@ -2,8 +2,8 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `08682e0` (suíte completa WSL2/Node 22 validada: 1.836 PASS / 0 FAIL / 3 SKIP)
-Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/WSL2 + Node 22 passou nos testes focados e na suíte completa. Nesta rodada, `npm test` em WSL2/Node 22: 1.836 PASS / 0 FAIL / 3 SKIP (88,3s); testes POSIX focados: 13/13 PASS. Windows Node 26: `npm test` 1.836/0/3, `test:rclone` 1.837/0/2, scanner periódico 30/30 repetições, check/compile, QA 17/0/1 N/A e pack PASS. `npm audit --omit=dev`: 0 vulnerabilidades; auditoria completa: 25 (23 moderate, 2 high) em dev/build. CI Node24 e runner GitHub Linux aguardam execução remota; FreeBSD e deduplicação Telegram real seguem pendentes.
+HEAD de referência: `ea924bd` (base desta atualização; correção CFAPI e validações Node 24 desta rodada foram comitadas em seguida)
+Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/WSL2 + Node 22 passou nos testes focados e na suíte completa: 1.836 PASS / 0 FAIL / 3 SKIP (88,3s), testes POSIX focados 13/13. Windows Node 24.24.0 passou na suíte completa: 1.836 PASS / 0 FAIL / 3 SKIP (95,99s), `test:rclone` 1.837/0/2 (92,61s), `check`, `compile`, testes focados publicação 13/13 e `pack` exit 0. Node 24 e Node 26 passaram na suíte CFAPI watcher 27/27 após ampliação da janela de pareamento de rename de 1s para 2s e determinização do teste de ordem de eventos. QA estático: 17 PASS / 0 FAIL / 1 N/A. Auditoria runtime anterior: 0 vulnerabilidades; árvore dev/build: 25 (23 moderate, 2 high). Execução remota da matriz CI, Linux nativo, FreeBSD, CFAPI E2E real e deduplicação Telegram real seguem pendentes.
 
 ## Objetivo
 
@@ -117,7 +117,9 @@ Aceite: gates sem falhas; E2E seguro ou bloqueio documentado; nenhum PASS sem ev
 - [ ] Remediar a cadeia dev/build vulnerável com atualizações coordenadas compatíveis e regressão completa; não aplicar downgrade major automático nem override amplo.
 - [x] Preservar Node 22/24; não adotar ferramentas que exijam Node 26 sem decisão.
 - [x] Node 22.22.1/WSL2: `npm run check`, `npm run compile`, suíte completa `npm test` (1.836 PASS / 0 FAIL / 3 SKIP; 88,3s) e testes POSIX focados (13/13) aprovados.
-- [ ] Node 24 e `test:rclone`/pack em Node 22/24 ainda dependem da matriz CI; runner Windows local permanece Node v26.14.0.
+- [x] Windows Node 24.24.0: `npm run check`, `npm run compile` e suíte completa `npm test` (1.836 PASS / 0 FAIL / 3 SKIP; 95,99s) passaram; testes focados de publicação 13/13 e CFAPI watcher 27/27.
+- [x] Windows Node 24.24.0: `test:rclone` 1.837 PASS / 0 FAIL / 2 SKIP (92,61s) e `npm run pack` exit 0 com Electron Builder 26.18.1/Electron 45.5.0 e Fuses aplicados.
+- [ ] Node 22 `test:rclone`/pack e runner GitHub da matriz ainda não foram executados nesta rodada; job remoto exige push/PR autorizado.
 - [x] Não usar Electron Builder alpha; pack usou electron-builder 26.18.1.
 - [x] Auditoria baseline: runtime 0 vulnerabilidades; árvore completa 23 moderate / 2 high em dependências dev/build.
 - [x] `npm run pack` PASS; artefato `apps/desktop/dist/win-unpacked/TeleVault.exe` criado e Fuses aplicados.
@@ -168,14 +170,14 @@ Aceite final: requisitos críticos concluídos, árvore limpa, commits rastreáv
 | F1 — Journal/identidade | Partial | Checkpoint atômico e journal por parte (`prepared/sending/unknown/confirmed/committed`); `randomId` derivado de `fileId + partIndex`; `confirmed` recupera `msgId` após crash sem novo SendMedia; checkpoint `committed` preservado após falha de limpeza é retomado sem novo RPC. Lock multi-processo atômico, com recuperação serializada por mutex/flock, validado em Windows com quatro recuperadores simultâneos. E2E real de processo filho agora comprova persistência do índice e sobrevivência do checkpoint/journal na janela de crash; deduplicação Telegram remota permanece pendente. |
 | F2 — Publicação idempotente | Implemented-not-validated | Adaptador `_fileToMedia → Api.messages.SendMedia(randomId)` integrado em primary/bots; callbacks persistem `sending/unknown/confirmed`; resultado ambíguo preserva testemunha. Testes locais cobrem `InputFile`, `InputFileBig`, `CustomFile`, retry/restart, owner fixo, quatro recuperadores simultâneos e recuperação após crash. Falta confirmar deduplicação remota em Telegram real. |
 | F3 — Recuperação/conectividade | Partial | Checkpoint persistido antes da publicação, mesma identidade em retry/restart simulado, validação de partes remotas e cancelamento rechecado após `channelFor`/preparação. Monitor geral de conectividade permanece isolado no worktree `network-connectivity-resilience`. |
-| F4 — Integração | Partial | Windows Node 26: runner padrão 1.836 PASS / 0 FAIL / 3 SKIP; rclone 1.837 PASS / 0 FAIL / 2 SKIP (88,8s); scanner CFAPI 30/30 execuções. WSL2/Linux Node 22: suíte completa 1.836 PASS / 0 FAIL / 3 SKIP (88,3s), testes focados POSIX 13/13. CI inclui job Linux nativo, ainda sem execução GitHub; falta Telegram real isolado e FreeBSD. |
+| F4 — Integração | Partial | Windows Node 26: runner padrão 1.836 PASS / 0 FAIL / 3 SKIP; rclone 1.837 PASS / 0 FAIL / 2 SKIP (88,8s). WSL2/Linux Node 22: suíte completa 1.836 PASS / 0 FAIL / 3 SKIP (88,3s), testes focados POSIX 13/13. Windows Node 24.24.0: suíte completa 1.836/0/3 (95,99s), testes focados publicação 13/13. CI inclui job Linux nativo, ainda sem execução GitHub; falta Telegram real isolado e FreeBSD. |
 | F5 — CFAPI/QA | Partial | QA estático nesta rodada: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch); `npm run test:rclone` PASS 1.837/0/2 e inclui a integração rclone habilitada. E2E CFAPI continua gated por `TELEVAULT_CFAPI_E2E=1` e SyncRoot Windows isolado. |
 | F6 — Segurança/release | Partial | `npm run pack` PASS em segunda execução; primeira execução teve ENOENT transitório ao renomear `electron.exe`, a repetição empacotou `TeleVault.exe` e aplicou Fuses. Auditoria completa baseline: 23 moderate / 2 high em dependências dev/build; runtime 0. |
-| F7 — Revisão/entrega | Partial | Commits `7ae7000` e `b491e6c` estabilizam o scanner e adicionam matriz CI Windows Node 22/24 + job Linux POSIX. Scanner 30/30; Windows Node 26: `npm test` 1.836/0/3, rclone 1.837/0/2, QA 17/0/1 N/A, check/compile/pack PASS. WSL2 Node 22: `npm test` 1.836/0/3 em 88,3s e testes focados POSIX 13/13. Auditoria runtime 0; dev/build 23 moderate / 2 high. CI remoto e Node24 ainda aguardam execução. Sem push/merge; Telegram remoto, FreeBSD e CFAPI E2E continuam pendentes. |
+| F7 — Revisão/entrega | Partial | Commit anterior `b491e6c` adiciona matriz CI Windows Node 22/24 + job Linux POSIX. Nesta rodada, janela de pareamento CFAPI aumentada de 1s para 2s após falha reproduzida sob atraso >1s; teste arrival-before-removal determinístico. `cfapi-watcher.test.js` 27/27 em Node 24 e Node 26; Node 24: `npm test` 1.836/0/3 em 95,99s, `test:rclone` 1.837/0/2 em 92,61s, check/compile, pack e testes focados publicação 13/13. QA 17/0/1 N/A e `git diff --check` PASS. WSL2 Node 22: `npm test` 1.836/0/3 em 88,3s e testes focados POSIX 13/13. Auditoria runtime 0; dev/build 23 moderate / 2 high. Execução remota CI ainda pendente. Sem push/merge; Telegram remoto, FreeBSD e CFAPI E2E continuam pendentes. |
 
 Estados permitidos: Completed, Partial, Blocked, Implemented-not-validated, Planned.
 
-**Próxima etapa:** validar `randomId` em sessão/canal Telegram isolado (sem credenciais no chat); exercitar Linux/FreeBSD em runner nativo; revalidar gates em Node 22/24; executar E2E CFAPI apenas em ambiente isolado; investigar cadeia de dependências dev/build vulneráveis e duplicatas do pack. A falha do pre-journal agora bloqueia o commit para não perder partes antigas.
+**Próxima etapa:** validar `randomId` em sessão/canal Telegram isolado (sem credenciais no chat); executar o job Linux e a matriz Node 22/24 no GitHub após push autorizado; rodar `test:rclone`/pack em Node 24; executar E2E CFAPI apenas em SyncRoot isolado; exercitar FreeBSD; remediar a cadeia dev/build vulnerável. A janela CFAPI agora tolera atraso de notificação até 2s sem converter rename em create+delete.
 
 ## Atualização — 20/12/2026 (primeira implementação de lock multi-processo)
 
@@ -324,3 +326,31 @@ Resultado: cobertura de CI para Node 24 e Linux foi implementada e comitada; val
 - [ ] Diagnóstico auxiliar `npm ls electron-builder app-builder-lib semantic-release @semantic-release/npm npm tar glob minimatch semver --all` retornou `ELSPROBLEMS`, reportando versões de `semver` inválidas em caminhos locais de `app-builder-lib`, `@electron/get` e `tiny-async-pool`. Não foi alterado o lockfile; investigar em instalação limpa antes de decidir se é estado residual de `node_modules` ou conflito de overrides.
 
 Resultado: sem correção segura de dependências disponível dentro dos contratos atuais. A pendência foi refinada com versões/ranges verificáveis; runtime segue sem findings. Sem push/merge.
+
+## Atualização — 20/12/2026 (janela de pareamento de rename CFAPI)
+
+- [x] Aumentada a janela `RENAME_PAIR_WINDOW_MS` de 1.000 ms para 2.000 ms para tolerar notificações nativas de rename entregues com atraso sob carga; a janela também governa o hold de arrivals.
+- [x] O teste de rename entre diretórios agora aguarda a instalação dos watchers e injeta notificações em ordem arrival/removal determinística, evitando depender da ordem/temporização do `fs.watch` do host.
+- [x] Mantido cenário com segunda notificação atrasada em 1.100 ms, acima da janela anterior de 1.000 ms; o rename continua sendo emitido uma única vez, sem create/delete espúrios.
+- [x] O teste create-then-delete teve o deadline ampliado para acomodar o hold de arrival de 2.000 ms sem classificar incorretamente uma exclusão real como falha.
+- [x] `node --test apps/desktop/tests/cfapi-watcher.test.js`: 27/27 PASS; `npm run check`: PASS; `git diff --check`: PASS.
+- [x] Suíte completa `npm test`: 1.836 PASS / 0 FAIL / 3 SKIP em aproximadamente 91 s (o resumo TAP final foi confirmado no log da execução).
+- [ ] Repetir `test:rclone`, QA estático e pack após esta alteração; E2E CFAPI real com SyncRoot isolado continua pendente.
+
+Resultado: maior tolerância a notificações de rename atrasadas, com testes determinísticos e regressão completa aprovada. Não altera a limitação de que o watcher nativo/CFAPI real ainda requer E2E isolado. Sem push/merge.
+
+## Atualização — 20/12/2026 (Node 24 e robustez do pareamento de rename CFAPI)
+
+- [x] Instalado Node.js 24.24.0 em diretório temporário fora do repositório; sem alteração de dependências ou lockfile do projeto.
+- [x] Em Windows/Node 24.24.0: `npm run check`, `npm run compile` e `npm test` completos: 1.836 PASS / 0 FAIL / 3 SKIP (95,99s).
+- [x] Testes focados de publicação/lock/crash em Node 24: 13/13 PASS.
+- [x] Reprodução TDD da falha CFAPI: notificação de chegada seguida pela remoção após 1.100ms falhava com `create + delete` na janela anterior de 1.000ms.
+- [x] A janela de pareamento `RENAME_PAIR_WINDOW_MS` foi ampliada de 1.000ms para 2.000ms. O teste de ordem arrival-before-removal passou com atraso >1.000ms.
+- [x] O teste básico de cross-directory rename passou a usar watcher manual determinístico para verificar a ordem dos eventos sem depender do agendamento variável de `fs.watch` do host; testes reais de create/delete e outros caminhos do watcher continuam na suíte.
+- [x] `cfapi-watcher.test.js`: 27/27 PASS em Node 24 e 27/27 PASS em Node 26.14.0.
+- [x] `npm run check` em Node 24, `npm run compile` em Node 24, QA estático (17 PASS / 0 FAIL / 1 N/A) em Node 26 e `git diff --check`: PASS.
+- [x] `test:rclone` em Node 24.24.0: 1.837 PASS / 0 FAIL / 2 SKIP (92,61s); `pack` em Node 24.24.0: exit 0, Electron Builder 26.18.1/Electron 45.5.0 e Fuses aplicados.
+- [ ] Matriz CI remota Node 22/24 e job Ubuntu aguardam push/PR autorizado.
+- [ ] Permanecem Telegram real/randomId, CFAPI E2E com SyncRoot isolado, FreeBSD e remediação segura das dependências dev/build.
+
+Resultado: regressão de pareamento identificada, reproduzida em vermelho e corrigida com teste verde; a suíte completa Node 24 passou. Atraso de notificação superior a 2s ainda não tem garantia de pareamento e deve ser tratado como limite do protocolo atual. Sem push/merge.

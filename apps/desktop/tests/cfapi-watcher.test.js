@@ -144,21 +144,25 @@ test('watcher: cross-directory rename emits rename and no delete for the old pat
   fs.mkdirSync(path.join(root, 'dirB'));
   fs.writeFileSync(path.join(root, 'dirA', 'a.txt'), 'payload');
   const { events, onEvent } = collect();
-  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, now: () => Date.now(), isPlaceholder: async () => false });
-  watcher.start();
+  const manual = createManualWatcher(root, onEvent);
+  manual.watcher.start();
   try {
-    fs.renameSync(path.join(root, 'dirA', 'a.txt'), path.join(root, 'dirB', 'a.txt'));
-    // QA5 hardening (P2 Bastion, irmao do :132 endurecido): esperar o EVENTO
-    // rename por condicao, nao sleep(700) fixo. O pareamento create/delete
-    // vence em _windowMs=250 do RenamePairer (watcher.ts:74,98): sob carga o
-    // classify da chegada atrasava alem da janela e saia create+delete.
-    // O poll nao alarga a janela do produto — observa ate o rename assentar
-    // ou o teto nomeado estourar com o estado cru no assert.
-    {
-      const deadline = Date.now() + 3000;
-      while (!events.some((e) => e.kind === 'rename') && Date.now() < deadline) await sleep(10);
-      await sleep(20);
-    }
+    const sourceDir = path.join(root, 'dirA');
+    const destinationDir = path.join(root, 'dirB');
+    const readyDeadline = Date.now() + 2000;
+    while ((!manual.callbacks.has(sourceDir.replace(/\\/g, '/'))
+      || !manual.callbacks.has(destinationDir.replace(/\\/g, '/'))) && Date.now() < readyDeadline) await sleep(5);
+    assert.equal(manual.callbacks.has(sourceDir.replace(/\\/g, '/')), true, 'source directory watcher attached');
+    assert.equal(manual.callbacks.has(destinationDir.replace(/\\/g, '/')), true, 'destination directory watcher attached');
+
+    fs.renameSync(path.join(sourceDir, 'a.txt'), path.join(destinationDir, 'a.txt'));
+    // Deterministically deliver arrival before removal, the ordering that
+    // previously emitted create+delete when the native watcher was delayed.
+    manual.notify(destinationDir, 'a.txt');
+    manual.notify(sourceDir, 'a.txt');
+    const deadline = Date.now() + 2000;
+    while (!events.some((event) => event.kind === 'rename') && Date.now() < deadline) await sleep(10);
+
     const renames = events.filter((e) => e.kind === 'rename');
     const deletes = events.filter((e) => e.kind === 'delete');
     assert.equal(renames.length, 1, `expected one rename, got ${JSON.stringify(events)}`);
@@ -166,12 +170,12 @@ test('watcher: cross-directory rename emits rename and no delete for the old pat
     assert.equal(renames[0].path.replace(/\\/g, '/'), `${root}/dirB/a.txt`);
     assert.deepEqual(deletes, [], `spurious delete: ${JSON.stringify(deletes)}`);
   } finally {
-    watcher.stop();
+    manual.watcher.stop();
     rmrf(root);
   }
 });
 
-test('watcher: cross-directory rename still pairs when the second notification is delayed beyond 250ms', async (t) => {
+test('watcher: cross-directory rename still pairs when the second notification is delayed beyond 1000ms', async (t) => {
   const root = tmpRoot();
   const sourceDir = path.join(root, 'dirA');
   const destinationDir = path.join(root, 'dirB');
@@ -193,10 +197,10 @@ test('watcher: cross-directory rename still pairs when the second notification i
 
   fs.renameSync(source, target);
   manual.notify(destinationDir, 'delayed.txt');
-  await sleep(350); // deliberately exceeds the former 250ms pairing window
+  await sleep(1100); // exceeds the previous 1000ms arrival-hold window
   manual.notify(sourceDir, 'delayed.txt');
 
-  const deadline = Date.now() + 1500;
+  const deadline = Date.now() + 3000;
   while (!events.some((event) => event.kind === 'rename') && Date.now() < deadline) await sleep(10);
   assert.deepEqual(events.map((event) => event.kind), ['rename']);
   assert.equal(events[0].fromPath.replace(/\\/g, '/'), source.replace(/\\/g, '/'));
@@ -404,7 +408,7 @@ test('watcher: a create then a delete emit one of each, no rename', async () => 
     fs.writeFileSync(p, 'x');
     await sleep(400);
     fs.unlinkSync(p);
-    const deadline = Date.now() + 2000;
+    const deadline = Date.now() + 4500;
     while ((!events.some((event) => event.kind === 'create')
       || !events.some((event) => event.kind === 'delete')) && Date.now() < deadline) await sleep(10);
     const kinds = events.map((e) => e.kind);

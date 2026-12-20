@@ -77,7 +77,7 @@ export const RENAMER_KNOWN_MAX = 50000;
  * Filesystem notifications can be delayed by Windows scheduling under load.
  * Keep both rename halves alive long enough to pair without leaking create+delete.
  */
-const RENAME_PAIR_WINDOW_MS = 1000;
+const RENAME_PAIR_WINDOW_MS = 2000;
 const ARRIVAL_HOLD_MS = RENAME_PAIR_WINDOW_MS;
 
 export class RenamePairer {
