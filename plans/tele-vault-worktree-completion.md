@@ -230,6 +230,17 @@ Estado desta rodada: **implementação e regressões locais validadas; commits d
 A alteração reforça a regra de segurança: sem testemunha durável das partes substituídas, o PUT não pode confirmar a substituição. Não foi alterado código de produção nesta rodada; a implementação fail-closed já estava em `808d954`. Sem push/merge.
 
 
+## Atualização — 20/12/2026 (estabilização dos testes do scanner periódico CFAPI)
+
+- [x] Corrigida a janela temporal do teste de lifecycle: o relógio injetado (`now`) fica determinístico e posterior ao `mtime` do arquivo, evitando que o evento sintético seja descartado pela deduplicação de eventos recentes.
+- [x] O teste do worker de disco injeta `watch()` inerte porque aciona explicitamente o scanner periódico; isso remove a corrida com um evento nativo de `fs.watch` e mantém o teste focado no caminho periódico.
+- [x] `node --test apps/desktop/tests/cfapi-periodic-scan.test.js`: 10/10 PASS; repetido cinco vezes consecutivas, 50/50 execuções de teste PASS.
+- [x] `npm run check`, `npm run compile` e `git diff --check`: exit 0.
+- [x] Alteração limitada a testes; nenhuma implementação de produção ou comportamento CFAPI foi alterado.
+- [ ] E2E real de CFAPI em SyncRoot Windows isolado continua pendente (`TELEVAULT_CFAPI_E2E=1`); estes testes usam lifecycle, worker e sidecar fakes.
+
+Resultado: a cobertura local do scanner periódico fica menos sujeita a relógio e watcher do host. Isso não substitui o E2E nativo de Cloud Files API. Sem push/merge.
+
 ## Atualização — 20/12/2026 (E2E de crash do PUT entre commit do índice e limpeza do checkpoint)
 
 - [x] Adicionado `apps/desktop/tests/put-crash-process-e2e.test.js`: processo filho executa PUT HTTP real pelo `DriveServer`, com armazenamento Telegram fake e persistência real em disco.

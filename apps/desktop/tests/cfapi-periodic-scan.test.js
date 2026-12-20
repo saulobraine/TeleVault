@@ -84,9 +84,11 @@ test('periodic scan: candidato usa lifecycle/bridge normal e chega ao upload fak
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-periodic-lifecycle-')).replace(/\\/g, '/');
   const target = path.join(root, 'new.txt');
   fs.writeFileSync(target, 'periodic payload');
+  const eventAt = fs.statSync(target).mtimeMs + 10;
   const uploads = [];
   const lifecycle = new CfApiLifecycle({
     syncRootPath: root,
+    now: () => eventAt,
     fs: {
       exists: fs.existsSync,
       stat: (p) => fs.statSync(p),
@@ -110,6 +112,7 @@ test('periodic scan: candidato usa lifecycle/bridge normal e chega ao upload fak
   lifecycle.start();
   const { instance } = scanner({
     syncRootPath: root,
+    now: () => eventAt,
     scan: async () => [file('new.txt', {
       size: fs.statSync(target).size,
       mtimeMs: fs.statSync(target).mtimeMs,
@@ -147,6 +150,13 @@ test('scan worker + sidecar metadata finds new root/subfolder files and lifecycl
     },
     placeholders: { async setInSyncState() {} },
     isPlaceholder: async () => false,
+    // This test drives the periodic scanner explicitly; a native fs.watch event
+    // would race the synthetic dispatch and exercise the watcher path instead.
+    watcherFsOps: {
+      watch: () => ({ close() {} }),
+      readdirSync: fs.readdirSync,
+      statSync: fs.statSync,
+    },
     log: () => {},
   });
   t.after(async () => { await lifecycle.stop(); rmrfRetry(root); });
