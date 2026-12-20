@@ -438,6 +438,61 @@ for (const id of ['button-18', 'button-20']) {
     });
 }
 
+const f1InputMappings = [
+  { id: 'input-9', label: 'Selecionar pasta Dev', type: 'table-selection', production: 'renderFileTableRows', control: 'data-select-path', role: 'checkbox' },
+  { id: 'input-10', label: 'Selecionar Contratos_Criptografados_Q1.pdf', type: 'table-selection', production: 'renderFileTableRows', control: 'data-select-path', role: 'checkbox' },
+  { id: 'input-11', label: 'Selecionar Demo_Arquitetura_ZeroCopy.mp4', type: 'table-selection', production: 'renderFileTableRows', control: 'data-select-path', role: 'checkbox' },
+  { id: 'input-12', label: 'Selecionar nota-fiscal-dez.pdf', type: 'table-selection', production: 'renderFileTableRows', control: 'data-select-path', role: 'checkbox' },
+  { id: 'input-13', label: 'Selecionar pasta Dev na grade', type: 'grid-selection', production: 'renderFileGridCards', control: 'data-select-path', role: 'checkbox' },
+  { id: 'input-14', label: 'Selecionar print-tela.png', type: 'grid-selection', production: 'renderFileGridCards', control: 'data-select-path', role: 'checkbox' },
+  { id: 'input-15', label: 'Selecionar demo-cfapi.mp4', type: 'grid-selection', production: 'renderFileGridCards', control: 'data-select-path', role: 'checkbox' },
+  { id: 'input-16', label: 'Selecionar nota-fiscal-dez.pdf na grade', type: 'grid-selection', production: 'renderFileGridCards', control: 'data-select-path', role: 'checkbox' },
+  { id: 'input-18', label: 'Criar novo canal', type: 'wizard-radio', production: 'FilesView._bindToolbar', control: 'wizard-channel-new-radio', role: 'radio' },
+  { id: 'input-19', label: 'Usar canal existente', type: 'wizard-radio', production: 'FilesView._bindToolbar', control: 'wizard-channel-existing-radio', role: 'radio' },
+  { id: 'input-20', label: 'Online-only (placeholders)', type: 'wizard-radio', production: 'FilesView._bindToolbar', control: 'wizard-mode-placeholders-radio', role: 'radio' },
+  { id: 'input-21', label: 'Materializar tudo', type: 'wizard-radio', production: 'FilesView._bindToolbar', control: 'wizard-mode-materialize-radio', role: 'radio' },
+];
+
+for (const item of f1InputMappings) {
+  add('drive-sync-navigation-f1', item.id,
+    `O controle semântico "${item.label}" está identificado no protótipo e corresponde ao controle dinâmico de produção ${item.control}; seleção é tratada por FilesView e os radios recalculam o assistente.`,
+    (spec, control) => {
+      spec.purpose = item.role === 'checkbox'
+        ? `Selecionar o item "${item.label.replace(/^Selecionar /, '')}" para operações em lote.`
+        : `Escolher a opção "${item.label}" no assistente de pasta sincronizada.`;
+      spec.expectedBehavior = item.role === 'checkbox'
+        ? 'Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote.'
+        : 'Atualiza a opção do grupo correspondente e recalcula imediatamente a prévia/validação do assistente.';
+      spec.stateChanges = item.role === 'checkbox'
+        ? ['FilesView._selectedPaths atualizado para o caminho do item.']
+        : ['A seleção do assistente é atualizada e _refreshFolderWizard recalcula o estado.'];
+      spec.accessibility = { ...record(spec.accessibility), role: item.role, accessibleName: item.label, keyboardAccessible: true };
+      spec.productionMapping = item.role === 'checkbox'
+        ? { module: 'renderer/modules/files-renderers.ts', method: item.production, helper: 'buildSelectCheckbox', dataAttribute: 'data-select-path', callback: 'FilesView._toggleSelection' }
+        : { module: 'renderer/modules/files-view.ts', method: 'FilesView._bindToolbar', control: item.control, event: 'change', delegatedMethod: 'FilesView._refreshFolderWizard' };
+      spec.testability = { ...record(spec.testability), automationId: item.role === 'checkbox' ? 'data-select-path' : item.control, recommendedAssertions: item.role === 'checkbox'
+        ? ['Checkbox tem aria-label derivado do nome do item.', 'Change atualiza _selectedPaths e a barra de seleção.', 'O mesmo helper é usado pela lista e pela grade.']
+        : ['Radio registra listener change.', 'Alterar a opção chama _refreshFolderWizard.', 'A prévia reflete a escolha do grupo.'] };
+      control.label = item.label;
+      control.acao = item.role === 'checkbox' ? `Selecionar ${item.label.replace(/^Selecionar /, '')}` : `Escolher ${item.label}`;
+      control.ambiguities = [];
+      const evidence = Array.isArray(control.evidence) ? control.evidence as JsonRecord[] : [];
+      evidence.push({ source: 'renderer/modules/files-renderers.ts + renderer/modules/files-view.ts', type: 'PRODUCTION', description: item.role === 'checkbox'
+        ? `buildSelectCheckbox em ${item.production} define data-select-path, aria-label e encaminha change para FilesView._toggleSelection.`
+        : `FilesView._bindToolbar registra change em #${item.control} e chama _refreshFolderWizard.` });
+      control.evidence = evidence;
+    });
+}
+
+add('opcoes', 'input-27',
+  'O campo de senha mestra atual é editável e semanticamente identificado por #inpVaultCurrentPassword, com label associado; VaultView._changePassword lê o valor e o envia junto com a nova senha pelo IPC vaultTrocarSenha.',
+  (spec) => {
+    spec.expectedBehavior = 'Permite digitar a senha mestra atual, mantém o valor como password/autocomplete=current-password e fornece o valor a VaultView._changePassword para validação antes da troca de senha.';
+    spec.accessibility = { ...record(spec.accessibility), role: 'textbox', accessibleName: 'Senha mestra atual', keyboardAccessible: true };
+    spec.productionMapping = { module: 'renderer/modules/vault-view.ts', method: 'VaultView._changePassword', control: 'inpVaultCurrentPassword', ipcChannel: 'vaultTrocarSenha' };
+    spec.testability = { ...record(spec.testability), automationId: 'inpVaultCurrentPassword', recommendedAssertions: ['Campo editável com type=password.', 'Label associado ao id inpVaultCurrentPassword.', 'VaultView._changePassword envia o valor atual pelo IPC vaultTrocarSenha.'] };
+  });
+
 const byScreen = new Map<string, JsonRecord[]>();
 for (const item of reconciliations) {
   const list = byScreen.get(item.screen) || [];
@@ -481,7 +536,7 @@ for (const entry of fs.readdirSync(PROTOTYPES, { withFileTypes: true }).filter((
   const controls = Array.isArray(document.controls) ? document.controls as JsonRecord[] : [];
   totalResolved += controls.filter((control) => record(control.resolution).decision === 'production-source-of-truth').length;
 }
-if (totalResolved !== 113) throw new Error(`Expected 113 evidence-backed reconciliations, found ${totalResolved}.`);
-console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/113 total); the unresolved 2FA help destination remains untouched.`);
+if (totalResolved !== 126) throw new Error(`Expected 126 evidence-backed reconciliations, found ${totalResolved}.`);
+console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/126 total); the unresolved 2FA help destination remains untouched.`);
 
 export {};

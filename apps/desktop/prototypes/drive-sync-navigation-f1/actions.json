@@ -916,17 +916,17 @@
     },
     {
       "id": "input-9",
-      "label": "[input-9]",
+      "label": "Selecionar pasta Dev",
       "tipo": "input",
       "papel": "secundária",
-      "acao": "Inserir/selecionar [input-9]",
+      "acao": "Selecionar pasta Dev",
       "estado": "habilitado",
       "confirmacao": null,
       "toast": null,
       "atalho": null,
       "observacoes": "Controle interativo extraído do DOM do protótipo",
       "functionalSpec": {
-        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-9)",
+        "purpose": "Selecionar o item \"pasta Dev\" para operações em lote.",
         "preconditions": [
           "Superfície ativa no desktop TeleVault"
         ],
@@ -935,9 +935,9 @@
           "keyboard": "Space / Tab",
           "mouse": "click"
         },
-        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-9)",
+        "expectedBehavior": "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a '[input-9]'"
+          "FilesView._selectedPaths atualizado para o caminho do item."
         ],
         "navigation": null,
         "feedback": {
@@ -957,32 +957,43 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "input",
-          "accessibleName": "[input-9]",
+          "role": "checkbox",
+          "accessibleName": "Selecionar pasta Dev",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "input-9",
+          "automationId": "data-select-path",
           "recommendedAssertions": [
-            "Elemento 'input-9' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-renderers.ts",
+          "method": "renderFileTableRows",
+          "helper": "buildSelectCheckbox",
+          "dataAttribute": "data-select-path",
+          "callback": "FilesView._toggleSelection"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
           "type": "PROTOTYPE",
           "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "renderer/modules/files-renderers.ts + renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "buildSelectCheckbox em renderFileTableRows define data-select-path, aria-label e encaminha change para FilesView._toggleSelection."
         }
       ],
-      "ambiguities": [
-        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
-      ],
+      "ambiguities": [],
       "productionMapping": {
         "status": "unresolved",
         "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
@@ -991,7 +1002,7 @@
       "testCases": [
         {
           "id": "TC-drive-sync-navigation-f1-input-9",
-          "title": "[input-9] — validar acionamento e feedback",
+          "title": "Selecionar pasta Dev — validar seleção acessível",
           "type": "functional",
           "priority": "medium",
           "preconditions": [
@@ -999,37 +1010,43 @@
             "Sessão autenticada e cofre desbloqueado quando aplicável"
           ],
           "steps": [
-            "Localizar controle '[input-9]'",
-            "Alterar valor/seleção do campo"
+            "Localizar o checkbox semântico no modo lista/grade.",
+            "Alterar a seleção via teclado ou clique.",
+            "Verificar o estado de seleção e a barra de ações em lote."
           ],
           "expectedResults": [
-            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-9)",
-            "Atualiza estado/UI sem erros"
+            "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote."
           ],
           "assertions": [
-            "Elemento 'input-9' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "automationStatus": "ready",
           "evidence": [
             "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle semântico \"Selecionar pasta Dev\" está identificado no protótipo e corresponde ao controle dinâmico de produção data-select-path; seleção é tratada por FilesView e os radios recalculam o assistente.",
+        "resolvedAt": "2026-12-20T03:45:28.284Z"
+      }
     },
     {
       "id": "input-10",
-      "label": "[input-10]",
+      "label": "Selecionar Contratos_Criptografados_Q1.pdf",
       "tipo": "input",
       "papel": "secundária",
-      "acao": "Inserir/selecionar [input-10]",
+      "acao": "Selecionar Contratos_Criptografados_Q1.pdf",
       "estado": "habilitado",
       "confirmacao": null,
       "toast": null,
       "atalho": null,
       "observacoes": "Controle interativo extraído do DOM do protótipo",
       "functionalSpec": {
-        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-10)",
+        "purpose": "Selecionar o item \"Contratos_Criptografados_Q1.pdf\" para operações em lote.",
         "preconditions": [
           "Superfície ativa no desktop TeleVault"
         ],
@@ -1038,9 +1055,9 @@
           "keyboard": "Space / Tab",
           "mouse": "click"
         },
-        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-10)",
+        "expectedBehavior": "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a '[input-10]'"
+          "FilesView._selectedPaths atualizado para o caminho do item."
         ],
         "navigation": null,
         "feedback": {
@@ -1060,32 +1077,43 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "input",
-          "accessibleName": "[input-10]",
+          "role": "checkbox",
+          "accessibleName": "Selecionar Contratos_Criptografados_Q1.pdf",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "input-10",
+          "automationId": "data-select-path",
           "recommendedAssertions": [
-            "Elemento 'input-10' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-renderers.ts",
+          "method": "renderFileTableRows",
+          "helper": "buildSelectCheckbox",
+          "dataAttribute": "data-select-path",
+          "callback": "FilesView._toggleSelection"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
           "type": "PROTOTYPE",
           "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "renderer/modules/files-renderers.ts + renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "buildSelectCheckbox em renderFileTableRows define data-select-path, aria-label e encaminha change para FilesView._toggleSelection."
         }
       ],
-      "ambiguities": [
-        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
-      ],
+      "ambiguities": [],
       "productionMapping": {
         "status": "unresolved",
         "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
@@ -1094,7 +1122,7 @@
       "testCases": [
         {
           "id": "TC-drive-sync-navigation-f1-input-10",
-          "title": "[input-10] — validar acionamento e feedback",
+          "title": "Selecionar Contratos_Criptografados_Q1.pdf — validar seleção acessível",
           "type": "functional",
           "priority": "medium",
           "preconditions": [
@@ -1102,37 +1130,43 @@
             "Sessão autenticada e cofre desbloqueado quando aplicável"
           ],
           "steps": [
-            "Localizar controle '[input-10]'",
-            "Alterar valor/seleção do campo"
+            "Localizar o checkbox semântico no modo lista/grade.",
+            "Alterar a seleção via teclado ou clique.",
+            "Verificar o estado de seleção e a barra de ações em lote."
           ],
           "expectedResults": [
-            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-10)",
-            "Atualiza estado/UI sem erros"
+            "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote."
           ],
           "assertions": [
-            "Elemento 'input-10' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "automationStatus": "ready",
           "evidence": [
             "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle semântico \"Selecionar Contratos_Criptografados_Q1.pdf\" está identificado no protótipo e corresponde ao controle dinâmico de produção data-select-path; seleção é tratada por FilesView e os radios recalculam o assistente.",
+        "resolvedAt": "2026-12-20T03:45:28.285Z"
+      }
     },
     {
       "id": "input-11",
-      "label": "[input-11]",
+      "label": "Selecionar Demo_Arquitetura_ZeroCopy.mp4",
       "tipo": "input",
       "papel": "secundária",
-      "acao": "Inserir/selecionar [input-11]",
+      "acao": "Selecionar Demo_Arquitetura_ZeroCopy.mp4",
       "estado": "habilitado",
       "confirmacao": null,
       "toast": null,
       "atalho": null,
       "observacoes": "Controle interativo extraído do DOM do protótipo",
       "functionalSpec": {
-        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-11)",
+        "purpose": "Selecionar o item \"Demo_Arquitetura_ZeroCopy.mp4\" para operações em lote.",
         "preconditions": [
           "Superfície ativa no desktop TeleVault"
         ],
@@ -1141,9 +1175,9 @@
           "keyboard": "Space / Tab",
           "mouse": "click"
         },
-        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-11)",
+        "expectedBehavior": "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a '[input-11]'"
+          "FilesView._selectedPaths atualizado para o caminho do item."
         ],
         "navigation": null,
         "feedback": {
@@ -1163,32 +1197,43 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "input",
-          "accessibleName": "[input-11]",
+          "role": "checkbox",
+          "accessibleName": "Selecionar Demo_Arquitetura_ZeroCopy.mp4",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "input-11",
+          "automationId": "data-select-path",
           "recommendedAssertions": [
-            "Elemento 'input-11' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-renderers.ts",
+          "method": "renderFileTableRows",
+          "helper": "buildSelectCheckbox",
+          "dataAttribute": "data-select-path",
+          "callback": "FilesView._toggleSelection"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
           "type": "PROTOTYPE",
           "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "renderer/modules/files-renderers.ts + renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "buildSelectCheckbox em renderFileTableRows define data-select-path, aria-label e encaminha change para FilesView._toggleSelection."
         }
       ],
-      "ambiguities": [
-        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
-      ],
+      "ambiguities": [],
       "productionMapping": {
         "status": "unresolved",
         "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
@@ -1197,7 +1242,7 @@
       "testCases": [
         {
           "id": "TC-drive-sync-navigation-f1-input-11",
-          "title": "[input-11] — validar acionamento e feedback",
+          "title": "Selecionar Demo_Arquitetura_ZeroCopy.mp4 — validar seleção acessível",
           "type": "functional",
           "priority": "medium",
           "preconditions": [
@@ -1205,37 +1250,43 @@
             "Sessão autenticada e cofre desbloqueado quando aplicável"
           ],
           "steps": [
-            "Localizar controle '[input-11]'",
-            "Alterar valor/seleção do campo"
+            "Localizar o checkbox semântico no modo lista/grade.",
+            "Alterar a seleção via teclado ou clique.",
+            "Verificar o estado de seleção e a barra de ações em lote."
           ],
           "expectedResults": [
-            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-11)",
-            "Atualiza estado/UI sem erros"
+            "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote."
           ],
           "assertions": [
-            "Elemento 'input-11' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "automationStatus": "ready",
           "evidence": [
             "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle semântico \"Selecionar Demo_Arquitetura_ZeroCopy.mp4\" está identificado no protótipo e corresponde ao controle dinâmico de produção data-select-path; seleção é tratada por FilesView e os radios recalculam o assistente.",
+        "resolvedAt": "2026-12-20T03:45:28.285Z"
+      }
     },
     {
       "id": "input-12",
-      "label": "[input-12]",
+      "label": "Selecionar nota-fiscal-dez.pdf",
       "tipo": "input",
       "papel": "secundária",
-      "acao": "Inserir/selecionar [input-12]",
+      "acao": "Selecionar nota-fiscal-dez.pdf",
       "estado": "habilitado",
       "confirmacao": null,
       "toast": null,
       "atalho": null,
       "observacoes": "Controle interativo extraído do DOM do protótipo",
       "functionalSpec": {
-        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-12)",
+        "purpose": "Selecionar o item \"nota-fiscal-dez.pdf\" para operações em lote.",
         "preconditions": [
           "Superfície ativa no desktop TeleVault"
         ],
@@ -1244,9 +1295,9 @@
           "keyboard": "Space / Tab",
           "mouse": "click"
         },
-        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-12)",
+        "expectedBehavior": "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a '[input-12]'"
+          "FilesView._selectedPaths atualizado para o caminho do item."
         ],
         "navigation": null,
         "feedback": {
@@ -1266,32 +1317,43 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "input",
-          "accessibleName": "[input-12]",
+          "role": "checkbox",
+          "accessibleName": "Selecionar nota-fiscal-dez.pdf",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "input-12",
+          "automationId": "data-select-path",
           "recommendedAssertions": [
-            "Elemento 'input-12' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-renderers.ts",
+          "method": "renderFileTableRows",
+          "helper": "buildSelectCheckbox",
+          "dataAttribute": "data-select-path",
+          "callback": "FilesView._toggleSelection"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
           "type": "PROTOTYPE",
           "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "renderer/modules/files-renderers.ts + renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "buildSelectCheckbox em renderFileTableRows define data-select-path, aria-label e encaminha change para FilesView._toggleSelection."
         }
       ],
-      "ambiguities": [
-        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
-      ],
+      "ambiguities": [],
       "productionMapping": {
         "status": "unresolved",
         "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
@@ -1300,7 +1362,7 @@
       "testCases": [
         {
           "id": "TC-drive-sync-navigation-f1-input-12",
-          "title": "[input-12] — validar acionamento e feedback",
+          "title": "Selecionar nota-fiscal-dez.pdf — validar seleção acessível",
           "type": "functional",
           "priority": "medium",
           "preconditions": [
@@ -1308,37 +1370,43 @@
             "Sessão autenticada e cofre desbloqueado quando aplicável"
           ],
           "steps": [
-            "Localizar controle '[input-12]'",
-            "Alterar valor/seleção do campo"
+            "Localizar o checkbox semântico no modo lista/grade.",
+            "Alterar a seleção via teclado ou clique.",
+            "Verificar o estado de seleção e a barra de ações em lote."
           ],
           "expectedResults": [
-            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-12)",
-            "Atualiza estado/UI sem erros"
+            "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote."
           ],
           "assertions": [
-            "Elemento 'input-12' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "automationStatus": "ready",
           "evidence": [
             "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle semântico \"Selecionar nota-fiscal-dez.pdf\" está identificado no protótipo e corresponde ao controle dinâmico de produção data-select-path; seleção é tratada por FilesView e os radios recalculam o assistente.",
+        "resolvedAt": "2026-12-20T03:45:28.285Z"
+      }
     },
     {
       "id": "input-13",
-      "label": "[input-13]",
+      "label": "Selecionar pasta Dev na grade",
       "tipo": "input",
       "papel": "secundária",
-      "acao": "Inserir/selecionar [input-13]",
+      "acao": "Selecionar pasta Dev na grade",
       "estado": "habilitado",
       "confirmacao": null,
       "toast": null,
       "atalho": null,
       "observacoes": "Controle interativo extraído do DOM do protótipo",
       "functionalSpec": {
-        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-13)",
+        "purpose": "Selecionar o item \"pasta Dev na grade\" para operações em lote.",
         "preconditions": [
           "Superfície ativa no desktop TeleVault"
         ],
@@ -1347,9 +1415,9 @@
           "keyboard": "Space / Tab",
           "mouse": "click"
         },
-        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-13)",
+        "expectedBehavior": "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a '[input-13]'"
+          "FilesView._selectedPaths atualizado para o caminho do item."
         ],
         "navigation": null,
         "feedback": {
@@ -1369,32 +1437,43 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "input",
-          "accessibleName": "[input-13]",
+          "role": "checkbox",
+          "accessibleName": "Selecionar pasta Dev na grade",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "input-13",
+          "automationId": "data-select-path",
           "recommendedAssertions": [
-            "Elemento 'input-13' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-renderers.ts",
+          "method": "renderFileGridCards",
+          "helper": "buildSelectCheckbox",
+          "dataAttribute": "data-select-path",
+          "callback": "FilesView._toggleSelection"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
           "type": "PROTOTYPE",
           "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "renderer/modules/files-renderers.ts + renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "buildSelectCheckbox em renderFileGridCards define data-select-path, aria-label e encaminha change para FilesView._toggleSelection."
         }
       ],
-      "ambiguities": [
-        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
-      ],
+      "ambiguities": [],
       "productionMapping": {
         "status": "unresolved",
         "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
@@ -1403,7 +1482,7 @@
       "testCases": [
         {
           "id": "TC-drive-sync-navigation-f1-input-13",
-          "title": "[input-13] — validar acionamento e feedback",
+          "title": "Selecionar pasta Dev na grade — validar seleção acessível",
           "type": "functional",
           "priority": "medium",
           "preconditions": [
@@ -1411,37 +1490,43 @@
             "Sessão autenticada e cofre desbloqueado quando aplicável"
           ],
           "steps": [
-            "Localizar controle '[input-13]'",
-            "Alterar valor/seleção do campo"
+            "Localizar o checkbox semântico no modo lista/grade.",
+            "Alterar a seleção via teclado ou clique.",
+            "Verificar o estado de seleção e a barra de ações em lote."
           ],
           "expectedResults": [
-            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-13)",
-            "Atualiza estado/UI sem erros"
+            "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote."
           ],
           "assertions": [
-            "Elemento 'input-13' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "automationStatus": "ready",
           "evidence": [
             "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle semântico \"Selecionar pasta Dev na grade\" está identificado no protótipo e corresponde ao controle dinâmico de produção data-select-path; seleção é tratada por FilesView e os radios recalculam o assistente.",
+        "resolvedAt": "2026-12-20T03:45:28.285Z"
+      }
     },
     {
       "id": "input-14",
-      "label": "[input-14]",
+      "label": "Selecionar print-tela.png",
       "tipo": "input",
       "papel": "secundária",
-      "acao": "Inserir/selecionar [input-14]",
+      "acao": "Selecionar print-tela.png",
       "estado": "habilitado",
       "confirmacao": null,
       "toast": null,
       "atalho": null,
       "observacoes": "Controle interativo extraído do DOM do protótipo",
       "functionalSpec": {
-        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-14)",
+        "purpose": "Selecionar o item \"print-tela.png\" para operações em lote.",
         "preconditions": [
           "Superfície ativa no desktop TeleVault"
         ],
@@ -1450,9 +1535,9 @@
           "keyboard": "Space / Tab",
           "mouse": "click"
         },
-        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-14)",
+        "expectedBehavior": "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a '[input-14]'"
+          "FilesView._selectedPaths atualizado para o caminho do item."
         ],
         "navigation": null,
         "feedback": {
@@ -1472,32 +1557,43 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "input",
-          "accessibleName": "[input-14]",
+          "role": "checkbox",
+          "accessibleName": "Selecionar print-tela.png",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "input-14",
+          "automationId": "data-select-path",
           "recommendedAssertions": [
-            "Elemento 'input-14' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-renderers.ts",
+          "method": "renderFileGridCards",
+          "helper": "buildSelectCheckbox",
+          "dataAttribute": "data-select-path",
+          "callback": "FilesView._toggleSelection"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
           "type": "PROTOTYPE",
           "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "renderer/modules/files-renderers.ts + renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "buildSelectCheckbox em renderFileGridCards define data-select-path, aria-label e encaminha change para FilesView._toggleSelection."
         }
       ],
-      "ambiguities": [
-        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
-      ],
+      "ambiguities": [],
       "productionMapping": {
         "status": "unresolved",
         "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
@@ -1506,7 +1602,7 @@
       "testCases": [
         {
           "id": "TC-drive-sync-navigation-f1-input-14",
-          "title": "[input-14] — validar acionamento e feedback",
+          "title": "Selecionar print-tela.png — validar seleção acessível",
           "type": "functional",
           "priority": "medium",
           "preconditions": [
@@ -1514,37 +1610,43 @@
             "Sessão autenticada e cofre desbloqueado quando aplicável"
           ],
           "steps": [
-            "Localizar controle '[input-14]'",
-            "Alterar valor/seleção do campo"
+            "Localizar o checkbox semântico no modo lista/grade.",
+            "Alterar a seleção via teclado ou clique.",
+            "Verificar o estado de seleção e a barra de ações em lote."
           ],
           "expectedResults": [
-            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-14)",
-            "Atualiza estado/UI sem erros"
+            "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote."
           ],
           "assertions": [
-            "Elemento 'input-14' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "automationStatus": "ready",
           "evidence": [
             "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle semântico \"Selecionar print-tela.png\" está identificado no protótipo e corresponde ao controle dinâmico de produção data-select-path; seleção é tratada por FilesView e os radios recalculam o assistente.",
+        "resolvedAt": "2026-12-20T03:45:28.285Z"
+      }
     },
     {
       "id": "input-15",
-      "label": "[input-15]",
+      "label": "Selecionar demo-cfapi.mp4",
       "tipo": "input",
       "papel": "secundária",
-      "acao": "Inserir/selecionar [input-15]",
+      "acao": "Selecionar demo-cfapi.mp4",
       "estado": "habilitado",
       "confirmacao": null,
       "toast": null,
       "atalho": null,
       "observacoes": "Controle interativo extraído do DOM do protótipo",
       "functionalSpec": {
-        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-15)",
+        "purpose": "Selecionar o item \"demo-cfapi.mp4\" para operações em lote.",
         "preconditions": [
           "Superfície ativa no desktop TeleVault"
         ],
@@ -1553,9 +1655,9 @@
           "keyboard": "Space / Tab",
           "mouse": "click"
         },
-        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-15)",
+        "expectedBehavior": "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a '[input-15]'"
+          "FilesView._selectedPaths atualizado para o caminho do item."
         ],
         "navigation": null,
         "feedback": {
@@ -1575,32 +1677,43 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "input",
-          "accessibleName": "[input-15]",
+          "role": "checkbox",
+          "accessibleName": "Selecionar demo-cfapi.mp4",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "input-15",
+          "automationId": "data-select-path",
           "recommendedAssertions": [
-            "Elemento 'input-15' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-renderers.ts",
+          "method": "renderFileGridCards",
+          "helper": "buildSelectCheckbox",
+          "dataAttribute": "data-select-path",
+          "callback": "FilesView._toggleSelection"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
           "type": "PROTOTYPE",
           "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "renderer/modules/files-renderers.ts + renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "buildSelectCheckbox em renderFileGridCards define data-select-path, aria-label e encaminha change para FilesView._toggleSelection."
         }
       ],
-      "ambiguities": [
-        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
-      ],
+      "ambiguities": [],
       "productionMapping": {
         "status": "unresolved",
         "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
@@ -1609,7 +1722,7 @@
       "testCases": [
         {
           "id": "TC-drive-sync-navigation-f1-input-15",
-          "title": "[input-15] — validar acionamento e feedback",
+          "title": "Selecionar demo-cfapi.mp4 — validar seleção acessível",
           "type": "functional",
           "priority": "medium",
           "preconditions": [
@@ -1617,37 +1730,43 @@
             "Sessão autenticada e cofre desbloqueado quando aplicável"
           ],
           "steps": [
-            "Localizar controle '[input-15]'",
-            "Alterar valor/seleção do campo"
+            "Localizar o checkbox semântico no modo lista/grade.",
+            "Alterar a seleção via teclado ou clique.",
+            "Verificar o estado de seleção e a barra de ações em lote."
           ],
           "expectedResults": [
-            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-15)",
-            "Atualiza estado/UI sem erros"
+            "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote."
           ],
           "assertions": [
-            "Elemento 'input-15' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "automationStatus": "ready",
           "evidence": [
             "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle semântico \"Selecionar demo-cfapi.mp4\" está identificado no protótipo e corresponde ao controle dinâmico de produção data-select-path; seleção é tratada por FilesView e os radios recalculam o assistente.",
+        "resolvedAt": "2026-12-20T03:45:28.285Z"
+      }
     },
     {
       "id": "input-16",
-      "label": "[input-16]",
+      "label": "Selecionar nota-fiscal-dez.pdf na grade",
       "tipo": "input",
       "papel": "secundária",
-      "acao": "Inserir/selecionar [input-16]",
+      "acao": "Selecionar nota-fiscal-dez.pdf na grade",
       "estado": "habilitado",
       "confirmacao": null,
       "toast": null,
       "atalho": null,
       "observacoes": "Controle interativo extraído do DOM do protótipo",
       "functionalSpec": {
-        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-16)",
+        "purpose": "Selecionar o item \"nota-fiscal-dez.pdf na grade\" para operações em lote.",
         "preconditions": [
           "Superfície ativa no desktop TeleVault"
         ],
@@ -1656,9 +1775,9 @@
           "keyboard": "Space / Tab",
           "mouse": "click"
         },
-        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-16)",
+        "expectedBehavior": "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a '[input-16]'"
+          "FilesView._selectedPaths atualizado para o caminho do item."
         ],
         "navigation": null,
         "feedback": {
@@ -1678,32 +1797,43 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "input",
-          "accessibleName": "[input-16]",
+          "role": "checkbox",
+          "accessibleName": "Selecionar nota-fiscal-dez.pdf na grade",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "input-16",
+          "automationId": "data-select-path",
           "recommendedAssertions": [
-            "Elemento 'input-16' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-renderers.ts",
+          "method": "renderFileGridCards",
+          "helper": "buildSelectCheckbox",
+          "dataAttribute": "data-select-path",
+          "callback": "FilesView._toggleSelection"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
           "type": "PROTOTYPE",
           "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "renderer/modules/files-renderers.ts + renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "buildSelectCheckbox em renderFileGridCards define data-select-path, aria-label e encaminha change para FilesView._toggleSelection."
         }
       ],
-      "ambiguities": [
-        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
-      ],
+      "ambiguities": [],
       "productionMapping": {
         "status": "unresolved",
         "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
@@ -1712,7 +1842,7 @@
       "testCases": [
         {
           "id": "TC-drive-sync-navigation-f1-input-16",
-          "title": "[input-16] — validar acionamento e feedback",
+          "title": "Selecionar nota-fiscal-dez.pdf na grade — validar seleção acessível",
           "type": "functional",
           "priority": "medium",
           "preconditions": [
@@ -1720,23 +1850,29 @@
             "Sessão autenticada e cofre desbloqueado quando aplicável"
           ],
           "steps": [
-            "Localizar controle '[input-16]'",
-            "Alterar valor/seleção do campo"
+            "Localizar o checkbox semântico no modo lista/grade.",
+            "Alterar a seleção via teclado ou clique.",
+            "Verificar o estado de seleção e a barra de ações em lote."
           ],
           "expectedResults": [
-            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-16)",
-            "Atualiza estado/UI sem erros"
+            "Atualiza a seleção múltipla do item, sincroniza o estado entre lista/grade e atualiza a barra de ações em lote."
           ],
           "assertions": [
-            "Elemento 'input-16' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Checkbox tem aria-label derivado do nome do item.",
+            "Change atualiza _selectedPaths e a barra de seleção.",
+            "O mesmo helper é usado pela lista e pela grade."
           ],
           "automationStatus": "ready",
           "evidence": [
             "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle semântico \"Selecionar nota-fiscal-dez.pdf na grade\" está identificado no protótipo e corresponde ao controle dinâmico de produção data-select-path; seleção é tratada por FilesView e os radios recalculam o assistente.",
+        "resolvedAt": "2026-12-20T03:45:28.285Z"
+      }
     },
     {
       "id": "button-17",
@@ -1851,17 +1987,17 @@
     },
     {
       "id": "input-18",
-      "label": "[input-18]",
+      "label": "Criar novo canal",
       "tipo": "input",
       "papel": "secundária",
-      "acao": "Inserir/selecionar [input-18]",
+      "acao": "Escolher Criar novo canal",
       "estado": "habilitado",
       "confirmacao": null,
       "toast": null,
       "atalho": null,
       "observacoes": "Controle interativo extraído do DOM do protótipo",
       "functionalSpec": {
-        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-18)",
+        "purpose": "Escolher a opção \"Criar novo canal\" no assistente de pasta sincronizada.",
         "preconditions": [
           "Superfície ativa no desktop TeleVault"
         ],
@@ -1870,9 +2006,9 @@
           "keyboard": "Space / Tab",
           "mouse": "click"
         },
-        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-18)",
+        "expectedBehavior": "Atualiza a opção do grupo correspondente e recalcula imediatamente a prévia/validação do assistente.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a '[input-18]'"
+          "A seleção do assistente é atualizada e _refreshFolderWizard recalcula o estado."
         ],
         "navigation": null,
         "feedback": {
@@ -1892,32 +2028,43 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "input",
-          "accessibleName": "[input-18]",
+          "role": "radio",
+          "accessibleName": "Criar novo canal",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "input-18",
+          "automationId": "wizard-channel-new-radio",
           "recommendedAssertions": [
-            "Elemento 'input-18' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Radio registra listener change.",
+            "Alterar a opção chama _refreshFolderWizard.",
+            "A prévia reflete a escolha do grupo."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-view.ts",
+          "method": "FilesView._bindToolbar",
+          "control": "wizard-channel-new-radio",
+          "event": "change",
+          "delegatedMethod": "FilesView._refreshFolderWizard"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
           "type": "PROTOTYPE",
           "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "renderer/modules/files-renderers.ts + renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "FilesView._bindToolbar registra change em #wizard-channel-new-radio e chama _refreshFolderWizard."
         }
       ],
-      "ambiguities": [
-        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
-      ],
+      "ambiguities": [],
       "productionMapping": {
         "status": "unresolved",
         "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
@@ -1926,7 +2073,7 @@
       "testCases": [
         {
           "id": "TC-drive-sync-navigation-f1-input-18",
-          "title": "[input-18] — validar acionamento e feedback",
+          "title": "Criar novo canal — validar alteração da prévia do assistente",
           "type": "functional",
           "priority": "medium",
           "preconditions": [
@@ -1934,37 +2081,43 @@
             "Sessão autenticada e cofre desbloqueado quando aplicável"
           ],
           "steps": [
-            "Localizar controle '[input-18]'",
-            "Alterar valor/seleção do campo"
+            "Abrir o assistente de pasta sincronizada.",
+            "Alterar a opção do grupo de canal ou modo.",
+            "Verificar a atualização da prévia e das validações."
           ],
           "expectedResults": [
-            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-18)",
-            "Atualiza estado/UI sem erros"
+            "Atualiza a opção do grupo correspondente e recalcula imediatamente a prévia/validação do assistente."
           ],
           "assertions": [
-            "Elemento 'input-18' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Radio registra listener change.",
+            "Alterar a opção chama _refreshFolderWizard.",
+            "A prévia reflete a escolha do grupo."
           ],
           "automationStatus": "ready",
           "evidence": [
             "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle semântico \"Criar novo canal\" está identificado no protótipo e corresponde ao controle dinâmico de produção wizard-channel-new-radio; seleção é tratada por FilesView e os radios recalculam o assistente.",
+        "resolvedAt": "2026-12-20T03:45:28.285Z"
+      }
     },
     {
       "id": "input-19",
-      "label": "[input-19]",
+      "label": "Usar canal existente",
       "tipo": "input",
       "papel": "secundária",
-      "acao": "Inserir/selecionar [input-19]",
+      "acao": "Escolher Usar canal existente",
       "estado": "habilitado",
       "confirmacao": null,
       "toast": null,
       "atalho": null,
       "observacoes": "Controle interativo extraído do DOM do protótipo",
       "functionalSpec": {
-        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-19)",
+        "purpose": "Escolher a opção \"Usar canal existente\" no assistente de pasta sincronizada.",
         "preconditions": [
           "Superfície ativa no desktop TeleVault"
         ],
@@ -1973,9 +2126,9 @@
           "keyboard": "Space / Tab",
           "mouse": "click"
         },
-        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-19)",
+        "expectedBehavior": "Atualiza a opção do grupo correspondente e recalcula imediatamente a prévia/validação do assistente.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a '[input-19]'"
+          "A seleção do assistente é atualizada e _refreshFolderWizard recalcula o estado."
         ],
         "navigation": null,
         "feedback": {
@@ -1995,32 +2148,43 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "input",
-          "accessibleName": "[input-19]",
+          "role": "radio",
+          "accessibleName": "Usar canal existente",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "input-19",
+          "automationId": "wizard-channel-existing-radio",
           "recommendedAssertions": [
-            "Elemento 'input-19' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Radio registra listener change.",
+            "Alterar a opção chama _refreshFolderWizard.",
+            "A prévia reflete a escolha do grupo."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-view.ts",
+          "method": "FilesView._bindToolbar",
+          "control": "wizard-channel-existing-radio",
+          "event": "change",
+          "delegatedMethod": "FilesView._refreshFolderWizard"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
           "type": "PROTOTYPE",
           "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "renderer/modules/files-renderers.ts + renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "FilesView._bindToolbar registra change em #wizard-channel-existing-radio e chama _refreshFolderWizard."
         }
       ],
-      "ambiguities": [
-        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
-      ],
+      "ambiguities": [],
       "productionMapping": {
         "status": "unresolved",
         "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
@@ -2029,7 +2193,7 @@
       "testCases": [
         {
           "id": "TC-drive-sync-navigation-f1-input-19",
-          "title": "[input-19] — validar acionamento e feedback",
+          "title": "Usar canal existente — validar alteração da prévia do assistente",
           "type": "functional",
           "priority": "medium",
           "preconditions": [
@@ -2037,37 +2201,43 @@
             "Sessão autenticada e cofre desbloqueado quando aplicável"
           ],
           "steps": [
-            "Localizar controle '[input-19]'",
-            "Alterar valor/seleção do campo"
+            "Abrir o assistente de pasta sincronizada.",
+            "Alterar a opção do grupo de canal ou modo.",
+            "Verificar a atualização da prévia e das validações."
           ],
           "expectedResults": [
-            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-19)",
-            "Atualiza estado/UI sem erros"
+            "Atualiza a opção do grupo correspondente e recalcula imediatamente a prévia/validação do assistente."
           ],
           "assertions": [
-            "Elemento 'input-19' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Radio registra listener change.",
+            "Alterar a opção chama _refreshFolderWizard.",
+            "A prévia reflete a escolha do grupo."
           ],
           "automationStatus": "ready",
           "evidence": [
             "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle semântico \"Usar canal existente\" está identificado no protótipo e corresponde ao controle dinâmico de produção wizard-channel-existing-radio; seleção é tratada por FilesView e os radios recalculam o assistente.",
+        "resolvedAt": "2026-12-20T03:45:28.285Z"
+      }
     },
     {
       "id": "input-20",
-      "label": "[input-20]",
+      "label": "Online-only (placeholders)",
       "tipo": "input",
       "papel": "secundária",
-      "acao": "Inserir/selecionar [input-20]",
+      "acao": "Escolher Online-only (placeholders)",
       "estado": "habilitado",
       "confirmacao": null,
       "toast": null,
       "atalho": null,
       "observacoes": "Controle interativo extraído do DOM do protótipo",
       "functionalSpec": {
-        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-20)",
+        "purpose": "Escolher a opção \"Online-only (placeholders)\" no assistente de pasta sincronizada.",
         "preconditions": [
           "Superfície ativa no desktop TeleVault"
         ],
@@ -2076,9 +2246,9 @@
           "keyboard": "Space / Tab",
           "mouse": "click"
         },
-        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-20)",
+        "expectedBehavior": "Atualiza a opção do grupo correspondente e recalcula imediatamente a prévia/validação do assistente.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a '[input-20]'"
+          "A seleção do assistente é atualizada e _refreshFolderWizard recalcula o estado."
         ],
         "navigation": null,
         "feedback": {
@@ -2098,32 +2268,43 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "input",
-          "accessibleName": "[input-20]",
+          "role": "radio",
+          "accessibleName": "Online-only (placeholders)",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "input-20",
+          "automationId": "wizard-mode-placeholders-radio",
           "recommendedAssertions": [
-            "Elemento 'input-20' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Radio registra listener change.",
+            "Alterar a opção chama _refreshFolderWizard.",
+            "A prévia reflete a escolha do grupo."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-view.ts",
+          "method": "FilesView._bindToolbar",
+          "control": "wizard-mode-placeholders-radio",
+          "event": "change",
+          "delegatedMethod": "FilesView._refreshFolderWizard"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
           "type": "PROTOTYPE",
           "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "renderer/modules/files-renderers.ts + renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "FilesView._bindToolbar registra change em #wizard-mode-placeholders-radio e chama _refreshFolderWizard."
         }
       ],
-      "ambiguities": [
-        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
-      ],
+      "ambiguities": [],
       "productionMapping": {
         "status": "unresolved",
         "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
@@ -2132,7 +2313,7 @@
       "testCases": [
         {
           "id": "TC-drive-sync-navigation-f1-input-20",
-          "title": "[input-20] — validar acionamento e feedback",
+          "title": "Online-only (placeholders) — validar alteração da prévia do assistente",
           "type": "functional",
           "priority": "medium",
           "preconditions": [
@@ -2140,37 +2321,43 @@
             "Sessão autenticada e cofre desbloqueado quando aplicável"
           ],
           "steps": [
-            "Localizar controle '[input-20]'",
-            "Alterar valor/seleção do campo"
+            "Abrir o assistente de pasta sincronizada.",
+            "Alterar a opção do grupo de canal ou modo.",
+            "Verificar a atualização da prévia e das validações."
           ],
           "expectedResults": [
-            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-20)",
-            "Atualiza estado/UI sem erros"
+            "Atualiza a opção do grupo correspondente e recalcula imediatamente a prévia/validação do assistente."
           ],
           "assertions": [
-            "Elemento 'input-20' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Radio registra listener change.",
+            "Alterar a opção chama _refreshFolderWizard.",
+            "A prévia reflete a escolha do grupo."
           ],
           "automationStatus": "ready",
           "evidence": [
             "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle semântico \"Online-only (placeholders)\" está identificado no protótipo e corresponde ao controle dinâmico de produção wizard-mode-placeholders-radio; seleção é tratada por FilesView e os radios recalculam o assistente.",
+        "resolvedAt": "2026-12-20T03:45:28.285Z"
+      }
     },
     {
       "id": "input-21",
-      "label": "[input-21]",
+      "label": "Materializar tudo",
       "tipo": "input",
       "papel": "secundária",
-      "acao": "Inserir/selecionar [input-21]",
+      "acao": "Escolher Materializar tudo",
       "estado": "habilitado",
       "confirmacao": null,
       "toast": null,
       "atalho": null,
       "observacoes": "Controle interativo extraído do DOM do protótipo",
       "functionalSpec": {
-        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-21)",
+        "purpose": "Escolher a opção \"Materializar tudo\" no assistente de pasta sincronizada.",
         "preconditions": [
           "Superfície ativa no desktop TeleVault"
         ],
@@ -2179,9 +2366,9 @@
           "keyboard": "Space / Tab",
           "mouse": "click"
         },
-        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-21)",
+        "expectedBehavior": "Atualiza a opção do grupo correspondente e recalcula imediatamente a prévia/validação do assistente.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a '[input-21]'"
+          "A seleção do assistente é atualizada e _refreshFolderWizard recalcula o estado."
         ],
         "navigation": null,
         "feedback": {
@@ -2201,32 +2388,43 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "input",
-          "accessibleName": "[input-21]",
+          "role": "radio",
+          "accessibleName": "Materializar tudo",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "input-21",
+          "automationId": "wizard-mode-materialize-radio",
           "recommendedAssertions": [
-            "Elemento 'input-21' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Radio registra listener change.",
+            "Alterar a opção chama _refreshFolderWizard.",
+            "A prévia reflete a escolha do grupo."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-view.ts",
+          "method": "FilesView._bindToolbar",
+          "control": "wizard-mode-materialize-radio",
+          "event": "change",
+          "delegatedMethod": "FilesView._refreshFolderWizard"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
           "type": "PROTOTYPE",
           "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "renderer/modules/files-renderers.ts + renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "FilesView._bindToolbar registra change em #wizard-mode-materialize-radio e chama _refreshFolderWizard."
         }
       ],
-      "ambiguities": [
-        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
-      ],
+      "ambiguities": [],
       "productionMapping": {
         "status": "unresolved",
         "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
@@ -2235,7 +2433,7 @@
       "testCases": [
         {
           "id": "TC-drive-sync-navigation-f1-input-21",
-          "title": "[input-21] — validar acionamento e feedback",
+          "title": "Materializar tudo — validar alteração da prévia do assistente",
           "type": "functional",
           "priority": "medium",
           "preconditions": [
@@ -2243,23 +2441,29 @@
             "Sessão autenticada e cofre desbloqueado quando aplicável"
           ],
           "steps": [
-            "Localizar controle '[input-21]'",
-            "Alterar valor/seleção do campo"
+            "Abrir o assistente de pasta sincronizada.",
+            "Alterar a opção do grupo de canal ou modo.",
+            "Verificar a atualização da prévia e das validações."
           ],
           "expectedResults": [
-            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-21)",
-            "Atualiza estado/UI sem erros"
+            "Atualiza a opção do grupo correspondente e recalcula imediatamente a prévia/validação do assistente."
           ],
           "assertions": [
-            "Elemento 'input-21' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Radio registra listener change.",
+            "Alterar a opção chama _refreshFolderWizard.",
+            "A prévia reflete a escolha do grupo."
           ],
           "automationStatus": "ready",
           "evidence": [
             "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle semântico \"Materializar tudo\" está identificado no protótipo e corresponde ao controle dinâmico de produção wizard-mode-materialize-radio; seleção é tratada por FilesView e os radios recalculam o assistente.",
+        "resolvedAt": "2026-12-20T03:45:28.285Z"
+      }
     },
     {
       "id": "button-22",

@@ -2964,7 +2964,7 @@
           "keyboard": "Space / Tab",
           "mouse": "click"
         },
-        "expectedBehavior": "Campo de senha mestra atual (sem label explícito no DOM Stitch)",
+        "expectedBehavior": "Permite digitar a senha mestra atual, mantém o valor como password/autocomplete=current-password e fornece o valor a VaultView._changePassword para validação antes da troca de senha.",
         "stateChanges": [
           "Atualiza estado local/IPC referente a '[input-27]'"
         ],
@@ -2988,24 +2988,31 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "input",
-          "accessibleName": "[input-27]",
+          "role": "textbox",
+          "accessibleName": "Senha mestra atual",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "input-27",
+          "automationId": "inpVaultCurrentPassword",
           "recommendedAssertions": [
-            "Elemento 'input-27' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Campo editável com type=password.",
+            "Label associado ao id inpVaultCurrentPassword.",
+            "VaultView._changePassword envia o valor atual pelo IPC vaultTrocarSenha."
           ],
           "requiredMocks": [
             "window.teledrive.vaultTrocarSenha"
           ],
           "requiresIntegration": true
+        },
+        "productionMapping": {
+          "module": "renderer/modules/vault-view.ts",
+          "method": "VaultView._changePassword",
+          "control": "inpVaultCurrentPassword",
+          "ipcChannel": "vaultTrocarSenha"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/opcoes/index.html",
@@ -3054,7 +3061,12 @@
             "apps/desktop/renderer/modules/vault-view.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O campo de senha mestra atual é editável e semanticamente identificado por #inpVaultCurrentPassword, com label associado; VaultView._changePassword lê o valor e o envia junto com a nova senha pelo IPC vaultTrocarSenha.",
+        "resolvedAt": "2026-12-20T03:43:21.020Z"
+      }
     },
     {
       "id": "input-28",
