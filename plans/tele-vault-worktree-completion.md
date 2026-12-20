@@ -2,7 +2,7 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `4890ed6` (E2E multiprocesso e runner rclone atualizados; validação adicional WSL2/Node 22 registrada nesta rodada)
+HEAD de referência: `7ae7000` (testes do scanner periódico CFAPI estabilizados; commits anteriores incluem validação WSL2/Node 22)
 Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/WSL2 + Node 22 passou nos testes focados de lock/crash; runner Linux nativo/CI e FreeBSD ainda pendentes. Nesta rodada, crash-window queue 2/2, pre-journal 3/3, publicação + CAS 18/18 e E2E de crash entre commit do índice e remoção do checkpoint 1/1 passaram. Suíte padrão terminou com exit 0 (saída truncada antes do resumo); `test:rclone` passou com 1.837 PASS / 0 FAIL / 2 SKIP (97,3s) após uma primeira tentativa exit 1 sem diagnóstico preservado na saída truncada. `npm run check`, `npm run compile` e QA estático (17 PASS / 0 FAIL / 1 N/A) passaram. Validação remota Telegram segue pendente.
 
 ## Objetivo
@@ -270,3 +270,14 @@ Resultado: a lacuna E2E local de crash foi fechada com um processo filho real e 
 - [ ] Telegram real isolado e deduplicação remota de `randomId` continuam pendentes.
 
 Resultado: a implementação `flock` deixa de estar apenas implementada: seu caminho de exclusão/recuperação passou nos testes focados em Linux/WSL2 com Node 22. Não declarar validação integral de plataforma ou exactly-once. Sem push/merge.
+
+## Atualização — 20/12/2026 (revalidação após estabilização CFAPI)
+
+- [x] HEAD atualizado para `7ae7000`, que comita a estabilização dos testes de scanner periódico CFAPI.
+- [x] `node --test tests/cfapi-periodic-scan.test.js` executado cinco vezes nesta rodada: 10/10 em cada execução, total de 50/50 testes PASS.
+- [x] `npm run check` e `npm run compile` executados em `apps/desktop`: exit 0.
+- [x] A alteração de código do teste CFAPI está no commit `7ae7000`; a atualização de referência deste plano fica registrada separadamente.
+- [ ] A suíte completa não foi repetida nesta rodada; a última execução completa WSL2 não teve resultado final confiável por timeout. Não inferir PASS.
+- [ ] Permanecem: Telegram real isolado/randomId, CFAPI E2E nativo isolado, Linux/FreeBSD nativos, Node 24, auditoria completa dev/build e revisão de dependências duplicadas no pack.
+
+Resultado: estabilização CFAPI revalidada repetidamente e checagens TypeScript aprovadas. Isso valida o teste isolado, não a integração CFAPI real nem a conclusão geral do worktree. Sem push/merge.
