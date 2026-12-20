@@ -452,6 +452,12 @@ TelegramStorage.prototype._sendMedia = async function (
         this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=flood decisao=retry ${crus}`);
         continue;
       }
+      if (/TIMEOUT|ECONNRESET|closed|disconnect|socket hang up/i.test(msg)) {
+        // SendMedia may have committed the message before its response was lost.
+        // Retrying with a fresh randomId can create a duplicate visible message.
+        this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=resultado-ambiguo decisao=fail-sem-retry ${crus}`);
+        throw e;
+      }
       if (!TRANSIENT_MEDIA_RE.test(msg) || attempt >= 5) {
         this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=${TRANSIENT_MEDIA_RE.test(msg) ? 'transiente' : 'outro'} throw=final ${crus}`);
         throw e;
