@@ -196,8 +196,9 @@ export class IndexSyncCoordinator {
         this.deps.emit();
         return false;
       }
-      this.applyRemote(remote);
-      return true;
+      // A remote index was found, but a blocked merge was not applied.
+      // Keep the boolean contract aligned with the actual state transition.
+      return this.applyRemote(remote);
     });
   }
 

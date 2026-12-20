@@ -177,3 +177,21 @@ test('Fase A flag ON com conflito de meta apenas: aborta e nao sobrescreve meta'
   assert.ok(coordinator.mergeBlocked.paths.some((p) => p.includes('marker')));
 });
 
+test('fetchChanges retorna false quando encontrou índice remoto mas o merge foi bloqueado', async (t) => {
+  const base = { nodes: [node('/doc.txt', { size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [node('/doc.txt', { size: 20, mtime: 2000 })], rev: 2, meta: {} };
+  const remote = { nodes: [node('/doc.txt', { size: 30, mtime: 3000 })], rev: 3, meta: {} };
+  const { index, cfg, coordinator } = await setup(t, { base, local, flag: '1' });
+  coordinator.deps.getTg = () => ({
+    peer: { id: 1 },
+    findLatestIndex: async () => ({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }),
+  });
+
+  const applied = await coordinator.fetchChanges();
+
+  assert.equal(applied, false);
+  assert.equal(cfg.lastBackupMsgId, 41, 'índice remoto bloqueado não deve avançar o checkpoint');
+  assert.equal(index.toJSON().nodes.find((entry) => entry.path === '/doc.txt').size, 20);
+  assert.deepEqual(coordinator.mergeBlocked.paths, ['/doc.txt']);
+});
+
