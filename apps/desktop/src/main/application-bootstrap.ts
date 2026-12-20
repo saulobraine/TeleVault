@@ -309,6 +309,7 @@ export class ApplicationBootstrap {
     // Auto-mount after a restored login or a fresh unlock.
     engine.onLoggedIn = () => this._handleLoggedIn();
     this._engine = engine;
+    engine.startConnectivityMonitor?.();
 
     // A bare folder at a drive root is a bad SyncRoot: the installer registers
     // %APPDATA%\TeleVault, and a root-level folder is not what the shell or the

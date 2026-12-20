@@ -115,6 +115,7 @@ interface ActiveItem {
   _changedAt?: number;
   paused?: boolean;
   manualPaused?: boolean;
+  connectivityPaused?: boolean;
   queued?: boolean;
   phase?: string;
   id?: string;
@@ -165,6 +166,7 @@ export interface VisibleActivityItem {
   speedBps: number;
   paused?: boolean;
   manualPaused?: boolean;
+  connectivityPaused?: boolean;
   queued?: boolean;
   /** Fase do tracker (ex.: 'aguardando-cripto'/'recebendo'): a fase 1 roda com
    * type='enviando', então só phase distingue criptografia de envio p/ UI. */
@@ -197,6 +199,7 @@ export function projectVisibleActivity(
       };
       if (typeof a.paused === 'boolean') projected.paused = a.paused;
       if (typeof a.manualPaused === 'boolean') projected.manualPaused = a.manualPaused;
+      if (typeof a.connectivityPaused === 'boolean') projected.connectivityPaused = a.connectivityPaused;
       if (typeof a.queued === 'boolean') projected.queued = a.queued;
       if (a.phase) projected.phase = a.phase;
       // H6: stall real = ativo sem progresso há >3s (mesma janela do

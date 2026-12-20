@@ -10,6 +10,7 @@ import type { TgMessage, FindIndexResult } from './protocol';
 import { ENC_INDEX_FILE_NAME, INDEX_FILE_NAME, CHANNEL_MARK, parseKdfTag } from './protocol';
 
 declare module './storage' {
+  interface TelegramStorage { _waitForConnectivity?: () => Promise<void>; }
   interface TelegramStorage {
     _uploadAndPinIndex(filePath: string, fileName: string, caption: string, oldMsgId?: number | null): Promise<number>;
     backupIndex(json: IndexJson, tmpDir: string, masterKey?: Buffer | null, oldMsgId?: number | null): Promise<number>;
@@ -76,7 +77,8 @@ TelegramStorage.prototype.findLatestIndex = async function (this: TelegramStorag
   // once; if the payload is still unreadable, return null so callers degrade
   // gracefully (ambiguous / false) instead of throwing every sync cycle.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const buf = Buffer.from(await this.client.downloadMedia(best, {}));
+    await this._waitForConnectivity?.();
+  const buf = Buffer.from(await this.client.downloadMedia(best, {}));
     if (cryptoMod.isEncryptedIndexPayload(buf)) {
       if (!masterKey) return { msgId: best.id, locked: true, rawBuf: buf, kdf };
       return { msgId: best.id, data: (await cryptoMod.decryptIndexPayloadAsync(masterKey, buf)) as IndexJson, encrypted: true };

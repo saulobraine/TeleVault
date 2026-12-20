@@ -5,6 +5,8 @@ import type { IndexStore, IndexNode, IndexPart, ChatRef } from '../index-store';
 import type { BlockChunkEncryptor, EncryptedEnvelope } from '../crypto';
 import type { UploadPool } from './upload-pool';
 
+// Connectivity waits use the same cancellation contract as transfer controls.
+
 /** Error-like shape read from caught values and thrown objects. */
 export interface ErrorLike {
   code?: string;
@@ -107,6 +109,10 @@ export interface DriveServerOptions {
   reclaimDebounceMs?: number;
   /** Bounded drain (ms) for in-flight transfers on close(). Default 5000. */
   closeDrainTimeoutMs?: number;
+  /** Waits for external connectivity before a new remote read or part send. */
+  waitForConnectivity?: (isCancelled?: IsCancelledFn) => Promise<void>;
+  /** Current reachability state, used only for transfer telemetry. */
+  isConnectivityAvailable?: () => boolean;
 }
 
 /** Options for {@link DriveServer.close}: per-call override of the drain bound. */
@@ -140,6 +146,8 @@ export interface TransferTracker {
   error?: string;
   paused?: boolean;
   manualPaused?: boolean;
+  /** The transfer is parked at a safe boundary while public connectivity is offline. */
+  connectivityPaused?: boolean;
   /** True while this upload waits for a pool slot (visible but not yet sending). */
   queued?: boolean;
   phase?: string;
@@ -233,6 +241,9 @@ export interface DriveContext {
   downloadIdleTimeoutMs?: number;
   /** Total cap override for one download (ms); defaults to downloadBackstopTimeoutMs. */
   downloadBackstopMs?: number;
+  /** Connectivity gate shared by all transfer directions. */
+  waitForConnectivity?: (isCancelled?: IsCancelledFn) => Promise<void>;
+  isConnectivityAvailable?: () => boolean;
   token: string | null;
   log: (...args: unknown[]) => void;
   onActivity: () => void;

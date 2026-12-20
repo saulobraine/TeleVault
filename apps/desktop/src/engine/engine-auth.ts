@@ -112,6 +112,7 @@ export function createTelegramClient(engine: Engine, session?: string): void {
     log: engine.log,
     cacheDir: path.join(engine.dataDir, 'previas'),
   });
+  engine.tg.setConnectivityGate(() => engine.connectivityMonitor.waitUntilAvailable());
   // Resolve through OptionsManager so legacy upload-recovery defaults are migrated and persisted before the first MTProto upload.
   engine.tg.tuning = engine.optionsManager._resolveConfigTuning(engine.config);
   engine.tg._botTokens = Array.isArray(engine.config.botTokens) ? [...engine.config.botTokens] : [];

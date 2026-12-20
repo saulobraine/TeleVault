@@ -121,6 +121,7 @@ interface TransferActivityItem {
   speedBps?: number;
   paused?: boolean;
   manualPaused?: boolean;
+  connectivityPaused?: boolean;
   queued?: boolean;
   phase?: string;
   direction?: string;
@@ -278,11 +279,20 @@ interface AuditMetrics {
   err?: number;
 }
 
+interface ConnectivityStateSnapshot {
+  state: 'unknown' | 'online' | 'unstable' | 'offline' | 'stopped';
+  checkedAt?: number | null;
+  consecutiveFailures?: number;
+  consecutiveSuccesses?: number;
+  endpoints?: { google: boolean; cloudflare: boolean } | null;
+}
+
 interface RendererState {
   brand: BrandState;
   vault: VaultState;
   status: ConnectionStatus | string;
   semRede?: boolean;
+  connectivity?: ConnectivityStateSnapshot;
   user?: UserState | null;
   hasApi?: boolean;
   apiId?: string;

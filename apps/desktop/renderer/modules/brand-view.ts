@@ -89,10 +89,18 @@ namespace TeleVaultUI {
     private _renderBars(state: RendererState): void {
       const loggedIn = state.status === 'conectado' || state.status === 'montado';
       const t: TelemetryState = state.telemetry || {};
+      const connectivity = state.connectivity?.state;
+      const networkOffline = connectivity === 'offline';
+      const networkUnstable = connectivity === 'unstable';
       const pill = this._dom.byId('titlebarStatusPill');
       if (pill) {
-        pill.textContent = loggedIn ? 'TELEGRAM MTPROTO ATIVO' : (state.status === 'reconectando' ? 'RECONECTANDO...' : 'AGUARDANDO LOGIN');
-        pill.classList.toggle('offline', !loggedIn);
+        pill.textContent = networkOffline
+          ? 'SEM INTERNET · TRANSFERÊNCIAS PAUSADAS'
+          : networkUnstable
+            ? 'REDE INSTÁVEL · MONITORANDO'
+            : loggedIn ? 'TELEGRAM MTPROTO ATIVO' : (state.status === 'reconectando' ? 'RECONECTANDO...' : 'AGUARDANDO LOGIN');
+        pill.classList.toggle('offline', networkOffline || !loggedIn);
+        pill.classList.toggle('unstable', networkUnstable && !networkOffline);
       }
       const sock = this._dom.byId('statusSocket');
       if (sock) {
@@ -109,6 +117,16 @@ namespace TeleVaultUI {
     private _renderEngineStateFooter(state: RendererState, loggedIn: boolean): void {
       const el = this._dom.byId('optionsEngineState');
       if (!el) return;
+      if (state.connectivity?.state === 'offline') {
+        el.textContent = 'ESTADO: SEM INTERNET · TRANSFERÊNCIAS PAUSADAS';
+        el.className = 'text-err';
+        return;
+      }
+      if (state.connectivity?.state === 'unstable') {
+        el.textContent = 'ESTADO: REDE INSTÁVEL · MONITORANDO';
+        el.className = 'text-err';
+        return;
+      }
       if (state.semRede) {
         el.textContent = 'ESTADO: SEM REDE';
         el.className = 'text-err';

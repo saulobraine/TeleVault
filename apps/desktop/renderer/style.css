@@ -231,6 +231,8 @@ code {
 }
 .titlebar-pill.offline { color: var(--amber); background: rgba(255, 211, 77, 0.12); }
 .titlebar-pill.offline::before { background: var(--amber); box-shadow: none; }
+.titlebar-pill.unstable { color: var(--amber); background: rgba(255, 211, 77, 0.08); }
+.titlebar-pill.unstable::before { background: var(--amber); box-shadow: none; }
 
 .titlebar-update-btn {
   -webkit-app-region: no-drag;

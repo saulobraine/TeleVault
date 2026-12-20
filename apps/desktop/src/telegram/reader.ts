@@ -33,6 +33,7 @@ interface CdnRedirectShape {
 
 declare module './storage' {
   interface TelegramStorage {
+    _waitForConnectivity?: () => Promise<void>;
     _downloadLimiter?: ChunkRateLimiter;
     _readAheadCache?: Map<string, ReadAheadEntry>;
     _readSeqCursor?: Map<string, number>;
@@ -236,9 +237,17 @@ TelegramStorage.prototype._fileLocation = function (this: TelegramStorage, msg: 
 };
 
 TelegramStorage.prototype._handleChunkError = async function (this: TelegramStorage, err: unknown, attempt: number, state: ChunkState): Promise<void> {
-  const e = err as { errorMessage?: string; code?: string; newDc?: number; seconds?: number };
-  const msg = e.errorMessage || '';
-  if (e.code === 'ENOENT') throw err;
+  const e = err as { errorMessage?: string; code?: string; message?: string; newDc?: number; seconds?: number };
+  const msg = e.errorMessage || e.message || '';
+  if (e.code === 'ENOENT' || e.code === 'ENETDOWN' || e.code === 'ECONNABORTED') throw err;
+  const networkFailure = /^(ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ENOTFOUND|ETIMEDOUT|EPIPE)$/i.test(String(e.code || ''))
+    || /network is unreachable|host is unreachable|connection reset|connection refused|socket hang up|timed out|temporary failure in name resolution/i.test(msg);
+  if (networkFailure) {
+    if (attempt >= 6) throw err;
+    await sleep(Math.min(1000 * (2 ** attempt), 15000));
+    await this._waitForConnectivity?.();
+    return;
+  }
   if (msg.startsWith('FILE_REFERENCE')) { state.refRefresh = true; return; }
   if (e.newDc || msg.startsWith('FILE_MIGRATE')) { state.dcId = e.newDc; return; }
   if (e.seconds) { await sleep(Math.min(e.seconds, 30) * 1000); return; }
@@ -312,7 +321,8 @@ TelegramStorage.prototype._downloadLimiterFor = function (this: TelegramStorage)
 TelegramStorage.prototype._getChunk = async function (this: TelegramStorage, part: IndexPart, offset: number, state: ChunkState): Promise<Buffer> {
   const limiter = this._downloadLimiterFor();
   let cdnSupported = true;
-  for (let attempt = 0; attempt < 5; attempt++) {
+  for (let attempt = 0; attempt < 7; attempt++) {
+    await this._waitForConnectivity?.();
     try {
       const msg = await this._getMessage(part, attempt > 0 && !!state.refRefresh);
       const { dcId: docDc, loc } = this._fileLocation(msg, part);

@@ -315,7 +315,27 @@ async function runUploadWithSlot(
     }
     const partRetryGate: PartRetryGate = { pending: null };
     registerUploadControl(ctx, tracker, slot, isCancelled, partRetryGate);
-    const waitIfPaused = (): Promise<void> => slot.waitIfPaused(isCancelled);
+    const waitIfPaused = async (): Promise<void> => {
+      const connectivityPaused = ctx.isConnectivityAvailable?.() === false;
+      if (connectivityPaused) {
+        tracker.connectivityPaused = true;
+        tracker.paused = true;
+        tracker.manualPaused = slot.manualPaused;
+        tracker.speedBps = 0;
+        ctx.onActivity();
+      }
+      try {
+        await ctx.waitForConnectivity?.(isCancelled);
+      } finally {
+        if (connectivityPaused) {
+          tracker.connectivityPaused = false;
+          tracker.paused = slot.paused;
+          tracker.manualPaused = slot.manualPaused;
+          ctx.onActivity();
+        }
+      }
+      await slot.waitIfPaused(isCancelled);
+    };
     // Boreal window: stay 'queued' through prep (channelFor/checkpoint resume);
     // clear only at the send edge so telemetry never counts prep as active.
     // P4: send edge tambem limpa qualquer phase residual — a partir daqui e
@@ -323,7 +343,7 @@ async function runUploadWithSlot(
     delete tracker.phase;
     tracker.queued = false;
     ctx.onActivity();
-    await sendPartsSequentially(ctx, reqPath, state, store, tracker, isCancelled, waitIfPaused, partRetryGate);
+    await sendPartsSequentially(ctx, reqPath, state, store, tracker, isCancelled, waitIfPaused, partRetryGate, slot);
     return { id: tracker.id, started: tracker.started };
   } catch (err) {
     tracker.error = err instanceof Error ? err.message : String(err);
@@ -470,7 +490,17 @@ function initPartsState(state: PutState): PartProgressState[] {
   });
 }
 
-function canParkPartRetry(ctx: DriveContext, state: PutState, isCancelled: IsCancelledFn): boolean {
+function isRetryableConnectivityFailure(error: unknown): boolean {
+  const failure = error as { code?: string; message?: string; isPartTimeout?: boolean; isMediaCommitAmbiguous?: boolean } | null;
+  if (!failure || failure.isMediaCommitAmbiguous) return false;
+  if (failure.isPartTimeout) return true;
+  const code = String(failure.code || '').toUpperCase();
+  if (['ECONNRESET', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN', 'ENOTFOUND', 'ETIMEDOUT', 'EPIPE'].includes(code)) return true;
+  return /network is unreachable|host is unreachable|connection reset|connection refused|socket hang up|timed out|timeout|temporary failure in name resolution/i.test(String(failure.message || ''));
+}
+
+function canParkPartRetry(ctx: DriveContext, state: PutState, isCancelled: IsCancelledFn, error: unknown): boolean {
+  if ((error as { isMediaCommitAmbiguous?: boolean } | null)?.isMediaCommitAmbiguous) return false;
   if (ctx.allowPartRetryPark !== true) return false;
   if (isCancelled()) return false;
   if (ctx.getVaultEpoch() !== state.startEpoch || !ctx.getMasterKey()) return false;
@@ -517,6 +547,7 @@ async function sendOnePartWithRetryPark(
   isCancelled: IsCancelledFn,
   waitIfPaused: () => Promise<void>,
   gate: PartRetryGate,
+  slot: UploadSlot,
 ): Promise<{ msgId: number; size: number }> {
   const partName = `${state.fileId}.p${pt.partIndex}.bin`;
   for (;;) {
@@ -553,7 +584,24 @@ async function sendOnePartWithRetryPark(
         partEntry.error = errMsg;
         ctx.onActivity();
       }
-      if (!canParkPartRetry(ctx, state, isCancelled)) {
+      if (ctx.isConnectivityAvailable?.() === false && isRetryableConnectivityFailure(err) && ctx.waitForConnectivity) {
+        ctx.log(`[put] parte=${pt.partIndex} uploadId=${tracker.id} conectividade=offline decisao=aguardar-reconexao-e-retomar`);
+        tracker.connectivityPaused = true;
+        tracker.paused = true;
+        tracker.manualPaused = slot.manualPaused;
+        tracker.speedBps = 0;
+        ctx.onActivity();
+        try {
+          await ctx.waitForConnectivity(isCancelled);
+        } finally {
+          tracker.connectivityPaused = false;
+          tracker.paused = slot.paused;
+          tracker.manualPaused = slot.manualPaused;
+          ctx.onActivity();
+        }
+        continue;
+      }
+      if (!canParkPartRetry(ctx, state, isCancelled, err)) {
         ctx.log(`[put] parte=${pt.partIndex} uploadId=${tracker.id} decisao=throw-sem-park erro=${errMsg}`);
         throw err;
       }
@@ -575,6 +623,7 @@ async function sendPartsSequentially(
   isCancelled: IsCancelledFn,
   waitIfPaused: () => Promise<void>,
   gate: PartRetryGate,
+  slot: UploadSlot,
 ): Promise<void> {
   const startIndex = state.uploadedParts.length;
   let sent = sumUploadedEncBytes(state.partsMeta, startIndex);
@@ -592,7 +641,7 @@ async function sendPartsSequentially(
     if (ctx.getVaultEpoch() !== state.startEpoch || !ctx.getMasterKey()) throw lockedError();
     if (pt.plainSize === 0 || pt.encSize === 0) continue;
 
-    const res = await sendOnePartWithRetryPark(ctx, state, pt, partEntry, tracker, sent, isCancelled, waitIfPaused, gate);
+    const res = await sendOnePartWithRetryPark(ctx, state, pt, partEntry, tracker, sent, isCancelled, waitIfPaused, gate, slot);
     sent += pt.encSize;
     if (partEntry) {
       partEntry.status = 'done';

@@ -11,11 +11,13 @@ test('projectVisibleActivity preserva os estados de pausa para atualizar a linha
     name: 'arquivo.zip',
     path: '/arquivo.zip',
     paused: true,
-    manualPaused: true,
+    manualPaused: false,
+    connectivityPaused: true,
   }]]);
 
   const [item] = projectVisibleActivity({ active }, null);
 
   assert.equal(item.paused, true);
-  assert.equal(item.manualPaused, true);
+  assert.equal(item.manualPaused, false);
+  assert.equal(item.connectivityPaused, true);
 });

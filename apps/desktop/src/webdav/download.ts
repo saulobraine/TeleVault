@@ -146,9 +146,10 @@ async function streamPartSlice(
     : DOWNLOAD_IDLE_TIMEOUT_MS;
   const iterator = ctx.storage!.readRange(part, slice.s, slice.e, cryptoCtx)[Symbol.asyncIterator]();
   for (;;) {
+    await state.waitIfPaused();
+    if (state.aborted) break;
     const { done, value: buf } = await nextWithIdle(iterator, idleMs, node.path);
     if (done) break;
-    await state.waitIfPaused();
     if (state.aborted) break;
     if (node.wrappedKey && (ctx.getVaultEpoch() !== state.startEpoch || !ctx.getMasterKey())) {
       state.aborted = true;
@@ -205,6 +206,13 @@ async function streamDownload(
   if (typeof capTimer.unref === 'function') capTimer.unref();
   let paused = false;
   const resumeResolvers: Array<() => void> = [];
+  const connectivityCancelListeners = new Set<() => void>();
+  const connectivityCancelled = Object.assign(() => state.aborted, {
+    onCancel: (listener: () => void): (() => void) => {
+      connectivityCancelListeners.add(listener);
+      return () => connectivityCancelListeners.delete(listener);
+    },
+  });
   const wake = (): void => {
     const list = resumeResolvers.splice(0);
     for (const fn of list) fn();
@@ -214,14 +222,32 @@ async function streamDownload(
     fileKey,
     startEpoch,
     tracker,
-    waitIfPaused: (): Promise<void> => {
-      if (!paused || state.aborted) return Promise.resolve();
-      return new Promise<void>((resolve) => resumeResolvers.push(resolve));
+    waitIfPaused: async (): Promise<void> => {
+      const connectivityPaused = ctx.isConnectivityAvailable?.() === false;
+      if (connectivityPaused) {
+        tracker.connectivityPaused = true;
+        tracker.paused = true;
+        tracker.speedBps = 0;
+        ctx.onActivity();
+      }
+      try {
+        await ctx.waitForConnectivity?.(connectivityCancelled);
+      } finally {
+        if (connectivityPaused) {
+          tracker.connectivityPaused = false;
+          tracker.paused = paused;
+          tracker.manualPaused = paused;
+          ctx.onActivity();
+        }
+      }
+      if (!paused || state.aborted) return;
+      await new Promise<void>((resolve) => resumeResolvers.push(resolve));
     },
   };
   res.on('close', () => {
     state.aborted = true;
     wake();
+    for (const cancel of [...connectivityCancelListeners]) cancel();
   });
   ctx.registerTransferControl(tracker.id, {
     pause: () => {

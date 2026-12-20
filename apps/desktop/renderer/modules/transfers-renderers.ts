@@ -175,10 +175,10 @@ namespace TeleVaultUI {
     return Icons.upload();
   }
 
-  function modeStageLabel(mode: string, curChunk: number, totalChunks: number, manualPaused = false): string {
+  function modeStageLabel(mode: string, curChunk: number, totalChunks: number, manualPaused = false, connectivityPaused = false): string {
     if (mode === 'download') return 'Decodificando AES-GCM';
     if (mode === 'encrypting') return 'Criptografando AES-256-GCM';
-    if (mode === 'paused') return manualPaused ? 'Pausado pelo usuário' : 'Pausado pelo limite de uploads';
+    if (mode === 'paused') return manualPaused ? 'Pausado pelo usuário' : connectivityPaused ? 'Aguardando conexão' : 'Pausado pelo limite de uploads';
     return `Parte ${curChunk}/${totalChunks}`;
   }
 
@@ -250,7 +250,7 @@ namespace TeleVaultUI {
       dotSep(),
       makeSpan(`ETA: ${eta}`),
       dotSep(),
-      makeSpan(modeStageLabel(mode, curChunk, totalChunks, !!item.manualPaused), mode === 'encrypting' ? 'text-encrypting' : 'text-green'),
+      makeSpan(modeStageLabel(mode, curChunk, totalChunks, !!item.manualPaused, !!item.connectivityPaused), mode === 'encrypting' ? 'text-encrypting' : 'text-green'),
     );
     info.append(topLine, trMeta);
     left.append(icoBox, info);

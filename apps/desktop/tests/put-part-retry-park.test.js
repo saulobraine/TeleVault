@@ -216,3 +216,20 @@ test('falha ao salvar checkpoint aborta o PUT logo após a parte enviada (H5)', 
   assert.equal(state.uploadedParts.length, 1, 'a parte ja enviada fica registrada em memoria, mas o envio para sem testemunha');
   assert.equal(state.uploadedParts[0].msgId, 42);
 });
+
+test('resultado ambiguo de commit de mídia nunca entra em retry automático nem park manual', async (t) => {
+  const dir = tempDir(t);
+  let attempts = 0;
+  const storage = {
+    async uploadFile() {
+      attempts++;
+      throw Object.assign(new Error('socket hang up after SendMedia'), { code: 'ECONNRESET', isMediaCommitAmbiguous: true });
+    },
+    async deleteMessages() {},
+  };
+  const ctx = makeCtx(dir, storage, { partRetryParkMs: 60_000 });
+  const state = makeState(dir, 1);
+  await assert.rejects(uploadEncryptedParts(ctx, '/doc.bin', state, makeCancelled()), (error) => error.isMediaCommitAmbiguous === true);
+  assert.equal(attempts, 1, 'não publica uma segunda mensagem com novo randomId');
+  assert.equal(ctx.active.size, 0, 'falha ambígua não fica estacionada para retry cego');
+});

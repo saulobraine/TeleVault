@@ -141,6 +141,26 @@ test('T3: formula do cap — override verbatim, piso 512KiB/s+graca, teto 24h, p
   assert.ok(downloadBackstopTimeoutMs(undefined, 1, 5_000) >= 5_000, 'nunca menor que 1 janela idle');
 });
 
+test('T5: download aguarda reconexao antes de pedir a proxima parte remota', async (t) => {
+  let releaseConnectivity;
+  const connectivity = new Promise((resolve) => { releaseConnectivity = resolve; });
+  let remoteReads = 0;
+  let available = false;
+  async function* source() { remoteReads += 1; yield Buffer.alloc(SIZE, 0x62); }
+  const { port, server } = await setup(t, () => source(), { waitForConnectivity: () => connectivity, isConnectivityAvailable: () => available });
+  const response = getAll(port, '/part.bin');
+  await sleep(60);
+  assert.equal(remoteReads, 0, 'nenhuma leitura remota enquanto offline');
+  const tracker = [...server.active.values()][0];
+  assert.equal(tracker.connectivityPaused, true, 'download expõe pausa de conectividade');
+  available = true;
+  releaseConnectivity();
+  const result = await response;
+  assert.equal(result.kind, 'end');
+  assert.equal(result.bytes.length, SIZE);
+  assert.equal(remoteReads, 1);
+});
+
 test('T4: stall silencioso continua morrendo pelo IDLE, nao pelo total', async (t) => {
   async function* stall() {
     yield CHUNK;

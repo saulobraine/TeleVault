@@ -1,0 +1,111 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { ConnectivityMonitor } = require('../src/network/connectivity-monitor');
+const { Engine } = require('../src/engine');
+
+test('ConnectivityMonitor only declares offline after consecutive failures and recovers with hysteresis', async () => {
+  const results = [
+    { google: false, cloudflare: false },
+    { google: false, cloudflare: false },
+    { google: false, cloudflare: false },
+    { google: true, cloudflare: false },
+    { google: true, cloudflare: true },
+  ];
+  const transitions = [];
+  const monitor = new ConnectivityMonitor({
+    probe: async () => results.shift(),
+    failureThreshold: 3,
+    recoveryThreshold: 2,
+    onStateChange: (snapshot) => transitions.push(snapshot.state),
+  });
+
+  await monitor.checkNow();
+  await monitor.checkNow();
+  assert.notEqual(monitor.snapshot.state, 'offline');
+  await monitor.checkNow();
+  assert.equal(monitor.snapshot.state, 'offline');
+  await monitor.checkNow();
+  assert.equal(monitor.snapshot.state, 'offline');
+  await monitor.checkNow();
+  assert.equal(monitor.snapshot.state, 'online');
+  assert.deepEqual(transitions, ['unstable', 'offline', 'online']);
+  monitor.stop();
+});
+
+test('ConnectivityMonitor exposes partial endpoint failure as unstable without pausing connectivity', async () => {
+  const monitor = new ConnectivityMonitor({
+    probe: async () => ({ google: true, cloudflare: false }),
+  });
+  await monitor.checkNow();
+  assert.equal(monitor.snapshot.state, 'unstable');
+  assert.equal(monitor.isAvailable, true);
+  monitor.stop();
+});
+
+test('waitUntilAvailable parks while offline and resumes after recovery', async () => {
+  const results = [
+    { google: false, cloudflare: false },
+    { google: false, cloudflare: false },
+    { google: false, cloudflare: false },
+    { google: true, cloudflare: true },
+    { google: true, cloudflare: true },
+  ];
+  const monitor = new ConnectivityMonitor({
+    probe: async () => results.shift(),
+    failureThreshold: 3,
+    recoveryThreshold: 2,
+  });
+  await monitor.checkNow();
+  await monitor.checkNow();
+  await monitor.checkNow();
+  let resumed = false;
+  const waiting = monitor.waitUntilAvailable().then(() => { resumed = true; });
+  await Promise.resolve();
+  assert.equal(resumed, false);
+  await monitor.checkNow();
+  await monitor.checkNow();
+  await waiting;
+  assert.equal(resumed, true);
+  monitor.stop();
+});
+
+test('waitUntilAvailable is cancellable without leaking a waiter', async () => {
+  const monitor = new ConnectivityMonitor({
+    probe: async () => ({ google: false, cloudflare: false }),
+    failureThreshold: 1,
+  });
+  await monitor.checkNow();
+  let cancel;
+  const isCancelled = Object.assign(() => false, {
+    onCancel: (fn) => { cancel = fn; return () => { cancel = null; }; },
+  });
+  const waiting = monitor.waitUntilAvailable(isCancelled);
+  cancel();
+  await assert.rejects(waiting, (error) => error.code === 'ECONNABORTED');
+  assert.equal(monitor.pendingWaiters, 0);
+  monitor.stop();
+});
+
+test('stop rejects parked transfers and releases connectivity waiters', async () => {
+  const monitor = new ConnectivityMonitor({
+    probe: async () => ({ google: false, cloudflare: false }),
+    failureThreshold: 1,
+  });
+  await monitor.checkNow();
+  const waiting = monitor.waitUntilAvailable();
+  monitor.stop();
+  await assert.rejects(waiting, (error) => error.code === 'ENETDOWN');
+  assert.equal(monitor.pendingWaiters, 0);
+});
+
+test('Engine.state exposes connectivity diagnostics for the renderer and support logs', (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-connectivity-state-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const engine = new Engine({ dataDir: dir, rclonePath: '', config: {} });
+  assert.equal(engine.state().connectivity.state, 'unknown');
+  assert.equal(engine.state().connectivity.endpoints, null);
+  engine.stopConnectivityMonitor();
+});

@@ -32,6 +32,7 @@ import type { TelemetrySnapshot, VisibleActivityItem } from './telemetry-collect
 import { IndexSyncCoordinator } from './index-sync-coordinator';
 import type { SyncDialogEntry } from './index-sync-coordinator';
 import { IntegrityChecker } from './integrity-checker';
+import { ConnectivityMonitor } from '../network/connectivity-monitor';
 import type { IntegrityResult } from './integrity-checker';
 import { OptionsManager } from './options-manager';
 import type { RuntimeOptions } from './options-manager';
@@ -87,6 +88,7 @@ export class Engine {
 
   tg: TelegramStorage | null;
   server: InstanceType<typeof DriveServer> | null;
+  readonly connectivityMonitor: ConnectivityMonitor;
   index: IndexStore;
   mounter: Mounter;
   _nativeMount: NativeMountController | null;
@@ -192,6 +194,14 @@ export class Engine {
     this.onState = options.onState || (() => {});
     this.logLines = [];
     this.log = createLogger(this, options.log);
+    this.connectivityMonitor = new ConnectivityMonitor({
+      log: this.log,
+      onStateChange: (snapshot) => {
+        const telegramSession = this.tg && (this.status === 'conectado' || this.status === 'montado') ? 'connected' : 'unavailable';
+        this.log(`[network] internet=${snapshot.state} telegramSession=${telegramSession}`);
+        this._emit();
+      },
+    });
 
     this.tg = null;
     this.server = null;
@@ -274,6 +284,8 @@ export class Engine {
     this.token = this.config.webdavToken;
   }
 
+  startConnectivityMonitor(): void { this.connectivityMonitor.start(); }
+  stopConnectivityMonitor(): void { this.connectivityMonitor.stop(); }
   _api(): { apiId: string; apiHash: string; source: string } | null { return resolveApiCredentials(this.config); }
   setNativeMount(controller: NativeMountController | null): void { this._nativeMount = controller; }
   setOnTransfersChanged(fn: (() => void) | null): void { this._onTransfersChanged = fn; }

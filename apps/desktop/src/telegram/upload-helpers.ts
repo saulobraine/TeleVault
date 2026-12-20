@@ -87,10 +87,50 @@ export async function resolveOwnerPeer(
   return sessionManager.resolvePeerForBot(session, peer);
 }
 
+export interface TelegramErrorDiagnostics {
+  code: string;
+  errorMessage: string;
+  message: string;
+}
+
+function errorRecords(error: unknown): Array<Record<string, unknown>> {
+  const records: Array<Record<string, unknown>> = [];
+  const pending: Array<{ value: unknown; depth: number }> = [{ value: error, depth: 0 }];
+  const seen = new Set<object>();
+  while (pending.length > 0) {
+    const current = pending.shift()!;
+    if (!current.value || typeof current.value !== 'object' || current.depth > 4) continue;
+    const record = current.value as Record<string, unknown>;
+    if (seen.has(record)) continue;
+    seen.add(record);
+    records.push(record);
+    for (const key of ['cause', 'error', 'originalError', 'innerError']) {
+      if (record[key] && typeof record[key] === 'object') pending.push({ value: record[key], depth: current.depth + 1 });
+    }
+  }
+  return records;
+}
+
+function firstText(records: Array<Record<string, unknown>>, key: string): string {
+  for (const record of records) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
+export function describeTelegramError(error: unknown): TelegramErrorDiagnostics {
+  const records = errorRecords(error);
+  const code = firstText(records, 'code');
+  const errorMessage = firstText(records, 'errorMessage');
+  const message = firstText(records, 'message') || firstText(records, 'name')
+    || (typeof error === 'string' ? error : '');
+  return { code, errorMessage, message };
+}
+
 export function extractTelegramErrorText(err: unknown): string {
-  const e = err as { errorMessage?: string; message?: string } | null;
-  if (e?.errorMessage) return e.errorMessage;
-  return err instanceof Error ? err.message : String(err);
+  const diagnostic = describeTelegramError(err);
+  return diagnostic.errorMessage || diagnostic.message || String(err);
 }
 
 export interface SliceReaderHost {

@@ -101,6 +101,23 @@ test('_tryParallelUpload propaga rejeição permanente do MessagePacker sem fall
   );
 });
 
+test('uploadFile não usa fallback de conexão única para falha de transporte', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'tdc-up-'));
+  try {
+    const p = path.join(dir, 'f.bin');
+    await writeFile(p, randomBytes(64));
+    const tg = new TelegramStorage({ apiId: 1, apiHash: 'x', log() {} });
+    tg.peer = {};
+    tg._uploadParts = async () => { throw Object.assign(new Error('host is unreachable'), { code: 'EHOSTUNREACH' }); };
+    let fallbackCalls = 0;
+    tg.client = { sendFile: async () => { fallbackCalls++; return { id: 99 }; } };
+    await assert.rejects(() => tg.uploadFile(p, 'f.bin'), (error) => error.code === 'EHOSTUNREACH');
+    assert.equal(fallbackCalls, 0, 'não mascara a indisponibilidade com uma segunda estratégia de rede');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('uploadFile cai no caminho padrão quando o upload paralelo falha', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tdc-up-'));
   try {

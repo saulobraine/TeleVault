@@ -90,3 +90,31 @@ test('BrandView exibe a foto no badge e restaura o ícone ao desconectar', () =>
   assert.equal(avatar.classList.contains('has-photo'), false);
   assert.equal(avatar.children[0], fallback);
 });
+
+test('BrandView distinguishes offline and unstable internet from Telegram session status', () => {
+  const pill = new MockElement('span');
+  const footer = new MockElement('span');
+  const ids = new Map([['titlebarStatusPill', pill], ['optionsEngineState', footer]]);
+  const context = {
+    TeleVaultUI: { Formatters: {} },
+    document: { createElement: (tagName) => new MockElement(tagName) },
+  };
+  vm.runInNewContext(
+    fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'brand-view.js'), 'utf8'),
+    context,
+    { filename: 'renderer/modules/brand-view.js' },
+  );
+  const dom = { byId: (id) => ids.get(id) || null, query: () => null, setText() {} };
+  const view = new context.TeleVaultUI.BrandView(dom);
+  const base = { status: 'montado', telemetry: {}, sync: null, semRede: false };
+
+  view._renderBars({ ...base, connectivity: { state: 'offline' } });
+  assert.equal(pill.textContent, 'SEM INTERNET · TRANSFERÊNCIAS PAUSADAS');
+  assert.equal(pill.classList.contains('offline'), true);
+  assert.equal(footer.textContent, 'ESTADO: SEM INTERNET · TRANSFERÊNCIAS PAUSADAS');
+
+  view._renderBars({ ...base, connectivity: { state: 'unstable' } });
+  assert.equal(pill.textContent, 'REDE INSTÁVEL · MONITORANDO');
+  assert.equal(pill.classList.contains('unstable'), true);
+  assert.equal(footer.textContent, 'ESTADO: REDE INSTÁVEL · MONITORANDO');
+});

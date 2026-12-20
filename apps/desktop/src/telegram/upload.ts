@@ -29,7 +29,7 @@ import {
 import {
   SLOW_PART_MS, PART_SEND_TIMEOUT_MS, partLabel, deriveDeterministicFileId,
   sendPartWithTimeout, acquireOwnerLane, releaseOwnerLane, resolveOwnerPeer,
-  extractTelegramErrorText, prefetchNextSlice, takeSlice,
+  extractTelegramErrorText, describeTelegramError, prefetchNextSlice, takeSlice,
 } from './upload-helpers';
 import { normalizePartSizeKib, VALID_PART_SIZES_KIB } from '../tuning';
 
@@ -60,6 +60,8 @@ declare module './storage' {
     _mediaPoolFor(): MediaDcConnectionPool;
     _botSessionManagerFor(): BotSessionManager;
     _botPoolFor(): BotPool;
+    _waitForConnectivity?: () => Promise<void>;
+    setConnectivityGate(wait: (() => Promise<void>) | null): void;
     _readFileSlice(fh: fs.promises.FileHandle, localPath: string, begin: number, len: number): Promise<Buffer>;
     _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<void>;
     _runUploadWorker(ctx: UploadCtx): Promise<void>;
@@ -69,6 +71,10 @@ declare module './storage' {
     uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<{ msgId: number; size: number }>;
   }
 }
+
+TelegramStorage.prototype.setConnectivityGate = function (this: TelegramStorage, wait: (() => Promise<void>) | null): void {
+  this._waitForConnectivity = wait ?? undefined;
+};
 
 TelegramStorage.prototype._uploadByteBucketFor = function (this: TelegramStorage): ByteTokenBucket {
   if (!this._uploadByteBucket) {
@@ -182,7 +188,8 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
       const err = e as { code?: string; seconds?: number; errorMessage?: string; message?: string; isPartTimeout?: boolean };
       const label = partLabel(partReq);
       const attempt = retries + state.floods + 1;
-      const crus = `errorMessage=${String(err.errorMessage || '')} message=${String(err.message || '')} code=${String(err.code ?? '')}`;
+      const diagnostic = describeTelegramError(e);
+      const crus = `errorMessage=${diagnostic.errorMessage} message=${diagnostic.message} code=${diagnostic.code}`;
       const logResumo = () => this.log(`[upload] resumo parte=${label} tentativas=${attempt} floods=${state.floods} retries=${state.retries} ${crus}`);
       if (err && err.code === 'ECONNABORTED') {
         this.log(`[upload] parte=${label} tentativa ${attempt} classe=cancelado throw=cancelado ${crus}`);
@@ -281,8 +288,8 @@ TelegramStorage.prototype._runUploadWorker = async function (this: TelegramStora
       ctx.state.uploaded += bytes.length;
       if (ctx.onProgress) ctx.onProgress(Math.min(1, ctx.state.uploaded / ctx.size), ctx.state.lastBotName);
     } catch (e) {
-      const err = e as { errorMessage?: string; message?: string; code?: string };
-      this.log(`[upload] worker falhou parte=${partIdx}/${ctx.partCount} classe=erro code=${String(err.code ?? '')} errorMessage=${String(err.errorMessage || '')} message=${String(err.message || '')} arquivo=${ctx.localPath}`);
+      const diagnostic = describeTelegramError(e);
+      this.log(`[upload] worker falhou parte=${partIdx}/${ctx.partCount} classe=erro code=${diagnostic.code || 'unknown'} errorMessage=${diagnostic.errorMessage || 'n/a'} message=${diagnostic.message || 'n/a'} arquivo=${ctx.localPath}`);
       ctx.state.error = e;
     }
   }
@@ -436,7 +443,8 @@ TelegramStorage.prototype._sendMedia = async function (
       return msg;
     } catch (e) {
       const err = e as { errorMessage?: string; seconds?: number; code?: string; message?: string };
-      const crus = `errorMessage=${String(err.errorMessage || '')} message=${String(err.message || '')} code=${String(err.code ?? '')}`;
+      const diagnostic = describeTelegramError(e);
+      const crus = `errorMessage=${diagnostic.errorMessage} message=${diagnostic.message} code=${diagnostic.code}`;
       if (isCancelled && isCancelled()) {
         this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=cancelado throw=cancelado ${crus}`);
         throw abortUploadError();
@@ -456,11 +464,13 @@ TelegramStorage.prototype._sendMedia = async function (
         this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=flood decisao=retry ${crus}`);
         continue;
       }
-      if (/TIMEOUT|ECONNRESET|closed|disconnect|socket hang up/i.test(msg)) {
+      if (/TIMEOUT|ECONNRESET|ECONNABORTED|EPIPE|closed|disconnect|socket hang up/i.test(msg)) {
         // SendMedia may have committed the message before its response was lost.
         // Retrying with a fresh randomId can create a duplicate visible message.
         this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=resultado-ambiguo decisao=fail-sem-retry ${crus}`);
-        throw e;
+        const ambiguousError = e instanceof Error ? e : new Error(msg || String(e));
+        Object.assign(ambiguousError, { isMediaCommitAmbiguous: true });
+        throw ambiguousError;
       }
       if (!TRANSIENT_MEDIA_RE.test(msg) || attempt >= 5) {
         this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=${TRANSIENT_MEDIA_RE.test(msg) ? 'transiente' : 'outro'} throw=final ${crus}`);
@@ -489,13 +499,21 @@ TelegramStorage.prototype._tryParallelUpload = async function (
     return await this._uploadParts(localPath, size, name, onProgress, stats, isCancelled, waitIfPaused, owner);
   } catch (e) {
     const err = e as { code?: string; message?: string; isPartTimeout?: boolean };
-    if (err && (err.code === 'ECONNABORTED' || err.isPartTimeout)) throw e;
+    const diagnostic = describeTelegramError(e);
+    const networkCode = String(diagnostic.code || err?.code || '').toUpperCase();
+    const networkText = diagnostic.errorMessage || diagnostic.message;
+    const transportFailure = ['ECONNRESET', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN', 'ENOTFOUND', 'ETIMEDOUT', 'EPIPE'].includes(networkCode)
+      || /network is unreachable|host is unreachable|connection reset|connection refused|socket hang up|timed out|temporary failure in name resolution/i.test(networkText);
+    if (err && (err.code === 'ECONNABORTED' || err.isPartTimeout || transportFailure)) {
+      if (transportFailure) this.log(`[upload] falha de transporte code=${networkCode || 'unknown'} decisao=sem-fallback-aguardar-reconexao`);
+      throw e;
+    }
     const errorText = extractTelegramErrorText(e);
     if (/Request Payload is too big|FILE_PARTS_INVALID|FILE_PART_TOO_BIG|FILE_PART_SIZE_INVALID|FILE_PART_SIZE_CHANGED|FILE_PART_INVALID|excede o limite do Telegram/i.test(errorText)) {
       this.log(`[upload] falha de protocolo não recuperável; fallback desativado: ${errorText}`);
       throw e;
     }
-    this.log('Upload paralelo falhou, usando conexão única:', err.message || e);
+    this.log(`[upload] paralelo-falhou code=${diagnostic.code || 'unknown'} errorMessage=${diagnostic.errorMessage || 'n/a'} message=${diagnostic.message || 'n/a'} decisao=fallback-conexao-unica`);
     return null;
   }
 };
@@ -510,7 +528,8 @@ TelegramStorage.prototype.uploadFile = async function (
   isCancelled?: () => boolean,
   waitIfPaused?: () => Promise<void>
 ): Promise<{ msgId: number; size: number }> {
-  if (waitIfPaused) await waitIfPaused();
+  const waitForTransfer = waitIfPaused ?? this._waitForConnectivity;
+  if (waitForTransfer) await waitForTransfer();
   if (isCancelled && isCancelled()) throw abortUploadError();
   const size = (await fs.promises.stat(localPath)).size;
   const name = displayName || path.basename(localPath);
@@ -532,19 +551,28 @@ TelegramStorage.prototype.uploadFile = async function (
     if (!entry.isPrimary && peer && targetPeer == null) {
       throw Object.assign(new Error('CHANNEL_PRIVATE: peer do canal nao resolvido na sessao do bot'), { errorMessage: 'CHANNEL_PRIVATE' });
     }
-    const handle = await this._tryParallelUpload(localPath, size, name, onProgress, stats, isCancelled, waitIfPaused, entry);
-    if (waitIfPaused) await waitIfPaused();
+    const handle = await this._tryParallelUpload(localPath, size, name, onProgress, stats, isCancelled, waitForTransfer, entry);
+    if (waitForTransfer) await waitForTransfer();
     if (isCancelled && isCancelled()) throw abortUploadError();
     if (!handle) {
       await this._uploadByteBucketFor().consume(size);
-      if (waitIfPaused) await waitIfPaused();
+      if (waitForTransfer) await waitForTransfer();
       if (isCancelled && isCancelled()) throw abortUploadError();
-      return (entry.client ?? this.client).sendFile(targetPeer, {
-        file: new CustomFile(name, size, localPath), caption: cap, forceDocument: true, workers: entry.pool.laneCount,
-        progressCallback: onProgress ? (p: number) => onProgress(Number(p), entry.name) : undefined,
-      });
+      try {
+        return await (entry.client ?? this.client).sendFile(targetPeer, {
+          file: new CustomFile(name, size, localPath), caption: cap, forceDocument: true, workers: entry.pool.laneCount,
+          progressCallback: onProgress ? (p: number) => onProgress(Number(p), entry.name) : undefined,
+        });
+      } catch (error) {
+        if (/TIMEOUT|ECONNRESET|ECONNABORTED|EPIPE|closed|disconnect|socket hang up/i.test(extractTelegramErrorText(error))) {
+          const ambiguousError = error instanceof Error ? error : new Error(extractTelegramErrorText(error));
+          Object.assign(ambiguousError, { isMediaCommitAmbiguous: true });
+          throw ambiguousError;
+        }
+        throw error;
+      }
     }
-    return this._sendMedia(targetPeer, handle, cap, isCancelled, waitIfPaused, entry);
+    return this._sendMedia(targetPeer, handle, cap, isCancelled, waitForTransfer, entry);
   };
 
   const tMedia = Date.now();

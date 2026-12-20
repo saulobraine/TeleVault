@@ -266,7 +266,7 @@ namespace TeleVaultUI {
       // QAV P1/P2: error/status/botName/path/queued + resumo de statuses das
       // partes — rótulo segue o estado real no tick seguinte, sem rebuild total.
       const partStatuses = (a.partsState || []).map((p) => p.status || '').join('');
-      return `${a.type ?? ''}|${a.phase ?? ''}|${a.done ?? 0}|${a.total ?? 0}|${a.name ?? ''}|${a.path ?? ''}|${a.status ?? ''}|${a.error ?? ''}|${a.botName ?? ''}|${a.queued ? 1 : 0}|${a.paused ? 1 : 0}${a.manualPaused ? 1 : 0}|${a.speedBps ?? 0}|${partStatuses}|${item.doneFlag ? 1 : 0}|${partSizeMib}`;
+      return `${a.type ?? ''}|${a.phase ?? ''}|${a.done ?? 0}|${a.total ?? 0}|${a.name ?? ''}|${a.path ?? ''}|${a.status ?? ''}|${a.error ?? ''}|${a.botName ?? ''}|${a.queued ? 1 : 0}|${a.paused ? 1 : 0}${a.manualPaused ? 1 : 0}|${a.connectivityPaused ? 1 : 0}|${a.speedBps ?? 0}|${partStatuses}|${item.doneFlag ? 1 : 0}|${partSizeMib}`;
     }
 
     private _renderRows(container: HTMLElement, items: Array<TransferActivityItem | TransferHistoryEntry>, state: RendererState): void {

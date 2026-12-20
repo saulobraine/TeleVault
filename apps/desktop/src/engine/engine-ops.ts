@@ -229,6 +229,7 @@ export function buildEngineState(engine: Engine): Record<string, unknown> {
     updateStatus: engine._updateStatus,
     status: engine.status,
     semRede: !!engine._offline,
+    connectivity: engine.connectivityMonitor.snapshot,
     user: engine.user,
     hasApi: !!api,
     apiId: api ? api.apiId : '',

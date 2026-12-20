@@ -35,11 +35,38 @@ for (const [label, makeError] of [
       calls++;
       throw makeError();
     });
-    await assert.rejects(() => storage._sendMedia('peer', 'handle', 'cap'), /socket hang up|ECONNRESET|boom/);
+    let failure;
+    await assert.rejects(() => storage._sendMedia('peer', 'handle', 'cap'), (error) => {
+      failure = error;
+      return /socket hang up|ECONNRESET|boom/.test(error.message);
+    });
+    assert.equal(failure.isMediaCommitAmbiguous, true, 'caller must not auto-retry an ambiguous media commit');
     assert.equal(calls, 1, 'a mesma operação de publicação não deve ganhar outro randomId');
     assert.equal(getRuns(), 1);
   });
 }
+
+test('fallback sendFile marca resultado de publicação ambíguo para impedir retry externo', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-media-ambiguous-'));
+  try {
+    const filePath = path.join(dir, 'small.bin');
+    fs.writeFileSync(filePath, Buffer.from('small'));
+    const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {} });
+    storage.peer = {};
+    const owner = { id: 'primary', name: 'Principal', isPrimary: true, pool: { laneCount: 1 } };
+    storage._botPoolFor = () => ({ acquireEntry: async () => owner, releaseEntry() {}, acquirePrimaryEntry: () => owner });
+    storage._botSessionManagerFor = () => ({});
+    storage._tryParallelUpload = async () => null;
+    storage._uploadByteBucketFor = () => ({ consume: async () => {} });
+    storage.client = { sendFile: async () => { throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }); } };
+    await assert.rejects(storage.uploadFile(filePath, 'small.bin'), (error) => error.isMediaCommitAmbiguous === true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('SendMedia ainda retenta FLOOD_WAIT explicito, que confirma rejeicao do servidor', async () => {
   let calls = 0;

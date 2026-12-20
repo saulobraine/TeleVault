@@ -26,6 +26,7 @@ import type {
   DriveServerCloseOptions,
   DriveServerOptions,
   ErrorLike,
+  IsCancelledFn,
   TransferControl,
   TransferEvent,
   TransferTracker,
@@ -82,6 +83,8 @@ export class DriveServer implements DriveContext {
   server: http.Server | null;
   port: number;
   lastRequestAt: number;
+  waitForConnectivity: (isCancelled?: IsCancelledFn) => Promise<void>;
+  isConnectivityAvailable: () => boolean;
   /** Coalesced post-transfer cache reclaim (see requestCacheReclaim). */
   requestCacheReclaim?: (reason: 'upload' | 'download') => void;
   private _reclaimTimer: ReturnType<typeof setTimeout> | null;
@@ -112,6 +115,8 @@ export class DriveServer implements DriveContext {
     downloadBackstopMs,
     reclaimDebounceMs,
     closeDrainTimeoutMs,
+    waitForConnectivity,
+    isConnectivityAvailable,
   }: DriveServerOptions) {
     this.index = index;
     this.hooks = hooks || {};
@@ -145,6 +150,8 @@ export class DriveServer implements DriveContext {
     this.server = null;
     this.port = 0;
     this.lastRequestAt = 0;
+    this.waitForConnectivity = waitForConnectivity ?? (() => Promise.resolve());
+    this.isConnectivityAvailable = isConnectivityAvailable ?? (() => true);
     fs.mkdirSync(tmpDir, { recursive: true });
   }
 
