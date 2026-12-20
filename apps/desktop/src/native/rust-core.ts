@@ -32,7 +32,9 @@ export interface NativeTransportBridge {
 /**
  * Owns the Rust TransferExecutor and its durable journal. The callback handles
  * one generic transfer request and returns a validated final confirmed-byte
- * envelope; Telegram part streaming is not part of this initial contract.
+ * envelope. During the callback it may call reportProgress with the transfer ID;
+ * that Promise resolves only after the incremental offset is durably journaled.
+ * Telegram sparse-part streaming is not part of this initial contract.
  */
 export interface NativeTransferExecutor {
   enqueue(id: string, direction: 'upload' | 'download', totalBytes: number): Promise<string>;
