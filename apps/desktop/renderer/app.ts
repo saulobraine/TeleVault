@@ -44,18 +44,24 @@ class TeleVaultApp {
   private _createViews(): AppViews {
     const deps: RendererViewDeps = { dom: this._dom, ipc: this._ipc, toast: this._toast, store: this._store };
     const vault = new TeleVaultUI.VaultView(deps);
+    const files = new TeleVaultUI.FilesView(deps);
+    const sync = new TeleVaultUI.SyncView(deps, (folder) => {
+      const nav = this._dom.query('.nav[data-tela="arquivos"]');
+      if (nav) this._navigateTo(nav);
+      files.openDriveSyncForPaths([folder.path]);
+    });
     return {
       brand: new TeleVaultUI.BrandView(this._dom),
       auth: new TeleVaultUI.AuthView(deps),
       vault,
       drive: new TeleVaultUI.DriveView(deps),
       transfers: new TeleVaultUI.TransfersView(deps),
-      sync: new TeleVaultUI.SyncView(deps),
+      sync,
       options: new TeleVaultUI.OptionsView({ ...deps, onLogout: () => vault.resetAll() }),
       updates: new TeleVaultUI.UpdatesView(deps),
       logs: new TeleVaultUI.LogsView(deps),
       audit: new TeleVaultUI.AuditView(deps),
-      files: new TeleVaultUI.FilesView(deps),
+      files,
     };
   }
 

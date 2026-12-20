@@ -1197,6 +1197,13 @@
             <span class="kbd-prim">Alt+C</span>
           </button>
         </div>
+        <div class="sync-conflict-banner hidden" id="syncConflictBanner" role="alert" aria-live="assertive">
+          <div class="sync-conflict-copy">
+            <strong>Publicação travada por conflito.</strong>
+            <span id="syncConflictBannerMessage">O estado local foi preservado; nenhum arquivo foi sobrescrito.</span>
+          </div>
+          <button type="button" class="sec" id="btnReviewSyncConflicts">Revisar conflitos</button>
+        </div>
         <div class="bar-track hidden" id="syncBar"><i class="progress-bar"></i></div>
       </div>
 

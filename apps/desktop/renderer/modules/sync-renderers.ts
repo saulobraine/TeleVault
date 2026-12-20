@@ -76,6 +76,8 @@ namespace TeleVaultUI {
     onOpenDrive: () => void,
     onReactivate: (button: HTMLElement, key: string) => void,
     onDetails: (folder: FolderInfo) => void,
+    sync?: SyncState | null,
+    onReview?: (folder: FolderInfo) => void,
   ): HTMLElement {
     const card = document.createElement('div');
     card.className = 'folder-card';
@@ -98,19 +100,36 @@ namespace TeleVaultUI {
     info.append(title, idLabel, countLabel);
     left.append(iconBox, info);
 
+    const folderError = folder.chave ? sync?.errosPorPasta?.[folder.chave] : undefined;
+    const blocked = folderError?.kind === 'conflict';
+    const hasError = Boolean(folderError);
     const pill = document.createElement('span');
-    pill.className = folder.apagado ? 'badge-err-sm' : 'badge-green-sm';
-    if (!folder.apagado && !folder.off) {
+    pill.className = folder.apagado || hasError ? 'badge-err-sm' : 'badge-green-sm';
+    if (!folder.apagado && !folder.off && !hasError) {
       const dot = document.createElement('span');
       dot.className = 'dot-green-sm';
       pill.appendChild(dot);
     }
     const statusText = document.createElement('span');
-    statusText.textContent = folder.apagado ? 'Canal apagado' : (folder.off ? 'Fora da unidade' : 'Sincronizado');
+    statusText.textContent = blocked ? 'Bloqueado' : hasError ? 'Erro' : folder.apagado ? 'Canal apagado' : (folder.off ? 'Fora da unidade' : 'Sincronizado');
     pill.appendChild(statusText);
+    if (hasError && folderError?.message) {
+      const errorLabel = document.createElement('small');
+      errorLabel.className = 'folder-cnt';
+      errorLabel.textContent = folderError.message;
+      info.appendChild(errorLabel);
+    }
 
     const actions = document.createElement('div');
     actions.className = 'folder-actions';
+    if (blocked && onReview) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'sec';
+      button.textContent = 'Revisar';
+      button.onclick = () => onReview(folder);
+      actions.appendChild(button);
+    }
     if (folder.off && !folder.apagado) {
       const button = document.createElement('button');
       button.type = 'button';

@@ -288,6 +288,13 @@ namespace TeleVaultUI {
 
     refresh(): Promise<void> { return this.load(this._currentDir); }
 
+    openDriveSyncForPaths(paths: string[]): void {
+      const selected = paths.filter((itemPath) => typeof itemPath === 'string' && itemPath.trim()).map((itemPath) => itemPath.trim());
+      if (!selected.length) return;
+      this._openDriveSyncDialog({ kind: 'selected', paths: selected });
+      void this._previewDriveSync();
+    }
+
     async navigateToPath(rawPath: string): Promise<void> {
       if (typeof rawPath !== 'string' || !rawPath.trim() || rawPath.includes('\\0') || rawPath.includes(':') || rawPath.startsWith('\\\\') || rawPath.startsWith('//')) {
         this._showFileToast('O caminho recebido pelo menu do Windows é inválido.');

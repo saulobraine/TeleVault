@@ -225,6 +225,7 @@ interface SyncState {
  *  producer's fixed catalog text and is displayed verbatim. */
 interface FolderSyncErrorInfo {
   code: string;
+  kind: 'conflict' | 'error';
   message: string;
   at?: number;
   count?: number;

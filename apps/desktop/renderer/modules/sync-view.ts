@@ -10,8 +10,9 @@ namespace TeleVaultUI {
     private _chats: ChatInfo[] | null;
     private _initialChats: ChatInfo[] | null;
     private _foldersSignature: string;
+    private _onReviewConflicts?: (folder: FolderInfo) => void;
 
-    constructor({ dom, ipc, toast, store }: RendererViewDeps) {
+    constructor({ dom, ipc, toast, store }: RendererViewDeps, onReviewConflicts?: (folder: FolderInfo) => void) {
       this._dom = dom;
       this._ipc = ipc;
       this._toast = toast;
@@ -19,6 +20,7 @@ namespace TeleVaultUI {
       this._chats = null;
       this._initialChats = null;
       this._foldersSignature = '';
+      this._onReviewConflicts = onReviewConflicts;
     }
 
     get hasLoadedChats(): boolean {
@@ -44,6 +46,7 @@ namespace TeleVaultUI {
       this._dom.byId<HTMLInputElement>('optSyncAuto')!.onchange = () => this._ipc.call(null, 'salvarSync', { conversas: [], auto: this._dom.byId<HTMLInputElement>('optSyncAuto')!.checked });
       this._dom.byId<HTMLInputElement>('optSyncPause')!.onchange = () => this._ipc.call(null, 'definirPausaGlobal', this._dom.byId<HTMLInputElement>('optSyncPause')!.checked);
       this._dom.byId('btnSyncNow')!.onclick = () => this._syncNow();
+      this._dom.byId('btnReviewSyncConflicts')?.addEventListener('click', () => this._reviewFirstConflict());
       this._dom.byId('btnCheckPending')!.onclick = () => this._checkPending();
       this._dom.byId('btnSyncPending')!.onclick = () => this._dom.byId('btnSyncNow')!.click();
       this._dom.byId('btnFetchChanges')!.onclick = () => this._fetchChanges();
@@ -58,7 +61,7 @@ namespace TeleVaultUI {
       this._renderCategories(state.telemetry && state.telemetry.categories);
       if (!state.sync) return;
       this._renderSyncStatus(state.sync);
-      this._renderFolders(state.sync.pastas || []);
+      this._renderFolders(state.sync.pastas || [], state.sync);
       this._renderPendingFiles(state.sync.faltantesSync, state.sync.rodando, (state.telemetry && state.telemetry.transferSpeedBps) || 0);
     }
 
@@ -171,9 +174,16 @@ namespace TeleVaultUI {
       list.replaceChildren(frag);
     }
 
-    private _renderFolders(folders: FolderInfo[]): void {
+    private _renderFolders(folders: FolderInfo[], sync: SyncState): void {
       this._dom.setText('nSyncFolders', `${folders.length} MAPEADO${folders.length === 1 ? '' : 'S'}`);
-      const sig = JSON.stringify(folders);
+      const conflicted = folders.filter((folder) => folder.chave && sync.errosPorPasta?.[folder.chave]?.kind === 'conflict');
+      this._dom.toggleHidden('syncConflictBanner', conflicted.length === 0);
+      if (conflicted.length > 0) {
+        const message = `${conflicted.length} pasta(s) bloqueada(s). O estado local foi preservado; nenhum arquivo do escopo será sobrescrito. Revise os itens antes de tentar novamente.`;
+        const messageHost = this._dom.byId('syncConflictBannerMessage');
+        if (messageHost?.textContent !== message) this._dom.setText('syncConflictBannerMessage', message);
+      }
+      const sig = JSON.stringify({ folders, errors: sync.errosPorPasta || null });
       if (sig === this._foldersSignature) return;
       this._foldersSignature = sig;
       const el = this._dom.byId('folderList');
@@ -184,9 +194,16 @@ namespace TeleVaultUI {
       }
       const frag = document.createDocumentFragment();
       for (const folder of folders) {
-        frag.appendChild(buildFolderCard(folder, () => this._ipc.raw.abrirUnidade(), (btn, key) => this._reactivateFolder(btn, key), (item) => this._showFolderDetails(item)));
+        frag.appendChild(buildFolderCard(folder, () => this._ipc.raw.abrirUnidade(), (btn, key) => this._reactivateFolder(btn, key), (item) => this._showFolderDetails(item), sync, (item) => this._onReviewConflicts?.(item)));
       }
       el.replaceChildren(frag);
+    }
+
+    private _reviewFirstConflict(): void {
+      const sync = this._store.state?.sync;
+      if (!sync || !this._onReviewConflicts) return;
+      const folder = (sync.pastas || []).find((item) => item.chave && sync.errosPorPasta?.[item.chave]?.kind === 'conflict');
+      if (folder) this._onReviewConflicts(folder);
     }
 
     private _showFolderDetails(folder: FolderInfo): void {

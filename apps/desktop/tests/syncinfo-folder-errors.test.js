@@ -18,6 +18,7 @@ test('registry registra bloqueado com catálogo, conta ocorrências e carimba o 
   assert.deepEqual(registry.snapshot(), {
     '/docs': {
       code: 'merge-conflict-blocked',
+      kind: 'conflict',
       message: 'Conflito de merge pendente; sincronização travada até resolver.',
       at: 2000,
       count: 2,
@@ -25,6 +26,7 @@ test('registry registra bloqueado com catálogo, conta ocorrências e carimba o 
   });
   registry.record('/docs', 'job-failed');
   assert.equal(registry.snapshot()['/docs'].code, 'job-failed');
+  assert.equal(registry.snapshot()['/docs'].kind, 'error');
   assert.equal(registry.snapshot()['/docs'].count, 1);
   registry.clear('/docs');
   assert.equal(registry.snapshot(), null);
@@ -35,7 +37,7 @@ test('pausado nasce do SyncPausedError real pelo mapeamento allowlist', () => {
   const registry = new FolderErrorRegistry(() => 5000);
   registry.recordFailure('/fotos', new SyncPausedError());
   assert.deepEqual(registry.snapshot(), {
-    '/fotos': { code: 'sync-paused', message: 'Sincronização pausada.', at: 5000, count: 1 },
+    '/fotos': { code: 'sync-paused', kind: 'error', message: 'Sincronização pausada.', at: 5000, count: 1 },
   });
 });
 

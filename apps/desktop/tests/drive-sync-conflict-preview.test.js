@@ -75,6 +75,17 @@ function createFilesView() {
   return { view, byId };
 }
 
+test('FilesView exposes a safe public entry point for reviewing a selected sync folder', () => {
+  const { view } = createFilesView();
+  let openedScope = null;
+  let previewCalls = 0;
+  view._openDriveSyncDialog = (scope) => { openedScope = scope; };
+  view._previewDriveSync = async () => { previewCalls++; };
+  view.openDriveSyncForPaths(['/Docs', '  ', '/Fotos']);
+  assert.equal(JSON.stringify(openedScope), JSON.stringify({ kind: 'selected', paths: ['/Docs', '/Fotos'] }));
+  assert.equal(previewCalls, 1, 'review opens a fresh preview instead of replaying an old plan');
+});
+
 test('D1 conflict blocks the full scope and preserves all preview items without starting', async () => {
   const { view, byId } = createFilesView();
   const preview = {

@@ -124,6 +124,73 @@ test('card de pasta sincronizada: botões só-ícone têm aria-label (não só t
   }
 });
 
+test('card de pasta com erro de sync mostra Bloqueado e abre revisão no escopo da pasta', () => {
+  const { context } = loadUi();
+  const folder = { path: '/Canal', chave: 'k1', title: 'Canal', arquivos: 3, bytes: 2048, apagado: false, off: false };
+  const sync = { errosPorPasta: { k1: { code: 'merge-conflict-blocked', kind: 'conflict', message: 'Conflito de merge pendente; sincronização travada até resolver.' } } };
+  let reviewed = null;
+  const card = context.TeleVaultUI.buildFolderCard(folder, () => {}, () => {}, () => {}, sync, (item) => { reviewed = item; });
+  const nodes = walk(card);
+  assert.ok(nodes.some((el) => el.textContent === 'Bloqueado'), 'status da pasta deixa de parecer sincronizado');
+  assert.ok(nodes.some((el) => el.textContent === 'Conflito de merge pendente; sincronização travada até resolver.'), 'mensagem segura do catálogo é exibida');
+  const review = nodes.find((el) => el.tagName === 'BUTTON' && el.textContent === 'Revisar');
+  assert.ok(review, 'ação Revisar presente');
+  review.onclick();
+  assert.equal(reviewed, folder, 'ação entrega a pasta exata ao fluxo de revisão');
+});
+
+test('SyncView atualiza card quando errosPorPasta muda sem alteração na lista de pastas', () => {
+  const { context, dom, byId } = loadUi();
+  const view = Object.create(context.TeleVaultUI.SyncView.prototype);
+  view._dom = dom;
+  view._ipc = { raw: { abrirUnidade() {} } };
+  view._foldersSignature = '';
+  view._onReviewConflicts = () => {};
+  const folder = { path: '/Canal', chave: 'k1', title: 'Canal', arquivos: 3, bytes: 2048, apagado: false, off: false };
+  view._renderFolders([folder], { errosPorPasta: null });
+  assert.ok(walk(byId('folderList')).some((el) => el.textContent === 'Sincronizado'));
+  view._renderFolders([folder], { errosPorPasta: { k1: { code: 'merge-conflict-blocked', kind: 'conflict', message: 'Conflito de merge pendente; sincronização travada até resolver.' } } });
+  const nodes = walk(byId('folderList'));
+  assert.ok(nodes.some((el) => el.textContent === 'Bloqueado'), 'mudança no mapa de erros força novo render');
+  assert.ok(nodes.some((el) => el.textContent === 'Revisar'), 'ação de revisão aparece sem mudar o objeto da pasta');
+});
+
+test('banner D1 resume pastas bloqueadas e Revisar conflitos encaminha a primeira pasta', () => {
+  const { context, dom, byId } = loadUi();
+  const view = Object.create(context.TeleVaultUI.SyncView.prototype);
+  const folder = { path: '/Canal', chave: 'k1', title: 'Canal', arquivos: 3, bytes: 2048, apagado: false, off: false };
+  const sync = { pastas: [folder], errosPorPasta: { k1: { code: 'merge-conflict-blocked', kind: 'conflict', message: 'Conflito de merge pendente; sincronização travada até resolver.' } } };
+  let reviewed = null;
+  view._dom = dom;
+  view._ipc = { raw: { abrirUnidade() {} } };
+  view._store = { state: { sync } };
+  view._foldersSignature = '';
+  view._onReviewConflicts = (item) => { reviewed = item; };
+  view._renderFolders([folder], sync);
+  assert.equal(byId('syncConflictBanner').classList.contains('hidden'), false, 'banner aparece quando existe conflito');
+  assert.match(byId('syncConflictBannerMessage').textContent, /1 pasta\(s\) bloqueada\(s\)/);
+  view._reviewFirstConflict();
+  assert.equal(reviewed, folder, 'CTA global revisa uma pasta afetada');
+  view._renderFolders([folder], { pastas: [folder], errosPorPasta: null });
+  assert.equal(byId('syncConflictBanner').classList.contains('hidden'), true, 'banner some quando o erro é resolvido');
+});
+
+test('erro genérico por pasta não é classificado como conflito nem oferece resolução D1', () => {
+  const { context, dom, byId } = loadUi();
+  const view = Object.create(context.TeleVaultUI.SyncView.prototype);
+  const folder = { path: '/Canal', chave: 'k1', title: 'Canal', arquivos: 3, bytes: 2048, apagado: false, off: false };
+  const sync = { pastas: [folder], errosPorPasta: { k1: { code: 'io-failed', kind: 'error', message: 'Falha de leitura ou escrita.' } } };
+  view._dom = dom;
+  view._ipc = { raw: { abrirUnidade() {} } };
+  view._foldersSignature = '';
+  view._onReviewConflicts = () => {};
+  view._renderFolders([folder], sync);
+  const nodes = walk(byId('folderList'));
+  assert.ok(nodes.some((el) => el.textContent === 'Erro'), 'falha genérica mantém estado de erro');
+  assert.equal(byId('syncConflictBanner').classList.contains('hidden'), true, 'banner D1 não aparece para falha genérica');
+  assert.equal(nodes.some((el) => el.tagName === 'BUTTON' && el.textContent === 'Revisar'), false, 'resolução de conflito não é oferecida');
+});
+
 test('linha de conversa: texto de estado acompanha o toggle do checkbox', () => {
   const { context, dom } = loadUi();
   const view = Object.create(context.TeleVaultUI.SyncView.prototype);

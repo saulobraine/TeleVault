@@ -1,9 +1,9 @@
 # syncinfo-folder-error-contract — erro por pasta no syncInfo
 
-Especificação de segurança (Cipher) para o Engine implementar depois. Hoje o
-erro de pasta só existe dentro do FilesView (contagem de erro do job derivada
-localmente); jobs de outras superfícies não têm onde publicar o motivo. Esta
-nota define o campo que falta, no padrão do `syncInfo` atual
+Contrato de segurança (Cipher) para o erro efêmero por pasta publicado em
+`syncInfo.errosPorPasta`. O Engine mantém o catálogo allowlist e a classificação
+`kind`, e as superfícies de UI consomem apenas os campos sanitizados. Esta nota
+define o contrato no padrão do `syncInfo` atual
 (`src/engine/index-sync-coordinator.ts`, campos `faltantesSync`/`mergeBlocked`
 com `null` para vazio).
 
@@ -16,6 +16,7 @@ errosPorPasta: Record<string, FolderSyncError> | null; // null quando vazio
 
 interface FolderSyncError {
   code: FolderSyncErrorCode; // união fechada abaixo, estável
+  kind: 'conflict' | 'error'; // classificação explícita para a UI, sem inspecionar code
   message: string;           // mensagem do catálogo fixo do produtor (ver regra)
   at: number;                // epoch ms da última ocorrência
   count: number;             // ocorrências na rodada atual (≥1, teto 9999)
@@ -52,9 +53,11 @@ type FolderSyncErrorCode =
    arquivo, conteúdo de stderr/stdout, ou qualquer segredo (token, chave,
    senha, sessão). O renderer exibe `message` como veio do catálogo e não tem
    outra fonte de texto de erro.
-3. O renderer pode mapear `code` para rótulo/ícone local, mas nunca renderiza
-   exceção nem monta frase própria a partir de dados do produtor além de
-   `code`/`message`/`count`/`at` já sanitizados.
+3. O renderer não inspeciona `code` para decidir comportamento. `kind` é a
+   classificação pública: `conflict` somente para `merge-conflict-blocked`,
+   `error` para os demais códigos. A UI pode mostrar estado Bloqueado e abrir
+   revisão D1 apenas para `kind: 'conflict'`; erros genéricos continuam como
+   Erro e não são apresentados como conflito. Nunca renderiza exceção crua.
 
 ## Exemplos
 
@@ -62,7 +65,7 @@ Bloqueado (merge contestado travou a pasta):
 
 ```json
 "errosPorPasta": {
-  "/docs": { "code": "merge-conflict-blocked",
+  "/docs": { "code": "merge-conflict-blocked", "kind": "conflict",
              "message": "Conflito de merge pendente; sincronização travada até resolver.",
              "at": 1765400000000, "count": 1 }
 }
@@ -72,7 +75,7 @@ Falho (job terminou com itens em erro sem causa tipada):
 
 ```json
 "errosPorPasta": {
-  "/fotos": { "code": "job-failed",
+  "/fotos": { "code": "job-failed", "kind": "error",
               "message": "Falha ao sincronizar a pasta.",
               "at": 1765400005000, "count": 3 }
 }
@@ -85,7 +88,7 @@ pausa — nenhuma pasta ganha entrada só porque o flag global ligou.
 
 ```json
 "errosPorPasta": {
-  "/docs": { "code": "sync-paused", "message": "Sincronização pausada.",
+  "/docs": { "code": "sync-paused", "kind": "error", "message": "Sincronização pausada.",
              "at": 1765400010000, "count": 1 }
 }
 ```

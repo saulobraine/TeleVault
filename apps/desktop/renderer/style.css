@@ -1635,6 +1635,9 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .sync-bar-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .sync-status-wrap { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .sync-status { font: 500 11.5px/14px "JetBrains Mono", Consolas, monospace; color: var(--suave); }
+.sync-conflict-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 12px; padding: 10px 12px; border: 1px solid rgba(255, 180, 171, 0.45); border-radius: 8px; background: rgba(255, 180, 171, 0.08); }
+.sync-conflict-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; color: var(--suave); font-size: 12px; line-height: 16px; }
+.sync-conflict-copy strong { color: var(--erro); }
 
 .sync-grid-5-7 { display: grid; grid-template-columns: 5fr 7fr; gap: 12px; }
 .sync-card-right { justify-content: space-between; }

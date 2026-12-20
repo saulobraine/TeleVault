@@ -13,12 +13,25 @@ export type FolderSyncErrorCode =
   | 'job-failed'
   | 'unknown';
 
+export type FolderSyncErrorKind = 'conflict' | 'error';
+
 export interface FolderSyncError {
   code: FolderSyncErrorCode;
+  kind: FolderSyncErrorKind;
   message: string;
   at: number;
   count: number;
 }
+
+const ERROR_KINDS: Record<FolderSyncErrorCode, FolderSyncErrorKind> = {
+  'sync-paused': 'error',
+  'merge-conflict-blocked': 'conflict',
+  'remote-index-locked': 'error',
+  'verify-mismatch': 'error',
+  'io-failed': 'error',
+  'job-failed': 'error',
+  unknown: 'error',
+};
 
 const ERROR_MESSAGES: Record<FolderSyncErrorCode, string> = {
   'sync-paused': 'Sincronização pausada.',
@@ -70,7 +83,7 @@ export class FolderErrorRegistry {
   record(chave: string, code: FolderSyncErrorCode): void {
     const existing = this.entries.get(chave);
     if (!existing || existing.code !== code) {
-      this.entries.set(chave, { code, message: ERROR_MESSAGES[code], at: this.now(), count: 1 });
+      this.entries.set(chave, { code, kind: ERROR_KINDS[code], message: ERROR_MESSAGES[code], at: this.now(), count: 1 });
       return;
     }
     existing.at = this.now();
