@@ -711,3 +711,30 @@ Se o Edge mudar de local ou não estiver instalado, ajustar a variável para um 
 #### Resultado desta retomada
 - Nenhuma alteracao funcional propria foi identificada como segura enquanto o host permanece ocupado.
 - Esta nota registra o bloqueio observado; E8 e E9 permanecem abertas.
+
+### Retomada — 2026-12-20 (revalidacao apos 0b7a3f6)
+
+#### Estado observado
+- Branch: fix/windows-native-workthree.
+- HEAD inicial desta retomada: 0b7a3f6 docs: refresh Windows native validation plan.
+- git diff --check: aprovado.
+- Processos Node/npm/Playwright identificados: 40; incluem execucoes de testes em worktrees distintas e instalacao do Chromium.
+- Working tree contem somente apps/desktop/vendor/televault-cfapi/src/placeholders.rs como alteracao nao commitada. O diff e extenso (2.606 linhas afetadas) e pertence a worktree Rust externa; nao foi lido funcionalmente, alterado, staged, testado ou commitado.
+
+#### Revisao estatica dos gates
+- run-tests-batched.js enumera arquivos *.test.js recursivamente, ordena, executa lotes sequenciais com processos Node separados, valida resumo TAP e grava relatorio JSON. Nenhuma falha estaticamente demonstrada nesta revisao; a execucao permanece pendente.
+- visual-compare.js retorna not-applicable quando total=0; o comportamento precisa de validacao dinamica isolada e de npm run parity.
+- O inventario historico e 310 arquivos; recontar imediatamente antes da bateria completa.
+
+#### Bloqueios e plano de execucao
+1. Nao iniciar testes, builds ou instalacoes enquanto os processos concorrentes estiverem ativos.
+2. Quando o host estiver livre, executar visual-compare-outcome.test.js isoladamente.
+3. Executar npm run parity e confirmar N/A com exit code 2 enquanto faltarem referencias Stitch oficiais.
+4. Executar npm run test:batched, confirmar inventario, guardar JSON e corrigir falhas reais.
+5. Receber/exportar referencias Stitch oficiais em apps/desktop/.visual/stitch para comparacao efetiva.
+6. Validar Rust exclusivamente na worktree proprietaria; executar aceite operacional com SyncRoot descartavel/autorizada.
+7. Fechar E9 somente com evidencias de E8.1–E8.4. Preservar placeholders.rs; sem push, PR, merge ou deploy.
+
+#### Resultado desta retomada
+- Nao foi identificada alteracao funcional TS/JS segura que possa ser implementada sem executar validacoes concorrentes ou sem os insumos Stitch/Rust/Explorer.
+- E8.1, E8.2, E8.3, E8.4 e E9 permanecem abertas.
