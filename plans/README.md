@@ -37,6 +37,7 @@ Este diretório é a fonte operacional do plano. Cada etapa possui especificaç�
 | 12 — Adaptador GramJS/Telegram | [12-gramjs-adapter.md](12-gramjs-adapter.md) | Parcial; controles e contratos iniciados, integração de produção pendente |
 | 13 — Integração Windows/MSVC | [13-windows-msvc-validation.md](13-windows-msvc-validation.md) | Pendente de validação completa |
 | 14 — Cutover controlado | [14-controlled-cutover.md](14-controlled-cutover.md) | Bloqueado até aprovação das etapas anteriores |
+| 15 — Despacho real do executor N-API | [15-native-executor-dispatch.md](15-native-executor-dispatch.md) | Planejado; fila e bridge atuais ainda não despacham o executor |
 
 ## Gates globais para declarar a migração estabilizada
 
@@ -53,8 +54,7 @@ Este diretório é a fonte operacional do plano. Cada etapa possui especificaç�
 ## Estado de execução
 
 Última referência documental: `docs/architecture/rust-core-foundation.md`.
-Último commit confirmado: `c56c7c1` (bridge assíncrona N-API inicial).
-Ajuste este registro quando houver nova verificação de Git ou novos commits.
+Último commit confirmado antes desta atualização: `2a7c98d` (registro da bridge assíncrona N-API inicial).
 
 ## Atualização de execução — 2026-12-19
 
@@ -72,3 +72,16 @@ Ajuste este registro quando houver nova verificação de Git ou novos commits.
 - [x] CI/release configurados para preparar MSVC x64; CI já inclui build e smoke do módulo N-API.
 - [!] Build/smoke N-API real não executável nesta máquina: `cl.exe` e Visual Studio Build Tools ausentes. O runner Windows/MSVC precisa fornecer a evidência.
 - [~] Suíte completa `npm test` excedeu o limite de execução local; testes focados passaram. Manter a suíte completa como gate obrigatório no CI.
+
+## Revalidação — 2026-12-19 (sessão atual)
+
+- [x] `cargo test -p televault-core --locked` aprovado novamente: todos os grupos, incluindo executor, recuperação, checkpoints e interop.
+- [x] `cargo test -p televault-node --locked` aprovado: 8 testes.
+- [x] `cargo clippy -p televault-node --all-targets --locked -- -D warnings` aprovado.
+- [x] `cargo fmt --all -- --check` aprovado.
+- [x] `npm run check` aprovado (TypeScript main e renderer).
+- [x] `npm run compile` aprovado.
+- [x] `git diff --check` aprovado.
+- [x] Criada a especificação `15-native-executor-dispatch.md` para impedir que a bridge request/response seja confundida com o executor real e para separar o primeiro despacho genérico do gate de progresso Telegram.
+- [ ] Build/smoke N-API real continua sem evidência nesta sessão; não foi declarado aprovado.
+- [ ] `npm test` completo, stress/soak, integração GramJS e validação MSVC permanecem gates abertos.
