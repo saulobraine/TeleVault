@@ -498,3 +498,73 @@ Próxima etapa: aceite operacional no Windows e validação Rust na worktree pro
 - `npm run qa` executado em `apps/desktop`: reprovado em G11 porque o manifesto visual existente informa apenas 1/9 telas visíveis. G18 permanece N/A sem regiões Stitch.
 - `npm run tokens`/captura visual não puderam ser executados: Chromium do Playwright não está instalado. A tentativa de instalar Chromium excedeu o tempo limite; nenhuma alteração de código foi feita para mascarar essa pendência.
 - A alteração em `vendor/televault-cfapi/src/placeholders.rs` continua intocada e fora do escopo desta worktree.
+
+### Retomada de implementação e plano de fechamento — 2026-12-20
+
+#### Baseline desta retomada
+- Worktree: `G:\\projetos\\teledrive\\worktrees\\televault-windows-native`.
+- Branch: `fix/windows-native-workthree`.
+- HEAD inicial: `ee0efd6` (`fix(qa): restore visual capture harness`).
+- `git status`: única alteração pré-existente em `apps/desktop/vendor/televault-cfapi/src/placeholders.rs`; arquivo pertence à worktree Rust externa, não foi lido para revisão funcional, editado, testado, staged ou commitado.
+- `git diff --check`: aprovado.
+
+#### Implementação desta retomada
+- [x] Criar teste de regressão `tests/visual-harness-contract.test.js`.
+- [x] Verificar que o fake bridge é instalado em `window.api`, antes da navegação do renderer.
+- [x] Verificar que a captura espera a primeira tela visível antes de interagir com os controles de navegação.
+- [x] Verificar que captura e conformidade de tokens respeitam `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`.
+- [x] Manter o comportamento padrão do Playwright quando a variável de ambiente não estiver definida.
+- [x] Executar `npm run check` e `npm run compile`.
+- [x] Executar 9 arquivos de teste focados: **46 aprovados, 0 falhas** (43 testes funcionais existentes + 3 novos contratos do harness).
+- [x] Executar `npm run visual` com Microsoft Edge instalado: **9/9 telas capturadas e visíveis**.
+- [x] Executar `npm run tokens`: **20/20 verificações aprovadas**.
+- [x] Executar `npm run qa`: **17 PASS, 0 FAIL, 1 N/A**; G11/G12 aprovados (9/9).
+- [x] Executar `npm run parity`: ferramenta executou, mas não havia capturas de referência Stitch nem regiões app comparáveis; resultado **0/0**, sem evidência de paridade e não considerado aprovação substantiva.
+- [x] `git diff --check` aprovado antes do commit.
+
+#### Comandos reprodutíveis da validação visual no host Windows
+Executar em `apps/desktop`:
+```powershell
+$env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+npm run visual
+npm run tokens
+npm run qa
+npm run parity
+```
+Se o Edge mudar de local ou não estiver instalado, ajustar a variável para um Chromium compatível; não alterar os gates para contornar ausência de navegador ou de referências Stitch.
+
+#### Plano restante — ordem de execução e critérios de aceite
+1. **E8.1 — Regressão automatizada local**
+   - [x] Contrato do harness coberto por testes.
+   - [x] Typecheck, compile, testes focados, captura visual, tokens e QA executados.
+   - [ ] Executar novamente a suíte desktop completa em lotes e registrar a contagem final desta revisão; não confundir execução anterior de 307 arquivos com uma execução nesta retomada. Tentativa desta retomada enumerou 308 arquivos e iniciou lotes de 35, mas a execução agregada excedeu 300 s e não produziu resumo global confiável; tratar como inconclusiva e repetir em invocações menores se for necessário fechar este gate.
+2. **E8.2 — Paridade visual**
+   - [ ] Obter/exportar as capturas de referência Stitch correspondentes às telas atuais.
+   - [ ] Confirmar que o manifesto de comparação identifica regiões reais e que `npm run parity` avalia quantidade maior que zero.
+   - Critério: comparação não vazia, diferenças documentadas e tolerância aprovada; 0/0 deve continuar sendo N/A.
+3. **E8.3 — Validação nativa/Rust (outra worktree)**
+   - [ ] Na worktree Rust proprietária: `cargo fmt --check`.
+   - [ ] Na worktree Rust proprietária: `cargo test`.
+   - [ ] Build do sidecar para Windows x64 e confirmação da versão/binário consumido pelo Desktop.
+   - [ ] Testes reais de pin/unpin recursivos, inclusive dirty, conflitos, upload em andamento, symlinks/reparse points e falhas parciais.
+   - Restrição: não executar esses comandos nem modificar `vendor/televault-cfapi` nesta worktree.
+4. **E8.4 — Aceite operacional Windows**
+   - [ ] Em SyncRoot descartável com dados sintéticos: Explorer > pin arquivo e pasta aninhada.
+   - [ ] Explorer > unpin arquivo e pasta; comprovar preservação de arquivos dirty/conflitantes.
+   - [ ] Explorer > sync arquivo e pasta; comprovar escopo selecionado, lifecycle e resultado parcial.
+   - [ ] Explorer > open arquivo e pasta; comprovar navegação/seleção no TeleVault.
+   - [ ] Menu interno: abrir, abrir no Explorer, pin, liberar espaço, sync, hash, copiar e excluir; validar confirmação, feedback e erros.
+   - [ ] Confirmar overlays Cloud Files, notificações e estado do índice após cada operação.
+   - [ ] Confirmar conteúdo remoto/Telegram e integridade após operações; não usar dados reais sem autorização e backup.
+5. **E9 — Fechamento**
+   - [ ] Revisar diff final e ausência de código gerado/artefatos indevidos.
+   - [ ] Confirmar working tree limpa exceto alterações externas explicitamente preservadas.
+   - [ ] Consolidar logs, versões, comandos e resultados neste plano.
+   - [ ] Não declarar concluído enquanto os itens 2, 3 e 4 não tiverem evidências.
+
+#### Estado ao final desta retomada
+- Implementação local do harness e teste de regressão concluídos; validações locais focadas aprovadas.
+- G18 continua N/A: faltam referências Stitch.
+- Suíte desktop completa precisa ser repetida nesta revisão para fechar E8.1.
+- Validação Rust e aceite operacional Explorer/CFAPI não podem ser concluídos nesta worktree; são dependências explícitas de outra worktree e do ambiente Windows com SyncRoot operacional.
+- Nenhum push, PR, merge ou deploy foi realizado.
