@@ -628,8 +628,16 @@ export class UploadCore {
     if (typeof msgId !== 'number' || !Number.isSafeInteger(msgId) || msgId <= 0) {
       throw nonRetryableError('Sender devolveu msgId invalido na parte ' + plan.partIndex + ': ' + msgId);
     }
-    if (this.sender!.verifyPart) await this.sender!.verifyPart(plan, payload, msgId);
-    return { partIndex: plan.partIndex, msgId, plainSize: plan.plainSize, encSize: plan.encSize };
+    const completedPart = { partIndex: plan.partIndex, msgId, plainSize: plan.plainSize, encSize: plan.encSize };
+    if (this.sender!.verifyPart) {
+      try {
+        await this.sender!.verifyPart(plan, payload, msgId);
+      } catch (error) {
+        // The remote part already exists. Preserve its id so cancellation can roll it back.
+        if (!this.isAborted(state)) throw error;
+      }
+    }
+    return completedPart;
   }
 
   private async sendPlanOnceStreaming(state: UploadRunState, plan: UploadPartPlan): Promise<CompletedPart> {
@@ -652,8 +660,16 @@ export class UploadCore {
           'Stream da parte ' + plan.partIndex + ' entregou ' + payload.bytesRead + ' de ' + plan.encSize + ' bytes.',
         );
       }
-      if (this.streamSender!.verifyPartStream) await this.streamSender!.verifyPartStream(plan, payload, msgId);
-      return { partIndex: plan.partIndex, msgId, plainSize: plan.plainSize, encSize: plan.encSize };
+      const completedPart = { partIndex: plan.partIndex, msgId, plainSize: plan.plainSize, encSize: plan.encSize };
+      if (this.streamSender!.verifyPartStream) {
+        try {
+          await this.streamSender!.verifyPartStream(plan, payload, msgId);
+        } catch (error) {
+          // The remote part already exists. Preserve its id so cancellation can roll it back.
+          if (!this.isAborted(state)) throw error;
+        }
+      }
+      return completedPart;
     } finally {
       await this.closePayloadQuietly(payload);
     }

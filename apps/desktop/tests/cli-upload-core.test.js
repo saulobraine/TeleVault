@@ -793,6 +793,37 @@ test('cancelamento durante a leitura impede o envio da parte que ainda nao foi l
   assert.equal(checkpointStore.records.size, 0);
 });
 
+test('cancelamento durante verifyPart preserva msgId remoto para rollback', async () => {
+  const controller = new AbortController();
+  let releaseVerification;
+  let verificationStarted;
+  const verificationGate = new Promise((resolve) => { releaseVerification = resolve; });
+  const verificationStartedGate = new Promise((resolve) => { verificationStarted = resolve; });
+  const sender = {
+    async sendPart() {
+      return { msgId: 7100 };
+    },
+    async verifyPart() {
+      verificationStarted();
+      await verificationGate;
+      throw Object.assign(new Error('verificacao interrompida'), { name: 'AbortError' });
+    },
+  };
+  const { core, deleter, checkpointStore } = makeCore({ sender });
+
+  const upload = core.uploadFile(baseRequest({ signal: controller.signal }));
+  await verificationStartedGate;
+  controller.abort();
+  releaseVerification();
+
+  await assert.rejects(
+    () => upload,
+    (error) => error instanceof UploadCancelledError && error.code === 'ECONNABORTED',
+  );
+  assert.deepEqual(deleter.deleted, [7100]);
+  assert.equal(checkpointStore.records.size, 0);
+});
+
 test('checkpoint com tamanho divergente nao e aceito como retomada', async () => {
   const checkpointStore = new MemoryCheckpointStore();
   checkpointStore.records.set('/pasta/arquivo.bin', {
@@ -1358,6 +1389,42 @@ test('residuo zero: cancelamento no meio da stream fecha o handle e faz rollback
     assert.deepEqual(deleter.deleted, [6000]);
     assert.equal(checkpointStore.records.size, 0);
     assert.ok(reader.payloads.length >= 2);
+    assert.ok(reader.payloads.every((payload) => payload.closed));
+    assert.deepEqual(await listWorkdir(workdir), []);
+  });
+});
+
+test('residuo zero: cancelamento durante verifyPartStream preserva msgId remoto para rollback', async () => {
+  await withWorkdir(async (workdir) => {
+    const controller = new AbortController();
+    let releaseVerification;
+    let verificationStarted;
+    const verificationGate = new Promise((resolve) => { releaseVerification = resolve; });
+    const verificationStartedGate = new Promise((resolve) => { verificationStarted = resolve; });
+    const sender = {
+      async sendPartStream(_plan, payload) {
+        for await (const _chunk of payload.openStream()) { /* consume full remote payload */ }
+        return { msgId: 8100 };
+      },
+      async verifyPartStream() {
+        verificationStarted();
+        await verificationGate;
+        throw Object.assign(new Error('verificacao interrompida'), { name: 'AbortError' });
+      },
+    };
+    const { core, reader, deleter, checkpointStore } = makeTempStreamingCore(workdir, { sender });
+
+    const upload = core.uploadFile(baseRequest({ signal: controller.signal }));
+    await verificationStartedGate;
+    controller.abort();
+    releaseVerification();
+
+    await assert.rejects(
+      () => upload,
+      (error) => error instanceof UploadCancelledError && error.code === 'ECONNABORTED',
+    );
+    assert.deepEqual(deleter.deleted, [8100]);
+    assert.equal(checkpointStore.records.size, 0);
     assert.ok(reader.payloads.every((payload) => payload.closed));
     assert.deepEqual(await listWorkdir(workdir), []);
   });
