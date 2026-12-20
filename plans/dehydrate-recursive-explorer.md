@@ -472,6 +472,24 @@ As evidências detalhadas das etapas E0–E9 acima prevalecem sobre este resumo 
 
 Próxima etapa: aceite operacional no Windows e validação Rust na worktree proprietária. A entrega global permanece aberta até essas evidências.
 
+### Atualização da retomada — correção do harness visual (2026-12-20)
+
+- Causa raiz do G11 identificada em `apps/desktop/scripts/visual-capture.js`: `installFakeApi` criava um `Proxy`, mas o retornava sem atribuí-lo a `window.api`. O valor de retorno de `page.addInitScript` não substitui a bridge no renderer; métodos IPC não simulados ficavam ausentes e a inicialização da aplicação interrompia antes de renderizar as telas.
+- Correção: o `Proxy` agora é atribuído diretamente a `window.api`; a captura também espera uma tela inicial ficar visível antes de acionar a navegação. O script aceita `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` como caminho alternativo de Chromium.
+- Correção equivalente de configuração aplicada a `scripts/token-conformance.js`, para permitir executar a medição de estilos com o navegador Chromium compatível disponível no host.
+- Navegador usado nesta validação: Microsoft Edge em `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe`, informado por variável de ambiente. Nenhum download do Chromium foi necessário.
+- `npm run visual`: **9/9 telas visíveis e capturadas** (entrar-no-telegram, unidade-montada, desbloquear-cofre, arquivos-no-drive, transferencias, sincronizar, opcoes, registro e auditoria).
+- `npm run tokens`: **20/20 verificações aprovadas**.
+- `npm run qa`: **17 PASS, 0 FAIL, 1 N/A**; G11 e G12 aprovados com 9/9. G18 continua N/A porque não existem frames/regiões Stitch disponíveis; `npm run parity` executou, mas avaliou 0 regiões, portanto não comprova paridade visual.
+- Validação funcional direcionada: 8 arquivos de teste, **43 aprovados, 0 falhas** (ações contextuais, handler Shell, classificação/locks, DriveView, hash por escopo, envelope IPC, menu interno e sync preview-only).
+- `npm run check`, `npm run compile`, `node --check` nos dois scripts alterados e `git diff --check`: aprovados.
+- `npm run pack`: aprovado; Electron Builder gerou `dist/win-unpacked` para Windows x64. Assinatura de código foi ignorada por ausência de certificado configurado.
+- Os scripts visuais continuam usando Chromium Playwright por padrão; para este host, repetir com `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` apontando para o Edge instalado.
+- Não foram executadas ações destrutivas no cofre nem operações reais de pin/unpin/sync no Explorer. A validação manual Windows/CFAPI e o teste do menu interno autenticado permanecem pendentes.
+- Rust permanece intocado e não validado nesta worktree; `cargo fmt --check`, `cargo test` e build Windows devem ser executados na worktree proprietária.
+- O arquivo `vendor/televault-cfapi/src/placeholders.rs` continua fora do escopo e não deve entrar no commit.
+
+
 ### Atualização da retomada — 2026-12-20
 
 - Dependências restauradas com `npm ci --ignore-scripts --no-audit --no-fund` (658 pacotes); o lockfile não foi alterado.

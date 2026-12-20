@@ -128,7 +128,7 @@ function installFakeApi(state) {
   };
   // Anything the views call that we did not stub resolves to an empty success,
   // so a missing stub cannot crash a screen.
-  return new Proxy(window.api, {
+  window.api = new Proxy(window.api, {
     get(target, prop) {
       if (prop in target) return target[prop];
       return async () => ({ ok: true, data: null });
@@ -138,7 +138,11 @@ function installFakeApi(state) {
 
 async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({
+    ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+      ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+      : {}),
+  });
   // The Stitch designs are 2560px wide. Capturing at the same width is the only
   // way a pixel comparison measures the design instead of the viewport.
   const width = Number(process.env.CAPTURE_WIDTH) || 2560;
@@ -156,6 +160,14 @@ async function main() {
     await page.addInitScript(installFakeApi, st);
     await page.goto('file://' + path.join(RENDERER, 'index.html').replace(/\\/g, '/'));
     await page.waitForFunction(() => Boolean(window.TeleVaultUI));
+    // The namespace is created by the first module, before app.js finishes
+    // booting. Wait until the initial IPC state has been rendered before
+    // clicking navigation controls, otherwise the click can be lost.
+    await page.waitForFunction(
+      () => Array.from(document.querySelectorAll('.screen')).some((el) => !el.classList.contains('hidden')),
+      undefined,
+      { timeout: 15000 },
+    );
 
     if (screen.viaProfile) {
       await page.evaluate(() => {
