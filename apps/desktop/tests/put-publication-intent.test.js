@@ -341,6 +341,67 @@ test('cross-process upload lock excludes a second process and is released after 
     first.child.once('error', reject);
   });
 
+  // Several processes race to recover the same dead-owner lock. Exactly one
+  // may become the next owner; all others must observe that new live owner.
+  const contenders = Array.from({ length: 4 }, () => startChild());
+  for (const candidate of contenders) {
+    t.after(async () => {
+      if (candidate.child.exitCode !== null || candidate.child.signalCode !== null) return;
+      candidate.child.kill();
+      await new Promise((resolve) => candidate.child.once('exit', resolve));
+    });
+  }
+  const outcomes = await Promise.all(contenders.map(async (candidate) => {
+    try {
+      await candidate.ready;
+      return candidate;
+    } catch {
+      return null;
+    }
+  }));
+  const winners = outcomes.filter(Boolean);
+  assert.equal(winners.length, 1, 'recovery mutex must serialize stale-lock reclaimers');
+  const winner = winners[0];
+  winner.child.kill();
+  await new Promise((resolve, reject) => {
+    winner.child.once('exit', resolve);
+    winner.child.once('error', reject);
+  });
+
+  const contenders = [startChild(), startChild(), startChild(), startChild()];
+  for (const contender of contenders) {
+    t.after(async () => {
+      if (contender.child.exitCode !== null || contender.child.signalCode !== null) return;
+      contender.child.kill();
+      await new Promise((resolve) => contender.child.once('exit', resolve));
+    });
+  }
+  const outcomes = await Promise.allSettled(contenders.map((contender) => contender.ready));
+  const winners = outcomes
+    .map((outcome, index) => ({ outcome, contender: contenders[index] }))
+    .filter((entry) => entry.outcome.status === 'fulfilled');
+  const losers = outcomes
+    .map((outcome, index) => ({ outcome, contender: contenders[index] }))
+    .filter((entry) => entry.outcome.status === 'rejected');
+  assert.equal(winners.length, 1, 'concurrent stale-lock reclaimers must produce exactly one owner');
+  assert.equal(losers.length, 3, 'losing reclaimers must observe the winner instead of stealing its lock');
+  for (const entry of losers) {
+    assert.match(entry.outcome.reason.message, /EUPLOADINPROGRESS/);
+    const loser = entry.contender.child;
+    if (loser.exitCode === null && loser.signalCode === null) {
+      await new Promise((resolve) => loser.once('exit', resolve));
+    }
+  }
+
+  const winner = winners[0].contender.child;
+  winner.kill();
+  if (winner.exitCode === null && winner.signalCode === null) {
+    await new Promise((resolve, reject) => {
+      winner.once('exit', resolve);
+      winner.once('error', reject);
+    });
+  }
+
   const recovered = new UploadCheckpointStore(env.ctx.checkpointDir);
   let release = null;
   const recoveryDeadline = Date.now() + 5000;
@@ -352,6 +413,6 @@ test('cross-process upload lock excludes a second process and is released after 
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
-  assert.equal(typeof release, 'function', 'kernel lock must be reclaimed after the owner process exits');
+  assert.equal(typeof release, 'function', 'kernel recovery mutex must release after owner crash');
   await release();
 });

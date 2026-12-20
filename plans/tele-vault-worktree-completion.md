@@ -3,7 +3,7 @@
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
 HEAD de referência: `9de377b` (base limpa desta rodada)
-Estado: Em execução; journal por parte, recuperação de checkpoint confirmado/committed e proteção concorrente same-process implementados. Validação remota Telegram e lock multi-processo seguem pendentes.
+Estado: Em execução; journal por parte e lock multi-processo implementados. Lock Windows validado por teste entre processos; implementação Linux/FreeBSD adicionada, ainda sem execução nativa nesta rodada. Suíte completa inconclusiva por timeout; validação remota Telegram segue pendente.
 
 ## Objetivo
 
@@ -168,7 +168,7 @@ Aceite final: requisitos críticos concluídos, árvore limpa, commits rastreáv
 
 Estados permitidos: Completed, Partial, Blocked, Implemented-not-validated, Planned.
 
-**Próxima etapa:** validar `randomId` em sessão/canal Telegram isolado (sem credenciais no chat), implementar lock multi-processo com recuperação segura após crash e testar crash entre commit do índice e remoção do checkpoint.
+**Próxima etapa:** validar `randomId` em sessão/canal Telegram isolado (sem credenciais no chat), executar suíte completa com tempo suficiente e testar crash entre commit do índice e remoção do checkpoint. O lock multi-processo foi implementado; falta exercitar a implementação Linux/FreeBSD em runner nativo.
 
 ## Atualização — 20/12/2026 (lock de publicação multi-processo)
 
@@ -188,18 +188,21 @@ O worktree Rust permanece separado e inalterado. Nenhum push foi realizado.
 
 Esta seção substitui a avaliação anterior de lock por PID/timestamp. O protocolo de arquivo com recuperação por idade foi removido.
 
-- [x] Windows: lock mantido por processo auxiliar PowerShell usando named mutex `Local\\TeleVaultUpload_<sha256>`; mutex abandonado é adquirido pelo próximo proprietário e liberado pelo kernel quando o processo auxiliar termina.
-- [x] Linux: lock mantido por `flock -n` em processo auxiliar; encerramento do helper libera o lock pelo kernel.
-- [x] A aplicação mantém o helper vivo durante todo o PUT e fecha stdin no release; o helper sai e libera a primitiva. Se a aplicação encerra abruptamente, o pipe fecha e o helper termina.
+- [x] Aquisição normal usa criação atômica por hard-link de um token exclusivo; o token contém PID, nonce aleatório e timestamp para detectar owner encerrado.
+- [x] Windows: a recuperação de lock órfão é serializada por named mutex `Local\\TeleVaultUploadRecovery_<sha256>` mantido por processo PowerShell.
+- [x] Linux/FreeBSD: a recuperação de lock órfão é serializada por `flock -n` mantido por processo auxiliar.
+- [x] Dentro do mutex de recuperação, o processo relê e compara o token observado, confirma que o PID está morto e renomeia o lock canônico uma única vez; depois nunca toca novamente no caminho canônico.
+- [x] PID reutilizado ou estado ilegível falha fechado (pode atrasar recuperação, mas não rouba lock de processo vivo); recuperadores concorrentes são serializados pelo mutex do SO.
 - [x] Falha de spawn/saída inesperada/plataforma sem implementação falha fechada com `EUPLOADLOCKUNAVAILABLE`; lock ocupado retorna `EUPLOADINPROGRESS`.
-- [x] Removidos PID, timestamp, timeout de stale lock e rename/quarantine de lock órfão; não há takeover baseado em idade nem janela TOCTOU de reclaimer.
-- [x] Teste de processo independente valida exclusão entre processos, bloqueio do segundo owner e liberação/recuperação após matar abruptamente o processo proprietário.
+- [x] Teste de processos independentes valida exclusão, bloqueio do segundo owner, recuperação após crash e quatro recuperadores concorrentes com exatamente um novo owner.
 - [x] Teste de concorrência same-process continua validando falha fechada antes de qualquer publicação.
 - [x] EOL normalizado para LF nos arquivos editados; diff revisado sem churn de arquivo inteiro.
 - [x] `npm run check` PASS; `npm run compile` PASS; `node --test apps/desktop/tests/put-publication-intent.test.js` PASS (6/6); QA estático PASS (17 PASS, 0 FAIL, 1 N/A); `git diff --check` PASS.
 - [ ] `npm test` excedeu o timeout de 1.800s; houve grande quantidade de testes passando na saída, mas sem resumo final. Resultado global permanece inconclusivo, não PASS. Resultado global permanece **inconclusivo**, não PASS.
 - [ ] Telegram real com sessão/canal isolado e deduplicação remota de `randomId` continuam pendentes.
 - [ ] E2E CFAPI gated e smoke rclone/WebDAV continuam pendentes.
-- [ ] macOS e outras plataformas fora de Windows/Linux falham fechadas; adicionar primitiva nativa suportada antes de declarar suporte multi-processo nelas.
+- [ ] macOS e outras plataformas fora de Windows/Linux/FreeBSD falham fechadas; adicionar primitiva nativa suportada antes de declarar suporte multi-processo nelas.
 
 Decisão: implementação e testes focados estão aprovados para commit; a suíte completa e integrações reais continuam como gates de conclusão do worktree. Não promover exactly-once sem prova remota. Nenhum push/merge realizado.
+
+**Correção de desenho:** o mutex/flock não é mantido durante o upload normal. O lock normal é o token atômico; a primitiva do SO é usada somente para serializar o resgate de token cujo PID proprietário já morreu. Isso evita o custo de um helper por upload e impede que recuperadores simultâneos removam o lock do novo owner.
