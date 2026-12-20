@@ -354,51 +354,27 @@ test('cross-process upload lock excludes a second process and is released after 
   const outcomes = await Promise.all(contenders.map(async (candidate) => {
     try {
       await candidate.ready;
-      return candidate;
-    } catch {
-      return null;
+      return { candidate, acquired: true };
+    } catch (error) {
+      return { candidate, acquired: false, error };
     }
   }));
-  const winners = outcomes.filter(Boolean);
+  const winners = outcomes.filter((outcome) => outcome.acquired);
+  const losers = outcomes.filter((outcome) => !outcome.acquired);
   assert.equal(winners.length, 1, 'recovery mutex must serialize stale-lock reclaimers');
-  const winner = winners[0];
-  winner.child.kill();
-  await new Promise((resolve, reject) => {
-    winner.child.once('exit', resolve);
-    winner.child.once('error', reject);
-  });
-
-  const contenders = [startChild(), startChild(), startChild(), startChild()];
-  for (const contender of contenders) {
-    t.after(async () => {
-      if (contender.child.exitCode !== null || contender.child.signalCode !== null) return;
-      contender.child.kill();
-      await new Promise((resolve) => contender.child.once('exit', resolve));
-    });
-  }
-  const outcomes = await Promise.allSettled(contenders.map((contender) => contender.ready));
-  const winners = outcomes
-    .map((outcome, index) => ({ outcome, contender: contenders[index] }))
-    .filter((entry) => entry.outcome.status === 'fulfilled');
-  const losers = outcomes
-    .map((outcome, index) => ({ outcome, contender: contenders[index] }))
-    .filter((entry) => entry.outcome.status === 'rejected');
-  assert.equal(winners.length, 1, 'concurrent stale-lock reclaimers must produce exactly one owner');
-  assert.equal(losers.length, 3, 'losing reclaimers must observe the winner instead of stealing its lock');
-  for (const entry of losers) {
-    assert.match(entry.outcome.reason.message, /EUPLOADINPROGRESS/);
-    const loser = entry.contender.child;
-    if (loser.exitCode === null && loser.signalCode === null) {
-      await new Promise((resolve) => loser.once('exit', resolve));
+  assert.equal(losers.length, 3, 'all losing reclaimers must observe the new owner');
+  for (const loser of losers) {
+    assert.match(loser.error.message, /EUPLOADINPROGRESS/);
+    if (loser.candidate.child.exitCode === null && loser.candidate.child.signalCode === null) {
+      await new Promise((resolve) => loser.candidate.child.once('exit', resolve));
     }
   }
-
-  const winner = winners[0].contender.child;
-  winner.kill();
-  if (winner.exitCode === null && winner.signalCode === null) {
+  const winner = winners[0].candidate;
+  winner.child.kill();
+  if (winner.child.exitCode === null && winner.child.signalCode === null) {
     await new Promise((resolve, reject) => {
-      winner.once('exit', resolve);
-      winner.once('error', reject);
+      winner.child.once('exit', resolve);
+      winner.child.once('error', reject);
     });
   }
 
