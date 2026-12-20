@@ -53,7 +53,7 @@ Este diretório é a fonte operacional do plano. Cada etapa possui especificaç�
 ## Estado de execução
 
 Última referência documental: `docs/architecture/rust-core-foundation.md`.
-Último commit confirmado: `e48ec8b` (fila N-API persistente).
+Último commit confirmado: `ae16a4d` (reparo de formatação dos planos); bridge assíncrona em validação, aguardando commit.
 Ajuste este registro quando houver nova verificação de Git ou novos commits.
 
 ## Atualização de execução — 2026-12-19
@@ -67,8 +67,8 @@ Ajuste este registro quando houver nova verificação de Git ou novos commits.
 - [x] Testes direcionados de controle Telegram, confirmação de partes e modos de índice: 20 aprovados; três testes de execução real foram ignorados porque dependem do binário N-API.
 - [x] Teste de concorrência do executor estabilizado com barreira; cinco execuções consecutivas passaram.
 - [x] Controle de transferência Rust opcional espelhado ao fluxo WebDAV/GramJS, com fallback TypeScript e flag desligada por padrão.
-- [x] `NativeTransferQueue` N-API com FIFO, transições, snapshot e journal opcional; mutações persistem antes de confirmar estado em memória; restauração após reabertura coberta por teste (`cargo test -p televault-node --locked`: 5 testes).
-- [~] Fila N-API ainda não despacha `TransferExecutor`; contrato de transporte assíncrono GramJS, backpressure e reconciliação autoritativa permanecem pendentes.
+- [x] `NativeTransferQueue` N-API com FIFO, transições, snapshot e journal opcional; mutações persistem antes de confirmar estado em memória; restauração após reabertura coberta por teste.
+- [~] `NativeTransportBridge` N-API inicial com `ThreadsafeFunction`, Promise, serialização/backpressure e envelopes JSON validados; 8 testes do crate N-API aprovados. Smoke real de callback está preparado, mas bloqueado pela ausência de `cl.exe`; ainda não despacha `TransferExecutor` nem confirma partes Telegram.
 - [x] CI/release configurados para preparar MSVC x64; CI já inclui build e smoke do módulo N-API.
 - [!] Build/smoke N-API real não executável nesta máquina: `cl.exe` e Visual Studio Build Tools ausentes. O runner Windows/MSVC precisa fornecer a evidência.
 - [~] Suíte completa `npm test` excedeu o limite de execução local; testes focados passaram. Manter a suíte completa como gate obrigatório no CI.

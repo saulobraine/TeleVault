@@ -29,11 +29,21 @@ export interface NativeTransferQueue {
   snapshot(): string;
 }
 
+export interface NativeTransportBridge {
+  /**
+   * Executes one JSON transport request through a serialized async JS callback.
+   * The callback resolves to JSON `{ ok: true, confirmedBytes }` or
+   * `{ ok: false, retryable, message }`; rejected promises propagate as errors.
+   */
+  execute(requestJson: string): Promise<string>;
+}
+
 export interface RustCoreBindings {
   coreVersion(): string;
   NativeRuntime: new () => NativeRuntime;
   NativeTransferControl: new () => NativeTransferControl;
   NativeTransferQueue: new (maxAttempts: number, checkpointPath?: string) => NativeTransferQueue;
+  NativeTransportBridge: new (callback: (requestJson: string) => Promise<string>) => NativeTransportBridge;
   deriveMasterKey(password: Buffer, salt: Buffer, n: number, r: number, p: number): Promise<Buffer>;
   generateFileKey(): Buffer;
   createKeyCheck(masterKey: Buffer): string;
@@ -81,7 +91,7 @@ export function loadRustCore(): RustCoreBindings {
   }
 
   const required: Array<keyof RustCoreBindings> = [
-    'coreVersion', 'NativeRuntime', 'NativeTransferControl', 'NativeTransferQueue', 'deriveMasterKey', 'generateFileKey',
+    'coreVersion', 'NativeRuntime', 'NativeTransferControl', 'NativeTransferQueue', 'NativeTransportBridge', 'deriveMasterKey', 'generateFileKey',
     'createKeyCheck', 'verifyKeyCheck', 'wrapFileKey', 'unwrapFileKey',
     'encryptBlock', 'decryptBlock', 'encryptIndexPayload', 'decryptIndexPayload',
     'exportVaultKeyPayload', 'importVaultKeyPayload',

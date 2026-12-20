@@ -1,4 +1,5 @@
-use napi::bindgen_prelude::Buffer;
+use napi::bindgen_prelude::{Buffer, Function, Promise};
+use napi::threadsafe_function::ThreadsafeFunction;
 use napi_derive::napi;
 use serde_json::Value;
 use televault_core::{
@@ -217,6 +218,102 @@ impl NativeTransferQueue {
     }
 }
 
+/// Bounded, serialized bridge for asynchronous JavaScript transport callbacks.
+/// The callback must resolve to a validated transport result JSON envelope.
+#[napi]
+pub struct NativeTransportBridge {
+    callback: ThreadsafeFunction<String, Promise<String>, (String,), napi::Status, false, false, 1>,
+    gate: tokio::sync::Mutex<()>,
+}
+
+#[napi]
+impl NativeTransportBridge {
+    #[napi(constructor)]
+    pub fn new(callback: Function<'_, (String,), Promise<String>>) -> napi::Result<Self> {
+        let callback = callback
+            .build_threadsafe_function::<String>()
+            .max_queue_size::<1>()
+            .build_callback::<(String,), _>(|context| Ok((context.value,)))?;
+        Ok(Self {
+            callback,
+            gate: tokio::sync::Mutex::new(()),
+        })
+    }
+
+    /// Sends one request to JavaScript and awaits its Promise without blocking
+    /// the Node event loop. Calls are serialized to provide bounded backpressure.
+    #[napi]
+    pub async fn execute(&self, request_json: String) -> napi::Result<String> {
+        validate_transport_request(&request_json)?;
+        let _guard = self.gate.lock().await;
+        let response = self
+            .callback
+            .call_async_catch(request_json)
+            .await
+            .map_err(native_error)?;
+        let response = response.await.map_err(native_error)?;
+        validate_transport_response(&response)
+    }
+}
+
+fn validate_transport_request(request: &str) -> napi::Result<()> {
+    if request.len() > 16 * 1024 * 1024 {
+        return Err(native_error("Transport request exceeds the 16 MiB limit"));
+    }
+    let value: Value = serde_json::from_str(request).map_err(native_error)?;
+    if !value.is_object() {
+        return Err(native_error("Transport request must be a JSON object"));
+    }
+    Ok(())
+}
+
+fn validate_transport_response(response: &str) -> napi::Result<String> {
+    if response.len() > 16 * 1024 * 1024 {
+        return Err(native_error("Transport response exceeds the 16 MiB limit"));
+    }
+    let value: Value = serde_json::from_str(response).map_err(native_error)?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| native_error("Transport response must be a JSON object"))?;
+    match object.get("ok").and_then(Value::as_bool) {
+        Some(true) => {
+            if object.len() != 2 || !object.contains_key("confirmedBytes") {
+                return Err(native_error(
+                    "Successful transport response only accepts ok and confirmedBytes",
+                ));
+            }
+            let confirmed_bytes = object
+                .get("confirmedBytes")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| {
+                    native_error("Successful transport response requires confirmedBytes")
+                })?;
+            if confirmed_bytes > 9_007_199_254_740_991 {
+                return Err(native_error(
+                    "confirmedBytes exceeds the JavaScript safe integer limit",
+                ));
+            }
+        }
+        Some(false) => {
+            if object.len() != 3
+                || !object.contains_key("retryable")
+                || !object.contains_key("message")
+                || object.get("retryable").and_then(Value::as_bool).is_none()
+                || object
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .is_none_or(|message| message.trim().is_empty() || message.len() > 4096)
+            {
+                return Err(native_error(
+                    "Failed transport response requires retryable and a non-empty message",
+                ));
+            }
+        }
+        None => return Err(native_error("Transport response requires boolean ok")),
+    }
+    Ok(response.to_owned())
+}
+
 fn js_safe_integer(value: f64) -> napi::Result<u64> {
     const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
     if !value.is_finite() || value.fract() != 0.0 || value <= 0.0 || value > MAX_SAFE_INTEGER {
@@ -361,6 +458,48 @@ pub async fn import_vault_key_payload(
         vault_json,
         encrypted: imported.encrypted,
     })
+}
+
+#[cfg(test)]
+mod transport_bridge_tests {
+    use super::{validate_transport_request, validate_transport_response};
+
+    #[test]
+    fn transport_bridge_accepts_typed_success_and_retryable_failure_envelopes() {
+        assert_eq!(
+            validate_transport_response(r#"{"ok":true,"confirmedBytes":4096}"#).unwrap(),
+            r#"{"ok":true,"confirmedBytes":4096}"#
+        );
+        assert!(
+            validate_transport_response(r#"{"ok":false,"retryable":true,"message":"FloodWait"}"#)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn transport_bridge_rejects_malformed_or_unsafe_envelopes() {
+        assert!(validate_transport_response("[]").is_err());
+        assert!(validate_transport_response(r#"{"ok":true}"#).is_err());
+        assert!(
+            validate_transport_response(r#"{"ok":true,"confirmedBytes":9007199254740992}"#)
+                .is_err()
+        );
+        assert!(
+            validate_transport_response(r#"{"ok":false,"retryable":true,"message":""}"#).is_err()
+        );
+        assert!(validate_transport_response(r#"{"ok":"yes"}"#).is_err());
+        assert!(
+            validate_transport_response(r#"{"ok":true,"confirmedBytes":1,"unexpected":true}"#)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn transport_bridge_requires_bounded_json_object_requests() {
+        assert!(validate_transport_request(r#"{"transferId":"t-1"}"#).is_ok());
+        assert!(validate_transport_request("[]").is_err());
+        assert!(validate_transport_request("not-json").is_err());
+    }
 }
 
 #[cfg(test)]

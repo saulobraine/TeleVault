@@ -33,10 +33,10 @@
 - [x] Integrar controle Rust opcional ao ciclo de vida de upload WebDAV → Telegram: pause/resume/cancel são espelhados ao handle nativo e os callbacks existentes do GramJS consultam o controle nativo.
 - [x] Manter o recurso opt-in (`TELEVAULT_RUST_CORE_TRANSFER_CONTROL=1`); ausência/falha do módulo mantém o controle TypeScript como fallback.
 - [x] Testar opt-in desligado, falha de loader, pause/resume/cancel e propagação de cancelamento.
-- [ ] Definir contrato JS assíncrono para transporte invocado pelo executor Rust.
+- [~] Definir contrato inicial JS assíncrono N-API: `NativeTransportBridge` usa `ThreadsafeFunction` + Promise, serializa chamadas e valida envelopes JSON; ainda não está conectado ao `TransferExecutor`.
 - [x] Expor fila FIFO por N-API com journal opcional (`checkpointPath`), persistência antes de confirmar transições e restauração do último snapshot; `cargo test -p televault-node --locked` (5 testes) aprovado.
 - [ ] Expor/despachar `TransferExecutor` por N-API; a fila persistente ainda não executa transporte.
-- [ ] Implementar backpressure entre callbacks JS e executor Rust.
+- [~] Implementar backpressure serial na ponte N-API (mutex async + TSFN queue size 1); integração de concorrência com `TransferExecutor` permanece pendente.
 - [ ] Propagar erros GramJS tipados sem perder stack/contexto útil.
 - [ ] Encaminhar contexto de protocolo e identidade do checkpoint.
 - [ ] Carregar partes confirmadas e passar `resumed_parts` ao worker.
@@ -50,6 +50,8 @@
 
 - [x] Testar semântica pause/resume/cancel no core.
 - [x] Testar callbacks do adaptador TypeScript.
+- [x] Testar validação pura dos envelopes de transporte JSON no crate N-API.
+- [~] Smoke de Promise/rejeição/serialização concorrente da ponte JavaScript adicionado ao script nativo; execução aguarda build MSVC (`cl.exe` ausente).
 - [ ] Testar upload com partes fora de ordem.
 - [ ] Testar confirmação duplicada e falha de persistência.
 - [ ] Testar FloodWait e retomada respeitando rate limit.

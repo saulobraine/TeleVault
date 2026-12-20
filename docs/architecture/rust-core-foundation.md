@@ -169,6 +169,17 @@ Implementada em `crates/node/src/lib.rs`:
 
 **Limite deliberado:** a fila persistente não inicia I/O, não despacha `TransferExecutor`, não coordena workers e não é usada pelo fluxo de produção. O journal conserva o estado da fila, mas não prova confirmação remota nem permite retomada segura sem reconciliação. Ainda falta o contrato assíncrono GramJS com ownership, cancelamento, backpressure e ciclo de vida do transporte JS.
 
+### 9.5 Bridge assíncrona N-API para callbacks JavaScript
+
+Implementada como primeira fronteira de transporte em `crates/node/src/lib.rs`:
+- `NativeTransportBridge` recebe uma função JavaScript assíncrona e converte-a em `ThreadsafeFunction` do napi-rs; o callback recebe uma requisição JSON e deve resolver uma resposta JSON tipada.
+- `execute()` aguarda a Promise retornada pelo callback sem bloquear o event loop. Exceções síncronas e rejeições de Promise são propagadas como erros N-API.
+- Uma `tokio::sync::Mutex` serializa chamadas concorrentes e o `ThreadsafeFunction` tem fila limitada a um item, evitando despacho ilimitado para o event loop.
+- Requisições e respostas são limitadas a 16 MiB. Sucesso aceita somente `{ ok: true, confirmedBytes }` com inteiro seguro de JavaScript; falha aceita somente `{ ok: false, retryable, message }` com mensagem não vazia de até 4096 bytes.
+- O loader TypeScript exige `NativeTransportBridge`; o script de smoke nativo foi ampliado para cobrir chamadas concorrentes serializadas, validação de envelope e rejeição do callback. A execução desse smoke ainda está bloqueada pela ausência de `cl.exe`/MSVC neste ambiente.
+
+**Limite deliberado:** esta ponte ainda não instancia nem chama `TransferExecutor`, não encaminha `TransferControl`/`TransferProgress`, não transmite contexto Telegram nem confirma partes esparsas. Ela valida a fronteira de Promise e backpressure serial antes de ser conectada ao executor. O smoke real depende do módulo Windows/MSVC.
+
 ## Próximas etapas
 
 10. Checkpoint storage: journal append-only, lock interprocesso advisory, compactação atômica e rotação automática por tamanho já implementados. Ainda faltam política de rotação por idade e validação de durabilidade da entrada de diretório/substituição atômica no Windows. Não confundir checksum SHA-256 (detecção de corrupção) com autenticação criptográfica contra adulteração.

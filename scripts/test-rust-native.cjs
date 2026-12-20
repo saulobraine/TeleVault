@@ -112,7 +112,41 @@ async function main() {
   assert.throws(() => transferControl.resume(), /cancel/i);
   assert.throws(() => transferControl.pause(), /cancel/i);
 
-  process.stdout.write('PASS: Rust Core N-API load, crypto parity, TVKEY1, runtime lifecycle and transfer control.\n');
+  let activeTransportCalls = 0;
+  let maxActiveTransportCalls = 0;
+  const transportBridge = new native.NativeTransportBridge(async (requestJson) => {
+    activeTransportCalls += 1;
+    maxActiveTransportCalls = Math.max(maxActiveTransportCalls, activeTransportCalls);
+    try {
+      const request = JSON.parse(requestJson);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return JSON.stringify({ ok: true, confirmedBytes: request.totalBytes });
+    } finally {
+      activeTransportCalls -= 1;
+    }
+  });
+  const transportResults = await Promise.all(
+    [128, 256, 512].map((totalBytes) => transportBridge.execute(JSON.stringify({ totalBytes }))),
+  );
+  assert.deepEqual(
+    transportResults.map((result) => JSON.parse(result).confirmedBytes),
+    [128, 256, 512],
+  );
+  assert.equal(maxActiveTransportCalls, 1, 'native transport bridge must serialize callbacks');
+  await assert.rejects(
+    transportBridge.execute('[]'),
+    /JSON object/i,
+    'transport bridge must reject invalid request envelopes',
+  );
+  const rejectingBridge = new native.NativeTransportBridge(async () => {
+    throw new Error('native transport callback rejection');
+  });
+  await assert.rejects(
+    rejectingBridge.execute(JSON.stringify({ totalBytes: 1 })),
+    /native transport callback rejection/i,
+  );
+
+  process.stdout.write('PASS: Rust Core N-API load, crypto parity, TVKEY1, runtime lifecycle, transfer control and async transport bridge.\n');
 }
 
 main().catch((error) => {
