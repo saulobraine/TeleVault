@@ -46,6 +46,9 @@ Concluir a reconciliação entre protótipos e produção e implementar um fluxo
 - [x] Revisão é marcada obsoleta quando base ou índice local mudam.
 - [x] Nova aplicação bem-sucedida limpa o snapshot de revisão anterior.
 - [x] Adicionar `validateLatestMergeReview()`: busca o índice remoto atual e valida o snapshot dentro da seção serial do coordinator; operação estritamente read-only, sem avançar checkpoint ou mutar índice.
+- [x] Criar o primeiro caminho transacional de aplicação sem conflitos: persistir o índice local e aguardar flush antes de gravar a base e avançar o checkpoint.
+- [x] Gravar a base transacionalmente via arquivo temporário + rename; falhas são propagadas e não avançam o checkpoint.
+- [x] Restaurar o snapshot em memória quando a persistência local falha; base e configuração permanecem intactas.
 - [ ] Integrar o guard à operação transacional de resolução (a mutação e a validação final precisam permanecer na mesma seção serial).
 - [ ] Resolver uma unidade por vez e recalcular o merge completo.
 - [ ] Política de arquivo para create/modify/delete, rename/move e colisões.
@@ -116,6 +119,14 @@ Concluir a reconciliação entre protótipos e produção e implementar um fluxo
 - `validateLatestMergeReview()` agora busca o índice remoto mais recente sob `deps.serial` e aplica o guard existente; o caminho não altera índice, base, checkpoint nem configuração.
 - Teste dedicado verifica a ordem serial/fetch/retorno e que o checkpoint permanece intacto.
 - Commit desta etapa: `feat(sync): validate merge reviews against latest remote` (HEAD); `git show --check` aprovado e worktree limpa após o commit.
+
+## Evidências adicionais — aplicação transacional
+- `applyRemoteTransactional()` é usado por `fetchChanges()` no caminho serial.
+- Ordem verificada por teste: persistência do índice local → persistência atômica da base → atualização da configuração/checkpoint.
+- Teste de falha de persistência local: rejeição propagada, snapshot em memória restaurado, base byte-idêntica e checkpoint inalterado.
+- Validação: compile PASS; check PASS; testes direcionados de coordinator/merge/syncInfo/backup CAS 35/35 PASS; `git diff --check` PASS.
+- Suíte completa (`npm test`) iniciada, mas excedeu o limite de execução de 300s do ambiente; não há resultado global conclusivo nesta rodada.
+- Limite explícito: o caminho de conflito continua fail-closed e usa o snapshot de revisão atual; nenhuma escolha destrutiva foi habilitada.
 
 ## Próxima ação
 Projetar e testar a operação transacional de resolução de conflitos: fetch remoto mais recente, validação CAS, política explícita por tipo de conflito, recomposição completa do merge e persistência local confirmada antes de avançar base/checkpoint. Resolver uma unidade por vez, mantendo qualquer conflito remanescente bloqueado. Não habilitar botões de escolha até concluir política de arquivo/meta e recuperação após falha de persistência.

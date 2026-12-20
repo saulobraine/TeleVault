@@ -177,6 +177,46 @@ test('Fase A flag ON com conflito de meta apenas: aborta e nao sobrescreve meta'
   assert.ok(coordinator.mergeBlocked.paths.some((p) => p.includes('marker')));
 });
 
+test('merge remoto transacional persiste índice antes de base e checkpoint', async (t) => {
+  const base = { nodes: [node('/a.txt')], rev: 1, meta: {} };
+  const local = { nodes: [node('/a.txt'), node('/local-only.txt')], rev: 2, meta: {} };
+  const remote = { nodes: [node('/a.txt'), node('/remote-only.txt')], rev: 3, meta: {} };
+  const { dir, index, cfg, coordinator } = await setup(t, { base, local, flag: '1' });
+  const order = [];
+  const saveNow = index.saveNow.bind(index);
+  index.saveNow = async () => { order.push('index'); await saveNow(); };
+  const writeBase = coordinator.writeBaseConfirmed.bind(coordinator);
+  coordinator.writeBaseConfirmed = async (json) => { order.push('base'); await writeBase(json); };
+  const saveConfig = coordinator.deps.saveConfig;
+  coordinator.deps.saveConfig = (next) => { order.push('config'); saveConfig(next); };
+
+  assert.equal(await coordinator.applyRemoteTransactional({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), true);
+  assert.deepEqual(order, ['index', 'base', 'config']);
+  assert.equal(cfg.lastBackupMsgId, 42);
+  assert.deepEqual(pathsOf(index), ['/a.txt', '/local-only.txt', '/remote-only.txt']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(index.filePath(), 'utf8')).nodes.map((entry) => entry.path).filter((value) => value !== '/').sort(), ['/a.txt', '/local-only.txt', '/remote-only.txt']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, BASE_FILE), 'utf8')).nodes.map((entry) => entry.path).sort(), ['/a.txt', '/remote-only.txt']);
+});
+
+test('falha ao persistir índice remoto não avança base nem checkpoint e restaura memória', async (t) => {
+  const base = { nodes: [node('/a.txt')], rev: 1, meta: {} };
+  const local = { nodes: [node('/a.txt'), node('/local-only.txt')], rev: 2, meta: {} };
+  const remote = { nodes: [node('/a.txt'), node('/remote-only.txt')], rev: 3, meta: {} };
+  const { dir, index, cfg, coordinator } = await setup(t, { base, local, flag: '1' });
+  const baseBefore = fs.readFileSync(path.join(dir, BASE_FILE), 'utf8');
+  index.saveNow = async () => { throw new Error('disk-full'); };
+
+  await assert.rejects(
+    coordinator.applyRemoteTransactional({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }),
+    /disk-full/,
+  );
+  assert.equal(cfg.lastBackupMsgId, 41);
+  assert.equal(fs.readFileSync(path.join(dir, BASE_FILE), 'utf8'), baseBefore);
+  assert.deepEqual(pathsOf(index), ['/a.txt', '/local-only.txt']);
+  assert.equal(index.get('/a.txt').size, 10);
+  assert.equal(index.get('/local-only.txt').size, 10);
+});
+
 test('fetchChanges retorna false quando encontrou índice remoto mas o merge foi bloqueado', async (t) => {
   const base = { nodes: [node('/doc.txt', { size: 10 })], rev: 1, meta: {} };
   const local = { nodes: [node('/doc.txt', { size: 20, mtime: 2000 })], rev: 2, meta: {} };

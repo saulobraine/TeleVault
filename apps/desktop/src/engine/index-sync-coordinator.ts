@@ -1,7 +1,7 @@
 'use strict';
 // Coordinates multi-device 3-way index merging, Telegram chat sync, and folder-channel sync.
 import fs = require('node:fs');
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path = require('node:path');
 import brand = require('../brand');
 import { keyOf, norm } from '../index-store';
@@ -151,6 +151,26 @@ export class IndexSyncCoordinator {
       .catch(() => {});
   }
 
+  /** Persist a new merge base atomically and surface failures to the caller. */
+  async writeBaseConfirmed(json: IndexJson): Promise<void> {
+    const filePath = this.baseIndexPath();
+    const temporaryPath = `${filePath}.tmp-${randomUUID()}`;
+    const payload = JSON.stringify(json);
+    const write = this._writeBaseChain.then(async () => {
+      await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+      try {
+        await fs.promises.writeFile(temporaryPath, payload, { flag: 'wx' });
+        await fs.promises.rename(temporaryPath, filePath);
+      } catch (error) {
+        await fs.promises.unlink(temporaryPath).catch(() => {});
+        throw error;
+      }
+    });
+    this._writeBaseChain = write.then(() => {}, () => {});
+    await write;
+    this._baseCache = json;
+  }
+
   async flushBase(): Promise<void> {
     await this._writeBaseChain;
   }
@@ -239,6 +259,45 @@ export class IndexSyncCoordinator {
     return true;
   }
 
+  /**
+   * Apply a conflict-free remote merge transactionally. The local index is
+   * durable before the merge base and remote checkpoint can advance. A failed
+   * local write restores the in-memory snapshot and leaves base/config intact.
+   */
+  async applyRemoteTransactional(remote: FindIndexResult): Promise<boolean> {
+    if (!remote.data) return false;
+    const { index } = this.deps;
+    const localBefore = index.toJSON();
+    const outcome = mergeIndex(this.readBase(), localBefore, remote.data);
+    if (outcome.status === 'blocked') return this.applyRemote(remote);
+
+    try {
+      index.fromJSON(outcome.document);
+      await index.saveNow();
+      await index.flushSave();
+    } catch (error) {
+      index.fromJSON(localBefore);
+      throw error;
+    }
+
+    await this.writeBaseConfirmed(remote.data);
+    const cfg = this.deps.getConfig();
+    cfg.lastBackupMsgId = remote.msgId;
+    if (index.liveMeta().vault) cfg.vault = index.liveMeta().vault;
+    this.deps.saveConfig(cfg);
+    this.mergeBlocked = null;
+    this.mergeConflictDetails = null;
+    this._mergeReviewSnapshot = null;
+    this.folderErrors.clearByCode('merge-conflict-blocked');
+    this.folderErrors.clearByCode('remote-index-locked');
+    this.deps.audit('INDEX_MERGE_V2_APPLIED', 'Merge remoto persistido localmente antes do checkpoint', {
+      remoteMsgId: remote.msgId,
+      files: index.stats().files,
+    });
+    this.deps.emit();
+    return true;
+  }
+
   fetchChanges(): Promise<boolean> {
     return this.deps.serial(async () => {
       if (this.deps.getConfig().syncPaused === true) return false;
@@ -258,7 +317,7 @@ export class IndexSyncCoordinator {
       }
       // A remote index was found, but a blocked merge was not applied.
       // Keep the boolean contract aligned with the actual state transition.
-      return this.applyRemote(remote);
+      return this.applyRemoteTransactional(remote);
     });
   }
 
