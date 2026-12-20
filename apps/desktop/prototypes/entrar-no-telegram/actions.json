@@ -1499,10 +1499,9 @@
           "keyboard": "Enter no campo phoneInput",
           "mouse": "Clique em Enviar Código de Confirmação"
         },
-        "expectedBehavior": "Normaliza o telefone, envia solicitação via IPC enviarCodigo e move foco para o campo de código",
+        "expectedBehavior": "Normaliza o telefone informado, invoca IPC enviarCodigo e, em sucesso, move o foco para o campo de código; o estado de autenticação recebido controla a exibição da etapa aguardando-codigo.",
         "stateChanges": [
-          "status transiciona para 'aguardando-codigo'",
-          "stepCode exibido em produção"
+          "O processo principal solicita o código MTProto e publica o estado de autenticação correspondente."
         ],
         "navigation": null,
         "feedback": {
@@ -1532,15 +1531,25 @@
         "testability": {
           "automationId": "button-12",
           "recommendedAssertions": [
-            "enviarCodigo chamado com telefone normalizado"
+            "Telefone é normalizado antes do IPC.",
+            "enviarCodigo recebe o telefone normalizado.",
+            "Sucesso move o foco para codeInput."
           ],
           "requiredMocks": [
             "window.api.enviarCodigo"
           ],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/auth-view.ts",
+          "method": "AuthView._sendCode",
+          "normalization": "AuthView.normalizePhone",
+          "control": "btnSendCode",
+          "ipcChannel": "enviarCodigo",
+          "mainHandler": "handleEnviarCodigo"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/entrar-no-telegram/index.html",
@@ -1590,7 +1599,12 @@
             "apps/desktop/renderer/modules/auth-view.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "AuthView._bindLoginActions conecta #btnSendCode a _sendCode; AuthView.normalizePhone normaliza o número e o bridge IPC invoca enviarCodigo no processo principal, que delega para Engine.sendCode.",
+        "resolvedAt": "2026-12-20T03:37:41.276Z"
+      }
     },
     {
       "id": "button-13",

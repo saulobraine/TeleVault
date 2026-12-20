@@ -277,7 +277,7 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Ação de recuperação/diagnóstico no painel de erros (Ver detalhes)",
+        "expectedBehavior": "Abre um diálogo de detalhes da falha da pasta com caminho relativo, classificação, mensagem sanitizada, ocorrências, última ocorrência e orientação de recuperação; o código interno e exceções cruas nunca são exibidos.",
         "stateChanges": [
           "Atualiza estado local/IPC referente a 'Ver detalhes'"
         ],
@@ -307,14 +307,29 @@
         "testability": {
           "automationId": "button-3",
           "recommendedAssertions": [
-            "Elemento 'button-3' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Diálogo abre para a pasta afetada.",
+            "Mensagem vem do catálogo e os metadados são exibidos.",
+            "Código interno e texto de exceção não aparecem na interface."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/sync-renderers.ts",
+          "method": "buildFolderCard",
+          "delegatedMethod": "SyncView._showSyncErrorDetails",
+          "dialog": "sync-error-details-dialog",
+          "fields": [
+            "path",
+            "kind",
+            "message",
+            "count",
+            "at",
+            "retryable"
+          ]
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
@@ -357,7 +372,12 @@
             "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O botão Ver detalhes é renderizado por buildFolderCard para erros por pasta e abre SyncView._showSyncErrorDetails, que exibe apenas caminho relativo, kind, mensagem do catálogo, contagem, data e orientação de recuperação.",
+        "resolvedAt": "2026-12-20T03:36:26.424Z"
+      }
     },
     {
       "id": "button-4",
@@ -496,7 +516,7 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Ação de recuperação/diagnóstico no painel de erros (Tentar de novo)",
+        "expectedBehavior": "Para falhas classificadas como retryable, reabre o diálogo de sincronização no escopo selected da pasta afetada e recalcula a prévia antes de qualquer alteração; erros não retentáveis não exibem este botão.",
         "stateChanges": [
           "Atualiza estado local/IPC referente a 'Tentar de novo'"
         ],
@@ -526,14 +546,23 @@
         "testability": {
           "automationId": "button-5",
           "recommendedAssertions": [
-            "Elemento 'button-5' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Tentar de novo aparece apenas quando retryable é true.",
+            "O callback recebe a pasta afetada.",
+            "Uma nova prévia é exigida antes de qualquer mutação."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/sync-renderers.ts",
+          "method": "buildFolderCard",
+          "guard": "folderError.retryable",
+          "caller": "SyncView._renderFolders",
+          "delegatedMethod": "FilesView.openDriveSyncForPaths",
+          "ipcChannel": "previewDriveSync"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
@@ -576,7 +605,12 @@
             "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "buildFolderCard oferece Tentar de novo somente quando FolderSyncError.retryable é true; o callback abre FilesView.openDriveSyncForPaths e exige uma prévia nova, sem reenviar cegamente o job anterior.",
+        "resolvedAt": "2026-12-20T03:36:26.424Z"
+      }
     },
     {
       "id": "button-6",

@@ -1016,6 +1016,26 @@
         </section>
       </dialog>
 
+      <dialog id="sync-error-details-dialog" aria-labelledby="sync-error-details-title">
+        <section class="drive-sync-body">
+          <header class="card-top">
+            <h2 id="sync-error-details-title">Detalhes da sincronização</h2>
+            <button type="button" class="ico-btn-sm drive-sync-btn drive-sync-btn-close" id="btnCloseSyncErrorDetails" title="Fechar" aria-label="Fechar detalhes da sincronização">
+              <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </header>
+          <dl class="drive-sync-counts">
+            <div><dt>Pasta</dt><dd id="sync-error-details-path">—</dd></div>
+            <div><dt>Classificação</dt><dd id="sync-error-details-kind">—</dd></div>
+            <div><dt>Motivo</dt><dd id="sync-error-details-message">—</dd></div>
+            <div><dt>Ocorrências</dt><dd id="sync-error-details-count">0</dd></div>
+            <div><dt>Última ocorrência</dt><dd id="sync-error-details-at">—</dd></div>
+            <div><dt>Recuperação</dt><dd id="sync-error-details-recovery">—</dd></div>
+          </dl>
+          <button type="button" class="prim full-w drive-sync-btn drive-sync-btn-primary" id="btnCloseSyncErrorDetailsFooter">Fechar</button>
+        </section>
+      </dialog>
+
       <dialog id="folder-wizard-dialog" aria-labelledby="folder-wizard-title">
         <section class="folder-wizard-body">
           <header class="card-top">

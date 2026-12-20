@@ -10,9 +10,9 @@ namespace TeleVaultUI {
     private _chats: ChatInfo[] | null;
     private _initialChats: ChatInfo[] | null;
     private _foldersSignature: string;
-    private _onReviewConflicts?: (folder: FolderInfo) => void;
+    private _onRecoverFolder?: (folder: FolderInfo) => void;
 
-    constructor({ dom, ipc, toast, store }: RendererViewDeps, onReviewConflicts?: (folder: FolderInfo) => void) {
+    constructor({ dom, ipc, toast, store }: RendererViewDeps, onRecoverFolder?: (folder: FolderInfo) => void) {
       this._dom = dom;
       this._ipc = ipc;
       this._toast = toast;
@@ -20,7 +20,7 @@ namespace TeleVaultUI {
       this._chats = null;
       this._initialChats = null;
       this._foldersSignature = '';
-      this._onReviewConflicts = onReviewConflicts;
+      this._onRecoverFolder = onRecoverFolder;
     }
 
     get hasLoadedChats(): boolean {
@@ -37,6 +37,8 @@ namespace TeleVaultUI {
       this._dom.byId('btnClearCache')?.addEventListener('click', () => void this._clearCache());
       this._dom.byId('btnCloseChannelDetails')?.addEventListener('click', () => this._dom.byId<HTMLDialogElement>('sync-channel-details-dialog')?.close());
       this._dom.byId('btnCloseChannelDetailsFooter')?.addEventListener('click', () => this._dom.byId<HTMLDialogElement>('sync-channel-details-dialog')?.close());
+      this._dom.byId('btnCloseSyncErrorDetails')?.addEventListener('click', () => this._dom.byId<HTMLDialogElement>('sync-error-details-dialog')?.close());
+      this._dom.byId('btnCloseSyncErrorDetailsFooter')?.addEventListener('click', () => this._dom.byId<HTMLDialogElement>('sync-error-details-dialog')?.close());
       document.addEventListener('keydown', (event) => {
         const keyboard = event as KeyboardEvent;
         if (!keyboard.altKey || keyboard.key.toLowerCase() !== 'c' || document.getElementById('screenSync')?.classList.contains('hidden')) return;
@@ -204,16 +206,16 @@ namespace TeleVaultUI {
       }
       const frag = document.createDocumentFragment();
       for (const folder of folders) {
-        frag.appendChild(buildFolderCard(folder, () => this._ipc.raw.abrirUnidade(), (btn, key) => this._reactivateFolder(btn, key), (item) => this._showFolderDetails(item), sync, (item) => this._onReviewConflicts?.(item)));
+        frag.appendChild(buildFolderCard(folder, () => this._ipc.raw.abrirUnidade(), (btn, key) => this._reactivateFolder(btn, key), (item) => this._showFolderDetails(item), sync, (item) => this._onRecoverFolder?.(item), (item) => this._showSyncErrorDetails(item)));
       }
       el.replaceChildren(frag);
     }
 
     private _reviewFirstConflict(): void {
       const sync = this._store.state?.sync;
-      if (!sync || !this._onReviewConflicts) return;
+      if (!sync || !this._onRecoverFolder) return;
       const folder = (sync.pastas || []).find((item) => item.chave && sync.errosPorPasta?.[item.chave]?.kind === 'conflict');
-      if (folder) this._onReviewConflicts(folder);
+      if (folder) this._onRecoverFolder(folder);
     }
 
     private _showFolderDetails(folder: FolderInfo): void {
@@ -225,6 +227,21 @@ namespace TeleVaultUI {
       this._dom.setText('sync-channel-details-files', String(folder.arquivos || 0));
       this._dom.setText('sync-channel-details-size', Formatters.bytes(Number(folder.bytes) || 0));
       this._dom.setText('sync-channel-details-status', folder.apagado ? 'Canal apagado' : folder.off ? 'Fora da unidade' : 'Sincronizado');
+      if (!dialog.open) dialog.showModal();
+    }
+
+    private _showSyncErrorDetails(folder: FolderInfo): void {
+      const error = folder.chave ? this._store.state?.sync?.errosPorPasta?.[folder.chave] : undefined;
+      const dialog = this._dom.byId<HTMLDialogElement>('sync-error-details-dialog');
+      if (!error || !dialog) return;
+      this._dom.setText('sync-error-details-path', folder.path || '—');
+      this._dom.setText('sync-error-details-kind', error.kind === 'conflict' ? 'Conflito bloqueante' : 'Falha de sincronização');
+      this._dom.setText('sync-error-details-message', error.message || 'Detalhes indisponíveis.');
+      this._dom.setText('sync-error-details-count', String(Math.max(1, Number(error.count) || 1)));
+      this._dom.setText('sync-error-details-at', typeof error.at === 'number' && Number.isFinite(error.at) ? new Date(error.at).toLocaleString() : '—');
+      this._dom.setText('sync-error-details-recovery', error.kind === 'conflict'
+        ? 'Revise o conflito antes de publicar novamente.'
+        : error.retryable ? 'Uma nova tentativa segura está disponível.' : 'Ação manual necessária antes de tentar novamente.');
       if (!dialog.open) dialog.showModal();
     }
 

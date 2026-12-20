@@ -77,7 +77,8 @@ namespace TeleVaultUI {
     onReactivate: (button: HTMLElement, key: string) => void,
     onDetails: (folder: FolderInfo) => void,
     sync?: SyncState | null,
-    onReview?: (folder: FolderInfo) => void,
+    onRetryOrReview?: (folder: FolderInfo) => void,
+    onErrorDetails?: (folder: FolderInfo) => void,
   ): HTMLElement {
     const card = document.createElement('div');
     card.className = 'folder-card';
@@ -122,12 +123,20 @@ namespace TeleVaultUI {
 
     const actions = document.createElement('div');
     actions.className = 'folder-actions';
-    if (blocked && onReview) {
+    if (onRetryOrReview && (blocked || folderError?.retryable)) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'sec';
-      button.textContent = 'Revisar';
-      button.onclick = () => onReview(folder);
+      button.textContent = blocked ? 'Revisar' : 'Tentar de novo';
+      button.onclick = () => onRetryOrReview(folder);
+      actions.appendChild(button);
+    }
+    if (hasError && onErrorDetails) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'sec';
+      button.textContent = 'Ver detalhes';
+      button.onclick = () => onErrorDetails(folder);
       actions.appendChild(button);
     }
     if (folder.off && !folder.apagado) {

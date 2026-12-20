@@ -261,11 +261,36 @@ add('drive-sync-navigation-f1', 'button-6',
     control.evidence = evidence;
   });
 
+add('entrar-no-telegram', 'button-12',
+  'AuthView._bindLoginActions conecta #btnSendCode a _sendCode; AuthView.normalizePhone normaliza o número e o bridge IPC invoca enviarCodigo no processo principal, que delega para Engine.sendCode.',
+  (spec) => {
+    spec.expectedBehavior = 'Normaliza o telefone informado, invoca IPC enviarCodigo e, em sucesso, move o foco para o campo de código; o estado de autenticação recebido controla a exibição da etapa aguardando-codigo.';
+    spec.stateChanges = ['O processo principal solicita o código MTProto e publica o estado de autenticação correspondente.'];
+    spec.productionMapping = { module: 'renderer/modules/auth-view.ts', method: 'AuthView._sendCode', normalization: 'AuthView.normalizePhone', control: 'btnSendCode', ipcChannel: 'enviarCodigo', mainHandler: 'handleEnviarCodigo' };
+    spec.testability = { ...record(spec.testability), recommendedAssertions: ['Telefone é normalizado antes do IPC.', 'enviarCodigo recebe o telefone normalizado.', 'Sucesso move o foco para codeInput.'] };
+  });
+
 add('drive-sync-pane-errors-pause', 'button-6',
   'O botão Trazer de volta é implementado por buildFolderCard e SyncView._reactivateFolder, que chama IPC reativarPasta com a chave do canal.',
   (spec) => {
     spec.expectedBehavior = 'Para uma pasta fora da unidade e não apagada, chama reativarPasta com a chave do canal e informa que a pasta voltou à unidade.';
     spec.productionMapping = { module: 'renderer/modules/sync-view.ts', method: 'SyncView._reactivateFolder', ipcChannel: 'reativarPasta' };
+  });
+
+add('drive-sync-pane-errors-pause', 'button-3',
+  'O botão Ver detalhes é renderizado por buildFolderCard para erros por pasta e abre SyncView._showSyncErrorDetails, que exibe apenas caminho relativo, kind, mensagem do catálogo, contagem, data e orientação de recuperação.',
+  (spec) => {
+    spec.expectedBehavior = 'Abre um diálogo de detalhes da falha da pasta com caminho relativo, classificação, mensagem sanitizada, ocorrências, última ocorrência e orientação de recuperação; o código interno e exceções cruas nunca são exibidos.';
+    spec.productionMapping = { module: 'renderer/modules/sync-renderers.ts', method: 'buildFolderCard', delegatedMethod: 'SyncView._showSyncErrorDetails', dialog: 'sync-error-details-dialog', fields: ['path', 'kind', 'message', 'count', 'at', 'retryable'] };
+    spec.testability = { ...record(spec.testability), recommendedAssertions: ['Diálogo abre para a pasta afetada.', 'Mensagem vem do catálogo e os metadados são exibidos.', 'Código interno e texto de exceção não aparecem na interface.'] };
+  });
+
+add('drive-sync-pane-errors-pause', 'button-5',
+  'buildFolderCard oferece Tentar de novo somente quando FolderSyncError.retryable é true; o callback abre FilesView.openDriveSyncForPaths e exige uma prévia nova, sem reenviar cegamente o job anterior.',
+  (spec) => {
+    spec.expectedBehavior = 'Para falhas classificadas como retryable, reabre o diálogo de sincronização no escopo selected da pasta afetada e recalcula a prévia antes de qualquer alteração; erros não retentáveis não exibem este botão.';
+    spec.productionMapping = { module: 'renderer/modules/sync-renderers.ts', method: 'buildFolderCard', guard: 'folderError.retryable', caller: 'SyncView._renderFolders', delegatedMethod: 'FilesView.openDriveSyncForPaths', ipcChannel: 'previewDriveSync' };
+    spec.testability = { ...record(spec.testability), recommendedAssertions: ['Tentar de novo aparece apenas quando retryable é true.', 'O callback recebe a pasta afetada.', 'Uma nova prévia é exigida antes de qualquer mutação.'] };
   });
 
 for (const id of ['button-1', 'button-2']) {
@@ -456,7 +481,7 @@ for (const entry of fs.readdirSync(PROTOTYPES, { withFileTypes: true }).filter((
   const controls = Array.isArray(document.controls) ? document.controls as JsonRecord[] : [];
   totalResolved += controls.filter((control) => record(control.resolution).decision === 'production-source-of-truth').length;
 }
-if (totalResolved !== 110) throw new Error(`Expected 110 evidence-backed reconciliations, found ${totalResolved}.`);
-console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/110 total); the unresolved 2FA help destination remains untouched.`);
+if (totalResolved !== 113) throw new Error(`Expected 113 evidence-backed reconciliations, found ${totalResolved}.`);
+console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/113 total); the unresolved 2FA help destination remains untouched.`);
 
 export {};

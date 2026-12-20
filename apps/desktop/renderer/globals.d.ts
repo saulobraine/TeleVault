@@ -221,11 +221,12 @@ interface SyncState {
 }
 
 /** One folder sync error from syncInfo.errosPorPasta. `code` is a closed-union
- *  producer token the renderer never renders or switches on; `message` is the
- *  producer's fixed catalog text and is displayed verbatim. */
+ *  producer token the renderer never renders or switches on; `kind` and
+ *  `retryable` carry explicit safe UI semantics; `message` is catalog text. */
 interface FolderSyncErrorInfo {
   code: string;
   kind: 'conflict' | 'error';
+  retryable: boolean;
   message: string;
   at?: number;
   count?: number;
