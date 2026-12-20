@@ -299,4 +299,15 @@ Resultado: estabilização CFAPI revalidada repetidamente e checagens TypeScript
 
 Decisão: runtime permanece limpo; riscos de desenvolvimento/build são explícitos. A árvore não foi alterada por `npm dedupe --dry-run`; nenhuma atualização de dependência arriscada foi aplicada. Sem push/merge.
 
-- [ ] Foi detectada uma alteração paralela ainda não comitada em `.github/workflows/ci.yml`, que introduz matriz Windows Node 22/24. Ela foi inspecionada e preservada, mas não foi criada nem stageada nesta rodada; a validação efetiva do Node 24 depende da execução do CI após o commit/push autorizado dessa alteração.
+## Atualização — 20/12/2026 (CI multiplataforma e revalidação local)
+
+- [x] Commit `07c1baf ci: validate Node 24 and POSIX upload lock` versiona a matriz Windows Node 22/24 e adiciona job `ubuntu-latest` dedicado aos testes POSIX de publicação/lock/crash. O plano foi alinhado no mesmo commit.
+- [x] `npm run check`, `npm run compile`, `npm --workspace=apps/desktop run qa` (17 PASS / 0 FAIL / 1 N/A) e `git diff --check`: PASS em Windows/Node 26.14.0.
+- [x] Testes focados Windows (`put-publication-intent`, `put-crash-process-e2e`, `send-media-random-id`): 13/13 PASS.
+- [x] `npm run compile` e os mesmos testes focados em WSL2/Linux com Node 22.22.1: 13/13 PASS, exercitando `flock` no Linux.
+- [x] `npm test`: exit 0; a saída da ferramenta foi truncada antes do resumo TAP final, portanto não registrar contagem global nesta execução. Os E2E reais de SyncRoot CFAPI continuam corretamente gated sem `TELEVAULT_CFAPI_E2E=1`.
+- [x] `npm audit --omit=dev`: 0 vulnerabilidades runtime.
+- [ ] A execução remota do workflow após push/PR ainda é necessária para validar Node 22/24 no Windows e Linux nativo (WSL2 não substitui runner Ubuntu hospedado). FreeBSD continua sem runner.
+- [ ] Permanecem Telegram real isolado/randomId, E2E CFAPI com SyncRoot isolado, remediação segura da árvore dev/build (23 moderate / 2 high na auditoria anterior) e execução remota do CI.
+
+Resultado: cobertura de CI para Node 24 e Linux foi implementada e comitada; validação local Windows e WSL2 passou. Não declarar Node 24, Linux hosted runner, FreeBSD, Telegram remoto ou CFAPI E2E concluídos. Sem push/merge.
