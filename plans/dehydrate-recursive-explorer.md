@@ -361,31 +361,55 @@ Não é obrigatório criar uma classe com esse nome se a arquitetura existente j
 - A suíte desktop completa e validação visual/manual permanecem para E8.
 
 ### E8 — Testes e validação
-- [ ] Testes unitários de cada handler e serviço.
-- [ ] Testes de arquivo, pasta vazia, pasta aninhada e árvore profunda.
-- [ ] Testes com arquivos sincronizados, pendentes, conflitantes e em upload.
-- [ ] Testes de falha parcial e falha total do sidecar.
-- [ ] Testes de caminho traversal, symlink, junction/reparse point e TOCTOU.
-- [ ] Testes de concorrência entre operações em caminhos sobrepostos.
-- [ ] Testes do protocolo Named Pipe: comando válido, inválido, path inválido, timeout e desconexão.
-- [ ] Testes IPC do menu interno para todas as ações.
-- [ ] Testes de regressão para os IDs e rótulos do menu nativo.
-- [ ] TypeScript typecheck.
-- [ ] Testes Node direcionados e suíte desktop completa.
-- [ ] `cargo fmt --check`, `cargo test` e build Rust para Windows.
-- [ ] Build/package desktop.
-- [ ] QA automatizado do repositório.
+- [x] Testes unitários dos handlers e serviços TS/JS de ações contextuais, runtime e IPC.
+- [x] Testes de arquivo, pasta vazia, pasta aninhada e árvore profunda; placeholders testados em múltiplos níveis e diretórios vazios.
+- [x] Testes com arquivos sincronizados, pendentes, conflitantes e em upload (planner, lifecycle, journal e reconciliação).
+- [x] Testes de falha parcial/falha de transporte em runtime e handlers simulados; integração do sidecar Rust real continua pendente na worktree própria.
+- [x] Testes de traversal, symlink, junction/reparse point e TOCTOU no escopo TS/JS e safe-open.
+- [x] Testes de concorrência em caminhos iguais/ancestrais e deduplicação de comandos.
+- [x] Testes do Named Pipe: comandos válidos/inválidos, path inválido, limite de payload e falha/desconexão do handler.
+- [x] Testes IPC do menu interno para sync, hash, pin, dehydrate, open, copy e delete.
+- [x] Regressão de IDs do Shell e labels internos; IDs nativos não foram alterados.
+- [x] TypeScript typecheck: `npm run check` aprovado.
+- [x] Suíte desktop: **307 arquivos de teste executados em 9 lotes, 1.591 testes, 1.588 aprovados, 0 falhas e 3 skips opcionais**. O comando monolítico `npm test` excedeu 300 s; os mesmos arquivos foram executados em lotes completos com Node test runner.
+- [ ] `cargo fmt --check`, `cargo test` e build Rust para Windows — pertencem à worktree Rust separada; não executados nem alterados nesta worktree.
+- [x] Build/package desktop Windows x64: `npm run pack` aprovado (electron-builder gerou `dist/win-unpacked`).
+- [x] QA estático: `npm run qa` — aprovado, 14 PASS, 0 FAIL, 4 N/A.
+- [x] Tokens: `npm run tokens` — 20/20 verificações aprovadas.
+- [ ] Captura visual completa: `npm run visual` capturou 9 telas, mas 8 permaneceram ocultas sem estado autenticado/montado; comando saiu com erro. `npm run parity` não tinha capturas do Stitch e avaliou 0 regiões (não é evidência de paridade visual).
 - [ ] Teste real em Windows Explorer: arquivo e pasta em todos os quatro comandos.
-- [ ] Teste real do menu interno para todas as ações.
-- [ ] Verificar logs, estado de sync, overlays e conteúdo no Telegram após operações.
+- [ ] Teste manual do menu interno para todas as ações.
+- [ ] Verificar logs, estado de sync, overlays e conteúdo no Telegram após operações reais.
+
+#### Evidências E8
+- `npm run check` — aprovado.
+- `npm run compile` — aprovado.
+- Lotes Node executados sobre índices `0..34`, `35..69`, `70..104`, `105..139`, `140..174`, `175..209`, `210..244`, `245..279`, `280..306`; todos os 307 arquivos foram cobertos. Três skips são testes opcionais de integração/ambiente.
+- Após corrigir a fixture de IPC e o rótulo esperado, o lote final `280..306` concluiu com **153/153 aprovados**.
+- `npm run pack` — empacotamento Windows x64 aprovado; sem certificado de assinatura configurado, portanto os executáveis não foram assinados.
+- `npm run qa` — veredito aprovado para critérios estáticos.
+- `npm run tokens` — aprovado; validação visual e comparação com Stitch permanecem incompletas.
+- Rust e validação manual no Explorer permanecem explicitamente pendentes, sem interferir na worktree separada.
 
 ### E9 — Revisão final
-- [ ] Revisar diff completo e remover código morto.
-- [ ] Confirmar ausência de alterações fora do escopo.
-- [ ] Atualizar todos os checklists com evidências/comandos/resultados.
-- [ ] Registrar limitações conhecidas e riscos residuais.
-- [ ] Confirmar working tree e branch.
-- [ ] Não fazer commit/push/PR/deploy sem autorização explícita.
+- [x] Revisado o diff semântico desde o baseline: 25 arquivos, todos relacionados às ações de contexto, runtime CFAPI, menus, testes e plano; `git diff --check` aprovado.
+- [x] Confirmado que não há alterações de produto fora do escopo. O único arquivo de código restante modificado é `apps/desktop/vendor/televault-cfapi/src/placeholders.rs`, pertencente à worktree Rust separada e deliberadamente não incluído nos commits.
+- [x] Checklists E0–E8 atualizados com comandos, contagens e resultados observados.
+- [x] Riscos residuais registrados: validação Rust separada, execução manual do Explorer/CFAPI, testes manuais do menu interno e conteúdo real no Telegram.
+- [x] Branch confirmada: `fix/windows-native-workthree`; commits locais de implementação registrados abaixo.
+- [x] Nenhum push, PR, merge ou deploy realizado.
+- [ ] Revisão manual de código morto e aceite operacional final após testes reais no Explorer.
+
+#### Commits locais
+- `6aa5608` — contratos, ações contextuais e pin recursivo.
+- `724e148` — abertura e navegação no Explorador.
+- `6fbd9d5` — integridade por escopo e exclusão segura.
+- `22feb5a` — feedback de contexto, deduplicação e acessibilidade.
+- `70d9402` — alinhamento de expectativas de labels dos testes.
+- `221e208` — distinção entre sincronização solicitada e concluída.
+
+#### Limite de conclusão
+E9 permanece parcialmente aberta. A implementação TS/JS e validação automatizada estão aprovadas; o aceite global depende dos testes manuais Windows/Explorer e da validação Rust na worktree correspondente. Não declarar a entrega global concluída antes dessas evidências.
 
 ## Critérios globais de aceite
 
