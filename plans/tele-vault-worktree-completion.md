@@ -2,8 +2,8 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `808d954` (lock multi-processo, runners P0/rclone e proteção pre-journal fail-closed comitados)
-Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/FreeBSD implementados, ainda sem runner nativo. Nesta rodada o runner padrão terminou com 1.834 PASS / 0 FAIL / 3 SKIP (105,0s); o wrapper `npm test` excedeu o limite da ferramenta após imprimir o resumo. `npm run test:rclone` PASS com 1.835 PASS / 0 FAIL / 2 SKIP (90,1s). Validação remota Telegram segue pendente.
+HEAD de referência: `853f520` (inclui proteção pre-journal fail-closed; alteração de teste de crash-window em validação nesta rodada)
+Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/FreeBSD implementados, ainda sem runner nativo. Evidências anteriores: runner padrão 1.834 PASS / 0 FAIL / 3 SKIP; `npm run test:rclone` 1.835 PASS / 0 FAIL / 2 SKIP. Nesta rodada, `crash-window-queue-hunt.test.js` passou 2/2; pre-journal 3/3; publicação + CAS 18/18; `npm --workspace=apps/desktop run test` terminou com exit 0 (saída truncada antes do resumo). `npm run check`, `npm run compile` e QA estático (17 PASS / 0 FAIL / 1 N/A) também passaram. Validação remota Telegram segue pendente.
 
 ## Objetivo
 
@@ -213,3 +213,16 @@ Decisão: lock multi-processo e testes locais estão comitados e validados no Wi
 - [ ] Permanecem os gates externos: deduplicação Telegram real, E2E CFAPI isolado, runner POSIX nativo para lock e crash completo entre commit do índice e remoção do checkpoint.
 
 Estado desta rodada: **implementação e regressões locais validadas; commits de lock, teste P0 e script rclone já presentes; somente esta atualização do plano aguarda commit**. Sem push/merge.
+
+## Atualização — 20/12/2026 (revisão da janela de crash do orphan journal)
+
+- [x] Revisada a alteração preexistente em `apps/desktop/tests/crash-window-queue-hunt.test.js`; não foi descartada nem reformatada isoladamente.
+- [x] Substituída a expectativa antiga de perda apenas registrada em log por contrato fail-closed: `ENOSPC` no pre-journal aborta o PUT, não envia resposta de sucesso, preserva o índice antigo e não deleta partes (`EORPHANJOURNALUNAVAILABLE`).
+- [x] Coberta a falha transitória pós-commit no caminho `preserveReplacedParts`: a testemunha durável pré-commit permanece no journal e a fila é drenada sem apagar as partes preservadas.
+- [x] `node --test apps/desktop/tests/crash-window-queue-hunt.test.js`: 2/2 PASS.
+- [x] Testes focados: crash-window queue 2/2; pre-journal 3/3; publicação + CAS 18/18; crash-window journal 5/5.
+- [x] `npm run check`, `npm run compile`, QA estático (17 PASS / 0 FAIL / 1 N/A) e `git diff --check`: PASS.
+- [x] Repetir a suíte completa após a mudança do teste: `npm --workspace=apps/desktop run test` terminou com exit 0; saída truncada antes do resumo final, portanto não registrar contagem nova. Testes focados pós-ajuste: crash-window queue 2/2, pre-journal 3/3, publicação + CAS 18/18.
+- [ ] Fazer commit explícito da alteração do teste e desta atualização do plano após revisão final do diff.
+
+A alteração reforça a regra de segurança: sem testemunha durável das partes substituídas, o PUT não pode confirmar a substituição. Não foi alterado código de produção nesta rodada; a implementação fail-closed já estava em `808d954`. Sem push/merge.
