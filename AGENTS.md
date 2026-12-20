@@ -91,7 +91,7 @@ Nunca simplifique:
 ```bash
 cd apps/desktop
 npm run check    # tsc main + renderer, zero erros
-npm test         # 222 testes, zero falhas
+npm test         # suíte completa, zero falhas (concorrência padrão 4)
 npm run qa       # 18 critérios
 ```
 
