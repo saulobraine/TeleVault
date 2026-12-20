@@ -63,6 +63,19 @@ export interface MergeReviewValidation {
   reason: 'review-missing' | 'review-mismatch' | 'base-changed' | 'local-changed' | 'remote-changed' | null;
 }
 
+export type MergeConflictChoice = 'keep-local' | 'accept-remote';
+
+export type MergeConflictResolutionResult =
+  | { status: 'pending'; remaining: string[] }
+  | { status: 'resolved'; remaining: [] }
+  | { status: 'stale'; reason: MergeReviewValidation['reason'] }
+  | { status: 'unsupported'; reason: 'unsupported-conflict' | 'invalid-choice' }
+  | { status: 'not-found'; reason: 'conflict-not-found' };
+
+interface PendingMergeChoice {
+  choice: MergeConflictChoice;
+}
+
 export interface MergeConflictReviewItem {
   path: string;
   kind: 'file' | 'dir' | 'meta';
@@ -88,6 +101,40 @@ export interface IndexSyncCoordinatorDeps {
   audit: (type: string, detail: string, meta: Record<string, unknown>) => void;
 }
 
+
+function cloneIndexDocument(document: IndexJson | null): IndexJson {
+  return document ? JSON.parse(JSON.stringify(document)) as IndexJson : { nodes: [], meta: {} };
+}
+
+function replaceDocumentNode(document: IndexJson, node: IndexNode): void {
+  const nodeKey = keyOf(node.path);
+  const nodes = (document.nodes || []).filter((entry) => keyOf(entry.path) !== nodeKey);
+  nodes.push(JSON.parse(JSON.stringify(node)) as IndexNode);
+  document.nodes = nodes;
+}
+
+function readIndexDiskSnapshot(index: IndexStore): IndexJson | null {
+  try {
+    return JSON.parse(fs.readFileSync(index.filePath(), 'utf8')) as IndexJson;
+  } catch {
+    return null;
+  }
+}
+
+async function restoreIndexSnapshot(index: IndexStore, snapshot: IndexJson): Promise<void> {
+  const diskBase = readIndexDiskSnapshot(index);
+  if (!diskBase) {
+    index.fromJSON(snapshot);
+    return;
+  }
+  const diskAlreadyMatches = indexDocumentFingerprint(diskBase) === indexDocumentFingerprint(snapshot);
+  index.restoreFromJSON(snapshot, diskBase);
+  if (!diskAlreadyMatches) {
+    await index.saveNow();
+    await index.flushSave();
+  }
+}
+
 export class IndexSyncCoordinator {
   deps: IndexSyncCoordinatorDeps;
   syncPromise: Promise<unknown> | null;
@@ -97,6 +144,7 @@ export class IndexSyncCoordinator {
   mergeBlocked: { paths: string[]; at: number } | null;
   mergeConflictDetails: MergeConflictReviewItem[] | null;
   private _mergeReviewSnapshot: MergeReviewSnapshot | null;
+  private _pendingMergeChoices: Map<string, PendingMergeChoice>;
   folderErrors: FolderErrorRegistry;
   private _baseCache: IndexJson | null | undefined;
   private _writeBaseChain: Promise<void>;
@@ -110,6 +158,7 @@ export class IndexSyncCoordinator {
     this.mergeBlocked = null;
     this.mergeConflictDetails = null;
     this._mergeReviewSnapshot = null;
+    this._pendingMergeChoices = new Map();
     this.folderErrors = new FolderErrorRegistry();
     this._baseCache = undefined;
     this._writeBaseChain = Promise.resolve();
@@ -212,6 +261,7 @@ export class IndexSyncCoordinator {
       const localFingerprint = indexDocumentFingerprint(localJson);
       const remoteFingerprint = indexDocumentFingerprint(remote.data);
       const reviewDigest = createMergeReviewId(remote.msgId, baseFingerprint, localFingerprint, remoteFingerprint);
+      this._pendingMergeChoices.clear();
       this._mergeReviewSnapshot = {
         id: reviewDigest,
         remoteMsgId: remote.msgId,
@@ -239,6 +289,7 @@ export class IndexSyncCoordinator {
     this.mergeBlocked = null;
     this.mergeConflictDetails = null;
     this._mergeReviewSnapshot = null;
+    this._pendingMergeChoices.clear();
     this.folderErrors.clearByCode('merge-conflict-blocked');
     this.folderErrors.clearByCode('remote-index-locked');
     const json = (outcome as { document: IndexJson }).document;
@@ -267,27 +318,62 @@ export class IndexSyncCoordinator {
   async applyRemoteTransactional(remote: FindIndexResult): Promise<boolean> {
     if (!remote.data) return false;
     const { index } = this.deps;
-    const localBefore = index.toJSON();
-    const outcome = mergeIndex(this.readBase(), localBefore, remote.data);
+    const localBefore = cloneIndexDocument(index.toJSON());
+    const baseBefore = this.readBase();
+    const outcome = mergeIndex(baseBefore, localBefore, remote.data);
     if (outcome.status === 'blocked') return this.applyRemote(remote);
 
+    const cfg = this.deps.getConfig();
+    const configBefore = JSON.parse(JSON.stringify(cfg)) as EngineConfig;
+    let baseCommitted = false;
     try {
       index.fromJSON(outcome.document);
       await index.saveNow();
       await index.flushSave();
+      await this.writeBaseConfirmed(remote.data);
+      baseCommitted = true;
+      cfg.lastBackupMsgId = remote.msgId;
+      if (index.liveMeta().vault) cfg.vault = index.liveMeta().vault;
+      this.deps.saveConfig(cfg);
     } catch (error) {
-      index.fromJSON(localBefore);
+      const rollbackErrors: unknown[] = [];
+      try {
+        await restoreIndexSnapshot(index, localBefore);
+      } catch (rollbackError) {
+        rollbackErrors.push(rollbackError);
+      }
+      if (baseCommitted) {
+        try {
+          if (baseBefore) {
+            await this.writeBaseConfirmed(baseBefore);
+          } else {
+            await fs.promises.unlink(this.baseIndexPath()).catch((unlinkError: unknown) => {
+              if ((unlinkError as NodeJS.ErrnoException).code !== 'ENOENT') throw unlinkError;
+            });
+            this._baseCache = null;
+          }
+        } catch (rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+      }
+      for (const key of Object.keys(cfg)) {
+        if (!Object.prototype.hasOwnProperty.call(configBefore, key)) delete (cfg as Record<string, unknown>)[key];
+      }
+      Object.assign(cfg, configBefore);
+      try { this.deps.saveConfig(configBefore); } catch (rollbackError) { rollbackErrors.push(rollbackError); }
+      if (rollbackErrors.length > 0) {
+        throw new AggregateError(
+          [error, ...rollbackErrors],
+          `Falha ao aplicar merge remoto e rollback incompleto: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
       throw error;
     }
 
-    await this.writeBaseConfirmed(remote.data);
-    const cfg = this.deps.getConfig();
-    cfg.lastBackupMsgId = remote.msgId;
-    if (index.liveMeta().vault) cfg.vault = index.liveMeta().vault;
-    this.deps.saveConfig(cfg);
     this.mergeBlocked = null;
     this.mergeConflictDetails = null;
     this._mergeReviewSnapshot = null;
+    this._pendingMergeChoices.clear();
     this.folderErrors.clearByCode('merge-conflict-blocked');
     this.folderErrors.clearByCode('remote-index-locked');
     this.deps.audit('INDEX_MERGE_V2_APPLIED', 'Merge remoto persistido localmente antes do checkpoint', {
@@ -345,6 +431,156 @@ export class IndexSyncCoordinator {
       if (!tg || !tg.peer) return this.validateMergeReview(reviewId, null);
       const remote = await tg.findLatestIndex(this.deps.getConfig().lastBackupMsgId, this.deps.getMasterKey());
       return this.validateMergeReview(reviewId, remote);
+    });
+  }
+
+  /**
+   * Resolve one supported file conflict against the latest remote snapshot.
+   * Decisions are staged in memory and the full three-way merge is recomputed
+   * after every choice. No index/base/checkpoint write occurs until every
+   * conflict is resolved and the merged document is ready.
+   */
+  resolveLatestMergeConflict(
+    reviewId: unknown,
+    conflictPath: unknown,
+    choice: unknown,
+  ): Promise<MergeConflictResolutionResult> {
+    return this.deps.serial(async () => {
+      if (typeof conflictPath !== 'string' || !conflictPath.trim()) {
+        return { status: 'not-found', reason: 'conflict-not-found' };
+      }
+      if (choice !== 'keep-local' && choice !== 'accept-remote') {
+        return { status: 'unsupported', reason: 'invalid-choice' };
+      }
+      const tg = this.deps.getTg();
+      if (!tg || !tg.peer) return { status: 'stale', reason: 'remote-changed' };
+      const cfg = this.deps.getConfig();
+      const remote = await tg.findLatestIndex(cfg.lastBackupMsgId, this.deps.getMasterKey());
+      const validation = this.validateMergeReview(reviewId, remote);
+      if (!validation.valid) {
+        this._pendingMergeChoices.clear();
+        return { status: 'stale', reason: validation.reason };
+      }
+      if (!remote?.data) return { status: 'stale', reason: 'remote-changed' };
+
+      const base = this.readBase();
+      const localBefore = cloneIndexDocument(this.deps.index.toJSON());
+      const initial = mergeIndex(base, localBefore, remote.data);
+      if (initial.status !== 'blocked') {
+        return { status: 'not-found', reason: 'conflict-not-found' };
+      }
+      const requestedPath = keyOf(conflictPath);
+      const requested = initial.conflicts.find((entry) => keyOf(entry.path) === requestedPath);
+      if (!requested) {
+        const isMetaConflict = initial.metaConflicts.some((entry) => keyOf(entry.path) === requestedPath);
+        return isMetaConflict
+          ? { status: 'unsupported', reason: 'unsupported-conflict' }
+          : { status: 'not-found', reason: 'conflict-not-found' };
+      }
+
+      const isSupported = (conflict: MergeConflict): boolean =>
+        (conflict.type === 'modify-modify' || conflict.type === 'create-create')
+        && !conflict.destination
+        && conflict.local?.type === 'file'
+        && conflict.remote?.type === 'file';
+      if (!isSupported(requested)) {
+        return { status: 'unsupported', reason: 'unsupported-conflict' };
+      }
+
+      const choices = new Map(this._pendingMergeChoices);
+      choices.set(requestedPath, { choice });
+      const localWorking = cloneIndexDocument(localBefore);
+      const remoteWorking = cloneIndexDocument(remote.data);
+      for (const [pathKey, pending] of choices) {
+        const conflict = initial.conflicts.find((entry) => keyOf(entry.path) === pathKey);
+        if (!conflict || !isSupported(conflict)) {
+          this._pendingMergeChoices.clear();
+          return { status: 'stale', reason: 'local-changed' };
+        }
+        const selected = pending.choice === 'keep-local' ? conflict.local : conflict.remote;
+        if (!selected) {
+          return { status: 'unsupported', reason: 'unsupported-conflict' };
+        }
+        replaceDocumentNode(localWorking, selected);
+        replaceDocumentNode(remoteWorking, selected);
+      }
+
+      const recomputed = mergeIndex(base, localWorking, remoteWorking);
+      if (recomputed.status === 'blocked') {
+        this._pendingMergeChoices = choices;
+        this.mergeConflictDetails = buildMergeConflictReviewItems(recomputed.conflicts, recomputed.metaConflicts);
+        this.mergeBlocked = { paths: this.mergeConflictDetails.map((entry) => entry.path), at: Date.now() };
+        this.folderErrors.clearByCode('merge-conflict-blocked');
+        for (const remainingPath of this.mergeBlocked.paths) {
+          this.folderErrors.record(this.folderChaveForPath(remainingPath), 'merge-conflict-blocked');
+        }
+        this.deps.emit();
+        return { status: 'pending', remaining: this.mergeBlocked.paths };
+      }
+
+      // Keep the complete decision set recoverable if any durable write fails.
+      this._pendingMergeChoices = choices;
+      const index = this.deps.index;
+      const baseBefore = base ? cloneIndexDocument(base) : null;
+      const configBefore = JSON.parse(JSON.stringify(cfg)) as EngineConfig;
+      let baseCommitted = false;
+      try {
+        index.fromJSON(recomputed.document);
+        await index.saveNow();
+        await index.flushSave();
+        await this.writeBaseConfirmed(remote.data);
+        baseCommitted = true;
+        cfg.lastBackupMsgId = remote.msgId;
+        if (index.liveMeta().vault) cfg.vault = index.liveMeta().vault;
+        this.deps.saveConfig(cfg);
+      } catch (error) {
+        const rollbackErrors: unknown[] = [];
+        try {
+          await restoreIndexSnapshot(index, localBefore);
+        } catch (rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+        if (baseCommitted) {
+          try {
+            if (baseBefore) {
+              await this.writeBaseConfirmed(baseBefore);
+            } else {
+              await fs.promises.unlink(this.baseIndexPath()).catch((unlinkError: unknown) => {
+                if ((unlinkError as NodeJS.ErrnoException).code !== 'ENOENT') throw unlinkError;
+              });
+              this._baseCache = null;
+            }
+          } catch (rollbackError) {
+            rollbackErrors.push(rollbackError);
+          }
+        }
+        for (const key of Object.keys(cfg)) {
+          if (!Object.prototype.hasOwnProperty.call(configBefore, key)) delete (cfg as Record<string, unknown>)[key];
+        }
+        Object.assign(cfg, configBefore);
+        try { this.deps.saveConfig(configBefore); } catch (rollbackError) { rollbackErrors.push(rollbackError); }
+        if (rollbackErrors.length > 0) {
+          throw new AggregateError(
+            [error, ...rollbackErrors],
+            `Falha ao resolver conflito e rollback incompleto: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        throw error;
+      }
+
+      this.mergeBlocked = null;
+      this.mergeConflictDetails = null;
+      this._mergeReviewSnapshot = null;
+      this._pendingMergeChoices.clear();
+      this.folderErrors.clearByCode('merge-conflict-blocked');
+      this.folderErrors.clearByCode('remote-index-locked');
+      this.deps.audit('INDEX_MERGE_CONFLICT_RESOLVED', 'Resolução individual persistida após recomposição integral', {
+        remoteMsgId: remote.msgId,
+        resolvedCount: choices.size,
+        files: index.stats().files,
+      });
+      this.deps.emit();
+      return { status: 'resolved', remaining: [] };
     });
   }
 

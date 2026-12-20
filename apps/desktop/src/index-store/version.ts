@@ -33,7 +33,11 @@ export function indexDocumentFingerprint(document: IndexJson | null | undefined)
         version: document.version ?? null,
         rev: document.rev ?? 0,
         meta: document.meta ?? {},
-        nodes: [...(document.nodes || [])].sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0),
+        // The root directory is reconstructed by IndexStore.fromJSON(); its
+        // synthetic timestamps are process-local and must not stale a review.
+        nodes: [...(document.nodes || [])]
+          .filter((node) => node.path !== '/')
+          .sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0),
       }
     : null;
   return `idx1:${createHash('sha256').update(canonicalJson(payload), 'utf8').digest('hex')}`;

@@ -198,6 +198,23 @@ test('merge remoto transacional persiste índice antes de base e checkpoint', as
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, BASE_FILE), 'utf8')).nodes.map((entry) => entry.path).sort(), ['/a.txt', '/remote-only.txt']);
 });
 
+test('falha ao persistir base no merge automático restaura índice e checkpoint', async (t) => {
+  const base = { nodes: [node('/a.txt')], rev: 1, meta: {} };
+  const local = { nodes: [node('/a.txt'), node('/local-only.txt')], rev: 2, meta: {} };
+  const remote = { nodes: [node('/a.txt'), node('/remote-only.txt')], rev: 3, meta: {} };
+  const { dir, index, cfg, coordinator } = await setup(t, { base, local, flag: '1' });
+  const baseBefore = fs.readFileSync(path.join(dir, BASE_FILE), 'utf8');
+  coordinator.writeBaseConfirmed = async () => { throw new Error('base-write-failed'); };
+
+  await assert.rejects(
+    coordinator.applyRemoteTransactional({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }),
+    /base-write-failed/,
+  );
+  assert.deepEqual(pathsOf(index), ['/a.txt', '/local-only.txt']);
+  assert.equal(cfg.lastBackupMsgId, 41);
+  assert.equal(fs.readFileSync(path.join(dir, BASE_FILE), 'utf8'), baseBefore);
+});
+
 test('falha ao persistir índice remoto não avança base nem checkpoint e restaura memória', async (t) => {
   const base = { nodes: [node('/a.txt')], rev: 1, meta: {} };
   const local = { nodes: [node('/a.txt'), node('/local-only.txt')], rev: 2, meta: {} };
@@ -307,6 +324,184 @@ test('validação remota da revisão busca o índice mais recente dentro da seç
   assert.deepEqual(await coordinator.validateLatestMergeReview(review.id), { valid: true, reason: null });
   assert.deepEqual(calls, ['enter', 'fetch:41:true', 'exit']);
   assert.equal(cfg.lastBackupMsgId, 41, 'validar não avança checkpoint');
+});
+
+test('resolução individual acumula escolhas, recalcula merge e só persiste quando não restam conflitos', async (t) => {
+  const base = { nodes: [node('/a.txt', { size: 10 }), node('/b.txt', { size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [node('/a.txt', { size: 20 }), node('/b.txt', { size: 20 })], rev: 2, meta: {} };
+  const remote = { nodes: [node('/a.txt', { size: 30 }), node('/b.txt', { size: 30 })], rev: 3, meta: {} };
+  const { dir, index, cfg, coordinator } = await setup(t, { base, local, flag: '1' });
+  const baseBefore = fs.readFileSync(path.join(dir, BASE_FILE), 'utf8');
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), false);
+  const review = coordinator.mergeReviewStatus();
+  coordinator.deps.getTg = () => ({
+    peer: { id: 1 },
+    findLatestIndex: async () => ({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }),
+  });
+
+  const first = await coordinator.resolveLatestMergeConflict(review.id, '/a.txt', 'keep-local');
+  assert.deepEqual(first, { status: 'pending', remaining: ['/b.txt'] });
+  assert.deepEqual(pathsOf(index), ['/a.txt', '/b.txt']);
+  assert.equal(index.get('/a.txt').size, 20);
+  assert.equal(cfg.lastBackupMsgId, 41);
+  assert.equal(fs.readFileSync(path.join(dir, BASE_FILE), 'utf8'), baseBefore);
+
+  const second = await coordinator.resolveLatestMergeConflict(review.id, '/b.txt', 'accept-remote');
+  assert.deepEqual(second, { status: 'resolved', remaining: [] });
+  assert.equal(index.get('/a.txt').size, 20);
+  assert.equal(index.get('/b.txt').size, 30);
+  assert.equal(cfg.lastBackupMsgId, 42);
+  assert.equal(coordinator.mergeReviewStatus(), null);
+  assert.equal(coordinator.mergeBlocked, null);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, BASE_FILE), 'utf8')).nodes.map((entry) => entry.path).sort(), ['/a.txt', '/b.txt']);
+});
+
+test('falha de persistência durante resolução mantém revisão e escolhas recuperáveis', async (t) => {
+  const base = { nodes: [node('/a.txt', { size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [node('/a.txt', { size: 20 })], rev: 2, meta: {} };
+  const remote = { nodes: [node('/a.txt', { size: 30 })], rev: 3, meta: {} };
+  const { dir, index, cfg, coordinator } = await setup(t, { base, local, flag: '1' });
+  const baseBefore = fs.readFileSync(path.join(dir, BASE_FILE), 'utf8');
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), false);
+  const review = coordinator.mergeReviewStatus();
+  coordinator.deps.getTg = () => ({
+    peer: { id: 1 },
+    findLatestIndex: async () => ({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }),
+  });
+  const saveNow = index.saveNow.bind(index);
+  index.saveNow = async () => { throw new Error('disk-full'); };
+
+  await assert.rejects(
+    coordinator.resolveLatestMergeConflict(review.id, '/a.txt', 'keep-local'),
+    /disk-full/,
+  );
+  assert.equal(index.get('/a.txt').size, 20);
+  assert.equal(cfg.lastBackupMsgId, 41);
+  assert.equal(fs.readFileSync(path.join(dir, BASE_FILE), 'utf8'), baseBefore);
+  assert.equal(coordinator.mergeReviewStatus().id, review.id);
+
+  index.saveNow = saveNow;
+  assert.deepEqual(await coordinator.resolveLatestMergeConflict(review.id, '/a.txt', 'keep-local'), {
+    status: 'resolved',
+    remaining: [],
+  });
+  assert.equal(index.get('/a.txt').size, 20);
+  assert.equal(cfg.lastBackupMsgId, 42);
+});
+
+test('falha ao gravar base após índice persistido restaura o índice sem avançar checkpoint', async (t) => {
+  const base = { nodes: [node('/a.txt', { size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [node('/a.txt', { size: 20 })], rev: 2, meta: {} };
+  const remote = { nodes: [node('/a.txt', { size: 30 })], rev: 3, meta: {} };
+  const { dir, index, cfg, coordinator } = await setup(t, { base, local, flag: '1' });
+  const baseBefore = fs.readFileSync(path.join(dir, BASE_FILE), 'utf8');
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), false);
+  const review = coordinator.mergeReviewStatus();
+  coordinator.deps.getTg = () => ({
+    peer: { id: 1 },
+    findLatestIndex: async () => ({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }),
+  });
+  coordinator.writeBaseConfirmed = async () => { throw new Error('base-write-failed'); };
+
+  await assert.rejects(
+    coordinator.resolveLatestMergeConflict(review.id, '/a.txt', 'accept-remote'),
+    /base-write-failed/,
+  );
+  assert.equal(index.get('/a.txt').size, 20);
+  assert.equal(cfg.lastBackupMsgId, 41);
+  assert.equal(fs.readFileSync(path.join(dir, BASE_FILE), 'utf8'), baseBefore);
+  assert.equal(coordinator.mergeReviewStatus().stale, false);
+});
+
+test('falha ao salvar checkpoint reverte índice e base e mantém a revisão', async (t) => {
+  const base = { nodes: [node('/a.txt', { size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [node('/a.txt', { size: 20 })], rev: 2, meta: {} };
+  const remote = { nodes: [node('/a.txt', { size: 30 })], rev: 3, meta: {} };
+  const { dir, index, cfg, coordinator } = await setup(t, { base, local, flag: '1' });
+  const baseBefore = fs.readFileSync(path.join(dir, BASE_FILE), 'utf8');
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), false);
+  const review = coordinator.mergeReviewStatus();
+  coordinator.deps.getTg = () => ({
+    peer: { id: 1 },
+    findLatestIndex: async () => ({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }),
+  });
+  const saveConfig = coordinator.deps.saveConfig;
+  let saveAttempts = 0;
+  coordinator.deps.saveConfig = (next) => {
+    saveAttempts++;
+    if (saveAttempts === 1) throw new Error('config-write-failed');
+    saveConfig(next);
+  };
+
+  await assert.rejects(
+    coordinator.resolveLatestMergeConflict(review.id, '/a.txt', 'accept-remote'),
+    /config-write-failed/,
+  );
+  assert.equal(index.get('/a.txt').size, 20);
+  assert.equal(cfg.lastBackupMsgId, 41);
+  assert.equal(fs.readFileSync(path.join(dir, BASE_FILE), 'utf8'), baseBefore);
+  assert.equal(coordinator.mergeReviewStatus().id, review.id);
+  assert.equal(saveAttempts, 2);
+});
+
+test('resolução individual rejeita revisão remota obsoleta sem mutar índice ou checkpoint', async (t) => {
+  const base = { nodes: [node('/a.txt', { size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [node('/a.txt', { size: 20 })], rev: 2, meta: {} };
+  const remote = { nodes: [node('/a.txt', { size: 30 })], rev: 3, meta: {} };
+  const { index, cfg, coordinator } = await setup(t, { base, local, flag: '1' });
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), false);
+  const review = coordinator.mergeReviewStatus();
+  coordinator.deps.getTg = () => ({
+    peer: { id: 1 },
+    findLatestIndex: async () => ({ msgId: 43, data: doc(remote.nodes, 4, remote.meta) }),
+  });
+
+  assert.deepEqual(await coordinator.resolveLatestMergeConflict(review.id, '/a.txt', 'keep-local'), {
+    status: 'stale',
+    reason: 'remote-changed',
+  });
+  assert.equal(index.get('/a.txt').size, 20);
+  assert.equal(cfg.lastBackupMsgId, 41);
+});
+
+test('resolução individual recusa conflito de metadados e tipos estruturais sem alterar estado', async (t) => {
+  const base = { nodes: [node('/a.txt')], rev: 1, meta: { marker: 'base' } };
+  const local = { nodes: [node('/a.txt')], rev: 2, meta: { marker: 'local' } };
+  const remote = { nodes: [node('/a.txt')], rev: 3, meta: { marker: 'remote' } };
+  const { index, cfg, coordinator } = await setup(t, { base, local, flag: '1' });
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), false);
+  const review = coordinator.mergeReviewStatus();
+  coordinator.deps.getTg = () => ({
+    peer: { id: 1 },
+    findLatestIndex: async () => ({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }),
+  });
+
+  assert.deepEqual(await coordinator.resolveLatestMergeConflict(review.id, '/meta/marker', 'keep-local'), {
+    status: 'unsupported',
+    reason: 'unsupported-conflict',
+  });
+  assert.equal(index.liveMeta().marker, 'local');
+  assert.equal(cfg.lastBackupMsgId, 41);
+});
+
+test('resolução individual não escolhe automaticamente entre diretório e arquivo', async (t) => {
+  const base = { nodes: [], rev: 1, meta: {} };
+  const local = { nodes: [{ path: '/collision', type: 'dir', mtime: 10, ctime: 10 }], rev: 2, meta: {} };
+  const remote = { nodes: [node('/collision', { size: 30 })], rev: 3, meta: {} };
+  const { index, cfg, coordinator } = await setup(t, { base, local, flag: '1' });
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), false);
+  const review = coordinator.mergeReviewStatus();
+  coordinator.deps.getTg = () => ({
+    peer: { id: 1 },
+    findLatestIndex: async () => ({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }),
+  });
+
+  assert.deepEqual(await coordinator.resolveLatestMergeConflict(review.id, '/collision', 'keep-local'), {
+    status: 'unsupported',
+    reason: 'unsupported-conflict',
+  });
+  assert.equal(index.get('/collision').type, 'dir');
+  assert.equal(cfg.lastBackupMsgId, 41);
 });
 
 test('validação da revisão exige identidade, base, índice local e mensagem remota idênticos', async (t) => {

@@ -262,6 +262,14 @@ test('mergeIndex meta igual ao remoto em qualquer ordem de chaves não bumpa rev
 });
 
 
+test('fingerprint ignora timestamps da raiz sintética reconstruída pelo IndexStore', () => {
+  const withoutRoot = doc([fileNode('/a.txt')]);
+  const withRootA = doc([dirNode('/'), fileNode('/a.txt')]);
+  const withRootB = doc([{ ...dirNode('/'), mtime: 999, ctime: 1000 }, fileNode('/a.txt')]);
+  assert.equal(indexDocumentFingerprint(withRootA), indexDocumentFingerprint(withRootB));
+  assert.equal(indexDocumentFingerprint(withoutRoot), indexDocumentFingerprint(withRootA));
+});
+
 test('fingerprint de documento ignora savedAt e ordenação de objetos/nodes, mas detecta conteúdo', () => {
   const first = {
     rev: 7,

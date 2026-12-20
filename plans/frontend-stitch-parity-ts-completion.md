@@ -49,14 +49,15 @@ Concluir a reconciliação entre protótipos e produção e implementar um fluxo
 - [x] Criar o primeiro caminho transacional de aplicação sem conflitos: persistir o índice local e aguardar flush antes de gravar a base e avançar o checkpoint.
 - [x] Gravar a base transacionalmente via arquivo temporário + rename; falhas são propagadas e não avançam o checkpoint.
 - [x] Restaurar o snapshot em memória quando a persistência local falha; base e configuração permanecem intactas.
-- [ ] Integrar o guard à operação transacional de resolução (a mutação e a validação final precisam permanecer na mesma seção serial).
-- [ ] Resolver uma unidade por vez e recalcular o merge completo.
-- [ ] Política de arquivo para create/modify/delete, rename/move e colisões.
+- [x] Integrar o guard à operação transacional de resolução: fetch remoto, validação CAS e mutação permanecem na mesma seção serial.
+- [x] Resolver uma unidade por vez, acumular decisões somente em memória e recalcular o merge completo após cada escolha.
+- [x] Implementar o subconjunto seguro de arquivos `modify-modify` e `create-create` (arquivo presente nos dois lados), com escolha explícita `keep-local` ou `accept-remote`.
+- [x] Não publicar enquanto restar qualquer conflito node/meta.
+- [x] Só avançar checkpoint/base após persistência local confirmada.
+- [x] Falhas ao persistir índice, base ou configuração restauram índice/base/checkpoint e mantêm revisão/decisões recuperáveis.
+- [ ] Política de arquivo para delete/modify, rename/move, colisões e tipos estruturais.
 - [ ] Política separada para conflitos de meta; nunca exibir ou copiar valores do vault.
 - [ ] "Manter ambos" somente quando for possível criar cópia sem colisão e com identidade/partes válidas.
-- [ ] Não publicar enquanto restar qualquer conflito node/meta.
-- [ ] Só avançar checkpoint/base após persistência local confirmada.
-- [ ] Falha de persistência mantém bloqueio e revisão recuperável.
 
 ### F3 — Implementação
 - [x] Expor `mergeConflicts` sanitizado em `syncInfo()`.
@@ -67,13 +68,14 @@ Concluir a reconciliação entre protótipos e produção e implementar um fluxo
 - [x] Implementar snapshot de fingerprints em memória, sem persistir documentos nem hashes em claro no disco.
 - [x] Implementar validação CAS da revisão contra base/local/remoto e invalidação por obsolescência.
 - [x] Encapsular fetch remoto + validação CAS em `validateLatestMergeReview()` sob serialização do coordinator (read-only).
-- [ ] Implementar API backend de resolução individual com fetch remoto + validação + mutação atômica na mesma seção serial.
-- [ ] Implementar operações de resolução para conflitos de arquivo com garantias de preservação.
+- [x] Implementar API backend de resolução individual com fetch remoto + validação + mutação atômica na mesma seção serial.
+- [x] Implementar operações explícitas para o subconjunto de conflito de arquivo suportado; os demais tipos retornam unsupported e permanecem bloqueados.
 - [ ] Implementar contrato de resolução de meta.
 - [ ] Implementar IPC tipado e validação de entrada.
 - [ ] Integrar ações da UI somente depois da política e backend aprovados.
 - [x] Testes para mudança local/base, identidade incorreta, mensagem remota nova/alterada/ausente e limpeza após merge pronto.
-- [ ] Testes de concorrência real, persistência e recuperação durante resolução (dependem da operação de resolução).
+- [x] Testes de serialização, persistência e recuperação durante resolução (falha de índice, base e configuração).
+- [ ] Testes de concorrência real com operações simultâneas e fetch remoto concorrente.
 
 ### F4 — Protótipos e QA
 - [x] G19 2FA: link substituído por botão acessível; IPC dedicado abre URL fixa oficial `https://telegram.org/faq`.
@@ -124,9 +126,26 @@ Concluir a reconciliação entre protótipos e produção e implementar um fluxo
 - `applyRemoteTransactional()` é usado por `fetchChanges()` no caminho serial.
 - Ordem verificada por teste: persistência do índice local → persistência atômica da base → atualização da configuração/checkpoint.
 - Teste de falha de persistência local: rejeição propagada, snapshot em memória restaurado, base byte-idêntica e checkpoint inalterado.
-- Validação: compile PASS; check PASS; testes direcionados de coordinator/merge/syncInfo/backup CAS 35/35 PASS; `git diff --check` PASS.
-- Suíte completa (`npm test`) iniciada, mas excedeu o limite de execução de 300s do ambiente; não há resultado global conclusivo nesta rodada.
-- Limite explícito: o caminho de conflito continua fail-closed e usa o snapshot de revisão atual; nenhuma escolha destrutiva foi habilitada.
+- Validação anterior: compile PASS; check PASS; testes direcionados de coordinator/merge/syncInfo/backup CAS 35/35 PASS; `git diff --check` PASS.
+- Resolução individual agora revalida o snapshot remoto e o fingerprint local/base dentro de `deps.serial`.
+- Decisões `keep-local` / `accept-remote` são acumuladas em memória; o merge integral é recalculado a cada chamada e só grava quando não restam conflitos.
+- Escopo permitido: somente `modify-modify` e `create-create` em que ambos os lados são arquivos. Meta, delete/modify, rename/move, colisões estruturais e "manter ambos" continuam bloqueados.
+- Rollback rebaseia o save pump do IndexStore contra o snapshot real do disco; isso evita que o merge de três vias reimporte o documento rejeitado.
+- Fingerprint ignora o nó raiz sintético, cujos timestamps mudam em cada `fromJSON()`; conteúdo real e metadados continuam protegidos.
+- Validação desta rodada: compile PASS; check PASS; testes direcionados de merge/coordinator/syncInfo/backup CAS 62/62 PASS; `git diff --check` PASS.
+- QA acceptance gate reexecutado: 22/22 PASS; validação de protótipos: 14 telas, 421 controles, 424 casos, zero erros/alertas.
+- Suíte completa (`npm test`) reexecutada, mas excedeu novamente o limite de 300s; não há resultado global conclusivo nesta rodada.
+- UI e IPC permanecem desabilitados/não expostos até concluir as políticas restantes e validar concorrência real.
+
+## Evidências — resolução transacional individual
+- `resolveLatestMergeConflict(reviewId, path, choice)` executa fetch remoto e validação CAS dentro da mesma seção serial.
+- Cada escolha é vinculada ao caminho e revisão atual; revisão remota/local/base obsoleta é rejeitada sem mutação.
+- Decisões parciais ficam apenas em memória e retornam os caminhos ainda bloqueados; nenhuma persistência/checkpoint ocorre enquanto houver conflito.
+- Quando todos os conflitos suportados são resolvidos, ordem de commit: índice local → base remota original → configuração/checkpoint.
+- Falhas de persistência do índice, da base e do checkpoint foram testadas tanto na aplicação automática quanto na resolução individual; rollback restaura o documento local e a base, mantém o checkpoint anterior e conserva a revisão para retry. Se o próprio rollback falhar, o erro agregado é propagado em vez de ocultado.
+- `IndexStore.restoreFromJSON(data, diskBase)` permite rollback sem reimportar o payload rejeitado do disco pelo merge pump.
+- `indexDocumentFingerprint()` ignora a raiz sintética reconstruída em cada load, evitando falsos stale após rollback.
+- Testes focados: 62/62 PASS; compile/check/diff-check PASS; QA gate 22/22 PASS.
 
 ## Próxima ação
-Projetar e testar a operação transacional de resolução de conflitos: fetch remoto mais recente, validação CAS, política explícita por tipo de conflito, recomposição completa do merge e persistência local confirmada antes de avançar base/checkpoint. Resolver uma unidade por vez, mantendo qualquer conflito remanescente bloqueado. Não habilitar botões de escolha até concluir política de arquivo/meta e recuperação após falha de persistência.
+Implementar testes de concorrência real e ampliar a política para conflitos delete/modify, rename/move e colisões, incluindo cópia "manter ambos" com identidade e partes válidas. Definir resolução separada de metadados sem expor valores do vault. Só então criar IPC tipado e ligar controles da UI; não habilitar ações para tipos ainda não suportados.
