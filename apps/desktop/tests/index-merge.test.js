@@ -5,6 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { mergeIndex } = require('../src/index-store/merge');
+const { indexDocumentFingerprint } = require('../src/index-store/version');
 
 function fileNode(path, overrides = {}) {
   return {
@@ -258,4 +259,27 @@ test('mergeIndex meta igual ao remoto em qualquer ordem de chaves não bumpa rev
   const remote = doc([fileNode('/a.txt')], { meta: { um: 1, dois: 2 } });
   const merged = readyDocument(mergeIndex(base, local, remote));
   assert.equal(merged.rev, 1);
+});
+
+
+test('fingerprint de documento ignora savedAt e ordenação de objetos/nodes, mas detecta conteúdo', () => {
+  const first = {
+    rev: 7,
+    savedAt: 100,
+    meta: { sync: { b: 2, a: 1 }, vault: { salt: 'opaque' } },
+    nodes: [fileNode('/b.txt'), fileNode('/a.txt')],
+  };
+  const reordered = {
+    nodes: [fileNode('/a.txt'), fileNode('/b.txt')],
+    meta: { vault: { salt: 'opaque' }, sync: { a: 1, b: 2 } },
+    savedAt: 999,
+    rev: 7,
+  };
+  assert.equal(indexDocumentFingerprint(first), indexDocumentFingerprint(reordered));
+  assert.notEqual(indexDocumentFingerprint(first), indexDocumentFingerprint({ ...reordered, rev: 8 }));
+  assert.notEqual(indexDocumentFingerprint(first), indexDocumentFingerprint({ ...reordered, version: 2 }));
+  assert.notEqual(indexDocumentFingerprint(first), indexDocumentFingerprint({
+    ...reordered,
+    nodes: [fileNode('/a.txt'), fileNode('/b.txt', { size: 11 })],
+  }));
 });

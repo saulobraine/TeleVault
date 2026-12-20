@@ -195,7 +195,7 @@ namespace TeleVaultUI {
         const messageHost = this._dom.byId('syncConflictBannerMessage');
         if (messageHost?.textContent !== message) this._dom.setText('syncConflictBannerMessage', message);
       }
-      this._renderConflictItems(sync.mergeConflicts);
+      this._renderConflictItems(sync.mergeConflicts, sync.mergeReview);
       const sig = JSON.stringify({ folders, errors: sync.errosPorPasta || null });
       if (sig === this._foldersSignature) return;
       this._foldersSignature = sig;
@@ -212,12 +212,21 @@ namespace TeleVaultUI {
       el.replaceChildren(frag);
     }
 
-    private _renderConflictItems(items: MergeConflictReviewState[] | null | undefined): void {
+    private _renderConflictItems(items: MergeConflictReviewState[] | null | undefined, review?: MergeReviewState | null): void {
       const host = this._dom.byId('syncConflictItems');
       if (!host) return;
       host.replaceChildren();
       const conflicts = Array.isArray(items) ? items : [];
-      host.classList.toggle('hidden', conflicts.length === 0);
+      host.classList.toggle('hidden', conflicts.length === 0 && !review?.stale);
+      if (review?.stale) {
+        const staleRow = document.createElement('li');
+        const staleTitle = document.createElement('strong');
+        staleTitle.textContent = 'Revisão desatualizada';
+        const staleDetails = document.createElement('span');
+        staleDetails.textContent = 'O índice local ou a base mudou desde a análise. Busque as alterações novamente antes de qualquer decisão.';
+        staleRow.append(staleTitle, staleDetails);
+        host.appendChild(staleRow);
+      }
       for (const conflict of conflicts) {
         const row = document.createElement('li');
         const pathLabel = document.createElement('strong');

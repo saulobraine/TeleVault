@@ -195,3 +195,98 @@ test('fetchChanges retorna false quando encontrou índice remoto mas o merge foi
   assert.deepEqual(coordinator.mergeBlocked.paths, ['/doc.txt']);
 });
 
+
+
+test('revisão de conflito captura identidade opaca e detecta alteração posterior do índice local', async (t) => {
+  const base = { nodes: [node('/doc.txt', { size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [node('/doc.txt', { size: 20 })], rev: 2, meta: {} };
+  const remote = { nodes: [node('/doc.txt', { size: 30 })], rev: 3, meta: {} };
+  const { index, coordinator } = await setup(t, { base, local, flag: '1' });
+
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), false);
+
+  const review = coordinator.mergeReviewStatus();
+  assert.equal(Object.hasOwn(review, 'remoteMsgId'), false);
+  assert.match(review.id, /^mr1:[a-f0-9]{64}$/);
+  assert.equal(review.stale, false);
+  assert.equal(coordinator.syncInfo().mergeReview.id, review.id);
+  assert.equal(typeof review.capturedAt, 'number');
+  assert.equal(JSON.stringify(review).includes('fingerprint'), false);
+  assert.equal(JSON.stringify(review).includes('msgId'), false);
+  assert.equal(JSON.stringify(coordinator.syncInfo().mergeReview).includes('remoteMsgId'), false);
+
+  index.get('/doc.txt').size = 21;
+  assert.equal(coordinator.mergeReviewStatus().stale, true);
+});
+
+test('revisão de conflito fica obsoleta quando a base muda', async (t) => {
+  const base = { nodes: [node('/doc.txt', { size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [node('/doc.txt', { size: 20 })], rev: 2, meta: {} };
+  const remote = { nodes: [node('/doc.txt', { size: 30 })], rev: 3, meta: {} };
+  const { coordinator } = await setup(t, { base, local, flag: '1' });
+
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), false);
+  assert.equal(coordinator.mergeReviewStatus().stale, false);
+
+  coordinator.writeBase(doc([node('/doc.txt', { size: 11 })], 4, {}));
+  assert.equal(coordinator.mergeReviewStatus().stale, true);
+});
+
+test('nova aplicação remota limpa a revisão de conflito anterior', async (t) => {
+  const base = { nodes: [node('/doc.txt', { size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [node('/doc.txt', { size: 20 })], rev: 2, meta: {} };
+  const remoteConflict = { nodes: [node('/doc.txt', { size: 30 })], rev: 3, meta: {} };
+  const { coordinator } = await setup(t, { base, local, flag: '1' });
+
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remoteConflict.nodes, remoteConflict.rev, remoteConflict.meta) }), false);
+  assert.ok(coordinator.mergeReviewStatus());
+
+  const remoteReady = { nodes: [node('/doc.txt', { size: 20 })], rev: 4, meta: {} };
+  assert.equal(coordinator.applyRemote({ msgId: 43, data: doc(remoteReady.nodes, remoteReady.rev, remoteReady.meta) }), true);
+  assert.equal(coordinator.mergeReviewStatus(), null);
+});
+
+
+test('validação da revisão exige identidade, base, índice local e mensagem remota idênticos', async (t) => {
+  const base = { nodes: [node('/doc.txt', { size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [node('/doc.txt', { size: 20 })], rev: 2, meta: {} };
+  const remote = { nodes: [node('/doc.txt', { size: 30 })], rev: 3, meta: {} };
+  const { coordinator } = await setup(t, { base, local, flag: '1' });
+
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), false);
+  const review = coordinator.mergeReviewStatus();
+
+  assert.deepEqual(coordinator.validateMergeReview(review.id, { msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), {
+    valid: true,
+    reason: null,
+  });
+  assert.deepEqual(coordinator.validateMergeReview(review.id, { msgId: 43, data: doc(remote.nodes, remote.rev, remote.meta) }), {
+    valid: false,
+    reason: 'remote-changed',
+  });
+  assert.deepEqual(coordinator.validateMergeReview(review.id, { msgId: 42, data: doc([node('/doc.txt', { size: 31 })], 3, {}) }), {
+    valid: false,
+    reason: 'remote-changed',
+  });
+  assert.deepEqual(coordinator.validateMergeReview('mr1:wrong', { msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), {
+    valid: false,
+    reason: 'review-mismatch',
+  });
+  assert.deepEqual(coordinator.validateMergeReview(review.id, null), {
+    valid: false,
+    reason: 'remote-changed',
+  });
+
+  coordinator.writeBase(doc([node('/doc.txt', { size: 11 })], 4, {}));
+  assert.deepEqual(coordinator.validateMergeReview(review.id, { msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), {
+    valid: false,
+    reason: 'base-changed',
+  });
+  coordinator.writeBase(doc(base.nodes, base.rev, base.meta));
+
+  coordinator.deps.index.get('/doc.txt').size = 21;
+  assert.deepEqual(coordinator.validateMergeReview(review.id, { msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), {
+    valid: false,
+    reason: 'local-changed',
+  });
+});

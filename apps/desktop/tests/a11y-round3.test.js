@@ -191,6 +191,7 @@ test('banner D1 lista caminhos e estados resumidos sem expor IDs ou metadados se
   const sync = {
     pastas: [folder],
     errosPorPasta: { docs: { code: 'merge-conflict-blocked', kind: 'conflict', retryable: false, message: 'Conflito de merge pendente; sincronização travada até resolver.' } },
+    mergeReview: { id: 'mr1:opaque', capturedAt: 10, stale: true },
     mergeConflicts: [{
       path: '/Docs/report.pdf',
       kind: 'file',
@@ -215,6 +216,8 @@ test('banner D1 lista caminhos e estados resumidos sem expor IDs ou metadados se
   assert.match(rendered, /Local: presente/);
   assert.match(rendered, /Nuvem: presente/);
   assert.match(rendered, /\/meta\/vault/);
+  assert.match(rendered, /Revisão desatualizada/);
+  assert.match(rendered, /Busque as alterações novamente/);
   assert.match(rendered, /Valores protegidos não são exibidos/);
   assert.doesNotMatch(rendered, /msgId|fileId|wrappedKey|ciphertext/);
 

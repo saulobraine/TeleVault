@@ -36,14 +36,16 @@ Concluir a reconciliação entre protótipos e produção e implementar um fluxo
 - [x] Definir payload de revisão sanitizado, sem dados criptográficos/partes/IDs.
 - [x] Expor conflitos de node e meta como resumos somente de leitura.
 - [x] Manter detalhes em memória; não persistir snapshots sensíveis em claro.
-- [ ] Projetar fingerprints e ciclo de vida do snapshot para futura resolução.
+- [x] Definir fingerprints SHA-256 canônicos para base, índice local e índice remoto; ignorar savedAt e ordenação incidental.
+- [x] Criar identidade opaca por revisão remota + fingerprints; reter somente hashes/ID em memória.
 
 ### F2 — Contrato seguro de resolução individual
-- [ ] Identificador estável do conjunto bloqueado e de cada conflito.
-- [ ] Fingerprints separados da base, índice local e índice remoto.
-- [ ] Revalidar mensagem remota atual antes de aceitar decisão.
-- [ ] Revalidar estado local sob serialização antes de aplicar.
-- [ ] Invalidar revisão quando qualquer snapshot mudar.
+- [x] Identificador opaco estável para o conjunto bloqueado (versão mr1).
+- [x] Fingerprints separados da base, índice local e índice remoto.
+- [x] Guard de validação compara identidade, base, local, ID da mensagem remota e fingerprint remoto.
+- [x] Revisão é marcada obsoleta quando base ou índice local mudam.
+- [x] Nova aplicação bem-sucedida limpa o snapshot de revisão anterior.
+- [ ] Integrar o guard a uma operação de resolução executada dentro de serialização do coordinator.
 - [ ] Resolver uma unidade por vez e recalcular o merge completo.
 - [ ] Política de arquivo para create/modify/delete, rename/move e colisões.
 - [ ] Política separada para conflitos de meta; nunca exibir ou copiar valores do vault.
@@ -58,13 +60,15 @@ Concluir a reconciliação entre protótipos e produção e implementar um fluxo
 - [x] Renderizar lista de itens bloqueados na aba Sincronizar.
 - [x] Limpar a lista quando o conflito for resolvido/limpo.
 - [x] Testar que IDs de partes, fileId, wrappedKey e ciphertext não vazam.
-- [ ] Implementar snapshot/fingerprint interno e invalidação de revisão obsoleta.
+- [x] Implementar snapshot de fingerprints em memória, sem persistir documentos nem hashes em claro no disco.
+- [x] Implementar validação CAS da revisão contra base/local/remoto e invalidação por obsolescência.
 - [ ] Implementar API backend de resolução individual.
 - [ ] Implementar operações de resolução para conflitos de arquivo com garantias de preservação.
 - [ ] Implementar contrato de resolução de meta.
 - [ ] Implementar IPC tipado e validação de entrada.
 - [ ] Integrar ações da UI somente depois da política e backend aprovados.
-- [ ] Testes de concorrência, snapshot obsoleto, persistência e recuperação.
+- [x] Testes para mudança local/base, identidade incorreta, mensagem remota nova/alterada/ausente e limpeza após merge pronto.
+- [ ] Testes de concorrência real, persistência e recuperação durante resolução (dependem da operação de resolução).
 
 ### F4 — Protótipos e QA
 - [x] G19 2FA: link substituído por botão acessível; IPC dedicado abre URL fixa oficial `https://telegram.org/faq`.
@@ -83,26 +87,30 @@ Concluir a reconciliação entre protótipos e produção e implementar um fluxo
 - [x] `npm --workspace=apps/desktop run check`.
 - [x] `npm --workspace=apps/desktop run qa`: 22/22.
 - [x] `npm --workspace=apps/desktop run parity`: 38/38 regiões.
-- [x] Testes direcionados de coordinator, syncInfo, renderer, AuthView, IPC e regressões: 40/40 PASS.
-- [x] Suíte completa `npm test`: 1.815 PASS, 0 FAIL, 3 SKIP (1.818 total; duração ~203s).
+- [x] Testes direcionados de fingerprints, coordinator, syncInfo, renderer e regressões: 50/50 PASS.
+- [x] Suíte completa após fingerprints/validação: 1.820 PASS, 0 FAIL, 3 SKIP (1.823 total; ~182s).
 - [x] `git diff --check` final.
 - [x] Revisar diffs efetivos e ruído de line endings (`git show --ignore-space-at-eol`).
 - [x] Commit da implementação desta etapa (`feat(sync): surface safe conflict review details`).
 - [x] Confirmar worktree limpa após commit.
 
 ## Evidências da implementação desta etapa
-- Commit anterior: `2a6f026`.
-- Alterações desta etapa ainda não commitadas:
-  - `IndexSyncCoordinator`: resumos sanitizados em memória para conflitos de arquivos e meta, expostos por `syncInfo().mergeConflicts`.
-  - Renderer: lista de paths e estados local/nuvem no banner D1, sem expor conteúdo sensível.
-  - Auth: controle de ajuda 2FA acessível e IPC dedicado para a FAQ oficial do Telegram.
-  - `reconcile-prototype-specs.ts`: reconciliação G19 baseada em evidência, 127/127.
-  - Testes novos para sanitização, renderização e IPC 2FA.
-- Testes direcionados: 29/29 PASS.
-- QA gate: 22/22 PASS.
-- Paridade visual: 38/38 PASS.
-- `npm run check`: PASS.
-- Suíte completa: 1.815 PASS, 0 FAIL, 3 SKIP; execução de 203.429s concluída com exit code 0.
+- Commits anteriores: `2a6f026` e `e6e3e36`.
+- Alterações atuais desta etapa:
+  - `indexDocumentFingerprint()`: SHA-256 canônico de rev/meta/nodes, excluindo savedAt e ordenação incidental.
+  - `IndexSyncCoordinator`: snapshot efêmero com fingerprints separados de base/local/remoto e ID opaco `mr1`.
+  - `mergeReviewStatus()`: detecta mudanças locais/base e publica apenas ID opaco, timestamp e stale; o ID da mensagem remota permanece somente no snapshot interno.
+  - `validateMergeReview()`: guard read-only para ID da revisão, base, local, msgId remoto e fingerprint remoto; não aplica alterações.
+  - Renderer mostra aviso quando base ou índice local alterou desde a captura.
+  - Testes cobrem identidade, snapshots obsoletos, conteúdo remoto alterado, ausência de remoto e limpeza após merge pronto.
+- Compilação: PASS.
+- Testes direcionados: 50/50 PASS.
+- QA acceptance: 22/22 PASS; validação de protótipos sem erros/alertas.
+- Paridade visual: 38/38 regiões PASS.
+- Suíte completa atualizada: 1.820 PASS, 0 FAIL, 3 SKIP; exit code 0, duração ~182s.
+- `git diff --check`: PASS na revisão desta etapa.
+- Commit desta etapa: `4bcff38 feat(sync): fingerprint merge conflict reviews`.
+- `git show --check`: PASS; worktree limpa após o commit.
 
 ## Próxima ação
-Concluir a execução da suíte completa, revisar o diff e commitar esta etapa. Em seguida, projetar e testar fingerprints/revalidação para resolução individual. Não ativar botões de escolha enquanto esse contrato não existir.
+Revisar diff e executar `git diff --check`; commitar esta etapa. Depois integrar `validateMergeReview` a uma operação de resolução dentro da seção serial do coordinator. Não habilitar botões de escolha até existir política completa de arquivo/meta e persistência transacional.

@@ -220,6 +220,12 @@ interface MergeConflictReviewState {
   remote: MergeConflictSideState;
 }
 
+interface MergeReviewState {
+  id: string;
+  capturedAt: number;
+  stale: boolean;
+}
+
 interface SyncState {
   rodando: boolean;
   progresso: SyncProgress | null;
@@ -233,6 +239,8 @@ interface SyncState {
   faltantesSync: PendingFiles | null;
   /** Sanitized in-memory summary of blocked merge entries; never includes parts or keys. */
   mergeConflicts?: MergeConflictReviewState[] | null;
+  /** Opaque review identity and local/base staleness; no fingerprints are exposed. */
+  mergeReview?: MergeReviewState | null;
   /** Per-folder sync errors by folder chave (sync-folder-errors contract).
    *  Null/absent on old payloads and when no folder has an error. */
   errosPorPasta?: Record<string, FolderSyncErrorInfo> | null;

@@ -1,11 +1,13 @@
 'use strict';
 // Coordinates multi-device 3-way index merging, Telegram chat sync, and folder-channel sync.
 import fs = require('node:fs');
+import { createHash } from 'node:crypto';
 import path = require('node:path');
 import brand = require('../brand');
 import { keyOf, norm } from '../index-store';
 import { importChats as importarConversas, listMissingMedia as listarFaltantes } from '../sync';
 import { mergeIndex } from '../index-store/merge';
+import { indexDocumentFingerprint } from '../index-store/version';
 import type { MergeConflict, MetaConflict } from '../index-store/merge';
 import { FolderErrorRegistry } from './sync-folder-errors';
 import type { IndexStore, IndexNode, IndexPart, ChatRef, FolderChannelEntry, SyncChatEntry, IndexMeta, IndexJson } from '../index-store';
@@ -41,6 +43,26 @@ export interface MergeConflictSideSummary {
   mtime?: number;
 }
 
+interface MergeReviewSnapshot {
+  id: string;
+  remoteMsgId: number;
+  baseFingerprint: string;
+  localFingerprint: string;
+  remoteFingerprint: string;
+  capturedAt: number;
+}
+
+export interface MergeReviewStatus {
+  id: string;
+  capturedAt: number;
+  stale: boolean;
+}
+
+export interface MergeReviewValidation {
+  valid: boolean;
+  reason: 'review-missing' | 'review-mismatch' | 'base-changed' | 'local-changed' | 'remote-changed' | null;
+}
+
 export interface MergeConflictReviewItem {
   path: string;
   kind: 'file' | 'dir' | 'meta';
@@ -74,6 +96,7 @@ export class IndexSyncCoordinator {
   missingMedia: Record<string, unknown> | null;
   mergeBlocked: { paths: string[]; at: number } | null;
   mergeConflictDetails: MergeConflictReviewItem[] | null;
+  private _mergeReviewSnapshot: MergeReviewSnapshot | null;
   folderErrors: FolderErrorRegistry;
   private _baseCache: IndexJson | null | undefined;
   private _writeBaseChain: Promise<void>;
@@ -86,6 +109,7 @@ export class IndexSyncCoordinator {
     this.missingMedia = null;
     this.mergeBlocked = null;
     this.mergeConflictDetails = null;
+    this._mergeReviewSnapshot = null;
     this.folderErrors = new FolderErrorRegistry();
     this._baseCache = undefined;
     this._writeBaseChain = Promise.resolve();
@@ -162,10 +186,24 @@ export class IndexSyncCoordinator {
     const localJson = index.toJSON();
     const outcome = mergeIndex(this.readBase(), localJson, remote.data);
     if (outcome.status === 'blocked') {
+      const baseJson = this.readBase();
+      const capturedAt = Date.now();
+      const baseFingerprint = indexDocumentFingerprint(baseJson);
+      const localFingerprint = indexDocumentFingerprint(localJson);
+      const remoteFingerprint = indexDocumentFingerprint(remote.data);
+      const reviewDigest = createMergeReviewId(remote.msgId, baseFingerprint, localFingerprint, remoteFingerprint);
+      this._mergeReviewSnapshot = {
+        id: reviewDigest,
+        remoteMsgId: remote.msgId,
+        baseFingerprint,
+        localFingerprint,
+        remoteFingerprint,
+        capturedAt,
+      };
       this.mergeConflictDetails = buildMergeConflictReviewItems(outcome.conflicts, outcome.metaConflicts);
       this.mergeBlocked = {
         paths: this.mergeConflictDetails.map((conflict) => conflict.path),
-        at: Date.now(),
+        at: capturedAt,
       };
       for (const conflictPath of this.mergeBlocked.paths) {
         this.folderErrors.record(this.folderChaveForPath(conflictPath), 'merge-conflict-blocked');
@@ -180,6 +218,7 @@ export class IndexSyncCoordinator {
     }
     this.mergeBlocked = null;
     this.mergeConflictDetails = null;
+    this._mergeReviewSnapshot = null;
     this.folderErrors.clearByCode('merge-conflict-blocked');
     this.folderErrors.clearByCode('remote-index-locked');
     const json = (outcome as { document: IndexJson }).document;
@@ -223,6 +262,44 @@ export class IndexSyncCoordinator {
     });
   }
 
+  mergeReviewStatus(): MergeReviewStatus | null {
+    const snapshot = this._mergeReviewSnapshot;
+    if (!snapshot) return null;
+    const currentBaseFingerprint = indexDocumentFingerprint(this.readBase());
+    const currentLocalFingerprint = indexDocumentFingerprint(this.deps.index.toJSON());
+    return {
+      id: snapshot.id,
+      capturedAt: snapshot.capturedAt,
+      stale: currentBaseFingerprint !== snapshot.baseFingerprint
+        || currentLocalFingerprint !== snapshot.localFingerprint,
+    };
+  }
+
+  /**
+   * Compare-and-swap guard for a future conflict decision.
+   * Callers must fetch the latest remote index inside the coordinator serial
+   * section and pass that exact result; this method never mutates the index.
+   */
+  validateMergeReview(reviewId: unknown, remote: FindIndexResult | null): MergeReviewValidation {
+    const snapshot = this._mergeReviewSnapshot;
+    if (!snapshot) return { valid: false, reason: 'review-missing' };
+    if (typeof reviewId !== 'string' || reviewId !== snapshot.id) {
+      return { valid: false, reason: 'review-mismatch' };
+    }
+    if (indexDocumentFingerprint(this.readBase()) !== snapshot.baseFingerprint) {
+      return { valid: false, reason: 'base-changed' };
+    }
+    if (indexDocumentFingerprint(this.deps.index.toJSON()) !== snapshot.localFingerprint) {
+      return { valid: false, reason: 'local-changed' };
+    }
+    if (!remote || remote.same || remote.locked || !remote.data
+      || remote.msgId !== snapshot.remoteMsgId
+      || indexDocumentFingerprint(remote.data) !== snapshot.remoteFingerprint) {
+      return { valid: false, reason: 'remote-changed' };
+    }
+    return { valid: true, reason: null };
+  }
+
   syncInfo(): Record<string, unknown> {
     const sy = this.deps.index.liveMeta().sync || {};
     const chats = Object.values((sy.chats || {}) as Record<string, SyncChatEntry>);
@@ -240,6 +317,7 @@ export class IndexSyncCoordinator {
       faltantesSync: this.missingMedia || null,
       mergeBlocked: this.mergeBlocked,
       mergeConflicts: this.mergeConflictDetails,
+      mergeReview: this.mergeReviewStatus(),
       errosPorPasta: this.folderErrors.snapshot(),
     };
   }
@@ -414,6 +492,11 @@ export class IndexSyncCoordinator {
     const server = this.deps.getServer();
     if (server && parts && parts.length) await server._deleteOrphans(parts);
   }
+}
+
+function createMergeReviewId(remoteMsgId: number, baseFingerprint: string, localFingerprint: string, remoteFingerprint: string): string {
+  const payload = JSON.stringify([remoteMsgId, baseFingerprint, localFingerprint, remoteFingerprint]);
+  return `mr1:${createHash('sha256').update(payload, 'utf8').digest('hex')}`;
 }
 
 function summarizeConflictNode(node: IndexNode | null): MergeConflictSideSummary {
