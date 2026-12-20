@@ -45,7 +45,8 @@ Concluir a reconciliação entre protótipos e produção e implementar um fluxo
 - [x] Guard de validação compara identidade, base, local, ID da mensagem remota e fingerprint remoto.
 - [x] Revisão é marcada obsoleta quando base ou índice local mudam.
 - [x] Nova aplicação bem-sucedida limpa o snapshot de revisão anterior.
-- [ ] Integrar o guard a uma operação de resolução executada dentro de serialização do coordinator.
+- [x] Adicionar `validateLatestMergeReview()`: busca o índice remoto atual e valida o snapshot dentro da seção serial do coordinator; operação estritamente read-only, sem avançar checkpoint ou mutar índice.
+- [ ] Integrar o guard à operação transacional de resolução (a mutação e a validação final precisam permanecer na mesma seção serial).
 - [ ] Resolver uma unidade por vez e recalcular o merge completo.
 - [ ] Política de arquivo para create/modify/delete, rename/move e colisões.
 - [ ] Política separada para conflitos de meta; nunca exibir ou copiar valores do vault.
@@ -62,7 +63,8 @@ Concluir a reconciliação entre protótipos e produção e implementar um fluxo
 - [x] Testar que IDs de partes, fileId, wrappedKey e ciphertext não vazam.
 - [x] Implementar snapshot de fingerprints em memória, sem persistir documentos nem hashes em claro no disco.
 - [x] Implementar validação CAS da revisão contra base/local/remoto e invalidação por obsolescência.
-- [ ] Implementar API backend de resolução individual.
+- [x] Encapsular fetch remoto + validação CAS em `validateLatestMergeReview()` sob serialização do coordinator (read-only).
+- [ ] Implementar API backend de resolução individual com fetch remoto + validação + mutação atômica na mesma seção serial.
 - [ ] Implementar operações de resolução para conflitos de arquivo com garantias de preservação.
 - [ ] Implementar contrato de resolução de meta.
 - [ ] Implementar IPC tipado e validação de entrada.
@@ -88,7 +90,7 @@ Concluir a reconciliação entre protótipos e produção e implementar um fluxo
 - [x] `npm --workspace=apps/desktop run qa`: 22/22.
 - [x] `npm --workspace=apps/desktop run parity`: 38/38 regiões.
 - [x] Testes direcionados de fingerprints, coordinator, syncInfo, renderer e regressões: 50/50 PASS.
-- [x] Suíte completa após fingerprints/validação: 1.820 PASS, 0 FAIL, 3 SKIP (1.823 total; ~182s).
+- [x] Suíte completa após validação remota serial: 1.821 PASS, 0 FAIL, 3 SKIP (1.824 total; ~184s).
 - [x] `git diff --check` final.
 - [x] Revisar diffs efetivos e ruído de line endings (`git show --ignore-space-at-eol`).
 - [x] Commit da implementação desta etapa (`feat(sync): surface safe conflict review details`).
@@ -109,8 +111,11 @@ Concluir a reconciliação entre protótipos e produção e implementar um fluxo
 - Paridade visual: 38/38 regiões PASS.
 - Suíte completa atualizada: 1.820 PASS, 0 FAIL, 3 SKIP; exit code 0, duração ~182s.
 - `git diff --check`: PASS na revisão desta etapa.
-- Commit desta etapa: `4bcff38 feat(sync): fingerprint merge conflict reviews`.
+- Commit desta etapa: `93e029f feat(sync): fingerprint merge conflict reviews`.
 - `git show --check`: PASS; worktree limpa após o commit.
+- `validateLatestMergeReview()` agora busca o índice remoto mais recente sob `deps.serial` e aplica o guard existente; o caminho não altera índice, base, checkpoint nem configuração.
+- Teste dedicado verifica a ordem serial/fetch/retorno e que o checkpoint permanece intacto.
+- Commit desta etapa: `feat(sync): validate merge reviews against latest remote` (HEAD); `git show --check` aprovado e worktree limpa após o commit.
 
 ## Próxima ação
-Revisar diff e executar `git diff --check`; commitar esta etapa. Depois integrar `validateMergeReview` a uma operação de resolução dentro da seção serial do coordinator. Não habilitar botões de escolha até existir política completa de arquivo/meta e persistência transacional.
+Projetar e testar a operação transacional de resolução de conflitos: fetch remoto mais recente, validação CAS, política explícita por tipo de conflito, recomposição completa do merge e persistência local confirmada antes de avançar base/checkpoint. Resolver uma unidade por vez, mantendo qualquer conflito remanescente bloqueado. Não habilitar botões de escolha até concluir política de arquivo/meta e recuperação após falha de persistência.

@@ -247,6 +247,28 @@ test('nova aplicação remota limpa a revisão de conflito anterior', async (t) 
 });
 
 
+test('validação remota da revisão busca o índice mais recente dentro da seção serial', async (t) => {
+  const base = { nodes: [node('/doc.txt', { size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [node('/doc.txt', { size: 20 })], rev: 2, meta: {} };
+  const remote = { nodes: [node('/doc.txt', { size: 30 })], rev: 3, meta: {} };
+  const { coordinator, cfg } = await setup(t, { base, local, flag: '1' });
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), false);
+  const review = coordinator.mergeReviewStatus();
+  const calls = [];
+  coordinator.deps.serial = async (fn) => { calls.push('enter'); const result = await fn(); calls.push('exit'); return result; };
+  coordinator.deps.getTg = () => ({
+    peer: { id: 1 },
+    findLatestIndex: async (after, key) => {
+      calls.push(`fetch:${after}:${key === null}`);
+      return { msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) };
+    },
+  });
+
+  assert.deepEqual(await coordinator.validateLatestMergeReview(review.id), { valid: true, reason: null });
+  assert.deepEqual(calls, ['enter', 'fetch:41:true', 'exit']);
+  assert.equal(cfg.lastBackupMsgId, 41, 'validar não avança checkpoint');
+});
+
 test('validação da revisão exige identidade, base, índice local e mensagem remota idênticos', async (t) => {
   const base = { nodes: [node('/doc.txt', { size: 10 })], rev: 1, meta: {} };
   const local = { nodes: [node('/doc.txt', { size: 20 })], rev: 2, meta: {} };

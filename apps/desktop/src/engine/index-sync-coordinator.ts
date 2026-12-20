@@ -276,6 +276,20 @@ export class IndexSyncCoordinator {
   }
 
   /**
+   * Fetch the current remote index and validate a review under the same serial
+   * section used by sync. This is intentionally read-only: callers may use the
+   * result as a precondition, but must keep any future mutation in this section.
+   */
+  validateLatestMergeReview(reviewId: unknown): Promise<MergeReviewValidation> {
+    return this.deps.serial(async () => {
+      const tg = this.deps.getTg();
+      if (!tg || !tg.peer) return this.validateMergeReview(reviewId, null);
+      const remote = await tg.findLatestIndex(this.deps.getConfig().lastBackupMsgId, this.deps.getMasterKey());
+      return this.validateMergeReview(reviewId, remote);
+    });
+  }
+
+  /**
    * Compare-and-swap guard for a future conflict decision.
    * Callers must fetch the latest remote index inside the coordinator serial
    * section and pass that exact result; this method never mutates the index.
