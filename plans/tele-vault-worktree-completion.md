@@ -354,3 +354,16 @@ Resultado: maior tolerância a notificações de rename atrasadas, com testes de
 - [ ] Permanecem Telegram real/randomId, CFAPI E2E com SyncRoot isolado, FreeBSD e remediação segura das dependências dev/build.
 
 Resultado: regressão de pareamento identificada, reproduzida em vermelho e corrigida com teste verde; a suíte completa Node 24 passou. Atraso de notificação superior a 2s ainda não tem garantia de pareamento e deve ser tratado como limite do protocolo atual. Sem push/merge.
+
+## Atualização — 20/12/2026 (revalidação incremental Node 26)
+
+- [x] Estado inicial confirmado: branch principal `fix/test-suite-concurrency-default`, HEAD `e565b68`, worktree principal limpo.
+- [x] Worktree Rust confirmado em `feat/rust-core-foundation`, HEAD `fdee9a2`, limpo; não foi alterado.
+- [x] Ambiente atual: Windows x64, Node.js 26.14.0.
+- [x] `npm run test:rclone`: exit 0. A saída detalhada foi truncada pela ferramenta antes do resumo TAP; portanto não atribuir contagem global a esta execução.
+- [x] `npm run check`, `npm run compile`, `npm --workspace=apps/desktop run qa` e `git diff --check`: exit 0.
+- [x] QA estático: 18 critérios, 17 PASS, 0 FAIL, 1 N/A (G18 depende de frames/regiões Stitch).
+- [ ] `npm run pack` ainda não foi repetido em Node 26 nesta rodada; o último pack comprovado permanece Node 24.24.0.
+- [ ] Node 22 `test:rclone`/pack, runners GitHub, Telegram real/randomId, CFAPI E2E isolado, FreeBSD e remediação dev/build continuam pendentes conforme os gates anteriores.
+
+Decisão desta rodada: nenhum código de produção foi alterado porque os próximos gates de maior risco dependem de ambiente externo (Telegram isolado, SyncRoot dedicado e CI hospedado) ou de matriz Node 22 ainda não instalada. Não foi criado commit vazio nem alterada a worktree Rust. Esta atualização registra apenas evidência realmente obtida; não promove os gates externos a concluídos.
