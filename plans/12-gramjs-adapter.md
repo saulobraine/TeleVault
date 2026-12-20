@@ -36,7 +36,8 @@
 - [x] Definir contrato JS assíncrono N-API com `ThreadsafeFunction` + Promise, serialização e envelopes JSON validados; a fachada do executor usa o mesmo padrão por adaptador próprio.
 - [x] Adicionar `NativeTransferExecutor` N-API conectado ao `TransferExecutor` real para transferências genéricas, com journal único, enqueue durável, retry classificado, snapshot e controle na fronteira do callback. Smoke nativo preparado, aguardando MSVC.
 - [~] A antiga fachada FIFO `NativeTransferQueue` foi removida após ser substituída por `NativeTransferExecutor`, que usa a fila interna real do core e o journal obrigatório.
-- [~] Despachar `TransferExecutor` por N-API para transporte genérico; contexto Telegram, progresso incremental e integração GramJS permanecem pendentes.
+- [x] Despachar `TransferExecutor` por N-API para transporte genérico e encaminhar contexto Telegram tipado/versionado, checkpoints esparsos e `reportPartConfirmed` com acknowledgment durável.
+- [ ] Integrar o callback de produção GramJS ao `NativeTransferExecutor`; o contrato N-API já está disponível, mas o fluxo `TelegramStorage.uploadFile` ainda não o utiliza.
 - [~] Backpressure serial implementado (mutex async + TSFN queue size 1) e `runNext` único por executor; multiplexação/concorrência por transferência permanece pendente.
 - [ ] Propagar erros GramJS tipados sem perder stack/contexto útil.
 - [ ] Encaminhar contexto de protocolo e identidade do checkpoint.

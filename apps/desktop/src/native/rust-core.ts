@@ -32,15 +32,17 @@ export interface NativeTransportBridge {
 /**
  * Owns the Rust TransferExecutor and its durable journal. The callback handles
  * one generic transfer request and returns a validated final confirmed-byte
- * envelope. During the callback it may call reportProgress with the transfer ID;
- * that Promise resolves only after the incremental offset is durably journaled.
- * Telegram sparse-part streaming is not part of this initial contract.
+ * envelope. During the callback it may call reportProgress or reportPartConfirmed;
+ * each Promise resolves only after the corresponding journal/checkpoint is durable.
+ * Telegram protocol context is supplied to runNext as bounded, versioned JSON.
  */
 export interface NativeTransferExecutor {
   enqueue(id: string, direction: 'upload' | 'download', totalBytes: number): Promise<string>;
   /** Waits until transport-confirmed bytes have been durably saved to the Rust journal. */
   reportProgress(id: string, confirmedBytes: number): Promise<void>;
-  runNext(): Promise<string | null>;
+  /** Persists a zero-based Telegram part index after the remote RPC confirms success. */
+  reportPartConfirmed(id: string, partIndex: number): Promise<void>;
+  runNext(protocolContextJson?: string): Promise<string | null>;
   snapshot(): Promise<string>;
   pause(): void;
   resume(): void;
@@ -60,6 +62,7 @@ export interface RustCoreBindings {
     maxDelayMs: number,
     multiplier: number,
     callback: (requestJson: string) => Promise<string>,
+    partCheckpointDirectory?: string,
   ) => NativeTransferExecutor;
   deriveMasterKey(password: Buffer, salt: Buffer, n: number, r: number, p: number): Promise<Buffer>;
   generateFileKey(): Buffer;

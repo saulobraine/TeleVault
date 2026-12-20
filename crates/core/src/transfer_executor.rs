@@ -466,13 +466,10 @@ impl TransferExecutor {
         };
 
         let Some(store) = self.upload_part_checkpoints.as_ref().cloned() else {
-            if !context.resumed_parts.is_empty() {
-                return Err(CoreError::new(
-                    CoreErrorCode::InvalidTransferState,
-                    "Resumed Telegram parts require a durable part checkpoint store",
-                ));
-            }
-            return Ok(None);
+            return Err(CoreError::new(
+                CoreErrorCode::InvalidTransferState,
+                "Telegram upload context requires a durable part checkpoint store",
+            ));
         };
 
         let target = context.checkpoint_target.clone();

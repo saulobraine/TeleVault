@@ -11,8 +11,9 @@ use napi_derive::napi;
 use serde_json::Value;
 use televault_core::{
     CoreError, CoreErrorCode, CoreRuntime, RuntimeStatus, TransferCheckpointStore, TransferControl,
-    TransferDirection, TransferExecutor, TransferFailure, TransferProgress, TransferQueue,
-    TransferRecord, TransferRetryPolicy, TransferTransport,
+    TransferDirection, TransferExecutor, TransferFailure, TransferProgress,
+    TransferProtocolContext, TransferQueue, TransferRecord, TransferRetryPolicy, TransferTransport,
+    UploadPartCheckpointStore,
 };
 
 fn native_error(error: impl std::fmt::Display) -> napi::Error {
@@ -184,9 +185,23 @@ impl Drop for ActiveProgressGuard {
 }
 
 impl TransferTransport for JsTransferTransport {
+    fn supports_protocol_context(&self) -> bool {
+        true
+    }
+
     fn execute<'a>(
         &'a self,
         transfer: TransferRecord,
+        control: TransferControl,
+        progress: TransferProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
+        self.execute_with_context(transfer, None, control, progress)
+    }
+
+    fn execute_with_context<'a>(
+        &'a self,
+        transfer: TransferRecord,
+        protocol: Option<TransferProtocolContext>,
         control: TransferControl,
         progress: TransferProgress,
     ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
@@ -220,6 +235,7 @@ impl TransferTransport for JsTransferTransport {
             let request = serde_json::json!({
                 "schemaVersion": 1,
                 "transfer": transfer,
+                "protocolContext": protocol,
             });
             let request_json = serde_json::to_string(&request).map_err(|error| {
                 TransferFailure::permanent(CoreError::new(
@@ -372,6 +388,7 @@ impl NativeTransferExecutor {
         max_delay_ms: u32,
         multiplier: u32,
         callback: Function<'_, (String,), Promise<String>>,
+        part_checkpoint_directory: Option<String>,
     ) -> napi::Result<Self> {
         if checkpoint_path.trim().is_empty() {
             return Err(native_error(
@@ -395,8 +412,18 @@ impl NativeTransferExecutor {
             .max_queue_size::<1>()
             .build_callback::<(String,), _>(|context| Ok((context.value,)))?;
         let active_progress = Arc::new(Mutex::new(HashMap::new()));
+        let mut executor = TransferExecutor::new(queue, checkpoints, retry);
+        if let Some(directory) = part_checkpoint_directory {
+            if directory.trim().is_empty() {
+                return Err(native_error(
+                    "Telegram part checkpoint directory cannot be empty",
+                ));
+            }
+            executor = executor
+                .with_upload_part_checkpoint_store(UploadPartCheckpointStore::new(directory));
+        }
         Ok(Self {
-            executor: Arc::new(TransferExecutor::new(queue, checkpoints, retry)),
+            executor: Arc::new(executor),
             transport: JsTransferTransport {
                 callback,
                 gate: tokio::sync::Mutex::new(()),
@@ -478,8 +505,32 @@ impl NativeTransferExecutor {
             .map_err(native_error)
     }
 
+    /// Persists one Telegram part confirmation and resolves only after both the
+    /// sparse part checkpoint and aggregate transfer journal are durable.
+    #[napi(js_name = "reportPartConfirmed")]
+    pub async fn report_part_confirmed(&self, id: String, part_index: f64) -> napi::Result<()> {
+        let _operation = self.begin_operation()?;
+        let part_index = js_safe_non_negative_integer(part_index)?;
+        let progress = self
+            .active_progress
+            .lock()
+            .map_err(native_error)?
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| {
+                native_error("No active native transfer matches this part confirmation")
+            })?;
+        progress
+            .report_part_confirmed_async(part_index)
+            .await
+            .map_err(native_error)
+    }
+
     #[napi(js_name = "runNext")]
-    pub async fn run_next(&self) -> napi::Result<Option<String>> {
+    pub async fn run_next(
+        &self,
+        protocol_context_json: Option<String>,
+    ) -> napi::Result<Option<String>> {
         let _operation = self.begin_operation()?;
         self.running
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -487,9 +538,13 @@ impl NativeTransferExecutor {
                 native_error("NativeTransferExecutor already has an active runNext call")
             })?;
         let _run_guard = ExecutorRunGuard(&self.running);
+        let protocol = protocol_context_json
+            .as_deref()
+            .map(parse_protocol_context)
+            .transpose()?;
         let record = self
             .executor
-            .run_next(&self.transport, self.control.clone())
+            .run_next_with_context(&self.transport, protocol, self.control.clone())
             .await
             .map_err(native_error)?;
         record
@@ -520,6 +575,40 @@ impl NativeTransferExecutor {
         let _operation = self.begin_operation()?;
         self.control.cancel().map_err(native_error)
     }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TransferProtocolContextEnvelope {
+    schema_version: u32,
+    protocol: TransferProtocolContext,
+}
+
+fn parse_protocol_context(json: &str) -> napi::Result<TransferProtocolContext> {
+    const MAX_PROTOCOL_CONTEXT_BYTES: usize = 64 * 1024;
+    if json.len() > MAX_PROTOCOL_CONTEXT_BYTES {
+        return Err(native_error(
+            "Transfer protocol context exceeds the 64 KiB limit",
+        ));
+    }
+    let envelope: TransferProtocolContextEnvelope =
+        serde_json::from_str(json).map_err(native_error)?;
+    if envelope.schema_version != 1 {
+        return Err(native_error(
+            "Unsupported transfer protocol context schema version",
+        ));
+    }
+    Ok(envelope.protocol)
+}
+
+fn js_safe_non_negative_integer(value: f64) -> napi::Result<u64> {
+    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+    if !value.is_finite() || value.fract() != 0.0 || value < 0.0 || value > MAX_SAFE_INTEGER {
+        return Err(native_error(
+            "Part index must be a non-negative JavaScript safe integer",
+        ));
+    }
+    Ok(value as u64)
 }
 
 fn parse_transfer_direction(direction: &str) -> napi::Result<TransferDirection> {
@@ -805,6 +894,46 @@ mod transfer_input_tests {
         assert!(js_safe_integer(1.5).is_err());
         assert!(js_safe_integer(f64::NAN).is_err());
         assert!(js_safe_integer(9_007_199_254_740_992.0).is_err());
+    }
+}
+
+#[cfg(test)]
+mod protocol_context_input_tests {
+    use super::{js_safe_non_negative_integer, parse_protocol_context};
+    use televault_core::TransferProtocolContext;
+
+    const VALID_CONTEXT: &str = r#"{"schemaVersion":1,"protocol":{"kind":"telegramUpload","context":{"checkpointTarget":{"fileId":"file-123","totalParts":2,"partBytes":64,"prefixSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ownerId":"bot-1","dcId":4},"totalBytes":100,"resumedParts":[0]}}}"#;
+
+    #[test]
+    fn parses_versioned_telegram_context_and_accepts_zero_based_part_zero() {
+        let context = parse_protocol_context(VALID_CONTEXT).unwrap();
+        let TransferProtocolContext::TelegramUpload(context) = context;
+        assert_eq!(context.checkpoint_target.file_id, "file-123");
+        assert_eq!(context.resumed_parts, std::collections::BTreeSet::from([0]));
+        context.validate().unwrap();
+        assert_eq!(js_safe_non_negative_integer(0.0).unwrap(), 0);
+    }
+
+    #[test]
+    fn rejects_unknown_fields_malformed_context_and_unsafe_part_indexes() {
+        assert!(parse_protocol_context(r#"{"schemaVersion":1,"protocol":{"kind":"telegramUpload","context":{}},"extra":true}"#).is_err());
+        assert!(parse_protocol_context(r#"{"schemaVersion":1,"protocol":{"kind":"telegramUpload","context":{"checkpointTarget":{"fileId":"f","totalParts":2,"partBytes":64,"prefixSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ownerId":null,"dcId":null},"totalBytes":100,"resumedParts":[],"extra":true}}}"#).is_err());
+        assert!(
+            parse_protocol_context(
+                r#"{"schemaVersion":2,"protocol":{"kind":"telegramUpload","context":{}}}"#
+            )
+            .is_err()
+        );
+        assert!(
+            parse_protocol_context(
+                r#"{"schemaVersion":1,"protocol":{"kind":"unknown","context":{}}}"#
+            )
+            .is_err()
+        );
+        assert!(parse_protocol_context(&format!("{}{}", " ".repeat(64 * 1024), "{}")).is_err());
+        assert!(js_safe_non_negative_integer(-1.0).is_err());
+        assert!(js_safe_non_negative_integer(1.5).is_err());
+        assert!(js_safe_non_negative_integer(9_007_199_254_740_992.0).is_err());
     }
 }
 

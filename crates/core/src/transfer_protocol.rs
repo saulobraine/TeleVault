@@ -5,7 +5,8 @@ use crate::{
 
 /// Protocol-specific context for a Telegram file upload.
 /// Kept separate from TransferRecord so the generic queue remains protocol agnostic.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TelegramUploadContext {
     pub checkpoint_target: PartCheckpointTarget,
     pub total_bytes: u64,
@@ -74,7 +75,13 @@ impl TelegramUploadContext {
 }
 
 /// Extensible protocol metadata passed beside, never embedded inside, TransferRecord.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "context",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
 pub enum TransferProtocolContext {
     TelegramUpload(TelegramUploadContext),
 }

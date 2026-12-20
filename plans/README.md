@@ -34,10 +34,10 @@ Este diretório é a fonte operacional do plano. Cada etapa possui especificaç�
 | 09 — Domínio e executor de transferências | [09-transfer-domain-executor.md](09-transfer-domain-executor.md) | Implementado em grande parte; integração operacional pendente |
 | 10 — Persistência e checkpoints duráveis | [10-durable-checkpoints.md](10-durable-checkpoints.md) | Parcial; Windows e rotação por idade pendentes |
 | 11 — Recuperação e reconciliação | [11-recovery-reconciliation.md](11-recovery-reconciliation.md) | Parcial; reconciliação autoritativa/startup pendentes |
-| 12 — Adaptador GramJS/Telegram | [12-gramjs-adapter.md](12-gramjs-adapter.md) | Parcial; controles e contratos iniciados, integração de produção pendente |
+| 12 — Adaptador GramJS/Telegram | [12-gramjs-adapter.md](12-gramjs-adapter.md) | Parcial; N-API já transporta contexto Telegram e confirmação esparsa, integração do upload de produção pendente |
 | 13 — Integração Windows/MSVC | [13-windows-msvc-validation.md](13-windows-msvc-validation.md) | Pendente de validação completa |
 | 14 — Cutover controlado | [14-controlled-cutover.md](14-controlled-cutover.md) | Bloqueado até aprovação das etapas anteriores |
-| 15 — Despacho real do executor N-API | [15-native-executor-dispatch.md](15-native-executor-dispatch.md) | Parcial; fachada N-API despacha o executor real para transporte genérico, smoke MSVC pendente |
+| 15 — Despacho real do executor N-API | [15-native-executor-dispatch.md](15-native-executor-dispatch.md) | Parcial; executor genérico e confirmação esparsa Telegram expostos, smoke MSVC e GramJS de produção pendentes |
 
 ## Gates globais para declarar a migração estabilizada
 

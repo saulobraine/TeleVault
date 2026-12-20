@@ -149,6 +149,25 @@ async function main() {
 
   const executorDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'televault-native-executor-'));
   const executorJournal = path.join(executorDirectory, 'transfers.journal');
+  const partCheckpointDirectory = path.join(executorDirectory, 'telegram-parts');
+  const telegramContext = {
+    schemaVersion: 1,
+    protocol: {
+      kind: 'telegramUpload',
+      context: {
+      checkpointTarget: {
+        fileId: 'native-telegram-file',
+        totalParts: 2,
+        partBytes: 64,
+        prefixSha256: 'a'.repeat(64),
+        ownerId: 'native-smoke-bot',
+        dcId: 4,
+      },
+      totalBytes: 100,
+        resumedParts: [],
+      },
+    },
+  };
   let executorTransportCalls = 0;
   let retryTransportCalls = 0;
   let nativeExecutor;
@@ -163,6 +182,15 @@ async function main() {
       assert.equal(request.schemaVersion, 1);
       assert.equal(typeof request.transfer.id, 'string');
       executorTransportCalls += 1;
+      if (request.transfer.id === 'telegram-upload') {
+        assert.deepEqual(request.protocolContext, telegramContext.protocol, 'native transport must receive the validated Telegram protocol context');
+        await nativeExecutor.reportPartConfirmed(request.transfer.id, 1);
+        let inFlight = JSON.parse(await nativeExecutor.snapshot());
+        assert.equal(inFlight.records.find((record) => record.id === request.transfer.id).transferredBytes, 36);
+        await nativeExecutor.reportPartConfirmed(request.transfer.id, 0);
+        inFlight = JSON.parse(await nativeExecutor.snapshot());
+        assert.equal(inFlight.records.find((record) => record.id === request.transfer.id).transferredBytes, 100);
+      }
       if (request.transfer.id === 'native-upload') {
         await nativeExecutor.reportProgress(request.transfer.id, 2048);
         const inFlight = JSON.parse(await nativeExecutor.snapshot());
@@ -177,6 +205,7 @@ async function main() {
       }
       return JSON.stringify({ ok: true, confirmedBytes: request.transfer.totalBytes });
     },
+    partCheckpointDirectory,
   );
   assert.throws(
     () => new native.NativeTransferExecutor(3, executorJournal, 1, 4, 2, async () => '{}'),
@@ -190,10 +219,21 @@ async function main() {
   assert.equal(nativeCompleted.status, 'completed');
   assert.equal(nativeCompleted.transferredBytes, 4096);
   assert.equal(JSON.parse(await nativeExecutor.snapshot()).records[0].status, 'completed');
+  await nativeExecutor.enqueue('telegram-upload', 'upload', 100);
+  const telegramCompleted = JSON.parse(await nativeExecutor.runNext(JSON.stringify(telegramContext)));
+  assert.equal(telegramCompleted.status, 'completed');
+  assert.equal(telegramCompleted.transferredBytes, 100);
+  assert.equal(fs.readdirSync(partCheckpointDirectory).filter((name) => name.endsWith('.part-cp.json')).length, 0,
+    'successful Telegram completion must remove its sparse checkpoint');
   await assert.rejects(
     nativeExecutor.reportProgress('native-upload', 4096),
     /No active native transfer matches this progress report/i,
     'progress reporters must be removed when a transport callback finishes',
+  );
+  await assert.rejects(
+    nativeExecutor.reportPartConfirmed('telegram-upload', 0),
+    /No active native transfer matches this part confirmation/i,
+    'part reporters must be removed when a transport callback finishes',
   );
 
   await nativeExecutor.enqueue('retry-me', 'download', 2048);
@@ -214,11 +254,11 @@ async function main() {
     async () => { throw new Error('completed transfers must not be dispatched after reopen'); },
   );
   const reopenedSnapshot = JSON.parse(await reopenedExecutor.snapshot());
-  assert.equal(reopenedSnapshot.records.length, 2);
+  assert.equal(reopenedSnapshot.records.length, 3);
   assert.ok(reopenedSnapshot.records.every((record) => record.status === 'completed'));
   assert.equal(await reopenedExecutor.runNext(), null);
   reopenedExecutor.close();
-  assert.equal(executorTransportCalls, 3, 'executor must call the JS transport once per attempt');
+  assert.equal(executorTransportCalls, 4, 'executor must call the JS transport once per attempt');
 
   const pauseJournal = path.join(executorDirectory, 'pause.journal');
   let signalTransportStarted;

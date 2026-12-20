@@ -16,7 +16,7 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 - [x] APIs assíncronas usam acknowledgment por evento e só retornam após a persistência durável do progresso/parte confirmada; falhas do executor/journal são propagadas ao adaptador.
 - [x] Contexto Telegram tipado e armazenamento durável de partes esparsas existem no core.
 - [!] Smoke N-API real ainda depende de build Windows x64/MSVC; `cl.exe` não está instalado no ambiente verificado anteriormente.
-- [ ] Nenhum fluxo GramJS real é executado pelo executor Rust neste estado.
+- [ ] Nenhum fluxo GramJS real de produção é executado pelo executor Rust neste estado.
 
 ## Contrato da primeira integração (transferências genéricas)
 
@@ -29,20 +29,21 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 - [x] Impedir duas instâncias ativas no mesmo processo de assumirem o mesmo journal; lease liberado por `close` e protegido durante execução.
 - [x] Falha de persistência continua impedindo publicação de mutação no core; teste de journal/reopen aprovado na etapa anterior.
 - [~] Pause solicitado durante callback assíncrono segura a confirmação de conclusão na fronteira do callback; pausa granular dentro da operação ainda depende de cooperação do adaptador JS.
-- [ ] Não declarar suporte a contexto Telegram ou confirmação esparsa nesta primeira integração.
+- [x] Manter a integração Telegram atrás de contexto tipado/versionado e confirmação esparsa durável; não habilitar fluxo de produção até a integração GramJS e os gates nativos.
 - [ ] Manter feature flag desligada e TypeScript como fonte oficial.
 
 ## Contrato de progresso e Telegram (gate separado)
 
 - [x] Expor progresso agregado incremental pela N-API: o callback JS chama `reportProgress(id, confirmedBytes)`, que aguarda persistência durável no core.
-- [ ] Expor confirmação esparsa de partes pela N-API e encaminhar contexto Telegram tipado; o contrato atual ainda cobre somente progresso agregado genérico.
-- [ ] Cada confirmação de parte precisa ser emitida somente após sucesso real de `SaveFilePart`/`SaveBigFilePart` e aguardar acknowledgment durável do checkpoint.
+- [x] Expor `reportPartConfirmed(id, partIndex)` pela N-API; índices zero-based aceitam zero e rejeitam valores negativos/fracionários/fora do safe integer.
+- [x] Encaminhar contexto Telegram tipado ao callback JavaScript via `runNext(protocolContextJson?)`, em envelope `schemaVersion: 1` com validação estrita e limite de 64 KiB.
+- [x] Configurar diretório opcional de checkpoints esparsos no construtor N-API; contexto Telegram é rejeitado antes de iniciar o transporte se o store durável não estiver configurado.
 - [x] Implementar backpressure bounded; APIs assíncronas aguardam capacidade e APIs síncronas falham explicitamente, sem descartar confirmação silenciosamente.
 - [x] Adicionar acknowledgment por evento após persistência durável do checkpoint; o adaptador aguarda o resultado antes de prosseguir.
-- [ ] Serializar `TransferProtocolContext` com validação de identidade e limites estritos.
-- [ ] Carregar `resumed_parts` do checkpoint validado e encaminhá-las ao worker GramJS.
-- [ ] Persistir confirmações fora de ordem, duplicadas e parte final curta com a semântica já coberta no core.
-- [ ] Só marcar Completed depois de todas as partes e confirmação final do envio da mídia.
+- [x] Carregar `resumed_parts` do checkpoint validado no core e encaminhar o contexto atualizado ao callback JavaScript.
+- [ ] Integrar o callback GramJS de produção para chamar `reportPartConfirmed` somente após sucesso real de `SaveFilePart`/`SaveBigFilePart`.
+- [x] Persistir confirmações fora de ordem, duplicadas e parte final curta com a semântica já coberta no core.
+- [ ] Só marcar Completed depois de todas as partes e confirmação final do envio da mídia (ainda falta envolver `sendMedia` no callback GramJS de produção).
 - [ ] Preservar BotPool, DC pool, FloodWait, retry específico GramJS, sessão revogada e fallback `sendFile`.
 
 ## Testes obrigatórios
@@ -50,14 +51,15 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 - [x] Testar contrato puro dos envelopes: sucesso, falha retryable, malformed JSON, limites e campos extras.
 - [x] Testar backpressure do canal de progresso: APIs síncronas falham explicitamente quando cheia; APIs assíncronas aguardam capacidade, esperam acknowledgment de persistência e propagam falhas/encerramento do receiver.
 - [x] Testar integração do acknowledgment contra journal real: o transporte reabre o checkpoint e verifica o offset antes de `report_async` retornar.
-- [x] Adicionar smoke Node para sucesso, retry, snapshot, reopen, lease exclusivo, pause na fronteira do callback e progresso incremental via `reportProgress`.
+- [x] Adicionar smoke Node para sucesso, retry, snapshot, reopen, lease exclusivo, pause na fronteira do callback, progresso incremental via `reportProgress` e confirmação esparsa via `reportPartConfirmed` com contexto Telegram versionado.
 - [~] O smoke Node atualizado ainda não foi executado contra o binário N-API real; build Windows x64/MSVC segue bloqueado pela ausência de `cl.exe`.
 - [x] Testar lease exclusivo do journal no crate N-API.
 - [~] Smoke real N-API preparado, mas ainda não executado: build Windows x64/MSVC bloqueado pela ausência de `cl.exe`.
 - [ ] Testar concorrência/backpressure do executor real sem starvation em módulo nativo.
 - [ ] Testar cancelamento real durante callback pendente e recuperação após restart.
 - [ ] Testar falha de checkpoint antes/depois do callback e recuperação após reopen no módulo nativo.
-- [ ] Testar confirmação de partes fora de ordem, duplicada, inválida e falha de persistência.
+- [x] Cobrir no core confirmação de partes fora de ordem, duplicada, inválida e falha de persistência; smoke N-API correspondente está preparado, aguardando binário Windows real.
+- [ ] Executar smoke N-API de confirmação esparsa contra o binário real em Windows x64/MSVC.
 - [ ] Testes de integração GramJS comparando resultados, erros e telemetria com TypeScript.
 
 ## Critérios de aceite

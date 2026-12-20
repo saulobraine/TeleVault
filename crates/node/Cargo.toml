@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 [dependencies]
 napi = { version = "3", default-features = false, features = ["napi4", "napi8", "tokio_rt", "dyn-symbols"] }
 napi-derive = "3"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 televault-core = { path = "../core" }
 tokio.workspace = true

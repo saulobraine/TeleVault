@@ -31,7 +31,8 @@ pub struct UploadPartCheckpoint {
 }
 
 /// Identity supplied by the upload adapter before a checkpoint can be resumed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PartCheckpointTarget {
     pub file_id: String,
     pub total_parts: u64,

@@ -687,6 +687,7 @@ async fn executor_rejects_aggregate_byte_progress_in_part_checkpoint_mode() {
     let executor = part_executor(&directory);
     let transport = ContextAwareTransport {
         received: Mutex::new(Vec::new()),
+        report_aggregate: true,
     };
 
     let error = executor
@@ -733,6 +734,34 @@ async fn executor_rejects_upload_completion_when_any_part_was_not_confirmed() {
             .completed_parts,
         std::collections::BTreeSet::from([0])
     );
+}
+
+#[tokio::test]
+async fn executor_rejects_telegram_context_without_durable_part_checkpoint_store() {
+    let directory = tempfile::tempdir().unwrap();
+    let journal =
+        TransferCheckpointStore::open(directory.path().join("no-part-store.journal")).unwrap();
+    let mut queue = TransferQueue::new(2);
+    queue
+        .enqueue("telegram-upload", TransferDirection::Upload, 100)
+        .unwrap();
+    let executor =
+        TransferExecutor::new(queue, journal, TransferRetryPolicy::new(1, 2, 2).unwrap());
+    let transport = PartConfirmationTransport {
+        parts: vec![0, 1],
+        received_contexts: Mutex::new(Vec::new()),
+    };
+
+    let error = executor
+        .run_next_with_context(&transport, Some(part_context()), TransferControl::new())
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code, CoreErrorCode::InvalidTransferState);
+    assert!(transport.received_contexts.lock().unwrap().is_empty());
+    let record = executor.queue_snapshot().await.records.remove(0);
+    assert_eq!(record.status, TransferStatus::Queued);
+    assert_eq!(record.transferred_bytes, 0);
 }
 
 #[tokio::test]
@@ -1044,6 +1073,7 @@ async fn executor_leaves_exhausted_transfer_failed_and_durable() {
 
 struct ContextAwareTransport {
     received: Mutex<Vec<Option<TransferProtocolContext>>>,
+    report_aggregate: bool,
 }
 
 impl TransferTransport for ContextAwareTransport {
@@ -1067,11 +1097,33 @@ impl TransferTransport for ContextAwareTransport {
         &'a self,
         transfer: TransferRecord,
         protocol: Option<TransferProtocolContext>,
-        control: TransferControl,
+        _control: TransferControl,
         progress: TransferProgress,
     ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
-        self.received.lock().unwrap().push(protocol);
-        self.execute(transfer, control, progress)
+        self.received.lock().unwrap().push(protocol.clone());
+        let report_aggregate = self.report_aggregate;
+        Box::pin(async move {
+            if report_aggregate {
+                progress
+                    .report_async(transfer.total_bytes)
+                    .await
+                    .map_err(TransferFailure::permanent)?;
+                return Ok(transfer.total_bytes);
+            }
+            let Some(TransferProtocolContext::TelegramUpload(context)) = protocol else {
+                return Err(TransferFailure::permanent(CoreError::new(
+                    CoreErrorCode::InvalidTransferState,
+                    "Telegram context expected in test transport",
+                )));
+            };
+            for part_index in 0..context.checkpoint_target.total_parts {
+                progress
+                    .report_part_confirmed_async(part_index)
+                    .await
+                    .map_err(TransferFailure::permanent)?;
+            }
+            Ok(transfer.total_bytes)
+        })
     }
 }
 
@@ -1102,9 +1154,13 @@ async fn executor_passes_typed_protocol_context_to_transport_without_changing_re
     let queued = queue
         .enqueue("upload-context", TransferDirection::Upload, 100)
         .unwrap();
-    let executor = TransferExecutor::new(queue, store, TransferRetryPolicy::new(1, 2, 2).unwrap());
+    let executor = TransferExecutor::new(queue, store, TransferRetryPolicy::new(1, 2, 2).unwrap())
+        .with_upload_part_checkpoint_store(televault_core::UploadPartCheckpointStore::new(
+            directory.path().join("context-parts"),
+        ));
     let transport = ContextAwareTransport {
         received: Mutex::new(Vec::new()),
+        report_aggregate: false,
     };
 
     let completed = executor
