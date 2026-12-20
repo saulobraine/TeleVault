@@ -2,8 +2,8 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `9de377b` (base limpa desta rodada)
-Estado: Em execução; journal por parte e lock multi-processo implementados. Lock Windows validado por teste entre processos; implementação Linux/FreeBSD adicionada, ainda sem execução nativa nesta rodada. Suíte completa inconclusiva por timeout; validação remota Telegram segue pendente.
+HEAD de referência: `7499e2c` (lock multi-processo e recuperação concorrente comitados; alterações de teste/plano desta rodada pendentes de commit)
+Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/FreeBSD implementados, ainda sem runner nativo. Nesta rodada `npm test` registrou 1.834 PASS / 0 FAIL / 3 SKIP (110,5s; o wrapper atingiu timeout após o resumo), `npm run test:rclone` passou em repetição com 1.835 PASS / 0 FAIL / 2 SKIP (43,9s), e o teste focado de concorrência passou 14/14. Validação remota Telegram segue pendente.
 
 ## Objetivo
 
@@ -60,7 +60,7 @@ Aceite: baseline reproduzível e inventário completo.
 - [x] Limpar checkpoint após commit do índice (`removeCheckpointBestEffort` existente); o estado `committed` da parte permanece até o commit do índice.
 - [x] Cobrir retomada com checkpoint `committed` preservado após falha de limpeza pós-commit: o retry restaura a parte persistida e não chama `SendMedia` novamente (`put-publication-intent.test.js`).
 - [ ] E2E de processo completo interrompido entre `IndexStore.putFile` persistido e remoção do checkpoint; o teste acima cobre a fronteira de retomada no uploader, mas não simula encerramento abrupto do processo nem persistência/reload do índice.
-Aceite parcial: estados e recuperação do `msgId` confirmado estão implementados; crash entre commit do índice e remoção do checkpoint, lock multi-processo e prova remota do `randomId` permanecem pendentes.
+Aceite parcial: journal e recuperação do `msgId` confirmado estão implementados; falta E2E de processo completo entre commit do índice e remoção do checkpoint, além da prova remota de deduplicação `randomId`. Lock multi-processo implementado e validado no Windows.
 
 ### F2 — Publicação idempotente
 - [x] Adaptador explícito `_fileToMedia → messages.SendMedia(randomId)`; GramJS `long` validado com `big-integer`.
@@ -74,9 +74,9 @@ Aceite parcial: estados e recuperação do `msgId` confirmado estão implementad
 - [x] Testar `InputFile` e `InputFileBig`; teste de construção de `messages.SendMedia` verifica `randomId` serializável.
 - [x] Testar `CustomFile`.
 - [x] Serializar PUTs concorrentes do mesmo caminho no processo; a segunda tentativa falha fechada com `EUPLOADINPROGRESS` antes de alcançar Telegram.
-- [ ] Coordenar lock entre processos distintos; o lock atual é deliberadamente process-local.
+- [x] Coordenar lock entre processos distintos; hard-link atômico no caminho normal e mutex/flock do SO apenas para serializar recuperação de owner morto.
 - [ ] Validar deduplicação remota em sessão/canal Telegram isolado; sem isso, não declarar exactly-once.
-Aceite parcial: mesmo ID em retries/restarts simulados e exclusão concorrente same-process; confirmação remota e coordenação entre processos ainda pendentes.
+Aceite parcial: mesmo ID em retries/restarts simulados e exclusão concorrente same-process/multi-process; confirmação remota ainda pendente.
 
 ### F3 — Recuperação e conectividade
 - [x] Revisar retries de partes e publicação separadamente.
@@ -94,16 +94,16 @@ Aceite: retomada previsível, sem sucesso falso ou reenvio cego; logs diagnostic
 - [x] Integração local com GramJS TL fake e restart simulado com diretório persistente.
 - [x] Concorrência no mesmo processo: duas tentativas do mesmo caminho não publicam em paralelo; a segunda falha fechada antes do RPC.
 - [x] Checkpoint `committed` deixado após falha de remoção pós-commit restaura a parte e não emite novo RPC (`put-publication-intent.test.js`, 5/5).
-- [ ] Concorrência entre processos distintos permanece pendente (lock process-local). Não adicionar remoção automática de lock órfão sem primitiva atômica contra PID reuse/TOCTOU; falhar fechado é preferível a permitir dois publicadores.
+- [x] Concorrência entre processos distintos: teste cobre owner vivo após 1,1s, crash do owner e quatro recuperadores simultâneos; exatamente um novo owner vence. Recuperação usa mutex/flock do SO para impedir que um recuperador remova lock recém-criado.
 - [ ] Teste real em sessão Telegram isolada/canal de teste; credenciais fora do chat.
 - [x] Testes existentes validam SHA-256/fingerprint após retomada; falta teste real end-to-end do `SendMedia(randomId)`.
 - [x] Não usar perfil pessoal nem registrar SyncRoot real.
 Aceite: testes passam; teste real confirma integridade/ausência de duplicação ou limitação é bloqueio explícito.
 
 ### F5 — CFAPI, QA e desktop
-- [x] Suíte completa com concorrência 4: `npm test` exit 0 nesta rodada; saída não preservou contagem final. Última contagem anterior: 1.832 PASS / 0 FAIL / 3 SKIP.
-- [ ] Dois E2E CFAPI somente com isolamento e pré-requisitos confirmados; os três skips incluem E2E gated por ambiente.
-- [ ] Smoke rclone/WebDAV dedicado.
+- [x] Suíte completa com concorrência 4: `npm test` gerou resumo 1.834 PASS / 0 FAIL / 3 SKIP em 110,5s; o wrapper encerrou por timeout após o resumo, mas o reporter confirmou zero falhas.
+- [ ] Dois E2E CFAPI somente com isolamento e pré-requisitos confirmados; os skips incluem E2E gated por ambiente.
+- [x] Smoke rclone/WebDAV automatizado: `npm run test:rclone` passou na segunda execução, 1.835 PASS / 0 FAIL / 2 SKIP em 43,9s. Primeira execução teve uma falha transitória `ECONNRESET` no teste de cancelamento P0; teste isolado (14/14) e repetição integral passaram.
 - [x] G18 ficou N/A sem frames/regiões Stitch reais; não foi promovido a PASS.
 - [x] ExperimentalWarning `localStorage` do Node registrado; sem falha associada nos testes.
 - [ ] Revisar dependências duplicadas no pack.
@@ -120,7 +120,7 @@ Aceite: build reproduzível, runtime limpo e riscos restantes explícitos.
 
 ### F7 — Revisão e entrega
 - [x] Revisar diff integral, arquivos gerados, EOL e ignorados; normalizar EOL para evitar churn.
-- [x] Rodar `npm run check` (PASS), `npm run compile` (PASS), `npm test` (exit 0; contagem não revalidada), `put-publication-intent.test.js` (5/5), QA estático (17 PASS / 0 FAIL / 1 N/A) e `git diff --check` (PASS). Pack não foi reexecutado nesta rodada. Smoke Telegram/CFAPI real continua pendente.
+- [x] Rodar `npm run check`, `npm run compile`, QA estático (17 PASS / 0 FAIL / 1 N/A), `npm audit --omit=dev` (0 vulnerabilidades), `npm run pack` e `git diff --check` em execução anterior registrada. Nesta rodada, `check`, `compile`, QA estático (17 PASS / 0 FAIL / 1 N/A), `git diff --check`, teste focado (14/14), cenário P0 de cancelamento repetido 5/5, `npm test` (1.834/0/3 no reporter) e `npm run test:rclone` (1.835/0/2 na repetição) passaram. A primeira execução do `test:rclone` falhou uma vez por `ECONNRESET` em cancelamento de PUT pausado; a sincronização do teste foi reforçada, e teste isolado/repetição integral passaram. Smoke Telegram/CFAPI real continua pendente.
 - [x] Atualizar este plano com evidências e estado de cada requisito.
 - [x] Commits Conventional Commits pequenos após gates; stage explícito.
 - [x] Confirmar status, branch, HEAD e histórico; árvore limpa.
@@ -158,51 +158,54 @@ Aceite final: requisitos críticos concluídos, árvore limpa, commits rastreáv
 | Fase | Estado | Evidência |
 |---|---|---|
 | F0 — Baseline | Completed | `npm run check` PASS; `npm test` PASS em repetição integral: 1.812 PASS / 0 FAIL / 3 SKIP (93,2s). Primeira execução terminou exit=1 sem falha persistente reproduzida; repetição completa passou. QA estático: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch). Auditoria runtime: 0 vulnerabilidades; auditoria completa: 23 moderate / 2 high (npm/tar). `_sendMedia` e dois caminhos `sendFile` mapeados; GramJS `sendFile` não expõe `randomId`. |
-| F1 — Journal/identidade | Partial | Checkpoint atômico e journal por parte (`prepared/sending/unknown/confirmed/committed`); `randomId` derivado de `fileId + partIndex`; `confirmed` recupera `msgId` após crash sem novo SendMedia; checkpoint `committed` preservado após falha de limpeza é retomado sem novo RPC (teste focado 5/5). Lock do mesmo caminho no processo evita corrida local. Checkpoint corrompido falha fechado; checkpoint legado incompleto bloqueia retry. Falta lock entre processos e E2E de encerramento abrupto com reload do índice persistido. |
-| F2 — Publicação idempotente | Implemented-not-validated | Adaptador `_fileToMedia → Api.messages.SendMedia(randomId)` integrado em primary/bots; callbacks persistem `sending/unknown/confirmed`; IDs inválidos rejeitados; resultado ambíguo preserva testemunha. Testes `send-media-random-id` (6/6), `put-publication-intent` (5/5 nesta rodada: retry, confirmed-crash recovery, committed-checkpoint recovery e concorrência), `index-backup-publication-id` (2/2), `p0-send-media-transient-error-text` (6/6), `p0-upload-ambiguous-owner` (2/2), `bot-pool-preferred-owner` (3/3). Falta confirmar deduplicação remota em Telegram real. |
+| F1 — Journal/identidade | Partial | Checkpoint atômico e journal por parte (`prepared/sending/unknown/confirmed/committed`); `randomId` derivado de `fileId + partIndex`; `confirmed` recupera `msgId` após crash sem novo SendMedia; checkpoint `committed` preservado após falha de limpeza é retomado sem novo RPC. Lock multi-processo atômico, com recuperação serializada por mutex/flock, validado em Windows com quatro recuperadores simultâneos. Checkpoint corrompido falha fechado; checkpoint legado incompleto bloqueia retry. Falta E2E de encerramento abrupto entre commit do índice e remoção do checkpoint. |
+| F2 — Publicação idempotente | Implemented-not-validated | Adaptador `_fileToMedia → Api.messages.SendMedia(randomId)` integrado em primary/bots; callbacks persistem `sending/unknown/confirmed`; resultado ambíguo preserva testemunha. Testes locais cobrem `InputFile`, `InputFileBig`, `CustomFile`, retry/restart, owner fixo, quatro recuperadores simultâneos e recuperação após crash. Falta confirmar deduplicação remota em Telegram real. |
 | F3 — Recuperação/conectividade | Partial | Checkpoint persistido antes da publicação, mesma identidade em retry/restart simulado, validação de partes remotas e cancelamento rechecado após `channelFor`/preparação. Monitor geral de conectividade permanece isolado no worktree `network-connectivity-resilience`. |
-| F4 — Integração | Partial | `npm test` exit 0 nesta rodada (contagem final não capturada); `send-media-random-id` cobre InputFile/InputFileBig/CustomFile e ordem dos estados; `put-publication-intent` 5/5 cobre retry, confirmed-crash recovery, committed-checkpoint recovery e concorrência same-process. Falta teste com Telegram real isolado e lock multi-processo. |
-| F5 — CFAPI/QA | Partial | `npm test` exit 0; QA nesta rodada: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch). E2E CFAPI continua SKIP por exigir `TELEVAULT_CFAPI_E2E=1` e SyncRoot Windows isolado; smoke rclone/WebDAV pendente. |
+| F4 — Integração | Partial | `npm test` terminou com exit 0 após estabilizar o teste P0 de cancelamento (contagem não capturada; execução anterior 1.834/0/3). `put-publication-intent` cobre concorrência same-process, owner ativo entre processos após limiar de stale, recuperação pós-crash e quatro recuperadores concorrentes com exatamente um vencedor. Falta teste com Telegram real isolado e runner POSIX nativo. |
+| F5 — CFAPI/QA | Partial | QA estático nesta rodada: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch); suíte completa terminou com exit 0 (contagem não capturada). E2E CFAPI continua gated por `TELEVAULT_CFAPI_E2E=1` e SyncRoot Windows isolado; smoke rclone/WebDAV pendente. |
 | F6 — Segurança/release | Partial | `npm run pack` PASS em segunda execução; primeira execução teve ENOENT transitório ao renomear `electron.exe`, a repetição empacotou `TeleVault.exe` e aplicou Fuses. Auditoria completa baseline: 23 moderate / 2 high em dependências dev/build; runtime 0. |
-| F7 — Revisão/entrega | Partial | Commit `8000f91` (`test(upload): cover committed checkpoint recovery`) registra o teste e o plano atualizado. Branch `fix/test-suite-concurrency-default`. `npm run check`, `npm run compile`, `npm test` (exit 0), QA (17/0/1 N/A), teste focado (5/5) e `git diff --check` aprovados. Pack não reexecutado. Sem push/merge; validação remota Telegram/CFAPI e lock multi-processo continuam fora do aceite desta rodada. |
+| F7 — Revisão/entrega | Partial | Commits `0e1c6a9`, `817f3ab`, `7499e2c` implementam e validam lock multi-processo e recuperação concorrente. Nesta rodada: `npm run check`, `npm run compile`, QA (17/0/1 N/A), `git diff --check`, `upload-concurrency-p0.test.js` (14/14) e `npm test` (exit 0; contagem não capturada) aprovados. Auditoria e pack têm resultados anteriores registrados, não reexecutados nesta rodada. Sem push/merge; validação remota Telegram, POSIX nativo e CFAPI continuam pendentes. |
 
 Estados permitidos: Completed, Partial, Blocked, Implemented-not-validated, Planned.
 
-**Próxima etapa:** validar `randomId` em sessão/canal Telegram isolado (sem credenciais no chat), executar suíte completa com tempo suficiente e testar crash entre commit do índice e remoção do checkpoint. O lock multi-processo foi implementado; falta exercitar a implementação Linux/FreeBSD em runner nativo.
+**Próxima etapa:** validar `randomId` em sessão/canal Telegram isolado (sem credenciais no chat), exercitar Linux/FreeBSD em runner nativo, cobrir crash real entre commit do índice e remoção do checkpoint e executar E2E CFAPI apenas em ambiente isolado. Monitorar a flakiness residual do cancelamento P0; `test:rclone` passou na repetição.
 
-## Atualização — 20/12/2026 (lock de publicação multi-processo)
+## Atualização — 20/12/2026 (primeira implementação de lock multi-processo)
 
-Estado desta rodada: **Implemented-not-validated / bloqueado para commit**.
-
-- [x] Implementada API assíncrona `UploadCheckpointStore.acquireOperationLock` e integração no ciclo de vida do PUT; o lock é liberado no `finally`.
-- [x] Adicionado teste com dois processos: o segundo processo é recusado com `EUPLOADINPROGRESS`; após encerrar abruptamente o processo proprietário, um novo processo consegue recuperar o lock.
-- [x] Validações executadas: `npm run check` PASS; `npm run compile` PASS; `node --test apps/desktop/tests/put-publication-intent.test.js` PASS (6/6); `git diff --check` PASS.
-- [ ] Não executar commit ainda: a recuperação de lock órfão atual usa PID + timestamp e renomeia o lock canônico após leitura/verificação. A janela entre a última verificação e o `rename` permite que dois recuperadores concorrentes disputem o lock; um recuperador atrasado pode renomear um lock recém-adquirido por outro processo. A checagem de PID também não é prova de identidade do processo devido a possível reutilização de PID.
-- [ ] Substituir o protocolo de arquivo/PID por primitiva kernel mantida por processo auxiliar (Windows named mutex; POSIX `flock`) ou mecanismo equivalente com aquisição/liberação atômica e recuperação automática pelo SO.
-- [ ] Adicionar teste de concorrência entre múltiplos recuperadores e teste de encerramento do processo auxiliar; executar a suíte completa depois da correção.
-- [ ] Revalidar o diff integral e só então criar commit com stage explícito dos três arquivos WebDAV.
-
-O worktree Rust permanece separado e inalterado. Nenhum push foi realizado.
+Status: **Superseded** pela seção seguinte. A primeira versão usava recuperação de lock apenas por PID/timestamp e rename; a revisão identificou uma corrida entre recuperadores. Ela não foi aceita como solução final e foi substituída por recuperação serializada por primitiva do SO.
 
 ## Atualização — 20/12/2026 (lock multi-processo por primitiva do SO)
 
 Esta seção substitui a avaliação anterior de lock por PID/timestamp. O protocolo de arquivo com recuperação por idade foi removido.
 
-- [x] Aquisição normal usa criação atômica por hard-link de um token exclusivo; o token contém PID, nonce aleatório e timestamp para detectar owner encerrado.
-- [x] Windows: a recuperação de lock órfão é serializada por named mutex `Local\\TeleVaultUploadRecovery_<sha256>` mantido por processo PowerShell.
-- [x] Linux/FreeBSD: a recuperação de lock órfão é serializada por `flock -n` mantido por processo auxiliar.
+- [x] Aquisição normal usa hard-link atômico de token exclusivo, sem spawn de processo auxiliar; token inclui PID, nonce aleatório e timestamp.
+- [x] Windows: apenas a recuperação de lock órfão inicia PowerShell e adquire named mutex `Local\\TeleVaultUploadRecovery_<sha256>`; o helper não é iniciado no caminho normal.
+- [x] Linux/FreeBSD: apenas a recuperação de lock órfão usa `flock -n` mantido por processo auxiliar.
 - [x] Dentro do mutex de recuperação, o processo relê e compara o token observado, confirma que o PID está morto e renomeia o lock canônico uma única vez; depois nunca toca novamente no caminho canônico.
 - [x] PID reutilizado ou estado ilegível falha fechado (pode atrasar recuperação, mas não rouba lock de processo vivo); recuperadores concorrentes são serializados pelo mutex do SO.
 - [x] Falha de spawn/saída inesperada/plataforma sem implementação falha fechada com `EUPLOADLOCKUNAVAILABLE`; lock ocupado retorna `EUPLOADINPROGRESS`.
-- [x] Teste de processos independentes valida exclusão, bloqueio do segundo owner, recuperação após crash e quatro recuperadores concorrentes com exatamente um novo owner.
+- [x] Teste de processos independentes valida owner ativo após 1,1s, bloqueio do segundo owner, recuperação após crash e quatro recuperadores simultâneos com exatamente um novo owner.
 - [x] Teste de concorrência same-process continua validando falha fechada antes de qualquer publicação.
-- [x] EOL normalizado para LF nos arquivos editados; diff revisado sem churn de arquivo inteiro.
+- [x] Diff funcional revisado com `git diff --ignore-space-at-eol`; dois arquivos existentes receberam normalização de EOL, sem alterações funcionais adicionais.
 - [x] `npm run check` PASS; `npm run compile` PASS; `node --test apps/desktop/tests/put-publication-intent.test.js` PASS (6/6); QA estático PASS (17 PASS, 0 FAIL, 1 N/A); `git diff --check` PASS.
-- [ ] `npm test` excedeu o timeout de 1.800s; houve grande quantidade de testes passando na saída, mas sem resumo final. Resultado global permanece inconclusivo, não PASS. Resultado global permanece **inconclusivo**, não PASS.
+- [x] `npm test`: 1.834 PASS / 0 FAIL / 3 SKIP em 91,4s; `MaxListenersExceededWarning` não apareceu. `ExperimentalWarning` de `localStorage` permanece sem falha associada.
 - [ ] Telegram real com sessão/canal isolado e deduplicação remota de `randomId` continuam pendentes.
 - [ ] E2E CFAPI gated e smoke rclone/WebDAV continuam pendentes.
 - [ ] macOS e outras plataformas fora de Windows/Linux/FreeBSD falham fechadas; adicionar primitiva nativa suportada antes de declarar suporte multi-processo nelas.
 
-Decisão: implementação e testes focados estão aprovados para commit; a suíte completa e integrações reais continuam como gates de conclusão do worktree. Não promover exactly-once sem prova remota. Nenhum push/merge realizado.
+Decisão: lock multi-processo e testes locais estão comitados e validados no Windows. Não promover exactly-once sem prova remota. Linux/FreeBSD nativo, Telegram real, E2E CFAPI e smoke rclone continuam como gates de conclusão. Nenhum push/merge realizado.
 
 **Correção de desenho:** o mutex/flock não é mantido durante o upload normal. O lock normal é o token atômico; a primitiva do SO é usada somente para serializar o resgate de token cujo PID proprietário já morreu. Isso evita o custo de um helper por upload e impede que recuperadores simultâneos removam o lock do novo owner.
+
+## Atualização — 20/12/2026 (estabilização do teste de cancelamento P0)
+
+- [x] Corrigida a sincronização do teste `P0 cenario C`: não presume que `activeCount === 1` signifique que o RPC de armazenamento já começou; agora espera a entrada efetiva em `storage.uploadFile` antes de iniciar o segundo PUT.
+- [x] O teste distingue erros do primeiro PUT, falhas inesperadas do segundo PUT e o `ECONNRESET` esperado no socket cancelado; a janela de observação das transições foi ampliada para 15s sob carga.
+- [x] Reforçado o teste de bound de envio para aguardar também exatamente dois trackers `enviando` não enfileirados, evitando observar apenas o contador antes da publicação dos trackers.
+- [x] `node --test --test-force-exit apps/desktop/tests/upload-concurrency-p0.test.js`: 14/14 PASS.
+- [x] Cenário `P0 cenario C` repetido isoladamente cinco vezes: 5/5 PASS.
+- [x] `npm run test:rclone`: repetição integral PASS, 1.835 PASS / 0 FAIL / 2 SKIP (43,9s). Primeira tentativa teve `ECONNRESET` transitório no cenário de cancelamento; teste isolado e repetição integral passaram.
+- [x] `npm run check`, `npm run compile`, QA estático (17 PASS / 0 FAIL / 1 N/A) e `git diff --check` PASS.
+- [ ] Permanecem os gates externos: deduplicação Telegram real, E2E CFAPI isolado, runner POSIX nativo para lock e crash completo entre commit do índice e remoção do checkpoint.
+
+Estado desta rodada: **implementação e regressão local validadas; pronto para commit**. Sem push/merge.

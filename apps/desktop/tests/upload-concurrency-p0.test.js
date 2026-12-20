@@ -341,12 +341,17 @@ test('P0 redesenho: limite=2 cripto<=4, apos cifra so 2 enviando e resto pausado
   assert.equal(srv.uploads.cryptoLimit, 4, 'cryptoLimit == 2*limite');
   const body = Buffer.alloc(128, 5);
   const pending = [0, 1, 2, 3, 4, 5].map((i) => putRequest(port, 'tok', `/red-${i}.bin`, body));
+
   pending.forEach((p) => p.catch(() => {}));
   // Bound (Watchtower IMP-1): only cryptoLimit=4 PUTs encrypt; 2 hold send
   // slots, so paused <= cryptoLimit - active = 2. The rest wait for a crypto
   // license as light 'aguardando-cripto' trackers (producer-bounded).
-  await waitFor(() => srv.uploads.pausedCount === srv.uploads.cryptoLimit && srv.uploads.activeCount === 2,
-    '2 enviando + pausados no bound cryptoLimit apos cifra');
+  await waitFor(() => {
+    const runningCount = [...srv.active.values()].filter((tracker) => tracker.type === 'enviando' && !tracker.queued).length;
+    return srv.uploads.pausedCount === srv.uploads.cryptoLimit
+      && srv.uploads.activeCount === 2
+      && runningCount === 2;
+  }, '2 enviando + pausados no bound cryptoLimit apos cifra');
   assert.ok(srv.uploads.cryptoInFlight <= 4, 'pico cripto <= 2*limite');
   assert.ok(srv.uploads.pausedCount <= srv.uploads.cryptoLimit, 'pausedCount <= cryptoLimit (bound nomeado)');
   const trackers = [...srv.active.values()].filter((a) => a.type === 'enviando');
@@ -408,11 +413,42 @@ test('P0 cenario C: cancel ENQUANTO PAUSADO pos-cripto remove waiter, untrack 1x
   const port = await srv.start(0);
   t.after(async () => { await srv.close(); });
   const body = Buffer.alloc(64, 9);
-  const first = putRequest(port, 'tok', '/c-first.bin', body);
-  await waitFor(() => srv.uploads.activeCount === 1, 'primeiro enviando');
-  const second = putRequest(port, 'tok', '/c-second.bin', body);
-  second.catch(() => {});
-  await waitFor(() => srv.uploads.pausedCount === 1, 'segundo pausado pos-cripto');
+  let firstResponse;
+  let firstError;
+  const first = putRequest(port, 'tok', '/c-first.bin', body).then((status) => {
+    firstResponse = status;
+    return status;
+  });
+  first.catch((error) => { firstError = error; });
+  // activeCount counts a granted send slot, but prep/checkpoint still keeps
+  // the tracker queued. Wait for the fake Telegram RPC itself to be entered.
+  await waitFor(
+    () => (srv.uploads.activeCount === 1 && uploadStarts === 1) || firstResponse !== undefined || firstError,
+    'primeiro envio entrou no storage',
+    15000,
+  );
+  assert.equal(firstError, undefined, `primeiro PUT falhou antes do envio: ${firstError?.message}`);
+  assert.equal(firstResponse, undefined, `primeiro PUT terminou antes de abrir o gate: ${String(firstResponse)}`);
+  // Cancelling a paused PUT may close the client socket before an HTTP
+  // response is written. Treat only that expected transport reset as the
+  // cancellation outcome; all other client errors remain test failures.
+  let secondResponse;
+  let secondError;
+  const second = putRequest(port, 'tok', '/c-second.bin', body).then((status) => {
+    secondResponse = status;
+    return status;
+  }).catch((error) => {
+    if (error?.code === 'ECONNRESET') return 'cancelled';
+    secondError = error;
+    throw error;
+  });
+  await waitFor(
+    () => srv.uploads.pausedCount === 1 || secondResponse !== undefined || secondError,
+    'segundo pausado pos-cripto',
+    15000,
+  );
+  assert.equal(secondError, undefined, `segundo PUT falhou antes de enfileirar: ${secondError?.message}`);
+  assert.equal(secondResponse, undefined, `segundo PUT terminou antes de enfileirar: ${String(secondResponse)}`);
   assert.equal(srv.uploads.cryptoInFlight, 0, 'licenca liberada pos-cifra');
   const pausedTracker = [...srv.active.values()].find((a) => a.queued === true);
   assert.ok(pausedTracker, 'tracker pausado visivel');
@@ -425,7 +461,7 @@ test('P0 cenario C: cancel ENQUANTO PAUSADO pos-cripto remove waiter, untrack 1x
     'tracker do pausado removido apos cancel (untrack 1x, sem leak)', 3000);
   sendGateResolve();
   const codes = await Promise.allSettled([first, second]);
-  assert.equal(codes[0].status, 'fulfilled');
+  assert.equal(codes[0].status, 'fulfilled', codes[0].reason?.stack || String(codes[0].reason));
   assert.equal(uploadStarts, before, 'envio fantasma nunca inicia apos liberar slot');
   assert.equal(srv.active.size, 0);
 });
