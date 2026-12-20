@@ -2,7 +2,7 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `d052d0c` (lock multi-processo, runners e validação Node documentados; proteção pre-journal desta rodada pendente de commit)
+HEAD de referência: `808d954` (lock multi-processo, runners P0/rclone e proteção pre-journal fail-closed comitados)
 Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/FreeBSD implementados, ainda sem runner nativo. Nesta rodada o runner padrão terminou com 1.834 PASS / 0 FAIL / 3 SKIP (105,0s); o wrapper `npm test` excedeu o limite da ferramenta após imprimir o resumo. `npm run test:rclone` PASS com 1.835 PASS / 0 FAIL / 2 SKIP (90,1s). Validação remota Telegram segue pendente.
 
 ## Objetivo
@@ -168,7 +168,7 @@ Aceite final: requisitos críticos concluídos, árvore limpa, commits rastreáv
 | F4 — Integração | Partial | Runner padrão: 1.834 PASS / 0 FAIL / 3 SKIP (105,0s, exit 0). Runner rclone: 1.835 PASS / 0 FAIL / 2 SKIP (90,1s, exit 0). `put-publication-intent` cobre concorrência same-process, owner ativo entre processos após limiar de stale, recuperação pós-crash e quatro recuperadores concorrentes com exatamente um vencedor. Falta teste com Telegram real isolado e runner POSIX nativo. |
 | F5 — CFAPI/QA | Partial | QA estático: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch); `npm run test:rclone` PASS 1.835/0/2 e inclui a integração rclone habilitada. E2E CFAPI continua gated por `TELEVAULT_CFAPI_E2E=1` e SyncRoot Windows isolado. |
 | F6 — Segurança/release | Partial | `npm run pack` PASS em segunda execução; primeira execução teve ENOENT transitório ao renomear `electron.exe`, a repetição empacotou `TeleVault.exe` e aplicou Fuses. Auditoria completa baseline: 23 moderate / 2 high em dependências dev/build; runtime 0. |
-| F7 — Revisão/entrega | Partial | Commits `0e1c6a9`, `817f3ab`, `7499e2c`, `ff0e47e` e `1bcc01d` implementam lock multi-processo, recuperação concorrente, estabilização do teste P0 e alinhamento do runner rclone em concorrência 4. Nesta rodada: `npm run check`, `npm run compile`, suite padrão (1.834/0/3), suite rclone (1.835/0/2), QA (17/0/1 N/A), `npm audit --omit=dev` (0), `npm run pack` e `git diff --check` aprovados. Sem push/merge; validação remota Telegram, POSIX nativo e CFAPI continuam pendentes. |
+| F7 — Revisão/entrega | Partial | Commits `0e1c6a9`, `817f3ab`, `7499e2c`, `ff0e47e`, `1bcc01d` e `808d954` implementam lock multi-processo, recuperação concorrente, estabilização dos testes P0/rclone e fail-closed do pre-journal. Nesta rodada: `npm run check`, `npm run compile`, testes relacionados (21/21), QA (17/0/1 N/A) e `git diff --check` aprovados. Suites padrão (1.834/0/3) e rclone (1.835/0/2) passaram antes da última alteração; pack/audit têm evidência anterior, não reexecutados após ela. Sem push/merge; validação remota Telegram, POSIX nativo e CFAPI continuam pendentes. |
 
 Estados permitidos: Completed, Partial, Blocked, Implemented-not-validated, Planned.
 
