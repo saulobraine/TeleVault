@@ -23,6 +23,16 @@
 - Upload de partes pequenas/grandes com `SaveFilePart`/`SaveBigFilePart`.
 - Confirmação de parte somente após resposta de sucesso do Telegram.
 
+## Decisões obrigatórias antes da integração de produção
+
+A inspeção de `TelegramStorage.uploadFile` / `_uploadParts` identificou três condições que impedem ligar o executor diretamente sem refatoração prévia:
+
+1. **Plano de upload único:** o cálculo de `fileId`, `partSize`, `totalParts`, `prefixSha256`, `ownerId` e `dcId` hoje acontece dentro de `_uploadParts`. Deve ser extraído para um plano imutável compartilhado entre o contexto Rust e os workers GramJS; não duplicar esse cálculo em dois caminhos.
+2. **Ownership exclusivo do checkpoint:** Rust e `UploadPartCheckpointStore` TypeScript escrevem o mesmo formato/arquivo, mas o store TypeScript não usa o lock interprocesso do Rust. A integração deve escolher um único escritor (Rust) e fazer os workers TypeScript apenas consumirem `resumedParts` e notificarem confirmação depois do RPC. Não executar os dois trackers em paralelo.
+3. **Fronteira de conclusão:** o callback N-API só pode retornar sucesso depois de `_uploadParts` e `_sendMedia`/`sendFile` confirmarem a mídia. Erro de checkpoint Rust não pode ser convertido no fallback genérico de `_tryParallelUpload` para `sendFile`.
+
+Há ainda uma limitação de despacho: `NativeTransferExecutor.runNext` atualmente permite uma única chamada ativa e o callback N-API serializa as operações. A integração de produção precisa preservar concorrência existente ou explicitar um limite seguro; contexto Telegram precisa permanecer associado ao ID correto da transferência. Não usar uma chamada concorrente de `runNext` com contexto posicional, pois duas tarefas poderiam reivindicar registros em ordem diferente.
+
 ## Checklist de implementação
 
 - [x] Expor `NativeTransferControl` em N-API.

@@ -99,4 +99,19 @@ Este diretório é a fonte operacional do plano. Cada etapa possui especificaç�
 - [x] `cargo test -p televault-core --locked` aprovado; `cargo clippy -p televault-core --all-targets --locked -- -D warnings` aprovado.
 - [x] `cargo fmt --all -- --check`, `npm run check`, `npm run compile`, `node --check scripts/test-rust-native.cjs` e `git diff --check` aprovados.
 - [!] Build/smoke real N-API segue bloqueado: `where cl.exe` não encontrou MSVC nesta máquina.
-- [ ] Streaming de progresso/confirmations de partes, contexto Telegram, concorrência por transferência, cancelamento cooperativo GramJS e integração final MTProto permanecem pendentes.
+- [x] Streaming de progresso agregado, confirmação esparsa N-API e contexto Telegram tipado/versionado foram implementados; integração de produção GramJS permanece pendente.
+- [ ] Concorrência/multiplexação por transferência, cancelamento cooperativo GramJS e integração final MTProto permanecem pendentes.
+
+## Atualização de execução — 2026-12-20 (contexto Telegram e confirmação esparsa N-API)
+
+- [x] `TransferProtocolContext` e `PartCheckpointTarget` serializáveis com nomes camelCase e rejeição de campos desconhecidos.
+- [x] `runNext(protocolContextJson?)` aceita envelope `schemaVersion: 1`, limite de 64 KiB e rejeita versões/contextos inválidos.
+- [x] `NativeTransferExecutor` aceita diretório opcional para checkpoint esparso; contexto Telegram exige store configurado antes de reivindicar a transferência.
+- [x] `reportPartConfirmed(id, partIndex)` aceita índice zero-based seguro (inclusive zero) e resolve somente após persistência durável do checkpoint esparso e do journal agregado.
+- [x] O core encaminha `resumedParts` carregadas e validadas para o callback JavaScript; conclusão exige todas as partes confirmadas.
+- [x] Smoke Node ampliado para partes fora de ordem, parte final curta, contexto Telegram, acknowledgment e remoção do checkpoint; `node --check` aprovado. Smoke real ainda não executado sem binário N-API.
+- [x] Teste adicional garante que contexto Telegram sem store de partes é rejeitado antes de iniciar o transporte.
+- [x] `cargo fmt --all -- --check`, `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `npm run check`, `npm run compile` e `git diff --check` aprovados.
+- [!] `npm run rust:build:native` tentou novamente e falhou porque `cl.exe`/MSVC não está instalado; smoke real N-API continua pendente.
+- [x] Commit criado: `680c42f feat(napi): expose durable Telegram part confirmations`.
+- [ ] Integração real de `TelegramStorage.uploadFile` ainda depende de extrair plano de upload compartilhado, definir ownership único do checkpoint, envolver `_sendMedia` no callback e resolver o despacho concorrente/contexto por transferência. Não habilitar em produção.
