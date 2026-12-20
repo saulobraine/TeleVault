@@ -2,7 +2,7 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `7ae7000` (testes do scanner periódico CFAPI estabilizados; commits anteriores incluem validação WSL2/Node 22)
+HEAD de referência: `7d47112` (revalidação CFAPI registrada; auditoria dev/build e análise dos avisos de dependências do pack executadas nesta rodada)
 Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/WSL2 + Node 22 passou nos testes focados de lock/crash; runner Linux nativo/CI e FreeBSD ainda pendentes. Nesta rodada, crash-window queue 2/2, pre-journal 3/3, publicação + CAS 18/18 e E2E de crash entre commit do índice e remoção do checkpoint 1/1 passaram. Suíte padrão terminou com exit 0 (saída truncada antes do resumo); `test:rclone` passou com 1.837 PASS / 0 FAIL / 2 SKIP (97,3s) após uma primeira tentativa exit 1 sem diagnóstico preservado na saída truncada. `npm run check`, `npm run compile` e QA estático (17 PASS / 0 FAIL / 1 N/A) passaram. Validação remota Telegram segue pendente.
 
 ## Objetivo
@@ -109,11 +109,12 @@ Aceite: testes passam; teste real confirma integridade/ausência de duplicação
 - [x] Smoke rclone/WebDAV automatizado: `npm run test:rclone` passou na segunda execução, 1.835 PASS / 0 FAIL / 2 SKIP em 43,9s. Primeira execução teve uma falha transitória `ECONNRESET` no teste de cancelamento P0; teste isolado (14/14) e repetição integral passaram.
 - [x] G18 ficou N/A sem frames/regiões Stitch reais; não foi promovido a PASS.
 - [x] ExperimentalWarning `localStorage` do Node registrado; sem falha associada nos testes.
-- [ ] Revisar dependências duplicadas no pack.
+- [x] Revisar e classificar avisos de dependências duplicadas no pack: referências repetidas já deduplicadas e majors distintos por cadeias independentes; não forçar versões globais.
 Aceite: gates sem falhas; E2E seguro ou bloqueio documentado; nenhum PASS sem evidência.
 
 ### F6 — Segurança e release
-- [ ] Investigar patches estáveis para `tar`, `semver`, `glob`, `minimatch` e semantic-release.
+- [x] Investigar patches estáveis para `tar`, `semver`, `glob`, `minimatch` e semantic-release: auditoria completa identificou 23 moderate/2 high, todos dev/build; npm sugere downgrades major, sem correção automática compatível confirmada.
+- [ ] Remediar a cadeia dev/build vulnerável com atualizações coordenadas compatíveis e regressão completa; não aplicar downgrade major automático nem override amplo.
 - [x] Preservar Node 22/24; não adotar ferramentas que exijam Node 26 sem decisão.
 - [ ] Reexecutar `npm run check`, suíte padrão, `test:rclone` e pack em Node 22/24; o runner desta sessão foi Node v26.14.0.
 - [x] Não usar Electron Builder alpha; pack usou electron-builder 26.18.1.
@@ -278,6 +279,23 @@ Resultado: a implementação `flock` deixa de estar apenas implementada: seu cam
 - [x] `npm run check` e `npm run compile` executados em `apps/desktop`: exit 0.
 - [x] A alteração de código do teste CFAPI está no commit `7ae7000`; a atualização de referência deste plano fica registrada separadamente.
 - [ ] A suíte completa não foi repetida nesta rodada; a última execução completa WSL2 não teve resultado final confiável por timeout. Não inferir PASS.
-- [ ] Permanecem: Telegram real isolado/randomId, CFAPI E2E nativo isolado, Linux/FreeBSD nativos, Node 24, auditoria completa dev/build e revisão de dependências duplicadas no pack.
+- [ ] Permanecem: Telegram real isolado/randomId, CFAPI E2E nativo isolado, Linux/FreeBSD nativos, Node 24 e remediação compatível das vulnerabilidades dev/build; a auditoria e a classificação dos avisos de dependências duplicadas foram concluídas nesta rodada.
 
 Resultado: estabilização CFAPI revalidada repetidamente e checagens TypeScript aprovadas. Isso valida o teste isolado, não a integração CFAPI real nem a conclusão geral do worktree. Sem push/merge.
+
+## Atualização — 20/12/2026 (auditoria dev/build e análise de dependências do pack)
+
+- [x] `npm audit --json`: 25 vulnerabilidades na árvore completa (23 moderate, 2 high, 0 critical); todas as findings estão em dependências de desenvolvimento/build. O caminho runtime foi auditado separadamente.
+- [x] `npm audit --omit=dev --json`: 0 vulnerabilidades (0 moderate/high/critical).
+- [x] Cadeias principais identificadas: `semantic-release@26.0.3 → @semantic-release/npm@14.0.1 → npm@12.2.3` (inclui `tar`, `glob`, `minimatch`); `electron-builder@26.18.1 → app-builder-lib@26.18.1` (inclui `semver` e `minimatch`). O lock contém, entre outros, `tar@7.5.24` e `tar@7.5.22`, `minimatch@10.2.6`, `10.2.5` e `9.0.9`, além de `semver@7.7.4` em `app-builder-lib`.
+- [x] O `npm audit` sugere `electron-builder@25.1.0` e `semantic-release@21.1.2` como correções automáticas; ambas são regressões de major em relação aos atuais 26.18.1 e 26.0.3 e não foram aplicadas.
+- [x] `npm audit --omit=dev` confirma que não há vulnerabilidade runtime; não foram aplicados overrides amplos nem `npm audit fix --force`.
+- [x] `npm dedupe --dry-run --workspace=apps/desktop` foi apenas simulado. O dry-run propõe alterações de versões, inclusive downgrades de `@noble/hashes` e `ci-info`; não foi aplicado por não ser uma deduplicação puramente estrutural.
+- [x] `npm --workspace=apps/desktop ls ... --all` identificou que os avisos do pack incluem referências repetidas já marcadas como `deduped` e versões major distintas exigidas por cadeias independentes (ex.: `string-width` 4/7/8, `strip-ansi` 6/7, `wrap-ansi` 6/7/9). Não é seguro forçar uma única versão global.
+- [x] `npm --workspace=apps/desktop run pack`: exit 0; Electron Builder 26.18.1, Electron 45.5.0, Fuses aplicados. O aviso `duplicate dependency references` permanece informativo e não impediu o empacotamento.
+- [x] Gates sem alteração funcional nesta rodada: `npm --workspace=apps/desktop run check`, `compile` e `qa` (17 PASS / 0 FAIL / 1 N/A) passaram; `npm --workspace=apps/desktop test` terminou com exit 0, mas a saída foi truncada antes do resumo, portanto nenhuma contagem global foi registrada; `git diff --check` PASS.
+- [ ] Remediar findings dev/build requer atualização coordenada/compatível das cadeias `semantic-release`/npm e `electron-builder`/`app-builder-lib`, seguida de check, suíte completa e pack; manter pendente em vez de aplicar downgrade major automático.
+
+Decisão: runtime permanece limpo; riscos de desenvolvimento/build são explícitos. A árvore não foi alterada por `npm dedupe --dry-run`; nenhuma atualização de dependência arriscada foi aplicada. Sem push/merge.
+
+- [ ] Foi detectada uma alteração paralela ainda não comitada em `.github/workflows/ci.yml`, que introduz matriz Windows Node 22/24. Ela foi inspecionada e preservada, mas não foi criada nem stageada nesta rodada; a validação efetiva do Node 24 depende da execução do CI após o commit/push autorizado dessa alteração.
