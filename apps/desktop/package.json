@@ -27,6 +27,7 @@
     "tokens": "npm run compile && node scripts/token-conformance.js",
     "parity": "npm run compile && node scripts/prototype-capture.js && node scripts/visual-capture.js && node scripts/visual-compare.js",
     "validate:prototypes": "npm run compile && node scripts/prototype-validation.js",
+    "reconcile:prototypes": "npm run compile && node scripts/reconcile-prototype-specs.js",
     "test:prototypes": "npm run compile:tests && node --test .test-dist/tests/prototype-validation.test.js",
     "check:tests": "npm exec -- tsc -p tsconfig.tests.json --noEmit --pretty false",
     "test:visual-qa": "npm run compile:tests && node --test .test-dist/tests/visual-qa-hardening.test.js",

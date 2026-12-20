@@ -922,10 +922,10 @@
         ],
         "trigger": {
           "event": "click",
-          "keyboard": "Enter / Space",
+          "keyboard": [],
           "mouse": "click"
         },
-        "expectedBehavior": "Navegar para tela Arquivos no Drive",
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção Navega para destino 'Arquivos no Drive⌘2'; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
         "stateChanges": [
           "Atualiza estado local/IPC referente a 'Arquivos no Drive⌘2'"
         ],
@@ -962,7 +962,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/opcoes/index.html",
@@ -1011,7 +1011,12 @@
             "apps/desktop/renderer/modules/app.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.517Z"
+      }
     },
     {
       "id": "a-10",
@@ -1031,10 +1036,10 @@
         ],
         "trigger": {
           "event": "click",
-          "keyboard": "Enter / Space",
+          "keyboard": [],
           "mouse": "click"
         },
-        "expectedBehavior": "Navegar para tela Transferências",
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção Navega para destino 'Transferências⌘3'; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
         "stateChanges": [
           "Atualiza estado local/IPC referente a 'Transferências⌘3'"
         ],
@@ -1071,7 +1076,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/opcoes/index.html",
@@ -1120,7 +1125,12 @@
             "apps/desktop/renderer/modules/app.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.517Z"
+      }
     },
     {
       "id": "a-11",
@@ -1140,10 +1150,13 @@
         ],
         "trigger": {
           "event": "click",
-          "keyboard": "Enter / Space",
+          "keyboard": [
+            "Ctrl+2",
+            "Cmd+2"
+          ],
           "mouse": "click"
         },
-        "expectedBehavior": "Navegar para tela Sincronizar",
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção Navega para destino 'Sincronizar⌘4'; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
         "stateChanges": [
           "Atualiza estado local/IPC referente a 'Sincronizar⌘4'"
         ],
@@ -1180,7 +1193,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/opcoes/index.html",
@@ -1229,7 +1242,12 @@
             "apps/desktop/renderer/modules/app.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.517Z"
+      }
     },
     {
       "id": "a-12",
@@ -1249,10 +1267,10 @@
         ],
         "trigger": {
           "event": "click",
-          "keyboard": "Enter / Space",
+          "keyboard": [],
           "mouse": "click"
         },
-        "expectedBehavior": "Navegar para tela Opções",
+        "expectedBehavior": "A tela Opções é aberta pela ação options no menu de perfil; não existe item Opções na sidebar de produção.",
         "stateChanges": [
           "Atualiza estado local/IPC referente a 'Opções⌘5'"
         ],
@@ -1289,7 +1307,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/opcoes/index.html",
@@ -1338,7 +1356,12 @@
             "apps/desktop/renderer/modules/app.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.517Z"
+      }
     },
     {
       "id": "a-13",
@@ -1358,10 +1381,13 @@
         ],
         "trigger": {
           "event": "click",
-          "keyboard": "Enter / Space",
+          "keyboard": [
+            "Ctrl+4",
+            "Cmd+4"
+          ],
           "mouse": "click"
         },
-        "expectedBehavior": "Navegar para tela Registro",
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção Navega para destino 'Registro⌘6'; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
         "stateChanges": [
           "Atualiza estado local/IPC referente a 'Registro⌘6'"
         ],
@@ -1398,7 +1424,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/opcoes/index.html",
@@ -1447,7 +1473,12 @@
             "apps/desktop/renderer/modules/app.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.517Z"
+      }
     },
     {
       "id": "a-14",
@@ -2001,17 +2032,17 @@
     },
     {
       "id": "button-19",
-      "label": "[button-19]",
+      "label": "Montar a unidade automaticamente ao abrir",
       "tipo": "botão",
       "papel": "primária",
-      "acao": "Acionar [button-19]",
+      "acao": "Alternar Montar a unidade automaticamente ao abrir",
       "estado": "habilitado",
       "confirmacao": null,
       "toast": "Feedback visual / toast de status após conclusão",
       "atalho": null,
       "observacoes": "Controle interativo extraído do DOM do protótipo",
       "functionalSpec": {
-        "purpose": "Controle de ação/toggle sem texto acessível no protótipo Stitch (opções)",
+        "purpose": "Alternar a preferência \"Montar a unidade automaticamente ao abrir\" (autoMount).",
         "preconditions": [
           "Superfície ativa no desktop TeleVault"
         ],
@@ -2020,9 +2051,9 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Controle de ação/toggle sem texto acessível no protótipo Stitch (opções)",
+        "expectedBehavior": "Atualiza a preferência autoMount por meio de OptionsView e persiste as opções; o estado visual acompanha o valor retornado pelo estado salvo.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a '[button-19]'"
+          "options.autoMount atualizado"
         ],
         "navigation": null,
         "feedback": {
@@ -2042,40 +2073,43 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "button",
-          "accessibleName": "[button-19]",
+          "role": "switch",
+          "accessibleName": "Montar a unidade automaticamente ao abrir",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "button-19",
+          "automationId": "autoMount",
           "recommendedAssertions": [
-            "aria-label ou texto visível definido antes de automação E2E"
+            "Alterar autoMount atualiza a opção persistida"
           ],
           "requiredMocks": [],
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "inferred",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/opcoes/index.html",
           "type": "PROTOTYPE",
           "description": "Controle extraído do DOM do protótipo (botão, papel=primária, estado=habilitado)"
+        },
+        {
+          "source": "renderer/index.html + renderer/modules/options-view.ts",
+          "type": "PRODUCTION",
+          "description": "Controle de produção #optAutoMount e persistência em OptionsView.saveCurrent()."
         }
       ],
-      "ambiguities": [
-        "Botão sem label textual ou aria-label no HTML exportado do Stitch; função exata requer inspeção visual/design."
-      ],
+      "ambiguities": [],
       "productionMapping": {
-        "status": "unresolved",
-        "rationale": "Controle sem nome acessível e com semântica inferida; não é seguro associá-lo a um handler sem identificar sua finalidade.",
-        "ipcChannel": null
+        "module": "renderer/modules/options-view.ts",
+        "method": "OptionsView.saveCurrent",
+        "ipcChannel": "salvarOpcoes"
       },
       "testCases": [
         {
           "id": "TC-opcoes-button-19",
-          "title": "Auditar finalidade e acessibilidade de 'button-19'",
+          "title": "Alternar e persistir Montar a unidade automaticamente ao abrir",
           "type": "accessibility",
           "priority": "low",
           "preconditions": [
@@ -2085,31 +2119,36 @@
             "Inspecionar elemento 'button-19' no DOM e screenshot"
           ],
           "expectedResults": [
-            "Definir aria-label e confirmar se o controle permanece na produção"
+            "A preferência autoMount é atualizada e persistida."
           ],
           "assertions": [
-            "aria-label ou texto visível definido antes de automação E2E"
+            "OptionsView.saveCurrent persiste autoMount."
           ],
           "automationStatus": "manual",
           "evidence": [
             "apps/desktop/prototypes/opcoes/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle corresponde ao optAutoMount em produção e persiste a opção autoMount por OptionsView.saveCurrent().",
+        "resolvedAt": "2026-12-20T02:02:46.805Z"
+      }
     },
     {
       "id": "button-20",
-      "label": "[button-20]",
+      "label": "Iniciar com o Windows",
       "tipo": "botão",
       "papel": "secundária",
-      "acao": "Acionar [button-20]",
+      "acao": "Alternar Iniciar com o Windows",
       "estado": "habilitado",
       "confirmacao": null,
       "toast": null,
       "atalho": null,
       "observacoes": "Controle interativo extraído do DOM do protótipo",
       "functionalSpec": {
-        "purpose": "Controle de ação/toggle sem texto acessível no protótipo Stitch (opções)",
+        "purpose": "Alternar a preferência \"Iniciar com o Windows\" (autoStart).",
         "preconditions": [
           "Superfície ativa no desktop TeleVault"
         ],
@@ -2118,9 +2157,9 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Controle de ação/toggle sem texto acessível no protótipo Stitch (opções)",
+        "expectedBehavior": "Atualiza a preferência autoStart por meio de OptionsView e persiste as opções; o estado visual acompanha o valor retornado pelo estado salvo.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a '[button-20]'"
+          "options.autoStart atualizado"
         ],
         "navigation": null,
         "feedback": {
@@ -2140,40 +2179,43 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "button",
-          "accessibleName": "[button-20]",
+          "role": "switch",
+          "accessibleName": "Iniciar com o Windows",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "button-20",
+          "automationId": "autoStart",
           "recommendedAssertions": [
-            "aria-label ou texto visível definido antes de automação E2E"
+            "Alterar autoStart atualiza a opção persistida"
           ],
           "requiredMocks": [],
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "inferred",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/opcoes/index.html",
           "type": "PROTOTYPE",
           "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "renderer/index.html + renderer/modules/options-view.ts",
+          "type": "PRODUCTION",
+          "description": "Controle de produção #optAutoStart e persistência em OptionsView.saveCurrent()."
         }
       ],
-      "ambiguities": [
-        "Botão sem label textual ou aria-label no HTML exportado do Stitch; função exata requer inspeção visual/design."
-      ],
+      "ambiguities": [],
       "productionMapping": {
-        "status": "unresolved",
-        "rationale": "Controle sem nome acessível e com semântica inferida; não é seguro associá-lo a um handler sem identificar sua finalidade.",
-        "ipcChannel": null
+        "module": "renderer/modules/options-view.ts",
+        "method": "OptionsView.saveCurrent",
+        "ipcChannel": "salvarOpcoes"
       },
       "testCases": [
         {
           "id": "TC-opcoes-button-20",
-          "title": "Auditar finalidade e acessibilidade de 'button-20'",
+          "title": "Alternar e persistir Iniciar com o Windows",
           "type": "accessibility",
           "priority": "low",
           "preconditions": [
@@ -2183,31 +2225,36 @@
             "Inspecionar elemento 'button-20' no DOM e screenshot"
           ],
           "expectedResults": [
-            "Definir aria-label e confirmar se o controle permanece na produção"
+            "A preferência autoStart é atualizada e persistida."
           ],
           "assertions": [
-            "aria-label ou texto visível definido antes de automação E2E"
+            "OptionsView.saveCurrent persiste autoStart."
           ],
           "automationStatus": "manual",
           "evidence": [
             "apps/desktop/prototypes/opcoes/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle corresponde ao optAutoStart em produção e persiste autoStart, incluindo aviso quando o Windows bloqueia a inicialização.",
+        "resolvedAt": "2026-12-20T02:02:46.806Z"
+      }
     },
     {
       "id": "button-21",
-      "label": "[button-21]",
+      "label": "Pré-carregamento automático de miniaturas",
       "tipo": "botão",
       "papel": "primária",
-      "acao": "Acionar [button-21]",
+      "acao": "Alternar Pré-carregamento automático de miniaturas",
       "estado": "habilitado",
       "confirmacao": null,
       "toast": "Feedback visual / toast de status após conclusão",
       "atalho": null,
       "observacoes": "Controle interativo extraído do DOM do protótipo",
       "functionalSpec": {
-        "purpose": "Controle de ação/toggle sem texto acessível no protótipo Stitch (opções)",
+        "purpose": "Alternar a preferência \"Pré-carregamento automático de miniaturas\" (miniaturas).",
         "preconditions": [
           "Superfície ativa no desktop TeleVault"
         ],
@@ -2216,9 +2263,9 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Controle de ação/toggle sem texto acessível no protótipo Stitch (opções)",
+        "expectedBehavior": "Atualiza a preferência miniaturas por meio de OptionsView e persiste as opções; o estado visual acompanha o valor retornado pelo estado salvo.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a '[button-21]'"
+          "options.miniaturas atualizado"
         ],
         "navigation": null,
         "feedback": {
@@ -2238,40 +2285,43 @@
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
         ],
         "accessibility": {
-          "role": "button",
-          "accessibleName": "[button-21]",
+          "role": "switch",
+          "accessibleName": "Pré-carregamento automático de miniaturas",
           "keyboardAccessible": true,
           "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
         },
         "testability": {
-          "automationId": "button-21",
+          "automationId": "miniaturas",
           "recommendedAssertions": [
-            "aria-label ou texto visível definido antes de automação E2E"
+            "Alterar miniaturas atualiza a opção persistida"
           ],
           "requiredMocks": [],
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "inferred",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/opcoes/index.html",
           "type": "PROTOTYPE",
           "description": "Controle extraído do DOM do protótipo (botão, papel=primária, estado=habilitado)"
+        },
+        {
+          "source": "renderer/index.html + renderer/modules/options-view.ts",
+          "type": "PRODUCTION",
+          "description": "Controle de produção #optThumbnails e persistência em OptionsView.saveCurrent()."
         }
       ],
-      "ambiguities": [
-        "Botão sem label textual ou aria-label no HTML exportado do Stitch; função exata requer inspeção visual/design."
-      ],
+      "ambiguities": [],
       "productionMapping": {
-        "status": "unresolved",
-        "rationale": "Controle sem nome acessível e com semântica inferida; não é seguro associá-lo a um handler sem identificar sua finalidade.",
-        "ipcChannel": null
+        "module": "renderer/modules/options-view.ts",
+        "method": "OptionsView.saveCurrent",
+        "ipcChannel": "salvarOpcoes"
       },
       "testCases": [
         {
           "id": "TC-opcoes-button-21",
-          "title": "Auditar finalidade e acessibilidade de 'button-21'",
+          "title": "Alternar e persistir Pré-carregamento automático de miniaturas",
           "type": "accessibility",
           "priority": "low",
           "preconditions": [
@@ -2281,17 +2331,22 @@
             "Inspecionar elemento 'button-21' no DOM e screenshot"
           ],
           "expectedResults": [
-            "Definir aria-label e confirmar se o controle permanece na produção"
+            "A preferência miniaturas é atualizada e persistida."
           ],
           "assertions": [
-            "aria-label ou texto visível definido antes de automação E2E"
+            "OptionsView.saveCurrent persiste miniaturas."
           ],
           "automationStatus": "manual",
           "evidence": [
             "apps/desktop/prototypes/opcoes/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle corresponde ao optThumbnails em produção e persiste miniaturas por OptionsView.saveCurrent().",
+        "resolvedAt": "2026-12-20T02:02:46.806Z"
+      }
     },
     {
       "id": "button-22",

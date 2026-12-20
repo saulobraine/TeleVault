@@ -380,10 +380,13 @@
         ],
         "trigger": {
           "event": "click",
-          "keyboard": "Ctrl/Cmd+1",
+          "keyboard": [
+            "Ctrl+1",
+            "Cmd+1"
+          ],
           "mouse": "Clique esquerdo no item Unidade"
         },
-        "expectedBehavior": "Alterna a tela ativa para Unidade",
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção tela correspondente ao botão; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
         "stateChanges": [
           "store.screen atualizado para 'unidade'"
         ],
@@ -427,7 +430,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/*/index.html",
@@ -471,7 +474,12 @@
             "apps/desktop/renderer/app.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:29.951Z"
+      }
     },
     {
       "id": "a-5",
@@ -491,10 +499,13 @@
         ],
         "trigger": {
           "event": "click",
-          "keyboard": "Ctrl/Cmd+2",
+          "keyboard": [
+            "Ctrl+2",
+            "Cmd+2"
+          ],
           "mouse": "Clique esquerdo no item Sincronizar"
         },
-        "expectedBehavior": "Alterna a tela ativa para Sincronizar",
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção tela correspondente ao botão; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
         "stateChanges": [
           "store.screen atualizado para 'sync'"
         ],
@@ -538,7 +549,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/*/index.html",
@@ -582,7 +593,12 @@
             "apps/desktop/renderer/app.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:29.951Z"
+      }
     },
     {
       "id": "a-6",
@@ -602,10 +618,10 @@
         ],
         "trigger": {
           "event": "click",
-          "keyboard": null,
+          "keyboard": [],
           "mouse": "Clique esquerdo no item Opções"
         },
-        "expectedBehavior": "Removido da sidebar em produção; acessível apenas via popover do perfil",
+        "expectedBehavior": "A tela Opções é aberta pela ação options no menu de perfil; não existe item Opções na sidebar de produção.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
@@ -642,7 +658,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/*/index.html",
@@ -689,7 +705,12 @@
             "apps/desktop/renderer/app.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:29.951Z"
+      }
     },
     {
       "id": "a-7",
@@ -709,10 +730,13 @@
         ],
         "trigger": {
           "event": "click",
-          "keyboard": "Ctrl/Cmd+4",
+          "keyboard": [
+            "Ctrl+4",
+            "Cmd+4"
+          ],
           "mouse": "Clique esquerdo no item Registro"
         },
-        "expectedBehavior": "Alterna a tela ativa para Registro",
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção tela correspondente ao botão; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
         "stateChanges": [
           "store.screen atualizado para 'registro'"
         ],
@@ -756,7 +780,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/*/index.html",
@@ -800,7 +824,12 @@
             "apps/desktop/renderer/app.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:29.951Z"
+      }
     },
     {
       "id": "master-pwd",

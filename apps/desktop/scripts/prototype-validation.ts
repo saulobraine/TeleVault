@@ -9,6 +9,7 @@ type ValidationSummary = {
   testCases: number;
   specificationStatus: Record<string, number>;
   automationStatus: Record<string, number>;
+  unresolvedSpecifications: Array<{ screen: string; controlId: string; status: string; label: string; ambiguities: string[] }>;
   findings: Finding[];
 };
 
@@ -40,6 +41,7 @@ function validatePrototypeInventory(root: string): ValidationSummary {
   const findings: Finding[] = [];
   const specificationStatus: Record<string, number> = {};
   const automationStatus: Record<string, number> = {};
+  const unresolvedSpecifications: ValidationSummary['unresolvedSpecifications'] = [];
   const directories = fs.existsSync(root)
     ? fs.readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()
     : [];
@@ -93,6 +95,15 @@ function validatePrototypeInventory(root: string): ValidationSummary {
 
       const status = typeof rawControl.specificationStatus === 'string' ? rawControl.specificationStatus : 'unset';
       addCount(specificationStatus, status);
+      if (UNRESOLVED.has(status)) {
+        unresolvedSpecifications.push({
+          screen,
+          controlId: id,
+          status,
+          label: typeof rawControl.label === 'string' ? rawControl.label : '(sem rótulo)',
+          ambiguities: Array.isArray(rawControl.ambiguities) ? rawControl.ambiguities.filter((item): item is string => typeof item === 'string') : [],
+        });
+      }
       if (!SPEC_STATUSES.has(status)) {
         findings.push({ severity: 'error', code: 'INVALID_SPEC_STATUS', screen, controlId: id, message: `specificationStatus inválido: ${status}.` });
       }
@@ -160,7 +171,7 @@ function validatePrototypeInventory(root: string): ValidationSummary {
     }
   }
 
-  return { screens: directories.length, controls, testCases, specificationStatus, automationStatus, findings };
+  return { screens: directories.length, controls, testCases, specificationStatus, automationStatus, unresolvedSpecifications, findings };
 }
 
 function markdownReport(summary: ValidationSummary): string {

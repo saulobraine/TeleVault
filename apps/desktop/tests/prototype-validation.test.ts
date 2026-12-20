@@ -8,6 +8,7 @@ const { validatePrototypeInventory } = require('../scripts/prototype-validation.
     screens: number;
     controls: number;
     testCases: number;
+    unresolvedSpecifications: Array<{ screen: string; controlId: string; status: string; label: string; ambiguities: string[] }>;
     findings: Array<{ severity: string; code: string; screen: string; controlId?: string }>;
   };
 };
@@ -123,6 +124,26 @@ test('validador exige justificativa para disposição de mapeamento sem código'
   try {
     const result = validatePrototypeInventory(root);
     assert.ok(result.findings.some((finding) => finding.code === 'INCOMPLETE_PRODUCTION_MAPPING'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('relatório identifica a tela, o controle e a ambiguidade de cada especificação não resolvida', () => {
+  const root = createFixture('unknown', 'blocked');
+  try {
+    const result = validatePrototypeInventory(root);
+    assert.deepEqual(result.unresolvedSpecifications.map((item) => ({
+      screen: item.screen,
+      controlId: item.controlId,
+      status: item.status,
+      label: item.label,
+    })), [{
+      screen: 'arquivos-no-drive',
+      controlId: 'control-1',
+      status: 'unknown',
+      label: 'Controle de teste',
+    }]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

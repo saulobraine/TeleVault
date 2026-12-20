@@ -318,7 +318,11 @@ function outsideRoot() {
             const unresolved = (statuses.conflict || 0) + (statuses.unknown || 0) + (statuses.inferred || 0);
             const readyWithUnresolved = Array.isArray(validation.findings)
                 ? validation.findings.filter((finding) => finding.code === 'READY_WITH_UNRESOLVED_SPEC').length : -1;
-            record('G19', unresolved === 0 && readyWithUnresolved === 0 ? 'PASS' : 'FAIL', 'especificações não resolvidas: ' + unresolved + '; testes ready indevidos: ' + readyWithUnresolved);
+            const unresolvedItems = Array.isArray(validation.unresolvedSpecifications)
+                ? validation.unresolvedSpecifications.map((item) => `${item.screen || '?'}/${item.controlId || '?'} [${item.status || 'unknown'}] ${item.label || ''}`.trim())
+                : [];
+            record('G19', unresolved === 0 && readyWithUnresolved === 0 ? 'PASS' : 'FAIL', 'especificações não resolvidas: ' + unresolved + '; testes ready indevidos: ' + readyWithUnresolved
+                + (unresolvedItems.length ? '; pendências: ' + unresolvedItems.join(' | ') : ''));
         }
         catch (e) {
             record('G19', 'FAIL', 'relatório de protótipos inválido: ' + (e instanceof Error ? e.message : String(e)));

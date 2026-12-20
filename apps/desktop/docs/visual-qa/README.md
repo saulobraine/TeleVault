@@ -4,13 +4,14 @@
 
 Usar os 14 protótipos versionados em `prototypes/` como referência visual local e os respectivos `actions.json` como contrato funcional rastreável.
 
-**Proveniência:** os PNGs de referência gerados pelo pipeline são capturas locais dos `index.html` dos protótipos. Eles não são PNGs oficiais exportados pelo Google Stitch. O pipeline registra essa distinção no manifesto.
+**Proveniência:** os PNGs de referência gerados pelo pipeline são capturas locais dos `index.html` dos protótipos. Eles não são PNGs oficiais exportados pelo Google Stitch. A comparação atual comprova paridade com os HTMLs locais, não homologação visual oficial do Stitch.
 
 ## Comandos
 
 Executar a partir de `apps/desktop`:
 
 ```bash
+npm run reconcile:prototypes
 npm run validate:prototypes
 npm run prototype:visual
 npm run visual
@@ -19,59 +20,37 @@ npm run parity
 npm run qa
 npm run check
 npm run check:tests
-npm run test:prototypes
-npm run test:visual-qa
+npm run test:qa
 ```
 
+- `reconcile:prototypes`: aplica reconciliações explícitas baseadas em evidência de produção; é idempotente e preserva itens inferidos/desconhecidos.
 - `validate:prototypes`: valida JSON, IDs, maturidade, evidências, mapeamentos e coerência entre maturidade e automação.
 - `prototype:visual`: renderiza os 14 HTMLs em Chromium a 1280px e grava referências em `.visual/prototype-reference/`.
-- `visual`: compila e captura as nove telas/estados atualmente disponíveis na aplicação real.
-- `tokens`: compara os 28 tokens compartilhados dos nove protótipos principais com os valores computados no renderer.
-- `parity`: recompila, captura as referências e o aplicativo e compara regiões visuais. Exige as 14 telas e 28 regiões; estados ainda ausentes na produção resultam em `BLOCKED`.
-- `qa`: executa os gates estáticos e consome relatórios recentes de captura, tokens e paridade.
-- `check:tests`: verifica os testes TypeScript em `tsconfig.tests.json`.
-- `test:prototypes` e `test:visual-qa`: executam os testes TypeScript compilados.
+- `visual`: compila e captura 17 telas/estados da aplicação real/harness, incluindo os estados Drive Sync.
+- `tokens`: compara 252 valores computados dos nove protótipos principais com o renderer.
+- `parity`: compara 38 regiões obrigatórias em 14 telas/estados com as referências locais.
+- `qa`: executa 22 gates estáticos e consome relatórios recentes de captura, tokens, paridade e validação.
+- `check:tests`, `test:prototypes`, `test:visual-qa` e `test:qa`: verificam e executam os testes QA em TypeScript.
 
 ## Referências e relatórios
 
 - Fontes visuais: `prototypes/<slug>/index.html`.
 - Inventário funcional: `prototypes/<slug>/actions.json`.
 - Capturas de referência geradas: `.visual/prototype-reference/`.
-- Capturas da aplicação real: `.visual/*.png`.
+- Capturas da aplicação/harness: `.visual/*.png`.
 - Manifestos e relatórios: `.visual/manifest.json`, `.visual/prototype-reference/manifest.json`, `.visual/tokens.json`, `.visual/parity.json` e `.visual/prototype-validation.*`.
 
 Os artefatos em `.visual/` são gerados e ignorados pelo Git. As fontes de referência versionadas permanecem em `prototypes/`.
 
-## Cobertura visual
+## Estado atual
 
-As 14 telas são obrigatórias. Atualmente, nove telas/estados têm captura na aplicação real:
-- Entrar no Telegram
-- Unidade Montada
-- Desbloquear Cofre
-- Arquivos no Drive
-- Transferências
-- Sincronizar
-- Opções
-- Registro
-- Auditoria
+- 14 telas, 421 controles e 424 casos de teste.
+- 63 divergências/semânticas resolvidas com base no renderer como fonte funcional, incluindo três switches da tela Opções identificados nos controles de produção.
+- 353 especificações confirmadas, 67 parciais e 1 ainda não resolvida.
+- 17/17 capturas visíveis e sem erros de console/renderer.
+- 252/252 tokens e 38/38 regiões dentro da tolerância.
 
-As cinco superfícies Drive Sync adicionais possuem referências locais, mas ainda precisam ser ligadas a estados/capturas da aplicação real:
-- Drive Sync Dialog
-- Drive Sync Navigation F1
-- Drive Sync Selective Tree
-- Drive Sync Pane Errors & Pause
-- Drive Sync Blocked & Empty States
-
-Enquanto essas cinco capturas não existirem, a paridade geral deve permanecer `BLOCKED`. Não reduzir o escopo obrigatório para obter um PASS artificial.
-
-## Baseline de tokens
-
-Os tokens são extraídos do bloco CSS `:root` dos nove protótipos principais e comparados com o estilo computado do renderer.
-
-O relatório usa:
-- `referenceVerified: true`: os nove arquivos locais foram lidos e comparados.
-- `referenceType: local-prototype-html-render`: a origem é o HTML versionado.
-- `officialStitchPng: false` e `baselineVerified: false`: não há alegação de que os PNGs sejam exportações oficiais do Stitch.
+O gate G19 permanece bloqueado por um link de ajuda 2FA sem destino definido e ausente em produção. Não inventar URL ou fluxo sem decisão de produto.
 
 ## Regras de aprovação
 
@@ -82,4 +61,4 @@ O relatório usa:
 - Não aumentar tolerâncias apenas para liberar o pipeline.
 - Não editar HTMLs ou screenshots de referência para fazer o aplicativo passar.
 - Não classificar como `ready` um teste associado a especificação `conflict`, `unknown` ou `inferred`.
-- Os cenários destrutivos devem usar dados e contas isolados.
+- Cenários destrutivos devem usar dados e contas isolados.

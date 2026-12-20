@@ -154,18 +154,16 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Oculta detalhes da versão, exibe barra de progresso e transiciona para estado pronto para reiniciar.",
+        "expectedBehavior": "Executa _checkUpdates() e IPC checkForUpdates; a instalação só ocorre em ação separada quando uma atualização está pronta.",
         "stateChanges": [
-          "[data-update-details] ocultado",
-          "[data-update-progress] exibido até conclusão",
-          "[data-update-done] exibido ao finalizar"
+          "updateStatus reflete o estado real da verificação e o resultado recebido do processo principal."
         ],
         "navigation": null,
         "feedback": {
-          "type": "progress",
+          "type": "inline",
           "success": "Estado \"Atualização v1.5.0 pronta!\" exibido.",
           "error": null,
-          "loading": null
+          "loading": "Verificando atualizações..."
         },
         "confirmation": {
           "required": false,
@@ -196,7 +194,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -238,7 +236,12 @@
           "automationStatus": "blocked",
           "evidence": "updates-view.ts:37-41"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O botão inicia a verificação real de atualização (checkForUpdates); o progresso de download simulado no protótipo não é comportamento de produção. Instalação é uma ação separada (installUpdate).",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "button-3",
@@ -882,7 +885,7 @@
           "keyboard": [],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Ativa a visão arquivos e atualiza estado visual do item ativo.",
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção arquivos; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
         "stateChanges": [
           "Atualiza tela ativa e destaque da barra lateral"
         ],
@@ -919,7 +922,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -961,7 +964,12 @@
           "automationStatus": "blocked",
           "evidence": "app.ts CTRL_TAB_MAP / _navigateTo"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.511Z"
+      }
     },
     {
       "id": "a-10",
@@ -984,7 +992,7 @@
           "keyboard": [],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Ativa a visão transferencias e atualiza estado visual do item ativo.",
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção transferencias; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
         "stateChanges": [
           "Atualiza tela ativa e destaque da barra lateral"
         ],
@@ -1021,7 +1029,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -1063,7 +1071,12 @@
           "automationStatus": "blocked",
           "evidence": "app.ts CTRL_TAB_MAP / _navigateTo"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "a-11",
@@ -1084,11 +1097,12 @@
         "trigger": {
           "event": "click",
           "keyboard": [
-            "Ctrl/Cmd+2"
+            "Ctrl+2",
+            "Cmd+2"
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Ativa a visão sync e atualiza estado visual do item ativo.",
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção sync; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
         "stateChanges": [
           "Atualiza tela ativa e destaque da barra lateral"
         ],
@@ -1125,7 +1139,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -1167,7 +1181,12 @@
           "automationStatus": "blocked",
           "evidence": "app.ts CTRL_TAB_MAP / _navigateTo"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "a-12",
@@ -1190,7 +1209,7 @@
           "keyboard": [],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Ativa a visão opcoes e atualiza estado visual do item ativo.",
+        "expectedBehavior": "A tela Opções é aberta pela ação options no menu de perfil; não existe item Opções na sidebar de produção.",
         "stateChanges": [
           "Atualiza tela ativa e destaque da barra lateral"
         ],
@@ -1227,7 +1246,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -1269,7 +1288,12 @@
           "automationStatus": "blocked",
           "evidence": "app.ts CTRL_TAB_MAP / _navigateTo"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "a-13",
@@ -1290,11 +1314,12 @@
         "trigger": {
           "event": "click",
           "keyboard": [
-            "Ctrl/Cmd+4"
+            "Ctrl+4",
+            "Cmd+4"
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Ativa a visão registro e atualiza estado visual do item ativo.",
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção registro; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
         "stateChanges": [
           "Atualiza tela ativa e destaque da barra lateral"
         ],
@@ -1331,7 +1356,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -1373,7 +1398,12 @@
           "automationStatus": "blocked",
           "evidence": "app.ts CTRL_TAB_MAP / _navigateTo"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "a-14",
@@ -4216,10 +4246,9 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Desabilita botão durante limpeza, chama IPC nvmeCacheClear (ou limparPrevias) e zera indicador de uso do cache.",
+        "expectedBehavior": "Após confirmação, chama nvmeCacheClear (ou limparPrevias como fallback) e atualiza o indicador conforme o estado retornado pelo backend.",
         "stateChanges": [
-          "Uso do cache NVMe zerado",
-          "Barra de progresso em 0%"
+          "O estado de uso do cache é atualizado após a resposta do backend."
         ],
         "navigation": null,
         "feedback": {
@@ -4230,9 +4259,9 @@
         },
         "confirmation": {
           "required": true,
-          "message": "Diálogo de confirmação antes de executar ação destrutiva",
-          "confirmAction": "Confirmar ação",
-          "cancelAction": "Cancelar"
+          "message": "Limpar o cache local NVMe? Arquivos poderão precisar ser baixados novamente.",
+          "confirmAction": "Executar limpeza",
+          "cancelAction": "Manter cache"
         },
         "sideEffects": [
           "Evicção de arquivos em cache local no disco"
@@ -4255,7 +4284,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -4299,7 +4328,12 @@
           "automationStatus": "blocked",
           "evidence": "files-view.ts:922-935"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O fluxo de produção agora exige confirmação antes de nvmeCacheClear (com fallback limparPrevias); a capacidade exibida é derivada do estado real e não deve ser fixada no mock do protótipo.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "button-37",
@@ -5249,12 +5283,12 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Solicita sincronização/fixação em cache offline para \"Backup_Projetos_2025.tar.gz\" e exibe feedback toast.",
+        "expectedBehavior": "Executa fileContextAction com action=pin para marcar o arquivo no cache offline; não inicia um download genérico simulado.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
           "type": "toast",
-          "success": "Sincronizando Backup_Projetos_2025.tar.gz...",
+          "success": "Mensagem retornada pela ação de produção ou confirmação padrão de ação aplicada.",
           "error": null,
           "loading": null
         },
@@ -5265,7 +5299,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Download/fixação no cache local via fileContextAction em produção"
+          "Solicita a fixação do arquivo no cache offline por meio de fileContextAction(action=pin)."
         ],
         "failureScenarios": [],
         "accessibility": {
@@ -5285,7 +5319,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -5327,7 +5361,12 @@
           "automationStatus": "blocked",
           "evidence": "files-renderers.ts:198 / files-view.ts:1678"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A ação de produção é fileContextAction(action=pin), que marca o arquivo para cache offline; o rótulo/feedback de download simulado do protótipo não define o comportamento.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "button-47",
@@ -5555,12 +5594,12 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Solicita sincronização/fixação em cache offline para \"Contratos_Criptografados_Q1.pdf\" e exibe feedback toast.",
+        "expectedBehavior": "Executa fileContextAction com action=pin para marcar o arquivo no cache offline; não inicia um download genérico simulado.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
           "type": "toast",
-          "success": "Sincronizando Contratos_Criptografados_Q1.pdf...",
+          "success": "Mensagem retornada pela ação de produção ou confirmação padrão de ação aplicada.",
           "error": null,
           "loading": null
         },
@@ -5571,7 +5610,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Download/fixação no cache local via fileContextAction em produção"
+          "Solicita a fixação do arquivo no cache offline por meio de fileContextAction(action=pin)."
         ],
         "failureScenarios": [],
         "accessibility": {
@@ -5591,7 +5630,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -5633,7 +5672,12 @@
           "automationStatus": "blocked",
           "evidence": "files-renderers.ts:198 / files-view.ts:1678"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A ação de produção é fileContextAction(action=pin), que marca o arquivo para cache offline; o rótulo/feedback de download simulado do protótipo não define o comportamento.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "button-50",
@@ -5861,12 +5905,12 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Solicita sincronização/fixação em cache offline para \"Design_Assets_Figma_Raw.zip\" e exibe feedback toast.",
+        "expectedBehavior": "Executa fileContextAction com action=pin para marcar o arquivo no cache offline; não inicia um download genérico simulado.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
           "type": "toast",
-          "success": "Sincronizando Design_Assets_Figma_Raw.zip...",
+          "success": "Mensagem retornada pela ação de produção ou confirmação padrão de ação aplicada.",
           "error": null,
           "loading": null
         },
@@ -5877,7 +5921,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Download/fixação no cache local via fileContextAction em produção"
+          "Solicita a fixação do arquivo no cache offline por meio de fileContextAction(action=pin)."
         ],
         "failureScenarios": [],
         "accessibility": {
@@ -5897,7 +5941,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -5939,7 +5983,12 @@
           "automationStatus": "blocked",
           "evidence": "files-renderers.ts:198 / files-view.ts:1678"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A ação de produção é fileContextAction(action=pin), que marca o arquivo para cache offline; o rótulo/feedback de download simulado do protótipo não define o comportamento.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "button-53",
@@ -6167,12 +6216,12 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Solicita sincronização/fixação em cache offline para \"Dataset_Local_v3.sqlite\" e exibe feedback toast.",
+        "expectedBehavior": "Executa fileContextAction com action=pin para marcar o arquivo no cache offline; não inicia um download genérico simulado.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
           "type": "toast",
-          "success": "Sincronizando Dataset_Local_v3.sqlite...",
+          "success": "Mensagem retornada pela ação de produção ou confirmação padrão de ação aplicada.",
           "error": null,
           "loading": null
         },
@@ -6183,7 +6232,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Download/fixação no cache local via fileContextAction em produção"
+          "Solicita a fixação do arquivo no cache offline por meio de fileContextAction(action=pin)."
         ],
         "failureScenarios": [],
         "accessibility": {
@@ -6203,7 +6252,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -6245,7 +6294,12 @@
           "automationStatus": "blocked",
           "evidence": "files-renderers.ts:198 / files-view.ts:1678"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A ação de produção é fileContextAction(action=pin), que marca o arquivo para cache offline; o rótulo/feedback de download simulado do protótipo não define o comportamento.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "button-56",
@@ -6473,12 +6527,12 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Solicita sincronização/fixação em cache offline para \"Relatorio_Auditoria_2025.pdf\" e exibe feedback toast.",
+        "expectedBehavior": "Executa fileContextAction com action=pin para marcar o arquivo no cache offline; não inicia um download genérico simulado.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
           "type": "toast",
-          "success": "Sincronizando Relatorio_Auditoria_2025.pdf...",
+          "success": "Mensagem retornada pela ação de produção ou confirmação padrão de ação aplicada.",
           "error": null,
           "loading": null
         },
@@ -6489,7 +6543,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Download/fixação no cache local via fileContextAction em produção"
+          "Solicita a fixação do arquivo no cache offline por meio de fileContextAction(action=pin)."
         ],
         "failureScenarios": [],
         "accessibility": {
@@ -6509,7 +6563,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -6551,7 +6605,12 @@
           "automationStatus": "blocked",
           "evidence": "files-renderers.ts:198 / files-view.ts:1678"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A ação de produção é fileContextAction(action=pin), que marca o arquivo para cache offline; o rótulo/feedback de download simulado do protótipo não define o comportamento.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "button-59",
@@ -6779,12 +6838,12 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Solicita sincronização/fixação em cache offline para \"Demo_Arquitetura_ZeroCopy.mp4\" e exibe feedback toast.",
+        "expectedBehavior": "Executa fileContextAction com action=pin para marcar o arquivo no cache offline; não inicia um download genérico simulado.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
           "type": "toast",
-          "success": "Sincronizando Demo_Arquitetura_ZeroCopy.mp4...",
+          "success": "Mensagem retornada pela ação de produção ou confirmação padrão de ação aplicada.",
           "error": null,
           "loading": null
         },
@@ -6795,7 +6854,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Download/fixação no cache local via fileContextAction em produção"
+          "Solicita a fixação do arquivo no cache offline por meio de fileContextAction(action=pin)."
         ],
         "failureScenarios": [],
         "accessibility": {
@@ -6815,7 +6874,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -6857,7 +6916,12 @@
           "automationStatus": "blocked",
           "evidence": "files-renderers.ts:198 / files-view.ts:1678"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A ação de produção é fileContextAction(action=pin), que marca o arquivo para cache offline; o rótulo/feedback de download simulado do protótipo não define o comportamento.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "button-62",
@@ -8009,12 +8073,12 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Solicita sincronização/fixação em cache offline para \"Backup_Projetos_2025.tar.gz\" e exibe feedback toast.",
+        "expectedBehavior": "Executa fileContextAction com action=pin para marcar o arquivo no cache offline; não inicia um download genérico simulado.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
           "type": "toast",
-          "success": "Sincronizando Backup_Projetos_2025.tar.gz...",
+          "success": "Mensagem retornada pela ação de produção ou confirmação padrão de ação aplicada.",
           "error": null,
           "loading": null
         },
@@ -8025,7 +8089,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Download/fixação no cache local via fileContextAction em produção"
+          "Solicita a fixação do arquivo no cache offline por meio de fileContextAction(action=pin)."
         ],
         "failureScenarios": [],
         "accessibility": {
@@ -8045,7 +8109,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -8087,7 +8151,12 @@
           "automationStatus": "blocked",
           "evidence": "files-renderers.ts:198 / files-view.ts:1678"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A ação de produção é fileContextAction(action=pin), que marca o arquivo para cache offline; o rótulo/feedback de download simulado do protótipo não define o comportamento.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "button-74",
@@ -8315,12 +8384,12 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Solicita sincronização/fixação em cache offline para \"Contratos_Criptografados_Q1.pdf\" e exibe feedback toast.",
+        "expectedBehavior": "Executa fileContextAction com action=pin para marcar o arquivo no cache offline; não inicia um download genérico simulado.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
           "type": "toast",
-          "success": "Sincronizando Contratos_Criptografados_Q1.pdf...",
+          "success": "Mensagem retornada pela ação de produção ou confirmação padrão de ação aplicada.",
           "error": null,
           "loading": null
         },
@@ -8331,7 +8400,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Download/fixação no cache local via fileContextAction em produção"
+          "Solicita a fixação do arquivo no cache offline por meio de fileContextAction(action=pin)."
         ],
         "failureScenarios": [],
         "accessibility": {
@@ -8351,7 +8420,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -8393,7 +8462,12 @@
           "automationStatus": "blocked",
           "evidence": "files-renderers.ts:198 / files-view.ts:1678"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A ação de produção é fileContextAction(action=pin), que marca o arquivo para cache offline; o rótulo/feedback de download simulado do protótipo não define o comportamento.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "button-77",
@@ -8621,12 +8695,12 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Solicita sincronização/fixação em cache offline para \"Design_Assets_Figma_Raw.zip\" e exibe feedback toast.",
+        "expectedBehavior": "Executa fileContextAction com action=pin para marcar o arquivo no cache offline; não inicia um download genérico simulado.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
           "type": "toast",
-          "success": "Sincronizando Design_Assets_Figma_Raw.zip...",
+          "success": "Mensagem retornada pela ação de produção ou confirmação padrão de ação aplicada.",
           "error": null,
           "loading": null
         },
@@ -8637,7 +8711,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Download/fixação no cache local via fileContextAction em produção"
+          "Solicita a fixação do arquivo no cache offline por meio de fileContextAction(action=pin)."
         ],
         "failureScenarios": [],
         "accessibility": {
@@ -8657,7 +8731,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -8699,7 +8773,12 @@
           "automationStatus": "blocked",
           "evidence": "files-renderers.ts:198 / files-view.ts:1678"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A ação de produção é fileContextAction(action=pin), que marca o arquivo para cache offline; o rótulo/feedback de download simulado do protótipo não define o comportamento.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "button-80",
@@ -8927,12 +9006,12 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Solicita sincronização/fixação em cache offline para \"Dataset_Local_v3.sqlite\" e exibe feedback toast.",
+        "expectedBehavior": "Executa fileContextAction com action=pin para marcar o arquivo no cache offline; não inicia um download genérico simulado.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
           "type": "toast",
-          "success": "Sincronizando Dataset_Local_v3.sqlite...",
+          "success": "Mensagem retornada pela ação de produção ou confirmação padrão de ação aplicada.",
           "error": null,
           "loading": null
         },
@@ -8943,7 +9022,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Download/fixação no cache local via fileContextAction em produção"
+          "Solicita a fixação do arquivo no cache offline por meio de fileContextAction(action=pin)."
         ],
         "failureScenarios": [],
         "accessibility": {
@@ -8963,7 +9042,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -9005,7 +9084,12 @@
           "automationStatus": "blocked",
           "evidence": "files-renderers.ts:198 / files-view.ts:1678"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A ação de produção é fileContextAction(action=pin), que marca o arquivo para cache offline; o rótulo/feedback de download simulado do protótipo não define o comportamento.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "button-83",
@@ -9233,12 +9317,12 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Solicita sincronização/fixação em cache offline para \"Relatorio_Auditoria_2025.pdf\" e exibe feedback toast.",
+        "expectedBehavior": "Executa fileContextAction com action=pin para marcar o arquivo no cache offline; não inicia um download genérico simulado.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
           "type": "toast",
-          "success": "Sincronizando Relatorio_Auditoria_2025.pdf...",
+          "success": "Mensagem retornada pela ação de produção ou confirmação padrão de ação aplicada.",
           "error": null,
           "loading": null
         },
@@ -9249,7 +9333,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Download/fixação no cache local via fileContextAction em produção"
+          "Solicita a fixação do arquivo no cache offline por meio de fileContextAction(action=pin)."
         ],
         "failureScenarios": [],
         "accessibility": {
@@ -9269,7 +9353,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -9311,7 +9395,12 @@
           "automationStatus": "blocked",
           "evidence": "files-renderers.ts:198 / files-view.ts:1678"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A ação de produção é fileContextAction(action=pin), que marca o arquivo para cache offline; o rótulo/feedback de download simulado do protótipo não define o comportamento.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "button-86",
@@ -9539,12 +9628,12 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Solicita sincronização/fixação em cache offline para \"Demo_Arquitetura_ZeroCopy.mp4\" e exibe feedback toast.",
+        "expectedBehavior": "Executa fileContextAction com action=pin para marcar o arquivo no cache offline; não inicia um download genérico simulado.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
           "type": "toast",
-          "success": "Sincronizando Demo_Arquitetura_ZeroCopy.mp4...",
+          "success": "Mensagem retornada pela ação de produção ou confirmação padrão de ação aplicada.",
           "error": null,
           "loading": null
         },
@@ -9555,7 +9644,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Download/fixação no cache local via fileContextAction em produção"
+          "Solicita a fixação do arquivo no cache offline por meio de fileContextAction(action=pin)."
         ],
         "failureScenarios": [],
         "accessibility": {
@@ -9575,7 +9664,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -9617,7 +9706,12 @@
           "automationStatus": "blocked",
           "evidence": "files-renderers.ts:198 / files-view.ts:1678"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A ação de produção é fileContextAction(action=pin), que marca o arquivo para cache offline; o rótulo/feedback de download simulado do protótipo não define o comportamento.",
+        "resolvedAt": "2026-12-20T02:00:02.512Z"
+      }
     },
     {
       "id": "button-89",

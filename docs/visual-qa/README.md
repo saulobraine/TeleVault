@@ -1,66 +1,57 @@
-# QA visual do TeleVault
+# QA visual e funcional do TeleVault
 
-## Objetivo
+## Objetivo e proveniência
 
-Validar separadamente:
-- renderização das telas no Chromium;
-- tokens CSS computados;
-- comparação com referências aprovadas do Google Stitch;
-- integridade e atualidade das evidências consumidas pelo QA.
+Os 14 protótipos versionados em `apps/desktop/prototypes/` são a referência visual local. Seus `actions.json` documentam os controles, especificações, evidências, mapeamentos de produção e casos de teste.
 
-Uma execução sem referências não é uma aprovação.
+**Importante:** as referências PNG geradas pelo pipeline são renderizações locais dos HTMLs dos protótipos. Não são exportações oficiais do Google Stitch. A paridade atual mede consistência com essas fontes locais, não homologação contra PNGs oficiais do Stitch.
 
 ## Comandos
 
 Executar a partir de `apps/desktop`:
 
 ```bash
+npm run reconcile:prototypes
+npm run validate:prototypes
+npm run prototype:visual
 npm run visual
 npm run tokens
 npm run parity
 npm run qa
 npm run check
+npm run check:tests
+npm run test:qa
 ```
 
-- `visual`: compila o renderer, captura as nove telas e grava `.visual/manifest.json` e PNGs.
-- `tokens`: compila o renderer e mede os estilos computados em Chromium. A medição atual usa valores provisórios de uma referência legada; não homologa a paridade com o projeto Stitch ativo.
-- `parity`: compara as sete telas com pares configurados em `scripts/visual-compare.js`. Exige duas regiões por tela. Referência ausente, captura ausente, dimensões incompatíveis ou cobertura incompleta resultam em `BLOCKED` e código de saída diferente de zero.
-- `qa`: consome os relatórios e bloqueia ausência, corrupção, baseline não verificada ou evidência de paridade desatualizada.
+- `reconcile:prototypes`: aplica apenas reconciliações explícitas com evidência de produção. É idempotente e não altera especificações inferidas/desconhecidas.
+- `validate:prototypes`: valida os 14 inventários, IDs, maturidade, evidências, mapeamentos e cobertura de casos de teste.
+- `prototype:visual`: renderiza os 14 HTMLs em Chromium a 1280px e grava referências locais em `.visual/prototype-reference/`.
+- `visual`: captura 17 telas/estados do renderer, incluindo os estados Drive Sync.
+- `tokens`: compara 252 valores computados contra os nove protótipos principais.
+- `parity`: compara 38 regiões obrigatórias em 14 telas/estados contra as referências HTML locais.
+- `qa`: executa 22 gates estáticos e consome relatórios recentes de captura, tokens, paridade e inventário.
+- `check:tests`, `test:prototypes`, `test:visual-qa` e `test:qa`: verificam e executam a suíte QA escrita em TypeScript.
 
-## Evidências
+## Estado atual
 
-- Capturas do aplicativo e relatórios gerados ficam em `apps/desktop/.visual/` e não devem ser versionados.
-- Referências aprovadas do Stitch ficam em `apps/desktop/.visual/stitch/` e podem ser versionadas.
-- Cada referência deve ter origem, tela, ID do projeto/tela Stitch, data de exportação e resolução documentadas em `stitch/manifest.json`.
-- Um render local de HTML exportado não deve ser rotulado como screenshot oficial do Stitch. Identifique a origem no manifesto.
+- Inventário: 14 telas, 421 controles e 424 casos de teste.
+- Mapeamento: nenhum controle sem código ou disposição explícita justificada.
+- Cobertura: nenhum controle sem caso de teste ou justificativa; todos os casos têm assertions e pré-condições.
+- Reconciliação: 63 divergências/semânticas resolvidas usando o comportamento do renderer como fonte funcional, incluindo três switches da tela Opções identificados nos controles de produção.
+- Especificações: 353 confirmadas, 67 parciais e 1 pendente de decisão de produto.
+- Captura: 17/17 estados visíveis, sem erros de console/renderer.
+- Tokens: 252/252 conformes com os protótipos HTML locais.
+- Paridade: 38/38 regiões aprovadas.
 
-Nomes de arquivos esperados atualmente pelo comparador:
+O gate G19 permanece bloqueado por uma especificação não resolvida: o link de ajuda de 2FA não tem destino/modal implementado no protótipo e está ausente em produção. A finalidade ainda exige decisão de produto; não inventar URL ou fluxo.
 
-```text
-unidade-montada.png
-entrar-no-telegram.png
-sincronizar.png
-registro.png
-auditoria.png
-transferencias.png
-arquivos-no-drive.png
-```
+## Política de aprovação
 
-Os diálogos A/B/C são registrados como pendências opcionais até que existam capturas do aplicativo e referências aprovadas correspondentes.
-
-## Estado da baseline
-
-O projeto legado `3707174131632711961` não foi recuperado na sondagem documentada em 09/12/2026. O projeto candidato `10655410111563220920` precisa ser confirmado como fonte oficial antes de homologar cores, tipografia e espaçamentos.
-
-Por isso:
-- `token-conformance.js` informa `baselineVerified: false`;
-- o gate G17 permanece reprovado até a baseline ser conferida com o projeto ativo;
-- o gate G18 permanece reprovado enquanto os pares de referência não existirem e forem comparados;
-- não se deve alterar o status de baseline verificada apenas para liberar o CI.
-
-## Política de falha
-
-- `0` regiões comparadas nunca é PASS.
-- Relatórios antigos são invalidados antes de uma nova captura/medição/comparação.
-- A data do relatório de paridade deve ser posterior à última alteração das imagens de entrada.
-- Falha no Chromium, PNG inválido ou evidência ausente deve deixar o gate em estado bloqueado/reprovado.
+- Ausência de referência, captura, dimensão, estado ou cobertura resulta em `BLOCKED`.
+- Divergência acima da tolerância resulta em `FAIL`.
+- Relatórios antigos não podem ser reutilizados como aprovação.
+- Zero regiões comparadas nunca é PASS.
+- Não aumentar tolerâncias apenas para liberar o pipeline.
+- Não editar referências para fazer o aplicativo passar.
+- Não classificar como `ready` um teste associado a especificação `conflict`, `unknown` ou `inferred`.
+- Não alterar a maturidade de uma especificação sem evidência rastreável.

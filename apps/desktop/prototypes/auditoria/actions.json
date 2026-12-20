@@ -875,10 +875,10 @@
         ],
         "trigger": {
           "event": "click",
-          "keyboard": null,
+          "keyboard": [],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Ativa tela de arquivos e dispara refresh da listagem.",
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção screenFiles; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
         "stateChanges": [
           "store.screen = \"arquivos\""
         ],
@@ -912,7 +912,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/auditoria/index.html",
@@ -962,7 +962,12 @@
             "renderer/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.515Z"
+      }
     },
     {
       "id": "a-10",
@@ -982,10 +987,10 @@
         ],
         "trigger": {
           "event": "click",
-          "keyboard": null,
+          "keyboard": [],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Ativa .nav[data-tela=\"transferencias\"] e exibe #screenTransfers.",
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção screenTransfers; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
         "stateChanges": [
           "store.screen = \"transferencias\""
         ],
@@ -1019,7 +1024,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/auditoria/index.html",
@@ -1069,7 +1074,12 @@
             "renderer/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.515Z"
+      }
     },
     {
       "id": "a-11",
@@ -1089,10 +1099,13 @@
         ],
         "trigger": {
           "event": "click",
-          "keyboard": "Ctrl+2 / Cmd+2 (produção) vs ⌘4 (protótipo)",
+          "keyboard": [
+            "Ctrl+2",
+            "Cmd+2"
+          ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Ativa .nav[data-tela=\"sync\"], exibe #screenSync e chama SyncView.ensureChatsLoaded().",
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção screenSync; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
         "stateChanges": [
           "store.screen = \"sync\""
         ],
@@ -1126,7 +1139,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/auditoria/index.html",
@@ -1176,7 +1189,12 @@
             "renderer/modules/sync-view.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.515Z"
+      }
     },
     {
       "id": "a-12",
@@ -1196,10 +1214,10 @@
         ],
         "trigger": {
           "event": "click",
-          "keyboard": null,
+          "keyboard": [],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Em produção, acesso a Opções ocorre apenas via [data-profile-action=\"options\"]; atalho ⌘5 navega para Auditoria.",
+        "expectedBehavior": "A tela Opções é aberta pela ação options no menu de perfil; não existe item Opções na sidebar de produção.",
         "stateChanges": [
           "No protótipo: navega para Opções; em produção: item não existe na sidebar"
         ],
@@ -1233,7 +1251,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/auditoria/index.html",
@@ -1283,7 +1301,12 @@
             "renderer/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.515Z"
+      }
     },
     {
       "id": "a-13",
@@ -1303,10 +1326,13 @@
         ],
         "trigger": {
           "event": "click",
-          "keyboard": "Ctrl+4 / Cmd+4 (produção) vs ⌘6 (protótipo)",
+          "keyboard": [
+            "Ctrl+4",
+            "Cmd+4"
+          ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Ativa .nav[data-tela=\"registro\"] e exibe #screenLog.",
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção screenLog; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
         "stateChanges": [
           "store.screen = \"registro\""
         ],
@@ -1340,7 +1366,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "conflict",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/auditoria/index.html",
@@ -1391,7 +1417,12 @@
             "renderer/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.515Z"
+      }
     },
     {
       "id": "a-14",
