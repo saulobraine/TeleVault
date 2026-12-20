@@ -47,6 +47,9 @@ export async function sendFileWithRandomId(
     message: typeof options.caption === 'string' ? options.caption : '',
     randomId: bigInt(randomId),
   });
+  const onPublicationState = options.onPublicationState as ((status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>) | undefined;
+  // Persist 'sending' before bytes of the RPC are handed to the transport.
+  if (onPublicationState) await onPublicationState('sending');
   let result: unknown;
   try {
     result = await client.invoke(request);
@@ -54,12 +57,18 @@ export async function sendFileWithRandomId(
     if (!response || typeof response !== 'object' || !('id' in response)) {
       throw new Error('Telegram não retornou a mensagem publicada.');
     }
+    const msgId = Number((response as { id: unknown }).id);
+    if (!Number.isSafeInteger(msgId) || msgId <= 0) {
+      throw new Error('Telegram retornou um ID de mensagem inválido após SendMedia.');
+    }
+    if (onPublicationState) await onPublicationState('confirmed', msgId);
     return response as Api.Message;
   } catch (error) {
     // Once SendMedia has been invoked, even a local response-decoding failure
     // cannot prove that Telegram did not commit the message.
     const ambiguous = error instanceof Error ? error : new Error(String(error));
     Object.assign(ambiguous, { isMediaCommitAmbiguous: true, randomId });
+    if (onPublicationState) await onPublicationState('unknown').catch(() => {});
     throw ambiguous;
   }
 }

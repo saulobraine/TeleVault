@@ -21,6 +21,18 @@ export interface PendingPublicationOwner {
   ownerId: string;
 }
 
+export type PublicationJournalStatus = 'prepared' | 'sending' | 'unknown' | 'confirmed' | 'committed';
+
+export interface PublicationJournalState {
+  status: PublicationJournalStatus;
+  partIndex: number;
+  randomId: string;
+  ownerId: string;
+  msgId?: number;
+}
+
+const activeOperationLocks = new Set<string>();
+
 export interface UploadCheckpoint {
   v: number;
   /** 0 = legacy sendFile without durable randomId; 1 = explicit SendMedia identity. */
@@ -34,6 +46,7 @@ export interface UploadCheckpoint {
   ref: ChatRef | null;
   parts: CheckpointPart[];
   pendingPublication?: PendingPublicationOwner;
+  publicationState?: PublicationJournalState;
 }
 
 /** Local upload characteristics checked before resuming an existing checkpoint. */
@@ -94,6 +107,24 @@ function parsePartsList(rawParts: unknown): CheckpointPart[] | null {
   return parsed;
 }
 
+function parsePublicationState(raw: unknown): PublicationJournalState | null {
+  if (!isPlainRecord(raw)) return null;
+  const statuses: PublicationJournalStatus[] = ['prepared', 'sending', 'unknown', 'confirmed', 'committed'];
+  if (!statuses.includes(raw.status as PublicationJournalStatus)) return null;
+  if (!Number.isSafeInteger(raw.partIndex) || (raw.partIndex as number) < 0) return null;
+  if (typeof raw.randomId !== 'string' || !/^[1-9][0-9]*$/.test(raw.randomId) || BigInt(raw.randomId) >= (1n << 63n)) return null;
+  if (typeof raw.ownerId !== 'string' || !raw.ownerId.trim() || raw.ownerId.length > 128) return null;
+  if (raw.msgId !== undefined && (!Number.isSafeInteger(raw.msgId) || (raw.msgId as number) <= 0)) return null;
+  if (raw.status === 'confirmed' && raw.msgId === undefined) return null;
+  return {
+    status: raw.status as PublicationJournalStatus,
+    partIndex: raw.partIndex as number,
+    randomId: raw.randomId,
+    ownerId: raw.ownerId,
+    ...(raw.msgId !== undefined ? { msgId: raw.msgId as number } : {}),
+  };
+}
+
 function parsePendingPublication(raw: unknown): PendingPublicationOwner | null {
   if (!isPlainRecord(raw)) return null;
   if (!Number.isSafeInteger(raw.partIndex) || (raw.partIndex as number) < 0) return null;
@@ -114,6 +145,13 @@ function parseCheckpoint(raw: unknown): UploadCheckpoint | null {
   if (publicationVersion !== 0 && publicationVersion !== 1) return null;
   const pendingPublication = raw.pendingPublication === undefined ? undefined : parsePendingPublication(raw.pendingPublication);
   if (raw.pendingPublication !== undefined && (!pendingPublication || pendingPublication.partIndex !== parts.length)) return null;
+  const publicationState = raw.publicationState === undefined ? undefined : parsePublicationState(raw.publicationState);
+  if (raw.publicationState !== undefined && !publicationState) return null;
+  if (publicationState && publicationState.status !== 'committed' && publicationState.partIndex !== parts.length) return null;
+  if (publicationState && publicationState.status !== 'committed') {
+    if (!pendingPublication || pendingPublication.partIndex !== publicationState.partIndex || pendingPublication.ownerId !== publicationState.ownerId) return null;
+  }
+  if (publicationState?.status === 'committed' && (publicationState.partIndex !== parts.length - 1 || pendingPublication)) return null;
   return {
     v: 1,
     publicationVersion: publicationVersion as number,
@@ -131,6 +169,7 @@ function parseCheckpoint(raw: unknown): UploadCheckpoint | null {
     ref: parseChatRef(raw.ref),
     parts,
     ...(pendingPublication ? { pendingPublication } : {}),
+    ...(publicationState ? { publicationState } : {}),
   };
 }
 
@@ -164,6 +203,7 @@ function serializeCheckpoint(cp: UploadCheckpoint): UploadCheckpoint {
     ref: cp.ref ?? null,
     parts: cp.parts.map(serializePart),
     ...(cp.pendingPublication ? { pendingPublication: { ...cp.pendingPublication } } : {}),
+    ...(cp.publicationState ? { publicationState: { ...cp.publicationState } } : {}),
   };
 }
 
@@ -209,6 +249,21 @@ export class UploadCheckpointStore {
 
   filePathFor(reqPath: string): string {
     return path.join(this.checkpointDir, `${sha256Hex(reqPath)}.json`);
+  }
+
+  /** Fail closed when another PUT for the same checkpoint is already active in this process. */
+  tryAcquireOperationLock(reqPath: string): () => void {
+    const key = path.resolve(this.filePathFor(reqPath));
+    if (activeOperationLocks.has(key)) {
+      throw Object.assign(new Error(`Já existe uma publicação ativa para ${reqPath}.`), { code: 'EUPLOADINPROGRESS' });
+    }
+    activeOperationLocks.add(key);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      activeOperationLocks.delete(key);
+    };
   }
 
   async load(reqPath: string): Promise<UploadCheckpoint | null> {

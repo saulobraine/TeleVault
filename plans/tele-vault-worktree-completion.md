@@ -2,8 +2,8 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `a493263`
-Estado: Em execução; F0 concluída, F1–F7 em andamento ou planejadas.
+HEAD de referência: `4bce3ca` (pré-implementação desta rodada)
+Estado: Em execução; journal por parte e proteção concorrente same-process implementados, validação remota e lock multi-processo pendentes.
 
 ## Objetivo
 
@@ -35,7 +35,7 @@ Concluir o worktree com segurança de upload Telegram/MTProto, retomada após fa
 
 Separar upload de bytes (partes MTProto, fingerprint, checkpoint) da publicação da mídia (`messages.SendMedia` com `randomId` determinístico e persistido).
 
-Fluxo implementado para PUT: `UploadParts → ValidateCheckpoint → PersistCheckpoint(fileId) → SendMedia(randomId(fileId, partIndex)) → PersistRemoteMessage → CommitIndex → ClearCheckpoint`. Para backup do índice, a identidade é derivada de peer, mensagem anterior, nome/caption e hash do payload.
+Fluxo implementado para PUT: `UploadParts → ValidateCheckpoint → PersistCheckpoint(fileId) → prepared → sending → SendMedia(randomId) → confirmed(msgId) → committed(part checkpoint) → CommitIndex → ClearCheckpoint`. Em crash após `confirmed`, o `msgId` é promovido para a lista de partes sem novo RPC. Estados `sending/unknown` retomam com o mesmo `randomId`. Para backup do índice, a identidade é derivada de peer, mensagem anterior, nome/caption e hash do payload.
 
 GramJS `sendFile` não expõe `randomId`; o adaptador usa `_fileToMedia` e constrói `Api.messages.SendMedia` explicitamente. Não declarar exactly-once como provado: a construção TL e a persistência/reutilização do ID foram testadas localmente, mas a deduplicação remota precisa de teste em canal Telegram isolado. Não enviar com ID novo após resultado ambíguo.
 ## Fases
@@ -53,11 +53,13 @@ Aceite: baseline reproduzível e inventário completo.
 - [x] Reutilizar o mesmo ID após falha ambígua e restart; não apagar testemunha em cancelamento ambíguo.
 - [x] Identidade de backup de índice derivada de peer, `oldMsgId` e hash lógico do JSON; retries cifrados com IV novo mantêm o mesmo ID.
 - [x] Persistir `pendingPublication.ownerId` junto da parte pendente antes do RPC; retries retomam na mesma conta Telegram. Backup de índice fixa a conta `primary`.
-- [ ] Expandir para estados explícitos `prepared`, `sending`, `confirmed`, `unknown`, `committed` e política de reconciliação; o checkpoint atual cobre o risco de reenvio, mas não é um journal de estados completo.
+- [x] Journal explícito por parte com estados `prepared`, `sending`, `unknown`, `confirmed`, `committed`; cada transição é persistida antes/depois do RPC conforme o limite de confirmação.
+- [x] Recuperar estado `confirmed` após crash: promover o `msgId` confirmado para a lista de partes e persistir `committed` sem novo SendMedia.
 - [x] Testar corrupção do checkpoint: `ECHECKPOINTCORRUPT` falha fechado; `ENOENT` é a única condição tratada como checkpoint ausente.
 - [x] Checkpoints legados incompletos sem `publicationVersion` são bloqueados (`ELEGACY_PUBLICATION_UNKNOWN`) para não repetir uma parte de resultado desconhecido.
-- [ ] Testar limpeza/reconciliação após commit confirmado.
-Aceite parcial: identidade estável é persistida e reusada; journal de estados/reconciliação ainda pendente.
+- [x] Limpar checkpoint após commit do índice (`removeCheckpointBestEffort` existente); o estado `committed` da parte permanece até o commit do índice.
+- [ ] Cobrir crash do processo exatamente entre o commit do índice e a remoção do checkpoint em teste dedicado.
+Aceite parcial: estados e recuperação do `msgId` confirmado estão implementados; crash entre commit do índice e remoção do checkpoint, lock multi-processo e prova remota do `randomId` permanecem pendentes.
 
 ### F2 — Publicação idempotente
 - [x] Adaptador explícito `_fileToMedia → messages.SendMedia(randomId)`; GramJS `long` validado com `big-integer`.
@@ -69,9 +71,11 @@ Aceite parcial: identidade estável é persistida e reusada; journal de estados/
 - [x] Preservar a testemunha em cancelamento ambíguo e verificar cancelamento antes de iniciar RPC após espera de lane.
 - [x] Backup de índice usa ID estável derivado do payload e contexto de publicação.
 - [x] Testar `InputFile` e `InputFileBig`; teste de construção de `messages.SendMedia` verifica `randomId` serializável.
-- [ ] Testar `CustomFile` e concorrência real da mesma operação.
+- [x] Testar `CustomFile`.
+- [x] Serializar PUTs concorrentes do mesmo caminho no processo; a segunda tentativa falha fechada com `EUPLOADINPROGRESS` antes de alcançar Telegram.
+- [ ] Coordenar lock entre processos distintos; o lock atual é deliberadamente process-local.
 - [ ] Validar deduplicação remota em sessão/canal Telegram isolado; sem isso, não declarar exactly-once.
-Aceite parcial: mesmo ID em retries/restarts simulados; confirmação remota ainda pendente.
+Aceite parcial: mesmo ID em retries/restarts simulados e exclusão concorrente same-process; confirmação remota e coordenação entre processos ainda pendentes.
 
 ### F3 — Recuperação e conectividade
 - [x] Revisar retries de partes e publicação separadamente.
@@ -87,14 +91,15 @@ Aceite: retomada previsível, sem sucesso falso ou reenvio cego; logs diagnostic
 ### F4 — Integração e testes
 - [x] Testes unitários determinísticos para identidade, adaptador, resultado ambíguo e checkpoint corrompido.
 - [x] Integração local com GramJS TL fake e restart simulado com diretório persistente.
-- [ ] Concorrência: duas tentativas da mesma operação não publicam duas vezes.
+- [x] Concorrência no mesmo processo: duas tentativas do mesmo caminho não publicam em paralelo; a segunda falha fechada antes do RPC.
+- [ ] Concorrência entre processos distintos permanece pendente (lock process-local).
 - [ ] Teste real em sessão Telegram isolada/canal de teste; credenciais fora do chat.
 - [x] Testes existentes validam SHA-256/fingerprint após retomada; falta teste real end-to-end do `SendMedia(randomId)`.
 - [x] Não usar perfil pessoal nem registrar SyncRoot real.
 Aceite: testes passam; teste real confirma integridade/ausência de duplicação ou limitação é bloqueio explícito.
 
 ### F5 — CFAPI, QA e desktop
-- [x] Suíte completa com concorrência 4: 1.829 PASS / 0 FAIL / 3 SKIP (99,1s).
+- [x] Suíte completa com concorrência 4: 1.832 PASS / 0 FAIL / 3 SKIP (90,8s).
 - [ ] Dois E2E CFAPI somente com isolamento e pré-requisitos confirmados; os três skips incluem E2E gated por ambiente.
 - [ ] Smoke rclone/WebDAV dedicado.
 - [x] G18 ficou N/A sem frames/regiões Stitch reais; não foi promovido a PASS.
@@ -113,11 +118,12 @@ Aceite: build reproduzível, runtime limpo e riscos restantes explícitos.
 
 ### F7 — Revisão e entrega
 - [x] Revisar diff integral, arquivos gerados, EOL e ignorados; normalizar EOL para evitar churn.
-- [x] Rodar `npm run check`, `npm run compile`, suíte (1.829/0/3), QA estático (17/0/1 N/A), pack e `git diff --check`; auditoria reutiliza baseline F0. Smoke Telegram/CFAPI real continua pendente.
+- [x] Rodar `npm run check`, `npm run compile`, suíte (1.832/0/3; 90,8s), QA estático (17/0/1 N/A), pack e `git diff --check`; auditoria reutiliza baseline F0. Smoke Telegram/CFAPI real continua pendente.
 - [x] Atualizar este plano com evidências e estado de cada requisito.
 - [x] Commits Conventional Commits pequenos após gates; stage explícito.
 - [x] Confirmar status, branch, HEAD e histórico; árvore limpa.
-- [ ] Sem push/merge/PR sem autorização.
+- [x] Sem push/merge/PR realizados.
+- [x] Sem push/merge/PR sem autorização; nenhuma operação remota executada.
 Aceite final: requisitos críticos concluídos, árvore limpa, commits rastreáveis e limitações declaradas.
 
 ## Matriz de aceitação
@@ -125,7 +131,8 @@ Aceite final: requisitos críticos concluídos, árvore limpa, commits rastreáv
 | ID | Cenário | Resultado |
 |---|---|---|
 | PUB-01 | Telegram aceita SendMedia e resposta se perde | Sem segunda mensagem |
-| PUB-02 | Crash após envio, antes da confirmação local | Journal recuperável; mesmo ID |
+| PUB-02 | Crash após envio, antes da confirmação local | `sending/unknown` recuperável; mesmo ID |
+| PUB-02b | Crash após resposta confirmada, antes do commit local da parte | Promove `msgId` confirmado para checkpoint sem novo SendMedia |
 | PUB-03 | Restart e retry | Mesma identidade persistida |
 | PUB-04 | Fallback paralelo | Mesma política idempotente |
 | PUB-05 | Owner falha ambiguamente | Sem trocar para primary e duplicar |
@@ -149,14 +156,14 @@ Aceite final: requisitos críticos concluídos, árvore limpa, commits rastreáv
 | Fase | Estado | Evidência |
 |---|---|---|
 | F0 — Baseline | Completed | `npm run check` PASS; `npm test` PASS em repetição integral: 1.812 PASS / 0 FAIL / 3 SKIP (93,2s). Primeira execução terminou exit=1 sem falha persistente reproduzida; repetição completa passou. QA estático: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch). Auditoria runtime: 0 vulnerabilidades; auditoria completa: 23 moderate / 2 high (npm/tar). `_sendMedia` e dois caminhos `sendFile` mapeados; GramJS `sendFile` não expõe `randomId`. |
-| F1 — Journal/identidade | Partial | Checkpoint atômico salvo antes do primeiro `SendMedia`; `randomId` derivado de `fileId + partIndex`, reutilizado após falha ambígua/restart; cancelamento ambíguo preserva checkpoint. Checkpoint corrompido falha fechado (`ECHECKPOINTCORRUPT`); checkpoint legado incompleto sem identidade bloqueia retry (`ELEGACY_PUBLICATION_UNKNOWN`). Backup de índice deriva ID de peer + mensagem anterior + nome/caption + SHA-256 do payload. Estados explícitos/reconciliação ainda pendentes. |
-| F2 — Publicação idempotente | Implemented-not-validated | Adaptador `_fileToMedia → Api.messages.SendMedia(randomId)` integrado em primary/bots; fallback usa `_sendMedia`; erros após invoke marcados ambíguos. Testes locais `send-media-random-id` (5/5, InputFile/InputFileBig/CustomFile), `put-publication-intent` (2/2, owner persistido e legado bloqueado), `index-backup-publication-id` (2/2, primary fixo), `p0-send-media-transient-error-text` (6/6), `p0-upload-ambiguous-owner` (2/2), `bot-pool-preferred-owner` (3/3). Falta concorrência de mesma operação e confirmar deduplicação remota em Telegram real. |
+| F1 — Journal/identidade | Partial | Checkpoint atômico e journal por parte (`prepared/sending/unknown/confirmed/committed`); `randomId` derivado de `fileId + partIndex`; `confirmed` recupera `msgId` após crash sem novo SendMedia; lock do mesmo caminho no processo evita corrida local. Checkpoint corrompido falha fechado; checkpoint legado incompleto bloqueia retry. Falta lock entre processos e teste dedicado do crash entre commit do índice e remoção do checkpoint. |
+| F2 — Publicação idempotente | Implemented-not-validated | Adaptador `_fileToMedia → Api.messages.SendMedia(randomId)` integrado em primary/bots; callbacks persistem `sending/unknown/confirmed`; IDs inválidos rejeitados; resultado ambíguo preserva testemunha. Testes `send-media-random-id` (6/6), `put-publication-intent` (4/4, retry, confirmed-crash recovery, concorrência), `index-backup-publication-id` (2/2), `p0-send-media-transient-error-text` (6/6), `p0-upload-ambiguous-owner` (2/2), `bot-pool-preferred-owner` (3/3). Falta confirmar deduplicação remota em Telegram real. |
 | F3 — Recuperação/conectividade | Partial | Checkpoint persistido antes da publicação, mesma identidade em retry/restart simulado, validação de partes remotas e cancelamento rechecado após `channelFor`/preparação. Monitor geral de conectividade permanece isolado no worktree `network-connectivity-resilience`. |
-| F4 — Integração | Partial | 1.829 testes PASS / 0 FAIL / 3 SKIP (99,1s); `send-media-random-id` cobre InputFile/InputFileBig/CustomFile; crash/restart, owner fixo e falha ambígua simulados. Falta concorrência real de duas tentativas e teste com Telegram real isolado. |
-| F5 — CFAPI/QA | Partial | `npm --workspace=apps/desktop run qa`: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch). E2E CFAPI continua SKIP por exigir `TELEVAULT_CFAPI_E2E=1` e SyncRoot Windows isolado. |
+| F4 — Integração | Partial | 1.832 testes PASS / 0 FAIL / 3 SKIP (90,8s); `send-media-random-id` cobre InputFile/InputFileBig/CustomFile e ordem dos estados; `put-publication-intent` cobre retry, confirmed-crash recovery e concorrência same-process. Falta teste com Telegram real isolado e lock multi-processo. |
+| F5 — CFAPI/QA | Partial | `npm test`: 1.832 PASS / 0 FAIL / 3 SKIP; QA: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch). E2E CFAPI continua SKIP por exigir `TELEVAULT_CFAPI_E2E=1` e SyncRoot Windows isolado; smoke rclone/WebDAV pendente. |
 | F6 — Segurança/release | Partial | `npm run pack` PASS em segunda execução; primeira execução teve ENOENT transitório ao renomear `electron.exe`, a repetição empacotou `TeleVault.exe` e aplicou Fuses. Auditoria completa baseline: 23 moderate / 2 high em dependências dev/build; runtime 0. |
-| F7 — Revisão/entrega | Partial | Commits `febb887`, `e31ec65`, `a493263`; branch `fix/test-suite-concurrency-default`, árvore limpa. `npm run check`, `npm run compile`, `npm test` (1.829/0/3; 99,1s), QA (17/0/1 N/A), `npm audit --omit=dev` (0 vulnerabilidades), `npm run pack` e `git diff --check` aprovados. Sem push/merge; validação remota Telegram/CFAPI continua fora do aceite desta rodada. |
+| F7 — Revisão/entrega | Partial | Commits anteriores mais esta rodada pendente de commit; branch `fix/test-suite-concurrency-default`. `npm run check`, `npm run compile`, `npm test` (1.832/0/3; 90,8s), QA (17/0/1 N/A), `npm run pack` e `git diff --check` aprovados. Sem push/merge; validação remota Telegram/CFAPI e lock multi-processo continuam fora do aceite desta rodada. |
 
 Estados permitidos: Completed, Partial, Blocked, Implemented-not-validated, Planned.
 
-**Próxima etapa:** testar concorrência de duas tentativas da mesma operação, executar validação remota em sessão/canal Telegram isolado (sem credenciais no chat) e completar F1 com estados `unknown/confirmed/committed` e reconciliação.
+**Próxima etapa:** validar `randomId` em sessão/canal Telegram isolado (sem credenciais no chat), implementar lock multi-processo com recuperação segura após crash e testar crash entre commit do índice e remoção do checkpoint.

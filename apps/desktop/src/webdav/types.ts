@@ -48,7 +48,8 @@ export interface WebdavStorage {
     waitIfPaused?: () => Promise<void>,
     randomId?: string,
     preferredOwnerId?: string,
-    onOwnerSelected?: (ownerId: string) => Promise<void>
+    onOwnerSelected?: (ownerId: string) => Promise<void>,
+    onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>
   ): Promise<{ msgId: number; size: number }>;
   deleteMessages(ids: number[], ref?: ChatRef | null): Promise<void>;
   messagesExist?(ref: ChatRef | null, ids: number[]): Promise<boolean[]>;
@@ -184,6 +185,7 @@ export interface PutState {
   wrappedKey: EncryptedEnvelope | null;
   /** Owner account durably selected for the next unconfirmed SendMedia. */
   pendingPublication?: { partIndex: number; ownerId: string };
+  publicationState?: { status: 'prepared' | 'sending' | 'unknown' | 'confirmed' | 'committed'; partIndex: number; randomId: string; ownerId: string; msgId?: number };
   startEpoch: number;
   partSizeMib: number;
   contentSha256: string;

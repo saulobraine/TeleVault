@@ -64,9 +64,9 @@ declare module './storage' {
     _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<void>;
     _runUploadWorker(ctx: UploadCtx): Promise<void>;
     _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
-    _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void, randomId?: string): Promise<TgMessage>;
+    _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void, randomId?: string, onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>): Promise<TgMessage>;
     _tryParallelUpload(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
-    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, randomId?: string, preferredOwnerId?: string, onOwnerSelected?: (ownerId: string) => Promise<void>): Promise<{ msgId: number; size: number }>;
+    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, randomId?: string, preferredOwnerId?: string, onOwnerSelected?: (ownerId: string) => Promise<void>, onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>): Promise<{ msgId: number; size: number }>;
   }
 }
 
@@ -424,6 +424,7 @@ TelegramStorage.prototype._sendMedia = async function (
   owner?: BotPoolEntry,
   onProgress?: (p: number, botName?: string) => void,
   randomId?: string,
+  onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>,
 ): Promise<TgMessage> {
   const pool = owner ? owner.pool : this._mediaPoolFor();
   const client = owner?.client ?? this.client;
@@ -434,7 +435,7 @@ TelegramStorage.prototype._sendMedia = async function (
       const mediaBytes = typeof (handle as { size?: unknown })?.size === 'number' ? (handle as { size: number }).size : 0;
       const msg = await pool.run(() => {
         if (isCancelled && isCancelled()) throw abortUploadError();
-        return client.sendFile(peer, { file: handle, caption, forceDocument: true, workers: pool.laneCount, progressCallback: onProgress ? (p: number) => onProgress(Number(p), owner?.name) : undefined, ...(randomId ? { randomId } : {}) });
+        return client.sendFile(peer, { file: handle, caption, forceDocument: true, workers: pool.laneCount, progressCallback: onProgress ? (p: number) => onProgress(Number(p), owner?.name) : undefined, ...(randomId ? { randomId } : {}), ...(onPublicationState ? { onPublicationState } : {}) });
       }, mediaBytes);
       pool.notifySuccess();
       if (attempt > 0) this.log(`[upload:media] concluida apos ${attempt + 1} tentativas`);
@@ -521,6 +522,7 @@ TelegramStorage.prototype.uploadFile = async function (
   randomId?: string,
   preferredOwnerId?: string,
   onOwnerSelected?: (ownerId: string) => Promise<void>,
+  onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>,
 ): Promise<{ msgId: number; size: number }> {
   if (waitIfPaused) await waitIfPaused();
   if (isCancelled && isCancelled()) throw abortUploadError();
@@ -552,9 +554,9 @@ TelegramStorage.prototype.uploadFile = async function (
     if (isCancelled && isCancelled()) throw abortUploadError();
     if (!handle) {
       const fallbackFile = new CustomFile(name, size, localPath);
-      return this._sendMedia(targetPeer, fallbackFile, cap, isCancelled, waitIfPaused, entry, onProgress, randomId);
+      return this._sendMedia(targetPeer, fallbackFile, cap, isCancelled, waitIfPaused, entry, onProgress, randomId, onPublicationState);
     }
-    return this._sendMedia(targetPeer, handle, cap, isCancelled, waitIfPaused, entry, onProgress, randomId);
+    return this._sendMedia(targetPeer, handle, cap, isCancelled, waitIfPaused, entry, onProgress, randomId, onPublicationState);
   };
 
   const tMedia = Date.now();

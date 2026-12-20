@@ -92,15 +92,35 @@ test('sendFileWithRandomId publica CustomFile via SaveFilePart e SendMedia com a
   assert.equal(capturedRequest.randomId.toString(), '1234567890123456791');
 });
 
+test('journal registra sending antes do invoke e confirmed somente após a resposta', async () => {
+  const inputFile = new Api.InputFile({ id: bigInt('789'), parts: 1, name: 'part.bin', md5Checksum: '' });
+  const states = [];
+  const client = {
+    getInputEntity: async (peer) => peer,
+    invoke: async () => { states.push('invoke'); return { updates: [] }; },
+    _getResponseMessage: () => ({ id: 87 }),
+  };
+  await sendFileWithRandomId(client, { channelId: bigInt('5') }, {
+    file: inputFile, forceDocument: true,
+    onPublicationState: async (status, msgId) => { states.push(status === 'confirmed' ? `${status}:${msgId}` : status); },
+  }, '1234567890123456792');
+  assert.deepEqual(states, ['sending', 'invoke', 'confirmed:87']);
+});
+
 test('SendMedia marca falha após invoke como resultado ambíguo', async () => {
   const inputFile = new Api.InputFile({ id: bigInt('456'), parts: 1, name: 'part.bin', md5Checksum: '' });
+  const states = [];
   const client = {
     getInputEntity: async (peer) => peer,
     invoke: async () => { throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }); },
     _getResponseMessage: () => ({ id: 1 }),
   };
   await assert.rejects(
-    sendFileWithRandomId(client, { channelId: bigInt('5') }, { file: inputFile, forceDocument: true }, '1234567890123456789'),
+    sendFileWithRandomId(client, { channelId: bigInt('5') }, {
+      file: inputFile, forceDocument: true,
+      onPublicationState: async (status) => { states.push(status); },
+    }, '1234567890123456789'),
     (error) => error.isMediaCommitAmbiguous === true && error.randomId === '1234567890123456789',
   );
+  assert.deepEqual(states, ['sending', 'unknown']);
 });

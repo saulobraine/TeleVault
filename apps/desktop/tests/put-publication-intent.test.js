@@ -77,7 +77,7 @@ test('PUT persists publication identity before SendMedia and reuses it after an 
     const ownerIds = [];
     let firstAttempt = true;
     env.ctx.storage = {
-      async uploadFile(_path, _name, _caption, _progress, _ref, _cancelled, _wait, randomId, preferredOwnerId, onOwnerSelected) {
+      async uploadFile(_path, _name, _caption, _progress, _ref, _cancelled, _wait, randomId, preferredOwnerId, onOwnerSelected, onPublicationState) {
         randomIds.push(randomId);
         const ownerId = preferredOwnerId ?? 'bot-1';
         ownerIds.push(preferredOwnerId ?? ownerId);
@@ -89,10 +89,19 @@ test('PUT persists publication identity before SendMedia and reuses it after an 
         assert.equal(intent.fileId, 'file-first');
         assert.equal(intent.pendingPublication.partIndex, 0);
         assert.equal(intent.pendingPublication.ownerId, ownerId);
+        assert.equal(intent.publicationState.status, firstAttempt ? 'prepared' : 'unknown');
+        await onPublicationState('sending');
+        assert.equal((await store.load('/doc.bin')).publicationState.status, 'sending');
         if (firstAttempt) {
           firstAttempt = false;
+          await onPublicationState('unknown');
+          assert.equal((await store.load('/doc.bin')).publicationState.status, 'unknown');
           throw Object.assign(new Error('ECONNRESET after remote acceptance'), { code: 'ECONNRESET' });
         }
+        await onPublicationState('confirmed', 91);
+        const confirmed = await store.load('/doc.bin');
+        assert.equal(confirmed.publicationState.status, 'confirmed');
+        assert.equal(confirmed.publicationState.msgId, 91);
         return { msgId: 91, size: 32 };
       },
       async deleteMessages() {},
@@ -111,6 +120,8 @@ test('PUT persists publication identity before SendMedia and reuses it after an 
     assert.equal(randomIds[0], randomIds[1], 'retry must use the same messages.SendMedia.randomId');
     assert.deepEqual(ownerIds, ['bot-1', 'bot-1'], 'retry must stay on the Telegram account that owns the pending publication');
     assert.equal(resumed.pendingPublication, undefined, 'successful checkpoint clears the pending owner witness');
+    assert.equal(resumed.publicationState.status, 'committed');
+    assert.equal(resumed.publicationState.msgId, 91);
     assert.equal(resumed.uploadedParts[0].msgId, 91);
   } finally {
     env.cleanup();
@@ -144,6 +155,72 @@ test('legacy checkpoint incompleto blocks automatic retry because it has no dura
       (error) => error && error.code === 'ELEGACY_PUBLICATION_UNKNOWN',
     );
     assert.equal(uploadCalls, 0, 'legacy ambiguity must be blocked before any new SendMedia');
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('confirmed SendMedia is promoted into checkpoint parts after a crash before part commit', async () => {
+  const env = makeEnvironment();
+  try {
+    const store = new UploadCheckpointStore(env.ctx.checkpointDir);
+    const firstState = env.makeState('file-confirmed');
+    const randomId = require('../src/telegram/send-media').deriveSendMediaRandomId(firstState.fileId, 0);
+    await store.save({
+      v: 1, publicationVersion: 1, reqPath: '/doc.bin', totalPlain: firstState.totalPlain,
+      partSizeMib: firstState.partSizeMib, contentSha256: firstState.contentSha256,
+      fileId: firstState.fileId, wrappedKey: firstState.wrappedKey, ref: null, parts: [],
+      pendingPublication: { partIndex: 0, ownerId: 'bot-1' },
+      publicationState: { status: 'confirmed', partIndex: 0, randomId, ownerId: 'bot-1', msgId: 123 },
+    });
+    let uploadCalls = 0;
+    env.ctx.storage = {
+      async uploadFile() { uploadCalls++; return { msgId: 999, size: 32 }; },
+      async deleteMessages() {},
+    };
+    const resumed = env.makeState('new-file-id');
+    await uploadEncryptedParts(env.ctx, '/doc.bin', resumed, () => false);
+    const saved = await store.load('/doc.bin');
+    assert.equal(uploadCalls, 0, 'confirmed response is recovered without a second SendMedia');
+    assert.equal(resumed.uploadedParts[0].msgId, 123);
+    assert.equal(saved.parts[0].msgId, 123);
+    assert.equal(saved.publicationState.status, 'committed');
+    assert.equal(saved.pendingPublication, undefined);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('two concurrent PUT attempts for the same path fail closed before a second publication', async () => {
+  const env = makeEnvironment();
+  try {
+    let enterFirst;
+    let releaseFirst;
+    const firstEntered = new Promise((resolve) => { enterFirst = resolve; });
+    const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+    let calls = 0;
+    env.ctx.storage = {
+      async uploadFile(_path, _name, _caption, _progress, _ref, _cancelled, _wait, _randomId, _preferredOwnerId, onOwnerSelected, onPublicationState) {
+        calls++;
+        await onOwnerSelected('primary');
+        await onPublicationState('sending');
+        enterFirst();
+        await firstGate;
+        await onPublicationState('confirmed', 321);
+        return { msgId: 321, size: 32 };
+      },
+      async deleteMessages() {},
+    };
+    const first = uploadEncryptedParts(env.ctx, '/doc.bin', env.makeState('file-race'), () => false);
+    await firstEntered;
+    await assert.rejects(
+      uploadEncryptedParts(env.ctx, '/doc.bin', env.makeState('file-race'), () => false),
+      (error) => error && error.code === 'EUPLOADINPROGRESS',
+    );
+    assert.equal(calls, 1, 'second request must not reach Telegram storage');
+    releaseFirst();
+    await first;
+    assert.equal(calls, 1);
   } finally {
     env.cleanup();
   }
