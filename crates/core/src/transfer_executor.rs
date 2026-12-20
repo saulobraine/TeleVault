@@ -56,9 +56,34 @@ impl TransferProgress {
         self.send(TransferProgressUpdate::ConfirmedBytes(confirmed_bytes))
     }
 
+    /// Asynchronously reports transport-confirmed bytes. Unlike the synchronous
+    /// compatibility method, this waits for bounded-channel capacity instead of
+    /// returning backpressure to the adapter. Successful completion means the
+    /// update was accepted by the executor, not yet flushed to its journal.
+    pub async fn report_async(&self, confirmed_bytes: u64) -> CoreResult<()> {
+        self.send_async(TransferProgressUpdate::ConfirmedBytes(confirmed_bytes))
+            .await
+    }
+
+    /// Asynchronously reports a remotely confirmed zero-based part index.
+    /// The executor remains responsible for durably persisting the checkpoint.
+    pub async fn report_part_confirmed_async(&self, part_index: u64) -> CoreResult<()> {
+        self.send_async(TransferProgressUpdate::PartConfirmed(part_index))
+            .await
+    }
+
     /// Reports a zero-based part index only after the remote protocol confirms it.
     pub fn report_part_confirmed(&self, part_index: u64) -> CoreResult<()> {
         self.send(TransferProgressUpdate::PartConfirmed(part_index))
+    }
+
+    async fn send_async(&self, update: TransferProgressUpdate) -> CoreResult<()> {
+        self.sender.send(update).await.map_err(|_| {
+            CoreError::new(
+                CoreErrorCode::Internal,
+                "Transfer executor stopped receiving progress updates",
+            )
+        })
     }
 
     fn send(&self, update: TransferProgressUpdate) -> CoreResult<()> {
@@ -744,6 +769,58 @@ mod progress_backpressure_tests {
         );
         assert_eq!(
             progress.report_part_confirmed(0).unwrap_err().code,
+            CoreErrorCode::Internal
+        );
+    }
+
+    #[tokio::test]
+    async fn async_progress_waits_for_capacity_instead_of_dropping_confirmations() {
+        let (sender, mut receiver) = mpsc::channel(1);
+        let progress = TransferProgress { sender };
+
+        progress.report_part_confirmed(7).unwrap();
+        let reporter = {
+            let progress = progress.clone();
+            tokio::spawn(async move { progress.report_part_confirmed_async(8).await })
+        };
+
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(10), async {
+                while !reporter.is_finished() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .is_err()
+        );
+
+        assert_eq!(
+            receiver.recv().await,
+            Some(TransferProgressUpdate::PartConfirmed(7))
+        );
+        reporter.await.unwrap().unwrap();
+        assert_eq!(
+            receiver.recv().await,
+            Some(TransferProgressUpdate::PartConfirmed(8))
+        );
+    }
+
+    #[tokio::test]
+    async fn async_progress_returns_error_when_executor_stops_receiving() {
+        let (sender, receiver) = mpsc::channel(1);
+        drop(receiver);
+        let progress = TransferProgress { sender };
+
+        assert_eq!(
+            progress.report_async(1).await.unwrap_err().code,
+            CoreErrorCode::Internal
+        );
+        assert_eq!(
+            progress
+                .report_part_confirmed_async(0)
+                .await
+                .unwrap_err()
+                .code,
             CoreErrorCode::Internal
         );
     }

@@ -77,7 +77,10 @@ impl TransferTransport for FakeTransport {
                 .pop_front()
                 .expect("fake transport outcome");
             for confirmed_bytes in outcome.progress {
-                progress.report(confirmed_bytes).unwrap();
+                progress
+                    .report_async(confirmed_bytes)
+                    .await
+                    .map_err(TransferFailure::permanent)?;
             }
             outcome.result
         })
@@ -328,7 +331,8 @@ impl TransferTransport for PartConfirmationTransport {
         Box::pin(async move {
             for part in parts {
                 progress
-                    .report_part_confirmed(part)
+                    .report_part_confirmed_async(part)
+                    .await
                     .map_err(TransferFailure::permanent)?;
             }
             Ok(transfer.total_bytes)
