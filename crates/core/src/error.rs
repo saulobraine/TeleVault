@@ -13,6 +13,7 @@ pub enum CoreErrorCode {
     RetryExhausted,
     TransferCancelled,
     InvalidCheckpoint,
+    ProgressBackpressure,
     Internal,
 }
 
@@ -49,6 +50,7 @@ impl Display for CoreErrorCode {
             Self::RetryExhausted => "RETRY_EXHAUSTED",
             Self::TransferCancelled => "TRANSFER_CANCELLED",
             Self::InvalidCheckpoint => "INVALID_CHECKPOINT",
+            Self::ProgressBackpressure => "PROGRESS_BACKPRESSURE",
             Self::Internal => "INTERNAL",
         };
         formatter.write_str(value)

@@ -39,7 +39,7 @@ impl TransferFailure {
 /// Cloneable progress reporter for transport-confirmed byte offsets.
 #[derive(Debug, Clone)]
 pub struct TransferProgress {
-    sender: mpsc::UnboundedSender<TransferProgressUpdate>,
+    sender: mpsc::Sender<TransferProgressUpdate>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,27 +50,28 @@ enum TransferProgressUpdate {
 
 impl TransferProgress {
     /// Reports an offset confirmed by the transport (not merely bytes read locally).
+    /// The bounded channel fails explicitly when persistence cannot keep up; callers
+    /// must stop/retry rather than silently losing a remote acknowledgement.
     pub fn report(&self, confirmed_bytes: u64) -> CoreResult<()> {
-        self.sender
-            .send(TransferProgressUpdate::ConfirmedBytes(confirmed_bytes))
-            .map_err(|_| {
-                CoreError::new(
-                    CoreErrorCode::Internal,
-                    "Transfer executor stopped receiving progress updates",
-                )
-            })
+        self.send(TransferProgressUpdate::ConfirmedBytes(confirmed_bytes))
     }
 
     /// Reports a zero-based part index only after the remote protocol confirms it.
     pub fn report_part_confirmed(&self, part_index: u64) -> CoreResult<()> {
-        self.sender
-            .send(TransferProgressUpdate::PartConfirmed(part_index))
-            .map_err(|_| {
-                CoreError::new(
-                    CoreErrorCode::Internal,
-                    "Transfer executor stopped receiving part confirmations",
-                )
-            })
+        self.send(TransferProgressUpdate::PartConfirmed(part_index))
+    }
+
+    fn send(&self, update: TransferProgressUpdate) -> CoreResult<()> {
+        self.sender.try_send(update).map_err(|error| match error {
+            mpsc::error::TrySendError::Full(_) => CoreError::new(
+                CoreErrorCode::ProgressBackpressure,
+                "Transfer progress queue is full; transport must stop and retry without dropping the confirmation",
+            ),
+            mpsc::error::TrySendError::Closed(_) => CoreError::new(
+                CoreErrorCode::Internal,
+                "Transfer executor stopped receiving progress updates",
+            ),
+        })
     }
 }
 
@@ -207,7 +208,7 @@ impl TransferExecutor {
                 return self.cancel_record(&record.id).await.map(Some);
             }
 
-            let (progress_sender, mut progress_receiver) = mpsc::unbounded_channel();
+            let (progress_sender, mut progress_receiver) = mpsc::channel(64);
             let attempt = transport.execute_with_context(
                 record.clone(),
                 protocol.clone(),
@@ -700,5 +701,50 @@ impl TransferExecutor {
         let cancelled = queue.cancel(id)?;
         self.save_queue(&queue).await?;
         Ok(cancelled)
+    }
+}
+
+#[cfg(test)]
+mod progress_backpressure_tests {
+    use super::{TransferProgress, TransferProgressUpdate};
+    use crate::CoreErrorCode;
+    use tokio::sync::mpsc;
+
+    #[test]
+    fn progress_reporters_fail_explicitly_when_the_bounded_queue_is_full() {
+        let (sender, mut receiver) = mpsc::channel(1);
+        let progress = TransferProgress { sender };
+
+        progress.report_part_confirmed(7).unwrap();
+        let error = progress.report_part_confirmed(8).unwrap_err();
+        assert_eq!(error.code, CoreErrorCode::ProgressBackpressure);
+        assert_eq!(
+            receiver.try_recv().unwrap(),
+            TransferProgressUpdate::PartConfirmed(7)
+        );
+
+        progress.report(1024).unwrap();
+        let error = progress.report(2048).unwrap_err();
+        assert_eq!(error.code, CoreErrorCode::ProgressBackpressure);
+        assert_eq!(
+            receiver.try_recv().unwrap(),
+            TransferProgressUpdate::ConfirmedBytes(1024)
+        );
+    }
+
+    #[test]
+    fn progress_reporters_fail_when_the_executor_has_stopped_receiving() {
+        let (sender, receiver) = mpsc::channel(1);
+        drop(receiver);
+        let progress = TransferProgress { sender };
+
+        assert_eq!(
+            progress.report(1).unwrap_err().code,
+            CoreErrorCode::Internal
+        );
+        assert_eq!(
+            progress.report_part_confirmed(0).unwrap_err().code,
+            CoreErrorCode::Internal
+        );
     }
 }

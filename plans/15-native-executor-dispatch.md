@@ -11,7 +11,7 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 - [x] `TransferExecutor` existe no core com retry classificado, controle cooperativo, progresso confirmado, persistência incremental e concorrência limitada.
 - [x] `NativeTransferQueue` expõe FIFO/transições e journal; é uma fachada separada e não despacha o executor.
 - [x] `NativeTransportBridge` envia JSON para callback Promise e valida envelopes; não instancia nem chama `TransferExecutor`.
-- [x] `TransferProgress` suporta progresso agregado e confirmação de índice de parte.
+- [x] `TransferProgress` suporta progresso agregado e confirmação de índice de parte por canal bounded (capacidade 64), com erro explícito `PROGRESS_BACKPRESSURE` quando o consumidor não acompanha; nenhuma confirmação é descartada silenciosamente.
 - [x] Contexto Telegram tipado e armazenamento durável de partes esparsas existem no core.
 - [!] Smoke N-API real ainda depende de build Windows x64/MSVC; `cl.exe` não está instalado no ambiente verificado anteriormente.
 - [ ] Nenhum fluxo GramJS real é executado pelo executor Rust neste estado.
@@ -44,6 +44,7 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 ## Testes obrigatórios
 
 - [x] Testar contrato puro dos envelopes: sucesso, falha retryable, malformed JSON, limites e campos extras.
+- [x] Testar backpressure do canal de progresso: fila cheia falha explicitamente para bytes e confirmações de partes; canal fechado também falha sem sucesso falso.
 - [x] Adicionar smoke Node real para sucesso, retry, snapshot, reopen, lease exclusivo e pause na fronteira do callback.
 - [x] Testar lease exclusivo do journal no crate N-API.
 - [~] Smoke real N-API preparado, mas ainda não executado: build Windows x64/MSVC bloqueado pela ausência de `cl.exe`.
