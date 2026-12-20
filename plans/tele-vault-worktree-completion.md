@@ -2,7 +2,7 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `4d5b816` (proteção pre-journal fail-closed e contrato de crash-window testados e comitados; E2E de crash de processo em validação para commit)
+HEAD de referência: `f07a244` (E2E multiprocesso da janela entre commit do índice e remoção do checkpoint)
 Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/FreeBSD implementados, ainda sem runner nativo. Nesta rodada, crash-window queue 2/2, testes correlatos de journal/pre-journal 20/20 e E2E de crash entre commit do índice e remoção do checkpoint 1/1 passaram. `npm test` integral após incluir o E2E terminou com exit 0; saída truncada antes do resumo, portanto sem contagem global. `npm run check` e `npm run compile` retornaram exit 0. Validação remota Telegram segue pendente.
 
 ## Objetivo
@@ -169,7 +169,7 @@ Aceite final: requisitos críticos concluídos, árvore limpa, commits rastreáv
 | F4 — Integração | Partial | Runner padrão: 1.834 PASS / 0 FAIL / 3 SKIP (105,0s, exit 0). Runner rclone: 1.835 PASS / 0 FAIL / 2 SKIP (90,1s, exit 0). `put-publication-intent` cobre concorrência same-process, owner ativo entre processos após limiar de stale, recuperação pós-crash e quatro recuperadores concorrentes com exatamente um vencedor. Falta teste com Telegram real isolado e runner POSIX nativo. |
 | F5 — CFAPI/QA | Partial | QA estático: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch); `npm run test:rclone` PASS 1.835/0/2 e inclui a integração rclone habilitada. E2E CFAPI continua gated por `TELEVAULT_CFAPI_E2E=1` e SyncRoot Windows isolado. |
 | F6 — Segurança/release | Partial | `npm run pack` PASS em segunda execução; primeira execução teve ENOENT transitório ao renomear `electron.exe`, a repetição empacotou `TeleVault.exe` e aplicou Fuses. Auditoria completa baseline: 23 moderate / 2 high em dependências dev/build; runtime 0. |
-| F7 — Revisão/entrega | Partial | Commits `0e1c6a9`, `817f3ab`, `7499e2c`, `ff0e47e`, `1bcc01d`, `808d954` e `4d5b816` implementam lock multi-processo, recuperação concorrente, estabilização P0/rclone e fail-closed pre-journal. Nesta rodada: check, compile, QA (17/0/1 N/A), crash-window queue (2/2), pre-journal (3/3), publicação + CAS (18/18), E2E crash-process (1/1) e suíte completa (exit 0; resumo truncado) aprovados. Pack/audit têm evidência anterior, não reexecutados após as últimas alterações. Sem push/merge; Telegram remoto, POSIX nativo, Node 22/24 e CFAPI continuam pendentes. |
+| F7 — Revisão/entrega | Partial | Commits `0e1c6a9`, `817f3ab`, `7499e2c`, `ff0e47e`, `1bcc01d`, `808d954`, `4d5b816` e `f07a244` implementam lock multi-processo, recuperação concorrente, estabilização P0/rclone, fail-closed pre-journal e E2E de crash do processo. Nesta rodada: check, compile, QA (17/0/1 N/A), crash-window queue (2/2), pre-journal (3/3), publicação + CAS (18/18), E2E crash-process (1/1) e suíte completa (exit 0; resumo truncado) aprovados. Pack/audit têm evidência anterior, não reexecutados após as últimas alterações. Sem push/merge; Telegram remoto, POSIX nativo, Node 22/24 e CFAPI continuam pendentes. |
 
 Estados permitidos: Completed, Partial, Blocked, Implemented-not-validated, Planned.
 
@@ -240,6 +240,7 @@ A alteração reforça a regra de segurança: sem testemunha durável das partes
 - [x] Testes focados de crash, journal, publicação, pre-journal e retomada: 20/20 PASS (inclui lock cross-processo com quatro recuperadores concorrentes).
 - [x] `npm test` completo repetido após adicionar o E2E: exit 0; saída extensa truncada antes do resumo final, sem registrar contagem global.
 - [ ] Runner rclone, QA, pack e auditoria não foram repetidos após esta adição.
+- [x] E2E e atualização do plano comitados em `f07a244 test(upload): cover process crash after index commit`.
 - [ ] Telegram real/isolado para prova de deduplicação remota; Linux/FreeBSD nativos; Node 22/24; E2E CFAPI isolado permanecem pendentes.
 
 Resultado: a lacuna E2E local de crash foi fechada com um processo filho real e armazenamento persistente, sem adicionar hook de produção. O teste valida a fronteira de durabilidade no Windows; não prova deduplicação remota do Telegram nem substitui os gates de outras plataformas. Sem push/merge.
