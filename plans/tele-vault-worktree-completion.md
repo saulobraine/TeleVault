@@ -239,7 +239,10 @@ A alteração reforça a regra de segurança: sem testemunha durável das partes
 - [x] `npm run check`, `npm run compile` e `git diff --check` PASS.
 - [x] Testes focados de crash, journal, publicação, pre-journal e retomada: 20/20 PASS (inclui lock cross-processo com quatro recuperadores concorrentes).
 - [x] `npm test` completo repetido após adicionar o E2E: exit 0; saída extensa truncada antes do resumo final, sem registrar contagem global.
-- [ ] Runner rclone, QA, pack e auditoria não foram repetidos após esta adição.
+- [x] Runner rclone `npm --workspace=apps/desktop run test:rclone`: exit 0; saída truncada antes do resumo numérico.
+- [x] QA estático `npm --workspace=apps/desktop run qa`: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames/regiões Stitch).
+- [x] Pack `npm --workspace=apps/desktop run pack`: PASS; Electron Builder 26.18.1, Electron 45.5.0 e Fuses aplicados. O log ainda aponta referências de dependências duplicadas; revisão permanece pendente.
+- [ ] Auditoria de dependências não foi repetida.
 - [x] E2E e atualização do plano comitados em `f07a244 test(upload): cover process crash after index commit`.
 - [ ] Telegram real/isolado para prova de deduplicação remota; Linux/FreeBSD nativos; Node 22/24; E2E CFAPI isolado permanecem pendentes.
 
