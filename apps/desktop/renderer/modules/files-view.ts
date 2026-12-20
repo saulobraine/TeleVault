@@ -1766,7 +1766,9 @@ namespace TeleVaultUI {
         const message = typeof data.message === 'string'
           ? data.message
           : action === 'syncFolder'
-            ? `Sincronização de ${entry.name} concluída.`
+            ? Array.isArray(data.directions)
+              ? `Sincronização de ${entry.name} concluída.`
+              : `Sincronização solicitada para ${entry.name}.`
             : action === 'verifyHash'
               ? `Integridade SHA-256 verificada para ${entry.name}.`
               : action === 'deleteItem'
