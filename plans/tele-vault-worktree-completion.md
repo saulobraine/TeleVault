@@ -242,7 +242,7 @@ A alteração reforça a regra de segurança: sem testemunha durável das partes
 - [x] Runner rclone `npm --workspace=apps/desktop run test:rclone`: exit 0; saída truncada antes do resumo numérico.
 - [x] QA estático `npm --workspace=apps/desktop run qa`: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames/regiões Stitch).
 - [x] Pack `npm --workspace=apps/desktop run pack`: PASS; Electron Builder 26.18.1, Electron 45.5.0 e Fuses aplicados. O log ainda aponta referências de dependências duplicadas; revisão permanece pendente.
-- [ ] Auditoria de dependências não foi repetida.
+- [x] `npm audit --omit=dev`: 0 vulnerabilidades runtime; auditoria completa de dependências dev/build não foi repetida nesta rodada.
 - [x] E2E e atualização do plano comitados em `f07a244 test(upload): cover process crash after index commit`.
 - [ ] Telegram real/isolado para prova de deduplicação remota; Linux/FreeBSD nativos; Node 22/24; E2E CFAPI isolado permanecem pendentes.
 
