@@ -190,6 +190,11 @@ async function main() {
   assert.equal(nativeCompleted.status, 'completed');
   assert.equal(nativeCompleted.transferredBytes, 4096);
   assert.equal(JSON.parse(await nativeExecutor.snapshot()).records[0].status, 'completed');
+  await assert.rejects(
+    nativeExecutor.reportProgress('native-upload', 4096),
+    /No active native transfer matches this progress report/i,
+    'progress reporters must be removed when a transport callback finishes',
+  );
 
   await nativeExecutor.enqueue('retry-me', 'download', 2048);
   const retried = JSON.parse(await nativeExecutor.runNext());
