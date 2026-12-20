@@ -2595,7 +2595,7 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Limpar cache local de carregamento/NVMe (512 MB)",
+        "expectedBehavior": "Invoca limparPrevias para limpar o cache de previews/carregamento e exibe confirmação somente quando a operação retorna sucesso.",
         "stateChanges": [
           "Atualiza estado local/IPC referente a 'Limpar cache de carregamento 512 MB'"
         ],
@@ -2634,9 +2634,14 @@
             "window.teledrive.nvmeCacheClear"
           ],
           "requiresIntegration": true
+        },
+        "productionMapping": {
+          "module": "renderer/modules/options-view.ts",
+          "method": "OptionsView._clearCache",
+          "ipcChannel": "limparPrevias"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/opcoes/index.html",
@@ -2685,7 +2690,12 @@
             "apps/desktop/renderer/modules/files-view.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "OptionsView vincula o botão de limpeza do cache de carregamento a limparPrevias e só confirma sucesso quando o IPC retorna sucesso.",
+        "resolvedAt": "2026-12-20T02:54:05.339Z"
+      }
     },
     {
       "id": "button-25",

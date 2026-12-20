@@ -1202,7 +1202,7 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Ação contextual de estado bloqueado/vazio (Limpar cache local)",
+        "expectedBehavior": "Solicita confirmação e, se aceita, limpa o cache local por nvmeCacheClear (ou limparPrevias como fallback), apresentando o resultado da operação.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
@@ -1213,9 +1213,9 @@
         },
         "confirmation": {
           "required": true,
-          "message": "Diálogo de confirmação antes de executar ação destrutiva",
-          "confirmAction": "Confirmar",
-          "cancelAction": "Cancelar"
+          "message": "Limpar o cache local NVMe? Arquivos poderão precisar ser baixados novamente.",
+          "confirmAction": "Executar limpeza",
+          "cancelAction": "Manter cache"
         },
         "sideEffects": [],
         "failureScenarios": [
@@ -1237,7 +1237,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
@@ -1282,7 +1282,12 @@
             "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "FilesView._clearNvmeCache solicita confirmação e então chama nvmeCacheClear ou limparPrevias; a ação existe em produção.",
+        "resolvedAt": "2026-12-20T02:54:05.336Z"
+      }
     },
     {
       "id": "button-13",

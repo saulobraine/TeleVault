@@ -48,7 +48,7 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Alterna a exibição do popover [data-update-popover] e atualiza aria-expanded.",
+        "expectedBehavior": "Abre/fecha o popover de atualizações e atualiza aria-expanded; verificação e instalação são ações separadas dentro do popover.",
         "stateChanges": [
           "[data-update-popover] alterna classe hidden",
           "aria-expanded alterna entre true e false"
@@ -72,7 +72,8 @@
           "role": "button",
           "accessibleName": "Atualização v1.5.0 disponível",
           "keyboardAccessible": true,
-          "focusBehavior": "Foco visível padrão do elemento interativo"
+          "focusBehavior": "Foco visível padrão do elemento interativo",
+          "ariaExpanded": true
         },
         "testability": {
           "automationId": "button-1",
@@ -84,7 +85,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -128,7 +129,12 @@
           "automationStatus": "ready",
           "evidence": "index.html [data-update-trigger]"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O gatilho [data-update-trigger] em UpdatesView._bindPopover alterna o popover de atualização e sincroniza aria-expanded; não instala a atualização.",
+        "resolvedAt": "2026-12-20T02:54:05.325Z"
+      }
     },
     {
       "id": "button-2",
@@ -358,7 +364,8 @@
       "functionalSpec": {
         "purpose": "Aplicar atualização baixada reiniciando a aplicação.",
         "preconditions": [
-          "Atualização baixada e pronta ([data-update-done] visível)"
+          "Atualização baixada e pronta ([data-update-done] visível)",
+          "updateStatus.state deve ser downloaded."
         ],
         "trigger": {
           "event": "click",
@@ -368,7 +375,7 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Fecha o popover e aciona instalação/reinício da aplicação.",
+        "expectedBehavior": "Quando updateStatus.state é downloaded, invoca installUpdate para instalar a atualização e reiniciar o aplicativo.",
         "stateChanges": [
           "[data-update-popover] fechado"
         ],
@@ -406,7 +413,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -448,7 +455,12 @@
           "automationStatus": "blocked",
           "evidence": "updates-view.ts:20-41"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O botão de instalação/reinício invoca installUpdate por IPC; o status downloaded é condição para exibi-lo.",
+        "resolvedAt": "2026-12-20T02:54:05.326Z"
+      }
     },
     {
       "id": "button-5",
@@ -474,7 +486,7 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Envia comando IPC winMinimize para o processo principal Electron.",
+        "expectedBehavior": "Executa winMinimize pelo bridge IPC do Electron para minimizar a janela.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
@@ -490,7 +502,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Operação de janela (winMinimize) no sistema operacional"
+          "Solicita ao processo principal a ação winMinimize."
         ],
         "failureScenarios": [],
         "accessibility": {
@@ -510,7 +522,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -552,7 +564,12 @@
           "automationStatus": "blocked",
           "evidence": "app.ts:145-147 (winMinimize)"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle de janela é vinculado por TeleVaultApp._bindWindowControls e chama o IPC winMinimize.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-6",
@@ -578,7 +595,7 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Envia comando IPC winMaximize para o processo principal Electron.",
+        "expectedBehavior": "Executa winMaximize pelo bridge IPC do Electron para maximizar/restaurar a janela.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
@@ -594,7 +611,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Operação de janela (winMaximize) no sistema operacional"
+          "Solicita ao processo principal a ação winMaximize."
         ],
         "failureScenarios": [],
         "accessibility": {
@@ -614,7 +631,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -656,7 +673,12 @@
           "automationStatus": "blocked",
           "evidence": "app.ts:145-147 (winMaximize)"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle de janela é vinculado por TeleVaultApp._bindWindowControls e chama o IPC winMaximize.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-7",
@@ -682,7 +704,7 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Envia comando IPC winClose para o processo principal Electron.",
+        "expectedBehavior": "Executa winClose pelo bridge IPC do Electron para fechar a janela.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
@@ -698,7 +720,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Operação de janela (winClose) no sistema operacional"
+          "Solicita ao processo principal a ação winClose."
         ],
         "failureScenarios": [],
         "accessibility": {
@@ -718,7 +740,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -760,7 +782,12 @@
           "automationStatus": "blocked",
           "evidence": "app.ts:145-147 (winClose)"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O controle de janela é vinculado por TeleVaultApp._bindWindowControls e chama o IPC winClose.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "a-8",
@@ -1746,7 +1773,7 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Chama IPC sair via _runProfileAction(\"logout\").",
+        "expectedBehavior": "Solicita confirmação; se cancelada, mantém a sessão. Se confirmada, invoca IPC sair e o fluxo de encerramento da sessão.",
         "stateChanges": [
           "Fecha [data-profile-popover]"
         ],
@@ -1759,9 +1786,9 @@
         },
         "confirmation": {
           "required": true,
-          "message": "Diálogo de confirmação antes de executar ação destrutiva",
-          "confirmAction": "Confirmar ação",
-          "cancelAction": "Cancelar"
+          "message": "Sair da conta? A unidade será desmontada. Os arquivos continuam no canal do Telegram.",
+          "confirmAction": "Executar IPC sair",
+          "cancelAction": "Manter sessão ativa"
         },
         "sideEffects": [
           "Chamada IPC sair"
@@ -1784,7 +1811,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -1826,7 +1853,12 @@
           "automationStatus": "blocked",
           "evidence": "app.ts:181-196"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "TeleVaultApp._runProfileAction(\"logout\") solicita confirmação antes de invocar IPC sair; cancelar preserva a sessão.",
+        "resolvedAt": "2026-12-20T02:52:37.286Z"
+      }
     },
     {
       "id": "button-18",
@@ -1954,7 +1986,7 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Invoca IPC abrirUnidade para abrir a raiz da unidade no explorador de arquivos do SO.",
+        "expectedBehavior": "Abre a raiz da unidade no Explorador do Windows pelo IPC abrirUnidade; falhas são apresentadas ao usuário.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
@@ -1992,7 +2024,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -2034,7 +2066,12 @@
           "automationStatus": "blocked",
           "evidence": "files-view.ts:106,1838"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "FilesView._openInExplorer invoca abrirUnidade e trata a resposta do processo principal.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "btn-open-upload",
@@ -2161,10 +2198,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Atualiza currentPath/diretório atual, re-renderiza breadcrumb e lista de arquivos do diretório alvo.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "Diretório atual alterado",
-          "Breadcrumb e listagem atualizados"
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -2200,7 +2237,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -2242,7 +2279,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:46-71"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-21",
@@ -2268,10 +2310,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Atualiza currentPath/diretório atual, re-renderiza breadcrumb e lista de arquivos do diretório alvo.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "Diretório atual alterado",
-          "Breadcrumb e listagem atualizados"
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -2307,7 +2349,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -2349,7 +2391,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:46-71"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-22",
@@ -2375,10 +2422,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Atualiza currentPath/diretório atual, re-renderiza breadcrumb e lista de arquivos do diretório alvo.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "Diretório atual alterado",
-          "Breadcrumb e listagem atualizados"
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -2414,7 +2461,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -2456,7 +2503,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:46-71"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "file-search",
@@ -2784,10 +2836,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Marca a pasta como ativa na árvore, atualiza breadcrumb e carrega conteúdo da pasta.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "Item ativo na árvore alterado",
-          "Diretório atual atualizado"
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -2823,7 +2875,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -2865,7 +2917,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:104-114"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-24",
@@ -2891,10 +2948,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Marca a pasta como ativa na árvore, atualiza breadcrumb e carrega conteúdo da pasta.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "Item ativo na árvore alterado",
-          "Diretório atual atualizado"
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -2930,7 +2987,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -2972,7 +3029,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:104-114"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-25",
@@ -2998,10 +3060,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Marca a pasta como ativa na árvore, atualiza breadcrumb e carrega conteúdo da pasta.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "Item ativo na árvore alterado",
-          "Diretório atual atualizado"
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -3037,7 +3099,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -3079,7 +3141,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:104-114"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-26",
@@ -3105,10 +3172,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Marca a pasta como ativa na árvore, atualiza breadcrumb e carrega conteúdo da pasta.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "Item ativo na árvore alterado",
-          "Diretório atual atualizado"
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -3144,7 +3211,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -3186,7 +3253,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:104-114"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-27",
@@ -3212,10 +3284,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Marca a pasta como ativa na árvore, atualiza breadcrumb e carrega conteúdo da pasta.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "Item ativo na árvore alterado",
-          "Diretório atual atualizado"
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -3251,7 +3323,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -3293,7 +3365,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:104-114"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-28",
@@ -3319,10 +3396,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Marca a pasta como ativa na árvore, atualiza breadcrumb e carrega conteúdo da pasta.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "Item ativo na árvore alterado",
-          "Diretório atual atualizado"
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -3358,7 +3435,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -3400,7 +3477,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:104-114"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-29",
@@ -3426,10 +3508,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Marca a pasta como ativa na árvore, atualiza breadcrumb e carrega conteúdo da pasta.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "Item ativo na árvore alterado",
-          "Diretório atual atualizado"
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -3465,7 +3547,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -3507,7 +3589,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:104-114"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-30",
@@ -3533,10 +3620,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Marca a pasta como ativa na árvore, atualiza breadcrumb e carrega conteúdo da pasta.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "Item ativo na árvore alterado",
-          "Diretório atual atualizado"
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -3572,7 +3659,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -3614,7 +3701,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:104-114"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-31",
@@ -4359,9 +4451,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Navega para dentro da pasta \"src_repos\" atualizando breadcrumb e listagem.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "currentPath inclui \"src_repos\""
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -4397,7 +4490,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -4439,7 +4532,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:198"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-38",
@@ -4667,9 +4765,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Navega para dentro da pasta \"Assets_Brutos\" atualizando breadcrumb e listagem.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "currentPath inclui \"Assets_Brutos\""
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -4705,7 +4804,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -4747,7 +4846,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:198"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-41",
@@ -4975,9 +5079,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Navega para dentro da pasta \"Releases_Win64\" atualizando breadcrumb e listagem.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "currentPath inclui \"Releases_Win64\""
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -5013,7 +5118,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -5055,7 +5160,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:198"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-44",
@@ -7149,9 +7259,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Navega para dentro da pasta \"src_repos\" atualizando breadcrumb e listagem.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "currentPath inclui \"src_repos\""
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -7187,7 +7298,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -7229,7 +7340,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:198"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-65",
@@ -7457,9 +7573,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Navega para dentro da pasta \"Assets_Brutos\" atualizando breadcrumb e listagem.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "currentPath inclui \"Assets_Brutos\""
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -7495,7 +7612,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -7537,7 +7654,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:198"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-68",
@@ -7765,9 +7887,10 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Navega para dentro da pasta \"Releases_Win64\" atualizando breadcrumb e listagem.",
+        "expectedBehavior": "Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.",
         "stateChanges": [
-          "currentPath inclui \"Releases_Win64\""
+          "currentDir e entries passam a refletir a resposta atual de listarArquivos.",
+          "Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados."
         ],
         "navigation": null,
         "feedback": {
@@ -7803,7 +7926,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -7845,7 +7968,12 @@
           "automationStatus": "ready",
           "evidence": "index.html / files-renderers.ts:198"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     },
     {
       "id": "button-71",
@@ -10550,7 +10678,7 @@
           ],
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Envia itens da fila via IPC uploadArquivos, limpa fila, fecha modal, exibe toast e recarrega listagem.",
+        "expectedBehavior": "Valida a fila, invoca uploadArquivos com os arquivos e destinos selecionados, apresenta o resultado, limpa/fecha a fila quando aplicável e atualiza a listagem.",
         "stateChanges": [
           "pendingUploads limpo",
           "#upload-drop-modal fechado",
@@ -10570,7 +10698,8 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Envio cifrado via IPC uploadArquivos"
+          "Envia os arquivos selecionados para o backend de upload cifrado.",
+          "Atualiza a fila e a listagem conforme o resultado do IPC."
         ],
         "failureScenarios": [
           "Falha parcial/total mantém itens pendentes e exibe mensagem errors[0]"
@@ -10593,7 +10722,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/arquivos-no-drive/index.html",
@@ -10655,7 +10784,12 @@
           "automationStatus": "blocked",
           "evidence": "files-view.ts:1795-1820"
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "FilesView._commitQueuedUploads envia a fila validada por uploadArquivos, trata resposta e atualiza a listagem; não cria itens apenas em memória.",
+        "resolvedAt": "2026-12-20T02:52:37.287Z"
+      }
     }
   ]
 }

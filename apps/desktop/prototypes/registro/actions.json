@@ -1949,7 +1949,7 @@
           "keyboard": null,
           "mouse": "Clique em Sair da conta"
         },
-        "expectedBehavior": "Invoca IPC sair para desconectar conta",
+        "expectedBehavior": "Solicita confirmação; se cancelada, mantém a sessão. Se confirmada, invoca IPC sair e o fluxo de encerramento da sessão.",
         "stateChanges": [
           "status = 'desconectado'"
         ],
@@ -1965,9 +1965,9 @@
         },
         "confirmation": {
           "required": true,
-          "message": "Diálogo de confirmação antes de executar ação destrutiva",
-          "confirmAction": "Confirmar",
-          "cancelAction": "Cancelar"
+          "message": "Sair da conta? A unidade será desmontada. Os arquivos continuam no canal do Telegram.",
+          "confirmAction": "Executar IPC sair",
+          "cancelAction": "Manter sessão ativa"
         },
         "sideEffects": [
           "Invoca IPC sair"
@@ -1990,7 +1990,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/registro/index.html",
@@ -2033,7 +2033,12 @@
           "automationStatus": "blocked",
           "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O handler TeleVaultApp._runProfileAction(\"logout\") solicita confirmação antes de chamar IPC sair; a sessão permanece ativa quando o usuário cancela.",
+        "resolvedAt": "2026-12-20T02:54:05.333Z"
+      }
     },
     {
       "id": "button-5",

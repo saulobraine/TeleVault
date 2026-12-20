@@ -159,6 +159,105 @@ add('unidade-montada', 'btn-transfers',
     spec.expectedBehavior = 'Aciona o botão .nav[data-tela=transferencias] por clique; não existe atalho Ctrl/Cmd+3 no CTRL_TAB_MAP de produção.';
   });
 
+for (const screen of ['arquivos-no-drive', 'unidade-montada']) {
+  add(screen, 'a-17',
+    'TeleVaultApp._runProfileAction("logout") solicita confirmação antes de invocar IPC sair; cancelar preserva a sessão.',
+    (spec) => {
+      spec.expectedBehavior = 'Solicita confirmação; se cancelada, mantém a sessão. Se confirmada, invoca IPC sair e o fluxo de encerramento da sessão.';
+      spec.confirmation = { required: true, message: 'Sair da conta? A unidade será desmontada. Os arquivos continuam no canal do Telegram.', confirmAction: 'Executar IPC sair', cancelAction: 'Manter sessão ativa' };
+    });
+}
+
+for (const id of ['button-5', 'button-6', 'button-7']) {
+  const labels: Record<string, string> = { 'button-5': 'Minimizar', 'button-6': 'Maximizar/restaurar', 'button-7': 'Fechar' };
+  const channels: Record<string, string> = { 'button-5': 'winMinimize', 'button-6': 'winMaximize', 'button-7': 'winClose' };
+  add('arquivos-no-drive', id,
+    `O controle de janela é vinculado por TeleVaultApp._bindWindowControls e chama o IPC ${channels[id]}.`,
+    (spec) => {
+      spec.expectedBehavior = `Executa ${channels[id]} pelo bridge IPC do Electron para ${labels[id].toLowerCase()} a janela.`;
+      spec.sideEffects = [`Solicita ao processo principal a ação ${channels[id]}.`];
+    });
+}
+
+add('arquivos-no-drive', 'button-19',
+  'FilesView._openInExplorer invoca abrirUnidade e trata a resposta do processo principal.',
+  (spec) => {
+    spec.expectedBehavior = 'Abre a raiz da unidade no Explorador do Windows pelo IPC abrirUnidade; falhas são apresentadas ao usuário.';
+  });
+
+for (const id of ['button-20', 'button-21', 'button-22', 'button-23', 'button-24', 'button-25', 'button-26', 'button-27', 'button-28', 'button-29', 'button-30', 'button-37', 'button-40', 'button-43', 'button-64', 'button-67', 'button-70']) {
+  add('arquivos-no-drive', id,
+    'A navegação real chama FilesView.load(dir), que solicita listarArquivos ao processo principal e substitui a listagem pelo resultado recebido; o breadcrumb é derivado do caminho retornado.',
+    (spec) => {
+      spec.expectedBehavior = 'Navega para o diretório selecionado, solicita listarArquivos ao processo principal, substitui a lista de entradas pelo resultado e atualiza caminho, breadcrumb e contagem. Em falha, mantém a navegação atual e apresenta estado de erro.';
+      spec.stateChanges = ['currentDir e entries passam a refletir a resposta atual de listarArquivos.', 'Breadcrumb e contagem são re-renderizados com o caminho e as entradas retornados.'];
+    });
+}
+
+add('arquivos-no-drive', 'btn-start-upload',
+  'FilesView._commitQueuedUploads envia a fila validada por uploadArquivos, trata resposta e atualiza a listagem; não cria itens apenas em memória.',
+  (spec) => {
+    spec.expectedBehavior = 'Valida a fila, invoca uploadArquivos com os arquivos e destinos selecionados, apresenta o resultado, limpa/fecha a fila quando aplicável e atualiza a listagem.';
+    spec.sideEffects = ['Envia os arquivos selecionados para o backend de upload cifrado.', 'Atualiza a fila e a listagem conforme o resultado do IPC.'];
+  });
+
+for (const screen of ['auditoria', 'sincronizar', 'transferencias']) {
+  add(screen, 'button-2',
+    'UpdatesView._checkUpdates chama checkForUpdates e apresenta o status retornado; não simula progresso de download local. A instalação é uma ação separada via installUpdate quando o status fica downloaded.',
+    (spec) => {
+      spec.expectedBehavior = 'Executa checkForUpdates, atualiza a apresentação conforme o status real (checking, downloaded, error ou disabled) e exibe feedback; a instalação só ocorre em ação separada quando o status é downloaded.';
+      spec.stateChanges = ['updateStatus recebe o estado retornado pelo processo principal.'];
+    });
+}
+
+add('arquivos-no-drive', 'button-1',
+  'O gatilho [data-update-trigger] em UpdatesView._bindPopover alterna o popover de atualização e sincroniza aria-expanded; não instala a atualização.',
+  (spec) => {
+    spec.expectedBehavior = 'Abre/fecha o popover de atualizações e atualiza aria-expanded; verificação e instalação são ações separadas dentro do popover.';
+    spec.accessibility = { ...record(spec.accessibility), ariaExpanded: true, keyboardAccessible: true };
+  });
+
+add('arquivos-no-drive', 'button-4',
+  'O botão de instalação/reinício invoca installUpdate por IPC; o status downloaded é condição para exibi-lo.',
+  (spec) => {
+    spec.expectedBehavior = 'Quando updateStatus.state é downloaded, invoca installUpdate para instalar a atualização e reiniciar o aplicativo.';
+    spec.preconditions = [...(Array.isArray(spec.preconditions) ? spec.preconditions : []), 'updateStatus.state deve ser downloaded.'];
+  });
+
+add('drive-sync-blocked-empty-states', 'button-12',
+  'FilesView._clearNvmeCache solicita confirmação e então chama nvmeCacheClear ou limparPrevias; a ação existe em produção.',
+  (spec) => {
+    spec.expectedBehavior = 'Solicita confirmação e, se aceita, limpa o cache local por nvmeCacheClear (ou limparPrevias como fallback), apresentando o resultado da operação.';
+    spec.confirmation = { required: true, message: 'Limpar o cache local NVMe? Arquivos poderão precisar ser baixados novamente.', confirmAction: 'Executar limpeza', cancelAction: 'Manter cache' };
+  });
+
+add('drive-sync-pane-errors-pause', 'button-4',
+  'O botão de sincronização invoca a ação de produção sincronizar; seu efeito é iniciar o fluxo de sincronização e não uma recuperação genérica de erro.',
+  (spec) => {
+    spec.expectedBehavior = 'Invoca sincronizar pelo bridge IPC para iniciar a sincronização da pasta/canal conforme o contexto atual.';
+  });
+
+add('drive-sync-pane-errors-pause', 'button-8',
+  'O botão usa o mesmo handler sincronizar, mas permanece desabilitado enquanto o estado de erro/pausa não permite a ação.',
+  (spec) => {
+    spec.expectedBehavior = 'Quando habilitado, invoca sincronizar; permanece desabilitado enquanto as condições de erro/pausa do estado impedem a sincronização.';
+    spec.preconditions = [...(Array.isArray(spec.preconditions) ? spec.preconditions : []), 'Estado do canal permite iniciar sincronização.'];
+  });
+
+add('registro', 'logout',
+  'O handler TeleVaultApp._runProfileAction("logout") solicita confirmação antes de chamar IPC sair; a sessão permanece ativa quando o usuário cancela.',
+  (spec) => {
+    spec.expectedBehavior = 'Solicita confirmação; se cancelada, mantém a sessão. Se confirmada, invoca IPC sair e o fluxo de encerramento da sessão.';
+    spec.confirmation = { required: true, message: 'Sair da conta? A unidade será desmontada. Os arquivos continuam no canal do Telegram.', confirmAction: 'Executar IPC sair', cancelAction: 'Manter sessão ativa' };
+  });
+
+add('opcoes', 'button-24',
+  'OptionsView vincula o botão de limpeza do cache de carregamento a limparPrevias e só confirma sucesso quando o IPC retorna sucesso.',
+  (spec) => {
+    spec.expectedBehavior = 'Invoca limparPrevias para limpar o cache de previews/carregamento e exibe confirmação somente quando a operação retorna sucesso.';
+    spec.productionMapping = { module: 'renderer/modules/options-view.ts', method: 'OptionsView._clearCache', ipcChannel: 'limparPrevias' };
+  });
+
 const optionSwitches = [
   {
     id: 'button-19',
@@ -229,7 +328,7 @@ for (const [screen, items] of byScreen) {
     const id = String(item.id);
     const control = controls.find((candidate) => candidate.id === id);
     if (!control) throw new Error(`Reconciliation target missing: ${screen}/${id}`);
-    if (control.specificationStatus !== 'conflict' && control.specificationStatus !== 'inferred') {
+    if (!['conflict', 'inferred', 'partial'].includes(String(control.specificationStatus))) {
       if (record(control.resolution).decision === 'production-source-of-truth') {
         resolved += 1;
         continue;
@@ -254,7 +353,7 @@ for (const entry of fs.readdirSync(PROTOTYPES, { withFileTypes: true }).filter((
   const controls = Array.isArray(document.controls) ? document.controls as JsonRecord[] : [];
   totalResolved += controls.filter((control) => record(control.resolution).decision === 'production-source-of-truth').length;
 }
-if (totalResolved !== 63) throw new Error(`Expected 63 evidence-backed reconciliations, found ${totalResolved}.`);
-console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/63 total); the unresolved 2FA help destination remains untouched.`);
+if (totalResolved !== 97) throw new Error(`Expected 97 evidence-backed reconciliations, found ${totalResolved}.`);
+console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/97 total); the unresolved 2FA help destination remains untouched.`);
 
 export {};

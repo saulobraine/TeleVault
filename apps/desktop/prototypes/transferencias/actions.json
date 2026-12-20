@@ -150,9 +150,9 @@
           "keyboard": null,
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Dispara verificação e download de atualização via IPC checkForUpdates.",
+        "expectedBehavior": "Executa checkForUpdates, atualiza a apresentação conforme o status real (checking, downloaded, error ou disabled) e exibe feedback; a instalação só ocorre em ação separada quando o status é downloaded.",
         "stateChanges": [
-          "updateStatus.state muda para checking/downloading"
+          "updateStatus recebe o estado retornado pelo processo principal."
         ],
         "navigation": null,
         "feedback": {
@@ -190,7 +190,7 @@
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/transferencias/index.html",
@@ -235,7 +235,12 @@
             "preload.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "UpdatesView._checkUpdates chama checkForUpdates e apresenta o status retornado; não simula progresso de download local. A instalação é uma ação separada via installUpdate quando o status fica downloaded.",
+        "resolvedAt": "2026-12-20T02:52:37.297Z"
+      }
     },
     {
       "id": "button-3",

@@ -354,7 +354,7 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Disparar sincronização imediata da pasta",
+        "expectedBehavior": "Invoca sincronizar pelo bridge IPC para iniciar a sincronização da pasta/canal conforme o contexto atual.",
         "stateChanges": [
           "Atualiza estado local/IPC referente a 'Sincronizar'"
         ],
@@ -395,7 +395,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
@@ -442,7 +442,12 @@
             "apps/desktop/renderer/modules/sync-view.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O botão de sincronização invoca a ação de produção sincronizar; seu efeito é iniciar o fluxo de sincronização e não uma recuperação genérica de erro.",
+        "resolvedAt": "2026-12-20T02:54:05.338Z"
+      }
     },
     {
       "id": "button-5",
@@ -775,14 +780,15 @@
       "functionalSpec": {
         "purpose": "Botão primário bloqueado enquanto erro/pausa impede sincronização",
         "preconditions": [
-          "Estado bloqueado ou operação em andamento"
+          "Estado bloqueado ou operação em andamento",
+          "Estado do canal permite iniciar sincronização."
         ],
         "trigger": {
           "event": "click",
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Botão primário bloqueado enquanto erro/pausa impede sincronização",
+        "expectedBehavior": "Quando habilitado, invoca sincronizar; permanece desabilitado enquanto as condições de erro/pausa do estado impedem a sincronização.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
@@ -821,7 +827,7 @@
           "requiresIntegration": true
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
@@ -870,7 +876,12 @@
             "apps/desktop/renderer/modules/sync-view.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O botão usa o mesmo handler sincronizar, mas permanece desabilitado enquanto o estado de erro/pausa não permite a ação.",
+        "resolvedAt": "2026-12-20T02:54:05.338Z"
+      }
     },
     {
       "id": "button-9",
