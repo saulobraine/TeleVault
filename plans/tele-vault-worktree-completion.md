@@ -2,7 +2,7 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `b491e6c` (CI com matriz Windows Node 22/24 e job POSIX Linux para lock/publicação/crash)
+HEAD de referência: `08682e0` (suíte completa WSL2/Node 22 validada: 1.836 PASS / 0 FAIL / 3 SKIP)
 Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/WSL2 + Node 22 passou nos testes focados e na suíte completa. Nesta rodada, `npm test` em WSL2/Node 22: 1.836 PASS / 0 FAIL / 3 SKIP (88,3s); testes POSIX focados: 13/13 PASS. Windows Node 26: `npm test` 1.836/0/3, `test:rclone` 1.837/0/2, scanner periódico 30/30 repetições, check/compile, QA 17/0/1 N/A e pack PASS. `npm audit --omit=dev`: 0 vulnerabilidades; auditoria completa: 25 (23 moderate, 2 high) em dev/build. CI Node24 e runner GitHub Linux aguardam execução remota; FreeBSD e deduplicação Telegram real seguem pendentes.
 
 ## Objetivo
@@ -312,3 +312,15 @@ Decisão: runtime permanece limpo; riscos de desenvolvimento/build são explíci
 - [ ] Permanecem Telegram real isolado/randomId, E2E CFAPI com SyncRoot isolado, remediação segura da árvore dev/build (23 moderate / 2 high na auditoria anterior) e execução remota do CI.
 
 Resultado: cobertura de CI para Node 24 e Linux foi implementada e comitada; validação local Windows e WSL2 passou. Não declarar Node 24, Linux hosted runner, FreeBSD, Telegram remoto ou CFAPI E2E concluídos. Sem push/merge.
+
+## Atualização — 20/12/2026 (reavaliação das vulnerabilidades dev/build)
+
+- [x] Reexecutado `npm audit --json`: permanecem 25 findings (23 moderate, 2 high, 0 critical); `npm audit --omit=dev`: 0 vulnerabilidades runtime.
+- [x] Confirmadas as cadeias ativas: `electron-builder@26.18.1 → app-builder-lib@26.18.1`, cuja metadata declara `tar@^7.5.7`, `semver@~7.7.3` e `minimatch@^10.2.5`; `semantic-release@26.0.3 → @semantic-release/npm@14.0.1 → npm@^12.2.1` (instalado `npm@12.2.3`, com `glob@13.0.6`, `minimatch@10.2.5` e `tar@7.5.22`).
+- [x] A metadata do registry confirma que os limites corrigidos dos advisories exigem versões fora dessas faixas: `tar >=8.0.2`, `glob >=15.0.9`, `minimatch >=11.0.8` e `semver >=7.8.6`. Atualizar apenas o lock para essas versões ou forçar majors por override viola os ranges declarados pelos pais e não é uma correção compatível.
+- [x] `electron-builder@26.18.1` fixa `app-builder-lib@26.18.1`; `@semantic-release/npm@14.0.1` fixa a faixa `npm@^12.2.1`. Não foi encontrado, na metadata consultada, release estável compatível dessas cadeias que elimine os advisories sem trocar major ou alterar o pipeline de release.
+- [x] `npm audit --omit=dev` confirmou novamente runtime limpo. Nenhum `npm audit fix --force`, override amplo ou downgrade foi aplicado.
+- [ ] A remediação dev/build permanece bloqueada por releases upstream compatíveis; reavaliar quando `app-builder-lib` e/ou a cadeia `@semantic-release/npm` publicarem dependências corrigidas, ou planejar migração deliberada do pipeline de release com testes próprios.
+- [ ] Diagnóstico auxiliar `npm ls electron-builder app-builder-lib semantic-release @semantic-release/npm npm tar glob minimatch semver --all` retornou `ELSPROBLEMS`, reportando versões de `semver` inválidas em caminhos locais de `app-builder-lib`, `@electron/get` e `tiny-async-pool`. Não foi alterado o lockfile; investigar em instalação limpa antes de decidir se é estado residual de `node_modules` ou conflito de overrides.
+
+Resultado: sem correção segura de dependências disponível dentro dos contratos atuais. A pendência foi refinada com versões/ranges verificáveis; runtime segue sem findings. Sem push/merge.
