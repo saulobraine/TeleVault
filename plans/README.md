@@ -53,7 +53,7 @@ Este diretório é a fonte operacional do plano. Cada etapa possui especificaç�
 ## Estado de execução
 
 Última referência documental: `docs/architecture/rust-core-foundation.md`.
-Último commit confirmado: `ae16a4d` (reparo de formatação dos planos); bridge assíncrona em validação, aguardando commit.
+Último commit confirmado: `c56c7c1` (bridge assíncrona N-API inicial).
 Ajuste este registro quando houver nova verificação de Git ou novos commits.
 
 ## Atualização de execução — 2026-12-19
