@@ -413,9 +413,10 @@ export class Engine {
     this._emit();
     return { ok: true, cleared: count };
   }
-  async verificarIntegridade(opts: { verificarRemoto?: boolean } = {}): Promise<IntegrityResult> {
+  async verificarIntegridade(opts: { verificarRemoto?: boolean; scopePath?: string } = {}): Promise<IntegrityResult> {
     const result = await this.integrityChecker.verify({
       verificarRemoto: Boolean(opts.verificarRemoto),
+      scopePath: opts.scopePath,
       index: this.index,
       masterKey: this._masterKey,
       tg: this.tg,
@@ -427,7 +428,7 @@ export class Engine {
     this._emit();
     return result;
   }
-  verifyIntegrity(opts: { verificarRemoto?: boolean } = {}): Promise<IntegrityResult> { return this.verificarIntegridade(opts); }
+  verifyIntegrity(opts: { verificarRemoto?: boolean; scopePath?: string } = {}): Promise<IntegrityResult> { return this.verificarIntegridade(opts); }
   verifyMissingSync(opts?: { maxPorConversa?: number }): Promise<Record<string, unknown>> { return this.verificarFaltantesSync(opts); }
   setMiniaturas(ligado: unknown): void {
     this.config.miniaturas = !!ligado;

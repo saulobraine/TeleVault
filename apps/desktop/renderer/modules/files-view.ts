@@ -1710,6 +1710,12 @@ namespace TeleVaultUI {
     }
 
     private async _executeContextAction(entry: DriveEntry, action: string): Promise<void> {
+      if (action === 'deleteItem') {
+        const prompt = entry.type === 'dir'
+          ? `Excluir a pasta "${entry.name}" e todos os seus descendentes do cofre? Esta acao nao pode ser desfeita.`
+          : `Excluir o arquivo "${entry.name}" do cofre? Esta acao nao pode ser desfeita.`;
+        if (typeof window.confirm !== 'function' || !window.confirm(prompt)) return;
+      }
       const payload = { action, path: entry.path, type: entry.type, name: entry.name };
       const presentResult = (raw: unknown): void => {
         const envelope = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
@@ -1720,6 +1726,7 @@ namespace TeleVaultUI {
           const partial = action === 'syncFolder' && Array.isArray(data.directions)
             && data.directions.some((item) => item && typeof item === 'object'
               && (item as Record<string, unknown>).state !== 'completed');
+          if (typeof envelope.error === 'string') { this._toast.show(envelope.error, true); return; }
           this._toast.show(partial
             ? `Sincronização de ${entry.name} terminou com pendencias. Verifique conflitos e falhas.`
             : `Nao foi possivel concluir a acao em ${entry.name}.`, true);
@@ -1729,8 +1736,13 @@ namespace TeleVaultUI {
           ? data.message
           : action === 'syncFolder'
             ? `Sincronização de ${entry.name} concluída.`
-            : `Ação ${action} aplicada em ${entry.name}.`;
+            : action === 'verifyHash'
+              ? `Integridade SHA-256 verificada para ${entry.name}.`
+              : action === 'deleteItem'
+                ? `Item ${entry.name} excluido do cofre.`
+                : `Ação ${action} aplicada em ${entry.name}.`;
         this._showFileToast(message);
+        if (action === 'deleteItem') void this.load(this._currentDir);
       };
       const extraBridge = window.televault?.fileContextAction;
       if (extraBridge) {
@@ -1758,7 +1770,10 @@ namespace TeleVaultUI {
         this._toast.show('Sincronização por pasta indisponivel nesta integracao; nenhuma sincronizacao global foi iniciada.', true);
         return;
       }
-      if (action === 'verifyHash') { if ((await this._ipc.call(null, 'verificarIntegridade')) !== null) this._showFileToast(`Integridade SHA-256 verificada: ${entry.name}.`); return; }
+      if (action === 'verifyHash') {
+        this._toast.show('Verificacao de hash por item indisponivel nesta integracao.', true);
+        return;
+      }
       this._showFileToast(`Ação "${action}" registrada para ${entry.name}.`);
     }
 

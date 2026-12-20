@@ -580,6 +580,42 @@ export class CfApiRuntime {
     });
   }
 
+  async deleteDriveItem(
+    rawPath: string,
+    deleteRemote: () => Promise<void>,
+  ): Promise<{ ok: boolean; action: 'deleteItem'; path: string; itemType: 'file' | 'dir'; deletedCount: number; retainedLocalCount: number }> {
+    const relPath = normalizeContextPath(rawPath);
+    return this._contextPathLock.run(relPath, async () => {
+      if (!this._running || !this._manager || !this._journal || !this._reconciler) {
+        throw new Error('Runtime CFAPI nao esta pronto para reconciliar exclusao.');
+      }
+      const itemType = classifyContextItem(this._cfg.syncRootPath, relPath, this._engine.index);
+      const indexPath = `/${relPath}`;
+      const before = this._engine.index.allNodes().filter((node) =>
+        node.path === indexPath || node.path.startsWith(`${indexPath}/`),
+      );
+      if (before.length === 0) throw new Error('Item nao encontrado no indice CFAPI.');
+
+      await deleteRemote();
+      try {
+        await this._reconciler.reconcile(buildRemoteEntriesFromIndex(this._engine.index));
+      } catch {
+        throw new Error('Item removido do cofre, mas a limpeza dos placeholders locais falhou.');
+      }
+      const retainedLocalCount = this._journal.list().filter((entry) =>
+        entry.path === relPath || entry.path.startsWith(`${relPath}/`),
+      ).length;
+      return {
+        ok: retainedLocalCount === 0,
+        action: 'deleteItem',
+        path: relPath,
+        itemType,
+        deletedCount: before.length,
+        retainedLocalCount,
+      };
+    });
+  }
+
   getDriveSyncJob(jobId: string): SyncJobSnapshot | null {
     return this._syncJobs?.getStatus(jobId) ?? null;
   }

@@ -288,6 +288,7 @@ namespace TeleVaultUI {
         { id: 'copy', label: 'Copiar caminho', icon: () => Icons.copy('ico-15'), run: () => act.onCopyText(formatFilesDisplayPath(act.state, entry.path)) },
         'divider',
         { id: 'dehydrate', label: 'Remover do cache local', danger: true, icon: () => Icons.trash('ico-15'), run: () => act.onExecuteAction(entry, 'dehydrate') },
+        { id: 'deleteItem', label: 'Excluir pasta do cofre', danger: true, icon: () => Icons.trash('ico-15'), run: () => act.onExecuteAction(entry, 'deleteItem') },
       ];
     }
     return [

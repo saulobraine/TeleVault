@@ -692,3 +692,158 @@ test('FilesView discards stale listings when shell navigation races with screen 
   assert.ok(!view._entries.some((entry) => entry.path === '/stale'));
 });
 
+test('FilesView exige confirmacao explicita antes de excluir pasta e atualiza a listagem', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const prompts = [];
+  const actions = [];
+  const messages = [];
+  let reloads = 0;
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: {
+      confirm: (message) => { prompts.push(message); return true; },
+      televault: { fileContextAction: async (payload) => { actions.push(payload); return { ok: true, data: { ok: true } }; } },
+    },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  view._toast = { show: (message, isError) => messages.push({ message, isError }) };
+  view._showFileToast = (message) => messages.push({ message, isError: false });
+  view._ipc = { raw: {} };
+  view._currentDir = '/';
+  view.load = async () => { reloads++; };
+
+  await view._executeContextAction({ path: '/docs', type: 'dir', name: 'Docs' }, 'deleteItem');
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /todos os seus descendentes/);
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].action, 'deleteItem');
+  assert.equal(reloads, 1);
+  assert.ok(messages.some((item) => /excluido do cofre/.test(item.message)));
+});
+
+test('FilesView cancela exclusao sem chamar IPC quando confirmacao e recusada', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  let actions = 0;
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: {
+      confirm: () => false,
+      televault: { fileContextAction: async () => { actions++; return { ok: true }; } },
+    },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  view._toast = { show() {} };
+  view._showFileToast = () => {};
+  view._ipc = { raw: {} };
+
+  await view._executeContextAction({ path: '/docs/a.txt', type: 'file', name: 'a.txt' }, 'deleteItem');
+  assert.equal(actions, 0);
+});
+
+test('CfApiRuntime deleteDriveItem serializa DELETE remoto e reconcilia placeholders antes de concluir', async () => {
+  const runtime = Object.create(CfApiRuntime.prototype);
+  let nodes = [
+    { path: '/docs', type: 'dir' },
+    { path: '/docs/a.txt', type: 'file', size: 1, parts: [] },
+  ];
+  const calls = [];
+  runtime._cfg = { syncRootPath: 'C:\\\\SyncRoot' };
+  runtime._engine = {
+    index: {
+      get: (key) => nodes.find((node) => node.path === key),
+      allNodes: () => nodes,
+    },
+  };
+  runtime._contextPathLock = { run: async (relPath, operation) => { calls.push('lock:' + relPath); return operation(); } };
+  runtime._running = true;
+  runtime._manager = {};
+  runtime._journal = { list: () => [] };
+  runtime._reconciler = {
+    reconcile: async (entries) => { calls.push('reconcile:' + entries.length); },
+  };
+
+  const result = await runtime.deleteDriveItem('docs', async () => {
+    calls.push('remote-delete');
+    nodes = [];
+  });
+  assert.deepEqual(calls, ['lock:docs', 'remote-delete', 'reconcile:0']);
+  assert.equal(result.ok, true);
+  assert.equal(result.itemType, 'dir');
+  assert.equal(result.deletedCount, 2);
+  assert.equal(result.retainedLocalCount, 0);
+});
+
+test('CfApiRuntime deleteDriveItem reports local dirty placeholders preserved by reconciliation', async () => {
+  const runtime = Object.create(CfApiRuntime.prototype);
+  const nodes = [{ path: '/docs', type: 'dir' }, { path: '/docs/a.txt', type: 'file' }];
+  runtime._cfg = { syncRootPath: 'C:\\\\SyncRoot' };
+  runtime._engine = { index: { get: (key) => nodes.find((node) => node.path === key), allNodes: () => nodes } };
+  runtime._contextPathLock = { run: async (_path, operation) => operation() };
+  runtime._running = true;
+  runtime._manager = {};
+  runtime._journal = { list: () => [{ path: 'docs/a.txt', inSync: false }] };
+  runtime._reconciler = { reconcile: async () => {} };
+
+  const result = await runtime.deleteDriveItem('docs', async () => {});
+  assert.equal(result.ok, false);
+  assert.equal(result.retainedLocalCount, 1);
+});
+
+test('FilesView copia caminho completo e reporta falha da clipboard', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const copied = [];
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: {},
+    navigator: { clipboard: { writeText: async (value) => { copied.push(value); } } },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  const messages = [];
+  view._showFileToast = (message) => messages.push(message);
+
+  await view._copyText('C:\\\\SyncRoot\\\\docs\\\\a.txt');
+  assert.deepEqual(copied, ['C:\\\\SyncRoot\\\\docs\\\\a.txt']);
+  assert.ok(messages[0].includes('a.txt'));
+
+  context.navigator.clipboard.writeText = async () => { throw new Error('clipboard denied'); };
+  await view._copyText('C:\\\\SyncRoot\\\\docs');
+  assert.match(messages[1], /copiar o caminho/);
+});
+
+test('FilesView mostra a causa parcial retornada pela exclusao CFAPI', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const errors = [];
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: {
+      confirm: () => true,
+      televault: { fileContextAction: async () => ({
+        ok: false,
+        error: 'Item removido do cofre; 2 itens locais com alteracoes foram preservados para revisao.',
+      }) },
+    },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  view._toast = { show: (message, isError) => errors.push({ message, isError }) };
+  view._showFileToast = () => assert.fail('exclusao parcial nao pode ser exibida como sucesso');
+  view._ipc = { raw: {} };
+  view.load = async () => assert.fail('listagem nao deve recarregar apos falha parcial');
+
+  await view._executeContextAction({ path: '/docs', type: 'dir', name: 'Docs' }, 'deleteItem');
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].isError, true);
+  assert.match(errors[0].message, /2 itens locais/);
+});
+

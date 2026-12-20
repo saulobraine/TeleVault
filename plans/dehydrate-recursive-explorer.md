@@ -326,12 +326,21 @@ Não é obrigatório criar uma classe com esse nome se a arquitetura existente j
 - Validação manual com Explorer/Windows e caminho longo permanece pendente.
 
 ### E6 — Ações complementares do menu interno
-- [ ] `verifyHash` em arquivo.
-- [ ] `verifyHash` recursivo em pasta.
-- [ ] `copy` com caminho correto para arquivo e pasta.
-- [ ] `deleteItem` em arquivo com confirmação e consistência.
-- [ ] `deleteItem` em pasta com confirmação, política recursiva e recuperação de falhas.
-- [ ] Validar/ocultar ações incompatíveis com tipo de item.
+- [x] `verifyHash` em arquivo limitado ao caminho selecionado.
+- [x] `verifyHash` em pasta limitado à árvore selecionada; arquivo é escopo exato, pasta inclui descendentes.
+- [x] `copy` usa caminho de exibição correto para arquivo/pasta e reporta sucesso/falha da Clipboard API.
+- [x] `deleteItem` em arquivo exige confirmação, executa DELETE autenticado no DriveServer e só conclui após resposta 2xx.
+- [x] `deleteItem` em pasta exige confirmação explícita e remove a subárvore em uma única operação WebDAV.
+- [x] Exclusão CFAPI ocorre sob o lock de caminho e reconcilia placeholders; falhas/arquivos locais alterados são preservados e reportados.
+- [x] Reconciliação de exclusão processa filhos antes dos pais e mantém ancestrais de descendentes locais dirty.
+- [x] Ações aplicáveis estão disponíveis em arquivos e pastas; menus usam IDs de domínio consistentes.
+
+#### Evidências E6
+- `npm run check` — aprovado.
+- `npm run compile` — aprovado.
+- `node --test tests/integrity-checker-scope.test.js tests/cfapi-reconciler.test.js tests/stitch-backend-ipc.test.js tests/context-actions.test.js tests/cfapi-sync-job-ipc.test.js tests/cfapi-runtime-wiring.test.js` — **65 aprovados, 0 falhas**.
+- Cobertura: hash por arquivo/pasta; cópia com sucesso/falha; confirmação/cancelamento de exclusão; DELETE autenticado; erro HTTP sem remoção otimista do índice; exclusão recursiva; reconciliação CFAPI; placeholders dirty preservados; remoção em ordem deepest-first.
+- Validação manual de conteúdo no Telegram, Explorer e overlays permanece pendente.
 
 ### E7 — Integração de menus e UX
 - [ ] Preservar IDs nativos `pin`, `unpin`, `sync`, `open`.
