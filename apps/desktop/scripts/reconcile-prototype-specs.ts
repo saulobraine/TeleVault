@@ -363,6 +363,56 @@ for (const item of optionSwitches) {
   });
 }
 
+add('drive-sync-blocked-empty-states', 'button-11',
+  'O CTA de publicação do preview é desabilitado por FilesView._renderDriveSyncPreview quando blockedByConflicts está ativo; SyncJobService.start também rejeita o plano conflitante antes de criar job ou executar item.',
+  (spec) => {
+    spec.expectedBehavior = 'Quando qualquer item do escopo está em conflito, mostra a contagem e mantém o CTA desabilitado; a camada de serviço rejeita start com scope-blocked-by-conflicts sem criar job nem publicar itens elegíveis.';
+    spec.stateChanges = [];
+    spec.sideEffects = [];
+    spec.productionMapping = { module: 'renderer/modules/files-view.ts', method: 'FilesView._renderDriveSyncPreview', control: 'btn-start-drive-sync', guard: 'preview.blockedByConflicts', serviceGuard: 'SyncJobService.start', rejection: 'scope-blocked-by-conflicts' };
+    spec.testability = { ...record(spec.testability), recommendedAssertions: ['CTA permanece disabled quando existe qualquer conflito no escopo.', 'startDriveSyncJob não é chamado pelo renderer bloqueado.', 'SyncJobService.start retorna scope-blocked-by-conflicts e não despacha uploads.'] };
+  });
+
+add('drive-sync-blocked-empty-states', 'button-13',
+  'SyncView._reviewFirstConflict encontra a primeira pasta com kind=conflict e encaminha para FilesView.openDriveSyncForPaths; o app navega para Arquivos e gera uma prévia nova.',
+  (spec) => {
+    spec.expectedBehavior = 'Localiza a primeira pasta bloqueada, navega para Arquivos, abre o diálogo de sincronização no escopo selected dessa pasta e solicita uma nova prévia; não repete um job anterior.';
+    spec.navigation = { targetScreen: 'arquivos' };
+    spec.stateChanges = ['Abre a prévia de sincronização para a pasta afetada.'];
+    spec.productionMapping = { module: 'renderer/modules/sync-view.ts', method: 'SyncView._reviewFirstConflict', delegatedMethod: 'FilesView.openDriveSyncForPaths', ipcChannel: 'previewDriveSync' };
+    spec.testability = { ...record(spec.testability), recommendedAssertions: ['CTA seleciona somente pasta com kind=conflict.', 'Abre o diálogo com escopo selected da pasta.', 'Gera uma nova prévia antes de qualquer mutação.'] };
+  });
+
+add('drive-sync-blocked-empty-states', 'button-15',
+  'SyncView._renderSyncStatus desabilita btnSyncNow quando errosPorPasta contém kind=conflict; SyncView._syncNow repete a guarda para impedir IPC mesmo em acionamento programático.',
+  (spec) => {
+    spec.expectedBehavior = 'Enquanto existir conflito de merge em qualquer pasta, Sincronizar agora permanece desabilitado, anuncia o estado bloqueado e o handler não invoca IPC sincronizar. O controle volta ao normal quando o conflito é removido.';
+    spec.stateChanges = ['O estado disabled e o rótulo do CTA acompanham a presença de kind=conflict em errosPorPasta.'];
+    spec.productionMapping = { module: 'renderer/modules/sync-view.ts', method: 'SyncView._renderSyncStatus', control: 'btnSyncNow', guard: 'SyncView._hasMergeConflict', handlerGuard: 'SyncView._syncNow' };
+    spec.testability = { ...record(spec.testability), recommendedAssertions: ['btnSyncNow.disabled é true com kind=conflict.', 'Acionamento programático não invoca IPC sincronizar.', 'O CTA é reabilitado após a remoção do conflito.'] };
+  });
+
+add('drive-sync-blocked-empty-states', 'button-16',
+  'buildFolderCard apresenta a pasta como Bloqueado para kind=conflict e chama o callback de revisão fornecido por SyncView._renderFolders; o app abre a prévia no escopo da pasta.',
+  (spec) => {
+    spec.expectedBehavior = 'Na pasta afetada, exibe Bloqueado e a mensagem segura do catálogo; Revisar abre Arquivos e solicita uma prévia nova somente para essa pasta.';
+    spec.navigation = { targetScreen: 'arquivos' };
+    spec.stateChanges = ['Abre a prévia de sincronização no escopo da pasta afetada.'];
+    spec.productionMapping = { module: 'renderer/modules/sync-renderers.ts', method: 'buildFolderCard', caller: 'SyncView._renderFolders', delegatedMethod: 'FilesView.openDriveSyncForPaths', ipcChannel: 'previewDriveSync' };
+    spec.testability = { ...record(spec.testability), recommendedAssertions: ['Pasta com kind=conflict mostra pill Bloqueado.', 'Botão Revisar entrega a pasta correta ao callback.', 'Falha genérica kind=error não é apresentada como conflito.'] };
+  });
+
+for (const id of ['button-18', 'button-20']) {
+  add('drive-sync-blocked-empty-states', id,
+    'O botão de retry é criado por FilesView._buildListingRetryButton e refaz FilesView.load com _listingErrorDir; a listagem, árvore e grade compartilham o mesmo caminho de recuperação.',
+    (spec) => {
+      spec.expectedBehavior = 'Refaz listarArquivos para o diretório que falhou, substitui o estado de erro pelo resultado atualizado e mantém a navegação atual se a nova tentativa falhar.';
+      spec.stateChanges = ['A listagem, a árvore e a grade são atualizadas após a nova chamada de listarArquivos.'];
+      spec.productionMapping = { module: 'renderer/modules/files-view.ts', method: 'FilesView._buildListingRetryButton', delegatedMethod: 'FilesView.load', ipcChannel: 'listarArquivos', scope: '_listingErrorDir' };
+      spec.testability = { ...record(spec.testability), recommendedAssertions: ['Retry chama listarArquivos novamente com o mesmo diretório.', 'Sucesso remove o estado de erro nas superfícies correspondentes.', 'Falha mantém mensagem e retry disponíveis.'] };
+    });
+}
+
 const byScreen = new Map<string, JsonRecord[]>();
 for (const item of reconciliations) {
   const list = byScreen.get(item.screen) || [];
@@ -406,7 +456,7 @@ for (const entry of fs.readdirSync(PROTOTYPES, { withFileTypes: true }).filter((
   const controls = Array.isArray(document.controls) ? document.controls as JsonRecord[] : [];
   totalResolved += controls.filter((control) => record(control.resolution).decision === 'production-source-of-truth').length;
 }
-if (totalResolved !== 104) throw new Error(`Expected 104 evidence-backed reconciliations, found ${totalResolved}.`);
-console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/104 total); the unresolved 2FA help destination remains untouched.`);
+if (totalResolved !== 110) throw new Error(`Expected 110 evidence-backed reconciliations, found ${totalResolved}.`);
+console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/110 total); the unresolved 2FA help destination remains untouched.`);
 
 export {};

@@ -191,6 +191,43 @@ test('erro genérico por pasta não é classificado como conflito nem oferece re
   assert.equal(nodes.some((el) => el.tagName === 'BUTTON' && el.textContent === 'Revisar'), false, 'resolução de conflito não é oferecida');
 });
 
+test('Sincronizar agora é bloqueado por conflito e o handler não envia IPC', async () => {
+  const { context, dom, byId } = loadUi();
+  const view = Object.create(context.TeleVaultUI.SyncView.prototype);
+  const sync = {
+    rodando: false, progresso: null, ultimo: null, marcadas: 1, auto: false, pausado: false,
+    pastas: [], faltantesSync: null,
+    errosPorPasta: { k1: { code: 'merge-conflict-blocked', kind: 'conflict', message: 'Conflito de merge pendente; sincronização travada até resolver.' } },
+  };
+  const calls = [];
+  const toasts = [];
+  const button = byId('btnSyncNow');
+  const label = new FakeEl('span');
+  button.appendChild(label);
+  view._dom = dom;
+  view._store = { state: { sync } };
+  view._chats = null;
+  view._ipc = { call: async (...args) => { calls.push(args); return true; } };
+  view._toast = { show: (...args) => toasts.push(args) };
+  view._renderSyncStatus(sync);
+  assert.equal(button.disabled, true, 'botão desabilitado por conflito, mesmo sem job ativo');
+  assert.equal(button.getAttribute('aria-disabled'), 'true');
+  assert.match(button.title, /bloqueada por conflito/);
+  assert.match(label.textContent, /bloqueado/);
+  await view._syncNow();
+  assert.equal(calls.length, 0, 'handler impede IPC mesmo se chamado programaticamente');
+  assert.match(toasts[0][0], /bloqueada por conflito/);
+
+  const clearSync = { ...sync, errosPorPasta: null };
+  view._store.state = { sync: clearSync };
+  view._renderSyncStatus(clearSync);
+  assert.equal(button.disabled, false, 'botão volta a habilitar quando o conflito desaparece');
+  assert.equal(label.textContent, 'Sincronizar agora');
+  await view._syncNow();
+  assert.equal(calls.length, 1, 'fluxo normal permanece disponível sem conflito');
+  assert.equal(calls[0][1], 'sincronizar');
+});
+
 test('linha de conversa: texto de estado acompanha o toggle do checkbox', () => {
   const { context, dom } = loadUi();
   const view = Object.create(context.TeleVaultUI.SyncView.prototype);

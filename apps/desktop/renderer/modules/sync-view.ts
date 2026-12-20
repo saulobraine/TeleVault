@@ -117,12 +117,22 @@ namespace TeleVaultUI {
     private _renderSyncStatus(sy: SyncState): void {
       this._dom.setText('syncStatus', this._formatSyncStatusText(sy));
       this._dom.toggleHidden('syncBar', !sy.rodando);
-      this._dom.byId<HTMLButtonElement>('btnSyncNow')!.disabled = !!sy.rodando;
+      const syncNow = this._dom.byId<HTMLButtonElement>('btnSyncNow')!;
+      const conflictBlocked = this._hasMergeConflict(sy);
+      syncNow.disabled = !!sy.rodando || conflictBlocked;
+      syncNow.setAttribute('aria-disabled', String(syncNow.disabled));
+      syncNow.title = conflictBlocked ? 'Publicação bloqueada por conflito; revise os itens antes de sincronizar.' : sy.rodando ? 'Sincronização em andamento.' : 'Sincronizar agora';
+      const syncNowLabel = syncNow.querySelector?.('span');
+      if (syncNowLabel) syncNowLabel.textContent = conflictBlocked ? 'Sincronizar agora — bloqueado' : 'Sincronizar agora';
       this._updateSelectedCount(sy.marcadas || 0);
       const autoChk = this._dom.byId<HTMLInputElement>('optSyncAuto')!;
       if (document.activeElement !== autoChk) autoChk.checked = sy.auto;
       const pauseChk = this._dom.byId<HTMLInputElement>('optSyncPause')!;
       if (document.activeElement !== pauseChk) pauseChk.checked = !!sy.pausado;
+    }
+
+    private _hasMergeConflict(sync: SyncState | null | undefined): boolean {
+      return Object.values(sync?.errosPorPasta || {}).some((error) => error?.kind === 'conflict');
     }
 
     private _formatSyncStatusText(sy: SyncState): string {
@@ -299,6 +309,10 @@ namespace TeleVaultUI {
     }
 
     private async _syncNow(): Promise<void> {
+      if (this._hasMergeConflict(this._store.state?.sync)) {
+        this._toast.show('Sincronização bloqueada por conflito. Revise os itens antes de tentar novamente.', true);
+        return;
+      }
       if (this._chats && !this._chats.some((c) => c.on)) return this._toast.show('Marque pelo menos uma conversa.', true);
       if (this._chats && !(await this._ipc.call(this._dom.byId('btnSyncNow'), 'salvarSync', { conversas: this._selectedPayload() }))) return;
       if (await this._ipc.call(this._dom.byId('btnSyncNow'), 'sincronizar')) {

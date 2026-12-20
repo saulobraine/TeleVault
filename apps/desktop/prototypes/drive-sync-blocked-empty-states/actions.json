@@ -1101,7 +1101,7 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Controle de resolução de conflitos / estado bloqueado (Publicação bloqueada — 2 conflitos)",
+        "expectedBehavior": "Quando qualquer item do escopo está em conflito, mostra a contagem e mantém o CTA desabilitado; a camada de serviço rejeita start com scope-blocked-by-conflicts sem criar job nem publicar itens elegíveis.",
         "stateChanges": [],
         "navigation": null,
         "feedback": {
@@ -1129,14 +1129,23 @@
         "testability": {
           "automationId": "button-11",
           "recommendedAssertions": [
-            "Elemento 'button-11' presente no DOM com papel 'secundária'",
-            "disabled === true"
+            "CTA permanece disabled quando existe qualquer conflito no escopo.",
+            "startDriveSyncJob não é chamado pelo renderer bloqueado.",
+            "SyncJobService.start retorna scope-blocked-by-conflicts e não despacha uploads."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-view.ts",
+          "method": "FilesView._renderDriveSyncPreview",
+          "control": "btn-start-drive-sync",
+          "guard": "preview.blockedByConflicts",
+          "serviceGuard": "SyncJobService.start",
+          "rejection": "scope-blocked-by-conflicts"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
@@ -1179,7 +1188,12 @@
             "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O CTA de publicação do preview é desabilitado por FilesView._renderDriveSyncPreview quando blockedByConflicts está ativo; SyncJobService.start também rejeita o plano conflitante antes de criar job ou executar item.",
+        "resolvedAt": "2026-12-20T03:31:32.913Z"
+      }
     },
     {
       "id": "button-12",
@@ -1310,11 +1324,13 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Ação contextual de estado bloqueado/vazio (Revisar conflitos)",
+        "expectedBehavior": "Localiza a primeira pasta bloqueada, navega para Arquivos, abre o diálogo de sincronização no escopo selected dessa pasta e solicita uma nova prévia; não repete um job anterior.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a 'Revisar conflitos'"
+          "Abre a prévia de sincronização para a pasta afetada."
         ],
-        "navigation": null,
+        "navigation": {
+          "targetScreen": "arquivos"
+        },
         "feedback": {
           "type": "inline",
           "success": "Estado atualizado na interface",
@@ -1340,14 +1356,21 @@
         "testability": {
           "automationId": "button-13",
           "recommendedAssertions": [
-            "Elemento 'button-13' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "CTA seleciona somente pasta com kind=conflict.",
+            "Abre o diálogo com escopo selected da pasta.",
+            "Gera uma nova prévia antes de qualquer mutação."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/sync-view.ts",
+          "method": "SyncView._reviewFirstConflict",
+          "delegatedMethod": "FilesView.openDriveSyncForPaths",
+          "ipcChannel": "previewDriveSync"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
@@ -1390,7 +1413,12 @@
             "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "SyncView._reviewFirstConflict encontra a primeira pasta com kind=conflict e encaminha para FilesView.openDriveSyncForPaths; o app navega para Arquivos e gera uma prévia nova.",
+        "resolvedAt": "2026-12-20T03:31:32.914Z"
+      }
     },
     {
       "id": "button-14",
@@ -1514,8 +1542,10 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Controle de resolução de conflitos / estado bloqueado (Sincronizar agora — bloqueado)",
-        "stateChanges": [],
+        "expectedBehavior": "Enquanto existir conflito de merge em qualquer pasta, Sincronizar agora permanece desabilitado, anuncia o estado bloqueado e o handler não invoca IPC sincronizar. O controle volta ao normal quando o conflito é removido.",
+        "stateChanges": [
+          "O estado disabled e o rótulo do CTA acompanham a presença de kind=conflict em errosPorPasta."
+        ],
         "navigation": null,
         "feedback": {
           "type": "toast",
@@ -1542,14 +1572,22 @@
         "testability": {
           "automationId": "button-15",
           "recommendedAssertions": [
-            "Elemento 'button-15' presente no DOM com papel 'primária'",
-            "disabled === true"
+            "btnSyncNow.disabled é true com kind=conflict.",
+            "Acionamento programático não invoca IPC sincronizar.",
+            "O CTA é reabilitado após a remoção do conflito."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/sync-view.ts",
+          "method": "SyncView._renderSyncStatus",
+          "control": "btnSyncNow",
+          "guard": "SyncView._hasMergeConflict",
+          "handlerGuard": "SyncView._syncNow"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
@@ -1592,7 +1630,12 @@
             "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "SyncView._renderSyncStatus desabilita btnSyncNow quando errosPorPasta contém kind=conflict; SyncView._syncNow repete a guarda para impedir IPC mesmo em acionamento programático.",
+        "resolvedAt": "2026-12-20T03:31:32.914Z"
+      }
     },
     {
       "id": "button-16",
@@ -1615,11 +1658,13 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Ação contextual de estado bloqueado/vazio (Revisar)",
+        "expectedBehavior": "Na pasta afetada, exibe Bloqueado e a mensagem segura do catálogo; Revisar abre Arquivos e solicita uma prévia nova somente para essa pasta.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a 'Revisar'"
+          "Abre a prévia de sincronização no escopo da pasta afetada."
         ],
-        "navigation": null,
+        "navigation": {
+          "targetScreen": "arquivos"
+        },
         "feedback": {
           "type": "inline",
           "success": "Estado atualizado na interface",
@@ -1645,14 +1690,22 @@
         "testability": {
           "automationId": "button-16",
           "recommendedAssertions": [
-            "Elemento 'button-16' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Pasta com kind=conflict mostra pill Bloqueado.",
+            "Botão Revisar entrega a pasta correta ao callback.",
+            "Falha genérica kind=error não é apresentada como conflito."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/sync-renderers.ts",
+          "method": "buildFolderCard",
+          "caller": "SyncView._renderFolders",
+          "delegatedMethod": "FilesView.openDriveSyncForPaths",
+          "ipcChannel": "previewDriveSync"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
@@ -1695,7 +1748,12 @@
             "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "buildFolderCard apresenta a pasta como Bloqueado para kind=conflict e chama o callback de revisão fornecido por SyncView._renderFolders; o app abre a prévia no escopo da pasta.",
+        "resolvedAt": "2026-12-20T03:31:32.914Z"
+      }
     },
     {
       "id": "button-17",
@@ -1829,9 +1887,9 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Ação contextual de estado bloqueado/vazio (Tentar novamente)",
+        "expectedBehavior": "Refaz listarArquivos para o diretório que falhou, substitui o estado de erro pelo resultado atualizado e mantém a navegação atual se a nova tentativa falhar.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a 'Tentar novamente'"
+          "A listagem, a árvore e a grade são atualizadas após a nova chamada de listarArquivos."
         ],
         "navigation": null,
         "feedback": {
@@ -1859,14 +1917,22 @@
         "testability": {
           "automationId": "button-18",
           "recommendedAssertions": [
-            "Elemento 'button-18' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Retry chama listarArquivos novamente com o mesmo diretório.",
+            "Sucesso remove o estado de erro nas superfícies correspondentes.",
+            "Falha mantém mensagem e retry disponíveis."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-view.ts",
+          "method": "FilesView._buildListingRetryButton",
+          "delegatedMethod": "FilesView.load",
+          "ipcChannel": "listarArquivos",
+          "scope": "_listingErrorDir"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
@@ -1909,7 +1975,12 @@
             "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O botão de retry é criado por FilesView._buildListingRetryButton e refaz FilesView.load com _listingErrorDir; a listagem, árvore e grade compartilham o mesmo caminho de recuperação.",
+        "resolvedAt": "2026-12-20T03:31:32.914Z"
+      }
     },
     {
       "id": "button-19",
@@ -2043,9 +2114,9 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Ação contextual de estado bloqueado/vazio (Tentar novamente)",
+        "expectedBehavior": "Refaz listarArquivos para o diretório que falhou, substitui o estado de erro pelo resultado atualizado e mantém a navegação atual se a nova tentativa falhar.",
         "stateChanges": [
-          "Atualiza estado local/IPC referente a 'Tentar novamente'"
+          "A listagem, a árvore e a grade são atualizadas após a nova chamada de listarArquivos."
         ],
         "navigation": null,
         "feedback": {
@@ -2073,14 +2144,22 @@
         "testability": {
           "automationId": "button-20",
           "recommendedAssertions": [
-            "Elemento 'button-20' presente no DOM com papel 'secundária'",
-            "Handler ou mudança de estado correspondente observado"
+            "Retry chama listarArquivos novamente com o mesmo diretório.",
+            "Sucesso remove o estado de erro nas superfícies correspondentes.",
+            "Falha mantém mensagem e retry disponíveis."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-view.ts",
+          "method": "FilesView._buildListingRetryButton",
+          "delegatedMethod": "FilesView.load",
+          "ipcChannel": "listarArquivos",
+          "scope": "_listingErrorDir"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
@@ -2123,7 +2202,12 @@
             "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O botão de retry é criado por FilesView._buildListingRetryButton e refaz FilesView.load com _listingErrorDir; a listagem, árvore e grade compartilham o mesmo caminho de recuperação.",
+        "resolvedAt": "2026-12-20T03:31:32.914Z"
+      }
     }
   ]
 }
