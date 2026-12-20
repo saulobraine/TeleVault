@@ -32,7 +32,7 @@ test('classificador usa índice e rejeita symlink no fallback de disco', (t) => 
 
 test('menu interno oferece pin para pastas pelo mesmo action id', () => {
   const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-renderers.ts'), 'utf8');
-  assert.ok(source.includes("{ id: 'pin', label: 'Manter pasta em cache offline'") && source.includes("act.onExecuteAction(entry, 'pin')"));
+  assert.ok(source.includes("{ id: 'pin', label: 'Manter pasta neste dispositivo'") && source.includes("act.onExecuteAction(entry, 'pin')"));
   assert.ok(source.includes("Excluir pasta do cofre"), 'folder menu exposes recursive delete');
   assert.ok(source.includes("{ id: 'deleteItem', label: 'Excluir do cofre'"), 'file menu exposes delete');
 });

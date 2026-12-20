@@ -152,7 +152,15 @@ export async function handleFileContextAction(
       throw new Error('Verificacao de integridade indisponivel.');
     }
     const result = await ctx.engine.verificarIntegridade({ verificarRemoto: true, scopePath: indexPath });
-    return { ok: result.ok, action, path: relPath, itemType: node.type, result };
+    const firstError = Array.isArray(result.errors) ? result.errors[0] : undefined;
+    return {
+      ok: result.ok,
+      ...(firstError ? { error: `${firstError.path}: ${firstError.reason}` } : {}),
+      action,
+      path: relPath,
+      itemType: node.type,
+      result,
+    };
   }
 
   if (action === 'deleteItem') {

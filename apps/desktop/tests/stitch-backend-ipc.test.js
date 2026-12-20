@@ -420,4 +420,5 @@ test('verifyHash preserva o resultado de integridade com falhas em vez de mascar
   assert.equal(result.ok, false);
   assert.equal(result.itemType, 'file');
   assert.equal(result.result.checkedFiles, 1);
+  assert.match(result.error, /bad hash/);
 });

@@ -343,12 +343,22 @@ Não é obrigatório criar uma classe com esse nome se a arquitetura existente j
 - Validação manual de conteúdo no Telegram, Explorer e overlays permanece pendente.
 
 ### E7 — Integração de menus e UX
-- [ ] Preservar IDs nativos `pin`, `unpin`, `sync`, `open`.
-- [ ] Unificar handlers de domínio entre Explorer e renderer.
-- [ ] Corrigir labels divergentes (`Remover do cache local` vs `Liberar espaço`) sem alterar IDs.
-- [ ] Apresentar sucesso, sucesso parcial, ignorados, falhas e operação em andamento.
-- [ ] Impedir duplo clique/duplicação de operação e oferecer estado ocupado.
-- [ ] Garantir acessibilidade, mensagens localizadas e feedback consistente.
+- [x] Preservados os IDs nativos `pin`, `unpin`, `sync`, `open`; nenhuma alteração ao protocolo/IDs do Explorer.
+- [x] Explorer e renderer continuam usando o runtime/serviços canônicos; handler nativo deduplica operações idênticas no mesmo caminho.
+- [x] Labels de pasta/arquivo alinhados: `Manter neste dispositivo`, `Sincronizar pasta`, `Liberar espaço`; IDs internos permanecem estáveis.
+- [x] Renderer apresenta estado em andamento e diferencia conclusão, falha, conflito e resultado parcial.
+- [x] Bloqueio de ações concorrentes no mesmo caminho no renderer; deduplicação no handler nativo por comando/caminho.
+- [x] Menu possui nome acessível (`aria-label`) e navegação por setas, Home e End.
+- [x] Mensagens de falha e confirmação localizadas; fallback não anuncia sucesso quando a integração está ausente.
+- [x] Envelope IPC de ações parciais preserva apenas campos permitidos (contagens, estado/direções e resultado), sem propagar campos arbitrários.
+
+#### Evidências E7
+- `npm run check` — aprovado (TypeScript main e renderer).
+- `npm run compile` — aprovado; JavaScript gerado a partir do TypeScript.
+- `node --test tests/cfapi-sync-job-ipc.test.js tests/cfapi-runtime-wiring.test.js tests/cfapi-shell-command-handler.test.js tests/ipc-envelope-error.test.js tests/context-actions.test.js tests/stitch-backend-ipc.test.js tests/cfapi-reconciler.test.js tests/integrity-checker-scope.test.js` — **80 aprovados, 0 falhas** (inclui cobertura Home/End).
+- `node --test tests/cfapi-shell-command-handler.test.js tests/ipc-envelope-error.test.js tests/context-actions.test.js tests/stitch-backend-ipc.test.js` — **26 aprovados, 0 falhas**.
+- Cobertura adicional: deduplicação nativa por caminho case-insensitive/separadores normalizados; ações concorrentes na UI; progresso; falhas parciais; whitelist do envelope IPC; navegação Home/End.
+- A suíte desktop completa e validação visual/manual permanecem para E8.
 
 ### E8 — Testes e validação
 - [ ] Testes unitários de cada handler e serviço.

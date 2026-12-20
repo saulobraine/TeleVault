@@ -531,9 +531,10 @@ test('FilesView reports partial context sync as an error instead of success', as
   view._ipc = { raw: {} };
 
   await view._executeContextAction({ path: 'docs', type: 'dir', name: 'Docs' }, 'syncFolder');
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0].isError, true);
-  assert.match(errors[0].message, /pendencias/);
+  const failures = errors.filter((item) => item.isError);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0].message, /pendências/);
+  assert.ok(errors.some((item) => /em andamento/.test(item.message) && !item.isError));
   assert.deepEqual(successes, []);
 });
 
@@ -554,7 +555,7 @@ test('FilesView never falls back from folder sync to a global sync command', asy
   await view._executeContextAction({ path: 'docs', type: 'dir', name: 'Docs' }, 'syncFolder');
   assert.equal(calls.filter((call) => call[0] === 'ipc').length, 0);
   assert.equal(calls[0][0], 'toast');
-  assert.equal(calls[0][2], true);
+  assert.ok(calls.some((call) => call[0] === 'toast' && call[2] === true));
 });
 
 test('FilesView navigates to a shell-selected folder, expands its ancestors and selects it', async () => {
@@ -645,8 +646,8 @@ test('FilesView nao finge abrir no Explorador quando o IPC da acao nao existe', 
   view._openFile = async () => { assert.fail('nao deve abrir conteudo como se fosse Explorer'); };
 
   await view._executeContextAction({ path: 'docs', type: 'dir', name: 'Docs' }, 'openInExplorer');
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].isError, true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].isError, true);
 });
 
 test('FilesView discards stale listings when shell navigation races with screen activation refresh', async () => {
@@ -721,7 +722,7 @@ test('FilesView exige confirmacao explicita antes de excluir pasta e atualiza a 
   assert.equal(actions.length, 1);
   assert.equal(actions[0].action, 'deleteItem');
   assert.equal(reloads, 1);
-  assert.ok(messages.some((item) => /excluido do cofre/.test(item.message)));
+  assert.ok(messages.some((item) => /excluído do cofre/.test(item.message)));
 });
 
 test('FilesView cancela exclusao sem chamar IPC quando confirmacao e recusada', async () => {
@@ -842,8 +843,62 @@ test('FilesView mostra a causa parcial retornada pela exclusao CFAPI', async () 
   view.load = async () => assert.fail('listagem nao deve recarregar apos falha parcial');
 
   await view._executeContextAction({ path: '/docs', type: 'dir', name: 'Docs' }, 'deleteItem');
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0].isError, true);
-  assert.match(errors[0].message, /2 itens locais/);
+  const failures = errors.filter((item) => item.isError);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0].message, /2 itens locais/);
+});
+
+test('FilesView bloqueia acoes concorrentes no mesmo caminho e mostra estado em andamento', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const actions = [];
+  const progress = [];
+  let release;
+  const hold = new Promise((resolve) => { release = resolve; });
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: { televault: { fileContextAction: async (payload) => { actions.push(payload.action); await hold; return { ok: true }; } } },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  view._contextActionsInFlight = new Set();
+  view._toast = { show: (message) => progress.push(message) };
+  view._showFileToast = () => {};
+  view._ipc = { raw: {} };
+  const entry = { path: '/docs/a.txt', type: 'file', name: 'a.txt' };
+
+  const first = view._executeContextAction(entry, 'pin');
+  await new Promise((resolve) => setImmediate(resolve));
+  await view._executeContextAction(entry, 'dehydrate');
+  assert.deepEqual(actions, ['pin']);
+  assert.ok(progress.some((message) => /Executando pin/.test(message)));
+  release();
+  await first;
+  assert.equal(view._contextActionsInFlight.size, 0);
+});
+
+
+test('FilesView menu supports Home and End keyboard navigation', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    document: { activeElement: null },
+    window: {},
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  const focused = [];
+  const items = [{ focus: () => focused.push(0) }, { focus: () => focused.push(1) }, { focus: () => focused.push(2) }];
+  view._dom = { byId: () => ({ querySelectorAll: () => items }) };
+
+  for (const key of ['Home', 'End']) {
+    let prevented = false;
+    view._onContextMenuKeyDown({ key, preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, true);
+  }
+  assert.deepEqual(focused, [0, 2]);
 });
 
