@@ -3,7 +3,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio::task::JoinSet;
 
 use crate::{
@@ -43,9 +43,24 @@ pub struct TransferProgress {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TransferProgressUpdate {
+enum TransferProgressKind {
     ConfirmedBytes(u64),
     PartConfirmed(u64),
+}
+
+#[derive(Debug)]
+struct TransferProgressUpdate {
+    kind: TransferProgressKind,
+    acknowledgement: Option<oneshot::Sender<CoreResult<()>>>,
+}
+
+impl TransferProgressUpdate {
+    fn unacknowledged(kind: TransferProgressKind) -> Self {
+        Self {
+            kind,
+            acknowledgement: None,
+        }
+    }
 }
 
 impl TransferProgress {
@@ -53,50 +68,63 @@ impl TransferProgress {
     /// The bounded channel fails explicitly when persistence cannot keep up; callers
     /// must stop/retry rather than silently losing a remote acknowledgement.
     pub fn report(&self, confirmed_bytes: u64) -> CoreResult<()> {
-        self.send(TransferProgressUpdate::ConfirmedBytes(confirmed_bytes))
+        self.send(TransferProgressKind::ConfirmedBytes(confirmed_bytes))
     }
 
-    /// Asynchronously reports transport-confirmed bytes. Unlike the synchronous
-    /// compatibility method, this waits for bounded-channel capacity instead of
-    /// returning backpressure to the adapter. Successful completion means the
-    /// update was accepted by the executor, not yet flushed to its journal.
+    /// Asynchronously reports transport-confirmed bytes and waits until the
+    /// executor has durably persisted the updated transfer checkpoint.
     pub async fn report_async(&self, confirmed_bytes: u64) -> CoreResult<()> {
-        self.send_async(TransferProgressUpdate::ConfirmedBytes(confirmed_bytes))
+        self.send_async(TransferProgressKind::ConfirmedBytes(confirmed_bytes))
             .await
     }
 
-    /// Asynchronously reports a remotely confirmed zero-based part index.
-    /// The executor remains responsible for durably persisting the checkpoint.
+    /// Reports a remotely confirmed part and waits until its sparse part checkpoint
+    /// and aggregate transfer progress have both been durably persisted.
     pub async fn report_part_confirmed_async(&self, part_index: u64) -> CoreResult<()> {
-        self.send_async(TransferProgressUpdate::PartConfirmed(part_index))
+        self.send_async(TransferProgressKind::PartConfirmed(part_index))
             .await
     }
 
     /// Reports a zero-based part index only after the remote protocol confirms it.
     pub fn report_part_confirmed(&self, part_index: u64) -> CoreResult<()> {
-        self.send(TransferProgressUpdate::PartConfirmed(part_index))
+        self.send(TransferProgressKind::PartConfirmed(part_index))
     }
 
-    async fn send_async(&self, update: TransferProgressUpdate) -> CoreResult<()> {
-        self.sender.send(update).await.map_err(|_| {
+    async fn send_async(&self, kind: TransferProgressKind) -> CoreResult<()> {
+        let (acknowledgement, persisted) = oneshot::channel();
+        self.sender
+            .send(TransferProgressUpdate {
+                kind,
+                acknowledgement: Some(acknowledgement),
+            })
+            .await
+            .map_err(|_| {
+                CoreError::new(
+                    CoreErrorCode::Internal,
+                    "Transfer executor stopped receiving progress updates",
+                )
+            })?;
+        persisted.await.map_err(|_| {
             CoreError::new(
                 CoreErrorCode::Internal,
-                "Transfer executor stopped receiving progress updates",
+                "Transfer executor stopped before acknowledging durable progress",
             )
-        })
+        })?
     }
 
-    fn send(&self, update: TransferProgressUpdate) -> CoreResult<()> {
-        self.sender.try_send(update).map_err(|error| match error {
-            mpsc::error::TrySendError::Full(_) => CoreError::new(
-                CoreErrorCode::ProgressBackpressure,
-                "Transfer progress queue is full; transport must stop and retry without dropping the confirmation",
-            ),
-            mpsc::error::TrySendError::Closed(_) => CoreError::new(
-                CoreErrorCode::Internal,
-                "Transfer executor stopped receiving progress updates",
-            ),
-        })
+    fn send(&self, kind: TransferProgressKind) -> CoreResult<()> {
+        self.sender
+            .try_send(TransferProgressUpdate::unacknowledged(kind))
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => CoreError::new(
+                    CoreErrorCode::ProgressBackpressure,
+                    "Transfer progress queue is full; transport must stop and retry without dropping the confirmation",
+                ),
+                mpsc::error::TrySendError::Closed(_) => CoreError::new(
+                    CoreErrorCode::Internal,
+                    "Transfer executor stopped receiving progress updates",
+                ),
+            })
     }
 }
 
@@ -249,109 +277,27 @@ impl TransferExecutor {
                 tokio::select! {
                     result = &mut attempt => {
                         while let Ok(update) = progress_receiver.try_recv() {
-                            match update {
-                                TransferProgressUpdate::ConfirmedBytes(confirmed_bytes) => {
-                                    if part_tracker.is_some() {
-                                        return self.fail_record(
-                                            &record.id,
-                                            CoreError::new(
-                                                CoreErrorCode::InvalidTransferState,
-                                                "Telegram part-checkpoint transfers must report confirmed part indexes",
-                                            ),
-                                        ).await;
-                                    }
-                                    self.persist_progress(&record.id, confirmed_bytes).await?;
-                                }
-                                TransferProgressUpdate::PartConfirmed(part_index) => {
-                                    let Some(tracker) = part_tracker.as_ref() else {
-                                        return self.fail_record(
-                                            &record.id,
-                                            CoreError::new(
-                                                CoreErrorCode::InvalidTransferState,
-                                                "Part confirmations require an upload part checkpoint store",
-                                            ),
-                                        ).await;
-                                    };
-                                    let Some(TransferProtocolContext::TelegramUpload(context)) = protocol.as_ref() else {
-                                        return self.fail_record(
-                                            &record.id,
-                                            CoreError::new(
-                                                CoreErrorCode::InvalidTransferState,
-                                                "Part confirmations require Telegram upload context",
-                                            ),
-                                        ).await;
-                                    };
-                                    match self.persist_confirmed_part(
-                                        &record.id,
-                                        tracker,
-                                        context,
-                                        part_index,
-                                    ).await {
-                                        Ok(completed_parts) => {
-                                            if let Some(TransferProtocolContext::TelegramUpload(context)) =
-                                                protocol.as_mut()
-                                            {
-                                                context.resumed_parts = completed_parts;
-                                            }
-                                        }
-                                        Err(error) => {
-                                            return self.fail_record(&record.id, error).await;
-                                        }
-                                    }
-                                }
+                            if let Err(error) = self.process_progress_update(
+                                &record.id,
+                                update,
+                                part_tracker.as_ref(),
+                                &mut protocol,
+                            ).await {
+                                return self.fail_record(&record.id, error).await;
                             }
                         }
                         break result;
                     }
                     update = progress_receiver.recv(), if progress_open => {
                         match update {
-                            Some(TransferProgressUpdate::ConfirmedBytes(confirmed_bytes)) => {
-                                if part_tracker.is_some() {
-                                    return self.fail_record(
-                                        &record.id,
-                                        CoreError::new(
-                                            CoreErrorCode::InvalidTransferState,
-                                            "Telegram part-checkpoint transfers must report confirmed part indexes",
-                                        ),
-                                    ).await;
-                                }
-                                self.persist_progress(&record.id, confirmed_bytes).await?;
-                            }
-                            Some(TransferProgressUpdate::PartConfirmed(part_index)) => {
-                                let Some(tracker) = part_tracker.as_ref() else {
-                                    return self.fail_record(
-                                        &record.id,
-                                        CoreError::new(
-                                            CoreErrorCode::InvalidTransferState,
-                                            "Part confirmations require an upload part checkpoint store",
-                                        ),
-                                    ).await;
-                                };
-                                let Some(TransferProtocolContext::TelegramUpload(context)) = protocol.as_ref() else {
-                                    return self.fail_record(
-                                        &record.id,
-                                        CoreError::new(
-                                            CoreErrorCode::InvalidTransferState,
-                                            "Part confirmations require Telegram upload context",
-                                        ),
-                                    ).await;
-                                };
-                                match self.persist_confirmed_part(
+                            Some(update) => {
+                                if let Err(error) = self.process_progress_update(
                                     &record.id,
-                                    tracker,
-                                    context,
-                                    part_index,
+                                    update,
+                                    part_tracker.as_ref(),
+                                    &mut protocol,
                                 ).await {
-                                    Ok(completed_parts) => {
-                                        if let Some(TransferProtocolContext::TelegramUpload(context)) =
-                                            protocol.as_mut()
-                                        {
-                                            context.resumed_parts = completed_parts;
-                                        }
-                                    }
-                                    Err(error) => {
-                                        return self.fail_record(&record.id, error).await;
-                                    }
+                                    return self.fail_record(&record.id, error).await;
                                 }
                             }
                             None => progress_open = false,
@@ -359,7 +305,6 @@ impl TransferExecutor {
                     }
                 }
             };
-
             match attempt_result {
                 Ok(confirmed_bytes) => {
                     if let Some(tracker) = part_tracker.as_ref() {
@@ -447,6 +392,69 @@ impl TransferExecutor {
                 }
             }
         }
+    }
+
+    async fn process_progress_update(
+        &self,
+        id: &str,
+        update: TransferProgressUpdate,
+        part_tracker: Option<&Arc<StdMutex<UploadPartCheckpointTracker>>>,
+        protocol: &mut Option<TransferProtocolContext>,
+    ) -> CoreResult<()> {
+        let result = match update.kind {
+            TransferProgressKind::ConfirmedBytes(confirmed_bytes) => {
+                if part_tracker.is_some() {
+                    Err(CoreError::new(
+                        CoreErrorCode::InvalidTransferState,
+                        "Telegram part-checkpoint transfers must report confirmed part indexes",
+                    ))
+                } else {
+                    self.persist_progress(id, confirmed_bytes).await
+                }
+            }
+            TransferProgressKind::PartConfirmed(part_index) => {
+                let Some(tracker) = part_tracker else {
+                    let error = CoreError::new(
+                        CoreErrorCode::InvalidTransferState,
+                        "Part confirmations require an upload part checkpoint store",
+                    );
+                    if let Some(acknowledgement) = update.acknowledgement {
+                        let _ = acknowledgement.send(Err(error.clone()));
+                    }
+                    return Err(error);
+                };
+                let Some(TransferProtocolContext::TelegramUpload(context)) = protocol.as_ref()
+                else {
+                    let error = CoreError::new(
+                        CoreErrorCode::InvalidTransferState,
+                        "Part confirmations require Telegram upload context",
+                    );
+                    if let Some(acknowledgement) = update.acknowledgement {
+                        let _ = acknowledgement.send(Err(error.clone()));
+                    }
+                    return Err(error);
+                };
+                match self
+                    .persist_confirmed_part(id, tracker, context, part_index)
+                    .await
+                {
+                    Ok(completed_parts) => {
+                        if let Some(TransferProtocolContext::TelegramUpload(context)) =
+                            protocol.as_mut()
+                        {
+                            context.resumed_parts = completed_parts;
+                        }
+                        Ok(())
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+        };
+
+        if let Some(acknowledgement) = update.acknowledgement {
+            let _ = acknowledgement.send(result.clone());
+        }
+        result
     }
 
     async fn prepare_part_tracker(
@@ -706,11 +714,7 @@ impl TransferExecutor {
 
     async fn persist_progress(&self, id: &str, confirmed_bytes: u64) -> CoreResult<()> {
         let mut queue = self.queue.lock().await;
-        if let Err(error) = queue.update_progress(id, confirmed_bytes) {
-            queue.fail(id)?;
-            self.save_queue(&queue).await?;
-            return Err(error);
-        }
+        queue.update_progress(id, confirmed_bytes)?;
         self.save_queue(&queue).await
     }
 
@@ -731,7 +735,7 @@ impl TransferExecutor {
 
 #[cfg(test)]
 mod progress_backpressure_tests {
-    use super::{TransferProgress, TransferProgressUpdate};
+    use super::{TransferProgress, TransferProgressKind};
     use crate::CoreErrorCode;
     use tokio::sync::mpsc;
 
@@ -744,16 +748,16 @@ mod progress_backpressure_tests {
         let error = progress.report_part_confirmed(8).unwrap_err();
         assert_eq!(error.code, CoreErrorCode::ProgressBackpressure);
         assert_eq!(
-            receiver.try_recv().unwrap(),
-            TransferProgressUpdate::PartConfirmed(7)
+            receiver.try_recv().unwrap().kind,
+            TransferProgressKind::PartConfirmed(7)
         );
 
         progress.report(1024).unwrap();
         let error = progress.report(2048).unwrap_err();
         assert_eq!(error.code, CoreErrorCode::ProgressBackpressure);
         assert_eq!(
-            receiver.try_recv().unwrap(),
-            TransferProgressUpdate::ConfirmedBytes(1024)
+            receiver.try_recv().unwrap().kind,
+            TransferProgressKind::ConfirmedBytes(1024)
         );
     }
 
@@ -774,7 +778,7 @@ mod progress_backpressure_tests {
     }
 
     #[tokio::test]
-    async fn async_progress_waits_for_capacity_instead_of_dropping_confirmations() {
+    async fn async_progress_waits_for_capacity_and_persistence_acknowledgement() {
         let (sender, mut receiver) = mpsc::channel(1);
         let progress = TransferProgress { sender };
 
@@ -794,17 +798,38 @@ mod progress_backpressure_tests {
             .is_err()
         );
 
-        assert_eq!(
-            receiver.recv().await,
-            Some(TransferProgressUpdate::PartConfirmed(7))
-        );
+        let first = receiver.recv().await.unwrap();
+        assert_eq!(first.kind, TransferProgressKind::PartConfirmed(7));
+
+        let second = receiver.recv().await.unwrap();
+        assert_eq!(second.kind, TransferProgressKind::PartConfirmed(8));
+        assert!(!reporter.is_finished());
+        second.acknowledgement.unwrap().send(Ok(())).unwrap();
         reporter.await.unwrap().unwrap();
-        assert_eq!(
-            receiver.recv().await,
-            Some(TransferProgressUpdate::PartConfirmed(8))
-        );
     }
 
+    #[tokio::test]
+    async fn async_progress_propagates_checkpoint_persistence_failure() {
+        let (sender, mut receiver) = mpsc::channel(1);
+        let progress = TransferProgress { sender };
+        let reporter = tokio::spawn(async move { progress.report_async(12).await });
+
+        let update = receiver.recv().await.unwrap();
+        assert_eq!(update.kind, TransferProgressKind::ConfirmedBytes(12));
+        update
+            .acknowledgement
+            .unwrap()
+            .send(Err(crate::CoreError::new(
+                CoreErrorCode::Internal,
+                "simulated journal failure",
+            )))
+            .unwrap();
+
+        assert_eq!(
+            reporter.await.unwrap().unwrap_err().message,
+            "simulated journal failure"
+        );
+    }
     #[tokio::test]
     async fn async_progress_returns_error_when_executor_stops_receiving() {
         let (sender, receiver) = mpsc::channel(1);

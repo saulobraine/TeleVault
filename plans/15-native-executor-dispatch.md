@@ -13,7 +13,7 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 - [x] `NativeTransportBridge` envia JSON para callback Promise e valida envelopes; não instancia nem chama `TransferExecutor`.
 - [x] `TransferProgress` suporta progresso agregado e confirmação de índice de parte por canal bounded (capacidade 64).
 - [x] APIs síncronas preservam erro explícito `PROGRESS_BACKPRESSURE`; novas APIs assíncronas aguardam capacidade do canal em vez de falhar quando ele está cheio.
-- [!] O retorno das APIs assíncronas confirma apenas enqueue no canal, não flush durável do journal. O contrato de acknowledgment de persistência ainda precisa ser implementado antes do transporte GramJS depender dele.
+- [x] APIs assíncronas usam acknowledgment por evento e só retornam após a persistência durável do progresso/parte confirmada; falhas do executor/journal são propagadas ao adaptador.
 - [x] Contexto Telegram tipado e armazenamento durável de partes esparsas existem no core.
 - [!] Smoke N-API real ainda depende de build Windows x64/MSVC; `cl.exe` não está instalado no ambiente verificado anteriormente.
 - [ ] Nenhum fluxo GramJS real é executado pelo executor Rust neste estado.
@@ -37,7 +37,7 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 - [ ] Definir canal bidirecional de eventos para progresso; resposta final isolada não basta para confirmar partes incrementais.
 - [ ] Cada confirmação de parte precisa ser emitida somente após sucesso real de `SaveFilePart`/`SaveBigFilePart`.
 - [x] Implementar backpressure bounded; APIs assíncronas aguardam capacidade e APIs síncronas falham explicitamente, sem descartar confirmação silenciosamente.
-- [ ] Adicionar acknowledgment por evento após persistência do checkpoint; hoje `report_async` confirma apenas que o evento entrou no canal.
+- [x] Adicionar acknowledgment por evento após persistência durável do checkpoint; o adaptador aguarda o resultado antes de prosseguir.
 - [ ] Serializar `TransferProtocolContext` com validação de identidade e limites estritos.
 - [ ] Carregar `resumed_parts` do checkpoint validado e encaminhá-las ao worker GramJS.
 - [ ] Persistir confirmações fora de ordem, duplicadas e parte final curta com a semântica já coberta no core.
@@ -47,7 +47,8 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 ## Testes obrigatórios
 
 - [x] Testar contrato puro dos envelopes: sucesso, falha retryable, malformed JSON, limites e campos extras.
-- [x] Testar backpressure do canal de progresso: APIs síncronas falham explicitamente quando cheia; APIs assíncronas aguardam capacidade para bytes/partes e falham se o receiver fechar.
+- [x] Testar backpressure do canal de progresso: APIs síncronas falham explicitamente quando cheia; APIs assíncronas aguardam capacidade, esperam acknowledgment de persistência e propagam falhas/encerramento do receiver.
+- [x] Testar integração do acknowledgment contra journal real: o transporte reabre o checkpoint e verifica o offset antes de `report_async` retornar.
 - [x] Adicionar smoke Node real para sucesso, retry, snapshot, reopen, lease exclusivo e pause na fronteira do callback.
 - [x] Testar lease exclusivo do journal no crate N-API.
 - [~] Smoke real N-API preparado, mas ainda não executado: build Windows x64/MSVC bloqueado pela ausência de `cl.exe`.

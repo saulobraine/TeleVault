@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Mutex;
 
@@ -101,6 +102,60 @@ impl TransferTransport for PartReportingTransport {
             Ok(transfer.total_bytes)
         })
     }
+}
+
+struct DurableAcknowledgementTransport {
+    journal: PathBuf,
+}
+
+impl TransferTransport for DurableAcknowledgementTransport {
+    fn execute<'a>(
+        &'a self,
+        transfer: TransferRecord,
+        _control: TransferControl,
+        progress: TransferProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
+        Box::pin(async move {
+            progress
+                .report_async(37)
+                .await
+                .map_err(TransferFailure::permanent)?;
+
+            let persisted = TransferCheckpointStore::open(&self.journal)
+                .and_then(|store| store.load())
+                .map_err(TransferFailure::permanent)?
+                .expect("progress acknowledgement must follow a durable journal write");
+            assert_eq!(
+                persisted.get(&transfer.id).unwrap().transferred_bytes,
+                37,
+                "transport must observe the persisted offset before report_async resolves"
+            );
+
+            Ok(transfer.total_bytes)
+        })
+    }
+}
+
+#[tokio::test]
+async fn async_progress_acknowledges_only_after_transfer_checkpoint_is_durable() {
+    let directory = tempfile::tempdir().unwrap();
+    let journal = directory.path().join("durable-progress-ack.journal");
+    let store = TransferCheckpointStore::open(&journal).unwrap();
+    let mut queue = TransferQueue::new(2);
+    queue
+        .enqueue("durable-ack", TransferDirection::Upload, 100)
+        .unwrap();
+    let executor = TransferExecutor::new(queue, store, TransferRetryPolicy::new(1, 2, 2).unwrap());
+    let transport = DurableAcknowledgementTransport { journal };
+
+    let completed = executor
+        .run_next(&transport, TransferControl::new())
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(completed.status, TransferStatus::Completed);
+    assert_eq!(completed.transferred_bytes, 100);
 }
 
 fn executor() -> (TransferExecutor, tempfile::TempDir) {
@@ -368,6 +423,99 @@ fn part_context() -> TransferProtocolContext {
         )
         .unwrap(),
     )
+}
+
+struct DurablePartAcknowledgementTransport {
+    checkpoint_directory: PathBuf,
+}
+
+impl TransferTransport for DurablePartAcknowledgementTransport {
+    fn supports_protocol_context(&self) -> bool {
+        true
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _transfer: TransferRecord,
+        _control: TransferControl,
+        _progress: TransferProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
+        Box::pin(async {
+            Err(TransferFailure::permanent(CoreError::new(
+                CoreErrorCode::InvalidTransferState,
+                "Telegram protocol context is required",
+            )))
+        })
+    }
+
+    fn execute_with_context<'a>(
+        &'a self,
+        transfer: TransferRecord,
+        protocol: Option<TransferProtocolContext>,
+        _control: TransferControl,
+        progress: TransferProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
+        let checkpoint_directory = self.checkpoint_directory.clone();
+        Box::pin(async move {
+            let Some(TransferProtocolContext::TelegramUpload(context)) = protocol else {
+                return Err(TransferFailure::permanent(CoreError::new(
+                    CoreErrorCode::InvalidTransferState,
+                    "Telegram upload context is required",
+                )));
+            };
+
+            progress
+                .report_part_confirmed_async(0)
+                .await
+                .map_err(TransferFailure::permanent)?;
+
+            let checkpoint_store =
+                televault_core::UploadPartCheckpointStore::new(checkpoint_directory);
+            let checkpoint = checkpoint_store
+                .load(
+                    &context.checkpoint_target.file_id,
+                    context.checkpoint_target.owner_id.as_deref(),
+                    context.checkpoint_target.dc_id,
+                )
+                .map_err(TransferFailure::permanent)?
+                .expect("part acknowledgment must follow durable sparse checkpoint write");
+            assert!(checkpoint.completed_parts.contains(&0));
+
+            progress
+                .report_part_confirmed_async(1)
+                .await
+                .map_err(TransferFailure::permanent)?;
+            let checkpoint = checkpoint_store
+                .load(
+                    &context.checkpoint_target.file_id,
+                    context.checkpoint_target.owner_id.as_deref(),
+                    context.checkpoint_target.dc_id,
+                )
+                .map_err(TransferFailure::permanent)?
+                .expect("second part acknowledgment must follow durable checkpoint write");
+            assert!(checkpoint.completed_parts.contains(&1));
+
+            Ok(transfer.total_bytes)
+        })
+    }
+}
+
+#[tokio::test]
+async fn async_part_confirmation_acknowledges_only_after_sparse_checkpoint_is_durable() {
+    let directory = tempfile::tempdir().unwrap();
+    let executor = part_executor(&directory);
+    let transport = DurablePartAcknowledgementTransport {
+        checkpoint_directory: directory.path().join("parts"),
+    };
+
+    let completed = executor
+        .run_next_with_context(&transport, Some(part_context()), TransferControl::new())
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(completed.status, TransferStatus::Completed);
+    assert_eq!(completed.transferred_bytes, 100);
 }
 
 #[tokio::test]
