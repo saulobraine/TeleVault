@@ -225,3 +225,35 @@ test('two concurrent PUT attempts for the same path fail closed before a second 
     env.cleanup();
   }
 });
+
+test('committed checkpoint survives post-index-commit cleanup failure without publishing the part again', async () => {
+  const env = makeEnvironment();
+  try {
+    const store = new UploadCheckpointStore(env.ctx.checkpointDir);
+    const state = env.makeState('file-post-commit');
+    const randomId = require('../src/telegram/send-media').deriveSendMediaRandomId(state.fileId, 0);
+    await store.save({
+      v: 1, publicationVersion: 1, reqPath: '/doc.bin', totalPlain: state.totalPlain,
+      partSizeMib: state.partSizeMib, contentSha256: state.contentSha256,
+      fileId: state.fileId, wrappedKey: state.wrappedKey, ref: null,
+      parts: [{ partIndex: 0, msgId: 456, plainSize: 32, encSize: state.partsMeta[0].encSize }],
+      publicationState: { status: 'committed', partIndex: 0, randomId, ownerId: 'bot-1', msgId: 456 },
+    });
+    let uploadCalls = 0;
+    env.ctx.storage = {
+      async uploadFile() { uploadCalls++; return { msgId: 999, size: 32 }; },
+      async deleteMessages() {},
+    };
+
+    await uploadEncryptedParts(env.ctx, '/doc.bin', state, () => false);
+
+    assert.equal(uploadCalls, 0, 'a committed part in the durable checkpoint must not be sent again');
+    assert.equal(state.uploadedParts.length, 1);
+    assert.equal(state.uploadedParts[0].msgId, 456);
+    const persisted = await store.load('/doc.bin');
+    assert.equal(persisted.parts[0].msgId, 456, 'cleanup failure leaves a resumable committed witness');
+    assert.equal(persisted.publicationState.status, 'committed');
+  } finally {
+    env.cleanup();
+  }
+});

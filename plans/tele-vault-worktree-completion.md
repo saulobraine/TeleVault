@@ -2,8 +2,8 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `4bce3ca` (pré-implementação desta rodada)
-Estado: Em execução; journal por parte e proteção concorrente same-process implementados, validação remota e lock multi-processo pendentes.
+HEAD de referência: `9de377b` (base limpa desta rodada)
+Estado: Em execução; journal por parte, recuperação de checkpoint confirmado/committed e proteção concorrente same-process implementados. Validação remota Telegram e lock multi-processo seguem pendentes.
 
 ## Objetivo
 
@@ -58,7 +58,8 @@ Aceite: baseline reproduzível e inventário completo.
 - [x] Testar corrupção do checkpoint: `ECHECKPOINTCORRUPT` falha fechado; `ENOENT` é a única condição tratada como checkpoint ausente.
 - [x] Checkpoints legados incompletos sem `publicationVersion` são bloqueados (`ELEGACY_PUBLICATION_UNKNOWN`) para não repetir uma parte de resultado desconhecido.
 - [x] Limpar checkpoint após commit do índice (`removeCheckpointBestEffort` existente); o estado `committed` da parte permanece até o commit do índice.
-- [ ] Cobrir crash do processo exatamente entre o commit do índice e a remoção do checkpoint em teste dedicado.
+- [x] Cobrir retomada com checkpoint `committed` preservado após falha de limpeza pós-commit: o retry restaura a parte persistida e não chama `SendMedia` novamente (`put-publication-intent.test.js`).
+- [ ] E2E de processo completo interrompido entre `IndexStore.putFile` persistido e remoção do checkpoint; o teste acima cobre a fronteira de retomada no uploader, mas não simula encerramento abrupto do processo nem persistência/reload do índice.
 Aceite parcial: estados e recuperação do `msgId` confirmado estão implementados; crash entre commit do índice e remoção do checkpoint, lock multi-processo e prova remota do `randomId` permanecem pendentes.
 
 ### F2 — Publicação idempotente
@@ -92,14 +93,15 @@ Aceite: retomada previsível, sem sucesso falso ou reenvio cego; logs diagnostic
 - [x] Testes unitários determinísticos para identidade, adaptador, resultado ambíguo e checkpoint corrompido.
 - [x] Integração local com GramJS TL fake e restart simulado com diretório persistente.
 - [x] Concorrência no mesmo processo: duas tentativas do mesmo caminho não publicam em paralelo; a segunda falha fechada antes do RPC.
-- [ ] Concorrência entre processos distintos permanece pendente (lock process-local).
+- [x] Checkpoint `committed` deixado após falha de remoção pós-commit restaura a parte e não emite novo RPC (`put-publication-intent.test.js`, 5/5).
+- [ ] Concorrência entre processos distintos permanece pendente (lock process-local). Não adicionar remoção automática de lock órfão sem primitiva atômica contra PID reuse/TOCTOU; falhar fechado é preferível a permitir dois publicadores.
 - [ ] Teste real em sessão Telegram isolada/canal de teste; credenciais fora do chat.
 - [x] Testes existentes validam SHA-256/fingerprint após retomada; falta teste real end-to-end do `SendMedia(randomId)`.
 - [x] Não usar perfil pessoal nem registrar SyncRoot real.
 Aceite: testes passam; teste real confirma integridade/ausência de duplicação ou limitação é bloqueio explícito.
 
 ### F5 — CFAPI, QA e desktop
-- [x] Suíte completa com concorrência 4: 1.832 PASS / 0 FAIL / 3 SKIP (90,8s).
+- [x] Suíte completa com concorrência 4: `npm test` exit 0 nesta rodada; saída não preservou contagem final. Última contagem anterior: 1.832 PASS / 0 FAIL / 3 SKIP.
 - [ ] Dois E2E CFAPI somente com isolamento e pré-requisitos confirmados; os três skips incluem E2E gated por ambiente.
 - [ ] Smoke rclone/WebDAV dedicado.
 - [x] G18 ficou N/A sem frames/regiões Stitch reais; não foi promovido a PASS.
@@ -118,7 +120,7 @@ Aceite: build reproduzível, runtime limpo e riscos restantes explícitos.
 
 ### F7 — Revisão e entrega
 - [x] Revisar diff integral, arquivos gerados, EOL e ignorados; normalizar EOL para evitar churn.
-- [x] Rodar `npm run check`, `npm run compile`, suíte (1.832/0/3; 90,8s), QA estático (17/0/1 N/A), pack e `git diff --check`; auditoria reutiliza baseline F0. Smoke Telegram/CFAPI real continua pendente.
+- [x] Rodar `npm run check` (PASS), `npm run compile` (PASS), `npm test` (exit 0; contagem não revalidada), `put-publication-intent.test.js` (5/5), QA estático (17 PASS / 0 FAIL / 1 N/A) e `git diff --check` (PASS). Pack não foi reexecutado nesta rodada. Smoke Telegram/CFAPI real continua pendente.
 - [x] Atualizar este plano com evidências e estado de cada requisito.
 - [x] Commits Conventional Commits pequenos após gates; stage explícito.
 - [x] Confirmar status, branch, HEAD e histórico; árvore limpa.
@@ -156,13 +158,13 @@ Aceite final: requisitos críticos concluídos, árvore limpa, commits rastreáv
 | Fase | Estado | Evidência |
 |---|---|---|
 | F0 — Baseline | Completed | `npm run check` PASS; `npm test` PASS em repetição integral: 1.812 PASS / 0 FAIL / 3 SKIP (93,2s). Primeira execução terminou exit=1 sem falha persistente reproduzida; repetição completa passou. QA estático: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch). Auditoria runtime: 0 vulnerabilidades; auditoria completa: 23 moderate / 2 high (npm/tar). `_sendMedia` e dois caminhos `sendFile` mapeados; GramJS `sendFile` não expõe `randomId`. |
-| F1 — Journal/identidade | Partial | Checkpoint atômico e journal por parte (`prepared/sending/unknown/confirmed/committed`); `randomId` derivado de `fileId + partIndex`; `confirmed` recupera `msgId` após crash sem novo SendMedia; lock do mesmo caminho no processo evita corrida local. Checkpoint corrompido falha fechado; checkpoint legado incompleto bloqueia retry. Falta lock entre processos e teste dedicado do crash entre commit do índice e remoção do checkpoint. |
-| F2 — Publicação idempotente | Implemented-not-validated | Adaptador `_fileToMedia → Api.messages.SendMedia(randomId)` integrado em primary/bots; callbacks persistem `sending/unknown/confirmed`; IDs inválidos rejeitados; resultado ambíguo preserva testemunha. Testes `send-media-random-id` (6/6), `put-publication-intent` (4/4, retry, confirmed-crash recovery, concorrência), `index-backup-publication-id` (2/2), `p0-send-media-transient-error-text` (6/6), `p0-upload-ambiguous-owner` (2/2), `bot-pool-preferred-owner` (3/3). Falta confirmar deduplicação remota em Telegram real. |
+| F1 — Journal/identidade | Partial | Checkpoint atômico e journal por parte (`prepared/sending/unknown/confirmed/committed`); `randomId` derivado de `fileId + partIndex`; `confirmed` recupera `msgId` após crash sem novo SendMedia; checkpoint `committed` preservado após falha de limpeza é retomado sem novo RPC (teste focado 5/5). Lock do mesmo caminho no processo evita corrida local. Checkpoint corrompido falha fechado; checkpoint legado incompleto bloqueia retry. Falta lock entre processos e E2E de encerramento abrupto com reload do índice persistido. |
+| F2 — Publicação idempotente | Implemented-not-validated | Adaptador `_fileToMedia → Api.messages.SendMedia(randomId)` integrado em primary/bots; callbacks persistem `sending/unknown/confirmed`; IDs inválidos rejeitados; resultado ambíguo preserva testemunha. Testes `send-media-random-id` (6/6), `put-publication-intent` (5/5 nesta rodada: retry, confirmed-crash recovery, committed-checkpoint recovery e concorrência), `index-backup-publication-id` (2/2), `p0-send-media-transient-error-text` (6/6), `p0-upload-ambiguous-owner` (2/2), `bot-pool-preferred-owner` (3/3). Falta confirmar deduplicação remota em Telegram real. |
 | F3 — Recuperação/conectividade | Partial | Checkpoint persistido antes da publicação, mesma identidade em retry/restart simulado, validação de partes remotas e cancelamento rechecado após `channelFor`/preparação. Monitor geral de conectividade permanece isolado no worktree `network-connectivity-resilience`. |
-| F4 — Integração | Partial | 1.832 testes PASS / 0 FAIL / 3 SKIP (90,8s); `send-media-random-id` cobre InputFile/InputFileBig/CustomFile e ordem dos estados; `put-publication-intent` cobre retry, confirmed-crash recovery e concorrência same-process. Falta teste com Telegram real isolado e lock multi-processo. |
-| F5 — CFAPI/QA | Partial | `npm test`: 1.832 PASS / 0 FAIL / 3 SKIP; QA: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch). E2E CFAPI continua SKIP por exigir `TELEVAULT_CFAPI_E2E=1` e SyncRoot Windows isolado; smoke rclone/WebDAV pendente. |
+| F4 — Integração | Partial | `npm test` exit 0 nesta rodada (contagem final não capturada); `send-media-random-id` cobre InputFile/InputFileBig/CustomFile e ordem dos estados; `put-publication-intent` 5/5 cobre retry, confirmed-crash recovery, committed-checkpoint recovery e concorrência same-process. Falta teste com Telegram real isolado e lock multi-processo. |
+| F5 — CFAPI/QA | Partial | `npm test` exit 0; QA nesta rodada: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch). E2E CFAPI continua SKIP por exigir `TELEVAULT_CFAPI_E2E=1` e SyncRoot Windows isolado; smoke rclone/WebDAV pendente. |
 | F6 — Segurança/release | Partial | `npm run pack` PASS em segunda execução; primeira execução teve ENOENT transitório ao renomear `electron.exe`, a repetição empacotou `TeleVault.exe` e aplicou Fuses. Auditoria completa baseline: 23 moderate / 2 high em dependências dev/build; runtime 0. |
-| F7 — Revisão/entrega | Partial | Commits anteriores mais esta rodada pendente de commit; branch `fix/test-suite-concurrency-default`. `npm run check`, `npm run compile`, `npm test` (1.832/0/3; 90,8s), QA (17/0/1 N/A), `npm run pack` e `git diff --check` aprovados. Sem push/merge; validação remota Telegram/CFAPI e lock multi-processo continuam fora do aceite desta rodada. |
+| F7 — Revisão/entrega | Partial | Commit `8000f91` (`test(upload): cover committed checkpoint recovery`) registra o teste e o plano atualizado. Branch `fix/test-suite-concurrency-default`. `npm run check`, `npm run compile`, `npm test` (exit 0), QA (17/0/1 N/A), teste focado (5/5) e `git diff --check` aprovados. Pack não reexecutado. Sem push/merge; validação remota Telegram/CFAPI e lock multi-processo continuam fora do aceite desta rodada. |
 
 Estados permitidos: Completed, Partial, Blocked, Implemented-not-validated, Planned.
 
