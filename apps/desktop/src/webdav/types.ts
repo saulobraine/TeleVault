@@ -47,8 +47,10 @@ export interface WebdavStorage {
     onProgress?: (p: number, botName?: string) => void,
     ref?: ChatRef | null,
     isCancelled?: () => boolean,
-    waitIfPaused?: () => Promise<void>
+    waitIfPaused?: () => Promise<void>,
+    publicationId?: string
   ): Promise<{ msgId: number; size: number }>;
+  completePublication?(publicationId: string): Promise<void>;
   deleteMessages(ids: number[], ref?: ChatRef | null): Promise<void>;
   messagesExist?(ref: ChatRef | null, ids: number[]): Promise<boolean[]>;
 }

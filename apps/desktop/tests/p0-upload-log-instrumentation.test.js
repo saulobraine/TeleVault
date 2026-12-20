@@ -117,13 +117,14 @@ test('log media: resultado ambiguo em .message registra fail-sem-retry', async (
   const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: (...a) => logs.push(a.join(' ')) });
   let calls = 0;
   storage.client = {
-    sendFile: async () => {
+    invoke: async () => {
       calls++;
       throw new Error('socket hang up');
     },
+    getResponseMessage: async () => ({ id: 1 }),
   };
   storage._mediaPool = { run: async (t) => t(), notifySuccess: () => {}, notifyFlood: () => {} };
-  await assert.rejects(() => storage._sendMedia('peer', 'handle', 'cap-log'), /socket hang up/);
+  await assert.rejects(() => storage._sendMedia('peer', 'handle', 'cap-log', 'file.bin', { v: 1, operationId: 'log-ambiguous', randomId: '123', ownerId: 'primary', state: 'pending', updatedAt: Date.now() }), /socket hang up/);
   assert.equal(calls, 1);
   const lines = logs.filter((l) => /\[upload:media\]/.test(l));
   assert.ok(lines.some((l) => /tentativa 1\/6/.test(l) && /classe=resultado-ambiguo/.test(l) && /fail-sem-retry/.test(l)), JSON.stringify(lines));
@@ -132,9 +133,9 @@ test('log media: resultado ambiguo em .message registra fail-sem-retry', async (
 test('log media: sucesso direto nao loga [upload:media]', async () => {
   const logs = [];
   const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: (...a) => logs.push(a.join(' ')) });
-  storage.client = { sendFile: async () => ({ id: 56 }) };
+  storage.client = { invoke: async () => ({}), getResponseMessage: async () => ({ id: 56 }) };
   storage._mediaPool = { run: async (t) => t(), notifySuccess: () => {}, notifyFlood: () => {} };
-  await storage._sendMedia('peer', 'handle', 'cap-ok');
+  await storage._sendMedia('peer', 'handle', 'cap-ok', 'file.bin', { v: 1, operationId: 'log-success', randomId: '456', ownerId: 'primary', state: 'pending', updatedAt: Date.now() });
   assert.equal(logs.filter((l) => /upload:media/.test(l)).length, 0);
 });
 

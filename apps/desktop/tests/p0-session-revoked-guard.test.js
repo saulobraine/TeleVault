@@ -65,13 +65,14 @@ test('guarda: SESSION_REVOKED em _sendMedia lanca na 1a tentativa, sem retry', a
   const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {} });
   let calls = 0;
   storage.client = {
-    sendFile: async () => { calls++; throw revokedError(); },
+    invoke: async () => { calls++; throw revokedError(); },
+    getResponseMessage: async () => ({ id: 1 }),
   };
   storage._mediaPool = {
     run: async (task) => task(),
     notifySuccess: () => {},
     notifyFlood: () => {},
   };
-  await assert.rejects(storage._sendMedia('peer', 'handle', 'cap'), /SESSION_REVOKED/);
+  await assert.rejects(storage._sendMedia('peer', 'handle', 'cap', 'file.bin', { v: 1, operationId: 'revoked', randomId: '123', ownerId: 'primary', state: 'pending', updatedAt: Date.now() }), /SESSION_REVOKED/);
   assert.equal(calls, 1);
 });

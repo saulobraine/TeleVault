@@ -575,6 +575,7 @@ async function sendOnePartWithRetryPark(
         state.ref,
         isCancelled,
         waitIfPaused,
+        `${state.fileId}:part:${pt.partIndex}`,
       );
     } catch (err) {
       const errMsg = (err as ErrorLike).message || String(err);
@@ -666,6 +667,11 @@ async function sendPartsSequentially(
     }
     try {
       await store.save(buildCheckpointPayload(reqPath, state));
+      if (ctx.storage?.completePublication) {
+        await ctx.storage.completePublication(`${state.fileId}:part:${pt.partIndex}`).catch((cleanupError) => {
+          ctx.log(`[put] publication-journal-cleanup-pending operationId=${state.fileId}:part:${pt.partIndex} erro=${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
+        });
+      }
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       const code = (err as ErrorLike)?.code ?? 'ECHECKPOINT';

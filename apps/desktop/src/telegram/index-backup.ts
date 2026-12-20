@@ -12,22 +12,23 @@ import { ENC_INDEX_FILE_NAME, INDEX_FILE_NAME, CHANNEL_MARK, parseKdfTag } from 
 declare module './storage' {
   interface TelegramStorage { _waitForConnectivity?: () => Promise<void>; }
   interface TelegramStorage {
-    _uploadAndPinIndex(filePath: string, fileName: string, caption: string, oldMsgId?: number | null): Promise<number>;
+    _uploadAndPinIndex(filePath: string, fileName: string, caption: string, oldMsgId?: number | null, publicationId?: string): Promise<number>;
     backupIndex(json: IndexJson, tmpDir: string, masterKey?: Buffer | null, oldMsgId?: number | null): Promise<number>;
     _findLatestIndexMessage(): Promise<TgMessage | null>;
     findLatestIndex(knownMsgId?: number | null, masterKey?: Buffer | null): Promise<FindIndexResult | null>;
   }
 }
 
-TelegramStorage.prototype._uploadAndPinIndex = async function (this: TelegramStorage, filePath: string, fileName: string, caption: string, oldMsgId?: number | null): Promise<number> {
+TelegramStorage.prototype._uploadAndPinIndex = async function (this: TelegramStorage, filePath: string, fileName: string, caption: string, oldMsgId?: number | null, publicationId?: string): Promise<number> {
   try {
-    const { msgId } = await this.uploadFile(filePath, fileName, caption);
+    const { msgId } = await this.uploadFile(filePath, fileName, caption, undefined, undefined, undefined, undefined, publicationId);
     try {
       await this.client.invoke(new Api.messages.UpdatePinnedMessage({ peer: this.peer!, id: msgId, silent: true }));
     } catch {}
     // Invariant: at most one index message in the channel. Delete the previous
     // one only after the new index is uploaded and pinned.
     if (oldMsgId && oldMsgId !== msgId) await this.deleteMessages([oldMsgId]).catch(() => {});
+    if (publicationId) await this.completePublication(publicationId);
     return msgId;
   } finally {
     await fs.promises.unlink(filePath).catch(() => {});
@@ -47,11 +48,11 @@ TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, j
       const kdfTag = Buffer.from(JSON.stringify({ s: json.meta.vault.salt, p: json.meta.vault.scryptParams })).toString('base64url');
       caption += ` kdf:${kdfTag}`;
     }
-    return this._uploadAndPinIndex(filePath, ENC_INDEX_FILE_NAME, caption, oldMsgId);
+    return this._uploadAndPinIndex(filePath, ENC_INDEX_FILE_NAME, caption, oldMsgId, `index:${String(this.peer?.channelId ?? 'default')}:encrypted:${json.rev}`);
   }
   const filePath = path.join(tmpDir, INDEX_FILE_NAME);
   await fs.promises.writeFile(filePath, JSON.stringify(json));
-  return this._uploadAndPinIndex(filePath, INDEX_FILE_NAME, `${CHANNEL_MARK} índice rev ${json.rev}`, oldMsgId);
+  return this._uploadAndPinIndex(filePath, INDEX_FILE_NAME, `${CHANNEL_MARK} índice rev ${json.rev}`, oldMsgId, `index:${String(this.peer?.channelId ?? 'default')}:plain:${json.rev}`);
 };
 
 TelegramStorage.prototype._findLatestIndexMessage = async function (this: TelegramStorage): Promise<TgMessage | null> {

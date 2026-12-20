@@ -1,0 +1,137 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { UploadPublicationJournal } = require('../src/telegram/upload-publication-journal');
+const { UploadPartCheckpointStore } = require('../src/telegram/upload-part-checkpoint');
+
+
+test('concorrência na preparação de uma operação mantém um único randomId', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-publication-race-'));
+  try {
+    const journal = new UploadPublicationJournal(dir);
+    const records = await Promise.all([
+      journal.prepare('same-operation', 'primary', '111'),
+      journal.prepare('same-operation', 'bot-a', '222'),
+      journal.prepare('same-operation', 'primary', '333'),
+    ]);
+    assert.equal(new Set(records.map((item) => item.randomId)).size, 1);
+    assert.equal(new Set(records.map((item) => item.ownerId)).size, 1);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('publication journal survives restart and confirms/acknowledges the same operation', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-publication-journal-'));
+  try {
+    const first = new UploadPublicationJournal(dir, () => 100);
+    const pending = await first.prepare('put-1:part:2', 'bot-a', '123456789');
+    const restarted = new UploadPublicationJournal(dir, () => 200);
+    const recovered = await restarted.load('put-1:part:2');
+    assert.equal(recovered.randomId, pending.randomId);
+    assert.equal(recovered.ownerId, 'bot-a');
+    const confirmed = await restarted.confirm(recovered, 777);
+    assert.equal(confirmed.state, 'confirmed');
+    assert.equal((await first.load('put-1:part:2')).msgId, 777);
+    await first.acknowledge('put-1:part:2');
+    assert.equal(await restarted.load('put-1:part:2'), null);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('uploadFile após reinício devolve msgId confirmado sem nova chamada Telegram', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-publication-restart-'));
+  try {
+    const filePath = path.join(dir, 'payload.bin');
+    await fs.writeFile(filePath, 'payload');
+    const first = new UploadPublicationJournal(path.join(dir, 'journal'));
+    const peerFingerprint = require('node:crypto').createHash('sha256').update('className=|channelId=|chatId=|userId=|accessHash=', 'utf8').digest('hex');
+    const pending = await first.prepare('put-stable:part:0', 'bot-a', '987654321', undefined, peerFingerprint);
+    await first.confirm(pending, 456);
+    const { TelegramStorage } = require('../src/telegram');
+    const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {}, publicationJournalDir: path.join(dir, 'journal') });
+    storage._botPoolFor = () => { throw new Error('não deve adquirir bot para publicação já confirmada'); };
+    const result = await storage.uploadFile(filePath, 'payload.bin', '', undefined, undefined, undefined, undefined, 'put-stable:part:0');
+    assert.deepEqual(result, { msgId: 456, size: 7 });
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('troca de identidade da conta bloqueia recuperação em vez de publicar com outro auth key', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-publication-owner-change-'));
+  try {
+    const filePath = path.join(dir, 'file.bin');
+    await fs.writeFile(filePath, 'x');
+    const crypto = require('node:crypto');
+    const journal = new UploadPublicationJournal(path.join(dir, 'journal'));
+    const fingerprint = crypto.createHash('sha256').update('primary:primary:old-session', 'utf8').digest('hex');
+    const peerFingerprint = crypto.createHash('sha256').update('className=|channelId=|chatId=|userId=|accessHash=', 'utf8').digest('hex');
+    await journal.prepare('same-operation', 'primary', '123', fingerprint, peerFingerprint);
+    const { TelegramStorage } = require('../src/telegram');
+    const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {}, publicationJournalDir: path.join(dir, 'journal') });
+    storage.client = { session: { save: () => 'new-session' } };
+    const owner = { id: 'primary', name: 'Principal', isPrimary: true, pool: {} };
+    storage._botPoolFor = () => ({
+      acquireEntry: async () => { throw new Error('não deve selecionar owner novo'); },
+      acquireEntryById: async () => owner,
+      releaseEntry: () => {},
+    });
+    let uploads = 0;
+    storage._tryParallelUpload = async () => { uploads++; return { size: 1 }; };
+    await assert.rejects(() => storage.uploadFile(filePath, 'file.bin', '', undefined, undefined, undefined, undefined, 'same-operation'), /Identidade da conta Telegram mudou/);
+    assert.equal(uploads, 0);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('different intentional operations receive independent randomIds', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-publication-journal-'));
+  try {
+    const journal = new UploadPublicationJournal(dir);
+    const a = await journal.prepare('intent-a', 'primary', '111');
+    const b = await journal.prepare('intent-b', 'primary', '222');
+    assert.notEqual(a.operationId, b.operationId);
+    assert.notEqual(a.randomId, b.randomId);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('part checkpoint can be retained until publication acknowledgement', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-publication-checkpoint-'));
+  try {
+    const store = new UploadPartCheckpointStore(dir);
+    const target = { fileId: 'file-1', totalParts: 2, partBytes: 512, contentSha256: 'a'.repeat(64), ownerId: 'bot-a', dcId: 2 };
+    const tracker = store.createTracker(target);
+    await tracker.markCompleted(0);
+    await tracker.finish(true);
+    const retained = await store.load('file-1', 'bot-a', 2);
+    assert.deepEqual(retained.completedParts, [0]);
+    await store.remove('file-1', 'bot-a', 2);
+    assert.equal(await store.load('file-1', 'bot-a', 2), null);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('corrupt publication journal fails closed instead of generating a new randomId', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-publication-journal-'));
+  try {
+    const crypto = require('node:crypto');
+    const journal = new UploadPublicationJournal(dir);
+    const key = crypto.createHash('sha256').update('broken', 'utf8').digest('hex');
+    await fs.writeFile(path.join(dir, key + '.publication.json'), '{invalid');
+    await assert.rejects(() => journal.load('broken'));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

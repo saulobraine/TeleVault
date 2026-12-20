@@ -11,7 +11,7 @@ import { MediaDcConnectionPool } from './media-dc-pool';
 import type { ByteTokenBucket } from '../byte-token-bucket';
 import brand = require('../brand');
 
-export type BotTgClient = Pick<TgClient, 'disconnect' | 'getSender' | 'sendFile' | 'invoke'> & {
+export type BotTgClient = Pick<TgClient, 'disconnect' | 'getSender' | 'sendFile' | 'invoke' | 'uploadFile' | 'getResponseMessage'> & {
   session?: { dcId?: number; save?: () => string };
   getInputEntity?: (entity: unknown) => Promise<unknown>;
 };
@@ -88,6 +88,8 @@ function adaptBotClient(raw: TelegramClient): BotTgClient {
     getInputEntity: (e: unknown) => raw.getInputEntity(e as never),
     invoke: (req: unknown) => raw.invoke(req as Parameters<TelegramClient['invoke']>[0]),
     sendFile: async (peer: unknown, opts: Record<string, unknown>) => toTgMessage(await raw.sendFile(peer as never, opts as never)),
+    uploadFile: (opts: Record<string, unknown>) => raw.uploadFile(opts as never),
+    getResponseMessage: async (request: unknown, result: unknown, peer: unknown) => toTgMessage(await raw._getResponseMessage(request as never, result as never, peer as never) as Api.Message),
     getSender: (dcId?: number) => raw.getSender(dcId as number) as Promise<ReturnType<TgClient['getSender']> extends Promise<infer R> ? R : never>,
   };
 }

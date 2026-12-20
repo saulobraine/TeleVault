@@ -1,19 +1,17 @@
 'use strict';
-// A resposta perdida de messages.SendMedia tem resultado remoto ambiguo:
-// repetir client.sendFile cria outro randomId e pode publicar mensagem duplicada.
+// The publication request must carry one stable randomId; ambiguous results are never
+// retried through a second account or through a fresh GramJS sendFile call.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-
 const { TelegramStorage } = require('../src/telegram');
 
-function makeStorage(sendFileImpl) {
-  const storage = new TelegramStorage({
-    apiId: '1',
-    apiHash: 'hash',
-    session: '',
-    log: () => {},
-  });
-  storage.client = { sendFile: sendFileImpl };
+function makeStorage(invokeImpl) {
+  const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {} });
+  const requests = [];
+  storage.client = {
+    invoke: async (request) => { requests.push(request); return invokeImpl(request, requests.length); },
+    getResponseMessage: async () => ({ id: 44 }),
+  };
   let runs = 0;
   let floods = 0;
   storage._mediaPool = {
@@ -21,68 +19,138 @@ function makeStorage(sendFileImpl) {
     notifySuccess: () => {},
     notifyFlood: () => { floods++; },
   };
-  return { storage, getRuns: () => runs, getFloods: () => floods };
+  return { storage, requests, getRuns: () => runs, getFloods: () => floods };
 }
 
+const publication = () => ({
+  v: 1, operationId: 'put-1:part:0', randomId: '1234567890123',
+  ownerId: 'primary', state: 'pending', updatedAt: Date.now(),
+});
+
 for (const [label, makeError] of [
-  ['socket hang up em .message', () => new Error('socket hang up')],
-  ['read ECONNRESET em .message', () => Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })],
-  ['TIMEOUT em .errorMessage', () => Object.assign(new Error('boom'), { errorMessage: 'TIMEOUT' })],
+  ['socket hang up', () => new Error('socket hang up')],
+  ['ECONNRESET', () => Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })],
+  ['TIMEOUT', () => Object.assign(new Error('boom'), { errorMessage: 'TIMEOUT' })],
 ]) {
-  test(`SendMedia nao repete resultado ambiguo: ${label}`, async () => {
-    let calls = 0;
-    const { storage, getRuns } = makeStorage(async () => {
-      calls++;
-      throw makeError();
-    });
+  test(`SendMedia preserva resultado ambiguo sem fallback: ${label}`, async () => {
+    const { storage, requests, getRuns } = makeStorage(() => { throw makeError(); });
     let failure;
-    await assert.rejects(() => storage._sendMedia('peer', 'handle', 'cap'), (error) => {
-      failure = error;
-      return /socket hang up|ECONNRESET|boom/.test(error.message);
-    });
-    assert.equal(failure.isMediaCommitAmbiguous, true, 'caller must not auto-retry an ambiguous media commit');
-    assert.equal(calls, 1, 'a mesma operação de publicação não deve ganhar outro randomId');
+    await assert.rejects(
+      () => storage._sendMedia('peer', { size: 4 }, 'cap', 'file.bin', publication()),
+      (error) => { failure = error; return /socket hang up|ECONNRESET|boom/.test(error.message); },
+    );
+    assert.equal(failure.isMediaCommitAmbiguous, true);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].randomId.toString(), '1234567890123');
     assert.equal(getRuns(), 1);
   });
 }
 
-test('fallback sendFile marca resultado de publicação ambíguo para impedir retry externo', async () => {
-  const fs = require('node:fs');
-  const os = require('node:os');
-  const path = require('node:path');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-media-ambiguous-'));
-  try {
-    const filePath = path.join(dir, 'small.bin');
-    fs.writeFileSync(filePath, Buffer.from('small'));
-    const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {} });
-    storage.peer = {};
-    const owner = { id: 'primary', name: 'Principal', isPrimary: true, pool: { laneCount: 1 } };
-    storage._botPoolFor = () => ({ acquireEntry: async () => owner, releaseEntry() {}, acquirePrimaryEntry: () => owner });
-    storage._botSessionManagerFor = () => ({});
-    storage._tryParallelUpload = async () => null;
-    storage._uploadByteBucketFor = () => ({ consume: async () => {} });
-    storage.client = { sendFile: async () => { throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }); } };
-    await assert.rejects(storage.uploadFile(filePath, 'small.bin'), (error) => error.isMediaCommitAmbiguous === true);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('SendMedia ainda retenta FLOOD_WAIT explicito, que confirma rejeicao do servidor', async () => {
-  let calls = 0;
-  const { storage, getRuns, getFloods } = makeStorage(async () => {
-    calls++;
-    if (calls === 1) {
+test('FLOOD_WAIT confirmado repete a requisição com o mesmo randomId', async () => {
+  const { storage, requests, getRuns, getFloods } = makeStorage((_request, count) => {
+    if (count === 1) {
       const err = new Error('FLOOD_WAIT_1');
       err.errorMessage = 'FLOOD_WAIT_1';
       err.seconds = 1;
       throw err;
     }
-    return { id: 44 };
+    return {};
   });
-  const msg = await storage._sendMedia('peer', 'handle', 'cap');
+  const msg = await storage._sendMedia('peer', { size: 4 }, 'cap', 'file.bin', publication());
   assert.equal(msg.id, 44);
-  assert.equal(calls, 2);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].randomId.toString(), requests[1].randomId.toString());
   assert.equal(getRuns(), 2);
   assert.equal(getFloods(), 1);
+});
+
+
+test('resposta perdida seguida de reinício repete SendMedia com o mesmo randomId e owner', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-publication-retry-'));
+  try {
+    const filePath = path.join(dir, 'payload.bin');
+    fs.writeFileSync(filePath, 'payload');
+    const ownerPool = { laneCount: 1, run: async (fn) => fn(), notifySuccess() {}, notifyFlood() {} };
+    const owner = { id: 'primary', name: 'Principal', isPrimary: true, pool: ownerPool };
+    const makeBotPool = (recovered) => ({
+      acquireEntry: async () => { assert.equal(recovered, false); return owner; },
+      acquireEntryById: async (id) => { assert.equal(recovered, true); assert.equal(id, 'primary'); return owner; },
+      releaseEntry() {},
+    });
+    const requests = [];
+    let calls = 0;
+    const makeClient = () => ({
+      invoke: async (request) => {
+        requests.push(request);
+        calls++;
+        if (calls === 1) throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+        return {};
+      },
+      getResponseMessage: async () => ({ id: 321 }),
+    });
+    const first = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {}, publicationJournalDir: dir });
+    first.peer = {};
+    first.client = makeClient();
+    first._botPoolFor = () => makeBotPool(false);
+    first._botSessionManagerFor = () => ({});
+    first._tryParallelUpload = async () => ({ size: 7 });
+    first._mediaPool = ownerPool;
+    await assert.rejects(() => first.uploadFile(filePath, 'payload.bin', '', undefined, undefined, undefined, undefined, 'stable-put-part'), (error) => error.isMediaCommitAmbiguous === true);
+
+    const restarted = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {}, publicationJournalDir: dir });
+    restarted.peer = {};
+    restarted.client = makeClient();
+    restarted._botPoolFor = () => makeBotPool(true);
+    restarted._botSessionManagerFor = () => ({});
+    restarted._tryParallelUpload = async () => ({ size: 7 });
+    restarted._mediaPool = ownerPool;
+    const result = await restarted.uploadFile(filePath, 'payload.bin', '', undefined, undefined, undefined, undefined, 'stable-put-part');
+    assert.equal(result.msgId, 321);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].randomId.toString(), requests[1].randomId.toString());
+    const record = await restarted._publicationJournal.load('stable-put-part');
+    assert.equal(record.state, 'confirmed');
+    assert.equal(record.ownerId, 'primary');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('fallback de upload simples publica via SendMedia com randomId persistível', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-media-idempotent-'));
+  try {
+    const filePath = path.join(dir, 'small.bin');
+    fs.writeFileSync(filePath, Buffer.from('small'));
+    const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {}, publicationJournalDir: dir });
+    storage.peer = {};
+    const mediaPool = { laneCount: 1, run: async (fn) => fn(), notifySuccess() {}, notifyFlood() {} };
+    storage._mediaPool = mediaPool;
+    const owner = { id: 'primary', name: 'Principal', isPrimary: true, pool: mediaPool };
+    storage._botPoolFor = () => ({ acquireEntry: async () => owner, releaseEntry() {} });
+    storage._botSessionManagerFor = () => ({});
+    storage._tryParallelUpload = async () => null;
+    storage._uploadByteBucketFor = () => ({ consume: async () => {} });
+    let uploaded = 0;
+    let request;
+    storage.client = {
+      uploadFile: async () => { uploaded++; return { size: 5 }; },
+      invoke: async (req) => { request = req; return {}; },
+      getResponseMessage: async () => ({ id: 99 }),
+    };
+    const result = await storage.uploadFile(filePath, 'small.bin', '', undefined, undefined, undefined, undefined, 'stable-op-1');
+    assert.equal(uploaded, 1);
+    assert.equal(request.randomId.toString().length > 0, true);
+    assert.equal(result.msgId, 99);
+    const persisted = await storage._publicationJournal.load('stable-op-1');
+    assert.equal(persisted.state, 'confirmed');
+    assert.equal(persisted.msgId, 99);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

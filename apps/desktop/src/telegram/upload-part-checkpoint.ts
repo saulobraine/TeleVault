@@ -42,7 +42,7 @@ export interface UploadPartCheckpointOptions {
 export interface PartCheckpointTracker {
   markCompleted(partIndex: number): Promise<void>;
   flush(): Promise<void>;
-  finish(): Promise<void>;
+  finish(retain?: boolean): Promise<void>;
 }
 
 function sha256Hex(value: string): string {
@@ -235,9 +235,9 @@ export class UploadPartCheckpointStore {
       }
     };
 
-    const finish = async (): Promise<void> => {
-      pendingSinceFlush = 0;
-      await this.remove(initial.fileId, initial.ownerId, initial.dcId);
+    const finish = async (retain = false): Promise<void> => {
+      await flush();
+      if (!retain) await this.remove(initial.fileId, initial.ownerId, initial.dcId);
     };
 
     return { markCompleted, flush, finish };

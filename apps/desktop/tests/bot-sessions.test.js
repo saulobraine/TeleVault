@@ -86,10 +86,9 @@ test('uploadFile isola FLOOD_WAIT entre bots e faz fallback seguro para conta pr
     session: { dcId: 1 },
     isUserAuthorized: async () => true,
     getSender: async () => ({ send: async () => true }),
-    sendFile: async (_peer, opts) => {
-      primarySends.push(opts.caption);
-      return { id: 777 };
-    },
+    uploadFile: async () => ({ size: 1024 }),
+    invoke: async (request) => { if (request?.className === 'messages.SendMedia') primarySends.push(request.message); return {}; },
+    getResponseMessage: async () => ({ id: 777 }),
     disconnect: async () => {},
   };
   storage.client = primaryClient;
@@ -99,11 +98,13 @@ test('uploadFile isola FLOOD_WAIT entre bots e faz fallback seguro para conta pr
     isUserAuthorized: async () => true,
     getSender: async () => ({ send: async () => true }),
     getInputEntity: async (p) => p,
-    sendFile: async () => {
+    uploadFile: async () => ({ size: 1024 }),
+    invoke: async () => {
       const err = new Error('CHAT_ADMIN_REQUIRED');
       err.errorMessage = 'CHAT_ADMIN_REQUIRED';
       throw err;
     },
+    getResponseMessage: async () => ({ id: 777 }),
     disconnect: async () => {},
   };
   const bot2Sends = [];
@@ -111,10 +112,9 @@ test('uploadFile isola FLOOD_WAIT entre bots e faz fallback seguro para conta pr
     isUserAuthorized: async () => true,
     getSender: async () => ({ send: async () => true }),
     getInputEntity: async (p) => p,
-    sendFile: async (_peer, opts) => {
-      bot2Sends.push(opts.caption);
-      return { id: 888 };
-    },
+    uploadFile: async () => ({ size: 1024 }),
+    invoke: async (request) => { if (request?.className === 'messages.SendMedia') bot2Sends.push(request.message); return {}; },
+    getResponseMessage: async () => ({ id: 888 }),
     disconnect: async () => {},
   };
 
@@ -161,6 +161,22 @@ test('uploadFile isola FLOOD_WAIT entre bots e faz fallback seguro para conta pr
   storage._botPool.reportFlood('bot-2', 30);
   const nextSelected = storage._botPool.selectBot();
   assert.equal(nextSelected.id, 'primary');
+});
+
+
+test('BotPool readquire owner persistido por ID e falha fechado para ID inexistente', async () => {
+  const fakePool = { laneCount: 1, notifySuccess() {}, notifyFlood() {} };
+  const pool = new BotPool({
+    primaryPool: fakePool,
+    bots: [{ id: 'bot-stable', name: 'Bot Stable', token: '123:ABC' }],
+    createBotPool: () => fakePool,
+  });
+  const owner = await pool.acquireEntryById('bot-stable');
+  assert.equal(owner.id, 'bot-stable');
+  assert.equal(owner.inFlight, 1);
+  pool.releaseEntry(owner);
+  assert.equal(owner.inFlight, 0);
+  await assert.rejects(() => pool.acquireEntryById('removed-bot'), /owner is unavailable/);
 });
 
 test('BotPool distribui round-robin + least-inFlight entre [Bot 1, Bot 2, Principal] e releaseEntry decrementa em erro', async () => {
@@ -246,7 +262,9 @@ test('resolvePeerForBot nao reutiliza primaryPeer.accessHash, resolve via GetDif
     session: { dcId: 1 },
     isUserAuthorized: async () => true,
     getSender: async () => ({ send: async () => true }),
-    sendFile: async (_peer, opts) => { primarySends.push(opts.caption); return { id: 901 }; },
+    uploadFile: async () => ({ size: 1024 }),
+    invoke: async (request) => { if (request?.className === 'messages.SendMedia') primarySends.push(request.message); return {}; },
+    getResponseMessage: async () => ({ id: 901 }),
     disconnect: async () => {},
   };
   storage.peer = primaryPeer;
@@ -255,12 +273,16 @@ test('resolvePeerForBot nao reutiliza primaryPeer.accessHash, resolve via GetDif
     isUserAuthorized: async () => true,
     getSender: async () => ({ send: async () => true }),
     getInputEntity: async () => { throw new Error('miss'); },
-    invoke: async () => ({ chats: [{ id: 555000, accessHash: botOwnAccessHash }] }),
-    sendFile: async () => {
-      const err = new Error('400: CHANNEL_INVALID');
-      err.errorMessage = 'CHANNEL_INVALID';
-      throw err;
+    uploadFile: async () => ({ size: 1024 }),
+    invoke: async (request) => {
+      if (request && request.className === 'messages.SendMedia') {
+        const err = new Error('400: CHANNEL_INVALID');
+        err.errorMessage = 'CHANNEL_INVALID';
+        throw err;
+      }
+      return { chats: [{ id: 555000, accessHash: botOwnAccessHash }] };
     },
+    getResponseMessage: async () => ({ id: 901 }),
     disconnect: async () => {},
   };
 

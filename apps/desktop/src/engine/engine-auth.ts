@@ -111,6 +111,8 @@ export function createTelegramClient(engine: Engine, session?: string): void {
     session: session === undefined ? engine.config.session : session,
     log: engine.log,
     cacheDir: path.join(engine.dataDir, 'previas'),
+    publicationJournalDir: path.join(engine.dataDir, 'telegram-publications'),
+    partCheckpointDir: path.join(engine.dataDir, 'telegram-upload-parts'),
   });
   engine.tg.setConnectivityGate(() => engine.connectivityMonitor.waitUntilAvailable());
   // Resolve through OptionsManager so legacy upload-recovery defaults are migrated and persisted before the first MTProto upload.

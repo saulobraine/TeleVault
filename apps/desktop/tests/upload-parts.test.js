@@ -128,12 +128,38 @@ test('uploadFile cai no caminho padrão quando o upload paralelo falha', async (
     tg._uploadParts = async () => { throw new Error('pool falhou'); };
     let chamadas = 0;
     let ultimo = null;
-    tg.client = { sendFile: async (_peer, opts) => { chamadas++; ultimo = opts; return { id: 42 }; } };
+    tg.client = {
+      uploadFile: async (opts) => { chamadas++; ultimo = opts; return { size: 64 }; },
+      invoke: async () => ({}),
+      getResponseMessage: async () => ({ id: 42 }),
+    };
     const r = await tg.uploadFile(p, 'f.bin', 'cap', null);
     assert.equal(r.msgId, 42);
     assert.equal(chamadas, 1);
     assert.ok(ultimo.file instanceof CustomFile);
     assert.equal(ultimo.workers, UPLOAD_CONCURRENCY);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('falha de transporte durante uploadFile de partes nao é confundida com publicação ambígua', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'tdc-up-'));
+  try {
+    const p = path.join(dir, 'f.bin');
+    await writeFile(p, randomBytes(64));
+    const tg = new TelegramStorage({ apiId: 1, apiHash: 'x', log() {} });
+    tg.peer = {};
+    tg._tryParallelUpload = async () => null;
+    tg._uploadByteBucketFor = () => ({ consume: async () => {} });
+    tg.client = {
+      uploadFile: async () => { throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }); },
+    };
+    await assert.rejects(() => tg.uploadFile(p, 'f.bin'), (error) => {
+      assert.notEqual(error.isMediaCommitAmbiguous, true);
+      return error.code === 'ECONNRESET';
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -171,18 +197,18 @@ test('uploadFile re-tenta a mídia com o MESMO handle e não re-sobe o arquivo',
     tg._uploadParts = async () => handle;
     const recebidos = [];
     tg.client = {
-      sendFile: async (_peer, opts) => {
-        recebidos.push(opts.file);
+      invoke: async (request) => {
+        recebidos.push(request);
         if (recebidos.length === 1) throw Object.assign(new Error('flood'), { seconds: 1 });
-        return { id: 7 };
+        return {};
       },
+      getResponseMessage: async () => ({ id: 7 }),
     };
     const r = await tg.uploadFile(p, 'f.bin', 'cap', null);
     assert.equal(r.msgId, 7);
     assert.equal(recebidos.length, 2);
-    assert.equal(recebidos[0], handle);
-    assert.equal(recebidos[1], handle); // mesmo handle: nunca re-sobe o arquivo
-    assert.ok(!recebidos.some((f) => f instanceof CustomFile));
+    assert.equal(recebidos[0].randomId.toString(), recebidos[1].randomId.toString());
+    assert.ok(!recebidos.some((request) => request.media?.file instanceof CustomFile)); // mesmo handle: nunca re-sobe o arquivo
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

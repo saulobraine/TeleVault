@@ -1,6 +1,7 @@
 'use strict';
 // Chunked upload pipeline: per-lane pacing, retries, parallel workers and media send.
 import fs = require('node:fs');
+import crypto = require('node:crypto');
 import path = require('node:path');
 import { Api } from 'telegram';
 import { CustomFile } from 'telegram/client/uploads';
@@ -12,6 +13,7 @@ import { BotPool } from './bot-pool';
 import type { BotLease, BotPoolEntry } from './bot-pool';
 import { BotSessionManager, BOT_ADMIN_ERR_RE } from './bot-sessions';
 import { computeFileHandleSha256 } from './upload-part-checkpoint';
+import type { PublicationRecord } from './upload-publication-journal';
 import type { PartCheckpointTracker } from './upload-part-checkpoint';
 import type { TgMessage, UploadStats, UploadState, UploadCtx, ChatRef } from './protocol';
 import {
@@ -23,6 +25,7 @@ import {
   TRANSIENT_MEDIA_RE,
   SESSION_REVOKED_RE,
   abortUploadError,
+  bigIntOf,
   sleepCancelable,
   partCacheScope,
 } from './protocol';
@@ -49,6 +52,21 @@ function fileVersion(stat: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bi
   return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 }
 
+function publicationOwnerFingerprint(storage: TelegramStorage, owner: BotPoolEntry): string {
+  const identity = owner.token
+    ? `bot:${owner.id}:${owner.token}`
+    : `primary:${owner.id}:${storage.client.session?.save?.() ?? 'session-unavailable'}`;
+  return crypto.createHash('sha256').update(identity, 'utf8').digest('hex');
+}
+
+function publicationPeerFingerprint(peer: unknown): string {
+  const value = peer && typeof peer === 'object' ? peer as Record<string, unknown> : {};
+  const identity = ['className', 'channelId', 'chatId', 'userId', 'accessHash']
+    .map((key) => `${key}=${value[key] === undefined ? '' : String(value[key])}`)
+    .join('|');
+  return crypto.createHash('sha256').update(identity, 'utf8').digest('hex');
+}
+
 declare module './storage' {
   interface TelegramStorage {
     _botPool?: BotPool | null;
@@ -66,9 +84,10 @@ declare module './storage' {
     _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<void>;
     _runUploadWorker(ctx: UploadCtx): Promise<void>;
     _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
-    _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<TgMessage>;
+    _sendMedia(peer: unknown, handle: unknown, caption: string, name: string, publication: PublicationRecord, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<TgMessage>;
     _tryParallelUpload(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
-    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<{ msgId: number; size: number }>;
+    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, publicationId?: string): Promise<{ msgId: number; size: number }>;
+    completePublication(publicationId: string): Promise<void>;
   }
 }
 
@@ -377,7 +396,7 @@ TelegramStorage.prototype._uploadParts = async function (
       });
       throw state.error;
     }
-    if (tracker) await tracker.finish();
+    if (tracker) await tracker.finish(Boolean(this._publicationJournal));
   } catch (error) {
     try {
       fileChanged = initialVersion !== '' && fileVersion(await fh.stat({ bigint: true })) !== initialVersion;
@@ -426,6 +445,8 @@ TelegramStorage.prototype._sendMedia = async function (
   peer: unknown,
   handle: unknown,
   caption: string,
+  name: string,
+  publication: PublicationRecord,
   isCancelled?: () => boolean,
   waitIfPaused?: () => Promise<void>,
   owner?: BotPoolEntry,
@@ -437,7 +458,17 @@ TelegramStorage.prototype._sendMedia = async function (
     if (isCancelled && isCancelled()) throw abortUploadError();
     try {
       const mediaBytes = typeof (handle as { size?: unknown })?.size === 'number' ? (handle as { size: number }).size : 0;
-      const msg = await pool.run(() => client.sendFile(peer, { file: handle, caption, forceDocument: true }), mediaBytes);
+      const msg = await pool.run(async () => {
+        const request = new Api.messages.SendMedia({
+          peer: peer as never,
+          media: new Api.InputMediaUploadedDocument({ file: handle as never, mimeType: 'application/octet-stream', attributes: [new Api.DocumentAttributeFilename({ fileName: name })], forceFile: true }),
+          message: caption,
+          randomId: bigIntOf(publication.randomId) as never,
+        });
+        const result = await client.invoke(request);
+        return client.getResponseMessage(request, result, peer);
+      }, mediaBytes);
+      if (this._publicationJournal) await this._publicationJournal.confirm(publication, msg.id);
       pool.notifySuccess();
       if (attempt > 0) this.log(`[upload:media] concluida apos ${attempt + 1} tentativas`);
       return msg;
@@ -484,6 +515,16 @@ TelegramStorage.prototype._sendMedia = async function (
   }
 };
 
+TelegramStorage.prototype.completePublication = async function (this: TelegramStorage, publicationId: string): Promise<void> {
+  if (!this._publicationJournal) return;
+  const record = await this._publicationJournal.load(publicationId);
+  if (record?.state !== 'confirmed') throw new Error(`Publicação ainda não confirmada; journal preservado: ${publicationId}`);
+  if (record.partCheckpoint) {
+    await this._partCheckpointStore?.remove(record.partCheckpoint.fileId, record.partCheckpoint.ownerId, record.partCheckpoint.dcId);
+  }
+  await this._publicationJournal.acknowledge(publicationId);
+};
+
 TelegramStorage.prototype._tryParallelUpload = async function (
   this: TelegramStorage,
   localPath: string,
@@ -526,7 +567,8 @@ TelegramStorage.prototype.uploadFile = async function (
   onProgress?: (p: number, botName?: string) => void,
   ref?: ChatRef | null,
   isCancelled?: () => boolean,
-  waitIfPaused?: () => Promise<void>
+  waitIfPaused?: () => Promise<void>,
+  publicationId?: string,
 ): Promise<{ msgId: number; size: number }> {
   const waitForTransfer = waitIfPaused ?? this._waitForConnectivity;
   if (waitForTransfer) await waitForTransfer();
@@ -537,8 +579,48 @@ TelegramStorage.prototype.uploadFile = async function (
   const peer = ref ? this._peerFor(ref) : this.peer;
   const stats: UploadStats = {};
   const t0 = Date.now();
+  const operationId = publicationId || crypto.randomUUID();
+  const peerFingerprint = publicationPeerFingerprint(peer);
+  const existingPublication = await this._publicationJournal?.load(operationId) ?? null;
+  if (existingPublication && existingPublication.peerFingerprint !== peerFingerprint) {
+    throw new Error(`Destino Telegram mudou desde a publicação pendente; recuperação bloqueada: ${operationId}`);
+  }
+  if (existingPublication?.state === 'confirmed' && existingPublication.msgId) {
+    this.log(`[upload:media] publicação recuperada do journal operationId=${operationId} msgId=${existingPublication.msgId}`);
+    return { msgId: existingPublication.msgId, size };
+  }
   const botPool = this._botPoolFor();
-  const owner = await botPool.acquireEntry();
+  let owner = existingPublication
+    ? await botPool.acquireEntryById(existingPublication.ownerId)
+    : await botPool.acquireEntry();
+  if (existingPublication && publicationOwnerFingerprint(this, owner) !== existingPublication.ownerFingerprint) {
+    botPool.releaseEntry(owner);
+    throw new Error(`Identidade da conta Telegram mudou desde a publicação pendente; recuperação bloqueada: ${operationId}`);
+  }
+  let publication: PublicationRecord = existingPublication ?? {
+    v: 1, operationId, randomId: readBigIntFromBuffer(generateRandomBytes(8), true, true).toString(),
+    ownerId: owner.id, ownerFingerprint: publicationOwnerFingerprint(this, owner), peerFingerprint, state: 'pending', updatedAt: Date.now(),
+  };
+  if (this._publicationJournal && !existingPublication) {
+    try {
+      publication = await this._publicationJournal.prepare(operationId, owner.id, publication.randomId, publication.ownerFingerprint, peerFingerprint);
+      if (publication.ownerId !== owner.id) {
+        botPool.releaseEntry(owner);
+        owner = await botPool.acquireEntryById(publication.ownerId);
+      }
+      if (publication.peerFingerprint !== peerFingerprint) {
+        botPool.releaseEntry(owner);
+        throw new Error(`Destino Telegram mudou durante a preparação; recuperação bloqueada: ${operationId}`);
+      }
+      if (publicationOwnerFingerprint(this, owner) !== publication.ownerFingerprint) {
+        botPool.releaseEntry(owner);
+        throw new Error(`Identidade da conta Telegram mudou durante a preparação; recuperação bloqueada: ${operationId}`);
+      }
+    } catch (error) {
+      botPool.releaseEntry(owner);
+      throw error;
+    }
+  }
 
   const uploadViaOwner = async (entry: BotPoolEntry): Promise<TgMessage> => {
     // Resolve o peer do bot ANTES das partes: subir 4000 chunks e só no fim
@@ -552,27 +634,28 @@ TelegramStorage.prototype.uploadFile = async function (
       throw Object.assign(new Error('CHANNEL_PRIVATE: peer do canal nao resolvido na sessao do bot'), { errorMessage: 'CHANNEL_PRIVATE' });
     }
     const handle = await this._tryParallelUpload(localPath, size, name, onProgress, stats, isCancelled, waitForTransfer, entry);
+    if (handle && this._publicationJournal && this._partCheckpointStore?.shouldTrack(size) && !publication.partCheckpoint) {
+      const uploadedFileId = (handle as { id?: { toString(): string } }).id;
+      if (uploadedFileId) {
+        const dcId = Number((entry.client as { session?: { dcId?: number } } | undefined)?.session?.dcId ?? this.getDcId() ?? 0) || 0;
+        publication = await this._publicationJournal.attachPartCheckpoint(publication, { fileId: uploadedFileId.toString(), ownerId: entry.id, dcId });
+      }
+    }
     if (waitForTransfer) await waitForTransfer();
     if (isCancelled && isCancelled()) throw abortUploadError();
     if (!handle) {
       await this._uploadByteBucketFor().consume(size);
       if (waitForTransfer) await waitForTransfer();
       if (isCancelled && isCancelled()) throw abortUploadError();
-      try {
-        return await (entry.client ?? this.client).sendFile(targetPeer, {
-          file: new CustomFile(name, size, localPath), caption: cap, forceDocument: true, workers: entry.pool.laneCount,
-          progressCallback: onProgress ? (p: number) => onProgress(Number(p), entry.name) : undefined,
-        });
-      } catch (error) {
-        if (/TIMEOUT|ECONNRESET|ECONNABORTED|EPIPE|closed|disconnect|socket hang up/i.test(extractTelegramErrorText(error))) {
-          const ambiguousError = error instanceof Error ? error : new Error(extractTelegramErrorText(error));
-          Object.assign(ambiguousError, { isMediaCommitAmbiguous: true });
-          throw ambiguousError;
-        }
-        throw error;
-      }
+      const client = entry.client ?? this.client;
+      const handle = await client.uploadFile({
+        file: new CustomFile(name, size, localPath), workers: entry.pool.laneCount,
+        onProgress: onProgress ? (p: number) => onProgress(Number(p), entry.name) : undefined,
+        progressCallback: onProgress ? (p: number) => onProgress(Number(p), entry.name) : undefined,
+      });
+      return this._sendMedia(targetPeer, handle, cap, name, publication, isCancelled, waitForTransfer, entry);
     }
-    return this._sendMedia(targetPeer, handle, cap, isCancelled, waitForTransfer, entry);
+    return this._sendMedia(targetPeer, handle, cap, name, publication, isCancelled, waitForTransfer, entry);
   };
 
   const tMedia = Date.now();
@@ -584,7 +667,8 @@ TelegramStorage.prototype.uploadFile = async function (
     botPool.releaseEntry(owner);
     ownerReleased = true;
     const errText = extractTelegramErrorText(err);
-    if (owner.isPrimary || !BOT_ADMIN_ERR_RE.test(errText)) throw err;
+    if (owner.isPrimary || (err as { isMediaCommitAmbiguous?: boolean })?.isMediaCommitAmbiguous || !BOT_ADMIN_ERR_RE.test(errText)) throw err;
+    if (this._publicationJournal) publication = await this._publicationJournal.changeOwner(publication, 'primary', publicationOwnerFingerprint(this, botPool.primaryEntry()));
     botPool.disableBot(owner.id, errText);
     const primary = botPool.acquirePrimaryEntry();
     try { msg = await uploadViaOwner(primary); } finally { botPool.releaseEntry(primary); }

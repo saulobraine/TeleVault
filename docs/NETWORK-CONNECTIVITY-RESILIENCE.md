@@ -42,7 +42,11 @@ Uma falha isolada não pausa a aplicação. A recuperação também usa histeres
 
 - Falhas de rede reconhecidas enquanto o monitor está offline aguardam a recuperação e retomam a parte lógica pendente.
 - O checkpoint só confirma partes que concluíram com sucesso; progresso não confirmado não é contabilizado como concluído.
-- Uma falha durante a publicação final `SendMedia` pode ter resultado remoto ambíguo. Ela é marcada como `isMediaCommitAmbiguous` e não entra em retry automático nem em park manual cego, evitando mensagens duplicadas.
+- Cada publicação lógica tem `publicationId` estável e um `randomId` MTProto persistido atomicamente em `telegram-publications/`. O `SendMedia` explícito reutiliza esse mesmo identificador em qualquer recuperação; chamadas intencionais independentes recebem IDs diferentes.
+- O journal registra o owner Telegram, fingerprint SHA-256 da identidade da sessão/token e fingerprint do peer de destino (sem persistir credenciais). Após reinício, a publicação retorna à mesma conta e ao mesmo destino; se a credencial ou o destino tiver mudado, a operação falha fechada em vez de trocar silenciosamente de conta.
+- O caminho alternativo de upload também faz `uploadFile` + `messages.SendMedia` com o `randomId` do journal; não usa `sendFile` para publicar diretamente.
+- Em resultado ambíguo (`TIMEOUT`, `ECONNRESET`, socket fechado), não há fallback bot -> principal. Uma nova tentativa da mesma operação reutiliza o `randomId`, permitindo que o Telegram deduplique a publicação.
+- Para partes grandes, o checkpoint MTProto é mantido até a publicação estar confirmada e o checkpoint WebDAV com `msgId` estar salvo. A confirmação final remove o checkpoint de partes e o journal. Se houver reinício entre o envio e o checkpoint WebDAV, a recuperação reaproveita as partes e a identidade da publicação.
 - Timeout de parte MTProto continua sem retry imediato no worker. A retomada externa passa pelo fluxo de checkpoint e só ocorre quando o monitor confirmou recuperação.
 - `Request Payload is too big` continua sendo erro de protocolo/tamanho, não falha de conectividade; o fallback de conexão única não deve mascará-lo.
 
@@ -67,4 +71,6 @@ Cobertura automatizada em:
 - `connectivity-telegram-gate.test.js`: uploads diretos e leituras de blocos Telegram.
 - `download-backstop.test.js`: download aguarda o gate antes da leitura remota.
 - `upload-error-diagnostics.test.js`: extração de erros aninhados e ciclos.
-- `put-part-retry-park.test.js` e `p0-send-media-transient-error-text.test.js`: checkpoints e proteção contra duplicação de publicação.
+- `put-part-retry-park.test.js`: checkpoints e retomada de partes.
+- `p0-send-media-transient-error-text.test.js`: `randomId` explícito, resultado ambíguo sem fallback, fallback simples idempotente e `FLOOD_WAIT` com o mesmo identificador.
+- `upload-publication-journal.test.js`: persistência após reinício, confirmação/ack, IDs distintos para operações intencionais, journal corrompido fail-closed e retenção do checkpoint de partes até o ack.

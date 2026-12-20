@@ -45,7 +45,8 @@ function makeStorage({ botEntry, primaryEntry, tryParallelImpl }) {
 test('H3: resolve do bot lancando falha cedo (zero partes via bot) e conclui via primary', async () => {
   const file = tmpFile();
   let botPartsCalls = 0;
-  let primarySendFileOpts = null;
+  let primaryUploadFileOpts = null;
+  let primarySendMediaCaption = null;
   let botSendFileCalls = 0;
 
   const botEntry = {
@@ -55,9 +56,11 @@ test('H3: resolve do bot lancando falha cedo (zero partes via bot) e conclui via
   };
   const primaryEntry = {
     id: 'primary', name: 'Principal', token: null, isPrimary: true,
-    pool: { laneCount: 2 },
+    pool: { laneCount: 2, run: async (fn) => fn(), notifySuccess() {}, notifyFlood() {} },
     client: {
-      sendFile: async (_peer, opts) => { primarySendFileOpts = opts; return { id: 7 }; },
+      uploadFile: async (opts) => { primaryUploadFileOpts = opts; return { size: 1024 }; },
+      invoke: async (request) => { if (request?.className === 'messages.SendMedia') primarySendMediaCaption = request.message; return {}; },
+      getResponseMessage: async () => ({ id: 7 }),
     },
   };
 
@@ -84,17 +87,22 @@ test('H3: resolve do bot lancando falha cedo (zero partes via bot) e conclui via
   assert.equal(botPartsCalls, 0, 'nenhuma parte pode subir via bot antes do resolve');
   assert.equal(botSendFileCalls, 0, 'bot nao pode receber sendFile com peer nao resolvido');
   assert.deepEqual(disabled, ['bot-1'], 'bot nao resolvido deve ser desabilitado p/ retentar via primary');
-  assert.ok(primarySendFileOpts, 'primary deve enviar via sendFile');
+  assert.ok(primaryUploadFileOpts, 'primary deve enviar arquivo via uploadFile');
+  assert.ok(primaryUploadFileOpts.file, 'uploadFile recebe o arquivo local');
+  assert.equal(primarySendMediaCaption, '', 'publicação final preserva caption vazio');
 });
 
 test('H3: workers do fallback sendFile = lanes do pool do owner', async () => {
   const file = tmpFile();
   let captured = null;
+  let sendMediaCaption = null;
   const primaryEntry = {
     id: 'primary', name: 'Principal', token: null, isPrimary: true,
-    pool: { laneCount: 4 },
+    pool: { laneCount: 4, run: async (fn) => fn(), notifySuccess() {}, notifyFlood() {} },
     client: {
-      sendFile: async (_peer, opts) => { captured = opts; return { id: 11 }; },
+      uploadFile: async (opts) => { captured = opts; return { size: 1024 }; },
+      invoke: async (request) => { if (request?.className === 'messages.SendMedia') sendMediaCaption = request.message; return {}; },
+      getResponseMessage: async () => ({ id: 11 }),
     },
   };
   const { storage } = makeStorage({
@@ -107,6 +115,7 @@ test('H3: workers do fallback sendFile = lanes do pool do owner', async () => {
   const result = await storage.uploadFile(file);
 
   assert.equal(result.msgId, 11);
-  assert.ok(captured, 'sendFile do fallback deve ser chamado');
+  assert.ok(captured, 'uploadFile do fallback deve ser chamado');
   assert.equal(captured.workers, 4, 'workers do fallback deve ser entry.pool.laneCount');
+  assert.equal(sendMediaCaption, '', 'caption vazia é preservada na publicação');
 });

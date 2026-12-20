@@ -167,6 +167,8 @@ export interface TgClient {
   checkAuthorization(): Promise<boolean>;
   sendCode(api: { apiId: number; apiHash: string }, phone: string): Promise<{ phoneCodeHash: string; isCodeViaApp: boolean }>;
   sendFile(peer: unknown, opts: Record<string, unknown>): Promise<TgMessage>;
+  uploadFile(opts: Record<string, unknown>): Promise<unknown>;
+  getResponseMessage(request: unknown, result: unknown, peer: unknown): Promise<TgMessage>;
   getMessages(peer: unknown, opts: Record<string, unknown>): Promise<TgMessage[]>;
   forwardMessages(peer: unknown, opts: Record<string, unknown>): Promise<TgMessage[]>;
   downloadMedia(msg: unknown, opts: Record<string, unknown>): Promise<Buffer>;
@@ -186,6 +188,7 @@ export interface TelegramStorageOptions {
   log?: (...args: unknown[]) => void;
   cacheDir?: string | null;
   partCheckpointDir?: string | null;
+  publicationJournalDir?: string | null;
   onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
 }
 

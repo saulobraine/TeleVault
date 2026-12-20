@@ -38,6 +38,7 @@ import type {
 import { bigIntOf, CHANNEL_TITLE, CHANNEL_MARK, CHANNEL_MISSING_RE, FOLDER_CHANNEL_MARK, SESSION_REVOKED_RE } from './protocol';
 import { ensureNoAutoDelete } from './channel-ttl';
 import { UploadPartCheckpointStore } from './upload-part-checkpoint';
+import { UploadPublicationJournal } from './upload-publication-journal';
 
 async function getProfilePhotoDataUrl(client: TgClient): Promise<string | null> {
   if (typeof client.downloadProfilePhoto !== 'function') return null;
@@ -68,12 +69,13 @@ export class TelegramStorage {
   tuning: Tuning;
   onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
   _partCheckpointStore: UploadPartCheckpointStore | null;
+  _publicationJournal: UploadPublicationJournal | null;
   _botTokens?: string[];
   _bots?: Array<{ id: string; name: string; token: string }>;
   _botPool?: BotPool | null;
   _botSessionManager?: BotSessionManager | null;
 
-  constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, onAutoDeleteWarning }: TelegramStorageOptions) {
+  constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, publicationJournalDir, onAutoDeleteWarning }: TelegramStorageOptions) {
     this.apiId = Number(apiId);
     this.apiHash = String(apiHash);
     this.log = log || (() => {});
@@ -107,6 +109,7 @@ export class TelegramStorage {
     this.tuning = DEFAULT_TUNING;
     this.onAutoDeleteWarning = onAutoDeleteWarning;
     this._partCheckpointStore = partCheckpointDir ? new UploadPartCheckpointStore(partCheckpointDir) : null;
+    this._publicationJournal = publicationJournalDir ? new UploadPublicationJournal(publicationJournalDir) : null;
     this._instrumentRpc();
   }
 
@@ -189,6 +192,9 @@ export class TelegramStorage {
       sendCode: (api: { apiId: number; apiHash: string }, phone: string) => raw.sendCode(api, phone),
       sendFile: async (peer: unknown, opts: Record<string, unknown>) =>
         toTgMessage(await raw.sendFile(peer as never, opts as never)),
+      uploadFile: (opts: Record<string, unknown>) => raw.uploadFile(opts as never),
+      getResponseMessage: async (request: unknown, result: unknown, peer: unknown) =>
+        toTgMessage(await raw._getResponseMessage(request as never, result as never, peer as never) as Api.Message),
       getMessages: async (peer: unknown, opts: Record<string, unknown>) =>
         (await raw.getMessages(peer as never, opts as never)).map(toTgMessage),
       forwardMessages: async (peer: unknown, opts: Record<string, unknown>) =>

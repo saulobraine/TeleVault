@@ -201,6 +201,23 @@ export class BotPool {
     return pickSoonestRecovery(enabled.length > 0 ? enabled : [this._primary]);
   }
 
+  /** Acquires a specific persisted owner, failing closed if it no longer exists or is disabled. */
+  async acquireEntryById(id: string): Promise<BotPoolEntry> {
+    const selected = this._entries.find((entry) => entry.id === id);
+    if (!selected || selected.isDisabled) throw new Error(`Telegram upload owner is unavailable: ${id}`);
+    selected.inFlight += 1;
+    if (selected.isPrimary || !selected.token || !this._sessionManager) return selected;
+    try {
+      const session = await this._sessionManager.getOrCreateSession({ id: selected.id, name: selected.name, token: selected.token });
+      selected.client = session.client;
+      selected.pool = session.pool;
+      return selected;
+    } catch (error) {
+      selected.inFlight = Math.max(0, selected.inFlight - 1);
+      throw error;
+    }
+  }
+
   /** Acquires a worker entry, increments inFlight, and ensures bot session is ready. */
   async acquireEntry(): Promise<BotPoolEntry> {
     const selected = this.selectBot();
