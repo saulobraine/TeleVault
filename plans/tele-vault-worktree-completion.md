@@ -372,3 +372,15 @@ Resultado: regressão de pareamento identificada, reproduzida em vermelho e corr
 - [ ] Node 22 `test:rclone`/pack, runners GitHub, Telegram real/randomId, CFAPI E2E isolado, FreeBSD e remediação dev/build continuam pendentes conforme os gates anteriores.
 
 Decisão desta rodada: a correção CFAPI e os gates locais foram revalidados; nenhuma mudança adicional de produção foi justificada. O `npm ls` anteriormente problemático está saudável no estado atual, enquanto a auditoria ainda aponta findings dev/build. Nenhuma operação remota foi feita e nenhuma worktree paralela foi alterada.
+
+## Atualização — 20/12/2026 (revalidação Node 22 WSL2 e Node 26 Windows)
+
+- [x] Estado inicial: branch `fix/test-suite-concurrency-default`, HEAD `349b956`; o único artefato temporário não rastreado observado no primeiro `git status` desapareceu antes de qualquer ação sobre ele. Não foi removido manualmente nem incluído em commit.
+- [x] Windows Node 26.14.0: `npm --workspace=apps/desktop run qa` — 18 critérios, 17 PASS, 0 FAIL, 1 N/A (G18 depende de frames/regiões Stitch).
+- [x] Windows Node 26.14.0: `npm --workspace=apps/desktop run pack` — exit 0; Electron Builder 26.18.1, Electron 45.5.0 e Fuses aplicados. Aviso de duplicate dependency references permanece; assinatura foi ignorada por ausência de certificado.
+- [x] WSL2/Linux Node 22.22.1: `npm run test:rclone` — exit 0. A saída foi truncada antes do resumo TAP final; portanto não atribuir contagem global a esta execução. Os dois testes gated de SyncRoot CFAPI continuam SKIP por ausência de `TELEVAULT_CFAPI_E2E=1`.
+- [x] Registry reconsultado: `electron-builder`/`app-builder-lib` publicados como 26.18.0 e `semantic-release`/`@semantic-release/npm` permanecem 26.0.3/14.0.1; `app-builder-lib@26.18.0` ainda declara `tar@^7.5.7`, `semver@~7.7.3` e `minimatch@^10.2.5`, enquanto `@semantic-release/npm@14.0.1` mantém `npm@^12.2.1`. Nenhuma versão upstream consultada remove as restrições que bloqueiam o patch sem override/downgrade.
+- [x] Worktree rechecado: `git diff --check` PASS e `git status --short --branch` limpo antes da atualização deste plano.
+- [ ] Node 22 `pack` em Windows e runner GitHub hospedado seguem pendentes; também Telegram real/randomId, CFAPI E2E com SyncRoot isolado, FreeBSD e remediação segura da árvore dev/build.
+
+Decisão: os gates disponíveis nesta rodada foram executados; nenhuma alteração de produção adicional foi indicada pelos resultados. A única mudança versionada nesta rodada é este registro de evidências. Sem push/merge.
