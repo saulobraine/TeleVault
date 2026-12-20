@@ -198,7 +198,7 @@ test('reconciliação só confirma journal quando checkpoint WebDAV prova fileId
       listConfirmedPublications: () => journal.listConfirmed().then((items) => items.map(({ operationId: id, msgId }) => ({ operationId: id, msgId }))),
       completePublication: async (id) => { removed.push(id); await journal.acknowledge(id); },
     }, persisted);
-    assert.deepEqual(result, { inspected: 1, acknowledged: 1, unmatched: 0, failed: 0 });
+    assert.deepEqual(result, { inspected: 1, acknowledged: 1, unmatched: 0, failed: 0, invalidOperation: 0, ambiguousEvidence: 0, missingEvidence: 0 });
     assert.deepEqual(removed, [operationId]);
     assert.equal(await journal.load(operationId), null);
   } finally {
@@ -230,7 +230,7 @@ test('reconciliação preserva journals quando msgId/fileId não coincidem ou ev
       checkpoint('file-b', 1, 200, '/match-one'),
       checkpoint('file-b', 1, 200, '/match-two'),
     ]);
-    assert.deepEqual(result, { inspected: 3, acknowledged: 0, unmatched: 3, failed: 0 });
+    assert.deepEqual(result, { inspected: 3, acknowledged: 0, unmatched: 3, failed: 0, invalidOperation: 1, ambiguousEvidence: 1, missingEvidence: 1 });
     assert.deepEqual(removed, []);
     assert.equal((await journal.listConfirmed()).length, 3);
   } finally {
@@ -247,6 +247,6 @@ test('reconciliação também usa o índice durável quando checkpoint WebDAV j�
   }, [], [
     { type: 'file', fileId: 'file-indexed', parts: [{ msgId: 901 }, { msgId: 902 }, { msgId: 903 }] },
   ]);
-  assert.deepEqual(result, { inspected: 1, acknowledged: 1, unmatched: 0, failed: 0 });
+  assert.deepEqual(result, { inspected: 1, acknowledged: 1, unmatched: 0, failed: 0, invalidOperation: 0, ambiguousEvidence: 0, missingEvidence: 0 });
   assert.deepEqual(removed, ['file-indexed:part:2']);
 });

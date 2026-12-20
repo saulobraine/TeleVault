@@ -4,6 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { TelegramStorage } = require('../src/telegram');
+const { Api } = require('telegram');
 
 function makeStorage(invokeImpl) {
   const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {} });
@@ -150,6 +151,37 @@ test('fallback de upload simples publica via SendMedia com randomId persistível
     const persisted = await storage._publicationJournal.load('stable-op-1');
     assert.equal(persisted.state, 'confirmed');
     assert.equal(persisted.msgId, 99);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('SendMedia preserva entidades avançadas de caption sem recalcular offsets UTF-16', async () => {
+  const { storage, requests } = makeStorage(() => ({}));
+  const bold = new Api.MessageEntityBold({ offset: 2, length: 4 });
+  await storage._sendMedia('peer', { size: 4 }, '😀bold', 'file.bin', publication(), undefined, undefined, undefined, [bold]);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].message, '😀bold');
+  assert.equal(requests[0].entities.length, 1);
+  assert.equal(requests[0].entities[0].offset, 2);
+  assert.equal(requests[0].entities[0].length, 4);
+});
+
+test('caption entity fora dos limites é rejeitada antes de iniciar upload', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-caption-entities-'));
+  try {
+    const filePath = path.join(dir, 'payload.bin');
+    fs.writeFileSync(filePath, 'payload');
+    const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {} });
+    storage._botPoolFor = () => { throw new Error('pool não deve ser adquirido para caption inválida'); };
+    await assert.rejects(
+      () => storage.uploadFile(filePath, 'payload.bin', 'abc', undefined, undefined, undefined, undefined, 'caption-invalid', [{ offset: 2, length: 2 }]),
+      /Caption entity fora dos limites/,
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

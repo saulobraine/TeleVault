@@ -81,7 +81,8 @@ Evitar que oscilações de internet deixem transferências presas e impedir mens
 - [x] Reconciliar journals de publicação confirmados no startup WebDAV quando checkpoint persistido ou índice canônico comprova exatamente `fileId` + `partIndex` + `msgId`.
 - [x] Preservar journals sem checkpoint/índice correspondente, com divergência de `msgId`, operação desconhecida ou evidência duplicada/ambígua.
 - [x] Reconciliação segura implementada no startup do DriveServer: enumera journals confirmados, checkpoints WebDAV válidos e índice atual; só executa ack com evidência única em cada fonte.
-- [ ] Investigar journals confirmados sem checkpoint nem índice correspondente; podem permanecer como resíduos até existir outra prova durável.
+- [x] Instrumentar auditoria de reconciliação para separar IDs de operação inválidos, evidência ambígua e ausência total de evidência durável; preservar todos esses journals sem limpeza automática.
+- [ ] Investigar operacionalmente os journals confirmados sem checkpoint nem índice correspondente em um perfil real (somente leitura), identificar se são operações abandonadas ou evidência ainda não indexada; não apagar sem prova durável.
 - [ ] Fazer teste de integração controlado com Telegram real em ambiente de teste; não foi executado para evitar uploads reais sem autorização.
 
 ## Commits previstos
@@ -89,7 +90,8 @@ Evitar que oscilações de internet deixem transferências presas e impedir mens
 - [x] `feat(network): pause transfers during connectivity loss`
 - [x] `e7a9372 feat(upload): persist Telegram publication idempotency` — implementação, recuperação, testes e documentação consolidados no mesmo commit.
 - [x] Limpeza conservadora de temporários órfãos implementada e validada (`adc49f9`).
-- [ ] Commit desta etapa: reconciliação de journals confirmados via checkpoint WebDAV (após validação completa).
+- [x] `ba0c04d fix(upload): reconcile confirmed publication journals` — reconciliação via checkpoint/índice.
+- [x] `16f061b fix(upload): audit publication recovery and caption entities` — auditoria conservadora de journals e transporte/validação de entidades Telegram de caption.
 
 ## Limites operacionais
 

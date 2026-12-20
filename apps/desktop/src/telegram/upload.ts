@@ -59,6 +59,19 @@ function publicationOwnerFingerprint(storage: TelegramStorage, owner: BotPoolEnt
   return crypto.createHash('sha256').update(identity, 'utf8').digest('hex');
 }
 
+function validateCaptionEntities(caption: string, entities?: readonly unknown[]): unknown[] | undefined {
+  if (entities === undefined) return undefined;
+  if (!Array.isArray(entities)) throw new TypeError('Caption entities devem ser uma lista.');
+  for (const entity of entities) {
+    if (!entity || typeof entity !== 'object') throw new TypeError('Caption entity inválida.');
+    const value = entity as { offset?: unknown; length?: unknown };
+    if (!Number.isInteger(value.offset) || !Number.isInteger(value.length) || (value.offset as number) < 0 || (value.length as number) <= 0 || (value.offset as number) + (value.length as number) > caption.length) {
+      throw new RangeError('Caption entity fora dos limites do texto (offsets Telegram em UTF-16).');
+    }
+  }
+  return [...entities];
+}
+
 function publicationPeerFingerprint(peer: unknown): string {
   const value = peer && typeof peer === 'object' ? peer as Record<string, unknown> : {};
   const identity = ['className', 'channelId', 'chatId', 'userId', 'accessHash']
@@ -84,9 +97,9 @@ declare module './storage' {
     _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<void>;
     _runUploadWorker(ctx: UploadCtx): Promise<void>;
     _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
-    _sendMedia(peer: unknown, handle: unknown, caption: string, name: string, publication: PublicationRecord, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<TgMessage>;
+    _sendMedia(peer: unknown, handle: unknown, caption: string, name: string, publication: PublicationRecord, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, captionEntities?: readonly unknown[]): Promise<TgMessage>;
     _tryParallelUpload(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
-    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, publicationId?: string): Promise<{ msgId: number; size: number }>;
+    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, publicationId?: string, captionEntities?: readonly unknown[]): Promise<{ msgId: number; size: number }>;
     completePublication(publicationId: string): Promise<void>;
   }
 }
@@ -450,6 +463,7 @@ TelegramStorage.prototype._sendMedia = async function (
   isCancelled?: () => boolean,
   waitIfPaused?: () => Promise<void>,
   owner?: BotPoolEntry,
+  captionEntities?: readonly unknown[],
 ): Promise<TgMessage> {
   const pool = owner ? owner.pool : this._mediaPoolFor();
   const client = owner?.client ?? this.client;
@@ -463,6 +477,7 @@ TelegramStorage.prototype._sendMedia = async function (
           peer: peer as never,
           media: new Api.InputMediaUploadedDocument({ file: handle as never, mimeType: 'application/octet-stream', attributes: [new Api.DocumentAttributeFilename({ fileName: name })], forceFile: true }),
           message: caption,
+          entities: captionEntities as never,
           randomId: bigIntOf(publication.randomId) as never,
         });
         const result = await client.invoke(request);
@@ -569,6 +584,7 @@ TelegramStorage.prototype.uploadFile = async function (
   isCancelled?: () => boolean,
   waitIfPaused?: () => Promise<void>,
   publicationId?: string,
+  captionEntities?: readonly unknown[],
 ): Promise<{ msgId: number; size: number }> {
   const waitForTransfer = waitIfPaused ?? this._waitForConnectivity;
   if (waitForTransfer) await waitForTransfer();
@@ -576,6 +592,7 @@ TelegramStorage.prototype.uploadFile = async function (
   const size = (await fs.promises.stat(localPath)).size;
   const name = displayName || path.basename(localPath);
   const cap = (caption || '').slice(0, 1000);
+  const entities = validateCaptionEntities(cap, captionEntities);
   const peer = ref ? this._peerFor(ref) : this.peer;
   const stats: UploadStats = {};
   const t0 = Date.now();
@@ -653,9 +670,9 @@ TelegramStorage.prototype.uploadFile = async function (
         onProgress: onProgress ? (p: number) => onProgress(Number(p), entry.name) : undefined,
         progressCallback: onProgress ? (p: number) => onProgress(Number(p), entry.name) : undefined,
       });
-      return this._sendMedia(targetPeer, handle, cap, name, publication, isCancelled, waitForTransfer, entry);
+      return this._sendMedia(targetPeer, handle, cap, name, publication, isCancelled, waitForTransfer, entry, entities);
     }
-    return this._sendMedia(targetPeer, handle, cap, name, publication, isCancelled, waitForTransfer, entry);
+    return this._sendMedia(targetPeer, handle, cap, name, publication, isCancelled, waitForTransfer, entry, entities);
   };
 
   const tMedia = Date.now();
