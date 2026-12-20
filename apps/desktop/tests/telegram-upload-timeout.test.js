@@ -86,6 +86,18 @@ test('_sendPartWithRetry impede novo RPC de worker que estava aguardando lane qu
   assert.equal(releaseCalls, 2, 'both leases are released');
 });
 
+test('_tryParallelUpload nao aciona fallback de conexao unica apos timeout MTProto ambiguo', async () => {
+  const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {} });
+  storage._uploadParts = async () => {
+    throw Object.assign(new Error('timeout ambiguo'), { code: 'ETIMEDOUT', isPartTimeout: true });
+  };
+
+  await assert.rejects(
+    storage._tryParallelUpload('file.bin', 20 * 1024 * 1024, 'file.bin'),
+    (error) => error.code === 'ETIMEDOUT' && error.isPartTimeout === true,
+  );
+});
+
 test('_sendPartWithRetry nunca segura lease do MediaDcConnectionPool ao pausar (zero deadlock com lanes=2)', async () => {
   const storage = new TelegramStorage({
     apiId: '1',

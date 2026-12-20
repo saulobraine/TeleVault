@@ -434,8 +434,8 @@ TelegramStorage.prototype._tryParallelUpload = async function (
   try {
     return await this._uploadParts(localPath, size, name, onProgress, stats, isCancelled, waitIfPaused, owner);
   } catch (e) {
-    const err = e as { code?: string; message?: string };
-    if (err && err.code === 'ECONNABORTED') throw e;
+    const err = e as { code?: string; message?: string; isPartTimeout?: boolean };
+    if (err && (err.code === 'ECONNABORTED' || err.isPartTimeout)) throw e;
     const errorText = extractTelegramErrorText(e);
     if (/Request Payload is too big|FILE_PARTS_INVALID|FILE_PART_TOO_BIG|FILE_PART_SIZE_INVALID|FILE_PART_SIZE_CHANGED|FILE_PART_INVALID|excede o limite do Telegram/i.test(errorText)) {
       this.log(`[upload] falha de protocolo não recuperável; fallback desativado: ${errorText}`);
