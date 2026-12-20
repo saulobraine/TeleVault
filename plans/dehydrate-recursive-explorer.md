@@ -471,3 +471,12 @@ As evidências detalhadas das etapas E0–E9 acima prevalecem sobre este resumo 
 - Não houve push, PR, merge ou deploy.
 
 Próxima etapa: aceite operacional no Windows e validação Rust na worktree proprietária. A entrega global permanece aberta até essas evidências.
+
+### Atualização da retomada — 2026-12-20
+
+- Dependências restauradas com `npm ci --ignore-scripts --no-audit --no-fund` (658 pacotes); o lockfile não foi alterado.
+- `npm run check` e `npm run compile` executados na raiz/workspace Desktop: ambos aprovados após a restauração das dependências.
+- Suíte direcionada de integração: 80 aprovados, 0 falhas.
+- `npm run qa` executado em `apps/desktop`: reprovado em G11 porque o manifesto visual existente informa apenas 1/9 telas visíveis. G18 permanece N/A sem regiões Stitch.
+- `npm run tokens`/captura visual não puderam ser executados: Chromium do Playwright não está instalado. A tentativa de instalar Chromium excedeu o tempo limite; nenhuma alteração de código foi feita para mascarar essa pendência.
+- A alteração em `vendor/televault-cfapi/src/placeholders.rs` continua intocada e fora do escopo desta worktree.
