@@ -384,3 +384,17 @@ Decisão desta rodada: a correção CFAPI e os gates locais foram revalidados; n
 - [ ] Node 22 `pack` em Windows e runner GitHub hospedado seguem pendentes; também Telegram real/randomId, CFAPI E2E com SyncRoot isolado, FreeBSD e remediação segura da árvore dev/build.
 
 Decisão: os gates disponíveis nesta rodada foram executados; nenhuma alteração de produção adicional foi indicada pelos resultados. A única mudança versionada nesta rodada é este registro de evidências. Sem push/merge.
+
+## Atualização — 20/12/2026 (matriz local Windows Node 22/26)
+
+- [x] Windows Node 22.24.0 (instalação temporária fora do repositório): `npm run test:rclone` — exit 0; log completo confirma 1.839 testes, 1.837 PASS, 0 FAIL e 2 SKIP em 86,0s. Os skips são os dois E2E que exigem SyncRoot/Cloud Files API real.
+- [x] Windows Node 22.24.0: `npm run pack` — exit 0; Electron Builder 26.18.1, Electron 45.5.0 e Fuses aplicados. Avisos de dependências duplicadas e ausência de certificado de assinatura permanecem informativos.
+- [x] Windows Node 22.24.0: `npm run check` e `npm run compile` — exit 0.
+- [x] Windows Node 22.24.0: `node --test apps/desktop/tests/cfapi-watcher.test.js` — 27/27 PASS, 0 FAIL, 0 SKIP.
+- [x] Windows Node 26.14.0: `npm test` — exit 0; a saída foi truncada, então não atribuir contagem global nova.
+- [x] Windows Node 26.14.0: `npm run pack` — exit 0; Electron Builder 26.18.1, Electron 45.5.0 e Fuses aplicados.
+- [x] QA estático: 17 PASS / 0 FAIL / 1 N/A. `npm audit --omit=dev`: 0 vulnerabilidades runtime.
+- [x] Worktree principal e worktree Rust verificados; nenhum código de produção mudou nesta rodada, e o worktree Rust permaneceu intocado.
+- [ ] Node 22 `pack` deixa de ser pendência: foi validado em Windows nesta rodada. Permanecem a execução da matriz CI hospedada, Telegram real/randomId, CFAPI E2E com SyncRoot isolado, FreeBSD e remediação segura da árvore dev/build.
+
+Decisão: matriz local Windows Node 22/26 agora tem suíte/rclone, check/compile e empacotamento cobertos pelas evidências atuais. Não há alteração de produção segura adicional sem avançar os gates externos; TypeScript permanece oficial e Rust opt-in. Sem push/merge.
