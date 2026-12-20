@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { TelegramStorage } = require('../src/telegram');
 const { MediaDcConnectionPool } = require('../src/telegram/media-dc-pool');
 
-test('_sendPartWithRetry aplica timeout por parte e retenta ate concluir', async () => {
+test('_sendPartWithRetry nao repete timeout de resultado remoto ambiguo, mesmo se a resposta chegar tarde', async () => {
   const logs = [];
   const storage = new TelegramStorage({
     apiId: '1',
@@ -18,16 +18,13 @@ test('_sendPartWithRetry aplica timeout por parte e retenta ate concluir', async
 
   let attempts = 0;
   let released = 0;
+  let resolveLate;
   const fakePool = {
     acquire: async () => ({ bot: { id: 'primary', pool: { isConnected: () => true } }, lane: { index: 0 } }),
     senderFor: async () => ({
       send: async () => {
         attempts++;
-        if (attempts === 1) {
-          // Hang forever on first attempt to trigger per-part timeout
-          return new Promise(() => {});
-        }
-        return true;
+        return new Promise((resolve) => { resolveLate = resolve; });
       },
     }),
     reportSuccess: () => {},
@@ -37,12 +34,17 @@ test('_sendPartWithRetry aplica timeout por parte e retenta ate concluir', async
   storage._botPool = fakePool;
 
   const state = { floods: 0, floodMs: 0, retries: 0 };
-  await storage._sendPartWithRetry({ filePart: 0, fileTotalParts: 2 }, state);
+  await assert.rejects(
+    storage._sendPartWithRetry({ filePart: 0, fileTotalParts: 2 }, state),
+    (error) => error.code === 'ETIMEDOUT' && error.isPartTimeout === true,
+  );
+  resolveLate(true);
+  await new Promise((resolve) => setImmediate(resolve));
 
-  assert.equal(attempts, 2);
-  assert.equal(state.retries, 1);
-  assert.equal(released, 2);
-  assert.ok(logs.some((line) => /timeout|expirou/i.test(line)));
+  assert.equal(attempts, 1);
+  assert.equal(state.retries, 0);
+  assert.equal(released, 1);
+  assert.ok(logs.some((line) => line.includes('decisao=fail-ambiguous')));
 });
 
 test('_sendPartWithRetry nunca segura lease do MediaDcConnectionPool ao pausar (zero deadlock com lanes=2)', async () => {

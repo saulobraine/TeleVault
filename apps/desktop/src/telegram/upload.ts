@@ -192,6 +192,15 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
         logResumo();
         throw e;
       }
+      // A timeout only ends our wait; it cannot cancel an MTProto request already
+      // written to the socket. Its remote outcome is ambiguous, so retrying the
+      // same part can overlap the still-pending request and duplicate side effects.
+      // Fail this upload attempt and let the normal resume path reconcile it.
+      if (err.isPartTimeout) {
+        this.log(`[upload] parte=${label} tentativa ${attempt} classe=timeout-part-send decisao=fail-ambiguous ${crus}`);
+        logResumo();
+        throw e;
+      }
       if (err.seconds || err.code === '420') {
         state.floods++;
         state.floodMs += Math.max(1, err.seconds || 5) * 1000;
