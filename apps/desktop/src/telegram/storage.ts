@@ -117,6 +117,16 @@ export class TelegramStorage {
     return this.client?.session?.dcId || null;
   }
 
+  /** Reclaims abandoned atomic-write temp files without age-pruning recoverable records. */
+  async cleanupPersistenceArtifacts(): Promise<{ publicationTemps: number; partCheckpointTemps: number }> {
+    const [publicationTemps, partCheckpointTemps] = await Promise.all([
+      this._publicationJournal?.cleanupStaleTemporaryFiles() ?? 0,
+      this._partCheckpointStore?.cleanupStaleTemporaryFiles() ?? 0,
+    ]);
+    if (publicationTemps || partCheckpointTemps) this.log(`[storage:cleanup] temporários órfãos removidos publication=${publicationTemps} parts=${partCheckpointTemps}`);
+    return { publicationTemps, partCheckpointTemps };
+  }
+
   /** Selectively invalidates a cached DC authKey in the active PersistentDcSession. */
   invalidateDcSession(dcId: number): boolean {
     const sess = this.client?.session;

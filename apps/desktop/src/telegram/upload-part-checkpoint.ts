@@ -179,6 +179,24 @@ export class UploadPartCheckpointStore {
     await fs.promises.rm(this.filePathFor(fileId, ownerId, dcId), { force: true });
   }
 
+  /** Remove only abandoned atomic-write temp files; persisted checkpoints are never age-pruned. */
+  async cleanupStaleTemporaryFiles(maxAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
+    let entries: import('node:fs').Dirent[];
+    try { entries = await fs.promises.readdir(this.checkpointDir, { withFileTypes: true }); }
+    catch (error) { if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return 0; throw error; }
+    const cutoff = this.now() - Math.max(0, maxAgeMs);
+    let removed = 0;
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.tmp') || !entry.name.includes('.part-cp.json.')) continue;
+      const target = path.join(this.checkpointDir, entry.name);
+      const stat = await fs.promises.stat(target).catch(() => null);
+      if (!stat || stat.mtimeMs > cutoff) continue;
+      await fs.promises.rm(target, { force: true });
+      removed++;
+    }
+    return removed;
+  }
+
   async prepareResume(target: PartCheckpointTarget): Promise<Set<number>> {
     const existing = await this.load(target.fileId, target.ownerId, target.dcId);
     if (!existing) return new Set<number>();

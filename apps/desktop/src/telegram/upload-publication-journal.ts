@@ -114,6 +114,24 @@ export class UploadPublicationJournal {
     if (record?.state === 'confirmed') await fs.promises.rm(this.filePath(operationId), { force: true });
   }
 
+  /** Remove only abandoned atomic-write temp files; never infer that a publication is safe to forget. */
+  async cleanupStaleTemporaryFiles(maxAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
+    let entries: import('node:fs').Dirent[];
+    try { entries = await fs.promises.readdir(this.directory, { withFileTypes: true }); }
+    catch (error) { if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return 0; throw error; }
+    const cutoff = this.now() - Math.max(0, maxAgeMs);
+    let removed = 0;
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.tmp') || !entry.name.includes('.publication.json.')) continue;
+      const target = path.join(this.directory, entry.name);
+      const stat = await fs.promises.stat(target).catch(() => null);
+      if (!stat || stat.mtimeMs > cutoff) continue;
+      await fs.promises.rm(target, { force: true });
+      removed++;
+    }
+    return removed;
+  }
+
   private async save(record: PublicationRecord): Promise<void> {
     await fs.promises.mkdir(this.directory, { recursive: true });
     const target = this.filePath(record.operationId);

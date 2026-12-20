@@ -70,19 +70,22 @@ Evitar que oscilações de internet deixem transferências presas e impedir mens
 7. [x] Lifecycle do monitor, waiters, cancellation, shutdown e flapping revisados e cobertos pelos testes existentes.
 8. [x] Logs correlacionam operationId, randomId, owner e decisão de resultado ambíguo sem registrar credenciais.
 9. [x] Line endings normalizados para evitar churn de CRLF/LF.
-10. [x] `npm run check`, `npm run compile`, testes focados, `npm test` (1842 testes: 1839 passaram, 3 skip, 0 falhas), `npm run qa` (14 PASS, 4 N/A) e `git diff --check` executados.
-11. [x] Revisão final, commits `e7a9372` e `2372193`, e verificação pós-commit do worktree limpo.
+10. [x] `npm run check`, `npm run compile`, `npm test` (1843 testes: 1840 passaram, 3 skip, 0 falhas), `npm run qa` (14 PASS, 4 N/A) e `git diff --check` executados nesta etapa.
+11. [x] Revisão final anterior, commits `e7a9372` e `7ca2ddb`, e verificação pós-commit do worktree limpo.
+12. [x] Limpeza conservadora de temporários órfãos, teste de retenção de journals/checkpoints e validação focada (8/8).
 
 ## Pendências conhecidas / validação externa
 
 - [ ] Validar equivalência de captions com entidades/formatting avançado; o caminho explícito atual preserva caption simples e filename.
-- [ ] Implementar varredura de limpeza para journals/checkpoints confirmados que sobrem se o processo cair entre salvar o checkpoint WebDAV e executar o ack (não afeta idempotência, mas pode deixar resíduos em disco).
+- [x] Implementar limpeza de arquivos temporários órfãos de gravações atômicas (`*.publication.json.*.tmp` e `*.part-cp.json.*.tmp`) com idade mínima de 24h, executada no startup desktop e headless.
+- [ ] Reconciliar journals/checkpoints confirmados residuais após crash entre salvar o checkpoint WebDAV e executar o ack. A limpeza por idade foi deliberadamente **não** aplicada aos registros persistidos: sem validar o checkpoint WebDAV correspondente, apagar um journal confirmado poderia perder a única prova de uma publicação Telegram e causar duplicação. Exige reconciliação com o checkpoint WebDAV e matching de `fileId`/`partIndex`/`msgId` antes da remoção.
 - [ ] Fazer teste de integração controlado com Telegram real em ambiente de teste; não foi executado para evitar uploads reais sem autorização.
 
 ## Commits previstos
 
 - [x] `feat(network): pause transfers during connectivity loss`
 - [x] `e7a9372 feat(upload): persist Telegram publication idempotency` — implementação, recuperação, testes e documentação consolidados no mesmo commit.
+- [x] Limpeza conservadora de temporários órfãos implementada e validada; commit registrado no histórico da branch.
 
 ## Limites operacionais
 

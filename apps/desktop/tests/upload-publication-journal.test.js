@@ -135,3 +135,35 @@ test('corrupt publication journal fails closed instead of generating a new rando
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+
+test('cleanup removes only stale atomic temp files and preserves journals/checkpoints', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-persistence-cleanup-'));
+  try {
+    const journalDir = path.join(dir, 'journal');
+    const partsDir = path.join(dir, 'parts');
+    await fs.mkdir(journalDir, { recursive: true });
+    await fs.mkdir(partsDir, { recursive: true });
+    const journal = new UploadPublicationJournal(journalDir, () => Date.now());
+    const parts = new UploadPartCheckpointStore(partsDir, { now: () => Date.now() });
+    const pending = await journal.prepare('must-survive', 'primary', '123');
+    await journal.confirm(pending, 321);
+    const checkpoint = { v: 2, fileId: 'keep-me', totalParts: 1, partBytes: 512, completedParts: [0], contentSha256: 'b'.repeat(64), updatedAt: Date.now() };
+    await parts.save(checkpoint);
+    const journalTemp = path.join(journalDir, 'a'.repeat(64) + '.publication.json.123.abcd.tmp');
+    const partTemp = path.join(partsDir, 'b'.repeat(64) + '.part-cp.json.123.abcd.tmp');
+    await fs.writeFile(journalTemp, 'partial');
+    await fs.writeFile(partTemp, 'partial');
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    await fs.utimes(journalTemp, old, old);
+    await fs.utimes(partTemp, old, old);
+    assert.equal(await journal.cleanupStaleTemporaryFiles(), 1);
+    assert.equal(await parts.cleanupStaleTemporaryFiles(), 1);
+    assert.equal(await fs.stat(journalTemp).then(() => true, () => false), false);
+    assert.equal(await fs.stat(partTemp).then(() => true, () => false), false);
+    assert.equal((await journal.load('must-survive')).msgId, 321);
+    assert.deepEqual((await parts.load('keep-me')).completedParts, [0]);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

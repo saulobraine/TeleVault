@@ -114,6 +114,7 @@ export function createTelegramClient(engine: Engine, session?: string): void {
     publicationJournalDir: path.join(engine.dataDir, 'telegram-publications'),
     partCheckpointDir: path.join(engine.dataDir, 'telegram-upload-parts'),
   });
+  void engine.tg.cleanupPersistenceArtifacts().catch((error) => engine.log('[storage:cleanup] falha na limpeza de temporários:', error));
   engine.tg.setConnectivityGate(() => engine.connectivityMonitor.waitUntilAvailable());
   // Resolve through OptionsManager so legacy upload-recovery defaults are migrated and persisted before the first MTProto upload.
   engine.tg.tuning = engine.optionsManager._resolveConfigTuning(engine.config);
