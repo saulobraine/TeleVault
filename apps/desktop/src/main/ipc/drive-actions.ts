@@ -1,7 +1,5 @@
 'use strict';
 
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import type { Engine } from '../../engine';
 import type { DriveTargetOpener } from '../drive-target-opener';
 import { normalizeContextPath } from '../../cfapi/context-actions';
@@ -105,14 +103,10 @@ export async function handleFileContextAction(
     return { ...deleted, action };
   }
 
-  if (typeof ctx.driveOpener?.openDriveFolder === 'function') {
-    await ctx.driveOpener.openDriveFolder(relPath);
-    return { ok: true, action, path: relPath };
+  if (typeof ctx.driveOpener?.openDriveItemInExplorer !== 'function') {
+    throw new Error('Abertura no Explorador indisponível nesta integração.');
   }
-  const syncRoot = String(ctx.engine.config?.syncRootPath || '');
-  if (!syncRoot || !fs.existsSync(syncRoot)) {
-    throw new Error('Pasta do Drive não encontrada.');
-  }
-  const full = path.resolve(syncRoot, relPath);
-  return { ok: true, action, path: full };
+  const opened = await ctx.driveOpener.openDriveItemInExplorer(relPath);
+  if (!opened.ok) throw new Error(opened.error || 'Não foi possível abrir o item no Explorador.');
+  return { ok: true, action, path: relPath };
 }

@@ -308,12 +308,22 @@ Não é obrigatório criar uma classe com esse nome se a arquitetura existente j
 - Rust continua fora do escopo desta worktree.
 
 ### E5 — Navegação e abertura
-- [ ] Garantir comando nativo `open` para arquivo e pasta.
-- [ ] Garantir menu interno `open` e `openInExplorer` para tipos aplicáveis.
-- [ ] Ativar janela do TeleVault antes de navegar.
-- [ ] Expandir ancestrais e selecionar item quando necessário.
-- [ ] Tratar item removido/renomeado e caminhos Unicode/longos.
-- [ ] Não hidratar arquivos só para abrir referência/navegar.
+- [x] Comando nativo `open` encaminha arquivo/pasta ao TeleVault sem hidratar o conteúdo.
+- [x] Menu interno `open` seleciona o item na listagem; `openInExplorer` abre pastas e revela arquivos no Explorer.
+- [x] A janela principal é restaurada, exibida e focada antes de enviar a navegação ao renderer (bootstrap existente).
+- [x] Navegação expande os ancestrais da árvore e seleciona/foca a linha do item.
+- [x] Item removido/renomeado ou listagem indisponível não seleciona dados antigos; caminho Unicode coberto por teste.
+- [ ] Validar caminhos longos/limite de caminho em Windows real e Explorer real.
+- [x] Não há hidratação de arquivo para navegar/abrir referência.
+- [x] `openInExplorer` não retorna sucesso sem abrir; diretórios usam `shell.openPath`, arquivos usam `shell.showItemInFolder`, links simbólicos e itens ausentes falham fechado.
+
+#### Evidências E5
+- `npm run check` — aprovado (TypeScript main e renderer).
+- `npm run compile` — aprovado; JavaScript gerado.
+- `node --test tests/open-transfer-target.test.js tests/stitch-backend-ipc.test.js tests/cfapi-sync-job-ipc.test.js tests/cfapi-shell-command-handler.test.js` — **35 aprovados, 0 falhas**.
+- Testes cobrem abertura real via mock Electron (pasta aberta, arquivo revelado, traversal/ausente rejeitados), falha do opener propagada, seleção/expansão de pasta, caminho Unicode e corrida entre refresh de tela e navegação do Explorer.
+- `npm test` (suíte desktop completa) foi iniciado após a compilação, mas excedeu o limite de execução de 300 s; não houve resumo final e o resultado global permanece inconclusivo. A suíte direcionada acima concluiu normalmente.
+- Validação manual com Explorer/Windows e caminho longo permanece pendente.
 
 ### E6 — Ações complementares do menu interno
 - [ ] `verifyHash` em arquivo.

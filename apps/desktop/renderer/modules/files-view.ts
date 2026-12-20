@@ -36,6 +36,7 @@ namespace TeleVaultUI {
     private _entries: DriveEntry[] = [];
     private _listingError: string | null = null;
     private _listingErrorDir = '/';
+    private _loadGeneration = 0;
     private _filter = '';
     private _category = 'Todos';
     private _viewMode: 'list' | 'grid' = 'list';
@@ -300,12 +301,25 @@ namespace TeleVaultUI {
       }
       const targetPath = `/${segments.join('/')}`;
       const parentPath = targetPath.slice(0, targetPath.lastIndexOf('/')) || '/';
-      await this.load(parentPath);
+      try {
+        await this.load(parentPath);
+      } catch {
+        this._showFileToast('Nao foi possivel atualizar a pasta de destino.');
+        return;
+      }
+      if (this._listingError) return;
       const target = this._entries.find((entry) => entry.path.replace(/\\\\/g, '/') === targetPath);
       if (!target) {
         this._showFileToast('O item não foi encontrado na listagem atualizada do TeleVault.');
         return;
       }
+      let ancestorPath = '';
+      for (const segment of segments.slice(0, -1)) {
+        ancestorPath += `/${segment}`;
+        this._expandedFolders.add(ancestorPath);
+      }
+      if (target.type === 'dir') this._expandedFolders.add(targetPath);
+      this._renderFolderTree();
       this._selectedPaths.clear();
       this._selectedPaths.add(target.path);
       this._syncSelectionBar();
@@ -319,8 +333,11 @@ namespace TeleVaultUI {
     renderCategories(state: RendererState): void { this.render(state); }
 
     async load(dir: string): Promise<void> {
+      const loadGeneration = (this._loadGeneration || 0) + 1;
+      this._loadGeneration = loadGeneration;
       this._cancelThumbnailRequests();
       const res = await this._ipc.call<DriveListing>(null, 'listarArquivos', dir);
+      if (loadGeneration !== this._loadGeneration) return;
       if (!res) {
         this._listingError = 'Não foi possível listar os arquivos.';
         this._listingErrorDir = dir;
@@ -1733,7 +1750,10 @@ namespace TeleVaultUI {
         }
         return;
       }
-      if (action === 'openInExplorer') { await (entry.type === 'dir' ? this.load(entry.path) : this._openFile(entry.path)); return; }
+      if (action === 'openInExplorer') {
+        this._toast.show('Abertura no Explorador indisponivel nesta integracao.', true);
+        return;
+      }
       if (action === 'syncFolder') {
         this._toast.show('Sincronização por pasta indisponivel nesta integracao; nenhuma sincronizacao global foi iniciada.', true);
         return;

@@ -557,3 +557,138 @@ test('FilesView never falls back from folder sync to a global sync command', asy
   assert.equal(calls[0][2], true);
 });
 
+test('FilesView navigates to a shell-selected folder, expands its ancestors and selects it', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: {}, CSS: { escape: (value) => value },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  const rendered = [];
+  const row = { scrollIntoView() {}, querySelector: () => ({ focus() {} }) };
+  view._ipc = { call: async (_target, channel, dir) => {
+    assert.equal(channel, 'listarArquivos');
+    assert.equal(dir, '/Docs');
+    return { path: '/Docs', entries: [{ path: '/Docs/2026', type: 'dir' }] };
+  } };
+  view._dom = {
+    setText() {},
+    query: (selector) => { rendered.push(selector); return row; },
+  };
+  view._entries = [];
+  view._currentDir = '/';
+  view._listingError = null;
+  view._selectedPaths = new Set();
+  view._expandedFolders = new Set();
+  view._cancelThumbnailRequests = () => {};
+  view._syncSelectionBar = () => {};
+  view._renderBreadcrumb = () => {};
+  view._renderFolderTree = () => {};
+  view._renderEntries = () => {};
+  view._showFileToast = (message) => { throw new Error(message); };
+
+  await view.navigateToPath('Docs\\\\2026');
+  assert.equal(view._currentDir, '/Docs');
+  assert.ok(view._selectedPaths.has('/Docs/2026'));
+  assert.ok(view._expandedFolders.has('/Docs'));
+  assert.ok(view._expandedFolders.has('/Docs/2026'));
+  assert.ok(rendered.includes('[data-path="/Docs/2026"]'));
+});
+
+test('FilesView does not select stale entries when shell navigation cannot refresh the parent', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: {}, CSS: { escape: (value) => value },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  view._ipc = { call: async () => null };
+  view._dom = { setText() {}, query: () => null };
+  view._entries = [{ path: '/Docs/2026', type: 'dir' }];
+  view._currentDir = '/';
+  view._listingError = null;
+  view._selectedPaths = new Set();
+  view._expandedFolders = new Set();
+  view._cancelThumbnailRequests = () => {};
+  view._syncSelectionBar = () => {};
+  view._renderBreadcrumb = () => {};
+  view._renderFolderTree = () => {};
+  view._renderEntries = () => {};
+  const messages = [];
+  view._showFileToast = (message) => messages.push(message);
+
+  await view.navigateToPath('Docs/2026');
+  assert.equal(view._selectedPaths.size, 0);
+  assert.ok(messages.length === 0, 'listing failure is already rendered by load()');
+});
+
+test('FilesView nao finge abrir no Explorador quando o IPC da acao nao existe', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: { televault: null },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  const calls = [];
+  view._toast = { show: (message, isError) => calls.push({ message, isError }) };
+  view._ipc = { raw: {}, call: async () => { assert.fail('nao deve executar fallback local'); } };
+  view.load = async () => { assert.fail('nao deve navegar no app como se fosse Explorer'); };
+  view._openFile = async () => { assert.fail('nao deve abrir conteudo como se fosse Explorer'); };
+
+  await view._executeContextAction({ path: 'docs', type: 'dir', name: 'Docs' }, 'openInExplorer');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].isError, true);
+});
+
+test('FilesView discards stale listings when shell navigation races with screen activation refresh', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: {}, CSS: { escape: (value) => value },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  let releaseStale;
+  const staleListing = new Promise((resolve) => { releaseStale = resolve; });
+  view._ipc = { call: async (_target, _channel, dir) => {
+    if (dir === '/') return staleListing;
+    return { path: '/Projetos', entries: [{ path: '/Projetos/Relat\\u00f3rios', type: 'dir' }] };
+  } };
+  view._dom = {
+    setText() {},
+    query: () => ({ scrollIntoView() {}, querySelector: () => ({ focus() {} }) }),
+  };
+  view._entries = [];
+  view._currentDir = '/';
+  view._listingError = null;
+  view._selectedPaths = new Set();
+  view._expandedFolders = new Set();
+  view._cancelThumbnailRequests = () => {};
+  view._syncSelectionBar = () => {};
+  view._renderBreadcrumb = () => {};
+  view._renderFolderTree = () => {};
+  view._renderEntries = () => {};
+  view._showFileToast = (message) => { throw new Error(message); };
+
+  const staleRefresh = view.load('/');
+  await view.navigateToPath('Projetos/Relat\\u00f3rios');
+  releaseStale({ path: '/', entries: [{ path: '/stale', type: 'dir' }] });
+  await staleRefresh;
+
+  assert.equal(view._currentDir, '/Projetos');
+  assert.ok(view._selectedPaths.has('/Projetos/Relat\\u00f3rios'));
+  assert.ok(view._expandedFolders.has('/Projetos/Relat\\u00f3rios'));
+  assert.ok(!view._entries.some((entry) => entry.path === '/stale'));
+});
+

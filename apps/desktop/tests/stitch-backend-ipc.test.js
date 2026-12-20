@@ -221,7 +221,7 @@ test('IPC nvmeCacheClear e fileContextAction validam path traversal e suportam f
       async limparPrevias() { calls.push('limparPrevias'); },
     },
     driveOpener: {
-      async openDriveFolder(rel) { calls.push(`open:${rel}`); return { ok: true }; },
+      async openDriveItemInExplorer(rel) { calls.push(`open:${rel}`); return { ok: true }; },
     },
     bootstrap: {
       getCfApiRuntime() {
@@ -263,4 +263,18 @@ test('IPC nvmeCacheClear e fileContextAction validam path traversal e suportam f
   const rcloneCleared = await handleNvmeCacheClear(rcloneCtx);
   assert.equal(rcloneCleared.mode, 'rclone');
   assert.ok(calls.includes('rcloneClear'));
+});
+
+test('openInExplorer propaga falha do opener em vez de informar sucesso falso', async () => {
+  const { handleFileContextAction } = require('../src/main/ipc/drive-actions');
+  const ctx = {
+    engine: { index: { get: () => ({ type: 'dir' }) } },
+    driveOpener: {
+      async openDriveItemInExplorer() { return { ok: false, error: 'Item indisponivel.' }; },
+    },
+  };
+  await assert.rejects(
+    () => handleFileContextAction(ctx, { action: 'openInExplorer', path: 'docs' }),
+    /Item indisponivel/,
+  );
 });
