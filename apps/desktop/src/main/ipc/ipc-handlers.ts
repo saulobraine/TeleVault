@@ -210,6 +210,10 @@ export function setupIpcHandlers(
     await shell.openExternal('https://github.com/saulobraine');
     return { opened: true };
   });
+  register('openTelegramTwoStepHelp', async () => {
+    await shell.openExternal('https://telegram.org/faq');
+    return { opened: true };
+  });
 
   // API credentials
   register('salvarApi', async (payload: { apiId: string; apiHash: string }) => handleSalvarApi(ctx, payload));

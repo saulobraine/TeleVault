@@ -138,6 +138,49 @@ test('syncInfo expõe remote-index-locked por pasta quando o índice remoto est�
   assert.equal(coordinator.syncInfo().errosPorPasta['/docs'].code, 'remote-index-locked');
 });
 
+test('syncInfo expõe resumo sanitizado dos conflitos de índice sem IDs de partes ou chaves', () => {
+  const base = { rev: 1, nodes: [fileNode('/docs/a.txt', 10)], meta: {} };
+  const local = { rev: 2, nodes: [fileNode('/docs/a.txt', 20)], meta: {} };
+  const remote = { rev: 3, nodes: [fileNode('/docs/a.txt', 30)], meta: {} };
+  const { coordinator } = makeCoordinator({ base, local, folders: FOLDERS });
+
+  assert.equal(coordinator.applyRemote({ msgId: 9, data: structuredClone(remote) }), false);
+
+  const details = coordinator.syncInfo().mergeConflicts;
+  assert.equal(details.length, 1);
+  assert.deepEqual(details[0], {
+    path: '/docs/a.txt',
+    kind: 'file',
+    type: 'modify-modify',
+    local: { present: true, path: '/docs/a.txt', nodeType: 'file', size: 20, mtime: 100 },
+    remote: { present: true, path: '/docs/a.txt', nodeType: 'file', size: 30, mtime: 100 },
+  });
+  const serialized = JSON.stringify(details);
+  assert.equal(serialized.includes('fileId'), false);
+  assert.equal(serialized.includes('msgId'), false);
+  assert.equal(serialized.includes('wrappedKey'), false);
+});
+
+test('syncInfo expõe conflitos de meta sem vazar valores do vault', () => {
+  const vault = (salt) => ({ v: 1, salt, keyCheck: { ct: 'secret-ciphertext' } });
+  const base = { rev: 1, nodes: [], meta: { vault: vault('base') } };
+  const local = { rev: 2, nodes: [], meta: { vault: vault('local') } };
+  const remote = { rev: 3, nodes: [], meta: { vault: vault('remote') } };
+  const { coordinator } = makeCoordinator({ base, local, folders: FOLDERS });
+
+  assert.equal(coordinator.applyRemote({ msgId: 9, data: structuredClone(remote) }), false);
+
+  const details = coordinator.syncInfo().mergeConflicts;
+  assert.deepEqual(details, [{
+    path: '/meta/vault',
+    kind: 'meta',
+    type: 'modify-modify',
+    local: { present: true },
+    remote: { present: true },
+  }]);
+  assert.equal(JSON.stringify(details).includes('secret-ciphertext'), false);
+});
+
 function entry(path, overrides = {}) {
   return { path, type: 'file', exists: true, size: 10, mtimeMs: 100, metadataKnown: true, ...overrides };
 }

@@ -182,6 +182,46 @@ test('banner D1 resume pastas bloqueadas e Revisar conflitos encaminha a primeir
   assert.equal(byId('syncConflictBanner').classList.contains('hidden'), true, 'banner some quando o erro é resolvido');
 });
 
+test('banner D1 lista caminhos e estados resumidos sem expor IDs ou metadados sensíveis', () => {
+  const { context, dom, byId } = loadUi();
+  const view = Object.create(context.TeleVaultUI.SyncView.prototype);
+  view._dom = dom;
+  view._foldersSignature = '';
+  const folder = { path: '/Docs', chave: 'docs', title: 'Docs', arquivos: 1, bytes: 10, apagado: false, off: false };
+  const sync = {
+    pastas: [folder],
+    errosPorPasta: { docs: { code: 'merge-conflict-blocked', kind: 'conflict', retryable: false, message: 'Conflito de merge pendente; sincronização travada até resolver.' } },
+    mergeConflicts: [{
+      path: '/Docs/report.pdf',
+      kind: 'file',
+      type: 'modify-modify',
+      local: { present: true, path: '/Docs/report.pdf', nodeType: 'file', size: 2048, mtime: 10 },
+      remote: { present: true, path: '/Docs/report.pdf', nodeType: 'file', size: 4096, mtime: 11 },
+    }, {
+      path: '/meta/vault',
+      kind: 'meta',
+      type: 'modify-modify',
+      local: { present: true },
+      remote: { present: true },
+    }],
+  };
+
+  view._renderFolders([folder], sync);
+
+  const list = byId('syncConflictItems');
+  assert.equal(list.classList.contains('hidden'), false);
+  const rendered = walk(list).map((element) => element.textContent).join(' ');
+  assert.match(rendered, /\/Docs\/report\.pdf/);
+  assert.match(rendered, /Local: presente/);
+  assert.match(rendered, /Nuvem: presente/);
+  assert.match(rendered, /\/meta\/vault/);
+  assert.match(rendered, /Valores protegidos não são exibidos/);
+  assert.doesNotMatch(rendered, /msgId|fileId|wrappedKey|ciphertext/);
+
+  view._renderFolders([folder], { pastas: [folder], errosPorPasta: null, mergeConflicts: null });
+  assert.equal(list.classList.contains('hidden'), true, 'lista é limpa quando o conflito deixa de existir');
+});
+
 test('erro genérico por pasta não é classificado como conflito nem oferece resolução D1', () => {
   const { context, dom, byId } = loadUi();
   const view = Object.create(context.TeleVaultUI.SyncView.prototype);

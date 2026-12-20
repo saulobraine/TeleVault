@@ -6,6 +6,7 @@ import brand = require('../brand');
 import { keyOf, norm } from '../index-store';
 import { importChats as importarConversas, listMissingMedia as listarFaltantes } from '../sync';
 import { mergeIndex } from '../index-store/merge';
+import type { MergeConflict, MetaConflict } from '../index-store/merge';
 import { FolderErrorRegistry } from './sync-folder-errors';
 import type { IndexStore, IndexNode, IndexPart, ChatRef, FolderChannelEntry, SyncChatEntry, IndexMeta, IndexJson } from '../index-store';
 import type { TelegramStorage, DialogEntry, FindIndexResult } from '../telegram';
@@ -32,6 +33,22 @@ export interface CoordinatorServer {
 /** A dialog row that carries an opt-in flag, as written by listDialogs(). */
 export type SyncDialogEntry = DialogEntry & { on?: boolean; jaSincronizada?: boolean };
 
+export interface MergeConflictSideSummary {
+  present: boolean;
+  path?: string;
+  nodeType?: 'file' | 'dir';
+  size?: number;
+  mtime?: number;
+}
+
+export interface MergeConflictReviewItem {
+  path: string;
+  kind: 'file' | 'dir' | 'meta';
+  type: string;
+  local: MergeConflictSideSummary;
+  remote: MergeConflictSideSummary;
+}
+
 export interface IndexSyncCoordinatorDeps {
   dataDir: string;
   index: IndexStore;
@@ -56,6 +73,7 @@ export class IndexSyncCoordinator {
   lastCheckAt: number | null;
   missingMedia: Record<string, unknown> | null;
   mergeBlocked: { paths: string[]; at: number } | null;
+  mergeConflictDetails: MergeConflictReviewItem[] | null;
   folderErrors: FolderErrorRegistry;
   private _baseCache: IndexJson | null | undefined;
   private _writeBaseChain: Promise<void>;
@@ -67,6 +85,7 @@ export class IndexSyncCoordinator {
     this.lastCheckAt = null;
     this.missingMedia = null;
     this.mergeBlocked = null;
+    this.mergeConflictDetails = null;
     this.folderErrors = new FolderErrorRegistry();
     this._baseCache = undefined;
     this._writeBaseChain = Promise.resolve();
@@ -143,8 +162,9 @@ export class IndexSyncCoordinator {
     const localJson = index.toJSON();
     const outcome = mergeIndex(this.readBase(), localJson, remote.data);
     if (outcome.status === 'blocked') {
+      this.mergeConflictDetails = buildMergeConflictReviewItems(outcome.conflicts, outcome.metaConflicts);
       this.mergeBlocked = {
-        paths: [...outcome.conflicts.map((conflict) => conflict.path), ...outcome.metaConflicts.map((conflict) => conflict.path)],
+        paths: this.mergeConflictDetails.map((conflict) => conflict.path),
         at: Date.now(),
       };
       for (const conflictPath of this.mergeBlocked.paths) {
@@ -159,6 +179,7 @@ export class IndexSyncCoordinator {
       return false;
     }
     this.mergeBlocked = null;
+    this.mergeConflictDetails = null;
     this.folderErrors.clearByCode('merge-conflict-blocked');
     this.folderErrors.clearByCode('remote-index-locked');
     const json = (outcome as { document: IndexJson }).document;
@@ -218,6 +239,7 @@ export class IndexSyncCoordinator {
       pastasCanais: cfg.pastasCanais === true,
       faltantesSync: this.missingMedia || null,
       mergeBlocked: this.mergeBlocked,
+      mergeConflicts: this.mergeConflictDetails,
       errosPorPasta: this.folderErrors.snapshot(),
     };
   }
@@ -392,6 +414,38 @@ export class IndexSyncCoordinator {
     const server = this.deps.getServer();
     if (server && parts && parts.length) await server._deleteOrphans(parts);
   }
+}
+
+function summarizeConflictNode(node: IndexNode | null): MergeConflictSideSummary {
+  if (!node) return { present: false };
+  return {
+    present: true,
+    path: node.path,
+    nodeType: node.type,
+    ...(typeof node.size === 'number' ? { size: node.size } : {}),
+    ...(typeof node.mtime === 'number' ? { mtime: node.mtime } : {}),
+  };
+}
+
+function buildMergeConflictReviewItems(
+  conflicts: readonly MergeConflict[],
+  metaConflicts: readonly MetaConflict[],
+): MergeConflictReviewItem[] {
+  const nodeItems: MergeConflictReviewItem[] = conflicts.map((conflict) => ({
+    path: conflict.path,
+    kind: conflict.local?.type ?? conflict.remote?.type ?? 'file',
+    type: conflict.type,
+    local: summarizeConflictNode(conflict.local),
+    remote: summarizeConflictNode(conflict.remote),
+  }));
+  const metaItems: MergeConflictReviewItem[] = metaConflicts.map((conflict) => ({
+    path: conflict.path,
+    kind: 'meta',
+    type: conflict.type,
+    local: { present: conflict.local !== null && conflict.local !== undefined },
+    remote: { present: conflict.remote !== null && conflict.remote !== undefined },
+  }));
+  return [...nodeItems, ...metaItems].sort((left, right) => keyOf(left.path).localeCompare(keyOf(right.path)));
 }
 
 function validateFolderChannelName(name: unknown): string {

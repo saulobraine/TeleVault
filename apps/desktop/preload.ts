@@ -67,6 +67,7 @@ const INVOKE_CHANNELS = Object.freeze([
   'nvmeCacheClear',
   'fileContextAction',
   'openGithubProfile',
+  'openTelegramTwoStepHelp',
   'uploadArquivos',
 ]);
 

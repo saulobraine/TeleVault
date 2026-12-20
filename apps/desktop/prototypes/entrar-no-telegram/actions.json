@@ -1282,9 +1282,9 @@
       "confirmacao": null,
       "toast": null,
       "atalho": null,
-      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "observacoes": "Destino definido como FAQ oficial do Telegram; canal IPC fixo, sem URL fornecida pelo renderer.",
       "functionalSpec": {
-        "purpose": "Exibir ajuda sobre autenticação em duas etapas (2FA)",
+        "purpose": "Abrir a documentação oficial do Telegram sobre verificação em duas etapas.",
         "preconditions": [
           "Tela de login visível"
         ],
@@ -1293,9 +1293,12 @@
           "keyboard": "Enter quando focado",
           "mouse": "Clique no link Precisa de ajuda com o 2FA?"
         },
-        "expectedBehavior": "Destino não especificado no protótipo (link href='#' sem handler) e ausente na view de produção",
+        "expectedBehavior": "Ao clicar em Precisa de ajuda com o 2FA?, AuthView invoca openTelegramTwoStepHelp; o processo principal abre https://telegram.org/faq no navegador padrão.",
         "stateChanges": [],
-        "navigation": null,
+        "navigation": {
+          "type": "external",
+          "url": "https://telegram.org/faq"
+        },
         "feedback": {
           "type": "none",
           "success": null,
@@ -1308,9 +1311,11 @@
           "confirmAction": null,
           "cancelAction": null
         },
-        "sideEffects": [],
+        "sideEffects": [
+          "Abre a FAQ oficial do Telegram no navegador padrão."
+        ],
         "failureScenarios": [
-          "Link morto (href='#') não abre documentação nem modal"
+          "Se o navegador externo não puder ser aberto, o IPC retorna erro sanitizado pelo envelope padrão."
         ],
         "accessibility": {
           "role": "link",
@@ -1319,15 +1324,16 @@
           "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
         },
         "testability": {
-          "automationId": "a-10",
+          "automationId": "btnTwoStepHelp",
           "recommendedAssertions": [
-            "Definir destino de ajuda antes de automatizar"
+            "O controle acessível está presente na tela de login.",
+            "O clique invoca openTelegramTwoStepHelp sem receber URL do renderer."
           ],
           "requiredMocks": [],
           "requiresIntegration": false
         }
       },
-      "specificationStatus": "unknown",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/entrar-no-telegram/index.html",
@@ -1338,40 +1344,64 @@
           "source": "apps/desktop/renderer/modules/auth-view.ts",
           "type": "PRODUCTION",
           "description": "Controle inexistente em AuthView"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/auth-view.ts",
+          "type": "PRODUCTION",
+          "description": "AuthView._bindTabs conecta btnTwoStepHelp ao IPC openTelegramTwoStepHelp."
+        },
+        {
+          "source": "apps/desktop/src/main/ipc/ipc-handlers.ts",
+          "type": "PRODUCTION",
+          "description": "O handler abre URL fixa https://telegram.org/faq por shell.openExternal."
+        },
+        {
+          "source": "apps/desktop/tests/auth-view-send-code.test.js",
+          "type": "TEST",
+          "description": "Teste valida que o clique invoca openTelegramTwoStepHelp sem aceitar URL arbitrária."
         }
       ],
-      "ambiguities": [
-        "Link morto no protótipo (href='#') sem modal, tooltip ou URL externa definida, e ausente em auth-view.ts."
-      ],
+      "ambiguities": [],
       "productionMapping": {
-        "status": "unresolved",
-        "rationale": "Link de ajuda 2FA sem destino ou handler no protótipo e sem controle equivalente em AuthView; requer decisão de produto.",
-        "ipcChannel": null
+        "module": "renderer/modules/auth-view.ts",
+        "method": "AuthView._bindTabs",
+        "control": "btnTwoStepHelp",
+        "ipcChannel": "openTelegramTwoStepHelp",
+        "mainHandler": "ipc-handlers.ts / shell.openExternal"
       },
       "testCases": [
         {
           "id": "TC-a-10-01",
-          "title": "Validar definição de destino para ajuda 2FA",
-          "type": "manual",
-          "priority": "P3",
+          "title": "Ajuda 2FA abre a FAQ oficial do Telegram",
+          "type": "functional",
+          "priority": "P2",
           "preconditions": [
-            "Protótipo aberto"
+            "Tela de login visível."
           ],
           "steps": [
-            "Clicar em 'Precisa de ajuda com o 2FA?'"
+            "Localizar Precisa de ajuda com o 2FA?",
+            "Acionar o controle por clique ou teclado."
           ],
           "expectedResults": [
-            "Comportamento ainda não especificado"
+            "O IPC openTelegramTwoStepHelp é invocado.",
+            "O processo principal abre a FAQ oficial https://telegram.org/faq."
           ],
           "assertions": [
-            "Definir destino de ajuda antes de automatizar"
+            "O renderer não envia uma URL arbitrária.",
+            "O handler usa somente o destino oficial allowlisted."
           ],
-          "automationStatus": "blocked",
+          "automationStatus": "ready",
           "evidence": [
-            "prototypes/entrar-no-telegram/index.html"
+            "apps/desktop/tests/auth-view-send-code.test.js",
+            "apps/desktop/src/main/ipc/ipc-handlers.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A ajuda de 2FA abre a FAQ oficial do Telegram por um IPC dedicado e allowlisted; o renderer não aceita URL arbitrária.",
+        "resolvedAt": "2026-12-20T14:38:43.210Z"
+      }
     },
     {
       "id": "input-11",

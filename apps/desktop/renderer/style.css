@@ -1638,6 +1638,10 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .sync-conflict-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 12px; padding: 10px 12px; border: 1px solid rgba(255, 180, 171, 0.45); border-radius: 8px; background: rgba(255, 180, 171, 0.08); }
 .sync-conflict-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; color: var(--suave); font-size: 12px; line-height: 16px; }
 .sync-conflict-copy strong { color: var(--erro); }
+.sync-conflict-items { display: flex; flex-direction: column; gap: 5px; max-height: 180px; overflow: auto; margin: 5px 0 0; padding-left: 20px; }
+.sync-conflict-items li { padding-left: 2px; color: var(--texto); }
+.sync-conflict-items li strong { color: var(--texto); font: 500 11.5px/15px "JetBrains Mono", Consolas, monospace; overflow-wrap: anywhere; }
+.sync-conflict-items li span { display: block; color: var(--suave); font-size: 11px; line-height: 15px; }
 
 .sync-grid-5-7 { display: grid; grid-template-columns: 5fr 7fr; gap: 12px; }
 .sync-card-right { justify-content: space-between; }

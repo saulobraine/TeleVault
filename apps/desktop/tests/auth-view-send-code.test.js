@@ -48,7 +48,7 @@ function loadAuthView() {
   const calls = [];
   const view = new context.TeleVaultUI.AuthView({
     dom,
-    ipc: { call: async (button, method, ...args) => { calls.push({ button, method, args }); return true; }, raw: {} },
+    ipc: { call: async (button, method, ...args) => { calls.push({ button, method, args }); return true; }, raw: { openTelegramTwoStepHelp: async () => { calls.push({ method: 'openTelegramTwoStepHelp', args: [] }); return { ok: true, data: { opened: true } }; } } },
     toast: { show() {} },
     store: { state: null, isLoggedIn: () => false, showScreen() {} },
   });
@@ -65,6 +65,17 @@ test('Enviar Código normaliza o telefone, invoca enviarCodigo e move foco para 
   assert.deepEqual(calls[0].args, ['+5511987654321']);
   assert.equal(calls[0].button, byId('btnSendCode'));
   assert.equal(byId('codeInput').focused, true);
+});
+
+test('ajuda 2FA abre o canal IPC de documentação oficial do Telegram', async () => {
+  const { view, byId, calls } = loadAuthView();
+  view.bind();
+  const handler = byId('btnTwoStepHelp').listeners.get('click')[0];
+  handler();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, 'openTelegramTwoStepHelp');
+  assert.deepEqual(calls[0].args, []);
 });
 
 test('normalização de telefone preserva prefixo internacional e remove prefixo de discagem 00', () => {

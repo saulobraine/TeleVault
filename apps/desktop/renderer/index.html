@@ -273,10 +273,10 @@
                 <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
                 <span>Entrar com número de telefone alternativo</span>
               </button>
-              <span class="hint flex-ico">
-                <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <button class="link-cyan flex-ico" id="btnTwoStepHelp" type="button" aria-label="Precisa de ajuda com o 2FA?">
+                <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                 <span>Precisa de ajuda com o 2FA?</span>
-              </span>
+              </button>
             </div>
           </div>
         </div>
@@ -1221,6 +1221,7 @@
           <div class="sync-conflict-copy">
             <strong>Publicação travada por conflito.</strong>
             <span id="syncConflictBannerMessage">O estado local foi preservado; nenhum arquivo foi sobrescrito.</span>
+            <ul id="syncConflictItems" class="sync-conflict-items hidden" aria-label="Itens preservados em conflito"></ul>
           </div>
           <button type="button" class="sec" id="btnReviewSyncConflicts">Revisar conflitos</button>
         </div>

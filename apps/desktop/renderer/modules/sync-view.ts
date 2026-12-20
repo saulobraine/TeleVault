@@ -195,6 +195,7 @@ namespace TeleVaultUI {
         const messageHost = this._dom.byId('syncConflictBannerMessage');
         if (messageHost?.textContent !== message) this._dom.setText('syncConflictBannerMessage', message);
       }
+      this._renderConflictItems(sync.mergeConflicts);
       const sig = JSON.stringify({ folders, errors: sync.errosPorPasta || null });
       if (sig === this._foldersSignature) return;
       this._foldersSignature = sig;
@@ -209,6 +210,32 @@ namespace TeleVaultUI {
         frag.appendChild(buildFolderCard(folder, () => this._ipc.raw.abrirUnidade(), (btn, key) => this._reactivateFolder(btn, key), (item) => this._showFolderDetails(item), sync, (item) => this._onRecoverFolder?.(item), (item) => this._showSyncErrorDetails(item)));
       }
       el.replaceChildren(frag);
+    }
+
+    private _renderConflictItems(items: MergeConflictReviewState[] | null | undefined): void {
+      const host = this._dom.byId('syncConflictItems');
+      if (!host) return;
+      host.replaceChildren();
+      const conflicts = Array.isArray(items) ? items : [];
+      host.classList.toggle('hidden', conflicts.length === 0);
+      for (const conflict of conflicts) {
+        const row = document.createElement('li');
+        const pathLabel = document.createElement('strong');
+        pathLabel.textContent = conflict.path;
+        const details = document.createElement('span');
+        if (conflict.kind === 'meta') {
+          details.textContent = `Metadados divergentes (${conflict.type}). Valores protegidos não são exibidos.`;
+        } else {
+          const describe = (side: MergeConflictSideState): string => {
+            if (!side.present) return 'ausente';
+            if (side.nodeType === 'file' && typeof side.size === 'number') return `presente · ${Formatters.bytes(side.size)}`;
+            return 'presente';
+          };
+          details.textContent = `Local: ${describe(conflict.local)} · Nuvem: ${describe(conflict.remote)}. Nenhuma versão foi alterada.`;
+        }
+        row.append(pathLabel, details);
+        host.appendChild(row);
+      }
     }
 
     private _reviewFirstConflict(): void {
@@ -320,8 +347,9 @@ namespace TeleVaultUI {
     private async _clearCache(): Promise<void> {
       if (!confirm('Limpar o cache local? Arquivos online-only poderão precisar ser baixados novamente.')) return;
       const button = this._dom.byId('btnClearCache');
-      const method = this._ipc.raw.nvmeCacheClear ? 'nvmeCacheClear' : 'limparPrevias';
-      const result = await this._ipc.call(button, method);
+      const result = this._ipc.raw.nvmeCacheClear
+        ? await this._ipc.call(button, 'nvmeCacheClear')
+        : await this._ipc.call(button, 'limparPrevias');
       if (result !== null) this._toast.show('Cache local limpo.');
     }
 

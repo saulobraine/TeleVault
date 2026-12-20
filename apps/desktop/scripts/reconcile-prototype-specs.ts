@@ -270,6 +270,37 @@ add('entrar-no-telegram', 'button-12',
     spec.testability = { ...record(spec.testability), recommendedAssertions: ['Telefone é normalizado antes do IPC.', 'enviarCodigo recebe o telefone normalizado.', 'Sucesso move o foco para codeInput.'] };
   });
 
+add('entrar-no-telegram', 'a-10',
+  'A ajuda de 2FA abre a FAQ oficial do Telegram por um IPC dedicado e allowlisted; o renderer não aceita URL arbitrária.',
+  (spec, control) => {
+    spec.purpose = 'Abrir a documentação oficial do Telegram sobre verificação em duas etapas.';
+    spec.expectedBehavior = 'Ao clicar em Precisa de ajuda com o 2FA?, AuthView invoca openTelegramTwoStepHelp; o processo principal abre https://telegram.org/faq no navegador padrão.';
+    spec.navigation = { type: 'external', url: 'https://telegram.org/faq' };
+    spec.stateChanges = [];
+    spec.sideEffects = ['Abre a FAQ oficial do Telegram no navegador padrão.'];
+    spec.failureScenarios = ['Se o navegador externo não puder ser aberto, o IPC retorna erro sanitizado pelo envelope padrão.'];
+    spec.testability = { ...record(spec.testability), automationId: 'btnTwoStepHelp', recommendedAssertions: ['O controle acessível está presente na tela de login.', 'O clique invoca openTelegramTwoStepHelp sem receber URL do renderer.'] };
+    control.observacoes = 'Destino definido como FAQ oficial do Telegram; canal IPC fixo, sem URL fornecida pelo renderer.';
+    control.productionMapping = { module: 'renderer/modules/auth-view.ts', method: 'AuthView._bindTabs', control: 'btnTwoStepHelp', ipcChannel: 'openTelegramTwoStepHelp', mainHandler: 'ipc-handlers.ts / shell.openExternal' };
+    control.ambiguities = [];
+    const evidence = Array.isArray(control.evidence) ? control.evidence as JsonRecord[] : [];
+    evidence.push({ source: 'apps/desktop/renderer/modules/auth-view.ts', type: 'PRODUCTION', description: 'AuthView._bindTabs conecta btnTwoStepHelp ao IPC openTelegramTwoStepHelp.' });
+    evidence.push({ source: 'apps/desktop/src/main/ipc/ipc-handlers.ts', type: 'PRODUCTION', description: 'O handler abre URL fixa https://telegram.org/faq por shell.openExternal.' });
+    evidence.push({ source: 'apps/desktop/tests/auth-view-send-code.test.js', type: 'TEST', description: 'Teste valida que o clique invoca openTelegramTwoStepHelp sem aceitar URL arbitrária.' });
+    control.evidence = evidence;
+    for (const testCase of Array.isArray(control.testCases) ? control.testCases as JsonRecord[] : []) {
+      testCase.title = 'Ajuda 2FA abre a FAQ oficial do Telegram';
+      testCase.type = 'functional';
+      testCase.priority = 'P2';
+      testCase.preconditions = ['Tela de login visível.'];
+      testCase.steps = ['Localizar Precisa de ajuda com o 2FA?', 'Acionar o controle por clique ou teclado.'];
+      testCase.expectedResults = ['O IPC openTelegramTwoStepHelp é invocado.', 'O processo principal abre a FAQ oficial https://telegram.org/faq.'];
+      testCase.assertions = ['O renderer não envia uma URL arbitrária.', 'O handler usa somente o destino oficial allowlisted.'];
+      testCase.automationStatus = 'ready';
+      testCase.evidence = ['apps/desktop/tests/auth-view-send-code.test.js', 'apps/desktop/src/main/ipc/ipc-handlers.ts'];
+    }
+  });
+
 add('drive-sync-pane-errors-pause', 'button-6',
   'O botão Trazer de volta é implementado por buildFolderCard e SyncView._reactivateFolder, que chama IPC reativarPasta com a chave do canal.',
   (spec) => {
@@ -511,7 +542,7 @@ for (const [screen, items] of byScreen) {
     const id = String(item.id);
     const control = controls.find((candidate) => candidate.id === id);
     if (!control) throw new Error(`Reconciliation target missing: ${screen}/${id}`);
-    if (!['conflict', 'inferred', 'partial'].includes(String(control.specificationStatus))) {
+    if (!['conflict', 'inferred', 'partial', 'unknown'].includes(String(control.specificationStatus))) {
       if (record(control.resolution).decision === 'production-source-of-truth') {
         resolved += 1;
         continue;
@@ -536,7 +567,7 @@ for (const entry of fs.readdirSync(PROTOTYPES, { withFileTypes: true }).filter((
   const controls = Array.isArray(document.controls) ? document.controls as JsonRecord[] : [];
   totalResolved += controls.filter((control) => record(control.resolution).decision === 'production-source-of-truth').length;
 }
-if (totalResolved !== 126) throw new Error(`Expected 126 evidence-backed reconciliations, found ${totalResolved}.`);
-console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/126 total); the unresolved 2FA help destination remains untouched.`);
+if (totalResolved !== 127) throw new Error(`Expected 127 evidence-backed reconciliations, found ${totalResolved}.`);
+console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/127 total); the 2FA help destination is resolved to the official Telegram FAQ.`);
 
 export {};

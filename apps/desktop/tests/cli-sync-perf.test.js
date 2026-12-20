@@ -323,7 +323,7 @@ test('matriz de conflitos em 13k: rename+edit, delete+edit e pasta divergente vi
   await core.close();
 });
 
-test('execução em 5k com matriz de conflitos: cluster nunca despacha e o job termina partial visível', async (t) => {
+test('execução em 5k com matriz de conflitos: D1 bloqueia o escopo inteiro antes de despachar', async () => {
   const scale = 5000;
   const snapshot = syntheticSnapshot(scale);
   const { core, uploads } = makeServiceBackedCore(snapshot);
@@ -331,31 +331,15 @@ test('execução em 5k com matriz de conflitos: cluster nunca despacha e o job t
 
   const preview = await core.preview(input);
   assert.equal(preview.eligibleItems, scale / 10);
-  const startedAt = performance.now();
+  const expectedConflicts = preview.plan.items
+    .filter((item) => item.status === 'conflict')
+    .map((item) => item.path);
   const started = await core.start(preview.planId, preview.planRevision);
-  assert.equal(started.status, 'started');
-  const reachedTerminal = await waitFor(() => {
-    const snapshotNow = core.status(started.jobId);
-    return ['completed', 'partial', 'failed', 'cancelled'].includes(snapshotNow.state);
-  });
-  const executionMs = performance.now() - startedAt;
-  assert.equal(reachedTerminal, true);
-  const job = core.status(started.jobId);
-  t.diagnostic(
-    `scale=${scale} execution=${executionMs.toFixed(1)}ms uploads=${uploads.length} state=${job.state}`,
-  );
 
-  assert.equal(job.state, 'partial', 'conflitos visíveis impedem completed silencioso');
-  assert.equal(uploads.length, scale / 10);
-  const clusterPrefixes = ['rename-edit/', 'delete-edit/', 'divergent/'];
-  assert.ok(
-    uploads.every((path) => !clusterPrefixes.some((prefix) => path.startsWith(prefix))),
-    'nenhum caminho da matriz de conflitos pode ser enviado',
-  );
-  assert.ok(byPrefix(job.items, 'rename-edit/').every((item) => item.state === 'conflict'));
-  assert.ok(byPrefix(job.items, 'delete-edit/').every((item) => item.state === 'vanished'));
-  assert.ok(byPrefix(job.items, 'divergent/').every((item) => item.state === 'conflict'));
-  assert.equal(job.items.filter((item) => item.state === 'done').length, scale / 10);
+  assert.equal(started.status, 'failed');
+  assert.equal(started.error, 'scope-blocked-by-conflicts');
+  assert.deepEqual(new Set(started.stalePaths), new Set(expectedConflicts));
+  assert.equal(uploads.length, 0, 'nenhum item elegível é despachado quando o escopo contém conflitos');
   await core.close();
 });
 
