@@ -658,3 +658,31 @@ Se o Edge mudar de local ou não estiver instalado, ajustar a variável para um 
 - O inventário após adicionar o teste de regressão passou de 309 para **310 arquivos `*.test.js`**. O histórico de 309 permanece nas entradas anteriores como registro fiel daquelas execuções; E8.1 agora deve cobrir 310 arquivos em 16 lotes (último lote ajustado conforme inventário).
 - Validação dinâmica do novo teste ficou deliberadamente adiada porque o host ainda está executando diversas suítes Node e a instalação Chromium; não iniciar mais processos Node nesta condição. Revisão estática e `git diff --check` foram aprovados antes do commit.
 - O próximo trabalho implementável depende de insumos externos: janela sem concorrência para E8.1 e exportação/fornecimento das referências Stitch para E8.2.
+
+### Retomada de execucao — 2026-12-20 (auditoria de concorrencia)
+
+#### Baseline observado
+- Worktree: G:\projetos\teledrive\worktrees\televault-windows-native.
+- Branch: fix/windows-native-workthree.
+- HEAD: 5ea6138 docs: update desktop test inventory to 310.
+- git diff --check: aprovado.
+- Working tree: somente apps/desktop/vendor/televault-cfapi/src/placeholders.rs modificado; arquivo pertence a worktree Rust externa e permanece intocado e fora do stage.
+
+#### Validacao e bloqueio atual
+- Inspecao identificou 44 processos Node/npm/Playwright, incluindo suites em diferentes worktrees e instalacao Playwright.
+- Nenhum novo teste, build, compilacao ou instalacao foi iniciado para evitar concorrencia e interferencia em outras worktrees.
+- visual-compare-outcome.test.js, npm run parity e npm run test:batched continuam pendentes de validacao dinamica.
+- Inventario conhecido: 310 arquivos de teste; recontar antes da execucao completa.
+
+#### Proximas acoes
+1. Aguardar o encerramento natural dos processos ativos e revalidar o host.
+2. Executar teste isolado visual-compare-outcome.test.js.
+3. Validar npm run parity; zero regioes Stitch deve resultar em N/A com exit code 2, nunca aprovacao.
+4. Executar npm run test:batched, corrigir falhas reais e registrar resumo TAP/JSON.
+5. Obter referencias Stitch oficiais em .visual/stitch.
+6. Executar validacao Rust somente na worktree proprietaria e aceite operacional em SyncRoot descartavel/autorizada.
+7. Preservar placeholders.rs; nao fazer push, PR, merge ou deploy.
+
+#### Resultado desta retomada
+- Nenhuma alteracao funcional propria foi identificada como segura enquanto o host permanece ocupado.
+- Esta nota registra o bloqueio observado; E8 e E9 permanecem abertas.
