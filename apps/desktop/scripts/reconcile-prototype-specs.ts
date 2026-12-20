@@ -268,6 +268,15 @@ add('drive-sync-pane-errors-pause', 'button-6',
     spec.productionMapping = { module: 'renderer/modules/sync-view.ts', method: 'SyncView._reactivateFolder', ipcChannel: 'reativarPasta' };
   });
 
+add('sincronizar', 'button-27',
+  'SyncView._createFolderChannel vincula o botão de criação ao IPC criarCanalPasta. O campo #inpNewFolderChannel é uma entrada complementar presente em produção, mas ausente no protótipo; a reconciliação confirma somente o comportamento do botão e registra a divergência de inventário sem afirmar paridade visual do campo.',
+  (spec) => {
+    spec.expectedBehavior = 'Valida o nome informado no campo de produção #inpNewFolderChannel e invoca criarCanalPasta pelo bridge IPC; em sucesso limpa o campo e informa o nome do canal criado.';
+    spec.productionMapping = { module: 'renderer/modules/sync-view.ts', method: 'SyncView._createFolderChannel', ipcChannel: 'criarCanalPasta' };
+    spec.sideEffects = ['Cria um canal privado no Telegram e o registra como pasta sincronizada.'];
+    spec.preconditions = [...(Array.isArray(spec.preconditions) ? spec.preconditions : []), 'Nome do canal informado no campo de produção #inpNewFolderChannel.'];
+  });
+
 add('opcoes', 'button-24',
   'OptionsView vincula o botão de limpeza do cache de carregamento a limparPrevias e só confirma sucesso quando o IPC retorna sucesso.',
   (spec) => {
@@ -370,7 +379,7 @@ for (const entry of fs.readdirSync(PROTOTYPES, { withFileTypes: true }).filter((
   const controls = Array.isArray(document.controls) ? document.controls as JsonRecord[] : [];
   totalResolved += controls.filter((control) => record(control.resolution).decision === 'production-source-of-truth').length;
 }
-if (totalResolved !== 99) throw new Error(`Expected 99 evidence-backed reconciliations, found ${totalResolved}.`);
-console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/99 total); the unresolved 2FA help destination remains untouched.`);
+if (totalResolved !== 100) throw new Error(`Expected 100 evidence-backed reconciliations, found ${totalResolved}.`);
+console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/100 total); the unresolved 2FA help destination remains untouched.`);
 
 export {};

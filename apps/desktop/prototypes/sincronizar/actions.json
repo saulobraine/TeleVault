@@ -3159,14 +3159,15 @@
       "functionalSpec": {
         "purpose": "Criar um novo canal privado no Telegram mapeado como pasta na unidade.",
         "preconditions": [
-          "Nome informado no campo #inpNewFolderChannel (em produção)"
+          "Nome informado no campo #inpNewFolderChannel (em produção)",
+          "Nome do canal informado no campo de produção #inpNewFolderChannel."
         ],
         "trigger": {
           "event": "click",
           "keyboard": null,
           "mouse": "Clique esquerdo no controle"
         },
-        "expectedBehavior": "Valida nome não vazio, invoca criarCanalPasta(name), limpa input e exibe toast.",
+        "expectedBehavior": "Valida o nome informado no campo de produção #inpNewFolderChannel e invoca criarCanalPasta pelo bridge IPC; em sucesso limpa o campo e informa o nome do canal criado.",
         "stateChanges": [
           "Input #inpNewFolderChannel limpo após criação",
           "Nova pasta aparece em state.sync.pastas"
@@ -3185,7 +3186,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Cria canal privado no Telegram via MTProto"
+          "Cria um canal privado no Telegram e o registra como pasta sincronizada."
         ],
         "failureScenarios": [
           "Nome vazio",
@@ -3207,9 +3208,14 @@
             "window.api.criarCanalPasta"
           ],
           "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/sync-view.ts",
+          "method": "SyncView._createFolderChannel",
+          "ipcChannel": "criarCanalPasta"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "prototypes/sincronizar/index.html",
@@ -3254,7 +3260,12 @@
             "renderer/modules/sync-view.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "SyncView._createFolderChannel vincula o botão de criação ao IPC criarCanalPasta. O campo #inpNewFolderChannel é uma entrada complementar presente em produção, mas ausente no protótipo; a reconciliação confirma somente o comportamento do botão e registra a divergência de inventário sem afirmar paridade visual do campo.",
+        "resolvedAt": "2026-12-20T03:02:36.065Z"
+      }
     },
     {
       "id": "searchChatInput",
