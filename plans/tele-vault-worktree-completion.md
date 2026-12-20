@@ -2,7 +2,7 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `febb887`
+HEAD de referência: `a493263`
 Estado: Em execução; F0 concluída, F1–F7 em andamento ou planejadas.
 
 ## Objetivo
@@ -94,7 +94,7 @@ Aceite: retomada previsível, sem sucesso falso ou reenvio cego; logs diagnostic
 Aceite: testes passam; teste real confirma integridade/ausência de duplicação ou limitação é bloqueio explícito.
 
 ### F5 — CFAPI, QA e desktop
-- [x] Suíte completa com concorrência 4: 1.829 PASS / 0 FAIL / 3 SKIP (103,4s).
+- [x] Suíte completa com concorrência 4: 1.829 PASS / 0 FAIL / 3 SKIP (99,1s).
 - [ ] Dois E2E CFAPI somente com isolamento e pré-requisitos confirmados; os três skips incluem E2E gated por ambiente.
 - [ ] Smoke rclone/WebDAV dedicado.
 - [x] G18 ficou N/A sem frames/regiões Stitch reais; não foi promovido a PASS.
@@ -150,12 +150,12 @@ Aceite final: requisitos críticos concluídos, árvore limpa, commits rastreáv
 |---|---|---|
 | F0 — Baseline | Completed | `npm run check` PASS; `npm test` PASS em repetição integral: 1.812 PASS / 0 FAIL / 3 SKIP (93,2s). Primeira execução terminou exit=1 sem falha persistente reproduzida; repetição completa passou. QA estático: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch). Auditoria runtime: 0 vulnerabilidades; auditoria completa: 23 moderate / 2 high (npm/tar). `_sendMedia` e dois caminhos `sendFile` mapeados; GramJS `sendFile` não expõe `randomId`. |
 | F1 — Journal/identidade | Partial | Checkpoint atômico salvo antes do primeiro `SendMedia`; `randomId` derivado de `fileId + partIndex`, reutilizado após falha ambígua/restart; cancelamento ambíguo preserva checkpoint. Checkpoint corrompido falha fechado (`ECHECKPOINTCORRUPT`); checkpoint legado incompleto sem identidade bloqueia retry (`ELEGACY_PUBLICATION_UNKNOWN`). Backup de índice deriva ID de peer + mensagem anterior + nome/caption + SHA-256 do payload. Estados explícitos/reconciliação ainda pendentes. |
-| F2 — Publicação idempotente | Implemented-not-validated | Adaptador `_fileToMedia → Api.messages.SendMedia(randomId)` integrado em primary/bots; fallback usa `_sendMedia`; erros após invoke marcados ambíguos. Testes locais `send-media-random-id` (5/5, InputFile/InputFileBig/CustomFile), `put-publication-intent` (2/2, owner persistido e legado bloqueado), `index-backup-publication-id` (2/2, primary fixo), `p0-send-media-transient-error-text` (6/6), `p0-upload-ambiguous-owner` (1/1), `bot-pool-preferred-owner` (3/3). Falta concorrência de mesma operação e confirmar deduplicação remota em Telegram real. |
+| F2 — Publicação idempotente | Implemented-not-validated | Adaptador `_fileToMedia → Api.messages.SendMedia(randomId)` integrado em primary/bots; fallback usa `_sendMedia`; erros após invoke marcados ambíguos. Testes locais `send-media-random-id` (5/5, InputFile/InputFileBig/CustomFile), `put-publication-intent` (2/2, owner persistido e legado bloqueado), `index-backup-publication-id` (2/2, primary fixo), `p0-send-media-transient-error-text` (6/6), `p0-upload-ambiguous-owner` (2/2), `bot-pool-preferred-owner` (3/3). Falta concorrência de mesma operação e confirmar deduplicação remota em Telegram real. |
 | F3 — Recuperação/conectividade | Partial | Checkpoint persistido antes da publicação, mesma identidade em retry/restart simulado, validação de partes remotas e cancelamento rechecado após `channelFor`/preparação. Monitor geral de conectividade permanece isolado no worktree `network-connectivity-resilience`. |
-| F4 — Integração | Partial | 1.829 testes PASS / 0 FAIL / 3 SKIP (103,4s); `send-media-random-id` cobre InputFile/InputFileBig/CustomFile; crash/restart, owner fixo e falha ambígua simulados. Falta concorrência real de duas tentativas e teste com Telegram real isolado. |
+| F4 — Integração | Partial | 1.829 testes PASS / 0 FAIL / 3 SKIP (99,1s); `send-media-random-id` cobre InputFile/InputFileBig/CustomFile; crash/restart, owner fixo e falha ambígua simulados. Falta concorrência real de duas tentativas e teste com Telegram real isolado. |
 | F5 — CFAPI/QA | Partial | `npm --workspace=apps/desktop run qa`: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch). E2E CFAPI continua SKIP por exigir `TELEVAULT_CFAPI_E2E=1` e SyncRoot Windows isolado. |
 | F6 — Segurança/release | Partial | `npm run pack` PASS em segunda execução; primeira execução teve ENOENT transitório ao renomear `electron.exe`, a repetição empacotou `TeleVault.exe` e aplicou Fuses. Auditoria completa baseline: 23 moderate / 2 high em dependências dev/build; runtime 0. |
-| F7 — Revisão/entrega | Partial | Commits `febb887`, `e31ec65`, `8dd4d02`; branch `fix/test-suite-concurrency-default`, árvore limpa. `npm run check`, `npm run compile`, `npm test` (1.829/0/3), QA (17/0/1 N/A), `npm run pack` e `git diff --check` aprovados. Sem push/merge; validação remota Telegram/CFAPI continua fora do aceite desta rodada. |
+| F7 — Revisão/entrega | Partial | Commits `febb887`, `e31ec65`, `a493263`; branch `fix/test-suite-concurrency-default`, árvore limpa. `npm run check`, `npm run compile`, `npm test` (1.829/0/3; 99,1s), QA (17/0/1 N/A), `npm audit --omit=dev` (0 vulnerabilidades), `npm run pack` e `git diff --check` aprovados. Sem push/merge; validação remota Telegram/CFAPI continua fora do aceite desta rodada. |
 
 Estados permitidos: Completed, Partial, Blocked, Implemented-not-validated, Planned.
 
