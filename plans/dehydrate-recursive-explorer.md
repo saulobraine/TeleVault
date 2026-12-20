@@ -645,3 +645,12 @@ Se o Edge mudar de local ou não estiver instalado, ajustar a variável para um 
 - Não foi identificado defeito adicional no runner nem uma alteração de implementação segura e independente que pudesse fechar os gates restantes nesta sessão.
 - Estado Git após a auditoria: somente `apps/desktop/vendor/televault-cfapi/src/placeholders.rs` permanece modificado, preservado e não staged; a atualização deste plano é a única alteração própria.
 - Próximos gates permanecem E8.1 (309 testes), E8.2 (referências Stitch e regiões >0), E8.3 (validação na worktree Rust proprietária), E8.4 (aceite operacional Windows/CFAPI) e E9 (revisão final).
+
+### Atualização da retomada — inventário dos artefatos visuais (2026-12-20)
+
+- O inventário de `apps/desktop/.visual` encontrou 9 capturas PNG de telas do próprio aplicativo e um `manifest.json` com as telas visíveis.
+- O manifesto descreve geometria de alguns elementos da captura, mas não fornece referências de design Stitch nem regiões de comparação de referência.
+- `apps/desktop/.visual/parity.json` registra `total: 0`, `failed: 0`, `screens: 0`. Portanto, a execução anterior de paridade continua sem comparação efetiva; não equivale a 0 diferenças nem aprovação.
+- Não foram encontrados arquivos locais nomeados como referência/baseline Stitch no inventário pesquisado; não se deve fabricar imagens de referência a partir das próprias capturas do produto.
+- A condição dos processos permanece impeditiva: múltiplos testes Node em execução e instalação Chromium Playwright ativa. E8.1 não foi iniciada.
+- Nenhum código funcional foi alterado nesta retomada. O próximo trabalho implementável depende de insumos externos: janela sem concorrência para E8.1 e exportação/fornecimento das referências Stitch para E8.2.
