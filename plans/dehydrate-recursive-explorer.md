@@ -568,3 +568,40 @@ Se o Edge mudar de local ou não estiver instalado, ajustar a variável para um 
 - Suíte desktop completa precisa ser repetida nesta revisão para fechar E8.1.
 - Validação Rust e aceite operacional Explorer/CFAPI não podem ser concluídos nesta worktree; são dependências explícitas de outra worktree e do ambiente Windows com SyncRoot operacional.
 - Nenhum push, PR, merge ou deploy foi realizado.
+
+### Atualização da retomada — execução em lotes da suíte desktop (2026-12-20)
+
+#### Baseline e segurança
+- HEAD inicial: `289bf37` (`test(qa): guard visual harness initialization`), branch `fix/windows-native-workthree`.
+- `git diff --check` aprovado no baseline.
+- A única alteração preexistente era `apps/desktop/vendor/televault-cfapi/src/placeholders.rs`, pertencente à worktree Rust separada. Permaneceu intocada e fora de qualquer stage/commit.
+- Foram identificados vários processos Node ativos de outras tarefas/worktrees, além de uma instalação Playwright em andamento. Nenhum processo foi encerrado ou sinalizado; a execução integral da suíte foi adiada para evitar concorrência e interferência.
+
+#### Implementação desta retomada
+- [x] Criado `apps/desktop/scripts/run-tests-batched.js`: enumera recursivamente testes `*.test.js`, ordena caminhos, divide em lotes configuráveis e executa cada lote em processo Node separado.
+- [x] Cada lote usa concorrência limitada a 2, timeout individual de teste configurável (padrão 60 s) e timeout externo por lote (padrão 150 s).
+- [x] O runner agrega contagens TAP, interrompe a sequência no primeiro lote com falha/timeout/resumo inválido e grava relatório JSON fora do repositório (por padrão no diretório temporário do sistema).
+- [x] Configuração por ambiente: `TELEVAULT_TEST_BATCH_SIZE`, `TELEVAULT_TEST_BATCH_TIMEOUT_MS`, `TELEVAULT_TEST_TIMEOUT_MS` e `TELEVAULT_TEST_BATCH_REPORT`.
+- [x] Adicionado comando `npm run test:batched` no workspace Desktop. O comando padrão `npm test` permanece inalterado.
+- [x] Criados 4 testes unitários para particionamento sem perda/duplicação, validação do tamanho do lote, rejeição de suíte vazia e parsing do resumo TAP.
+
+#### Validação realizada
+- `node --check` no runner e no teste: aprovado.
+- `node --test --test-force-exit --test-concurrency=1 tests/test-batch-runner.test.js`: **4 aprovados, 0 falhas**.
+- Smoke test do executor chamando o próprio runner com um lote isolado: **4 testes, 4 aprovados, 0 falhas**; relatório temporário gerado com sucesso.
+- Inventário atual: **309 arquivos de teste**, distribuídos em **16 lotes de até 20 arquivos**.
+- `git diff --check`: aprovado.
+- A suíte completa de 309 arquivos **não foi executada** nesta retomada, pois havia execuções Node concorrentes no host. Não declarar E8.1 aprovada com base apenas no smoke test.
+
+#### Próximas etapas
+1. [ ] Quando o host estiver livre, executar `npm run test:batched` na worktree e guardar o relatório JSON gerado; se necessário, reduzir `TELEVAULT_TEST_BATCH_SIZE` para 10.
+2. [ ] Investigar e corrigir falhas reais por lote, mantendo a execução limitada e repetível.
+3. [ ] Obter capturas Stitch e executar comparação visual com regiões reais (>0); 0/0 continua N/A.
+4. [ ] Executar `cargo fmt --check`, `cargo test` e build do sidecar na worktree Rust proprietária, sem mover ou editar código Rust nesta worktree.
+5. [ ] Realizar aceite operacional em SyncRoot descartável no Explorer e menu interno, documentando overlays, estados, resultados parciais e integridade remota.
+6. [ ] Revisar diff final e consolidar evidências antes do fechamento E9.
+
+#### Estado ao final desta retomada
+- Runner em lotes implementado e validado isoladamente; execução integral aguardando janela sem processos concorrentes.
+- A alteração Rust externa continua preservada.
+- Nenhum push, PR, merge ou deploy foi realizado.
