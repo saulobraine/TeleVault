@@ -634,3 +634,14 @@ Se o Edge mudar de local ou não estiver instalado, ajustar a variável para um 
 - Nenhuma alteração de implementação foi necessária ou segura enquanto o host permanece concorrido.
 - Esta atualização documental registra a condição observada e a sequência de retomada; o gate de suíte completa permanece aberto.
 - Nenhum push, PR, merge ou deploy foi realizado.
+
+### Atualização da retomada — segunda verificação de concorrência (2026-12-20)
+
+- HEAD observado no início: `c2e8f67`; `git diff --check` aprovado.
+- Inventário repetido independentemente: **309 arquivos `*.test.js`**.
+- A consulta ao host encontrou novamente múltiplos processos Node ainda vivos: testes gerais, testes direcionados, verificações TypeScript e `playwright install chromium` com subprocesso de download.
+- A instalação Playwright continua ativa na worktree atual. Não foi encerrado nenhum processo, inclusive os pertencentes a outras worktrees.
+- E8.1 segue bloqueada por concorrência; não iniciar `npm run test:batched` até que as execuções concorrentes terminem naturalmente. A próxima retomada deve repetir a consulta de processos imediatamente antes da execução.
+- Não foi identificado defeito adicional no runner nem uma alteração de implementação segura e independente que pudesse fechar os gates restantes nesta sessão.
+- Estado Git após a auditoria: somente `apps/desktop/vendor/televault-cfapi/src/placeholders.rs` permanece modificado, preservado e não staged; a atualização deste plano é a única alteração própria.
+- Próximos gates permanecem E8.1 (309 testes), E8.2 (referências Stitch e regiões >0), E8.3 (validação na worktree Rust proprietária), E8.4 (aceite operacional Windows/CFAPI) e E9 (revisão final).
