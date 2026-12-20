@@ -1,6 +1,6 @@
 # Subetapa 15 — Despacho real do TransferExecutor pela N-API
 
-**Status:** Parcial. A fachada N-API agora despacha o `TransferExecutor` real para transferências genéricas; smoke nativo e integração Telegram incremental permanecem pendentes.
+**Status:** Parcial. A N-API despacha o executor real e `TelegramStorage.uploadFile` possui integração GramJS opt-in; smoke nativo, recuperação no startup e gates de produção permanecem pendentes.
 
 ## Objetivo
 
@@ -9,14 +9,14 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 ## Estado atual verificado
 
 - [x] `TransferExecutor` existe no core com retry classificado, controle cooperativo, progresso confirmado, persistência incremental e concorrência limitada.
-- [x] `NativeTransferQueue` expõe FIFO/transições e journal; é uma fachada separada e não despacha o executor.
+- [x] A antiga fachada `NativeTransferQueue` foi removida; a fila pública pertence ao `TransferExecutor` real.
 - [x] `NativeTransportBridge` envia JSON para callback Promise e valida envelopes; não instancia nem chama `TransferExecutor`.
 - [x] `TransferProgress` suporta progresso agregado e confirmação de índice de parte por canal bounded (capacidade 64).
 - [x] APIs síncronas preservam erro explícito `PROGRESS_BACKPRESSURE`; novas APIs assíncronas aguardam capacidade do canal em vez de falhar quando ele está cheio.
 - [x] APIs assíncronas usam acknowledgment por evento e só retornam após a persistência durável do progresso/parte confirmada; falhas do executor/journal são propagadas ao adaptador.
 - [x] Contexto Telegram tipado e armazenamento durável de partes esparsas existem no core.
 - [!] Smoke N-API real ainda depende de build Windows x64/MSVC; `cl.exe` não está instalado no ambiente verificado anteriormente.
-- [ ] Nenhum fluxo GramJS real de produção é executado pelo executor Rust neste estado.
+- [x] `TelegramStorage.uploadFile` possui caminho GramJS opt-in por transferência, com `_uploadParts`, `reportPartConfirmed` e `_sendMedia`; execução com N-API fake aprovada, módulo nativo real pendente.
 
 ## Contrato da primeira integração (transferências genéricas)
 
@@ -29,8 +29,8 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 - [x] Impedir duas instâncias ativas no mesmo processo de assumirem o mesmo journal; lease liberado por `close` e protegido durante execução.
 - [x] Falha de persistência continua impedindo publicação de mutação no core; teste de journal/reopen aprovado na etapa anterior.
 - [~] Pause solicitado durante callback assíncrono segura a confirmação de conclusão na fronteira do callback; pausa granular dentro da operação ainda depende de cooperação do adaptador JS.
-- [x] Manter a integração Telegram atrás de contexto tipado/versionado e confirmação esparsa durável; não habilitar fluxo de produção até a integração GramJS e os gates nativos.
-- [ ] Manter feature flag desligada e TypeScript como fonte oficial.
+- [x] Manter a integração Telegram atrás de contexto tipado/versionado e confirmação esparsa durável.
+- [x] Integrar GramJS de forma opt-in; manter feature flag desligada por padrão e TypeScript como fonte oficial até todos os gates.
 
 ## Contrato de progresso e Telegram (gate separado)
 
@@ -41,10 +41,10 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 - [x] Implementar backpressure bounded; APIs assíncronas aguardam capacidade e APIs síncronas falham explicitamente, sem descartar confirmação silenciosamente.
 - [x] Adicionar acknowledgment por evento após persistência durável do checkpoint; o adaptador aguarda o resultado antes de prosseguir.
 - [x] Carregar `resumed_parts` do checkpoint validado no core e encaminhar o contexto atualizado ao callback JavaScript.
-- [ ] Integrar o callback GramJS de produção para chamar `reportPartConfirmed` somente após sucesso real de `SaveFilePart`/`SaveBigFilePart`.
+- [x] Integrar o callback GramJS para chamar `reportPartConfirmed` somente após sucesso de `SaveFilePart`/`SaveBigFilePart`.
 - [x] Persistir confirmações fora de ordem, duplicadas e parte final curta com a semântica já coberta no core.
-- [ ] Só marcar Completed depois de todas as partes e confirmação final do envio da mídia (ainda falta envolver `sendMedia` no callback GramJS de produção).
-- [ ] Preservar BotPool, DC pool, FloodWait, retry específico GramJS, sessão revogada e fallback `sendFile`.
+- [x] Só marcar Completed depois de todas as partes e confirmação final de `_sendMedia`.
+- [x] Preservar BotPool, DC pool, FloodWait, retry específico GramJS, sessão revogada e fallback de bot reutilizando as mesmas funções; matriz real no módulo nativo ainda pendente.
 
 ## Testes obrigatórios
 
@@ -60,7 +60,8 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 - [ ] Testar falha de checkpoint antes/depois do callback e recuperação após reopen no módulo nativo.
 - [x] Cobrir no core confirmação de partes fora de ordem, duplicada, inválida e falha de persistência; smoke N-API correspondente está preparado, aguardando binário Windows real.
 - [ ] Executar smoke N-API de confirmação esparsa contra o binário real em Windows x64/MSVC.
-- [ ] Testes de integração GramJS comparando resultados, erros e telemetria com TypeScript.
+- [x] Testes de integração GramJS com N-API fake comparando confirmação, retomada, erro de upload/mídia e ownership de checkpoint.
+- [ ] Testes de paridade em Telegram real, com módulo N-API Windows x64/MSVC, comparando resultados, erros e telemetria com TypeScript.
 
 ## Critérios de aceite
 
@@ -74,10 +75,10 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 
 ## Riscos / decisões abertas
 
-- A bridge atual serializa callbacks globalmente; avaliar multiplexação por transferência antes de ativar concorrência maior.
+- Cada instância N-API serializa seu callback; a integração cria uma instância por identidade de checkpoint e permite uploads de identidades distintas em paralelo. A concorrência no módulo nativo real ainda precisa de soak.
 - O controle compartilhado do `run_available` pausa/cancela o lote inteiro. A API N-API deve decidir explicitamente entre controle por transferência e controle por lote.
 - A API atual de callback request/response não transporta eventos de progresso em streaming; não reutilizá-la como se suportasse confirmação de partes.
-- O adaptador serializa callbacks e permite apenas um `runNext` por instância; concorrência por transferência exige multiplexação/backpressure explícitos.
+- O adaptador permite um `runNext` por instância; a integração cria instâncias independentes por identidade, com lock local para evitar dois writers no mesmo checkpoint. A fila global multi-transferência e a recuperação de journal no startup permanecem pendentes.
 - Pause durante callback só segura a confirmação de conclusão na fronteira; o adaptador GramJS deve cooperar internamente para pausar o envio de partes.
 - A lease evita múltiplos executores no mesmo processo para o mesmo journal; coordenação de ownership entre processos e executores concorrentes ainda requer validação específica.
 - A antiga fachada N-API de fila foi removida para não manter duas máquinas de estado públicas divergentes.

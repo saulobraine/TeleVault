@@ -34,10 +34,10 @@ Este diretório é a fonte operacional do plano. Cada etapa possui especificaç�
 | 09 — Domínio e executor de transferências | [09-transfer-domain-executor.md](09-transfer-domain-executor.md) | Implementado em grande parte; integração operacional pendente |
 | 10 — Persistência e checkpoints duráveis | [10-durable-checkpoints.md](10-durable-checkpoints.md) | Parcial; Windows e rotação por idade pendentes |
 | 11 — Recuperação e reconciliação | [11-recovery-reconciliation.md](11-recovery-reconciliation.md) | Parcial; reconciliação autoritativa/startup pendentes |
-| 12 — Adaptador GramJS/Telegram | [12-gramjs-adapter.md](12-gramjs-adapter.md) | Parcial; N-API já transporta contexto Telegram e confirmação esparsa, integração do upload de produção pendente |
+| 12 — Adaptador GramJS/Telegram | [12-gramjs-adapter.md](12-gramjs-adapter.md) | Parcial; upload GramJS integrado ao executor por feature flag; MSVC, startup recovery, Telegram real e soak pendentes |
 | 13 — Integração Windows/MSVC | [13-windows-msvc-validation.md](13-windows-msvc-validation.md) | Pendente de validação completa |
 | 14 — Cutover controlado | [14-controlled-cutover.md](14-controlled-cutover.md) | Bloqueado até aprovação das etapas anteriores |
-| 15 — Despacho real do executor N-API | [15-native-executor-dispatch.md](15-native-executor-dispatch.md) | Parcial; executor genérico e confirmação esparsa Telegram expostos, smoke MSVC e GramJS de produção pendentes |
+| 15 — Despacho real do executor N-API | [15-native-executor-dispatch.md](15-native-executor-dispatch.md) | Parcial; integração GramJS opt-in concluída, smoke MSVC, startup recovery e soak pendentes |
 
 ## Gates globais para declarar a migração estabilizada
 
@@ -114,4 +114,23 @@ Este diretório é a fonte operacional do plano. Cada etapa possui especificaç�
 - [x] `cargo fmt --all -- --check`, `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `npm run check`, `npm run compile` e `git diff --check` aprovados.
 - [!] `npm run rust:build:native` tentou novamente e falhou porque `cl.exe`/MSVC não está instalado; smoke real N-API continua pendente.
 - [x] Commit criado: `680c42f feat(napi): expose durable Telegram part confirmations`.
-- [ ] Integração real de `TelegramStorage.uploadFile` ainda depende de extrair plano de upload compartilhado, definir ownership único do checkpoint, envolver `_sendMedia` no callback e resolver o despacho concorrente/contexto por transferência. Não habilitar em produção.
+- [x] Criado `TelegramUploadPlan` imutável compartilhado pelo fluxo TypeScript e Rust, preservando o cálculo de `fileId`, part size, total de partes, hash do prefixo, owner e DC.
+- [x] `TelegramStorage.uploadFile` ganhou integração experimental `TELEVAULT_RUST_CORE_TRANSFER_EXECUTOR=1`, limitada a uploads grandes com checkpoint configurado.
+- [x] O caminho Rust injeta `resumedParts`, desabilita o tracker TypeScript e aguarda `reportPartConfirmed` após o RPC GramJS; Rust é o único escritor do checkpoint.
+- [x] O callback só retorna sucesso após `_uploadParts` e `_sendMedia`; erro GramJS original é preservado e não há fallback genérico para `sendFile` após início do callback nativo.
+- [x] Journal separado por identidade de checkpoint e lock local para serializar somente uploads com a mesma identidade.
+- [x] Testes direcionados: plano determinístico, fallback pré-RPC quando o módulo está ausente, confirmação durável, resumedParts, ausência de writer TypeScript concorrente, falha de upload/mídia e lock de identidade.
+- [ ] Build/smoke N-API real Windows x64/MSVC, teste Telegram real, reconciliação de journal no startup, matriz de falhas e soak continuam obrigatórios. Feature flag permanece desligada.
+
+## Atualização de execução — 2026-12-20 (integração GramJS opt-in)
+
+- [x] `apps/desktop/src/telegram/upload-plan.ts` centraliza partição e identidade de upload; TS/Rust compartilham `fileId`, `partSize`, `totalParts`, prefix hash, owner e DC.
+- [x] `_uploadParts` recebe plano imutável, partes retomadas e modo de ownership. No modo Rust, não instancia nem grava `UploadPartCheckpointStore` TypeScript.
+- [x] `uploadViaNativeExecutor` integra `NativeTransferExecutor` ao fluxo GramJS para arquivos grandes com checkpoint; a feature flag `TELEVAULT_RUST_CORE_TRANSFER_EXECUTOR` é opt-in e desligada por padrão.
+- [x] O callback executa `_uploadParts`, aguarda cada `reportPartConfirmed` após sucesso do RPC e só retorna sucesso depois de `_sendMedia` confirmar a mensagem.
+- [x] O erro original do GramJS é preservado para o fallback de bot; falhas após início do callback nativo não caem no fallback genérico de `sendFile`.
+- [x] Journal persistente por identidade e lock assíncrono local impedem dois writers concorrentes para o mesmo checkpoint sem serializar identidades diferentes.
+- [x] Testes focados passaram: 42/42 incluindo plano determinístico, integração N-API fake, retomada esparsa, ownership exclusivo, falhas de upload/mídia, fallback pré-RPC, BotPool, checkpoints e concorrência.
+- [!] `npm test` foi iniciado, executou grande parte da suíte, mas excedeu o timeout de 240s sem resumo final; resultado global inconclusivo, não marcar como aprovado.
+- [!] `npm run rust:build:native` repetido em 20/12 falhou novamente por ausência de `cl.exe`/MSVC no `zstd-sys`; smoke N-API real não executado.
+- [ ] Ainda falta Telegram de teste, falhas reais de DC/FloodWait/sessão/cancelamento, recuperação do journal no startup, reconciliação de `sendMedia` ambíguo e soak. Não habilitar em produção.

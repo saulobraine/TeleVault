@@ -2,22 +2,22 @@
 // Chunked upload pipeline: per-lane pacing, retries, parallel workers and media send.
 import fs = require('node:fs');
 import path = require('node:path');
+import crypto = require('node:crypto');
 import { Api } from 'telegram';
 import { CustomFile } from 'telegram/client/uploads';
-import { readBigIntFromBuffer, generateRandomBytes } from 'telegram/Helpers';
 import { TelegramStorage } from './storage';
 import { MediaDcConnectionPool } from './media-dc-pool';
 import { ByteTokenBucket } from '../byte-token-bucket';
 import { BotPool } from './bot-pool';
 import type { BotLease, BotPoolEntry } from './bot-pool';
 import { BotSessionManager, BOT_ADMIN_ERR_RE } from './bot-sessions';
-import { computePrefixSha256 } from './upload-part-checkpoint';
 import type { PartCheckpointTracker } from './upload-part-checkpoint';
+import { createTelegramUploadPlan } from './upload-plan';
+import type { TelegramUploadPlan } from './upload-plan';
+import { loadRustCore } from '../native/rust-core';
+import type { NativeTransferExecutor } from '../native/rust-core';
 import type { TgMessage, UploadStats, UploadState, UploadCtx, ChatRef } from './protocol';
 import {
-  UPLOAD_PART_SIZE,
-  UPLOAD_MAX_PARTS,
-  LARGE_FILE_THRESHOLD,
   KB,
   TRANSIENT_NET_RE,
   TRANSIENT_MEDIA_RE,
@@ -27,14 +27,35 @@ import {
   partCacheScope,
 } from './protocol';
 import {
-  SLOW_PART_MS, PART_SEND_TIMEOUT_MS, partLabel, deriveDeterministicFileId,
+  SLOW_PART_MS, PART_SEND_TIMEOUT_MS, partLabel,
   sendPartWithTimeout, acquireOwnerLane, releaseOwnerLane, resolveOwnerPeer,
   extractTelegramErrorText, prefetchNextSlice, takeSlice,
 } from './upload-helpers';
-import { normalizePartSizeKib, VALID_PART_SIZES_KIB } from '../tuning';
 
 const PREFETCH_BUFFERS = new WeakMap<UploadCtx, Map<number, Promise<Buffer>>>();
 const PART_RESUME_STATE = new WeakMap<UploadCtx, { completed: Set<number>; tracker: PartCheckpointTracker | null }>();
+const NATIVE_CHECKPOINT_LOCKS = new Map<string, Promise<void>>();
+
+interface UploadPartsExecutionOptions {
+  plan?: TelegramUploadPlan;
+  resumedParts?: readonly number[];
+  checkpointOwner?: 'typescript' | 'rust';
+}
+
+async function withNativeCheckpointLock<T>(key: string, operation: () => Promise<T>): Promise<T> {
+  const previous = NATIVE_CHECKPOINT_LOCKS.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => { release = resolve; });
+  const tail = previous.then(() => current, () => current);
+  NATIVE_CHECKPOINT_LOCKS.set(key, tail);
+  await previous.catch(() => {});
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (NATIVE_CHECKPOINT_LOCKS.get(key) === tail) NATIVE_CHECKPOINT_LOCKS.delete(key);
+  }
+}
 
 function getPrefetchMap(ctx: UploadCtx): Map<number, Promise<Buffer>> {
   let map = PREFETCH_BUFFERS.get(ctx);
@@ -59,7 +80,7 @@ declare module './storage' {
     _readFileSlice(fh: fs.promises.FileHandle, localPath: string, begin: number, len: number): Promise<Buffer>;
     _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<void>;
     _runUploadWorker(ctx: UploadCtx): Promise<void>;
-    _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onPartConfirmed?: (partIndex: number) => void | Promise<void>): Promise<unknown>;
+    _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onPartConfirmed?: (partIndex: number) => void | Promise<void>, executionOptions?: UploadPartsExecutionOptions): Promise<unknown>;
     _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<TgMessage>;
     _tryParallelUpload(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
     uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<{ msgId: number; size: number }>;
@@ -282,44 +303,52 @@ TelegramStorage.prototype._uploadParts = async function (
   waitIfPaused?: () => Promise<void>,
   owner?: BotPoolEntry,
   onPartConfirmed?: (partIndex: number) => void | Promise<void>,
+  executionOptions?: UploadPartsExecutionOptions,
 ): Promise<unknown> {
   const t0 = Date.now();
   const botPool = this._botPoolFor();
-  const isLarge = size > LARGE_FILE_THRESHOLD;
-  const configuredPartSize = normalizePartSizeKib(this.tuning.partSizeKib) * KB;
-  const requestedPartSize = isLarge ? configuredPartSize : Math.min(UPLOAD_PART_SIZE, configuredPartSize);
-  let partSize = requestedPartSize;
-  if (Math.ceil(size / partSize) > UPLOAD_MAX_PARTS) {
-    const requiredPartSize = Math.ceil(size / UPLOAD_MAX_PARTS);
-    const upgradedKib = VALID_PART_SIZES_KIB.find((kib) => kib * KB >= Math.max(requiredPartSize, requestedPartSize));
-    if (upgradedKib === undefined) {
-      throw new Error(`Arquivo excede o limite do Telegram de ${UPLOAD_MAX_PARTS} partes.`);
-    }
-    partSize = upgradedKib * KB;
-  }
-  const partCount = Math.max(1, Math.ceil(size / partSize));
+  const cpStore = this._partCheckpointStore;
+  const plan = executionOptions?.plan ?? await createTelegramUploadPlan({
+    localPath,
+    size,
+    name,
+    configuredPartSizeKib: this.tuning.partSizeKib,
+    ownerId: owner?.id ?? 'primary',
+    dcId: Number((owner?.client as { session?: { dcId?: number } } | undefined)?.session?.dcId ?? this.getDcId() ?? 0) || 0,
+    checkpointEnabled: Boolean(cpStore && cpStore.shouldTrack(size)),
+  });
+  const { fileId, isLarge, partSize, partCount } = plan;
   const workerCount = Math.min(partCount, owner ? owner.pool.laneCount : botPool.laneCount);
   this.log(`Upload iniciado: ${name} (${(size / KB).toFixed(0)} KiB, ${partCount} parte(s) de ${(partSize / KB).toFixed(0)} KiB, ${workerCount} worker(s))`);
 
-  const cpStore = this._partCheckpointStore;
-  const trackParts = Boolean(cpStore && cpStore.shouldTrack(size));
-  const prefixSha256 = trackParts ? await computePrefixSha256(localPath) : '';
-  const ownerId = owner?.id ?? 'primary';
-  const dcId = Number((owner?.client as { session?: { dcId?: number } } | undefined)?.session?.dcId ?? this.getDcId() ?? 0) || 0;
-  const fileId = trackParts
-    ? deriveDeterministicFileId(prefixSha256, name, size, partSize, ownerId, dcId)
-    : readBigIntFromBuffer(generateRandomBytes(8), true, true);
-  const completed = trackParts
-    ? await cpStore!.prepareResume({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, prefixSha256, ownerId, dcId })
-    : new Set<number>();
-  const tracker = trackParts
-    ? cpStore!.createTracker({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, prefixSha256, ownerId, dcId, completedParts: completed })
+  const trackParts = plan.trackParts;
+  if (executionOptions?.checkpointOwner === 'rust' && (!trackParts || !onPartConfirmed)) {
+    throw new Error('Rust checkpoint ownership requires a tracked upload and a durable part confirmation callback');
+  }
+  const target = {
+    fileId: plan.fileIdString,
+    totalParts: partCount,
+    partBytes: partSize,
+    prefixSha256: plan.prefixSha256,
+    ownerId: plan.ownerId,
+    dcId: plan.dcId,
+  };
+  const completed = !trackParts
+    ? new Set<number>()
+    : executionOptions?.checkpointOwner === 'rust'
+      ? new Set<number>(executionOptions.resumedParts ?? [])
+      : await cpStore!.prepareResume(target);
+  if ([...completed].some((index) => !Number.isSafeInteger(index) || index < 0 || index >= partCount)) {
+    throw new Error('Rust returned an invalid resumed Telegram part index');
+  }
+  const tracker = trackParts && executionOptions?.checkpointOwner !== 'rust'
+    ? cpStore!.createTracker({ ...target, completedParts: completed })
     : null;
 
   const fh = await fs.promises.open(localPath, 'r');
   const state: UploadState = { uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0, lastBotName: owner?.name };
   const ctx: UploadCtx = { fh, localPath, size, partSize, partCount, fileId, isLarge, state, onProgress, isCancelled, waitIfPaused, owner, onPartConfirmed };
-  if (tracker) PART_RESUME_STATE.set(ctx, { completed, tracker });
+  if (trackParts) PART_RESUME_STATE.set(ctx, { completed, tracker });
   try {
     await Promise.allSettled(Array.from({ length: workerCount }, () => this._runUploadWorker(ctx)));
   } finally {
@@ -429,6 +458,176 @@ TelegramStorage.prototype._tryParallelUpload = async function (
   }
 };
 
+export async function uploadViaNativeExecutor(
+  storage: TelegramStorage,
+  localPath: string,
+  size: number,
+  name: string,
+  caption: string,
+  targetPeer: unknown,
+  owner: BotPoolEntry,
+  onProgress?: (p: number, botName?: string) => void,
+  stats?: UploadStats,
+  isCancelled?: () => boolean,
+  waitIfPaused?: () => Promise<void>,
+): Promise<TgMessage | null> {
+  if (process.env.TELEVAULT_RUST_CORE_TRANSFER_EXECUTOR !== '1') return null;
+  const checkpointStore = storage._partCheckpointStore;
+  if (!checkpointStore?.shouldTrack(size)) return null;
+
+  const plan = await createTelegramUploadPlan({
+    localPath,
+    size,
+    name,
+    configuredPartSizeKib: storage.tuning.partSizeKib,
+    ownerId: owner.id,
+    dcId: Number((owner.client as { session?: { dcId?: number } } | undefined)?.session?.dcId ?? storage.getDcId() ?? 0) || 0,
+    checkpointEnabled: true,
+  });
+  const lockKey = `${plan.fileIdString}|${plan.ownerId}|${plan.dcId}`;
+
+  return withNativeCheckpointLock(lockKey, async () => {
+    let native: ReturnType<typeof loadRustCore>;
+    try {
+      native = loadRustCore();
+    } catch (error) {
+      storage.log(`[rust-transfer] executor nativo indisponível antes do envio; usando TypeScript: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
+
+    const journalDirectory = path.join(checkpointStore.checkpointDir, 'native-executor');
+    try {
+      await fs.promises.mkdir(journalDirectory, { recursive: true });
+    } catch (error) {
+      storage.log(`[rust-transfer] não foi possível preparar journal nativo antes do envio; usando TypeScript: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
+    const journalId = crypto.createHash('sha256').update(lockKey, 'utf8').digest('hex');
+    const journalPath = path.join(journalDirectory, `${journalId}.journal`);
+    const transferId = crypto.randomUUID();
+    const protocolContext = {
+      schemaVersion: 1,
+      protocol: {
+        kind: 'telegramUpload',
+        context: {
+          checkpointTarget: {
+            fileId: plan.fileIdString,
+            totalParts: plan.partCount,
+            partBytes: plan.partSize,
+            prefixSha256: plan.prefixSha256,
+            ownerId: plan.ownerId,
+            dcId: plan.dcId,
+          },
+          totalBytes: size,
+          resumedParts: [],
+        },
+      },
+    };
+    let callbackError: unknown;
+    let mediaMessage: TgMessage | null = null;
+    let executor: NativeTransferExecutor | null = null;
+
+    try {
+      try {
+        const candidate = new native.NativeTransferExecutor(
+          3,
+          journalPath,
+          500,
+          30_000,
+          2,
+          async (requestJson: string): Promise<string> => {
+            try {
+              const request = JSON.parse(requestJson) as {
+                schemaVersion?: number;
+                transfer?: { id?: string };
+                protocolContext?: { kind?: string; context?: { resumedParts?: number[]; checkpointTarget?: { fileId?: string; totalParts?: number; partBytes?: number; prefixSha256?: string; ownerId?: string; dcId?: number } } };
+              };
+              const context = request.protocolContext?.context;
+              if (request.schemaVersion !== 1 || request.transfer?.id !== transferId || request.protocolContext?.kind !== 'telegramUpload') {
+                throw new Error('Native Telegram transport request has an invalid identity or schema');
+              }
+              if (
+                context?.checkpointTarget?.fileId !== plan.fileIdString ||
+                context.checkpointTarget.totalParts !== plan.partCount ||
+                context.checkpointTarget.partBytes !== plan.partSize ||
+                context.checkpointTarget.prefixSha256 !== plan.prefixSha256 ||
+                context.checkpointTarget.ownerId !== plan.ownerId ||
+                context.checkpointTarget.dcId !== plan.dcId ||
+                !Array.isArray(context.resumedParts)
+              ) {
+                throw new Error('Native Telegram protocol context does not match the immutable upload plan');
+              }
+
+              const handle = await storage._uploadParts(
+                localPath,
+                size,
+                name,
+                onProgress,
+                stats,
+                isCancelled,
+                waitIfPaused,
+                owner,
+                (partIndex) => executor!.reportPartConfirmed(transferId, partIndex),
+                {
+                  plan,
+                  resumedParts: context.resumedParts,
+                  checkpointOwner: 'rust',
+                },
+              );
+              if (waitIfPaused) await waitIfPaused();
+              if (isCancelled && isCancelled()) throw Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
+              mediaMessage = await storage._sendMedia(targetPeer, handle, caption, isCancelled, waitIfPaused, owner);
+              return JSON.stringify({ ok: true, confirmedBytes: size });
+            } catch (error) {
+              callbackError = error;
+              const message = error instanceof Error ? error.message : String(error);
+              return JSON.stringify({ ok: false, retryable: false, message: (message || 'Telegram upload failed').slice(0, 4096) });
+            }
+          },
+          checkpointStore.checkpointDir,
+        );
+        if (
+          typeof candidate.enqueue !== 'function' ||
+          typeof candidate.runNext !== 'function' ||
+          typeof candidate.reportPartConfirmed !== 'function' ||
+          typeof candidate.close !== 'function'
+        ) {
+          candidate.close();
+          storage.log('[rust-transfer] ABI nativa sem suporte a confirmação durável de partes; usando TypeScript antes do envio.');
+          return null;
+        }
+        executor = candidate;
+      } catch (error) {
+        storage.log(`[rust-transfer] não foi possível criar executor nativo antes do envio; usando TypeScript: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+      }
+
+      try {
+        await executor.enqueue(transferId, 'upload', size);
+      } catch (error) {
+        storage.log(`[rust-transfer] enqueue nativo falhou antes do envio; usando TypeScript: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+      }
+
+      const completedJson = await executor.runNext(JSON.stringify(protocolContext));
+      if (!completedJson) throw new Error('Native Telegram executor returned no transfer record');
+      const completed = JSON.parse(completedJson) as { id?: string; status?: string; transferredBytes?: number };
+      if (completed.id !== transferId || completed.status !== 'completed' || completed.transferredBytes !== size || !mediaMessage) {
+        throw callbackError ?? new Error('Native Telegram executor did not confirm the complete media upload');
+      }
+      return mediaMessage;
+    } catch (error) {
+      throw callbackError ?? error;
+    } finally {
+      try {
+        executor?.close();
+      } catch (error) {
+        storage.log(`[rust-transfer] falha ao fechar executor nativo: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  });
+}
+
 TelegramStorage.prototype.uploadFile = async function (
   this: TelegramStorage,
   localPath: string,
@@ -461,6 +660,10 @@ TelegramStorage.prototype.uploadFile = async function (
     if (!entry.isPrimary && peer && targetPeer == null) {
       throw Object.assign(new Error('CHANNEL_PRIVATE: peer do canal nao resolvido na sessao do bot'), { errorMessage: 'CHANNEL_PRIVATE' });
     }
+    const nativeMessage = await uploadViaNativeExecutor(
+      this, localPath, size, name, cap, targetPeer, entry, onProgress, stats, isCancelled, waitIfPaused,
+    );
+    if (nativeMessage) return nativeMessage;
     const handle = await this._tryParallelUpload(localPath, size, name, onProgress, stats, isCancelled, waitIfPaused, entry);
     if (waitIfPaused) await waitIfPaused();
     if (isCancelled && isCancelled()) throw abortUploadError();
