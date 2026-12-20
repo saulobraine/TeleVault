@@ -36,6 +36,8 @@ export interface NativeTransportBridge {
  */
 export interface NativeTransferExecutor {
   enqueue(id: string, direction: 'upload' | 'download', totalBytes: number): Promise<string>;
+  /** Waits until transport-confirmed bytes have been durably saved to the Rust journal. */
+  reportProgress(id: string, confirmedBytes: number): Promise<void>;
   runNext(): Promise<string | null>;
   snapshot(): Promise<string>;
   pause(): void;

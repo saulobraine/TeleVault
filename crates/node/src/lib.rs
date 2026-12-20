@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -167,6 +167,20 @@ type JsTransportCallback =
 struct JsTransferTransport {
     callback: JsTransportCallback,
     gate: tokio::sync::Mutex<()>,
+    active_progress: Arc<Mutex<HashMap<String, TransferProgress>>>,
+}
+
+struct ActiveProgressGuard {
+    active_progress: Arc<Mutex<HashMap<String, TransferProgress>>>,
+    transfer_id: String,
+}
+
+impl Drop for ActiveProgressGuard {
+    fn drop(&mut self) {
+        if let Ok(mut active_progress) = self.active_progress.lock() {
+            active_progress.remove(&self.transfer_id);
+        }
+    }
 }
 
 impl TransferTransport for JsTransferTransport {
@@ -174,13 +188,35 @@ impl TransferTransport for JsTransferTransport {
         &'a self,
         transfer: TransferRecord,
         control: TransferControl,
-        _progress: TransferProgress,
+        progress: TransferProgress,
     ) -> Pin<Box<dyn Future<Output = Result<u64, TransferFailure>> + Send + 'a>> {
         Box::pin(async move {
             control
                 .wait_until_running()
                 .await
                 .map_err(TransferFailure::permanent)?;
+
+            let transfer_id = transfer.id.clone();
+            {
+                let mut active_progress = self.active_progress.lock().map_err(|error| {
+                    TransferFailure::permanent(CoreError::new(
+                        CoreErrorCode::Internal,
+                        format!("Active progress registry lock failed: {error}"),
+                    ))
+                })?;
+                if active_progress.contains_key(&transfer_id) {
+                    return Err(TransferFailure::permanent(CoreError::new(
+                        CoreErrorCode::TransferConflict,
+                        "Transfer already has an active progress reporter",
+                    )));
+                }
+                active_progress.insert(transfer_id.clone(), progress);
+            }
+            let _progress_guard = ActiveProgressGuard {
+                active_progress: Arc::clone(&self.active_progress),
+                transfer_id,
+            };
+
             let request = serde_json::json!({
                 "schemaVersion": 1,
                 "transfer": transfer,
@@ -318,6 +354,7 @@ impl Drop for ExecutorJournalLease {
 pub struct NativeTransferExecutor {
     executor: Arc<TransferExecutor>,
     transport: JsTransferTransport,
+    active_progress: Arc<Mutex<HashMap<String, TransferProgress>>>,
     control: TransferControl,
     journal_lease: Mutex<Option<ExecutorJournalLease>>,
     closed: AtomicBool,
@@ -357,12 +394,15 @@ impl NativeTransferExecutor {
             .build_threadsafe_function::<String>()
             .max_queue_size::<1>()
             .build_callback::<(String,), _>(|context| Ok((context.value,)))?;
+        let active_progress = Arc::new(Mutex::new(HashMap::new()));
         Ok(Self {
             executor: Arc::new(TransferExecutor::new(queue, checkpoints, retry)),
             transport: JsTransferTransport {
                 callback,
                 gate: tokio::sync::Mutex::new(()),
+                active_progress: Arc::clone(&active_progress),
             },
+            active_progress,
             control: TransferControl::new(),
             journal_lease: Mutex::new(Some(journal_lease)),
             closed: AtomicBool::new(false),
@@ -414,6 +454,28 @@ impl NativeTransferExecutor {
             .await
             .map_err(native_error)?;
         serde_json::to_string(&record).map_err(native_error)
+    }
+
+    /// Persists transport-confirmed progress and resolves only after the core
+    /// journal has been durably updated. The JS transport callback can call this
+    /// method while its corresponding runNext operation is awaiting the callback.
+    #[napi(js_name = "reportProgress")]
+    pub async fn report_progress(&self, id: String, confirmed_bytes: f64) -> napi::Result<()> {
+        let _operation = self.begin_operation()?;
+        let confirmed_bytes = js_safe_integer(confirmed_bytes)?;
+        let progress = self
+            .active_progress
+            .lock()
+            .map_err(native_error)?
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| {
+                native_error("No active native transfer matches this progress report")
+            })?;
+        progress
+            .report_async(confirmed_bytes)
+            .await
+            .map_err(native_error)
     }
 
     #[napi(js_name = "runNext")]

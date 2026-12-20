@@ -151,7 +151,8 @@ async function main() {
   const executorJournal = path.join(executorDirectory, 'transfers.journal');
   let executorTransportCalls = 0;
   let retryTransportCalls = 0;
-  const nativeExecutor = new native.NativeTransferExecutor(
+  let nativeExecutor;
+  nativeExecutor = new native.NativeTransferExecutor(
     3,
     executorJournal,
     1,
@@ -162,6 +163,15 @@ async function main() {
       assert.equal(request.schemaVersion, 1);
       assert.equal(typeof request.transfer.id, 'string');
       executorTransportCalls += 1;
+      if (request.transfer.id === 'native-upload') {
+        await nativeExecutor.reportProgress(request.transfer.id, 2048);
+        const inFlight = JSON.parse(await nativeExecutor.snapshot());
+        assert.equal(
+          inFlight.records.find((record) => record.id === request.transfer.id).transferredBytes,
+          2048,
+          'reportProgress must resolve only after the journal persists the confirmed offset',
+        );
+      }
       if (request.transfer.id === 'retry-me' && retryTransportCalls++ === 0) {
         return JSON.stringify({ ok: false, retryable: true, message: 'temporary transport failure' });
       }
