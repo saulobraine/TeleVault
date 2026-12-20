@@ -53,3 +53,31 @@ test('open encaminha o caminho selecionado para a ação de abrir no TeleVault',
   await handler('open', 'docs/a.txt');
   assert.deepEqual(opened, ['docs/a.txt']);
 });
+
+test('sync nativo usa sync por escopo para pastas e lifecycle para arquivos', async () => {
+  const calls = [];
+  const handler = createShellCommandHandler({
+    performFileAction: async () => {},
+    forwardLifecycleEvent: async (event) => { calls.push(['file', event]); },
+    classifyItem: (relPath) => relPath === 'docs' ? 'dir' : 'file',
+    syncFolder: async (relPath) => { calls.push(['folder', relPath]); },
+    openInApp: async () => {},
+  });
+
+  await handler('sync', 'docs');
+  await handler('sync', 'docs/a.txt');
+  assert.deepEqual(calls, [
+    ['folder', 'docs'],
+    ['file', { event: 'fileClosed', path: 'docs/a.txt' }],
+  ]);
+});
+
+test('sync nativo falha fechado se pasta nao tiver servico por escopo', async () => {
+  const handler = createShellCommandHandler({
+    performFileAction: async () => {},
+    forwardLifecycleEvent: async () => { assert.fail('diretorio nao deve emitir fileClosed'); },
+    classifyItem: () => 'dir',
+    openInApp: async () => {},
+  });
+  await assert.rejects(() => handler('sync', 'docs'), /Sincronizacao por pasta indisponivel/);
+});

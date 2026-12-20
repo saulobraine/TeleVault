@@ -223,6 +223,11 @@ test('IPC nvmeCacheClear e fileContextAction validam path traversal e suportam f
     driveOpener: {
       async openDriveFolder(rel) { calls.push(`open:${rel}`); return { ok: true }; },
     },
+    bootstrap: {
+      getCfApiRuntime() {
+        return { async syncDriveScope(rel) { calls.push(`syncScope:${rel}`); return { ok: true, action: 'syncFolder', path: rel, directions: [] }; } };
+      },
+    },
   };
 
   const cleared = await handleNvmeCacheClear(cfapiCtx);
@@ -237,6 +242,8 @@ test('IPC nvmeCacheClear e fileContextAction validam path traversal e suportam f
   assert.ok(calls.includes('pin:docs/a.txt'));
   assert.ok(calls.includes('dehydrate:docs/a.txt'));
   assert.ok(calls.includes('open:docs/a.txt'));
+  assert.ok(calls.includes('syncScope:docs'), 'syncFolder must dispatch the selected path to the scoped job service');
+  assert.ok(!calls.includes('sync'), 'syncFolder must never fall back to a global sync');
 
   // Path traversal rejected in fileContextAction
   await assert.rejects(

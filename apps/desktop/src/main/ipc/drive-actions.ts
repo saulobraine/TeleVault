@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Engine } from '../../engine';
 import type { DriveTargetOpener } from '../drive-target-opener';
+import { normalizeContextPath } from '../../cfapi/context-actions';
 
 export type FileContextActionName =
   | 'pin'
@@ -16,6 +17,9 @@ export type FileContextActionName =
 export interface DriveActionsContext {
   engine: Engine;
   driveOpener: DriveTargetOpener;
+  bootstrap?: {
+    getCfApiRuntime(): { syncDriveScope(relPath: string): Promise<Record<string, unknown>> } | null;
+  };
 }
 
 const VALID_ACTIONS = new Set<FileContextActionName>([
@@ -29,23 +33,7 @@ const VALID_ACTIONS = new Set<FileContextActionName>([
 
 /** Validates and normalizes a SyncRoot/Drive relative path, rejecting any traversal or OS prefix. */
 export function normalizeSafeRelativePath(rawPath: unknown): string {
-  if (typeof rawPath !== 'string') {
-    throw new Error('Caminho inválido.');
-  }
-  if (rawPath.includes('\0') || rawPath.includes(':') || rawPath.startsWith('\\\\') || rawPath.startsWith('//')) {
-    throw new Error('Caminho fora do SyncRoot.');
-  }
-  const trimmed = rawPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-  if (!trimmed) {
-    throw new Error('Caminho vazio.');
-  }
-  const segments = trimmed.split('/');
-  for (const seg of segments) {
-    if (!seg || seg === '.' || seg === '..') {
-      throw new Error('Caminho contém segmento inválido.');
-    }
-  }
-  return segments.join('/');
+  return normalizeContextPath(rawPath);
 }
 
 /** Dehydrates clean unpinned placeholders in CFAPI mode, or clears previews in rclone mode. */
@@ -94,14 +82,15 @@ export async function handleFileContextAction(
     if (!nativeMount?.running || typeof nativeMount.performFileAction !== 'function') {
       throw new Error('Ação disponível apenas no modo nativo (CFAPI).');
     }
-    return nativeMount.performFileAction(action, relPath);
+    return { ...await nativeMount.performFileAction(action, relPath) };
   }
 
   if (action === 'syncFolder') {
-    if (typeof ctx.engine.sincronizar === 'function') {
-      await ctx.engine.sincronizar();
+    const runtime = ctx.bootstrap?.getCfApiRuntime();
+    if (!runtime) {
+      throw new Error('Sincronização por pasta disponível apenas quando a pasta Cloud Files está conectada.');
     }
-    return { ok: true, action, path: relPath };
+    return runtime.syncDriveScope(relPath);
   }
 
   if (action === 'verifyHash') {

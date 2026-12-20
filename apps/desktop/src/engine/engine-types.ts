@@ -68,6 +68,28 @@ export interface NvmeCacheFileEntry {
   inSync: boolean;
 }
 
+/** Structured error returned by a context-menu operation. */
+export interface ContextActionError {
+  path?: string;
+  code?: string;
+  message: string;
+}
+
+/** Backward-compatible result contract shared by context action handlers. */
+export interface ContextActionResult {
+  ok: boolean;
+  accepted?: boolean;
+  action: string;
+  path: string;
+  itemType?: 'file' | 'dir';
+  processedCount?: number;
+  successCount?: number;
+  skippedCount?: number;
+  failedCount?: number;
+  errors?: Array<string | ContextActionError>;
+  operationId?: string;
+}
+
 /** Native Cloud Files runtime controller injected by the main process. */
 export interface NativeMountController {
   readonly running: boolean;
@@ -84,7 +106,9 @@ export interface NativeMountController {
     hydratedFiles: NvmeCacheFileEntry[];
   }>;
   clearCache?(): Promise<{ evictedCount: number; freedBytes: number; mode?: string }>;
-  performFileAction?(action: 'pin' | 'dehydrate' | 'syncFolder', relPath: string): Promise<{ ok: boolean; action: string; path: string }>;
+  performFileAction?(action: 'pin' | 'dehydrate' | 'syncFolder', relPath: string): Promise<ContextActionResult & {
+    dehydratedCount?: number;
+  }>;
   status?(): { running?: boolean; pendingOps?: number };
 }
 

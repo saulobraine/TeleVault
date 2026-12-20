@@ -1,0 +1,411 @@
+# Plano mestre — Cobertura completa dos comandos de contexto
+
+## Objetivo
+
+Garantir que **todos os comandos apresentados nos menus de contexto do TeleVault** funcionem de forma consistente para arquivos e pastas, tanto no menu nativo do Windows Explorer (Shell Extension) quanto no menu de contexto interno da aplicação.
+
+O plano preserva os IDs e contratos públicos já existentes sempre que possível, corrige divergências entre menus e camadas, e define comportamento explícito para seleção de arquivos, pastas, árvores aninhadas, estados pendentes e falhas parciais.
+
+## Contexto e inventário confirmado
+
+### A. Menu nativo do Windows Explorer
+
+A Shell Extension expõe os quatro comandos abaixo. Os IDs são contratos estáveis e não devem ser renomeados:
+
+| ID/comando | Rótulo | Intenção |
+|---|---|---|
+| `pin` | Sempre manter neste dispositivo | Fixar e hidratar o item selecionado |
+| `unpin` | Liberar espaço | Desafixar e desidratar conteúdo sincronizado |
+| `sync` | Sincronizar agora | Solicitar reconciliação/sincronização do item |
+| `open` | Ver no TeleVault | Abrir o item correspondente na aplicação |
+
+Fluxo atual identificado:
+`Shell Extension/COM → Named Pipe → ShellSocketServer → createShellCommandHandler → CfApiRuntime/Engine`.
+
+### B. Menu de contexto interno do TeleVault
+
+O renderer `apps/desktop/renderer/modules/files-renderers.ts` contém ações adicionais. Elas também entram no escopo deste plano para evitar que o menu interno e o Explorer apresentem comportamentos divergentes:
+
+| ID/ação | Rótulo atual | Tipo de item / observação |
+|---|---|---|
+| `open` | Abrir pasta | Pasta; navegação interna |
+| `openInExplorer` | Abrir no Explorador | Arquivo/pasta; abrir localização no Windows |
+| `pin` | Manter em cache offline | Arquivo; deve suportar pasta |
+| `dehydrate` | Liberar espaço / Remover do cache local | Arquivo/pasta |
+| `syncFolder` | Sincronizar canal | Pasta; sincronização do escopo selecionado |
+| `verifyHash` | Verificar hash SHA-256 / árvore SHA-256 | Arquivo/pasta |
+| `copy` | Copiar caminho | Arquivo/pasta; operação local no renderer |
+| `deleteItem` | Excluir do cofre | Arquivo/pasta; operação destrutiva com confirmação |
+
+Observação: `open` no menu interno é navegação da aplicação; `open` no menu nativo é o comando IPC que chama `onOpenInApp`. Os dois devem convergir para a mesma intenção sem confundir seus contratos.
+
+### C. Comandos internos de infraestrutura
+
+Não são ações visíveis do menu, mas precisam ser integrados corretamente:
+- Sidecar: `hydratePlaceholder`, `dehydratePlaceholder`, `hydrateRecursive`, `dehydrateRecursive`.
+- Criação/materialização: `createPlaceholder`.
+- Estado: `getPlaceholderInfo`, atualização de estado e notificações do Explorer.
+- Lifecycle: eventos `fileClosed`, `deleteCompleted`, `renameCompleted`.
+- IPC do renderer: `pin`, `dehydrate`, `verifyHash`, `syncFolder`, `deleteItem`, `openInExplorer`.
+
+## Limites de worktree e propriedade dos arquivos
+
+- A implementação Rust (`vendor/televault-cfapi`) pertence a uma worktree diferente, conforme confirmação explícita do usuário. Não editar, testar, copiar, cherry-pickar nem incorporar alterações Rust durante este ciclo.
+- Qualquer estado Git que aparente incluir `vendor/televault-cfapi/src/placeholders.rs` deve ser tratado como discrepância de ambiente/worktree e não como autorização para trabalhar nesse código. A execução atual concentra-se no TypeScript/JavaScript e nas integrações desta worktree.
+- A validação Rust só poderá ocorrer no contexto da worktree Rust correta, em ciclo separado ou após indicação explícita do usuário.
+
+## Estado inicial conhecido
+
+- Worktree: `G:\projetos\teledrive\worktrees\televault-windows-native`.
+- Branch: `fix/windows-native-workthree`.
+- HEAD observado antes das alterações recentes: `50ddc3b`.
+- A implementação Rust já possui `hydrateRecursive` e `dehydrateRecursive`.
+- O handler nativo já reconhece `pin`, `unpin`, `sync` e `open`.
+- Antes deste plano, `pin` e `unpin` eram essencialmente tratados como operações de arquivo no runtime; `sync` encaminhava `fileClosed` mesmo quando o item podia ser uma pasta.
+- A tentativa anterior de ligar desidratação recursiva alterou arquivos, mas a validação ficou inconclusiva por timeout da ferramenta. Tratar as alterações como **não validadas** e revisar o diff antes de continuar.
+- Não presumir que o estado atual do Git continua limpo; revalidar branch, HEAD e working tree antes de editar.
+
+## Princípios obrigatórios
+
+1. **Contrato único por intenção:** menus diferentes podem ter IDs diferentes, mas devem chamar serviços de domínio comuns.
+2. **Arquivo e pasta são casos distintos:** toda ação deve classificar o alvo de forma segura, sem depender exclusivamente de o diretório já estar materializado.
+3. **Recursividade explícita:** ações aplicáveis a árvores devem percorrer subpastas em profundidade, incluindo níveis arbitrários.
+4. **Segurança de dados:** nunca remover ou desidratar alterações locais ainda não sincronizadas.
+5. **Confinamento:** caminhos devem permanecer dentro da SyncRoot; rejeitar traversal, caminhos absolutos, symlinks/reparse points e junctions que escapem do escopo.
+6. **Falha parcial é visível:** não converter erro parcial em sucesso integral; retornar contagens e erros por item.
+7. **Idempotência:** repetir uma ação não pode corromper estado nem duplicar uploads/deletes.
+8. **Concorrência controlada:** ações concorrentes sobre caminhos iguais ou ancestrais/descendentes devem ser serializadas ou rejeitadas com estado ocupado.
+9. **Observabilidade:** registrar início, fim, duração, caminho, contagens e falhas, sem registrar conteúdo sensível.
+10. **Compatibilidade:** preservar IDs de menu, Named Pipe protocol e ações existentes; qualquer evolução de schema deve ser retrocompatível.
+
+## Matriz funcional — menu nativo do Explorer
+
+| ID | Arquivo | Pasta | Regra de implementação | Estado |
+|---|---|---|---|---|
+| `pin` | `hydratePlaceholder` | `hydrateRecursive` | Materializar alvo, fixar diretórios e hidratar arquivos em toda a árvore | [ ] |
+| `unpin` | `dehydratePlaceholder` | `dehydrateRecursive` | Desafixar; desidratar somente arquivos elegíveis/sincronizados | [ ] |
+| `sync` | Reconciliação do arquivo | Reconciliação recursiva da pasta | Não simular fechamento de arquivo para diretório; usar serviço de sync por escopo | [ ] |
+| `open` | Abrir/selecionar arquivo na aplicação | Navegar para pasta na aplicação | Resolver caminho canônico e manter destino/seleção | [ ] |
+
+### Contrato esperado por ação
+
+#### 1. `pin` — Sempre manter neste dispositivo
+- Arquivo: materializar placeholder, enviar `hydratePlaceholder`, confirmar estado pinned.
+- Pasta: materializar placeholder raiz, enviar `hydrateRecursive`; incluir todos os descendentes elegíveis e níveis arbitrários.
+- Diretórios devem receber pin state antes/de acordo com a ordem exigida pela CfAPI.
+- Retornar `hydratedCount`, `skippedCount`, `errors[]` e `ok`.
+- Se um arquivo falhar, continuar os demais quando seguro e informar resultado parcial.
+- Não marcar pasta inteira como pinned se houver falha semântica que impeça garantir o estado agregado.
+
+#### 2. `unpin` — Liberar espaço
+- Arquivo: manter `dehydratePlaceholder`.
+- Pasta: enviar `dehydrateRecursive`.
+- Só desidratar arquivos limpos e sincronizados (`IN_SYNC`).
+- Arquivos pendentes, em conflito, em upload ou com alterações locais devem ser preservados e contados como ignorados.
+- Retornar `dehydratedCount`, `skippedCount`, `errors[]` e `ok`.
+- Não atualizar FolderStatus para online-only se o sidecar não confirmar o estado correspondente.
+
+#### 3. `sync` — Sincronizar agora
+- Arquivo: solicitar reconciliação/sync do arquivo selecionado, respeitando o estado de placeholder e o journal.
+- Pasta: percorrer o escopo da pasta e solicitar reconciliação de seus descendentes; não disparar um único evento `fileClosed` apontando para um diretório.
+- Reutilizar lifecycle/sync jobs existentes sempre que possível; não criar um segundo mecanismo de upload.
+- Evitar sync global do vault quando o usuário selecionou somente um arquivo/pasta, salvo se a arquitetura provar que o backend só suporta sync global; nesse caso, documentar e apresentar resultado explícito.
+- Não baixar/hidratar arquivos apenas porque o usuário pediu sincronização, salvo se a política de sync atual exigir isso.
+- Retornar itens examinados, sincronizados, sem alteração, ignorados e falhos.
+- Distinguir operação aceita/enfileirada de operação efetivamente concluída.
+
+#### 4. `open` — Ver no TeleVault
+- Arquivo: abrir o arquivo ou sua visualização correspondente no TeleVault.
+- Pasta: navegar para a pasta, expandir ancestrais e selecionar o diretório correto.
+- Resolver caminhos com separadores Windows/Unix e codificação Unicode sem alterar o nome real.
+- Se a aplicação estiver fechada, abrir/ativar a janela e só então executar a navegação.
+- Se o item não existir mais no índice, retornar erro recuperável e atualizar a listagem.
+- Não hidratar conteúdo apenas para navegar/abrir a referência do item.
+
+## Matriz funcional — menu de contexto interno
+
+| Ação | Arquivo | Pasta | Critério de aceite | Estado |
+|---|---|---|---|---|
+| `open` | Abrir/selecionar arquivo conforme UX existente | Navegar para pasta | Não confundir navegação com abertura de conteúdo | [ ] |
+| `openInExplorer` | Selecionar arquivo no Explorer | Abrir pasta no Explorer | Caminho existe/é resolvido; falha apresentada ao usuário | [ ] |
+| `pin` | Hidratar arquivo | Hidratar recursivamente | Mesmo serviço usado pelo comando nativo `pin` | [ ] |
+| `dehydrate` | Desidratar arquivo | Desidratar recursivamente | Mesmo serviço usado pelo comando nativo `unpin` | [ ] |
+| `syncFolder` | Definir comportamento de sync do arquivo ou ocultar ação se não aplicável | Sincronizar escopo da pasta | Não executar sync global silenciosamente | [ ] |
+| `verifyHash` | Verificar hash do arquivo | Verificar árvore inteira recursivamente | Relatório com verificados, divergentes, ausentes e erros | [ ] |
+| `copy` | Copiar caminho de exibição/canônico conforme rótulo | Copiar caminho da pasta | Clipboard contém caminho correto; feedback de sucesso/erro | [ ] |
+| `deleteItem` | Excluir arquivo | Excluir árvore da pasta | Confirmação, política de descendentes e resultado parcial/rollback definidos | [ ] |
+
+### Regras especiais para ações internas
+
+- `verifyHash`: preservar algoritmo SHA-256 e formato atual; para pasta, verificar toda a árvore de forma determinística. Não confundir hash do índice/manifesto com hash de conteúdo se forem métricas diferentes.
+- `deleteItem`: operação destrutiva. Exigir confirmação clara para pasta não vazia, contabilizar descendentes, tratar falhas de Telegram/índice/placeholder e não deixar estado divergente. Definir explicitamente se exclusão é permanente ou vai para lixeira conforme o comportamento já suportado.
+- `copy`: não requer sidecar; validar apenas que o texto copiado corresponde ao caminho escolhido e que o feedback é acessível.
+- `openInExplorer`: deve funcionar para arquivos e pastas e tratar caminhos não materializados/indisponíveis sem criar conteúdo local indevidamente.
+- Ações sem semântica válida para determinado tipo de item devem ser ocultadas ou desabilitadas com motivo; nunca podem executar um fallback perigoso.
+
+## Contrato de resposta comum
+
+Criar/normalizar um contrato de resultado para operações de contexto, compatível com respostas atuais:
+
+- `ok: boolean` — sucesso integral, não apenas comando recebido.
+- `accepted?: boolean` — operação enfileirada/aceita, quando aplicável.
+- `action: string`.
+- `path: string` — caminho relativo canônico.
+- `itemType?: 'file' | 'dir'`.
+- `processedCount?: number`.
+- `successCount?: number`.
+- `skippedCount?: number`.
+- `failedCount?: number`.
+- `errors?: Array<{ path?: string; code?: string; message: string }>`.
+- `operationId?: string` para operações longas/progressivas.
+
+Requisitos:
+- Não quebrar consumidores antigos sem migração coordenada.
+- Validar payloads recebidos pelo Named Pipe/IPC.
+- Limitar tamanho de listas de erros e mensagens.
+- Nunca retornar paths absolutos fora da SyncRoot.
+- Propagar erro de RPC; não usar `.catch(() => {})` para esconder falhas de ação solicitada pelo usuário.
+
+## Arquitetura-alvo
+
+```text
+Windows Explorer Shell Extension
+  └─ COM command (pin | unpin | sync | open)
+      └─ Named Pipe (ShellSocketServer)
+          └─ ShellCommandHandler
+              └─ ContextActionService (domínio único)
+                  ├─ PathResolver / ItemClassifier
+                  ├─ PinService
+                  │   ├─ hydratePlaceholder
+                  │   └─ hydrateRecursive
+                  ├─ DehydrateService
+                  │   ├─ dehydratePlaceholder
+                  │   └─ dehydrateRecursive
+                  ├─ SyncScopeService
+                  │   ├─ syncFile
+                  │   └─ syncTree
+                  └─ OpenInAppService
+
+Renderer context menu
+  └─ IPC actions
+      └─ mesmos serviços de domínio sempre que aplicável
+          ├─ verifyHash
+          ├─ deleteItem
+          ├─ copy (renderer/local)
+          └─ openInExplorer
+```
+
+Não é obrigatório criar uma classe com esse nome se a arquitetura existente já oferecer uma composição equivalente. O requisito é centralizar semântica e evitar implementações duplicadas.
+
+## Segurança e integridade
+
+- Normalizar caminhos relativos uma única vez e rejeitar `..`, prefixos de unidade, UNC, NUL, caminhos absolutos e nomes inválidos.
+- Confirmar que o caminho resolvido permanece dentro da SyncRoot após canonicalização.
+- Não seguir symlinks, junctions ou reparse points durante operações recursivas; não permitir que a raiz selecionada seja um reparse point.
+- Evitar TOCTOU: revalidar o alvo ao abrir handles e antes de operações destrutivas.
+- Para diretórios, percorrer com pilha/iterador sem limite artificial de profundidade; aplicar limites operacionais configuráveis para quantidade/tempo, sem truncar silenciosamente.
+- Arquivos em estado não sincronizado nunca podem ser desidratados.
+- Exclusões devem ter política explícita para falhas parciais e atualização do índice.
+- Serializar ações sobre caminhos sobrepostos (ex.: pin em pasta e dehydrate em subarquivo).
+- Cancelamento, se suportado, deve parar novas operações sem deixar estado de pin incoerente.
+
+## Checklist de implementação por etapa
+
+### E0 — Baseline e auditoria
+- [x] Confirmar worktree, branch e HEAD: `fix/windows-native-workthree`, `50ddc3b3eaefdab94594e1f384888c1342155607`.
+- [x] Registrar working tree existente: alterações em `engine-types.ts`, `cfapi-runtime.ts`, `cfapi-runtime-wiring.test.js`, estado reportado em `vendor/televault-cfapi/src/placeholders.rs` e diretório `plans/`. Não descartar nem reverter alterações.
+- [x] Revisar alterações TypeScript/JavaScript não validadas. A lógica de desidratação recursiva está no TS, mas os testes executam o JS correspondente e ainda observam o fluxo antigo.
+- [x] Mapear menu nativo, menu interno, IDs, labels e callbacks reais.
+- [x] Documentar contratos atuais de IPC, Named Pipe, sidecar, lifecycle, index e sync jobs.
+- [ ] Auditar Rust: fora do escopo desta worktree; o usuário confirmou que a implementação Rust pertence a outra worktree. Não tocar nem validar aqui.
+- [x] Definir comportamento arquivo/pasta esperado no plano; gaps observados foram registrados abaixo.
+
+#### Evidências E0
+- `git status --short --branch`: branch e alterações acima.
+- `git rev-parse HEAD`: `50ddc3b3eaefdab94594e1f384888c1342155607`.
+- `git diff --check`: sem erros de whitespace.
+- `git diff --ignore-space-at-eol --numstat`: alterações funcionais identificadas; os diffs grandes de testes/Rust incluem normalização de finais de linha. Rust não será manipulado nesta worktree.
+- Teste executado: `node --test tests/cfapi-runtime-wiring.test.js tests/cfapi-shell-command-handler.test.js tests/stitch-backend-ipc.test.js` em `apps/desktop`: 21 aprovados, 2 falharam. Os dois testes novos de desidratação falham porque o módulo JS carregado pelos testes ainda chama `dehydratePlaceholder` em vez de `dehydrateRecursive`.
+- TypeScript: `npm run check` não produziu saída verificável nesta sessão; invocação direta de `tsc` não foi possível porque `apps/desktop/node_modules/typescript` não está presente. Check de tipos permanece pendente, não aprovado.
+- Arquitetura observada:
+  - Explorer: `ShellSocketServer` valida comandos `pin|unpin|sync|open`; handler mapeia pin/unpin para runtime, sync para `fileClosed` e open para navegação na aplicação.
+  - Renderer: ações definidas em `files-renderers.ts`; execução em `files-view.ts`; IPC em `main/ipc/drive-actions.ts`.
+  - `syncFolder` chama `engine.sincronizar()` global.
+  - `verifyHash` chama `verificarIntegridade()` global sem escopo.
+  - `deleteDriveItem` remove índice antes de confirmar operação remota e ignora erro de `performFileAction('syncFolder')`.
+  - `openInExplorer` no handler IPC chama `openDriveFolder` ou retorna um caminho resolvido; confirmar integração real do opener na próxima auditoria.
+  - `pin` no runtime ainda chama `hydratePlaceholder` sem classificação de diretório.
+- Decisão: seguir com E1 no TypeScript/JavaScript desta worktree; manter Rust explicitamente fora do escopo.
+
+### E1 — Contratos e serviços comuns
+- [x] Definir resultado tipado comum e erros estruturados (compatibilidade preservada para mensagens antigas em `errors[]`).
+- [x] Criar/reutilizar classificador de item que funcione para placeholders materializados e não materializados (índice autoritativo; fallback por `lstat`; symlink final rejeitado).
+- [x] Centralizar normalização e validação de caminho em `src/cfapi/context-actions`; IPC e runtime usam o mesmo contrato.
+- [x] Definir política de locks/concorrência para caminhos sobrepostos; operações iguais/ancestrais/descendentes são serializadas e caminhos disjuntos podem prosseguir.
+- [x] Garantir compatibilidade de protocolo com a Shell Extension instalada; IDs e payloads públicos do Named Pipe não foram alterados e os testes do handler permanecem aprovados.
+
+#### Evidências E1
+- Novos arquivos: `src/cfapi/context-actions.ts` e `.js`; testes: `tests/context-actions.test.js`.
+- Integrações: `src/main/ipc/drive-actions.ts/.js` usa normalização compartilhada; `src/main/cfapi-runtime.ts/.js` usa classificador e lock por caminho.
+- Contrato: `ContextActionResult` e `ContextActionError` definidos em `src/engine/engine-types.ts`; runtime tipado com o contrato comum.
+- Comando: `node --test tests/context-actions.test.js tests/cfapi-runtime-wiring.test.js tests/cfapi-shell-command-handler.test.js tests/stitch-backend-ipc.test.js` — **26 aprovados, 0 falhas**.
+- Sintaxe JS: `node --check` nos três módulos alterados — aprovado.
+- TypeScript typecheck: **pendente**. O ambiente desta worktree não expõe `apps/desktop/node_modules/typescript/bin/tsc`; a tentativa anterior de `npm run check` executou no workspace raiz e não forneceu evidência válida. Não declarar compilação TypeScript aprovada.
+- Rust continua fora do escopo desta worktree.
+
+### E2 — Pin recursivo
+- [x] Ligar comando `pin` a `hydrateRecursive` para pastas no runtime TypeScript/JavaScript.
+- [x] Manter `hydratePlaceholder` para arquivos.
+- [x] Materializar a raiz/placeholder selecionado antes da operação, sem hidratar a árvore via materialização local.
+- [x] Corrigir retorno de contagens, ignorados e falhas parciais usando `hydratedCount`, `skippedCount` e `errors[]`.
+- [x] Atualizar FolderStatus para `pinned` somente após confirmação recursiva sem erros.
+- [ ] Confirmar o contrato real do sidecar e a implementação Rust na worktree Rust correta; não validado neste escopo.
+- [x] Garantir que a ação esteja visível no menu interno para pastas; o ID `pin` segue o mesmo `fileContextAction`/`performFileAction` do runtime.
+
+#### Evidências E2 (implementação TypeScript/JavaScript)
+- `CfApiRuntime.performFileAction('pin', path)` classifica o alvo; arquivos usam `hydratePlaceholder`, diretórios usam `hydrateRecursive`.
+- Resposta recursiva sem confirmação (`hydratedRecursive !== true`) falha explicitamente.
+- Erros parciais mantêm `ok: false`; diretório não recebe estado agregado `pinned` se houver erro.
+- Testes adicionados: pin recursivo confirmado e pin parcial sem falso estado agregado.
+- Comando direcionado da E1/E2: 29 testes aprovados, 0 falhas; `node --check` dos módulos JS aprovados. Teste de regressão confirma a opção `pin` no menu de pastas.
+- Limitação: testes usam resposta simulada do sidecar; a verificação do binário Rust real pertence à worktree Rust e permanece pendente.
+
+### E3 — Unpin/desidratação recursiva
+- [x] Ligar comando `unpin` a `dehydrateRecursive` para pastas no runtime TypeScript/JavaScript.
+- [x] Manter `dehydratePlaceholder` para arquivos.
+- [ ] Confirmar no sidecar real que arquivos não sincronizados/conflitantes são preservados (Rust está em outra worktree).
+- [x] Fortalecer a validação do alvo: classificador rejeita symlink/junction no alvo e nos ancestrais materializados.
+- [ ] Validar traversal interno do sidecar contra symlinks/reparse points/junctions na worktree Rust.
+- [x] Propagar contagens, ignorados e erros parciais da resposta recursiva.
+- [x] Reutilizar a mesma implementação no menu interno para pastas e arquivos.
+
+#### Evidências E3 (camada TypeScript/JavaScript)
+- A ação de pasta envia `dehydrateRecursive` e exige `dehydratedRecursive === true`; arquivo usa `dehydratePlaceholder`.
+- `ok` permanece falso quando o sidecar reporta erros; FolderStatus só é atualizado para arquivo após confirmação.
+- Classificador verifica a raiz e cada ancestral existente com `lstat`; não confia apenas no índice quando encontra symlink/junction.
+- Testes direcionados: 29 aprovados, 0 falhas; sintaxe JS aprovada.
+- Limite: preservação de estado não sincronizado e traversal recursivo interno dependem do sidecar Rust e não podem ser validados nesta worktree.
+
+### E4 — Sincronização por escopo
+- [x] Definir semântica distinta: arquivo usa lifecycle `fileClosed`; pasta usa jobs bidirecionais por escopo.
+- [x] Não emitir `fileClosed` para diretórios; o handler nativo classifica o item antes de despachar.
+- [x] Reutilizar `SyncJobService`, preview, revisão do plano, start e polling de status.
+- [x] Fazer sync de pasta incluir descendentes por meio do planner com `scope.kind='selected'` e o caminho da pasta.
+- [x] Evitar sincronização global; renderer e IPC falham fechado se a integração de escopo não estiver disponível.
+- [x] Reportar estados busy/started/completed/partial/failed e impedir que `ok:false` seja apresentado como sucesso.
+- [ ] Validar em Windows Explorer real os overlays/notificações durante e após jobs; teste de integração visual permanece pendente.
+- [x] Serializar sync por pasta com o mesmo lock de caminhos usado por pin/desidratação.
+- [x] Rejeitar caminho que não classifique como pasta antes de gerar qualquer plano.
+
+#### Evidências E4
+- `node --test tests/cfapi-sync-job-ipc.test.js tests/stitch-backend-ipc.test.js tests/cfapi-runtime-wiring.test.js tests/cfapi-shell-command-handler.test.js tests/context-actions.test.js` — **47 aprovados, 0 falhas**.
+- Cobertura adicional: sync nativo diferencia arquivo/pasta; diretório nunca gera `fileClosed`; sync por pasta rejeita arquivos; caminhos selecionados são executados nas duas direções com `hydrate:false`; conflitos permanecem como resultado parcial; renderer apresenta falha e não recai em sync global.
+- `npm run check` — aprovado (TypeScript main e renderer); um erro de tipo no retorno do handler foi corrigido antes da aprovação.
+- `npm run compile` — aprovado; JavaScript gerado a partir das fontes TypeScript.
+- `node --check` nos módulos JavaScript gerados/alterados — aprovado.
+- `git diff --check` — aprovado.
+- Teste real da Shell Extension/Explorer e validação visual dos overlays permanecem pendentes.
+- Rust continua fora do escopo desta worktree.
+
+### E5 — Navegação e abertura
+- [ ] Garantir comando nativo `open` para arquivo e pasta.
+- [ ] Garantir menu interno `open` e `openInExplorer` para tipos aplicáveis.
+- [ ] Ativar janela do TeleVault antes de navegar.
+- [ ] Expandir ancestrais e selecionar item quando necessário.
+- [ ] Tratar item removido/renomeado e caminhos Unicode/longos.
+- [ ] Não hidratar arquivos só para abrir referência/navegar.
+
+### E6 — Ações complementares do menu interno
+- [ ] `verifyHash` em arquivo.
+- [ ] `verifyHash` recursivo em pasta.
+- [ ] `copy` com caminho correto para arquivo e pasta.
+- [ ] `deleteItem` em arquivo com confirmação e consistência.
+- [ ] `deleteItem` em pasta com confirmação, política recursiva e recuperação de falhas.
+- [ ] Validar/ocultar ações incompatíveis com tipo de item.
+
+### E7 — Integração de menus e UX
+- [ ] Preservar IDs nativos `pin`, `unpin`, `sync`, `open`.
+- [ ] Unificar handlers de domínio entre Explorer e renderer.
+- [ ] Corrigir labels divergentes (`Remover do cache local` vs `Liberar espaço`) sem alterar IDs.
+- [ ] Apresentar sucesso, sucesso parcial, ignorados, falhas e operação em andamento.
+- [ ] Impedir duplo clique/duplicação de operação e oferecer estado ocupado.
+- [ ] Garantir acessibilidade, mensagens localizadas e feedback consistente.
+
+### E8 — Testes e validação
+- [ ] Testes unitários de cada handler e serviço.
+- [ ] Testes de arquivo, pasta vazia, pasta aninhada e árvore profunda.
+- [ ] Testes com arquivos sincronizados, pendentes, conflitantes e em upload.
+- [ ] Testes de falha parcial e falha total do sidecar.
+- [ ] Testes de caminho traversal, symlink, junction/reparse point e TOCTOU.
+- [ ] Testes de concorrência entre operações em caminhos sobrepostos.
+- [ ] Testes do protocolo Named Pipe: comando válido, inválido, path inválido, timeout e desconexão.
+- [ ] Testes IPC do menu interno para todas as ações.
+- [ ] Testes de regressão para os IDs e rótulos do menu nativo.
+- [ ] TypeScript typecheck.
+- [ ] Testes Node direcionados e suíte desktop completa.
+- [ ] `cargo fmt --check`, `cargo test` e build Rust para Windows.
+- [ ] Build/package desktop.
+- [ ] QA automatizado do repositório.
+- [ ] Teste real em Windows Explorer: arquivo e pasta em todos os quatro comandos.
+- [ ] Teste real do menu interno para todas as ações.
+- [ ] Verificar logs, estado de sync, overlays e conteúdo no Telegram após operações.
+
+### E9 — Revisão final
+- [ ] Revisar diff completo e remover código morto.
+- [ ] Confirmar ausência de alterações fora do escopo.
+- [ ] Atualizar todos os checklists com evidências/comandos/resultados.
+- [ ] Registrar limitações conhecidas e riscos residuais.
+- [ ] Confirmar working tree e branch.
+- [ ] Não fazer commit/push/PR/deploy sem autorização explícita.
+
+## Critérios globais de aceite
+
+A implementação só será considerada concluída quando:
+
+1. Os quatro comandos nativos `pin`, `unpin`, `sync` e `open` funcionarem para arquivo e pasta.
+2. Todas as ações aplicáveis do menu interno funcionarem para arquivo e pasta, com ações incompatíveis ocultadas/desabilitadas corretamente.
+3. Operações recursivas alcançarem todos os níveis da árvore sem escapar da SyncRoot.
+4. Nenhum arquivo pendente ou conflitante for perdido por pin/unpin/sync/delete.
+5. Erros e resultados parciais forem reportados sem falso sucesso.
+6. Menus nativo e interno compartilharem a mesma semântica de domínio.
+7. Testes automatizados, build e validação real no Explorer forem aprovados.
+8. Checklists e evidências estiverem completos.
+
+## Fora do escopo desta entrega
+
+- Share Handler, Copy Hook e Search Handler do Windows Shell, que são extensões COM distintas e não são comandos atuais do menu.
+- Novos comandos/IDs visíveis no Explorer.
+- Alterações cosméticas amplas na Shell Extension.
+- Commit, push, PR, merge ou deploy sem autorização.
+
+## Riscos e mitigação
+
+| Risco | Mitigação |
+|---|---|
+| Índice não contém item ou está desatualizado | Classificar com índice + metadados/CFAPI e falhar de forma segura se ambíguo |
+| Pasta ainda não materializada | Criar somente placeholders necessários antes da ação |
+| Arquivos não sincronizados na árvore | Preservar e reportar como ignorados |
+| Operações recursivas longas | Progresso, contagens, cancelamento seguro e limites explícitos |
+| Sync de pasta dispara upload indevido | Usar serviço de reconciliação por escopo e respeitar journal/estados |
+| Exclusão parcial deixa índice divergente | Definir ordem, compensação/reconciliação e relatório por item |
+| Menus duplicam regras | Serviços comuns e testes de contrato compartilhados |
+| Shell Extension e app fora de versão | Protocolo retrocompatível e validação de versão/capacidade |
+
+## Evidências de execução
+
+| Etapa | Comando/teste | Resultado | Evidência |
+|---|---|---|---|
+| Baseline | Git status/branch/HEAD | Pendente | — |
+| TypeScript | Check do desktop | Pendente | — |
+| Unit/integration | Testes de contexto e IPC | Pendente | — |
+| Rust | fmt/test/build Windows | Pendente | — |
+| Package | Build/package desktop | Pendente | — |
+| QA | QA do repositório | Pendente | — |
+| Explorer | Teste manual dos quatro comandos em arquivo/pasta | Pendente | — |
+| Renderer | Teste manual de todas as ações internas | Pendente | — |
+
+## Estado atual do plano
+
+- Estado: **Planejamento ampliado; implementação e validação ainda não concluídas**.
+- Próxima etapa: E0 — baseline/auditoria das alterações já feitas.
+- Commit: não autorizado/não realizado.

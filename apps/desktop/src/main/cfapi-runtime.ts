@@ -4,6 +4,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { Engine } from '../engine';
+import type { ContextActionResult } from '../engine/engine-types';
 import type { IndexNode, IndexJson } from '../index-store';
 import { indexNodeVersionToken } from '../index-store/version';
 import { CfApiManager } from '../cfapi';
@@ -28,6 +29,7 @@ import { FolderStatusAggregator } from '../cfapi/folder-status';
 import { CacheQuotaEvictor } from '../cfapi/cache-evictor';
 import { NavigationPaneHelper, deriveNamespaceClsid } from '../cfapi/navigation-pane';
 import { ShellSocketServer } from '../cfapi/shell-socket-server';
+import { classifyContextItem, ContextPathLock, normalizeContextPath } from '../cfapi/context-actions';
 import { createShellCommandHandler } from '../cfapi/shell-command-handler';
 import { ThumbnailService, resolveLocalThumbnailPath } from './thumbnail-service';
 import * as brand from '../brand';
@@ -126,6 +128,7 @@ export class CfApiRuntime {
   private _periodicBaselineSeeded = false;
   private _bootDiscoveryPromise: Promise<void> | null = null;
   private _reclaimInFlight: Promise<void> | null = null;
+  private readonly _contextPathLock = new ContextPathLock();
 
   constructor(engine: Engine, cfg: CfApiRuntimeConfig) {
     this._engine = engine;
@@ -170,20 +173,74 @@ export class CfApiRuntime {
   async performFileAction(
     action: 'pin' | 'dehydrate' | 'syncFolder',
     relPath: string,
-  ): Promise<{ ok: boolean; action: string; path: string }> {
+  ): Promise<ContextActionResult & { dehydratedCount?: number }> {
     if (!this._manager) {
       throw new Error('Sidecar CFAPI não está ativo.');
     }
-    const cleanPath = normalizeRelPath(relPath);
+    const cleanPath = normalizeContextPath(relPath);
+    return this._contextPathLock.run(cleanPath, async () => {
     const send = (cmd: Record<string, unknown>) => this._manager!.sendCommand(cmd);
     if (action === 'pin') {
+      const itemType = classifyContextItem(this._cfg.syncRootPath, cleanPath, this._engine.index);
       await ensurePlaceholderMaterialized(this._cfg.syncRootPath, cleanPath, this._engine.index, send);
+      if (itemType === 'dir') {
+        const response = await send({ action: 'hydrateRecursive', path: cleanPath }) as {
+          hydratedRecursive?: boolean;
+          hydratedCount?: number;
+          skippedCount?: number;
+          errors?: unknown;
+        };
+        if (response?.hydratedRecursive !== true) {
+          throw new Error('O sidecar não confirmou a hidratação recursiva da pasta.');
+        }
+        const errors = Array.isArray(response.errors)
+          ? response.errors.filter((item): item is string => typeof item === 'string')
+          : [];
+        if (errors.length === 0) this._folderStatus?.setFileState(cleanPath, 'pinned');
+        return {
+          ok: errors.length === 0,
+          action,
+          path: cleanPath,
+          itemType,
+          processedCount: Math.max(0, Number(response.hydratedCount) || 0) + Math.max(0, Number(response.skippedCount) || 0),
+          successCount: Math.max(0, Number(response.hydratedCount) || 0),
+          skippedCount: Math.max(0, Number(response.skippedCount) || 0),
+          failedCount: errors.length,
+          errors,
+        };
+      }
       await send({ action: 'hydratePlaceholder', path: cleanPath });
       this._folderStatus?.setFileState(cleanPath, 'pinned');
-      return { ok: true, action, path: cleanPath };
+      return { ok: true, action, path: cleanPath, itemType };
     }
     if (action === 'dehydrate') {
+      const itemType = classifyContextItem(this._cfg.syncRootPath, cleanPath, this._engine.index);
+      const isDirectory = itemType === 'dir';
+
       await ensurePlaceholderMaterialized(this._cfg.syncRootPath, cleanPath, this._engine.index, send);
+      if (isDirectory) {
+        const response = await send({ action: 'dehydrateRecursive', path: cleanPath }) as {
+          dehydratedRecursive?: boolean;
+          dehydratedCount?: number;
+          skippedCount?: number;
+          errors?: unknown;
+        };
+        if (response?.dehydratedRecursive !== true) {
+          throw new Error('O sidecar não confirmou a desidratação recursiva da pasta.');
+        }
+        const errors = Array.isArray(response.errors)
+          ? response.errors.filter((item): item is string => typeof item === 'string')
+          : [];
+        return {
+          ok: errors.length === 0,
+          action,
+          path: cleanPath,
+          dehydratedCount: Math.max(0, Number(response.dehydratedCount) || 0),
+          skippedCount: Math.max(0, Number(response.skippedCount) || 0),
+          errors,
+        };
+      }
+
       await send({ action: 'dehydratePlaceholder', path: cleanPath });
       this._folderStatus?.setFileState(cleanPath, 'online-only');
       return { ok: true, action, path: cleanPath };
@@ -195,7 +252,8 @@ export class CfApiRuntime {
         this._cacheEvictor,
       );
     }
-    return { ok: true, action, path: relPath };
+    return { ok: true, action, path: cleanPath };
+    });
   }
 
   async start(): Promise<boolean> {
@@ -394,6 +452,8 @@ export class CfApiRuntime {
       invokeCommand: createShellCommandHandler({
         performFileAction: (action, relPath) => this.performFileAction(action, relPath),
         forwardLifecycleEvent: (event) => this._forwardLifecycleEvent(event),
+        classifyItem: (relPath) => classifyContextItem(this._cfg.syncRootPath, normalizeContextPath(relPath), this._engine.index),
+        syncFolder: (relPath) => this.syncDriveScope(relPath),
         openInApp: async (relPath) => { await this._cfg.onOpenInApp?.(relPath); },
       }),
     });
@@ -434,6 +494,90 @@ export class CfApiRuntime {
   async startDriveSyncJob(planId: string, planRevision: number): Promise<SyncJobStartResult> {
     if (!this._running || !this._syncJobs) throw new Error('Serviço de jobs CFAPI indisponível.');
     return this._syncJobs.start(planId, planRevision);
+  }
+
+  /**
+   * Executes a bidirectional, selected-scope synchronization for a folder.
+   * Downloads create placeholders only; hydration remains an explicit user action.
+   */
+  async syncDriveScope(rawPath: string): Promise<{
+    ok: boolean;
+    action: 'syncFolder';
+    path: string;
+    directions: Array<{ direction: 'local-to-cloud' | 'cloud-to-local'; state: string; eligibleItems: number; finishedItems: number; conflicts: number; errors: number }>;
+  }> {
+    const relPath = normalizeContextPath(rawPath);
+    return this._contextPathLock.run(relPath, async () => {
+    if (classifyContextItem(this._cfg.syncRootPath, relPath, this._engine.index) !== 'dir') {
+      throw new Error('A sincronizacao por escopo requer uma pasta valida.');
+    }
+    const scope: SyncPlanRequest['scope'] = { kind: 'selected', paths: [relPath] };
+    const directions: Array<{ direction: 'local-to-cloud' | 'cloud-to-local'; state: string; eligibleItems: number; finishedItems: number; conflicts: number; errors: number }> = [];
+
+    for (const direction of ['local-to-cloud', 'cloud-to-local'] as const) {
+      const preview = await this.previewDriveSync({ direction, scope, hydrate: false });
+      if (preview.status !== 'ready') {
+        directions.push({ direction, state: 'busy', eligibleItems: 0, finishedItems: 0, conflicts: 0, errors: 0 });
+        return { ok: false, action: 'syncFolder', path: relPath, directions };
+      }
+
+      const conflicts = preview.plan.items.filter((item) => ['conflict', 'skipped-unknown', 'vanished'].includes(item.status)).length;
+      if (preview.eligibleItems === 0) {
+        directions.push({
+          direction,
+          state: conflicts > 0 ? 'partial' : 'completed',
+          eligibleItems: 0,
+          finishedItems: 0,
+          conflicts,
+          errors: 0,
+        });
+        continue;
+      }
+
+      const started = await this.startDriveSyncJob(preview.planId, preview.planRevision);
+      if (started.status !== 'started') {
+        directions.push({
+          direction,
+          state: started.status,
+          eligibleItems: preview.eligibleItems,
+          finishedItems: 0,
+          conflicts,
+          errors: started.status === 'failed' ? 1 : 0,
+        });
+        return { ok: false, action: 'syncFolder', path: relPath, directions };
+      }
+
+      let snapshot = this.getDriveSyncJob(started.jobId);
+      while (snapshot && !['cancelled', 'completed', 'partial', 'failed'].includes(snapshot.state)) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 100));
+        snapshot = this.getDriveSyncJob(started.jobId);
+      }
+      if (!snapshot) {
+        directions.push({ direction, state: 'failed', eligibleItems: preview.eligibleItems, finishedItems: 0, conflicts, errors: 1 });
+        return { ok: false, action: 'syncFolder', path: relPath, directions };
+      }
+      const itemConflicts = snapshot.items.filter((item) => ['conflict', 'skipped-unknown', 'vanished', 'hydrate-explicit-only'].includes(item.state)).length;
+      const errors = snapshot.items.filter((item) => item.state === 'failed').length + (snapshot.state === 'failed' ? 1 : 0);
+      directions.push({
+        direction,
+        state: snapshot.state,
+        eligibleItems: preview.eligibleItems,
+        finishedItems: snapshot.finishedItems,
+        conflicts: itemConflicts,
+        errors,
+      });
+      if (snapshot.state === 'cancelled' || snapshot.state === 'failed') {
+        return { ok: false, action: 'syncFolder', path: relPath, directions };
+      }
+    }
+
+    return {
+      ok: directions.every((item) => item.state === 'completed'),
+      action: 'syncFolder',
+      path: relPath,
+      directions,
+    };
+    });
   }
 
   getDriveSyncJob(jobId: string): SyncJobSnapshot | null {

@@ -5,6 +5,8 @@ import type { ShellCommandName } from './shell-socket-server';
 export interface ShellCommandHandlerDependencies {
   performFileAction: (action: 'pin' | 'dehydrate', relPath: string) => Promise<unknown>;
   forwardLifecycleEvent: (event: { event: 'fileClosed'; path: string }) => Promise<void>;
+  classifyItem?: (relPath: string) => 'file' | 'dir';
+  syncFolder?: (relPath: string) => Promise<unknown>;
   openInApp: (relPath: string) => Promise<void>;
 }
 
@@ -19,6 +21,11 @@ export function createShellCommandHandler(dependencies: ShellCommandHandlerDepen
       return;
     }
     if (command === 'sync') {
+      if (dependencies.classifyItem?.(relPath) === 'dir') {
+        if (!dependencies.syncFolder) throw new Error('Sincronizacao por pasta indisponivel.');
+        await dependencies.syncFolder(relPath);
+        return;
+      }
       await dependencies.forwardLifecycleEvent({ event: 'fileClosed', path: relPath });
       return;
     }

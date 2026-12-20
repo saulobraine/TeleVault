@@ -470,3 +470,108 @@ test('unregisterShellExtension foi removido do CfApiRuntime (sem chamadores)', (
   const source = fs.readFileSync(path.join(__dirname, '../src/main/cfapi-runtime.ts'), 'utf8');
   assert.doesNotMatch(source, /unregisterShellExtension/);
 });
+
+
+test('pin em pasta materializa a raiz e chama hidratação recursiva', async () => {
+  const temp = makeTempDir();
+  const root = path.join(temp, 'sync-root');
+  const calls = [];
+  const index = { get: (key) => key === '/docs' ? { path: '/docs', type: 'dir', mtime: 100, ctime: 90 } : null };
+  const runtime = new CfApiRuntime({ index }, { syncRootPath: root, log: () => {} });
+  runtime._manager = {
+    sendCommand: async (command) => {
+      calls.push(command);
+      if (command.action === 'hydrateRecursive') return { hydratedRecursive: true, hydratedCount: 4, skippedCount: 2, errors: [] };
+      return { ok: true };
+    },
+  };
+  const states = [];
+  runtime._folderStatus = { setFileState: (...args) => states.push(args) };
+
+  const result = await runtime.performFileAction('pin', 'docs');
+  fs.rmSync(temp, { recursive: true, force: true });
+
+  assert.deepEqual(calls.map((command) => command.action), ['createPlaceholder', 'hydrateRecursive']);
+  assert.deepEqual(result, {
+    ok: true, action: 'pin', path: 'docs', itemType: 'dir',
+    processedCount: 6, successCount: 4, skippedCount: 2, failedCount: 0, errors: [],
+  });
+  assert.deepEqual(states, [['docs', 'pinned']]);
+});
+
+test('pin parcial em pasta não marca o diretório inteiro como pinned', async () => {
+  const temp = makeTempDir();
+  const root = path.join(temp, 'sync-root');
+  const index = { get: (key) => key === '/docs' ? { path: '/docs', type: 'dir' } : null };
+  const runtime = new CfApiRuntime({ index }, { syncRootPath: root, log: () => {} });
+  runtime._manager = {
+    sendCommand: async (command) => command.action === 'hydrateRecursive'
+      ? { hydratedRecursive: true, hydratedCount: 3, skippedCount: 1, errors: ['docs/private.txt: access denied'] }
+      : { ok: true },
+  };
+  const states = [];
+  runtime._folderStatus = { setFileState: (...args) => states.push(args) };
+
+  const result = await runtime.performFileAction('pin', 'docs');
+  fs.rmSync(temp, { recursive: true, force: true });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.successCount, 3);
+  assert.equal(result.skippedCount, 1);
+  assert.equal(result.failedCount, 1);
+  assert.deepEqual(states, []);
+});
+
+test('dehydrate em pasta materializa o placeholder e chama o comando recursivo', async () => {
+  const temp = makeTempDir();
+  const root = path.join(temp, 'sync-root');
+  const calls = [];
+  const index = {
+    get: (key) => key === '/docs' ? { path: '/docs', type: 'dir', mtime: 100, ctime: 90 } : null,
+  };
+  const runtime = new CfApiRuntime({ index }, { syncRootPath: root, log: () => {} });
+  runtime._manager = {
+    sendCommand: async (command) => {
+      calls.push(command);
+      if (command.action === 'dehydrateRecursive') {
+        return { dehydratedRecursive: true, dehydratedCount: 3, skippedCount: 1, errors: [] };
+      }
+      return { ok: true };
+    },
+  };
+
+  const result = await runtime.performFileAction('dehydrate', 'docs');
+  fs.rmSync(temp, { recursive: true, force: true });
+
+  assert.deepEqual(calls.map((command) => command.action), ['createPlaceholder', 'dehydrateRecursive']);
+  assert.equal(calls[1].path, 'docs');
+  assert.deepEqual(result, {
+    ok: true,
+    action: 'dehydrate',
+    path: 'docs',
+    dehydratedCount: 3,
+    skippedCount: 1,
+    errors: [],
+  });
+});
+
+test('dehydrate em pasta não mascara erros parciais retornados pelo sidecar', async () => {
+  const temp = makeTempDir();
+  const root = path.join(temp, 'sync-root');
+  const index = {
+    get: (key) => key === '/docs' ? { path: '/docs', type: 'dir' } : null,
+  };
+  const runtime = new CfApiRuntime({ index }, { syncRootPath: root, log: () => {} });
+  runtime._manager = {
+    sendCommand: async (command) => command.action === 'dehydrateRecursive'
+      ? { dehydratedRecursive: true, dehydratedCount: 2, skippedCount: 0, errors: ['docs/b.txt: access denied'] }
+      : { ok: true },
+  };
+
+  const result = await runtime.performFileAction('dehydrate', 'docs');
+  fs.rmSync(temp, { recursive: true, force: true });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.dehydratedCount, 2);
+  assert.deepEqual(result.errors, ['docs/b.txt: access denied']);
+});

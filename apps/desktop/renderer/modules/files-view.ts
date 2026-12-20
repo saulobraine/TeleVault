@@ -1694,23 +1694,50 @@ namespace TeleVaultUI {
 
     private async _executeContextAction(entry: DriveEntry, action: string): Promise<void> {
       const payload = { action, path: entry.path, type: entry.type, name: entry.name };
+      const presentResult = (raw: unknown): void => {
+        const envelope = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+        const data = envelope.data && typeof envelope.data === 'object'
+          ? envelope.data as Record<string, unknown>
+          : envelope;
+        if (envelope.ok === false || data.ok === false) {
+          const partial = action === 'syncFolder' && Array.isArray(data.directions)
+            && data.directions.some((item) => item && typeof item === 'object'
+              && (item as Record<string, unknown>).state !== 'completed');
+          this._toast.show(partial
+            ? `Sincronização de ${entry.name} terminou com pendencias. Verifique conflitos e falhas.`
+            : `Nao foi possivel concluir a acao em ${entry.name}.`, true);
+          return;
+        }
+        const message = typeof data.message === 'string'
+          ? data.message
+          : action === 'syncFolder'
+            ? `Sincronização de ${entry.name} concluída.`
+            : `Ação ${action} aplicada em ${entry.name}.`;
+        this._showFileToast(message);
+      };
       const extraBridge = window.televault?.fileContextAction;
       if (extraBridge) {
         try {
-          const res = await extraBridge(payload);
-          this._showFileToast((res && typeof res === 'object' && 'message' in res && res.message) ? String(res.message) : `Ação ${action} aplicada em ${entry.name}.`);
+          presentResult(await extraBridge(payload));
         } catch {
           this._toast.show(`Não foi possível aplicar a ação em ${entry.name}.`, true);
         }
         return;
       }
       if (this._ipc.raw.fileContextAction) {
-        const result = await this._ipc.call<{ message?: string }>(null, 'fileContextAction', payload);
-        if (result !== null) this._showFileToast((result && result.message) || `Ação ${action} aplicada em ${entry.name}.`);
+        try {
+          const result = await this._ipc.call<unknown>(null, 'fileContextAction', payload);
+          if (result !== null) presentResult(result);
+        } catch {
+          this._toast.show(`Não foi possível aplicar a ação em ${entry.name}.`, true);
+        }
         return;
       }
       if (action === 'openInExplorer') { await (entry.type === 'dir' ? this.load(entry.path) : this._openFile(entry.path)); return; }
-      if (action === 'syncFolder') { if ((await this._ipc.call(null, 'sincronizar')) !== null) this._showFileToast(`Sincronização solicitada para ${entry.name}.`); return; }
+      if (action === 'syncFolder') {
+        this._toast.show('Sincronização por pasta indisponivel nesta integracao; nenhuma sincronizacao global foi iniciada.', true);
+        return;
+      }
       if (action === 'verifyHash') { if ((await this._ipc.call(null, 'verificarIntegridade')) !== null) this._showFileToast(`Integridade SHA-256 verificada: ${entry.name}.`); return; }
       this._showFileToast(`Ação "${action}" registrada para ${entry.name}.`);
     }
