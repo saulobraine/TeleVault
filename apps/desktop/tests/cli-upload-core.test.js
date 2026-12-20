@@ -178,21 +178,19 @@ test('planLogicalParts usa o estimador injetado quando cifrado e falha fechado s
   );
 });
 
-test('planTelegramSubParts sobe a parte quando 512 KiB estouraria 4000 partes acima de 2 GB', () => {
-  const grande = planTelegramSubParts({ sizeBytes: Math.floor(2.5 * 1024 ** 3), requestedPartSizeKib: 512 });
-  assert.equal(grande.partSizeBytes, 1024 * 1024);
-  assert.equal(grande.partCount, 2560);
-  assert.equal(grande.upgraded, true);
+test('planTelegramSubParts nunca ultrapassa 512 KiB e falha acima de 4000 partes', () => {
+  const limite = planTelegramSubParts({ sizeBytes: 2000 * MIB, requestedPartSizeKib: 2048 });
+  assert.equal(limite.partSizeBytes, 512 * 1024);
+  assert.equal(limite.partCount, 4000);
+  assert.equal(limite.upgraded, false);
 
-  const enorme = planTelegramSubParts({ sizeBytes: 4 * 1024 ** 3, requestedPartSizeKib: 512 });
-  assert.equal(enorme.partSizeBytes, 2048 * 1024);
-  assert.ok(enorme.partCount <= 4000);
-  assert.equal(enorme.upgraded, true);
-
-  assert.throws(
-    () => planTelegramSubParts({ sizeBytes: 8 * 1024 ** 3, requestedPartSizeKib: 512 }),
-    /4000/,
-  );
+  for (const sizeBytes of [2000 * MIB + 1, Math.floor(2.5 * 1024 ** 3), 4 * 1024 ** 3, 8 * 1024 ** 3]) {
+    assert.throws(
+      () => planTelegramSubParts({ sizeBytes, requestedPartSizeKib: 512 }),
+      /4000/,
+      `rejeita tamanho ${sizeBytes} sem inventar partes maiores que 512 KiB`,
+    );
+  }
 });
 
 test('planTelegramSubParts mantem 512 KiB em arquivo pequeno e devolve zero partes para vazio', () => {
@@ -438,7 +436,7 @@ test('paridade com protocol.ts: teto de mensagem pequena e limiar de arquivo gra
     sizeBytes: LARGE_FILE_THRESHOLD + 1,
     requestedPartSizeKib: 2048,
   });
-  assert.equal(aboveThreshold.partSizeBytes, 2048 * 1024);
+  assert.equal(aboveThreshold.partSizeBytes, 512 * 1024);
   assert.equal(aboveThreshold.upgraded, false);
 });
 const nodeCrypto = require('node:crypto');

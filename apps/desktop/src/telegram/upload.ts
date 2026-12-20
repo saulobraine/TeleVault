@@ -421,6 +421,11 @@ TelegramStorage.prototype._tryParallelUpload = async function (
   } catch (e) {
     const err = e as { code?: string; message?: string };
     if (err && err.code === 'ECONNABORTED') throw e;
+    const errorText = extractTelegramErrorText(e);
+    if (/Request Payload is too big|FILE_PARTS_INVALID|FILE_PART_TOO_BIG|FILE_PART_SIZE_INVALID|FILE_PART_SIZE_CHANGED|FILE_PART_INVALID|excede o limite do Telegram/i.test(errorText)) {
+      this.log(`[upload] falha de protocolo não recuperável; fallback desativado: ${errorText}`);
+      throw e;
+    }
     this.log('Upload paralelo falhou, usando conexão única:', err.message || e);
     return null;
   }

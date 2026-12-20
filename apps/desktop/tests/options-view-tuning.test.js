@@ -69,7 +69,7 @@ function createOptionsHarness({ initialOpts = null } = {}) {
   makeEl('optAutoStart', '');
   makeEl('optThumbnails', '');
   makeEl('optCache', '10', '1', '500');
-  makeEl('optPartMib', '20', '1', '2048');
+  makeEl('optPartMib', '20', '1', '1999');
   makeEl('optPartMibValue', '');
   makeEl('optTransfers', '4', '1', '100');
   const floodNotice = makeEl('optTransfersFloodNotice', '');
@@ -87,7 +87,7 @@ function createOptionsHarness({ initialOpts = null } = {}) {
   makeEl('btnLogout', '');
 
   makeEl('optLanes', '2', '1', '8');
-  makeEl('optPartSize', '512', '64', '2048');
+  makeEl('optPartSize', '512', '64', '512');
   makeEl('optMinInterval', '170', '0', '10000');
   makeEl('optStartInterval', '250', '0', '10000');
   makeEl('optMaxInterval', '1000', '0', '60000');
@@ -187,7 +187,7 @@ test('OptionsView.clampTransfers suporta 1 a 100 e exibe aviso nao bloqueante ac
   assert.equal(savedPayloads.at(-1).transfersSimultaneas, 11);
 });
 
-test('OptionsView slider de tamanho da parte logica suporta 1 a 2048 MB com valor legivel', async () => {
+test('OptionsView limita parte lógica a 1999 MiB para reservar overhead de criptografia', async () => {
   const { view, elements, texts, savedPayloads, setOpts } = createOptionsHarness();
 
   setOpts({ transfersSimultaneas: 4, partSizeMib: 1024 });
@@ -198,10 +198,10 @@ test('OptionsView slider de tamanho da parte logica suporta 1 a 2048 MB com valo
 
   elements.get('optPartMib').value = '2048';
   elements.get('optPartMib').emit('change');
-  assert.equal(elements.get('optPartMib').value, '2048');
-  assert.match(texts.get('optPartMibValue') || '', /2048 MB/);
-  assert.match(texts.get('optPartMibValue') || '', /2\.0 GB/);
-  assert.equal(savedPayloads.at(-1).partSizeMib, 2048);
+  assert.equal(elements.get('optPartMib').value, '1999');
+  assert.match(texts.get('optPartMibValue') || '', /1999 MB/);
+  assert.match(texts.get('optPartMibValue') || '', /1\.95 GB/);
+  assert.equal(savedPayloads.at(-1).partSizeMib, 1999);
 
   elements.get('optPartMib').value = '1';
   elements.get('optPartMib').emit('change');
@@ -209,7 +209,7 @@ test('OptionsView slider de tamanho da parte logica suporta 1 a 2048 MB com valo
   assert.equal(savedPayloads.at(-1).partSizeMib, 1);
 });
 
-test('OptionsView._applyTuning preserva partSizeKib persistido sem resetar para 512 ao reabrir Opcoes', async () => {
+test('OptionsView normaliza tamanhos MTProto legados acima de 512 KiB ao reabrir Opcoes', async () => {
   const { view, elements, setOpts } = createOptionsHarness();
 
   setOpts({
@@ -218,26 +218,42 @@ test('OptionsView._applyTuning preserva partSizeKib persistido sem resetar para 
     tuning: { partSizeKib: 2048, uploadLanes: 4 },
   });
   await view.load();
-  assert.equal(elements.get('optPartSize').value, '2048');
+  assert.equal(elements.get('optPartSize').value, '512');
   assert.equal(elements.get('optLanes').value, '4');
 
-  // Reopening Opcoes when tuning is omitted or partial must not reset partSizeKib to 512.
+  // Reopening Opcoes with omitted or partial tuning preserves the normalized 512 KiB value.
   setOpts({ transfersSimultaneas: 4, partSizeMib: 20 });
   await view.load();
-  assert.equal(elements.get('optPartSize').value, '2048');
+  assert.equal(elements.get('optPartSize').value, '512');
 
   setOpts({ transfersSimultaneas: 4, partSizeMib: 20, tuning: { uploadLanes: 3 } });
   await view.load();
-  assert.equal(elements.get('optPartSize').value, '2048');
+  assert.equal(elements.get('optPartSize').value, '512');
   assert.equal(elements.get('optLanes').value, '3');
 });
 
-test('index.html expoe slider 1-2048 MB, transfers 1-100 e aviso acessivel de FLOOD_WAIT', () => {
+test('campo MTProto normaliza valores legados e entrada manual para no máximo 512 KiB', async () => {
+  const { view, elements, savedPayloads, setOpts, TeleVaultUI } = createOptionsHarness();
+  assert.equal(TeleVaultUI.normalizeOptionsPartSizeKib(1024), 512);
+  assert.equal(TeleVaultUI.normalizeOptionsPartSizeKib(2048), 512);
+  assert.equal(TeleVaultUI.normalizeOptionsPartSizeKib(192), 128);
+
+  setOpts({ transfersSimultaneas: 4, partSizeMib: 20, tuning: { partSizeKib: 2048 } });
+  await view.load();
+  assert.equal(elements.get('optPartSize').value, '512', 'config legado é normalizado na abertura');
+
+  elements.get('optPartSize').value = '2048';
+  elements.get('optPartSize').emit('change');
+  assert.equal(elements.get('optPartSize').value, '512', 'entrada manual inválida é normalizada antes de salvar');
+  assert.equal(savedPayloads.at(-1).tuning.partSizeKib, 512);
+});
+
+test('index.html expoe slider logico 1-1999 MiB e transfers 1-100', () => {
   const html = fs.readFileSync(
     path.join(__dirname, '..', 'renderer', 'index.html'),
     'utf8',
   );
-  assert.match(html, /<input[^>]*id="optPartMib"[^>]*type="range"[^>]*min="1"[^>]*max="2048"/);
+  assert.match(html, /<input[^>]*id="optPartMib"[^>]*type="range"[^>]*min="1"[^>]*max="1999"/);
   assert.match(html, /<input[^>]*id="optTransfers"[^>]*min="1"[^>]*max="100"/);
   assert.match(html, /id="optTransfersFloodNotice"[^>]*role="alert"/);
 });
@@ -284,7 +300,7 @@ test('paridade dos espelhos de tuning: todo campo do main existe no renderer e n
   assert.deepEqual(derivePrewarm(100), { workers: 32, maxFiles: 800, maxQueue: 1600 });
   const expectedRanges = {
     uploadLanes: [1, 8],
-    partSizeKib: [64, 2048],
+    partSizeKib: [64, 512],
     minIntervalMs: [0, 10000],
     startIntervalMs: [0, 10000],
     maxIntervalMs: [0, 60000],
@@ -425,16 +441,16 @@ test('reset do grupo prewarm e perfil padrão gravam o trio derivado do transfer
   assert.equal(conservador.prewarmMaxQueue, 1000);
 });
 
-test('perfil de calibragem preserva o tamanho de parte já escolhido', async () => {
+test('perfil de calibragem preserva o tamanho MTProto permitido já escolhido', async () => {
   const { view, elements, savedPayloads, setOpts } = createOptionsHarness();
   setOpts({ transfersSimultaneas: 4, partSizeMib: 20, tuning: {} });
   await view.load();
 
-  elements.get('optPartSize').value = '2048';
+  elements.get('optPartSize').value = '512';
   view._applyProfile('agressivo');
 
-  assert.equal(elements.get('optPartSize').value, '2048', 'perfil não pode apagar partSizeKib escolhido');
-  assert.equal(savedPayloads.at(-1).tuning.partSizeKib, 2048);
+  assert.equal(elements.get('optPartSize').value, '512', 'perfil não pode apagar partSizeKib escolhido');
+  assert.equal(savedPayloads.at(-1).tuning.partSizeKib, 512);
 });
 
 test('valor digitado fora da faixa do input é clampado pela faixa do espelho antes de salvar', async () => {

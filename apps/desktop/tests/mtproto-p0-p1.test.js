@@ -25,12 +25,8 @@ function makeFastPool(sender) {
   });
 }
 
-// Behavior changed on purpose in d0d3d92: SaveBigFilePart parts are no longer
-// clamped to 512 KiB. Telegram caps an upload at 4000 parts, so 512 KiB could
-// not carry a file above ~2 GB; _uploadParts now keeps the configured larger
-// part size for big files (STATS.partSize = configured 2 MiB here) and only
-// raises it further when needed to stay under 4000 parts. See AGENTS.md §Rules.
-test('P0: _uploadParts keeps the configured 2 MiB part size for a big file that fits in 4000 parts', async () => {
+// Telegram's protocol limit applies to SaveBigFilePart too: each subpart is <=512 KiB.
+test('P0: _uploadParts clamps legacy 2 MiB tuning to the Telegram 512 KiB limit', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tv-p0-clamp-'));
   try {
     const size = 11 * 1024 * 1024; // > LARGE_FILE_THRESHOLD -> SaveBigFilePart
@@ -48,8 +44,8 @@ test('P0: _uploadParts keeps the configured 2 MiB part size for a big file that 
     const stats = {};
     const handle = await tg._uploadParts(filePath, size, 'big2048.bin', null, stats);
     assert.ok(handle instanceof Api.InputFileBig);
-    const configured = 2048 * 1024;
-    assert.equal(stats.partSize, configured, 'grande arquivo mantém a parte configurada de 2 MiB');
+    const configured = 512 * 1024;
+    assert.equal(stats.partSize, configured, 'config legado de 2 MiB é normalizada para 512 KiB');
     assert.ok(stats.partCount <= 4000, 'nunca excede o limite de 4000 partes do Telegram');
     assert.equal(stats.partCount, Math.ceil(size / configured));
     assert.ok(requests.length === stats.partCount);

@@ -92,6 +92,15 @@ test('_uploadParts falha em leitura curta em vez de enviar parte truncada', asyn
   }
 });
 
+test('_tryParallelUpload propaga rejeição permanente do MessagePacker sem fallback', async () => {
+  const tg = new TelegramStorage({ apiId: 1, apiHash: 'x', log() {} });
+  tg._uploadParts = async () => { throw new Error('Request Payload is too big'); };
+  await assert.rejects(
+    () => tg._tryParallelUpload('ignored.bin', 1, 'ignored.bin'),
+    /Request Payload is too big/,
+  );
+});
+
 test('uploadFile cai no caminho padrão quando o upload paralelo falha', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tdc-up-'));
   try {
@@ -190,29 +199,22 @@ test('_uploadParts limita SaveFilePart a 512 KiB mesmo com tuning 1024/2048', as
   }
 });
 
-test('tamanho de parte sobe quando 512 KiB estouraria o limite de 4000 partes', () => {
-  // Cálculo puro: é ele que decide se o upload é possível. Com 512 KiB um
-  // arquivo de 2.1 GB daria 4200 partes e o Telegram recusaria.
+test('_uploadParts rejeita arquivo acima de 4000 subpartes sem inventar tamanho MTProto inválido', async () => {
+  const tg = new TelegramStorage({ apiId: 1, apiHash: 'x', log() {} });
+  tg._botPoolFor = () => ({ laneCount: 1 });
+  await assert.rejects(
+    () => tg._uploadParts('arquivo-nao-precisa-existir.bin', 2000 * 1024 * 1024 + 1, 'grande.bin'),
+    /limite do Telegram de 4000 partes/,
+  );
+});
+
+test('tamanho de parte nunca ultrapassa 512 KiB e rejeita mais de 4000 partes', () => {
   const KB = 1024;
   const MAX = 4000;
-  const VALID = [64, 128, 256, 512, 1024, 2048];
-  const pick = (size) => {
-    let partSize = 512 * KB;
-    if (Math.ceil(size / partSize) > MAX) {
-      const up = VALID.find((k) => Math.ceil(size / (k * KB)) <= MAX);
-      partSize = (up ?? 512) * KB;
-    }
-    return { partSize, parts: Math.ceil(size / partSize) };
-  };
-
-  const pequeno = pick(10 * 1024 * 1024);
-  assert.equal(pequeno.partSize, 512 * KB, 'arquivo pequeno mantém 512 KiB');
-  assert.ok(pequeno.parts <= MAX);
-
-  for (const gb of [2.1, 2.5, 4]) {
-    const r = pick(gb * 1024 ** 3);
-    assert.ok(r.partSize >= 1024 * KB, `${gb} GB deveria subir a parte, veio ${r.partSize / KB} KiB`);
-    assert.ok(r.parts <= MAX, `${gb} GB gerou ${r.parts} partes, acima de ${MAX}`);
+  const partSize = 512 * KB;
+  assert.equal(Math.ceil((2000 * 1024 * KB) / partSize), MAX);
+  for (const size of [2000 * 1024 * KB + 1, 2.1 * 1024 ** 3, 2.5 * 1024 ** 3, 4 * 1024 ** 3]) {
+    assert.ok(Math.ceil(size / partSize) > MAX, 'não aumenta subparte acima do limite de protocolo');
   }
 });
 

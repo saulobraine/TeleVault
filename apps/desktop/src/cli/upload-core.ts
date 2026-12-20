@@ -275,9 +275,9 @@ export function planLogicalParts(options: PlanLogicalPartsOptions): UploadPartPl
 }
 
 /**
- * Picks the MTProto sub-part size for one message, upgrading from the valid
- * ladder when the request would exceed the Telegram part cap (4000). Mirrors
- * TelegramStorage._uploadParts sizing, including the 512 KiB small-message cap.
+ * Picks the MTProto sub-part size for one logical message. Telegram requires
+ * each sub-part to divide 512 KiB evenly and never exceed 512 KiB. If the
+ * resulting count exceeds the conservative 4000-part cap, fail closed.
  */
 export function planTelegramSubParts(options: PlanTelegramSubPartsOptions): TelegramSubPartPlan {
   assertSafeSize(options.sizeBytes, 'sizeBytes');

@@ -36,3 +36,7 @@ prints/
 *.patch
 *.jar
 !apps/android/gradle/wrapper/gradle-wrapper.jar
+
+# Local UI prototypes and Git worktrees are developer-only state.
+/apps/desktop/prototypes/
+/worktrees/

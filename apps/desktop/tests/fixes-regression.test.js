@@ -27,7 +27,7 @@ test('handleRcloneOutput ignora erro benigno de symlink na raiz e preserva lastE
   assert.match(logs[0], /The service rclone has been started/);
 });
 
-test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning respeita potencias de 2 ate 2 MiB', async () => {
+test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning respeita partes MTProto ate 512 KiB', async () => {
   const optionsSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'options-view.js'), 'utf8');
   const inputs = new Map();
   const makeInput = (id, value, min = '', max = '') => {
@@ -53,7 +53,7 @@ test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning re
   makeInput('optCache', '10', '1', '500');
   makeInput('optTransfers', '2', '1', '10');
   makeInput('optLanes', '2', '1', '8');
-  makeInput('optPartSize', '512', '64', '2048');
+  makeInput('optPartSize', '512', '64', '512');
   makeInput('optMinInterval', '170', '0', '60000');
   makeInput('optStartInterval', '250', '0', '60000');
   makeInput('optMaxInterval', '1000', '0', '60000');
@@ -110,7 +110,7 @@ test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning re
   assert.equal(inputs.get('optMsgCacheTtl').value, '30');
   assert.equal(savedPayloads.at(-1).tuning.msgCacheTtlMs, 1800000);
 
-  // Stepping optPartSize walks 512 -> 256 -> 128 -> 64 -> 128 -> 256 -> 512 -> 512
+  // Stepping optPartSize walks the supported MTProto sizes and stops at 512 KiB
   view._stepTuning({ dataset: { target: 'optPartSize', step: '-64' } });
   assert.equal(inputs.get('optPartSize').value, '256');
   view._stepTuning({ dataset: { target: 'optPartSize', step: '-64' } });
@@ -119,14 +119,13 @@ test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning re
   assert.equal(inputs.get('optPartSize').value, '256');
   view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
   assert.equal(inputs.get('optPartSize').value, '512');
-  // 512 KiB já não é o teto: arquivos grandes precisam de partes maiores para
-  // não estourar o limite de 4000 partes do Telegram.
+  // 512 KiB é o teto MTProto; o stepping não pode sugerir partes maiores.
   view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
-  assert.equal(inputs.get('optPartSize').value, '1024');
+  assert.equal(inputs.get('optPartSize').value, '512');
   view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
-  assert.equal(inputs.get('optPartSize').value, '2048');
+  assert.equal(inputs.get('optPartSize').value, '512');
   view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
-  assert.equal(inputs.get('optPartSize').value, '2048', 'não passa de 2 MiB');
+  assert.equal(inputs.get('optPartSize').value, '512', 'não ultrapassa o limite de 512 KiB');
 });
 
 test('DriveServer pauseTransfer, resumeTransfer e cancelTransfer controlam upload ativo', async (t) => {
