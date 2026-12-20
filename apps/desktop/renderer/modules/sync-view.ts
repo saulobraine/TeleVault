@@ -8,6 +8,7 @@ namespace TeleVaultUI {
     private _toast: ToastNotifier;
     private _store: StateStore;
     private _chats: ChatInfo[] | null;
+    private _initialChats: ChatInfo[] | null;
     private _foldersSignature: string;
 
     constructor({ dom, ipc, toast, store }: RendererViewDeps) {
@@ -16,6 +17,7 @@ namespace TeleVaultUI {
       this._toast = toast;
       this._store = store;
       this._chats = null;
+      this._initialChats = null;
       this._foldersSignature = '';
     }
 
@@ -29,6 +31,16 @@ namespace TeleVaultUI {
       this._dom.byId('btnUnselectAll')!.onclick = () => this._unselectAllChats();
       this._dom.byId('btnCancelQr')!.onclick = () => this.loadChats();
       this._dom.byId('btnSaveChats')!.onclick = () => this._saveChats();
+      this._dom.byId('btnCancelChanges')?.addEventListener('click', () => this._cancelChatChanges());
+      this._dom.byId('btnClearCache')?.addEventListener('click', () => void this._clearCache());
+      this._dom.byId('btnCloseChannelDetails')?.addEventListener('click', () => this._dom.byId<HTMLDialogElement>('sync-channel-details-dialog')?.close());
+      this._dom.byId('btnCloseChannelDetailsFooter')?.addEventListener('click', () => this._dom.byId<HTMLDialogElement>('sync-channel-details-dialog')?.close());
+      document.addEventListener('keydown', (event) => {
+        const keyboard = event as KeyboardEvent;
+        if (!keyboard.altKey || keyboard.key.toLowerCase() !== 'c' || document.getElementById('screenSync')?.classList.contains('hidden')) return;
+        keyboard.preventDefault();
+        this._dom.byId('btnClearCache')?.click();
+      });
       this._dom.byId<HTMLInputElement>('optSyncAuto')!.onchange = () => this._ipc.call(null, 'salvarSync', { conversas: [], auto: this._dom.byId<HTMLInputElement>('optSyncAuto')!.checked });
       this._dom.byId<HTMLInputElement>('optSyncPause')!.onchange = () => this._ipc.call(null, 'definirPausaGlobal', this._dom.byId<HTMLInputElement>('optSyncPause')!.checked);
       this._dom.byId('btnSyncNow')!.onclick = () => this._syncNow();
@@ -63,7 +75,8 @@ namespace TeleVaultUI {
         listEl.replaceChildren(this._emptyParagraph('Não consegui carregar as conversas.'));
         return;
       }
-      this._chats = res;
+      this._chats = res.map((chat) => ({ ...chat }));
+      this._initialChats = res.map((chat) => ({ ...chat }));
       this._renderChats();
     }
 
@@ -171,9 +184,21 @@ namespace TeleVaultUI {
       }
       const frag = document.createDocumentFragment();
       for (const folder of folders) {
-        frag.appendChild(buildFolderCard(folder, () => this._ipc.raw.abrirUnidade(), (btn, key) => this._reactivateFolder(btn, key)));
+        frag.appendChild(buildFolderCard(folder, () => this._ipc.raw.abrirUnidade(), (btn, key) => this._reactivateFolder(btn, key), (item) => this._showFolderDetails(item)));
       }
       el.replaceChildren(frag);
+    }
+
+    private _showFolderDetails(folder: FolderInfo): void {
+      const dialog = this._dom.byId<HTMLDialogElement>('sync-channel-details-dialog');
+      if (!dialog) return;
+      this._dom.setText('sync-channel-details-title', folder.title || folder.path || 'Detalhes do canal');
+      this._dom.setText('sync-channel-details-path', folder.path || '—');
+      this._dom.setText('sync-channel-details-id', String(folder.chave || folder.channelId || '—'));
+      this._dom.setText('sync-channel-details-files', String(folder.arquivos || 0));
+      this._dom.setText('sync-channel-details-size', Formatters.bytes(Number(folder.bytes) || 0));
+      this._dom.setText('sync-channel-details-status', folder.apagado ? 'Canal apagado' : folder.off ? 'Fora da unidade' : 'Sincronizado');
+      if (!dialog.open) dialog.showModal();
     }
 
     private async _reactivateFolder(btn: HTMLElement, key: string): Promise<void> {
@@ -229,10 +254,31 @@ namespace TeleVaultUI {
       this._renderChats();
     }
 
+    private _cancelChatChanges(): void {
+      if (!this._initialChats) {
+        void this.loadChats();
+        return;
+      }
+      this._chats = this._initialChats.map((chat) => ({ ...chat }));
+      this._renderChats();
+      this._toast.show('Alterações descartadas.');
+    }
+
     private async _saveChats(): Promise<void> {
       if (!this._chats) return;
       const res = await this._ipc.call(this._dom.byId('btnSaveChats'), 'salvarSync', { conversas: this._selectedPayload() });
-      if (res) this._toast.show('Escolha salva.');
+      if (res) {
+        this._initialChats = this._chats.map((chat) => ({ ...chat }));
+        this._toast.show('Escolha salva.');
+      }
+    }
+
+    private async _clearCache(): Promise<void> {
+      if (!confirm('Limpar o cache local? Arquivos online-only poderão precisar ser baixados novamente.')) return;
+      const button = this._dom.byId('btnClearCache');
+      const method = this._ipc.raw.nvmeCacheClear ? 'nvmeCacheClear' : 'limparPrevias';
+      const result = await this._ipc.call(button, method);
+      if (result !== null) this._toast.show('Cache local limpo.');
     }
 
     private async _syncNow(): Promise<void> {

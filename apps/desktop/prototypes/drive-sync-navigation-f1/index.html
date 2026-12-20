@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeleVault F1 — Navegação do Drive (modelo Nextcloud Desktop adaptado CfApi)</title>
+<!--
+  F1 FORENSE DE DESIGN — NÃO É CÓDIGO DE PRODUÇÃO. Não copiar para renderer/.
+  Base real: index.html:744-874 (screenFiles), files-renderers.ts:45-239 (breadcrumb/árvore/lista/grade),
+  files-helpers.ts:45-71 (árvore), sync-renderers.ts:73-132 (card de pasta: Sincronizado/Fora da unidade/Canal apagado),
+  globals.d.ts:174-214 (FolderInfo{off,apagado,arquivos,bytes,channelId}), style.css:867-1020 (split/sidebar/tabela/grade),
+  e drive-sync-dialog-spec.md (estados preview/job/cancel já especificados).
+  Adaptacao Nextcloud Desktop: painel esquerdo = PASTAS SINCRONIZADAS (par pasta local <-> canal),
+  cada pasta com estado proprio; seletor em wizard Local -> Canal -> Modo.
+  Sem acesso ao Stitch web nesta sessao: nenhum PNG oficial foi exportado (ver nota F1, limitacoes).
+  CSP estrita: zero CDN, zero script, SVG inline. Tokens = :root de producao (style.css:18).
+-->
+<style>
+@font-face {
+  font-family: "Inter";
+  src: url("../../renderer/fonts/inter-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../../renderer/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root{--lowest:#0a0e15;--base:#0f141b;--low:#181c23;--surface:#1c2027;--high:#262a32;--highest:#31353d;--texto:#dfe2ed;--suave:#bac9cd;--outline:#859397;--outline-var:#3b494c;--ciano:#bff3ff;--cyan:#22e1ff;--oncyan:#001f25;--verde:#8fffb5;--verde-c:#07e987;--amber:#ffd34d;--erro:#ffb4ab;--space-xs:4px;--space-sm:8px;--space-md:12px;--space-lg:16px;--space-xl:24px;--radius-sm:4px;--radius-md:8px;--radius-lg:12px;--mono:"JetBrains Mono","Cascadia Code",Consolas,monospace;--sans:"Inter",system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--lowest);color:var(--texto);font-family:var(--sans);font-size:13px;line-height:1.45;padding:26px 18px 44px}
+h1{font-size:19px;margin:0 0 6px;text-align:center}.sub{color:var(--suave);font-size:12px;max-width:980px;margin:0 auto 18px;text-align:center}
+code{font-family:var(--mono);font-size:11px;background:var(--surface);color:var(--ciano);padding:2px 6px;border-radius:var(--radius-sm)}
+.framecap{display:flex;gap:8px;align-items:center;max-width:1280px;margin:26px auto 10px}
+.tag{font:600 10px/12px var(--mono);letter-spacing:.05em;background:var(--surface);color:var(--cyan);padding:3px 8px;border-radius:999px}
+.tag.fix{background:var(--cyan);color:var(--oncyan)}
+.framecap span{font:500 10px/12px var(--mono);color:var(--suave);letter-spacing:.05em}
+.app{max-width:1280px;margin:0 auto;background:var(--base);border:1px solid rgba(59,73,76,.35);border-radius:var(--radius-lg);overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.7)}
+.app-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px 10px;flex-wrap:wrap}
+.app-head h2{font-size:23px;margin:0;font-weight:650}
+.badge{display:inline-flex;align-items:center;gap:6px;font:500 10px/14px var(--mono);background:rgba(7,233,135,.12);color:var(--verde);padding:2px 8px;border-radius:999px;white-space:nowrap}
+.dot{width:6px;height:6px;border-radius:50%;flex:none}
+.d-grn{background:var(--verde);box-shadow:0 0 6px rgba(143,255,181,.85)}.d-amb{background:var(--amber)}.d-err{background:var(--erro)}.d-mut{background:var(--outline)}
+.btn{border:0;border-radius:8px;padding:8px 14px;font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:8px;cursor:default}
+.pri{background:var(--cyan);color:var(--oncyan)}.sec{background:var(--surface);color:var(--texto)}.sec.hi{background:var(--high)}
+.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 16px 12px;flex-wrap:wrap}
+.crumb{display:flex;align-items:center;gap:8px;background:var(--low);border:1px solid rgba(59,73,76,.35);border-radius:var(--radius-md);padding:8px 12px;font-size:13px}
+.crumb .root{color:var(--cyan);display:inline-flex;gap:7px;align-items:center;font-weight:600}
+.crumb .sep{color:var(--outline-var)}.crumb .node{color:var(--suave)}.crumb .cur{color:var(--texto);font-weight:600}
+.tools{display:flex;align-items:center;gap:8px}
+.search{display:flex;align-items:center;gap:8px;background:var(--lowest);border-radius:8px;padding:0 10px;height:36px;min-width:260px;color:var(--suave);box-shadow:inset 0 0 0 1px rgba(59,73,76,.35)}
+.search .kbd{margin-left:auto;font:500 10px var(--mono);background:var(--highest);color:var(--suave);padding:2px 6px;border-radius:4px}
+.vgroup{display:inline-flex;background:var(--lowest);border:1px solid var(--outline-var);border-radius:var(--radius-sm);padding:2px;gap:2px}
+.vbtn{padding:5px 8px;border-radius:var(--radius-sm);color:var(--suave);display:grid;place-items:center}
+.vbtn.on{background:var(--high);color:var(--ciano)}
+.split{display:flex;gap:var(--space-md);margin:0 12px 12px;background:var(--low);border:1px solid rgba(59,73,76,.35);border-radius:var(--radius-lg);overflow:hidden;min-height:520px}
+.side{width:248px;flex:0 0 248px;background:rgba(24,28,35,.85);border-right:1px solid rgba(59,73,76,.35);padding:var(--space-md);display:flex;flex-direction:column;gap:var(--space-lg);overflow:hidden}
+.side-h{display:flex;align-items:center;justify-content:space-between}
+.lbl{font:600 10px/12px var(--mono);letter-spacing:.05em;color:var(--suave)}
+.addbtn{width:24px;height:24px;border-radius:6px;background:var(--surface);color:var(--cyan);display:grid;place-items:center;font-size:16px;border:1px solid rgba(59,73,76,.55)}
+/* pasta sincronizada (adaptacao Nextcloud): card-linha com estado proprio */
+.syncfolder{border:1px solid rgba(59,73,76,.5);background:var(--surface);border-radius:var(--radius-md);padding:10px 10px 9px;display:flex;flex-direction:column;gap:6px}
+.syncfolder.active{box-shadow:inset 2px 0 0 var(--cyan);border-color:rgba(34,225,255,.45)}
+.sf-top{display:flex;align-items:center;gap:8px}
+.sf-name{flex:1;min-width:0;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sf-sub{font:500 10px/14px var(--mono);color:var(--outline);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sf-meta{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pill{display:inline-flex;align-items:center;gap:6px;font:500 10px/14px var(--mono);padding:2px 8px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
+.p-ok{background:rgba(7,233,135,.12);border-color:rgba(7,233,135,.3);color:var(--verde)}
+.p-pend{background:rgba(255,211,77,.12);border-color:rgba(255,211,77,.3);color:var(--amber)}
+.p-err{background:rgba(255,180,171,.13);border-color:rgba(255,180,171,.45);color:var(--erro)}
+.p-pause{background:var(--t2,#1c2027);border-color:rgba(133,147,151,.4);color:var(--suave)}
+.p-cloud{background:rgba(34,225,255,.1);border-color:rgba(34,225,255,.3);color:var(--ciano)}
+.sf-act{font-size:11px;color:var(--cyan);font-weight:600}
+.tree{display:flex;flex-direction:column;gap:2px;margin-left:10px;padding-left:8px;border-left:1px solid rgba(59,73,76,.45)}
+.titem{display:flex;align-items:center;gap:4px;border-radius:var(--radius-sm);padding:5px 8px;color:var(--suave);font-size:12px}
+.titem.on{background:var(--surface);box-shadow:inset 2px 0 0 var(--cyan);color:var(--ciano);font-weight:600}
+.titem .cnt{margin-left:auto;font:500 10px var(--mono);color:var(--outline)}
+.cats{display:flex;flex-wrap:wrap;gap:6px}
+.cat{background:var(--surface);border:1px solid rgba(59,73,76,.55);color:var(--suave);padding:4px 9px;border-radius:var(--radius-sm);font:500 11px/14px var(--mono)}
+.cat.on{background:rgba(34,225,255,.14);border-color:rgba(34,225,255,.45);color:var(--ciano)}
+.cache{margin-top:auto;padding:10px;border-radius:var(--radius-md);background:var(--surface);border:1px solid rgba(59,73,76,.5);display:flex;flex-direction:column;gap:8px}
+.bar{height:6px;border-radius:999px;background:var(--highest);overflow:hidden}.bar i{display:block;height:100%;background:var(--cyan)}
+.main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--base)}
+.selbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 14px;background:rgba(34,225,255,.08);border-bottom:1px solid rgba(34,225,255,.25)}
+table{width:100%;border-collapse:collapse;text-align:left}
+th{padding:9px 12px;font:600 10px/12px var(--mono);color:var(--outline);text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid var(--outline-var);background:var(--low)}
+td{padding:9px 12px;border-bottom:1px solid rgba(59,73,76,.35);vertical-align:middle;font-size:13px}
+tr:hover td{background:rgba(38,42,50,.55)}
+.fname{display:flex;align-items:center;gap:8px;min-width:0}
+.ch{width:14px;height:14px;accent-color:var(--cyan)}
+.mono{font-family:var(--mono);font-size:11px;color:var(--suave)}
+.r{text-align:right}.dim{color:var(--outline);font-size:11px}
+.ov{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;flex:none}
+.gridwrap{padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.gcard{padding:12px;border-radius:var(--radius-md);background:var(--low);border:1px solid rgba(59,73,76,.55);display:flex;flex-direction:column;gap:8px}
+.gcard:hover{background:var(--surface);border-color:rgba(34,225,255,.45)}
+.gprev{min-height:124px;display:grid;place-items:center;border-radius:var(--radius-sm);background:rgba(8,17,22,.56);color:var(--cyan)}
+.gprev.folder{color:var(--amber)}
+.foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 14px;background:rgba(28,32,39,.72);border-top:1px solid rgba(59,73,76,.35)}
+.note{max-width:1280px;margin:10px auto 0;color:var(--suave);font-size:12px}.note b{color:var(--texto)}
+.ico{flex:none}
+::-webkit-scrollbar{width:6px;height:6px}::-webkit-scrollbar-thumb{background:var(--highest);border-radius:999px}
+</style>
+</head>
+<body>
+<h1>F1 — Navegação do Drive (Nextcloud Desktop → TeleVault CfApi)</h1>
+<p class="sub">Referência de design para o Prism. Estrutura real de <code>screenFiles</code> com o painel esquerdo promovido a <b>pastas sincronizadas com estado próprio</b> (base: cards de <code>sync-renderers.ts</code>), mantendo breadcrumb, grade/lista e o diálogo de sync já especificado. Sem PNG do Stitch web: frame HTML auto-contido (limitação registrada na nota F1).</p>
+
+<p class="framecap"><span class="tag fix">F1-A · DRIVE / LISTA</span><span>PAINEL ESQUERDO COM 4 ESTADOS + ÁRVORE ANINHADA</span></p>
+<div class="app">
+  <div class="app-head"><div class="row" style="display:flex;align-items:center;gap:12px"><h2>Arquivos no Drive</h2><span class="badge"><span class="dot d-grn"></span>UNIDADE T:\ MONTADA</span></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="btn sec">Verificar arquivos locais</button><button class="btn sec">Sincronizar tudo</button>
+    <button class="btn sec">Abrir no Explorador</button><button class="btn pri">&#11015; Enviar arquivos ou pastas</button></div></div>
+  <div class="toolbar">
+    <nav class="crumb" aria-label="Breadcrumb"><span class="root"><svg class="ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>T:\</span><span class="sep">›</span><span class="node">Documentos_Fiscais</span><span class="sep">›</span><span class="node">Backups</span><span class="sep">›</span><span class="cur">Dev</span></nav>
+    <div class="tools"><span class="search"><svg class="ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>Filtrar arquivos e pastas…<span class="kbd">⌘K</span></span>
+    <span class="vgroup"><span class="vbtn on" title="Lista (ativo)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></span><span class="vbtn" title="Grade"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></span></span></div></div>
+  <div class="split">
+    <aside class="side">
+      <div><div class="side-h"><span class="lbl">PASTAS SINCRONIZADAS</span><span class="addbtn" title="Adicionar pasta sincronizada (ver F1-C)">+</span></div>
+      <p class="mono" style="margin:6px 0 0">1 conta · cofre desbloqueado · T:\</p></div>
+      <section class="syncfolder active">
+        <div class="sf-top"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22e1ff" stroke-width="2"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg><span class="sf-name">Documentos_Fiscais</span><span class="pill p-ok"><span class="dot d-grn"></span>Sincronizado</span></div>
+        <div class="sf-sub">canal E2EE · 42 arquivos · 1,4 GB</div>
+        <div class="tree"><span class="titem on">▾ Backups<span class="cnt">12</span></span><span class="titem">&nbsp;&nbsp;Dev<span class="cnt">5</span></span><span class="titem">&nbsp;&nbsp;Fiscais_2026<span class="cnt">7</span></span></div>
+      </section>
+      <section class="syncfolder">
+        <div class="sf-top"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffd34d" stroke-width="2"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg><span class="sf-name">Vault_Projetos_Dev</span><span class="pill p-pend"><span class="dot d-amb"></span>Pendente</span></div>
+        <div class="sf-meta"><span class="sf-sub">3 itens na fila · faltantes Sync</span><span class="sf-act">Sincronizar</span></div>
+      </section>
+      <section class="syncfolder">
+        <div class="sf-top"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffb4ab" stroke-width="2"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span class="sf-name">Backups_Midias_Pessoais</span><span class="pill p-err"><span class="dot d-err"></span>Erro</span></div>
+        <div class="sf-meta"><span class="sf-sub">conflito · sem sobrescrita</span><span class="sf-act">Revisar</span></div>
+      </section>
+      <section class="syncfolder">
+        <div class="sf-top"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#bac9cd" stroke-width="2"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg><span class="sf-name">Mensagens_Salvas</span><span class="pill p-pause"><span class="dot d-mut"></span>Pausado</span></div>
+        <div class="sf-meta"><span class="sf-sub">fora da unidade</span><span class="sf-act">Trazer de volta</span></div>
+      </section>
+      <div><span class="lbl">FILTROS RÁPIDOS</span><div class="cats" style="margin-top:8px"><span class="cat on">Todos</span><span class="cat">Pastas</span><span class="cat">Docs</span><span class="cat">Vídeos</span><span class="cat">Imagens</span><span class="cat">Binários</span></div></div>
+      <div class="cache"><div style="display:flex;justify-content:space-between"><span class="lbl">CACHE LOCAL NVME</span><span class="mono" style="color:var(--ciano)">18,4 / 64 GB</span></div><div class="bar"><i style="width:29%"></i></div><span class="mono">Política: LRU Automático</span></div>
+    </aside>
+    <div class="main">
+      <div class="selbar"><span class="mono" style="color:var(--ciano)">3 selecionados</span><span style="display:flex;gap:8px"><button class="btn sec hi">Sincronizar selecionados</button><button class="btn sec hi">Manter offline</button><button class="btn sec hi">Copiar caminhos</button><button class="btn sec hi">Limpar seleção</button></span></div>
+      <table><thead><tr><th>Nome</th><th>Tamanho</th><th>Modificado</th><th>Cifra / Integridade</th><th>Estado</th><th class="r">Ações</th></tr></thead><tbody>
+      <tr><td><span class="fname"><input class="ch" type="checkbox" checked aria-hidden="true"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffd34d" stroke-width="2"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg><b>Dev</b></span></td><td class="mono dim">—</td><td class="dim">09/12/2026</td><td class="mono">Índice Cifrado · Árvore SHA-256</td><td><span class="pill p-pend">Pasta Mapeada</span></td><td class="r mono">⋯</td></tr>
+      <tr><td><span class="fname"><input class="ch" type="checkbox" checked aria-hidden="true"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22e1ff" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>Contratos_Criptografados_Q1.pdf</span></td><td class="mono dim">14,2 MB</td><td class="dim">Hoje, 11:05</td><td class="mono">AES-256-GCM · SHA-256 OK</td><td><span class="pill p-ok"><span class="dot d-grn"></span>Em cache local</span></td><td class="r mono">↓ ♪ ⋯</td></tr>
+      <tr><td><span class="fname"><input class="ch" type="checkbox" aria-hidden="true"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22e1ff" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="m10 9 5 3-5 3V9z"/></svg>Demo_Arquitetura_ZeroCopy.mp4</span></td><td class="mono dim">312 MB</td><td class="dim">04/05/2025</td><td class="mono">AES-256-GCM · SHA-256 OK</td><td><span class="pill p-cloud"><span class="dot" style="background:var(--cyan)"></span>Nuvem Telegram</span></td><td class="r mono">↓ ♪ ⋯</td></tr>
+      <tr><td><span class="fname"><input class="ch" type="checkbox" aria-hidden="true"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22e1ff" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>nota-fiscal-dez.pdf</span></td><td class="mono dim">2,3 MB</td><td class="dim">Hoje, 14:31</td><td class="mono">AES-256-GCM · SHA-256 OK</td><td><span class="pill p-pend"><span class="dot d-amb"></span>Pendente de sync</span></td><td class="r mono">↓ ⋯</td></tr>
+      </tbody></table>
+      <div class="foot"><span class="mono"><span class="dot d-grn" style="display:inline-block"></span> 181 itens &nbsp;·&nbsp; <span class="dim">T:\Documentos_Fiscais\Backups\Dev</span></span><span class="mono dim">AES-256-GCM · SHA-256</span></div>
+    </div>
+  </div>
+</div>
+<p class="note"><b>F1-A:</b> o painel deixa de ser árvore plana: cada raiz vira <b>pasta sincronizada</b> (nome do canal = pasta no SyncRoot, contagem/bytes, pill de estado). A pasta ativa expande a subárvore atual (<code>.tree-item</code>/cedilha). Arquivos mantêm as pills de produção (<i>Em cache local / Nuvem Telegram / Pasta Mapeada</i>) e ganham overlay de sync quando pendentes. Breadcrumb, busca ⌘K, toggle e barra de seleção são os de produção, sem troca de token.</p>
+
+<p class="framecap"><span class="tag fix">F1-B · DRIVE / GRADE</span><span>MESMO SPLIT · TOGGLE GRADE ATIVO · CARDS 210PX</span></p>
+<div class="app">
+  <div class="toolbar" style="padding-top:14px">
+    <nav class="crumb" aria-label="Breadcrumb"><span class="root"><svg class="ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/></svg>T:\</span><span class="sep">›</span><span class="node">Documentos_Fiscais</span><span class="sep">›</span><span class="cur">Backups</span></nav>
+    <div class="tools"><span class="search"><svg class="ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>Filtrar arquivos e pastas…<span class="kbd">⌘K</span></span>
+    <span class="vgroup"><span class="vbtn" title="Lista"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/></svg></span><span class="vbtn on" title="Grade (ativo)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></span></span></div></div>
+  <div class="split">
+    <aside class="side">
+      <div class="side-h"><span class="lbl">PASTAS SINCRONIZADAS</span><span class="addbtn">+</span></div>
+      <section class="syncfolder active"><div class="sf-top"><span class="dot d-grn"></span><span class="sf-name">Documentos_Fiscais</span></div><div class="sf-sub">Sincronizado · 42 arquivos</div></section>
+      <section class="syncfolder"><div class="sf-top"><span class="dot d-amb"></span><span class="sf-name">Vault_Projetos_Dev</span></div><div class="sf-sub">Pendente · 3 na fila</div></section>
+      <section class="syncfolder"><div class="sf-top"><span class="dot d-err"></span><span class="sf-name">Backups_Midias_Pessoais</span></div><div class="sf-sub">Erro · conflito</div></section>
+      <section class="syncfolder"><div class="sf-top"><span class="dot d-mut"></span><span class="sf-name">Mensagens_Salvas</span></div><div class="sf-sub">Pausado · fora da unidade</div></section>
+      <div class="cache"><div style="display:flex;justify-content:space-between"><span class="lbl">CACHE LOCAL NVME</span><span class="mono" style="color:var(--ciano)">18,4 / 64 GB</span></div><div class="bar"><i style="width:29%"></i></div></div>
+    </aside>
+    <div class="main"><div class="gridwrap">
+      <div class="gcard"><div style="display:flex;justify-content:space-between"><input class="ch" type="checkbox" aria-hidden="true"><span class="mono">⋯</span></div><div class="gprev folder"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></div><b>Dev</b><span class="mono dim">Pasta Mapeada</span></div>
+      <div class="gcard"><div style="display:flex;justify-content:space-between"><input class="ch" type="checkbox" aria-hidden="true"><span class="mono">⋯</span></div><div class="gprev"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-4.5-4.5L6 21"/></svg></div><b>print-tela.png</b><span class="mono dim">4,8 MB · Em cache local</span></div>
+      <div class="gcard"><div style="display:flex;justify-content:space-between"><input class="ch" type="checkbox" aria-hidden="true"><span class="mono">⋯</span></div><div class="gprev"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="m10 9 5 3-5 3V9z"/></svg></div><b>demo-cfapi.mp4</b><span class="mono dim">312 MB · Nuvem Telegram</span></div>
+      <div class="gcard"><div style="display:flex;justify-content:space-between"><input class="ch" type="checkbox" aria-hidden="true"><span class="pill p-pend"><span class="dot d-amb"></span>sync</span></div><div class="gprev"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></div><b>nota-fiscal-dez.pdf</b><span class="mono dim">2,3 MB · Pendente de sync</span></div>
+    </div>
+    <div class="foot"><span class="mono"><span class="dot d-grn" style="display:inline-block"></span> 181 itens &nbsp;·&nbsp; <span class="dim">T:\Documentos_Fiscais\Backups</span></span><span class="mono dim">AES-256-GCM · SHA-256</span></div></div>
+  </div>
+</div>
+<p class="note"><b>F1-B:</b> mesma casca, toggle em grade (<code>#btn-view-grid.active</code>). Cards de produção (<code>.file-grid-card</code>, preview 124px) ganham apenas o selo de sync no topo quando pendente/erro — thumbnail, pasta âmbar e menu ⋯ não mudam. No painel, o modo compacto mostra só ponto+estado (versão resumida do card de F1-A).</p>
+
+<p class="framecap"><span class="tag fix">F1-C · SELETOR DE PASTA SINCRONIZADA</span><span>WIZARD LOCAL → CANAL → MODO (ADAPTADO NEXTCLOUD)</span></p>
+<div style="max-width:1280px;margin:0 auto;background:rgba(0,0,0,.55);border-radius:12px;padding:36px 16px">
+<div style="max-width:560px;margin:0 auto;background:var(--low);border:1px solid var(--outline-var);border-radius:12px;box-shadow:0 24px 64px rgba(0,0,0,.85)">
+  <div style="padding:16px;display:flex;flex-direction:column;gap:12px">
+    <div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0;font-size:15px;font-weight:600">Adicionar pasta sincronizada</h3><span class="mono" style="color:var(--suave)">✕</span></div>
+    <p class="mono" style="margin:0"><span style="color:var(--cyan)">1 Local</span> &nbsp;›&nbsp; 2 Canal &nbsp;›&nbsp; 3 Modo &nbsp;›&nbsp; 4 Revisão</p>
+    <div><span class="lbl">PASTA LOCAL (WINDOWS)</span>
+      <div style="display:flex;gap:8px;margin-top:6px"><span class="search" style="flex:1;min-width:0"><svg class="ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#ffd34d" stroke-width="2"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg><span class="mono" style="color:var(--texto)">D:\Documentos\Fiscais</span></span><button class="btn sec hi">Procurar…</button></div>
+      <p class="mono dim" style="margin:6px 0 0">Os arquivos originais ficam onde estão; o TeleVault mantém o espelho cifrado por canal.</p></div>
+    <div><span class="lbl">CANAL PRIVADO (TELEGRAM E2EE)</span>
+      <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">
+      <span class="titem on" style="border:1px solid rgba(34,225,255,.45)"><input class="ch" type="radio" name="canal" checked aria-hidden="true"> <span class="grow" style="flex:1">Criar novo canal: <b>Documentos_Fiscais</b></span></span>
+      <span class="titem"><input class="ch" type="radio" name="canal" aria-hidden="true"> <span style="flex:1">Usar canal existente</span><span class="mono dim">Vault_Projetos_Dev ▾</span></span></div></div>
+    <div><span class="lbl">MODO DE SINCRONIZAÇÃO (CfApi)</span>
+      <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">
+      <span class="titem on" style="border:1px solid rgba(34,225,255,.45)"><input class="ch" type="radio" name="modo" checked aria-hidden="true"> <span style="flex:1"><b>Online-only (placeholders)</b> — padrão: ocupa só metadados em <span class="mono">T:\</span>, baixa ao abrir</span></span>
+      <span class="titem"><input class="ch" type="radio" name="modo" aria-hidden="true"> <span style="flex:1"><b>Materializar tudo</b> — hidrata bytes e mantém offline (usa espaço local)</span></span></div>
+      <p class="mono" style="margin:6px 0 0">Cifragem fixa: <span style="color:var(--verde)">AES-256-GCM · SHA-256</span> · destino: <span style="color:var(--ciano)">T:\Documentos_Fiscais</span></p></div>
+    <div><span class="lbl">REVISÃO</span><p class="mono" style="margin:6px 0 0">D:\Documentos\Fiscais → canal novo → <span style="color:var(--ciano)">T:\Documentos_Fiscais</span> (placeholders)</p></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn sec hi">Cancelar</button><button class="btn pri">Adicionar pasta</button></div>
+    <p class="mono dim" style="margin:0">Sem pasta local ou canal válido, “Adicionar pasta” fica desabilitado. Canal existente com itens gera aviso de conflito antes de confirmar — nada é sobrescrito sem prévia (mesmo princípio do diálogo de sync).</p>
+  </div>
+</div></div>
+<p class="note"><b>F1-C:</b> seletor novo (não existe em produção). Superfície idêntica à do diálogo de sync (<code>--low</code>, borda <code>--outline-var</code>, radius 12px, 560px). Radios de <code>.drive-sync-option</code> (15px, accent ciano) reutilizados. O passo de canal substitui o “servidor/pasta remota” do Nextcloud pelo par canal E2EE + pasta no SyncRoot <code>T:\</code>.</p>
+
+<p class="framecap"><span class="tag fix">F1-D · DIÁLOGO DE SYNC EM CONTEXTO</span><span>ESTADOS JÁ ESPECIFICADOS — DRIVE-SYNC-DIALOG.HTML</span></p>
+<div style="max-width:1280px;margin:0 auto;display:flex;gap:20px;flex-wrap:wrap;justify-content:center;align-items:flex-start">
+<div style="width:560px;max-width:calc(100vw - 36px);background:var(--low);border:1px solid var(--outline-var);border-radius:12px;box-shadow:0 24px 64px rgba(0,0,0,.85)">
+  <div style="padding:16px;display:flex;flex-direction:column;gap:12px">
+    <div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0;font-size:15px">Sincronizar arquivos</h3><span class="mono" style="color:var(--suave)">✕</span></div>
+    <p class="hint" style="margin:0">Escopo: tudo · <span class="mono" style="color:var(--ciano)">T:\</span></p>
+    <div style="background:var(--surface);border-radius:8px;padding:12px 16px;display:flex;flex-direction:column;gap:8px">
+      <h4 style="margin:0;font-size:13.5px">Prévia — nada foi alterado</h4>
+      <p class="mono" style="margin:0">Local → nuvem · 42 ação(ões) elegível(is) · 1,4 GB estimados</p>
+      <span class="mono">Prontos para enviar: 42</span><span class="mono">Conflitos — não serão sobrescritos: 2</span><span class="mono">Ignorados — estado desconhecido: 5</span>
+      <span style="color:var(--ciano);font-size:12px;cursor:default">Ver itens e motivos</span>
+      <p class="hint" style="margin:0">Revise a lista. Nada será alterado até selecionar a ação acima.</p>
+      <button class="btn pri" style="width:100%;justify-content:center">Enviar 42 item(ns)</button>
+    </div>
+  </div>
+</div>
+<div style="width:420px;max-width:calc(100vw - 36px);background:var(--low);border:1px solid var(--outline-var);border-radius:12px">
+  <div style="padding:16px;display:flex;flex-direction:column;gap:12px">
+    <div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0;font-size:15px">Sincronizar arquivos</h3><span class="mono" style="color:var(--suave);opacity:.45">✕ travado no job</span></div>
+    <div style="background:var(--surface);border-radius:8px;padding:12px 16px;display:flex;flex-direction:column;gap:8px">
+      <h4 style="margin:0;font-size:13.5px">Local → nuvem · Tudo</h4><p class="hint" style="margin:0">Em andamento</p>
+      <div class="bar"><i style="width:37%"></i></div>
+      <p class="mono" style="margin:0">67/181 itens · 64 concluídos · 1 conflitos · 2 ignorados · 0 falhas</p>
+      <p class="mono dim" style="margin:0">Atual: documentos/relatorio.pdf</p>
+      <div><button class="btn sec hi">Cancelar</button> <button class="btn sec hi" disabled style="opacity:.45">Cancelando…</button></div>
+      <p class="mono dim" style="margin:0">Cancelamento cooperativo: sem confirmação do serviço, a consulta continua. Esc e ✕ inertes durante o job.</p>
+    </div>
+  </div>
+</div></div>
+<p class="note"><b>F1-D:</b> diálogo compacto em contexto (preview à esquerda; job + cancelamento à direita). Textos, trava de opções durante o job, CTA dinâmico e cancelamento cooperativo são os já especificados em <code>drive-sync-dialog-spec.md</code> — este frame não redefine nenhum deles, só mostra onde o diálogo vive na navegação. Arquivo completo dos 3 estados: <code>drive-sync-dialog.html</code>.</p>
+</body>
+</html>

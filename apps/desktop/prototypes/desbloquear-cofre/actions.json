@@ -1,0 +1,1380 @@
+{
+  "screen": "desbloquear-cofre",
+  "totalControls": 12,
+  "byRole": {
+    "primaria": 3,
+    "secundaria": 5,
+    "terciaria": 4,
+    "destrutiva": 0
+  },
+  "summary": {
+    "specificationStatus": {
+      "confirmed": 8,
+      "partial": 0,
+      "inferred": 0,
+      "unknown": 0,
+      "conflict": 4
+    },
+    "testCases": {
+      "total": 13,
+      "byAutomationStatus": {
+        "ready": 9,
+        "blocked": 4,
+        "manual": 0,
+        "not-applicable": 0
+      }
+    }
+  },
+  "controls": [
+    {
+      "id": "button-1",
+      "label": "Minimizar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Minimizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Minimizar janela principal do aplicativo",
+        "preconditions": [
+          "Janela do aplicativo aberta"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique esquerdo no botão Minimizar"
+        },
+        "expectedBehavior": "Janela minimizada na barra de tarefas",
+        "stateChanges": [
+          "Estado visual da janela alterado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca canal IPC winMinimize"
+        ],
+        "failureScenarios": [
+          "Canal IPC indisponível fora do ambiente Electron (protótipo estático)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Minimizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-1",
+          "recommendedAssertions": [
+            "window.api.winMinimize é chamado 1 vez"
+          ],
+          "requiredMocks": [
+            "window.api"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de barra de título com aria-label=\"Minimizar\""
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_bindWindowControls() vincula onclick a this._ipc.raw.winMinimize()"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal IPC 'winMinimize' exposto em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [
+        "No HTML estático do protótipo o botão não possui handler inline; comportamento confirmado via produção (app.ts)."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_bindWindowControls",
+        "ipcChannel": "winMinimize"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-1-01",
+          "title": "Acionar controle de janela Minimizar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Renderer inicializado com mock de window.api"
+          ],
+          "steps": [
+            "Clicar no botão Minimizar"
+          ],
+          "expectedResults": [
+            "Chamada IPC winMinimize disparada"
+          ],
+          "assertions": [
+            "expect(api.winMinimize).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-2",
+      "label": "Maximizar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Maximizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar estado maximizado/restaurado da janela",
+        "preconditions": [
+          "Janela do aplicativo aberta"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique esquerdo no botão Maximizar"
+        },
+        "expectedBehavior": "Janela alterna entre maximizada e restaurada; classe win-maximized atualizada no body",
+        "stateChanges": [
+          "winMaximized alterado no estado da janela"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca canal IPC winMaximize"
+        ],
+        "failureScenarios": [
+          "Canal IPC indisponível fora do ambiente Electron (protótipo estático)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Maximizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-2",
+          "recommendedAssertions": [
+            "window.api.winMaximize é chamado 1 vez"
+          ],
+          "requiredMocks": [
+            "window.api"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de barra de título com aria-label=\"Maximizar\""
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_bindWindowControls() vincula onclick a this._ipc.raw.winMaximize()"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal IPC 'winMaximize' exposto em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [
+        "No HTML estático do protótipo o botão não possui handler inline; comportamento confirmado via produção (app.ts)."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_bindWindowControls",
+        "ipcChannel": "winMaximize"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-2-01",
+          "title": "Acionar controle de janela Maximizar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Renderer inicializado com mock de window.api"
+          ],
+          "steps": [
+            "Clicar no botão Maximizar"
+          ],
+          "expectedResults": [
+            "Chamada IPC winMaximize disparada"
+          ],
+          "assertions": [
+            "expect(api.winMaximize).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-3",
+      "label": "Fechar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Fechar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Fechar janela principal do aplicativo (ou ocultar para bandeja)",
+        "preconditions": [
+          "Janela do aplicativo aberta"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique esquerdo no botão Fechar"
+        },
+        "expectedBehavior": "Janela é fechada ou minimizada para a bandeja conforme configuração do main process",
+        "stateChanges": [
+          "Estado visual da janela alterado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca canal IPC winClose"
+        ],
+        "failureScenarios": [
+          "Canal IPC indisponível fora do ambiente Electron (protótipo estático)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Fechar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-3",
+          "recommendedAssertions": [
+            "window.api.winClose é chamado 1 vez"
+          ],
+          "requiredMocks": [
+            "window.api"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de barra de título com aria-label=\"Fechar\""
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_bindWindowControls() vincula onclick a this._ipc.raw.winClose()"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal IPC 'winClose' exposto em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [
+        "No HTML estático do protótipo o botão não possui handler inline; comportamento confirmado via produção (app.ts)."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_bindWindowControls",
+        "ipcChannel": "winClose"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-3-01",
+          "title": "Acionar controle de janela Fechar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Renderer inicializado com mock de window.api"
+          ],
+          "steps": [
+            "Clicar no botão Fechar"
+          ],
+          "expectedResults": [
+            "Chamada IPC winClose disparada"
+          ],
+          "assertions": [
+            "expect(api.winClose).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-4",
+      "label": "Unidade⌘1",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Unidade⌘1",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Unidade pela barra lateral",
+        "preconditions": [
+          "Usuário autenticado na sessão (em produção)"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl/Cmd+1",
+          "mouse": "Clique esquerdo no item Unidade"
+        },
+        "expectedBehavior": "Alterna a tela ativa para Unidade",
+        "stateChanges": [
+          "store.screen atualizado para 'unidade'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "unidade"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Dispara _onScreenActivated ao trocar de tela"
+        ],
+        "failureScenarios": [
+          "Bloqueado durante montagem em andamento (state.mounting && !state.mounted)",
+          "Bloqueado antes do login em produção"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Unidade⌘1",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-4",
+          "recommendedAssertions": [
+            "Navegação bloqueada antes do login ou redirecionada após autenticação"
+          ],
+          "requiredMocks": [
+            "StateStore"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link <a href=\"#\"> 'Unidade⌘1' visível e habilitado mesmo antes do login/desbloqueio"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP e _navigateTo controlam navegação; 'opcoes' foi removido da sidebar"
+        }
+      ],
+      "ambiguities": [
+        "Divergência de estado/acesso: sidebar exibida na tela de autenticação/desbloqueio no protótipo com link href='#', enquanto na produção (renderer/app.ts) a navegação via CTRL_TAB_MAP exige _store.isLoggedIn() e a tela de login ocupa o fluxo principal."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-4-01",
+          "title": "Verificar bloqueio/divergência de navegação 'Unidade' antes de autenticar",
+          "type": "regression",
+          "priority": "P1",
+          "preconditions": [
+            "Estado não autenticado ou cofre bloqueado"
+          ],
+          "steps": [
+            "Tentar acionar 'Unidade⌘1'"
+          ],
+          "expectedResults": [
+            "Navegação não deve expor telas protegidas sem autenticação"
+          ],
+          "assertions": [
+            "expect(store.screen).not.toBe('opcoes')"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-5",
+      "label": "Sincronizar⌘2",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Sincronizar⌘2",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Sincronizar pela barra lateral",
+        "preconditions": [
+          "Usuário autenticado na sessão (em produção)"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl/Cmd+2",
+          "mouse": "Clique esquerdo no item Sincronizar"
+        },
+        "expectedBehavior": "Alterna a tela ativa para Sincronizar",
+        "stateChanges": [
+          "store.screen atualizado para 'sync'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "sync"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Dispara _onScreenActivated ao trocar de tela"
+        ],
+        "failureScenarios": [
+          "Bloqueado durante montagem em andamento (state.mounting && !state.mounted)",
+          "Bloqueado antes do login em produção"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Sincronizar⌘2",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-5",
+          "recommendedAssertions": [
+            "Navegação bloqueada antes do login ou redirecionada após autenticação"
+          ],
+          "requiredMocks": [
+            "StateStore"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link <a href=\"#\"> 'Sincronizar⌘2' visível e habilitado mesmo antes do login/desbloqueio"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP e _navigateTo controlam navegação; 'opcoes' foi removido da sidebar"
+        }
+      ],
+      "ambiguities": [
+        "Divergência de estado/acesso: sidebar exibida na tela de autenticação/desbloqueio no protótipo com link href='#', enquanto na produção (renderer/app.ts) a navegação via CTRL_TAB_MAP exige _store.isLoggedIn() e a tela de login ocupa o fluxo principal."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-5-01",
+          "title": "Verificar bloqueio/divergência de navegação 'Sincronizar' antes de autenticar",
+          "type": "regression",
+          "priority": "P1",
+          "preconditions": [
+            "Estado não autenticado ou cofre bloqueado"
+          ],
+          "steps": [
+            "Tentar acionar 'Sincronizar⌘2'"
+          ],
+          "expectedResults": [
+            "Navegação não deve expor telas protegidas sem autenticação"
+          ],
+          "assertions": [
+            "expect(store.screen).not.toBe('opcoes')"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-6",
+      "label": "Opções⌘3",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Opções⌘3",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Opções pela barra lateral",
+        "preconditions": [
+          "Usuário autenticado na sessão (em produção)"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no item Opções"
+        },
+        "expectedBehavior": "Removido da sidebar em produção; acessível apenas via popover do perfil",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "Bloqueado durante montagem em andamento (state.mounting && !state.mounted)",
+          "Bloqueado antes do login em produção"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Opções⌘3",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-6",
+          "recommendedAssertions": [
+            "Navegação bloqueada antes do login ou redirecionada após autenticação"
+          ],
+          "requiredMocks": [
+            "StateStore"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link <a href=\"#\"> 'Opções⌘3' visível e habilitado mesmo antes do login/desbloqueio"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP e _navigateTo controlam navegação; 'opcoes' foi removido da sidebar"
+        }
+      ],
+      "ambiguities": [
+        "Conflito protótipo vs produção: item 'Opções⌘3' existe na sidebar do protótipo com atalho ⌘3, mas em produção (renderer/app.ts) 'Opções' foi removido da sidebar ('Opções saiu da sidebar: acesso somente pelas configurações do usuário') e '3' não existe em CTRL_TAB_MAP.",
+        "Sidebar exibida na tela de autenticação/bloqueio no protótipo com links href='#', enquanto na produção a navegação por atalho exige usuário autenticado (isLoggedIn)."
+      ],
+      "productionMapping": {
+        "status": "different-entrypoint",
+        "rationale": "O item Opções não existe na sidebar do fluxo de desbloqueio; a navegação de produção é feita pelo menu de perfil.",
+        "module": "renderer/app.ts",
+        "method": "_runProfileAction",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-6-01",
+          "title": "Verificar bloqueio/divergência de navegação 'Opções' antes de autenticar",
+          "type": "regression",
+          "priority": "P1",
+          "preconditions": [
+            "Estado não autenticado ou cofre bloqueado"
+          ],
+          "steps": [
+            "Tentar acionar 'Opções⌘3'"
+          ],
+          "expectedResults": [
+            "Navegação não deve expor telas protegidas sem autenticação"
+          ],
+          "assertions": [
+            "expect(store.screen).not.toBe('opcoes')"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-7",
+      "label": "Registro⌘4",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Registro⌘4",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Registro pela barra lateral",
+        "preconditions": [
+          "Usuário autenticado na sessão (em produção)"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl/Cmd+4",
+          "mouse": "Clique esquerdo no item Registro"
+        },
+        "expectedBehavior": "Alterna a tela ativa para Registro",
+        "stateChanges": [
+          "store.screen atualizado para 'registro'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "registro"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Dispara _onScreenActivated ao trocar de tela"
+        ],
+        "failureScenarios": [
+          "Bloqueado durante montagem em andamento (state.mounting && !state.mounted)",
+          "Bloqueado antes do login em produção"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Registro⌘4",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-7",
+          "recommendedAssertions": [
+            "Navegação bloqueada antes do login ou redirecionada após autenticação"
+          ],
+          "requiredMocks": [
+            "StateStore"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link <a href=\"#\"> 'Registro⌘4' visível e habilitado mesmo antes do login/desbloqueio"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP e _navigateTo controlam navegação; 'opcoes' foi removido da sidebar"
+        }
+      ],
+      "ambiguities": [
+        "Divergência de estado/acesso: sidebar exibida na tela de autenticação/desbloqueio no protótipo com link href='#', enquanto na produção (renderer/app.ts) a navegação via CTRL_TAB_MAP exige _store.isLoggedIn() e a tela de login ocupa o fluxo principal."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-7-01",
+          "title": "Verificar bloqueio/divergência de navegação 'Registro' antes de autenticar",
+          "type": "regression",
+          "priority": "P1",
+          "preconditions": [
+            "Estado não autenticado ou cofre bloqueado"
+          ],
+          "steps": [
+            "Tentar acionar 'Registro⌘4'"
+          ],
+          "expectedResults": [
+            "Navegação não deve expor telas protegidas sem autenticação"
+          ],
+          "assertions": [
+            "expect(store.screen).not.toBe('opcoes')"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "master-pwd",
+      "label": "Digite sua senha de cifragem",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Digite sua senha de cifragem",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Capturar a senha mestra do usuário para derivação da chave do cofre",
+        "preconditions": [
+          "Usuário autenticado no Telegram",
+          "Cofre existente em estado 'bloqueado'"
+        ],
+        "trigger": {
+          "event": "input",
+          "keyboard": "Digitação; Enter aciona desbloqueio",
+          "mouse": "Foco por clique esquerdo"
+        },
+        "expectedBehavior": "Armazena temporariamente a senha mascarada no input; Enter submete o desbloqueio",
+        "stateChanges": [
+          "Valor do campo atualizado; limpo no bloco finally após tentativa de desbloqueio"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": null,
+          "error": "Erro inline no card se senha vazia ou incorreta",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Limpeza obrigatória do campo em finally após _unlockVault()"
+        ],
+        "failureScenarios": [
+          "Senha vazia exibe erro inline sem chamar IPC",
+          "Senha incorreta exibe erro retornado pelo main process"
+        ],
+        "accessibility": {
+          "role": "textbox",
+          "accessibleName": "Senha mestra do cofre",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "master-pwd",
+          "recommendedAssertions": [
+            "Input type='password' por padrão",
+            "Valor limpo após tentativa"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/desbloquear-cofre/index.html",
+          "type": "PROTOTYPE",
+          "description": "Input #master-pwd type='password' dentro do form"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/vault-view.ts",
+          "type": "PRODUCTION",
+          "description": "inpVaultUnlockPassword vinculado a Enter (_bindEnterShortcuts) e limpo em clearAllPasswords/_unlockVault"
+        }
+      ],
+      "ambiguities": [
+        "Protótipo traz value preenchido ('VaultKeySecurePassPhrase2025#') apenas para demonstração visual; em produção o campo inicia vazio."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/vault-view.ts",
+        "method": "_bindEnterShortcuts",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-master-pwd-01",
+          "title": "Pressionar Enter no campo de senha mestra dispara desbloqueio e limpa campo",
+          "type": "unit",
+          "priority": "P0",
+          "preconditions": [
+            "Cofre bloqueado"
+          ],
+          "steps": [
+            "Digitar senha em inpVaultUnlockPassword",
+            "Pressionar Enter"
+          ],
+          "expectedResults": [
+            "IPC vaultDesbloquear chamado e input limpo no finally"
+          ],
+          "assertions": [
+            "expect(api.vaultDesbloquear).toHaveBeenCalled()",
+            "expect(input.value).toBe('')"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/vault-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "toggle-pwd-btn",
+      "label": "Alternar visibilidade da senha",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Alternar visibilidade da senha",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar a visibilidade da senha mestra entre mascarada e texto claro",
+        "preconditions": [
+          "Card de desbloqueio visível"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique no ícone de olho"
+        },
+        "expectedBehavior": "Alterna o atributo type do input de senha entre 'password' e 'text' e atualiza o ícone",
+        "stateChanges": [
+          "input.type alterna password <-> text"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "No HTML estático do protótipo togglePasswordVisibility() busca #pwd-icon inexistente (no-op após substituição de ícones por SVG)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Alternar visibilidade da senha",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "toggle-pwd-btn",
+          "recommendedAssertions": [
+            "input.type alterna entre 'password' e 'text'"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/desbloquear-cofre/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #toggle-pwd-btn com onclick='togglePasswordVisibility()'"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/vault-view.ts",
+          "type": "PRODUCTION",
+          "description": "btnToggleUnlockPwd.onclick chama _togglePwdField('inpVaultUnlockPassword', 'btnToggleUnlockPwd', true)"
+        }
+      ],
+      "ambiguities": [
+        "Bug no protótipo: togglePasswordVisibility() referencia #pwd-icon que não existe após conversão de Material Symbols para SVG; em produção funciona via _togglePwdField()."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/vault-view.ts",
+        "method": "_togglePwdField",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-toggle-pwd-btn-01",
+          "title": "Alternar visibilidade da senha mestra",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Campo de senha com type='password'"
+          ],
+          "steps": [
+            "Clicar no botão de alternar visibilidade",
+            "Clicar novamente"
+          ],
+          "expectedResults": [
+            "Tipo muda para 'text' e depois retorna para 'password'"
+          ],
+          "assertions": [
+            "expect(input.type).toBe('text')",
+            "expect(input.type).toBe('password')"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/vault-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dpapi-switch",
+      "label": "Lembrar neste computador (Windows DPAPI) Criptografado pelo TPM 2.0 / Windows Hello",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Lembrar neste computador (Windows DPAPI) Criptografado pelo TPM 2.0 / Windows Hello",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Habilitar ou desabilitar o armazenamento local da chave protegida via Windows DPAPI",
+        "preconditions": [
+          "Plataforma suporta DPAPI (vault.canRemember=true em produção)"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Espaço quando focado",
+          "mouse": "Clique no switch Windows DPAPI"
+        },
+        "expectedBehavior": "Envia flag remember=true/false ao desbloquear ou importar chave; desabilitado quando DPAPI indisponível",
+        "stateChanges": [
+          "dpapi-switch.checked alternado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": null,
+          "error": "Exibe vaultUnlockDpapiHint quando canRemember=false",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Persiste chave cifrada via DPAPI no Windows se marcado durante unlock/import"
+        ],
+        "failureScenarios": [
+          "DPAPI indisponível força checked=false e disabled=true"
+        ],
+        "accessibility": {
+          "role": "switch",
+          "accessibleName": "Lembrar neste computador (Windows DPAPI)",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "dpapi-switch",
+          "recommendedAssertions": [
+            "Estado checked propagado para payload de vaultDesbloquear e vaultImportarChave"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/desbloquear-cofre/index.html",
+          "type": "PROTOTYPE",
+          "description": "Checkbox #dpapi-switch marcado por padrão"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/vault-view.ts",
+          "type": "PRODUCTION",
+          "description": "_syncDpapiOption('dpapi-switch', ...) controla disabled/checked e _isRememberChecked('dpapi-switch') lê o valor"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/vault-view.ts",
+        "method": "_syncDpapiOption",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-dpapi-switch-01",
+          "title": "Desabilitar switch DPAPI quando plataforma não suporta canRemember",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "vault.canRemember = false"
+          ],
+          "steps": [
+            "Renderizar VaultView com canRemember=false"
+          ],
+          "expectedResults": [
+            "Switch fica desabilitado e desmarcado"
+          ],
+          "assertions": [
+            "expect(chk.disabled).toBe(true)",
+            "expect(chk.checked).toBe(false)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/vault-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unlock-submit",
+      "label": "Desbloquear cofre ↵ Enter",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Desbloquear cofre ↵ Enter",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": "Enter",
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Submeter a senha mestra para desbloquear o cofre criptografado",
+        "preconditions": [
+          "Usuário autenticado",
+          "Cofre em estado 'bloqueado'",
+          "Senha preenchida"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter no campo de senha",
+          "mouse": "Clique em Desbloquear cofre"
+        },
+        "expectedBehavior": "Valida preenchimento e invoca IPC vaultDesbloquear com { password, remember }",
+        "stateChanges": [
+          "vault.status transiciona de 'bloqueado' para 'desbloqueado' em sucesso"
+        ],
+        "navigation": {
+          "type": "panel",
+          "target": "driveHero / driveGrid visíveis após desbloqueio"
+        },
+        "feedback": {
+          "type": "toast",
+          "success": "Cofre desbloqueado.",
+          "error": "Informe a senha mestra para desbloquear. / erro do IPC",
+          "loading": "Botão desabilitado durante derivação"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC vaultDesbloquear",
+          "Limpa campo de senha no finally"
+        ],
+        "failureScenarios": [
+          "Senha vazia bloqueia chamada IPC e mostra erro inline",
+          "Senha incorreta mantém cofre bloqueado"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Desbloquear cofre",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "unlock-submit",
+          "recommendedAssertions": [
+            "vaultDesbloquear chamado com password e remember",
+            "Erro inline exibido se senha vazia"
+          ],
+          "requiredMocks": [
+            "window.api.vaultDesbloquear"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/desbloquear-cofre/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #unlock-submit submete form via triggerUnlock()"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/vault-view.ts",
+          "type": "PRODUCTION",
+          "description": "btnVaultUnlock.onclick chama _unlockVault() -> IPC vaultDesbloquear"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal 'vaultDesbloquear' registrado em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/vault-view.ts",
+        "method": "_unlockVault",
+        "ipcChannel": "vaultDesbloquear"
+      },
+      "testCases": [
+        {
+          "id": "TC-unlock-submit-01",
+          "title": "Desbloqueio com senha válida invoca vaultDesbloquear",
+          "type": "unit",
+          "priority": "P0",
+          "preconditions": [
+            "Cofre bloqueado",
+            "Senha informada"
+          ],
+          "steps": [
+            "Clicar em 'Desbloquear cofre'"
+          ],
+          "expectedResults": [
+            "IPC vaultDesbloquear chamado e toast de sucesso exibido"
+          ],
+          "assertions": [
+            "expect(api.vaultDesbloquear).toHaveBeenCalledWith({ password: '...', remember: true })"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/vault-view.ts"
+          ]
+        },
+        {
+          "id": "TC-unlock-submit-02",
+          "title": "Bloqueia submissão quando senha mestra está vazia",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Campo de senha vazio"
+          ],
+          "steps": [
+            "Clicar em 'Desbloquear cofre'"
+          ],
+          "expectedResults": [
+            "Erro inline exibido e IPC não chamado"
+          ],
+          "assertions": [
+            "expect(api.vaultDesbloquear).not.toHaveBeenCalled()"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/vault-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-8",
+      "label": "Importar arquivo de chave (.tvkey) ⌘O",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Importar arquivo de chave (.tvkey) ⌘O",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Importar arquivo de chave (.tvkey) para desbloquear o cofre",
+        "preconditions": [
+          "Cofre em estado 'bloqueado'"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl/Cmd+O na tela unidade",
+          "mouse": "Clique em Importar arquivo de chave (.tvkey)"
+        },
+        "expectedBehavior": "Abre seletor nativo via IPC vaultImportarChave({ remember }); se arquivo protegido por senha, exibe box de senha de exportação",
+        "stateChanges": [
+          "boxImportUnlock exibido se res.needPassword=true",
+          "vault.status='desbloqueado' após importação"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Chave importada e cofre desbloqueado.",
+          "error": "Erro inline no card em falha ou senha vazia",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC vaultImportarChave"
+        ],
+        "failureScenarios": [
+          "Usuário cancela dialog (res.cancelled=true)",
+          "Senha do .tvkey incorreta"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Importar arquivo de chave (.tvkey)",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-8",
+          "recommendedAssertions": [
+            "vaultImportarChave invocado",
+            "Fluxo needPassword exibe box de senha"
+          ],
+          "requiredMocks": [
+            "window.api.vaultImportarChave"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/desbloquear-cofre/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão chama triggerKeyFileDialog() com accept='.tvkey,.key' e exibe badge ⌘O"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/vault-view.ts",
+          "type": "PRODUCTION",
+          "description": "KeyImportFlow._openPicker() invoca IPC vaultImportarChave"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_tryActionShortcut mapeia tecla 'o' na tela 'unidade' para btnVaultImportUnlock"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/vault-view.ts",
+        "method": "_openPicker",
+        "ipcChannel": "vaultImportarChave"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-8-01",
+          "title": "Importar chave .tvkey via clique ou Ctrl/Cmd+O",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Cofre bloqueado"
+          ],
+          "steps": [
+            "Acionar 'Importar arquivo de chave (.tvkey)'"
+          ],
+          "expectedResults": [
+            "IPC vaultImportarChave chamado com flag remember"
+          ],
+          "assertions": [
+            "expect(api.vaultImportarChave).toHaveBeenCalledWith({ remember: expect.any(Boolean) })"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/vault-view.ts",
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    }
+  ]
+}

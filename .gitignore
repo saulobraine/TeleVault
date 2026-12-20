@@ -28,7 +28,7 @@ apps/android/local.properties
 .asar_ref/
 
 # capturas de paridade visual (geradas por npm run visual)
-apps/desktop/.visual/
+apps/desktop/.visual/*
 
 # onda 1 limpeza: prints gerados (evidencia), patches aplicados e jars fora de build/
 # (gradle-wrapper.jar segue rastreado via excecao abaixo)
@@ -36,3 +36,6 @@ prints/
 *.patch
 *.jar
 !apps/android/gradle/wrapper/gradle-wrapper.jar
+
+# Compiled TypeScript test harness (sources remain .ts)
+apps/desktop/.test-dist/

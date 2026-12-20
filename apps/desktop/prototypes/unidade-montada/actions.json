@@ -1,0 +1,2539 @@
+{
+  "screen": "unidade-montada",
+  "totalControls": 23,
+  "byRole": {
+    "primaria": 7,
+    "secundaria": 8,
+    "terciaria": 7,
+    "destrutiva": 1
+  },
+  "summary": {
+    "specificationStatus": {
+      "confirmed": 13,
+      "partial": 1,
+      "inferred": 0,
+      "unknown": 0,
+      "conflict": 9
+    },
+    "testCases": {
+      "total": 23,
+      "byAutomationStatus": {
+        "ready": 17,
+        "blocked": 6,
+        "manual": 0,
+        "not-applicable": 0
+      }
+    }
+  },
+  "controls": [
+    {
+      "id": "button-1",
+      "label": "Atualização v1.5.0 disponível",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Atualização v1.5.0 disponível",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir ou fechar o popover de detalhes e ações de atualização do TeleVault",
+        "preconditions": [
+          "Atualizações não marcadas como indisponíveis (UpdatesView.isUnavailable=false)"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Escape fecha o popover",
+          "mouse": "Clique no botão de atualização na barra superior"
+        },
+        "expectedBehavior": "Alterna visibilidade de [data-update-popover] e atualiza aria-expanded",
+        "stateChanges": [
+          "aria-expanded alterna true/false",
+          "classe hidden alternada no popover"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Atualização v1.5.0 disponível",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-1",
+          "recommendedAssertions": [
+            "Popover abre ao clicar e fecha com Escape ou clique externo"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão [data-update-trigger] alterna [data-update-popover]"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/updates-view.ts",
+          "type": "PRODUCTION",
+          "description": "_bindPopover() gerencia abertura/fechamento e aria-expanded"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "_bindPopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-button-1-01",
+          "title": "Abrir e fechar popover de atualizações",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Trigger de atualização visível"
+          ],
+          "steps": [
+            "Clicar em [data-update-trigger]",
+            "Pressionar Escape"
+          ],
+          "expectedResults": [
+            "Popover abre com aria-expanded='true' e fecha com aria-expanded='false'"
+          ],
+          "assertions": [
+            "expect(trigger.getAttribute('aria-expanded')).toBe('false')"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-2",
+      "label": "Atualizar",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Atualizar",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Iniciar verificação/atualização de nova versão a partir do popover",
+        "preconditions": [
+          "Popover de atualização aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique em Atualizar"
+        },
+        "expectedBehavior": "Em produção aciona _checkUpdates() via IPC checkForUpdates; no protótipo simula barra de progresso e transição para Reiniciar agora",
+        "stateChanges": [
+          "updateStatus.state = 'checking' em produção"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Status atualizado no popover",
+          "error": "Toast em erro de verificação",
+          "loading": "Botão Verificar desabilitado durante consulta"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC checkForUpdates em produção"
+        ],
+        "failureScenarios": [
+          "Falha de rede ou release indisponível oculta controles de update"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Atualizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-2",
+          "recommendedAssertions": [
+            "checkForUpdates invocado em produção"
+          ],
+          "requiredMocks": [
+            "window.api.checkForUpdates"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão 'Atualizar' ([data-update-start]) simula download local de 28,4 MB"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/updates-view.ts",
+          "type": "PRODUCTION",
+          "description": "[data-update-start] chama _checkUpdates() -> IPC checkForUpdates"
+        }
+      ],
+      "ambiguities": [
+        "Conflito protótipo vs produção: no protótipo o botão [data-update-start] chama-se 'Atualizar' e simula download com barra de progresso local; em produção (updates-view.ts) o mesmo seletor dispara checkForUpdates (equivalente ao botão 'Verificar')."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "_checkUpdates",
+        "ipcChannel": "checkForUpdates"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-2-01",
+          "title": "Acionar verificação de atualização via popover",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Popover de atualização aberto"
+          ],
+          "steps": [
+            "Clicar em [data-update-start]"
+          ],
+          "expectedResults": [
+            "IPC checkForUpdates invocado"
+          ],
+          "assertions": [
+            "expect(api.checkForUpdates).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-3",
+      "label": "Depois",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Depois",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Adiar atualização e fechar o popover de atualizações",
+        "preconditions": [
+          "Popover de atualização aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Escape ou Enter no botão Depois",
+          "mouse": "Clique em Depois"
+        },
+        "expectedBehavior": "Oculta o popover de atualizações e define aria-expanded='false'",
+        "stateChanges": [
+          "popover.classList.add('hidden')",
+          "aria-expanded='false'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Depois",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-3",
+          "recommendedAssertions": [
+            "Popover ocultado após clique em Depois"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão 'Depois' fecha [data-update-popover]"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/updates-view.ts",
+          "type": "PRODUCTION",
+          "description": "[data-update-close] chama _closePopover()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "_closePopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-button-3-01",
+          "title": "Fechar popover ao clicar em Depois",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Popover aberto"
+          ],
+          "steps": [
+            "Clicar em Depois"
+          ],
+          "expectedResults": [
+            "Popover fechado"
+          ],
+          "assertions": [
+            "expect(popover.classList.contains('hidden')).toBe(true)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-4",
+      "label": "Reiniciar agora",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Reiniciar agora",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Reiniciar o aplicativo para instalar atualização já baixada",
+        "preconditions": [
+          "Atualização em estado 'downloaded'"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique em Reiniciar agora"
+        },
+        "expectedBehavior": "Invoca IPC installUpdate para encerrar o app e aplicar o instalador",
+        "stateChanges": [
+          "Aplicativo reiniciado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC installUpdate",
+          "Desmonta unidade e encerra sessão atual"
+        ],
+        "failureScenarios": [
+          "Falha ao iniciar instalador"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Reiniciar agora",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-4",
+          "recommendedAssertions": [
+            "installUpdate invocado"
+          ],
+          "requiredMocks": [
+            "window.api.installUpdate"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão 'Reiniciar agora' dentro de [data-update-done]"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/updates-view.ts",
+          "type": "PRODUCTION",
+          "description": "[data-update-install] chama IPC installUpdate"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal 'installUpdate' registrado em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "_bindPopover",
+        "ipcChannel": "installUpdate"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-4-01",
+          "title": "Botão Reiniciar agora dispara installUpdate",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "updateStatus.state === 'downloaded'"
+          ],
+          "steps": [
+            "Clicar em 'Reiniciar agora'"
+          ],
+          "expectedResults": [
+            "IPC installUpdate chamado"
+          ],
+          "assertions": [
+            "expect(api.installUpdate).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-5",
+      "label": "Minimizar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Minimizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Minimizar janela principal do aplicativo",
+        "preconditions": [
+          "Janela do aplicativo aberta"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique esquerdo no botão Minimizar"
+        },
+        "expectedBehavior": "Janela minimizada na barra de tarefas",
+        "stateChanges": [
+          "Estado visual da janela alterado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca canal IPC winMinimize"
+        ],
+        "failureScenarios": [
+          "Canal IPC indisponível fora do ambiente Electron (protótipo estático)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Minimizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-5",
+          "recommendedAssertions": [
+            "window.api.winMinimize é chamado 1 vez"
+          ],
+          "requiredMocks": [
+            "window.api"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de barra de título com aria-label=\"Minimizar\""
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_bindWindowControls() vincula onclick a this._ipc.raw.winMinimize()"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal IPC 'winMinimize' exposto em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [
+        "No HTML estático do protótipo o botão não possui handler inline; comportamento confirmado via produção (app.ts)."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_bindWindowControls",
+        "ipcChannel": "winMinimize"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-5-01",
+          "title": "Acionar controle de janela Minimizar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Renderer inicializado com mock de window.api"
+          ],
+          "steps": [
+            "Clicar no botão Minimizar"
+          ],
+          "expectedResults": [
+            "Chamada IPC winMinimize disparada"
+          ],
+          "assertions": [
+            "expect(api.winMinimize).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-6",
+      "label": "Maximizar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Maximizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar estado maximizado/restaurado da janela",
+        "preconditions": [
+          "Janela do aplicativo aberta"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique esquerdo no botão Maximizar"
+        },
+        "expectedBehavior": "Janela alterna entre maximizada e restaurada; classe win-maximized atualizada no body",
+        "stateChanges": [
+          "winMaximized alterado no estado da janela"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca canal IPC winMaximize"
+        ],
+        "failureScenarios": [
+          "Canal IPC indisponível fora do ambiente Electron (protótipo estático)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Maximizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-6",
+          "recommendedAssertions": [
+            "window.api.winMaximize é chamado 1 vez"
+          ],
+          "requiredMocks": [
+            "window.api"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de barra de título com aria-label=\"Maximizar\""
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_bindWindowControls() vincula onclick a this._ipc.raw.winMaximize()"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal IPC 'winMaximize' exposto em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [
+        "No HTML estático do protótipo o botão não possui handler inline; comportamento confirmado via produção (app.ts)."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_bindWindowControls",
+        "ipcChannel": "winMaximize"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-6-01",
+          "title": "Acionar controle de janela Maximizar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Renderer inicializado com mock de window.api"
+          ],
+          "steps": [
+            "Clicar no botão Maximizar"
+          ],
+          "expectedResults": [
+            "Chamada IPC winMaximize disparada"
+          ],
+          "assertions": [
+            "expect(api.winMaximize).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-7",
+      "label": "Fechar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Fechar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Fechar janela principal do aplicativo (ou ocultar para bandeja)",
+        "preconditions": [
+          "Janela do aplicativo aberta"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique esquerdo no botão Fechar"
+        },
+        "expectedBehavior": "Janela é fechada ou minimizada para a bandeja conforme configuração do main process",
+        "stateChanges": [
+          "Estado visual da janela alterado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca canal IPC winClose"
+        ],
+        "failureScenarios": [
+          "Canal IPC indisponível fora do ambiente Electron (protótipo estático)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Fechar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-7",
+          "recommendedAssertions": [
+            "window.api.winClose é chamado 1 vez"
+          ],
+          "requiredMocks": [
+            "window.api"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de barra de título com aria-label=\"Fechar\""
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_bindWindowControls() vincula onclick a this._ipc.raw.winClose()"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal IPC 'winClose' exposto em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [
+        "No HTML estático do protótipo o botão não possui handler inline; comportamento confirmado via produção (app.ts)."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_bindWindowControls",
+        "ipcChannel": "winClose"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-7-01",
+          "title": "Acionar controle de janela Fechar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Renderer inicializado com mock de window.api"
+          ],
+          "steps": [
+            "Clicar no botão Fechar"
+          ],
+          "expectedResults": [
+            "Chamada IPC winClose disparada"
+          ],
+          "assertions": [
+            "expect(api.winClose).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-8",
+      "label": "Unidade⌘1",
+      "tipo": "link",
+      "papel": "primária",
+      "acao": "Acionar Unidade⌘1",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Unidade (tela inicial da unidade virtual)",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl/Cmd+1",
+          "mouse": "Clique no item Unidade na sidebar"
+        },
+        "expectedBehavior": "Mantém ou ativa a tela Unidade",
+        "stateChanges": [
+          "store.screen = 'unidade'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "screenDrive"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "Bloqueado enquanto state.mounting && !state.mounted"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Unidade⌘1",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-8",
+          "recommendedAssertions": [
+            "Tela Unidade exibida"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link ativo data-path='unidade' com atalho ⌘1"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP['1'] = 'unidade' e _navigateTo()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-8-01",
+          "title": "Atalho Ctrl/Cmd+1 seleciona tela Unidade",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Usuário autenticado"
+          ],
+          "steps": [
+            "Pressionar Ctrl+1"
+          ],
+          "expectedResults": [
+            "Tela Unidade ativada"
+          ],
+          "assertions": [
+            "expect(store.screen).toBe('unidade')"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-9",
+      "label": "Arquivos no Drive⌘2",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Arquivos no Drive⌘2",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Arquivos no Drive a partir da sidebar",
+        "preconditions": [
+          "Usuário autenticado",
+          "Não está em meio a montagem"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique no item Arquivos no Drive"
+        },
+        "expectedBehavior": "Ativa a tela arquivos em produção",
+        "stateChanges": [
+          "store.screen = 'arquivos'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "arquivos"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Dispara _onScreenActivated"
+        ],
+        "failureScenarios": [
+          "Atalho exibido no protótipo não corresponde ao atalho real da produção"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Arquivos no Drive",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-9",
+          "recommendedAssertions": [
+            "Alinhar atalho e presença na sidebar para 'Arquivos no Drive'"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link na sidebar 'Arquivos no Drive'"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP e comentário '// Opções saiu da sidebar'"
+        }
+      ],
+      "ambiguities": [
+        "Protótipo rotula 'Arquivos no Drive' com atalho '⌘2'; produção (app.ts) rotula 'Arquivos', sem atalho ⌘2 (CTRL_TAB_MAP['2'] é 'sync')."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-9-01",
+          "title": "Verificar divergência de atalho/sidebar para Arquivos no Drive",
+          "type": "regression",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicativo autenticado"
+          ],
+          "steps": [
+            "Inspecionar atalho e navegação de Arquivos no Drive"
+          ],
+          "expectedResults": [
+            "Atalhos e itens de sidebar devem estar consistentes com CTRL_TAB_MAP"
+          ],
+          "assertions": [
+            "Alinhar atalho e presença na sidebar para 'Arquivos no Drive'"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-10",
+      "label": "Transferências⌘3",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Transferências⌘3",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Transferências a partir da sidebar",
+        "preconditions": [
+          "Usuário autenticado",
+          "Não está em meio a montagem"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique no item Transferências"
+        },
+        "expectedBehavior": "Ativa a tela transferencias em produção",
+        "stateChanges": [
+          "store.screen = 'transferencias'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "transferencias"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Dispara _onScreenActivated"
+        ],
+        "failureScenarios": [
+          "Atalho exibido no protótipo não corresponde ao atalho real da produção"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Transferências",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-10",
+          "recommendedAssertions": [
+            "Alinhar atalho e presença na sidebar para 'Transferências'"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link na sidebar 'Transferências'"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP e comentário '// Opções saiu da sidebar'"
+        }
+      ],
+      "ambiguities": [
+        "Protótipo exibe atalho '⌘3'; produção (app.ts) não mapeia '3' em CTRL_TAB_MAP."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-10-01",
+          "title": "Verificar divergência de atalho/sidebar para Transferências",
+          "type": "regression",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicativo autenticado"
+          ],
+          "steps": [
+            "Inspecionar atalho e navegação de Transferências"
+          ],
+          "expectedResults": [
+            "Atalhos e itens de sidebar devem estar consistentes com CTRL_TAB_MAP"
+          ],
+          "assertions": [
+            "Alinhar atalho e presença na sidebar para 'Transferências'"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-11",
+      "label": "Sincronizar⌘4",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Sincronizar⌘4",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Sincronizar a partir da sidebar",
+        "preconditions": [
+          "Usuário autenticado",
+          "Não está em meio a montagem"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique no item Sincronizar"
+        },
+        "expectedBehavior": "Ativa a tela sync em produção",
+        "stateChanges": [
+          "store.screen = 'sync'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "sync"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Dispara _onScreenActivated"
+        ],
+        "failureScenarios": [
+          "Atalho exibido no protótipo não corresponde ao atalho real da produção"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Sincronizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-11",
+          "recommendedAssertions": [
+            "Alinhar atalho e presença na sidebar para 'Sincronizar'"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link na sidebar 'Sincronizar'"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP e comentário '// Opções saiu da sidebar'"
+        }
+      ],
+      "ambiguities": [
+        "Protótipo exibe atalho '⌘4'; produção (app.ts) mapeia Sincronizar para '⌘2' (CTRL_TAB_MAP['2'] = 'sync')."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-11-01",
+          "title": "Verificar divergência de atalho/sidebar para Sincronizar",
+          "type": "regression",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicativo autenticado"
+          ],
+          "steps": [
+            "Inspecionar atalho e navegação de Sincronizar"
+          ],
+          "expectedResults": [
+            "Atalhos e itens de sidebar devem estar consistentes com CTRL_TAB_MAP"
+          ],
+          "assertions": [
+            "Alinhar atalho e presença na sidebar para 'Sincronizar'"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-12",
+      "label": "Opções⌘5",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Opções⌘5",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Opções a partir da sidebar",
+        "preconditions": [
+          "Usuário autenticado",
+          "Não está em meio a montagem"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique no item Opções"
+        },
+        "expectedBehavior": "Item removido da sidebar em produção; acesso via menu de perfil",
+        "stateChanges": [
+          "store.screen = 'opcoes'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "opcoes"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Dispara _onScreenActivated"
+        ],
+        "failureScenarios": [
+          "Atalho exibido no protótipo não corresponde ao atalho real da produção"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Opções",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-12",
+          "recommendedAssertions": [
+            "Alinhar atalho e presença na sidebar para 'Opções'"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link na sidebar 'Opções'"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP e comentário '// Opções saiu da sidebar'"
+        }
+      ],
+      "ambiguities": [
+        "Protótipo inclui 'Opções ⌘5' na sidebar; produção (app.ts) removeu Opções da sidebar e mapeou '⌘5' para 'auditoria'."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_runProfileAction",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-12-01",
+          "title": "Verificar divergência de atalho/sidebar para Opções",
+          "type": "regression",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicativo autenticado"
+          ],
+          "steps": [
+            "Inspecionar atalho e navegação de Opções"
+          ],
+          "expectedResults": [
+            "Atalhos e itens de sidebar devem estar consistentes com CTRL_TAB_MAP"
+          ],
+          "assertions": [
+            "Alinhar atalho e presença na sidebar para 'Opções'"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-13",
+      "label": "Registro⌘6",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Registro⌘6",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Registro a partir da sidebar",
+        "preconditions": [
+          "Usuário autenticado",
+          "Não está em meio a montagem"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique no item Registro"
+        },
+        "expectedBehavior": "Ativa a tela registro em produção",
+        "stateChanges": [
+          "store.screen = 'registro'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "registro"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Dispara _onScreenActivated"
+        ],
+        "failureScenarios": [
+          "Atalho exibido no protótipo não corresponde ao atalho real da produção"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Registro",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-13",
+          "recommendedAssertions": [
+            "Alinhar atalho e presença na sidebar para 'Registro'"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link na sidebar 'Registro'"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP e comentário '// Opções saiu da sidebar'"
+        }
+      ],
+      "ambiguities": [
+        "Protótipo exibe atalho '⌘6'; produção (app.ts) mapeia Registro para '⌘4' (CTRL_TAB_MAP['4'] = 'registro')."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-13-01",
+          "title": "Verificar divergência de atalho/sidebar para Registro",
+          "type": "regression",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicativo autenticado"
+          ],
+          "steps": [
+            "Inspecionar atalho e navegação de Registro"
+          ],
+          "expectedResults": [
+            "Atalhos e itens de sidebar devem estar consistentes com CTRL_TAB_MAP"
+          ],
+          "assertions": [
+            "Alinhar atalho e presença na sidebar para 'Registro'"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-14",
+      "label": "Abrir Transferências",
+      "tipo": "link",
+      "papel": "primária",
+      "acao": "Acionar Abrir Transferências",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Exibir o resumo de throughput de upload e navegar para Transferências.",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique no card de throughput na sidebar"
+        },
+        "expectedBehavior": "Quando visível, o card de upload navega para a tela Transferências ao clicar ou pressionar Enter/Espaço; a velocidade agregada continua sendo atualizada.",
+        "stateChanges": [
+          "Navegação para a tela transferencias"
+        ],
+        "navigation": {
+          "targetScreen": "transferencias"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Abrir Transferências",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível; ativa com Enter ou Espaço"
+        },
+        "testability": {
+          "automationId": "#sidebarUploadCard",
+          "recommendedAssertions": [
+            "Card visível durante upload ativo",
+            "Clique e Enter/Espaço navegam para Transferências"
+          ],
+          "requiredMocks": [
+            "state.activity"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "<a title='Abrir Transferências'> com Up e Down"
+        },
+        {
+          "source": "apps/desktop/renderer/index.html",
+          "type": "PRODUCTION",
+          "description": "Card #sidebarUploadCard é uma div passiva exibindo apenas UPLOAD"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts",
+          "type": "PRODUCTION",
+          "description": "#sidebarUploadCard recebe handlers de click e teclado e aciona a navegação para Transferências."
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView.bind",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-14-01",
+          "title": "Abrir Transferências pelo card de throughput",
+          "type": "manual",
+          "priority": "P3",
+          "preconditions": [
+            "Protótipo e produção comparados"
+          ],
+          "steps": [
+            "Exibir o card com upload ativo",
+            "Clicar no card ou acioná-lo por teclado"
+          ],
+          "expectedResults": [
+            "A tela Transferências é ativada"
+          ],
+          "assertions": [
+            "A navegação ativa o item transferencias"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "prototypes/unidade-montada/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-15",
+      "label": "Opções da conta",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Opções da conta",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Abrir a tela de Opções da conta pelo menu do perfil",
+        "preconditions": [
+          "Popover do perfil aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique em Opções da conta"
+        },
+        "expectedBehavior": "Fecha popover do perfil, ativa tela 'opcoes' e carrega opções via OptionsView.load()",
+        "stateChanges": [
+          "store.screen = 'opcoes'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "screenOptions"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca _views.options.load()"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Opções da conta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-15",
+          "recommendedAssertions": [
+            "Tela Opções exibida e popover fechado"
+          ],
+          "requiredMocks": [
+            "OptionsView.load"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item role='menuitem' 'Opções da conta' dentro de [data-profile-popover]"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_runProfileAction('options') ativa screenOptions e chama _views.options.load()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_runProfileAction",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-15-01",
+          "title": "Acessar Opções da conta pelo popover do perfil",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Usuário autenticado",
+            "Popover de perfil aberto"
+          ],
+          "steps": [
+            "Clicar em 'Opções da conta'"
+          ],
+          "expectedResults": [
+            "screenOptions exibida e popover fechado"
+          ],
+          "assertions": [
+            "expect(store.screen).toBe('opcoes')"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-16",
+      "label": "Bloquear cofre agora",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Bloquear cofre agora",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Bloquear imediatamente o cofre criptografado",
+        "preconditions": [
+          "Cofre desbloqueado",
+          "Popover do perfil aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique em Bloquear cofre agora"
+        },
+        "expectedBehavior": "Fecha popover e invoca IPC vaultBloquear, retornando à tela de desbloqueio",
+        "stateChanges": [
+          "vault.status = 'bloqueado'"
+        ],
+        "navigation": {
+          "type": "panel",
+          "target": "wrapUnlockVault"
+        },
+        "feedback": {
+          "type": "toast",
+          "success": "Cofre bloqueado.",
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC vaultBloquear",
+          "Limpa chaves em memória"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Bloquear cofre agora",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-16",
+          "recommendedAssertions": [
+            "vaultBloquear invocado"
+          ],
+          "requiredMocks": [
+            "window.api.vaultBloquear"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item 'Bloquear cofre agora' no popover do perfil"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_runProfileAction('lock') chama this._ipc.call(null, 'vaultBloquear')"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal 'vaultBloquear' registrado em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_runProfileAction",
+        "ipcChannel": "vaultBloquear"
+      },
+      "testCases": [
+        {
+          "id": "TC-a-16-01",
+          "title": "Bloquear cofre pelo menu de perfil",
+          "type": "unit",
+          "priority": "P0",
+          "preconditions": [
+            "Cofre desbloqueado"
+          ],
+          "steps": [
+            "Abrir menu de perfil",
+            "Clicar em 'Bloquear cofre agora'"
+          ],
+          "expectedResults": [
+            "IPC vaultBloquear chamado"
+          ],
+          "assertions": [
+            "expect(api.vaultBloquear).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-17",
+      "label": "Sair da conta",
+      "tipo": "link",
+      "papel": "destrutiva",
+      "acao": "Acionar Sair da conta",
+      "estado": "oculto",
+      "confirmacao": "Diálogo de confirmação antes de executar ação destrutiva",
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Encerrar sessão da conta Telegram conectada",
+        "preconditions": [
+          "Usuário autenticado",
+          "Popover do perfil aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique em Sair da conta"
+        },
+        "expectedBehavior": "Invoca IPC sair para desconectar sessão Telegram e desmontar unidade",
+        "stateChanges": [
+          "status = 'desconectado'",
+          "mounted = null"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "screenLogin"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": true,
+          "message": "Diálogo de confirmação antes de executar ação destrutiva",
+          "confirmAction": "Confirmar saída",
+          "cancelAction": "Cancelar"
+        },
+        "sideEffects": [
+          "Invoca IPC sair",
+          "Limpa sessão local e desmonta drive"
+        ],
+        "failureScenarios": [
+          "Falha ao desmontar antes de encerrar sessão"
+        ],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Sair da conta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-17",
+          "recommendedAssertions": [
+            "IPC sair invocado após confirmação"
+          ],
+          "requiredMocks": [
+            "window.api.sair"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item 'Sair da conta' no popover do perfil"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_runProfileAction('logout') chama await this._ipc.call(null, 'sair') diretamente"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal 'sair' registrado em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [
+        "actions.json original especifica confirmação destrutiva, porém em renderer/app.ts _runProfileAction('logout') invoca IPC 'sair' sem diálogo de confirmação no renderer."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_runProfileAction",
+        "ipcChannel": "sair"
+      },
+      "testCases": [
+        {
+          "id": "TC-a-17-01",
+          "title": "Sair da conta invoca IPC sair",
+          "type": "unit",
+          "priority": "P0",
+          "preconditions": [
+            "Usuário autenticado"
+          ],
+          "steps": [
+            "Clicar em 'Sair da conta' no popover do perfil"
+          ],
+          "expectedResults": [
+            "IPC sair chamado"
+          ],
+          "assertions": [
+            "expect(api.sair).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-18",
+      "label": "Opções do perfil",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Opções do perfil",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir ou fechar o menu popover de opções do perfil",
+        "preconditions": [
+          "Sidebar visível"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Escape fecha o popover",
+          "mouse": "Clique no botão de três pontos do card de usuário"
+        },
+        "expectedBehavior": "Alterna visibilidade de [data-profile-popover] e atualiza aria-expanded",
+        "stateChanges": [
+          "aria-expanded alternado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Opções do perfil",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-18",
+          "recommendedAssertions": [
+            "Popover abre e fecha corretamente"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão [data-profile-trigger] com aria-label='Opções do perfil'"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_bindProfilePopover() controla abertura/fechamento e Escape"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_bindProfilePopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-button-18-01",
+          "title": "Abrir e fechar menu popover do perfil",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Card de perfil renderizado"
+          ],
+          "steps": [
+            "Clicar em Opções do perfil",
+            "Clicar fora do popover"
+          ],
+          "expectedResults": [
+            "Popover abre e depois fecha"
+          ],
+          "assertions": [
+            "expect(trigger.getAttribute('aria-expanded')).toBe('false')"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drive-letter",
+      "label": "T: (TeleVault) V: (Vault Secundário) Z: (Armazenamento Remoto)",
+      "tipo": "input",
+      "papel": "primária",
+      "acao": "Inserir/selecionar T: (TeleVault) V: (Vault Secundário) Z: (Armazenamento Remoto)",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar a letra da unidade virtual WinFsp antes da montagem",
+        "preconditions": [
+          "Modo WinFsp (não CFAPI nativo)",
+          "Unidade desmontada",
+          "Cofre desbloqueado"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Setas/Enter quando focado",
+          "mouse": "Seleção no dropdown"
+        },
+        "expectedBehavior": "Em produção atualiza letras livres no foco via IPC letras e permanece desabilitado enquanto montado ou em modo CFAPI",
+        "stateChanges": [
+          "Valor selecionado enviado no próximo montar"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC letras no evento focus em produção"
+        ],
+        "failureScenarios": [
+          "Selecionar letra ocupada externamente"
+        ],
+        "accessibility": {
+          "role": "combobox",
+          "accessibleName": "Letra da unidade:",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "drive-letter",
+          "recommendedAssertions": [
+            "Select desabilitado quando mounted=true ou nativeMode=true"
+          ],
+          "requiredMocks": [
+            "window.api.letras"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Select #drive-letter habilitado mesmo com a unidade montada em T:\\"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/drive-view.ts",
+          "type": "PRODUCTION",
+          "description": "_toggleHeroButtons desabilita driveLetterSelect quando mounted || !canMount || mounting || nativeMode e oculta em nativeMode"
+        }
+      ],
+      "ambiguities": [
+        "Conflito protótipo vs produção: no protótipo o seletor de letra está habilitado com a unidade já montada; na produção (drive-view.ts) ele é desabilitado enquanto montado e ocultado no modo CFAPI nativo."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/drive-view.ts",
+        "method": "_renderLetters",
+        "ipcChannel": "letras"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-letter-01",
+          "title": "Seletor de letra deve ficar desabilitado quando unidade estiver montada",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "state.mounted definido"
+          ],
+          "steps": [
+            "Renderizar DriveView com unidade montada"
+          ],
+          "expectedResults": [
+            "driveLetterSelect.disabled é true"
+          ],
+          "assertions": [
+            "expect(select.disabled).toBe(true)"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/modules/drive-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btn-verify",
+      "label": "Verificar integridade",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Verificar integridade",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Executar verificação de integridade criptográfica do índice e arquivos do cofre",
+        "preconditions": [
+          "Cofre desbloqueado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique em Verificar integridade"
+        },
+        "expectedBehavior": "Invoca IPC verificarIntegridade, exibe resultado no elemento integrityResult e mostra toast",
+        "stateChanges": [
+          "state.integrity atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Integridade verificada com sucesso.",
+          "error": "Divergência encontrada na verificação!",
+          "loading": "Spinner durante verificação"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC verificarIntegridade"
+        ],
+        "failureScenarios": [
+          "Divergência de hash exibe toast de erro e detalhe em integrityResult"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Verificar integridade",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btn-verify",
+          "recommendedAssertions": [
+            "verificarIntegridade chamado",
+            "Toast reflete res.ok"
+          ],
+          "requiredMocks": [
+            "window.api.verificarIntegridade"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btn-verify simula verificação de hashes"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/drive-view.ts",
+          "type": "PRODUCTION",
+          "description": "btnVerifyIntegrity.onclick chama _verifyIntegrity() -> IPC verificarIntegridade"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal 'verificarIntegridade' registrado em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/drive-view.ts",
+        "method": "_verifyIntegrity",
+        "ipcChannel": "verificarIntegridade"
+      },
+      "testCases": [
+        {
+          "id": "TC-btn-verify-01",
+          "title": "Verificar integridade exibe sucesso quando hashes conferem",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Cofre desbloqueado"
+          ],
+          "steps": [
+            "Clicar em 'Verificar integridade'"
+          ],
+          "expectedResults": [
+            "IPC verificarIntegridade chamado e resultado exibido"
+          ],
+          "assertions": [
+            "expect(api.verificarIntegridade).toHaveBeenCalled()",
+            "expect(toast).toHaveBeenCalledWith('Integridade verificada com sucesso.', false)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/drive-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btn-transfers",
+      "label": "Transferências⌘3",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Transferências⌘3",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar rapidamente do card da unidade para a tela de Transferências",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique em Transferências"
+        },
+        "expectedBehavior": "Aciona o botão de navegação para a tela 'transferencias'",
+        "stateChanges": [
+          "store.screen = 'transferencias'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "screenTransfers"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Transferências",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btn-transfers",
+          "recommendedAssertions": [
+            "Navega para tela transferencias"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btn-transfers exibe badge '⌘3'"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/drive-view.ts",
+          "type": "PRODUCTION",
+          "description": "btnGoTransfers clica em .nav[data-tela='transferencias']"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP não possui tecla '3'"
+        }
+      ],
+      "ambiguities": [
+        "Conflito de atalho: protótipo anuncia '⌘3' no botão Transferências, mas CTRL_TAB_MAP em app.ts não mapeia Ctrl/Cmd+3."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/drive-view.ts",
+        "method": "bind",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-btn-transfers-01",
+          "title": "Clique no botão Transferências abre tela de Transferências",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Tela Unidade visível"
+          ],
+          "steps": [
+            "Clicar em Transferências"
+          ],
+          "expectedResults": [
+            "Navegação para transferencias acionada"
+          ],
+          "assertions": [
+            "expect(store.screen).toBe('transferencias')"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/modules/drive-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btn-unmount",
+      "label": "Desmontar ⌥E",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Desmontar ⌥E",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Desmontar a unidade virtual ou desconectar pasta sincronizada",
+        "preconditions": [
+          "Unidade montada (state.mounted != null)"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Alt+E (⌥E)",
+          "mouse": "Clique em Desmontar"
+        },
+        "expectedBehavior": "Invoca IPC desmontar e atualiza interface para estado desmontado",
+        "stateChanges": [
+          "state.mounted = null",
+          "Botão Montar volta a ficar visível"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC desmontar",
+          "Encerra montagem WinFsp ou CFAPI"
+        ],
+        "failureScenarios": [
+          "Arquivos em uso no Explorer impedem desmontagem limpa"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Desmontar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btn-unmount",
+          "recommendedAssertions": [
+            "IPC desmontar chamado ao clicar ou pressionar Alt+E"
+          ],
+          "requiredMocks": [
+            "window.api.desmontar"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btn-unmount exibe atalho '⌥E'"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/drive-view.ts",
+          "type": "PRODUCTION",
+          "description": "btnUnmount.onclick chama this._ipc.call(btnUnmount, 'desmontar')"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_handleDriveShortcut vincula Alt+E a btnUnmount quando visível"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/drive-view.ts",
+        "method": "bind",
+        "ipcChannel": "desmontar"
+      },
+      "testCases": [
+        {
+          "id": "TC-btn-unmount-01",
+          "title": "Desmontar unidade via clique ou atalho Alt+E",
+          "type": "unit",
+          "priority": "P0",
+          "preconditions": [
+            "Unidade montada"
+          ],
+          "steps": [
+            "Clicar em Desmontar (ou pressionar Alt+E)"
+          ],
+          "expectedResults": [
+            "IPC desmontar invocado"
+          ],
+          "assertions": [
+            "expect(api.desmontar).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/drive-view.ts",
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btn-explorer",
+      "label": "Abrir no Explorador ↵",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Abrir no Explorador ↵",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir a unidade montada ou pasta sincronizada no Windows Explorer",
+        "preconditions": [
+          "Unidade montada (state.mounted != null)"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter na tela unidade quando montado",
+          "mouse": "Clique em Abrir no Explorador"
+        },
+        "expectedBehavior": "Invoca IPC abrirUnidade para abrir o caminho montado no Explorer",
+        "stateChanges": [],
+        "navigation": {
+          "type": "external",
+          "target": "Windows Explorer"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC abrirUnidade"
+        ],
+        "failureScenarios": [
+          "Unidade não encontrada se desmontada externamente"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Abrir no Explorador",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btn-explorer",
+          "recommendedAssertions": [
+            "abrirUnidade invocado ao clicar ou pressionar Enter"
+          ],
+          "requiredMocks": [
+            "window.api.abrirUnidade"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/unidade-montada/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btn-explorer com badge '↵'"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/drive-view.ts",
+          "type": "PRODUCTION",
+          "description": "btnOpenDrive.onclick chama this._ipc.raw.abrirUnidade()"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_handleDriveShortcut vincula Enter na tela 'unidade' a btnOpenDrive"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/drive-view.ts",
+        "method": "bind",
+        "ipcChannel": "abrirUnidade"
+      },
+      "testCases": [
+        {
+          "id": "TC-btn-explorer-01",
+          "title": "Abrir unidade no Explorer via clique ou Enter",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Unidade montada",
+            "Tela unidade ativa"
+          ],
+          "steps": [
+            "Clicar em 'Abrir no Explorador'"
+          ],
+          "expectedResults": [
+            "IPC abrirUnidade chamado"
+          ],
+          "assertions": [
+            "expect(api.abrirUnidade).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/drive-view.ts",
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    }
+  ]
+}

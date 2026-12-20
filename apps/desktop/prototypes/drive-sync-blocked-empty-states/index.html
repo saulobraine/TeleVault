@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeleVault F1b — Sync bloqueado (D1) + estados vazio/carregando/erro + decisão de fonte</title>
+<!--
+  F1b ÓCIO — NÃO É CÓDIGO DE PRODUÇÃO.
+  (1) BLOQUEIO D1 (decisão Cipher, resumo do briefing): publicacao travada por conflito,
+      estado local preservado e exposto. Base de textos: files-view.ts (conflito = sem sobrescrita).
+      O texto integral da D1 nao foi localizado nas notas do fichario nesta sessao — ver spec.
+  (2) Vazio/carregando/erro do navigation pane e da grade no padrao F1 (drive-sync-navigation-f1.html).
+  (3) Fonte das opcoes do dialogo: DECIDIDO 12px var(--fs-body-sm)/16 peso 500 cor --texto
+      (producao herda 11px de label; frame anterior usava 13px). Memorial na nota F1b.
+  Sem PNG do Stitch web (sem acesso autenticado): limitacao registrada. Zero CDN/script, SVG inline.
+-->
+<style>
+@font-face {
+  font-family: "Inter";
+  src: url("../../renderer/fonts/inter-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../../renderer/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root{--lowest:#0a0e15;--base:#0f141b;--low:#181c23;--surface:#1c2027;--high:#262a32;--highest:#31353d;--texto:#dfe2ed;--suave:#bac9cd;--outline:#859397;--outline-var:#3b494c;--ciano:#bff3ff;--cyan:#22e1ff;--oncyan:#001f25;--verde:#8fffb5;--amber:#ffd34d;--erro:#ffb4ab;--mono:"JetBrains Mono","Cascadia Code",Consolas,monospace;--sans:"Inter",system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--lowest);color:var(--texto);font-family:var(--sans);font-size:13px;line-height:1.45;padding:26px 18px 44px}
+h1{font-size:19px;margin:0 0 6px;text-align:center}.sub{color:var(--suave);font-size:12px;max-width:980px;margin:0 auto 16px;text-align:center}
+code{font-family:var(--mono);font-size:11px;background:var(--surface);color:var(--ciano);padding:2px 6px;border-radius:4px}
+.framecap{display:flex;gap:8px;align-items:center;max-width:1280px;margin:26px auto 10px;flex-wrap:wrap}
+.tag{font:600 10px/12px var(--mono);letter-spacing:.05em;background:var(--surface);color:var(--cyan);padding:3px 8px;border-radius:999px}
+.tag.fix{background:var(--cyan);color:var(--oncyan)}.tag.blk{background:#93000a;color:var(--erro)}
+.framecap span{font:500 10px/12px var(--mono);color:var(--suave);letter-spacing:.05em}
+.note{max-width:1280px;margin:10px auto 0;color:var(--suave);font-size:12px}.note b{color:var(--texto)}
+.btn{border:0;border-radius:8px;padding:8px 14px;font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:8px;cursor:default}
+.pri{background:var(--cyan);color:var(--oncyan)}.sec{background:var(--surface);color:var(--texto)}.sec.hi{background:var(--high)}
+.btn.dis{opacity:.45;cursor:not-allowed}
+.pill{display:inline-flex;align-items:center;gap:6px;font:500 10px/14px var(--mono);padding:2px 8px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
+.p-ok{background:rgba(7,233,135,.12);border-color:rgba(7,233,135,.3);color:var(--verde)}
+.p-pend{background:rgba(255,211,77,.12);border-color:rgba(255,211,77,.3);color:var(--amber)}
+.p-err{background:rgba(255,180,171,.13);border-color:rgba(255,180,171,.45);color:var(--erro)}
+.p-pause{background:var(--surface);border-color:rgba(133,147,151,.4);color:var(--suave)}
+.p-cloud{background:rgba(34,225,255,.1);border-color:rgba(34,225,255,.3);color:var(--ciano)}
+.dot{width:6px;height:6px;border-radius:50%;flex:none;display:inline-block}
+.d-grn{background:var(--verde);box-shadow:0 0 6px rgba(143,255,181,.85)}.d-amb{background:var(--amber)}.d-err{background:var(--erro)}.d-mut{background:var(--outline)}.d-cy{background:var(--cyan)}
+.mono{font-family:var(--mono);font-size:11px;color:var(--suave)}.mono.cy{color:var(--ciano)}.mono.mn{color:var(--verde)}.mono.er{color:var(--erro)}.mono.am{color:var(--amber)}
+.hint{color:var(--suave);font-size:12px;margin:0}
+.panel{background:var(--surface);border-radius:8px;padding:12px 16px;display:flex;flex-direction:column;gap:8px}
+.dialogbox{background:var(--low);border:1px solid var(--outline-var);border-radius:12px;box-shadow:0 24px 64px rgba(0,0,0,.85)}
+.chip{display:inline-flex;align-items:center;gap:6px;font:500 10px/14px var(--mono);padding:2px 8px;border-radius:999px;border:1px solid rgba(255,180,171,.45);background:rgba(255,180,171,.13);color:var(--erro)}
+.future{border:1.5px dashed var(--outline-var);border-radius:8px;padding:12px 16px;display:flex;flex-direction:column;gap:8px;background:rgba(24,28,35,.6)}
+.skel{border-radius:6px;background:linear-gradient(100deg,var(--surface) 40%,var(--high) 50%,var(--surface) 60%);background-size:200% 100%}
+@keyframes shim{0%{background-position:120% 0}100%{background-position:-120% 0}}.skel{animation:shim 1.6s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.skel{animation:none}}
+.empty{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;padding:28px 18px}
+.card{background:var(--low);border:1px solid rgba(59,73,76,.35);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.rowline{display:flex;align-items:center;gap:12px}
+.lbl{font:600 10px/12px var(--mono);letter-spacing:.05em;color:var(--suave)}
+.specrow{display:flex;align-items:center;gap:16px;padding:12px 16px;border:1px solid rgba(59,73,76,.5);border-radius:8px;background:var(--low)}
+.opt{display:flex;align-items:flex-start;gap:8px}
+.opt input{width:15px;height:15px;flex:none;margin:0;accent-color:var(--cyan)}
+::-webkit-scrollbar{width:6px;height:6px}::-webkit-scrollbar-thumb{background:var(--highest);border-radius:999px}
+</style>
+</head>
+<body>
+<h1>F1b — Sync bloqueado (D1) · vazios/carregando/erro · fonte das opções</h1>
+<p class="sub">Complemento de design do F1 (<code>drive-sync-navigation-f1.html</code>), sem código de produção. Bloqueio D1 do Cipher: <b>publicação travada, estado local preservado e exposto</b> — frames B1 (diálogo) e B2 (aba Sincronizar). Estados de pane/grade no padrão Nextcloud do F1: frames E1–E2. Decisão tipográfica no espécime abaixo e na nota.</p>
+
+<p class="framecap"><span class="tag fix">FONTE · DECIDIDO 12PX</span><span>ESPÉCIME — MESMA LABEL, TRÊS TIERS DA ESCALA</span></p>
+<div style="max-width:980px;margin:0 auto;display:flex;flex-direction:column;gap:8px">
+  <div class="specrow"><span class="mono" style="width:210px;flex:none">11px · label-sm (produção hoje, herdado)</span><label class="opt" style="font-size:11px;line-height:14px;font-weight:500;color:var(--suave)"><input type="radio" checked aria-hidden="true"><span>Local → nuvem</span></label><span class="pill p-pause">herança de label :623</span></div>
+  <div class="specrow" style="border-color:rgba(34,225,255,.55)"><span class="mono cy" style="width:210px;flex:none">12px · body-sm DECIDIDO</span><label class="opt" style="font-size:12px;line-height:16px;font-weight:500;color:var(--texto)"><input type="radio" checked aria-hidden="true"><span>Local → nuvem</span></label><span class="pill p-ok">✓ critério Iris</span></div>
+  <div class="specrow"><span class="mono" style="width:210px;flex:none">13px · body-md (frame anterior)</span><label class="opt" style="font-size:13px;line-height:18px;font-weight:500;color:var(--texto)"><input type="radio" checked aria-hidden="true"><span>Local → nuvem</span></label><span class="pill p-pause">tier de botão, sem regra</span></div>
+</div>
+<p class="note"><b>Decisão:</b> opções do diálogo em <code>12px var(--fs-body-sm)/16px</code>, peso 500, cor <code>--texto</code> — declarado em <code>.drive-sync-option</code>. Alinha com os textos do painel do próprio diálogo (12/16) e com linhas de navegação/menu; 11px é herança acidental do label de formulário e 13px é o tier do CTA. Memorial completo na nota F1b. O frame <code>drive-sync-dialog.html</code> já foi corrigido para 12px.</p>
+
+<p class="framecap"><span class="tag blk">B1 · DIÁLOGO BLOQUEADO (D1)</span><span>PUBLICAÇÃO TRAVADA · LOCAL PRESERVADO E EXPOSTO</span></p>
+<div style="max-width:1280px;margin:0 auto;display:flex;gap:20px;flex-wrap:wrap;justify-content:center;align-items:flex-start">
+<div class="dialogbox" style="width:560px;max-width:calc(100vw - 36px)">
+  <div style="padding:16px;display:flex;flex-direction:column;gap:12px">
+    <div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0;font-size:15px;font-weight:600">Sincronizar arquivos</h3><span class="mono" style="color:var(--suave)">✕</span></div>
+    <p class="hint" style="margin:0">Escopo: tudo · T:\</p>
+    <div style="border:1px solid var(--outline-var);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px">
+      <span class="lbl">DIREÇÃO</span>
+      <label class="opt" style="font-size:12px;line-height:16px;font-weight:500;color:var(--texto)"><input type="radio" name="b1dir" checked aria-hidden="true"><span>Local → nuvem</span></label>
+      <label class="opt" style="font-size:12px;line-height:16px;font-weight:500;color:var(--texto)"><input type="radio" name="b1dir" aria-hidden="true"><span>Nuvem → local</span></label>
+    </div>
+    <button class="btn sec hi" style="width:100%;justify-content:center">Analisar alterações</button>
+    <section class="panel" aria-live="polite">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h4 style="margin:0;font-size:13.5px;font-weight:600">Sincronização bloqueada por conflito</h4><span class="chip">Publicação travada</span></div>
+      <p role="status" style="margin:0;color:var(--suave);font-size:12px;line-height:16px">A publicação foi travada antes de aplicar qualquer item. O estado local está <b style="color:var(--texto)">preservado e exposto</b> abaixo — nenhum arquivo foi sobrescrito, movido ou apagado.</p>
+      <ul style="margin:0;padding-left:24px;color:var(--suave);font-size:12px;line-height:16px">
+        <li>Prontos para enviar: 40 <span class="mono dim">(não publicados)</span></li>
+        <li><b style="color:var(--erro)">Conflitos — não serão sobrescritos: 2</b></li>
+        <li>Sem alterações: 128 · Ignorados: 5</li>
+      </ul>
+      <details><summary style="color:var(--ciano);font-size:12px;cursor:default">Ver itens preservados e motivos</summary>
+        <ul style="margin:8px 0 0;padding-left:24px;color:var(--suave);font-size:12px;line-height:16px;max-height:180px;overflow:auto">
+          <li>fotos/2026/aniversario.jpg — conflito; sem sobrescrita <span class="pill p-ok"><span class="dot d-grn"></span>local preservado</span> <span class="pill p-cloud">nuvem inalterada</span></li>
+          <li>documentos/relatorio.pdf — conflito; sem sobrescrita <span class="pill p-ok"><span class="dot d-grn"></span>local preservado</span> <span class="pill p-cloud">nuvem inalterada</span></li>
+        </ul></details>
+      <div class="future">
+        <span class="lbl">RESOLUÇÃO DE CONFLITO — CAMINHO FUTURO</span>
+        <p class="hint" style="margin:0">A escolha por item chega em atualização futura. Até lá, nada é aplicado sem a sua decisão:</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn sec hi dis" disabled>Manter local</button>
+          <button class="btn sec hi dis" disabled>Aceitar nuvem</button>
+          <button class="btn sec hi dis" disabled>Manter ambos (cópia)</button>
+          <span class="pill p-pause">em breve</span></div>
+      </div>
+      <button class="btn pri dis" disabled style="width:100%;justify-content:center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Publicação bloqueada — 2 conflitos</button>
+      <p class="mono dim" style="margin:0">Fechar mantém tudo como está. Reanalisar depois que o conflito for resolvido na origem libera a publicação.</p>
+    </section>
+  </div>
+</div>
+<p class="note" style="width:360px;margin:0;align-self:flex-start"><b>Leitura D1:</b> travamento acontece <b>antes</b> de aplicar (não é “job falhou no meio”): prévia expõe conflito → publicação travada → local preservado <b>e exposto</b> por item → CTA primário morto com cadeado. Os itens não-conflitantes só <b>publicam</b> depois da resolução — o frame não mostra “40 aplicados com sucesso” porque D1 trava a publicação inteira do escopo. Botões de resolução são futuro tracejado/desabilitados, nunca ativos-opacos.</p>
+</div>
+
+<p class="framecap"><span class="tag blk">B2 · ABA SINCRONIZAR BLOQUEADA (D1)</span><span>HERO + PASTA EM ERRO + RESOLUÇÃO FUTURA</span></p>
+<div style="max-width:1280px;margin:0 auto;background:var(--low);border:1px solid rgba(59,73,76,.35);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px">
+  <div class="card" style="background:var(--base)">
+    <div class="rowline"><span style="width:40px;height:40px;border-radius:10px;background:var(--surface);display:grid;place-items:center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffb4ab" stroke-width="1.9"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
+    <span style="flex:1"><span style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h2 style="margin:0;font-size:19px">Sincronizar</h2><span class="chip">PUBLICAÇÃO TRAVADA</span></span>
+    <span class="hint" style="display:block">Mapeamento contínuo de conversas e canais para pastas virtuais criptografadas <span class="mono cy">em T:\</span></span></span>
+    <button class="btn sec hi dis" disabled>Limpar cache local</button></div>
+    <div role="status" style="border:1px solid rgba(255,180,171,.45);background:rgba(255,180,171,.08);border-radius:8px;padding:10px 12px;font-size:12px;line-height:16px;color:var(--suave)">
+      <b style="color:var(--erro)">Bloqueado por conflito (D1).</b> A publicação está travada e o estado local foi preservado — nenhum item foi sobrescrito. <span class="mono">2 conflitos · 40 prontos aguardando</span>
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri">Revisar conflitos</button><button class="btn sec hi dis" disabled>Resolução por item — em breve</button></div></div>
+    <div class="rowline" style="justify-content:space-between;flex-wrap:wrap">
+      <span class="mono"><span class="dot d-err"></span> Travada — aguardando resolução &nbsp;·&nbsp; Auto-sync periódico (15 min)</span>
+      <button class="btn pri dis" disabled><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Sincronizar agora — bloqueado</button></div>
+  </div>
+  <div class="card" style="background:var(--base)">
+    <div class="rowline" style="justify-content:space-between"><b>Pastas</b><span class="mono dim">canais E2EE mapeados</span></div>
+    <div class="rowline" style="border:1px solid rgba(59,73,76,.5);border-radius:8px;padding:10px 12px;background:var(--surface)">
+      <span style="width:34px;height:34px;border-radius:8px;background:var(--low);display:grid;place-items:center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#22e1ff" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
+      <span style="flex:1;min-width:0"><b>Backups_Midias_Pessoais</b> <span class="mono dim">ID: canal · Canal E2EE</span><br><span class="mono">conflito · sem sobrescrita · local preservado</span></span>
+      <span class="pill p-err"><span class="dot d-err"></span>Bloqueado</span>
+      <button class="btn sec hi">Revisar</button></div>
+    <div class="rowline" style="border:1px solid rgba(59,73,76,.5);border-radius:8px;padding:10px 12px;background:var(--surface)">
+      <span style="width:34px;height:34px;border-radius:8px;background:var(--low);display:grid;place-items:center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#8fffb5" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
+      <span style="flex:1;min-width:0"><b>Documentos_Fiscais</b> <span class="mono dim">42 arquivo(s) (1,4 GB)</span><br><span class="mono">sincronizado</span></span>
+      <span class="pill p-ok"><span class="dot d-grn"></span>Sincronizado</span></div>
+    <div class="future"><span class="lbl">RESOLUÇÃO FUTURA (D1)</span>
+      <span class="hint">Quando o resolvedor por item chegar: <b style="color:var(--texto)">manter local</b> · <b style="color:var(--texto)">aceitar nuvem</b> · <b style="color:var(--texto)">manter ambos</b> — aplicados só após a sua escolha, item a item. Até lá a pasta fica Bloqueado e o local preservado.</span></div>
+  </div>
+</div>
+<p class="note"><b>B2 espelha B1 na aba:</b> hero perde o pulso verde (“EXECUÇÃO CONTÍNUA” → chip erro “PUBLICAÇÃO TRAVADA”), <code>#btnSyncNow</code> morre com cadeado, banner expõe contagem e preservados, card da pasta vira pill <b>Bloqueado</b> (variante erro de F1), demais pastas seguem sincronizadas. “Revisar conflitos” abre o diálogo B1.</p>
+
+<p class="framecap"><span class="tag fix">E1 · NAVIGATION PANE</span><span>CARREGANDO / VAZIO / ERRO — PADRÃO NEXTCLOUD DO F1</span></p>
+<div style="max-width:1280px;margin:0 auto;display:flex;gap:16px;flex-wrap:wrap;justify-content:center;align-items:flex-start">
+  <div style="width:248px;background:rgba(24,28,35,.85);border:1px solid rgba(59,73,76,.35);border-radius:12px;padding:12px">
+    <span class="lbl">CARREGANDO</span>
+    <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px" aria-busy="true">
+      <div class="skel" style="height:14px;width:62%"></div>
+      <div class="skel" style="height:56px"></div><div class="skel" style="height:56px"></div><div class="skel" style="height:56px;width:82%"></div>
+      <span class="mono">Carregando pastas sincronizadas…</span>
+    </div></div>
+  <div style="width:248px;background:rgba(24,28,35,.85);border:1px solid rgba(59,73,76,.35);border-radius:12px;padding:12px">
+    <span class="lbl">VAZIO</span>
+    <div class="empty">
+      <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#859397" stroke-width="1.5"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+      <b>Nenhuma pasta sincronizada</b>
+      <span class="hint">Adicione uma pasta local para criar o espelho cifrado por canal.</span>
+      <button class="btn pri">+ Adicionar pasta</button>
+      <span class="mono dim">abre o seletor F1-C</span>
+    </div></div>
+  <div style="width:248px;background:rgba(24,28,35,.85);border:1px solid rgba(59,73,76,.35);border-radius:12px;padding:12px">
+    <span class="lbl">ERRO</span>
+    <div class="empty">
+      <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#ffb4ab" stroke-width="1.6"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      <b>Não foi possível carregar as pastas</b>
+      <span class="mono" style="color:var(--erro)">índice cifrado indisponível · T:\</span>
+      <button class="btn sec hi">Tentar novamente</button>
+    </div></div>
+</div>
+<p class="note"><b>E1:</b> skeleton na geometria exata dos cards de F1-A (não spinner genérico), vazio com CTA que abre F1-C, erro com detalhe mono técnico + retry. O pane nunca fica em branco mudo: vazio ≠ erro ≠ carregando.</p>
+
+<p class="framecap"><span class="tag fix">E2 · GRADE / LISTA</span><span>CARREGANDO / VAZIO / ERRO — MESMO PADRÃO, ÁREA PRINCIPAL</span></p>
+<div style="max-width:1280px;margin:0 auto;display:flex;gap:16px;flex-wrap:wrap;justify-content:center;align-items:flex-start">
+  <div style="width:340px;background:var(--base);border:1px solid rgba(59,73,76,.35);border-radius:12px;padding:12px">
+    <span class="lbl">CARREGANDO — GRADE</span>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px" aria-busy="true">
+      <div class="skel" style="height:124px"></div><div class="skel" style="height:124px"></div><div class="skel" style="height:124px"></div><div class="skel" style="height:124px;width:82%"></div>
+    </div><p class="mono" style="margin-top:10px">Carregando arquivos…</p></div>
+  <div style="width:340px;background:var(--base);border:1px solid rgba(59,73,76,.35);border-radius:12px;padding:12px">
+    <span class="lbl">VAZIO — PASTA / RAIZ / BUSCA</span>
+    <div class="empty">
+      <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#859397" stroke-width="1.5"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z"/></svg>
+      <b>Pasta vazia</b>
+      <span class="hint">Arraste arquivos ou toque + para enviar cifrado a <span class="mono cy">T:\</span>.</span>
+      <span class="mono dim">variantes: raiz → “Nenhum arquivo”; busca → “Nenhum resultado para “x””</span>
+      <button class="btn pri">Enviar arquivos</button>
+    </div></div>
+  <div style="width:340px;background:var(--base);border:1px solid rgba(59,73,76,.35);border-radius:12px;padding:12px">
+    <span class="lbl">ERRO — LISTA/grade</span>
+    <div class="empty">
+      <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#ffb4ab" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4.5-4.5L6 21"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+      <b>Falha ao carregar os arquivos</b>
+      <span class="mono" style="color:var(--erro)">estado temporariamente indisponível</span>
+      <span class="hint">Nada foi alterado. Tente visualizar a pasta de novo.</span>
+      <button class="btn sec hi">Tentar novamente</button>
+    </div></div>
+</div>
+<p class="note"><b>E2:</b> skeleton na célula do card (124px de preview de F1-B); vazio distingue raiz/pasta/busca só no texto — uma ilustração, um CTA; erro mantém a linguagem de “nada foi alterado” já usada no diálogo de sync. Em lista, o mesmo conteúdo ocupa a célula <code>colspan=6 .empty-state</code> atual.</p>
+</body>
+</html>

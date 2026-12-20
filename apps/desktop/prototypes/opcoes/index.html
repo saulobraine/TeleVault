@@ -1,0 +1,412 @@
+<!DOCTYPE html><html class="dark" lang="pt-BR"><head><meta charset="utf-8"><meta content="width=device-width, initial-scale=1.0" name="viewport"><meta content="web_dashboard" name="shell-type">
+<style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><style id="local-tokens-and-fonts">
+
+@font-face {
+  font-family: "Inter";
+  src: url("../../renderer/fonts/inter-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../../renderer/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
+  --lowest: #0a0e15;
+  --base: #0f141b;
+  --low: #181c23;
+  --surface: #1c2027;
+  --high: #262a32;
+  --highest: #31353d;
+  --texto: #dfe2ed;
+  --suave: #bac9cd;
+  --outline: #859397;
+  --outline-var: #3b494c;
+  --outline-variant: #3b494c;
+  --ciano: #bff3ff;
+  --primary: #bff3ff;
+  --ciano-container: #22e1ff;
+  --primary-container: #22e1ff;
+  --on-ciano: #001f25;
+  --verde: #8fffb5;
+  --secondary: #8fffb5;
+  --verde-container: #07e987;
+  --secondary-container: #07e987;
+  --lavanda: #c9bfff;
+  --tertiary: #ede7ff;
+  --tertiary-container: #d0c7ff;
+  --amber: #ffd34d;
+  --erro: #ffb4ab;
+  --error: #ffb4ab;
+  --erro-container: #93000a;
+  --error-container: #93000a;
+}
+.ms-svg {
+  width: 1em;
+  height: 1em;
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+</style>
+<style id="compiled-tailwind">
+*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.pointer-events-none{pointer-events:none}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.left-0{left:0px}.right-0{right:0px}.top-0{top:0px}.top-full{top:100%}.-bottom-0\.5{bottom:-0.125rem}.-right-0\.5{right:-0.125rem}.bottom-6{bottom:1.5rem}.bottom-full{bottom:100%}.top-10{top:2.5rem}.bottom-0{bottom:0px}.z-50{z-index:50}.z-40{z-index:40}.mx-space-xs{margin-left:0.25rem;margin-right:0.25rem}.my-0\.5{margin-top:0.125rem;margin-bottom:0.125rem}.mr-space-sm{margin-right:0.5rem}.mt-0\.5{margin-top:0.125rem}.mt-1\.5{margin-top:0.375rem}.mb-0\.5{margin-bottom:0.125rem}.mb-2{margin-bottom:0.5rem}.mt-1{margin-top:0.25rem}.ml-1{margin-left:0.25rem}.ml-space-xs{margin-left:0.25rem}.mt-space-xs{margin-top:0.25rem}.inline-block{display:inline-block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-1\.5{height:0.375rem}.h-10{height:2.5rem}.h-3{height:0.75rem}.h-full{height:100%}.h-2{height:0.5rem}.h-8{height:2rem}.h-7{height:1.75rem}.h-9{height:2.25rem}.h-1{height:0.25rem}.h-2\.5{height:0.625rem}.h-5{height:1.25rem}.h-6{height:1.5rem}.min-h-screen{min-height:100vh}.w-1\.5{width:0.375rem}.w-\[1px\]{width:1px}.w-\[360px\]{width:360px}.w-full{width:100%}.w-\[46px\]{width:46px}.w-2{width:0.5rem}.w-60{width:15rem}.w-7{width:1.75rem}.w-9{width:2.25rem}.w-1{width:0.25rem}.w-10{width:2.5rem}.w-11{width:2.75rem}.w-2\.5{width:0.625rem}.w-4{width:1rem}.w-5{width:1.25rem}.w-8{width:2rem}.max-w-2xl{max-width:42rem}.flex-1{flex:1 1 0%}.flex-shrink-0{flex-shrink:0}.shrink-0{flex-shrink:0}.translate-x-5{--tw-translate-x:1.25rem;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.transform{transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}@keyframes pulse{50%{opacity:.5}}.animate-pulse{animation:pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite}.cursor-default{cursor:default}.cursor-pointer{cursor:pointer}.cursor-not-allowed{cursor:not-allowed}.select-none{-webkit-user-select:none;user-select:none}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-4{grid-template-columns:repeat(4, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.items-stretch{align-items:stretch}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1\.5{gap:0.375rem}.gap-space-sm{gap:0.5rem}.gap-space-xs{gap:0.25rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-0\.5{gap:0.125rem}.gap-1{gap:0.25rem}.gap-space-md{gap:0.75rem}.gap-space-lg{gap:1rem}.self-start{align-self:flex-start}.overflow-hidden{overflow:hidden}.rounded-full{border-radius:0.75rem}.rounded{border-radius:0.125rem}.rounded-lg{border-radius:0.25rem}.rounded-xl{border-radius:0.5rem}.rounded-md{border-radius:0.375rem}.rounded-sm{border-radius:0.125rem}.border{border-width:1px}.border-b{border-bottom-width:1px}.border-l{border-left-width:1px}.border-r{border-right-width:1px}.border-t{border-top-width:1px}.border-primary-container\/40{border-color:rgb(34 225 255 / 0.4)}.border-outline-variant\/30{border-color:rgb(59 73 76 / 0.3)}.border-outline-variant\/60{border-color:rgb(59 73 76 / 0.6)}.border-outline-variant\/15{border-color:rgb(59 73 76 / 0.15)}.border-outline-variant\/20{border-color:rgb(59 73 76 / 0.2)}.border-outline-variant\/25{border-color:rgb(59 73 76 / 0.25)}.bg-primary-container\/15{background-color:rgb(34 225 255 / 0.15)}.bg-secondary{--tw-bg-opacity:1;background-color:rgb(143 255 181 / var(--tw-bg-opacity, 1))}.bg-secondary-container\/10{background-color:rgb(7 233 135 / 0.1)}.bg-surface-container-highest{--tw-bg-opacity:1;background-color:rgb(49 53 61 / var(--tw-bg-opacity, 1))}.bg-surface-container-lowest{--tw-bg-opacity:1;background-color:rgb(10 14 21 / var(--tw-bg-opacity, 1))}.bg-surface-container-lowest\/90{background-color:rgb(10 14 21 / 0.9)}.bg-primary-container{--tw-bg-opacity:1;background-color:rgb(34 225 255 / var(--tw-bg-opacity, 1))}.bg-secondary-container{--tw-bg-opacity:1;background-color:rgb(7 233 135 / var(--tw-bg-opacity, 1))}.bg-surface-container{--tw-bg-opacity:1;background-color:rgb(28 32 39 / var(--tw-bg-opacity, 1))}.bg-surface-container-high{--tw-bg-opacity:1;background-color:rgb(38 42 50 / var(--tw-bg-opacity, 1))}.bg-surface-container-low\/95{background-color:rgb(24 28 35 / 0.95)}.bg-surface-container-lowest\/80{background-color:rgb(10 14 21 / 0.8)}.bg-surface-container\/70{background-color:rgb(28 32 39 / 0.7)}.bg-outline-variant{--tw-bg-opacity:1;background-color:rgb(59 73 76 / var(--tw-bg-opacity, 1))}.bg-primary{--tw-bg-opacity:1;background-color:rgb(191 243 255 / var(--tw-bg-opacity, 1))}.bg-primary-container\/10{background-color:rgb(34 225 255 / 0.1)}.bg-secondary-container\/15{background-color:rgb(7 233 135 / 0.15)}.bg-secondary\/60{background-color:rgb(143 255 181 / 0.6)}.bg-surface-container-low{--tw-bg-opacity:1;background-color:rgb(24 28 35 / var(--tw-bg-opacity, 1))}.bg-transparent{background-color:transparent}.bg-gradient-to-r{background-image:linear-gradient(to right, var(--tw-gradient-stops))}.from-primary-container{--tw-gradient-from:#22e1ff var(--tw-gradient-from-position);--tw-gradient-to:rgb(34 225 255 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.to-secondary{--tw-gradient-to:#8fffb5 var(--tw-gradient-to-position)}.p-3\.5{padding:0.875rem}.p-1{padding:0.25rem}.p-1\.5{padding:0.375rem}.p-space-md{padding:0.75rem}.p-space-sm{padding:0.5rem}.p-0\.5{padding:0.125rem}.p-space-lg{padding:1rem}.px-space-sm{padding-left:0.5rem;padding-right:0.5rem}.px-space-xs{padding-left:0.25rem;padding-right:0.25rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-space-md{padding-left:0.75rem;padding-right:0.75rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-space-sm{padding-top:0.5rem;padding-bottom:0.5rem}.py-space-xs{padding-top:0.25rem;padding-bottom:0.25rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-space-lg{padding-left:1rem;padding-right:1rem}.py-space-lg{padding-top:1rem;padding-bottom:1rem}.pl-space-md{padding-left:0.75rem}.pr-0{padding-right:0px}.pb-2{padding-bottom:0.5rem}.pt-1{padding-top:0.25rem}.pl-2{padding-left:0.5rem}.pt-space-md{padding-top:0.75rem}.pb-6{padding-bottom:1.5rem}.pb-space-md{padding-bottom:0.75rem}.pb-space-xs{padding-bottom:0.25rem}.pl-60{padding-left:15rem}.pr-space-md{padding-right:0.75rem}.pt-10{padding-top:2.5rem}.pt-space-xs{padding-top:0.25rem}.font-label-sm{font-family:JetBrains Mono}.font-label-xs{font-family:JetBrains Mono}.font-body-sm{font-family:Inter}.font-body-md{font-family:Inter}.font-headline-sm{font-family:Inter}.font-headline-lg{font-family:Inter}.font-label-md{font-family:JetBrains Mono}.text-\[16px\]{font-size:16px}.text-label-sm{font-size:11px;line-height:14px;letter-spacing:0.04em;font-weight:500}.text-label-xs{font-size:10px;line-height:12px;letter-spacing:0.05em;font-weight:500}.text-\[10px\]{font-size:10px}.text-\[14px\]{font-size:14px}.text-\[15px\]{font-size:15px}.text-\[18px\]{font-size:18px}.text-\[9px\]{font-size:9px}.text-body-sm{font-size:12px;line-height:16px;letter-spacing:0em;font-weight:400}.text-\[13px\]{font-size:13px}.text-\[20px\]{font-size:20px}.text-body-md{font-size:13px;line-height:18px;letter-spacing:0em;font-weight:400}.text-headline-sm{font-size:15px;line-height:20px;letter-spacing:-0.01em;font-weight:600}.text-\[12px\]{font-size:12px}.text-headline-lg{font-size:24px;line-height:32px;letter-spacing:-0.02em;font-weight:600}.text-label-md{font-size:12px;line-height:16px;letter-spacing:0.02em;font-weight:500}.font-medium{font-weight:500}.font-semibold{font-weight:600}.font-bold{font-weight:700}.uppercase{text-transform:uppercase}.leading-snug{line-height:1.375}.leading-tight{line-height:1.25}.leading-none{line-height:1}.tracking-wide{letter-spacing:0.025em}.tracking-wider{letter-spacing:0.05em}.tracking-tight{letter-spacing:-0.025em}.tracking-widest{letter-spacing:0.1em}.text-on-surface{--tw-text-opacity:1;color:rgb(223 226 237 / var(--tw-text-opacity, 1))}.text-primary{--tw-text-opacity:1;color:rgb(191 243 255 / var(--tw-text-opacity, 1))}.text-secondary{--tw-text-opacity:1;color:rgb(143 255 181 / var(--tw-text-opacity, 1))}.text-on-primary-fixed{--tw-text-opacity:1;color:rgb(0 31 37 / var(--tw-text-opacity, 1))}.text-on-secondary-container{--tw-text-opacity:1;color:rgb(0 100 54 / var(--tw-text-opacity, 1))}.text-on-surface-variant{--tw-text-opacity:1;color:rgb(186 201 205 / var(--tw-text-opacity, 1))}.text-outline{--tw-text-opacity:1;color:rgb(133 147 151 / var(--tw-text-opacity, 1))}.text-primary-container{--tw-text-opacity:1;color:rgb(34 225 255 / var(--tw-text-opacity, 1))}.text-amber-400{--tw-text-opacity:1;color:rgb(251 191 36 / var(--tw-text-opacity, 1))}.text-error{--tw-text-opacity:1;color:rgb(255 180 171 / var(--tw-text-opacity, 1))}.text-on-primary-container{--tw-text-opacity:1;color:rgb(0 96 110 / var(--tw-text-opacity, 1))}.text-outline-variant{--tw-text-opacity:1;color:rgb(59 73 76 / var(--tw-text-opacity, 1))}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.opacity-40{opacity:0.4}.opacity-80{opacity:0.8}.shadow-\[0_0_8px_rgba\(143\2c 255\2c 181\2c 0\.8\)\]{--tw-shadow:0 0 8px rgba(143,255,181,0.8);--tw-shadow-colored:0 0 8px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_1px_8px_rgba\(0\2c 0\2c 0\2c 0\.04\)\]{--tw-shadow:0 1px 8px rgba(0,0,0,0.04);--tw-shadow-colored:0 1px 8px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_16px_40px_rgba\(0\2c 0\2c 0\2c 0\.8\)\]{--tw-shadow:0 16px 40px rgba(0,0,0,0.8);--tw-shadow-colored:0 16px 40px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_16px_-2px_rgba\(34\2c 225\2c 255\2c 0\.25\)\]{--tw-shadow:0 0 16px -2px rgba(34,225,255,0.25);--tw-shadow-colored:0 0 16px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_6px_rgba\(143\2c 255\2c 181\2c 0\.9\)\]{--tw-shadow:0 0 6px rgba(143,255,181,0.9);--tw-shadow-colored:0 0 6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_12px_32px_rgba\(0\2c 0\2c 0\2c 0\.65\)\]{--tw-shadow:0 12px 32px rgba(0,0,0,0.65);--tw-shadow-colored:0 12px 32px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[inset_2px_0_0_0_\#22e1ff\]{--tw-shadow:inset 2px 0 0 0 #22e1ff;--tw-shadow-colored:inset 2px 0 0 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_12px_-2px_rgba\(34\2c 225\2c 255\2c 0\.3\)\]{--tw-shadow:0 0 12px -2px rgba(34,225,255,0.3);--tw-shadow-colored:0 0 12px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_20px_-4px_rgba\(34\2c 225\2c 255\2c 0\.4\)\]{--tw-shadow:0 0 20px -4px rgba(34,225,255,0.4);--tw-shadow-colored:0 0 20px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_6px_rgba\(143\2c 255\2c 181\2c 0\.6\)\]{--tw-shadow:0 0 6px rgba(143,255,181,0.6);--tw-shadow-colored:0 0 6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_6px_rgba\(143\2c 255\2c 181\2c 0\.8\)\]{--tw-shadow:0 0 6px rgba(143,255,181,0.8);--tw-shadow-colored:0 0 6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_8px_rgba\(143\2c 255\2c 181\2c 0\.9\)\]{--tw-shadow:0 0 8px rgba(143,255,181,0.9);--tw-shadow-colored:0 0 8px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_8px_rgba\(34\2c 225\2c 255\2c 0\.7\)\]{--tw-shadow:0 0 8px rgba(34,225,255,0.7);--tw-shadow-colored:0 0 8px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-inner{--tw-shadow:inset 0 2px 4px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:inset 0 2px 4px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.backdrop-blur-xl{--tw-backdrop-blur:blur(24px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.backdrop-blur-2xl{--tw-backdrop-blur:blur(40px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.backdrop-blur-md{--tw-backdrop-blur:blur(12px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition-colors{transition-property:color, background-color, border-color, fill, stroke, -webkit-text-decoration-color;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, -webkit-text-decoration-color;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-transform{transition-property:transform;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-150{transition-duration:150ms}.duration-200{transition-duration:200ms}.ease-in-out{transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1)}.placeholder\:text-outline::placeholder{--tw-text-opacity:1;color:rgb(133 147 151 / var(--tw-text-opacity, 1))}.focus-within\:bg-surface-container-high:focus-within{--tw-bg-opacity:1;background-color:rgb(38 42 50 / var(--tw-bg-opacity, 1))}.hover\:border-primary-container\/40:hover{border-color:rgb(34 225 255 / 0.4)}.hover\:bg-primary-container\/25:hover{background-color:rgb(34 225 255 / 0.25)}.hover\:bg-surface-container-highest:hover{--tw-bg-opacity:1;background-color:rgb(49 53 61 / var(--tw-bg-opacity, 1))}.hover\:bg-surface-container-high:hover{--tw-bg-opacity:1;background-color:rgb(38 42 50 / var(--tw-bg-opacity, 1))}.hover\:bg-\[\#E81123\]:hover{--tw-bg-opacity:1;background-color:rgb(232 17 35 / var(--tw-bg-opacity, 1))}.hover\:bg-error-container\/30:hover{background-color:rgb(147 0 10 / 0.3)}.hover\:bg-surface-container:hover{--tw-bg-opacity:1;background-color:rgb(28 32 39 / var(--tw-bg-opacity, 1))}.hover\:bg-error-container\/20:hover{background-color:rgb(147 0 10 / 0.2)}.hover\:bg-surface-bright:hover{--tw-bg-opacity:1;background-color:rgb(53 57 65 / var(--tw-bg-opacity, 1))}.hover\:text-on-surface:hover{--tw-text-opacity:1;color:rgb(223 226 237 / var(--tw-text-opacity, 1))}.hover\:text-white:hover{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.hover\:text-error:hover{--tw-text-opacity:1;color:rgb(255 180 171 / var(--tw-text-opacity, 1))}.hover\:text-primary:hover{--tw-text-opacity:1;color:rgb(191 243 255 / var(--tw-text-opacity, 1))}.hover\:brightness-110:hover{--tw-brightness:brightness(1.1);filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.active\:scale-95:active{--tw-scale-x:.95;--tw-scale-y:.95;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.group:hover .group-hover\:translate-x-0\.5{--tw-translate-x:0.125rem;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.group:hover .group-hover\:opacity-100{opacity:1}@media (min-width: 640px){.sm\:inline-block{display:inline-block}.sm\:flex{display:flex}.sm\:flex-row{flex-direction:row}.sm\:items-center{align-items:center}.sm\:self-auto{align-self:auto}}@media (min-width: 768px){.md\:inline-block{display:inline-block}.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.md\:flex-row{flex-direction:row}.md\:items-center{align-items:center}.md\:self-auto{align-self:auto}}@media (min-width: 1024px){.lg\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}}
+</style>
+</head><body class="bg-surface-container-lowest text-on-surface antialiased select-none"><header class="fixed top-0 left-0 right-0 h-10 bg-surface-container-lowest/90 backdrop-blur-xl z-50 flex items-center justify-between pl-space-md pr-0 shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="flex items-center gap-space-sm flex-1 h-full cursor-default"><svg class="ms-svg text-primary text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="font-label-sm text-label-sm text-on-surface tracking-wide">TeleVault v1.4.0 — Cofre Criptografado</span><div class="h-3 w-[1px] bg-surface-container-highest mx-space-xs"></div><div class="flex items-center gap-space-xs px-space-xs py-0.5 rounded-full bg-secondary-container/10"><span class="w-1.5 h-1.5 rounded-full bg-secondary shadow-[0_0_8px_rgba(143,255,181,0.8)]"></span><span class="font-label-xs text-label-xs text-secondary">TELEGRAM MTPROTO ATIVO</span></div></div><div class="flex items-center h-full"><div class="relative mr-space-sm" data-update-wrap><button aria-expanded="false" aria-haspopup="dialog" class="flex items-center gap-1.5 px-space-sm py-1 rounded-full bg-primary-container/15 border border-primary-container/40 hover:bg-primary-container/25 text-primary transition-colors cursor-pointer" data-update-trigger onclick="(function(b,e){e.stopPropagation();var w=b.closest('[data-update-wrap]');var p=w.querySelector('[data-update-popover]');var open=p.classList.toggle('hidden')===false;b.setAttribute('aria-expanded',String(open));})(this,event)" type="button"><span class="w-1.5 h-1.5 rounded-full bg-primary-container animate-pulse"></span><svg class="ms-svg text-[14px] text-primary-container" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span class="font-label-xs text-label-xs font-medium">Atualização v1.5.0 disponível</span></button><div class="hidden absolute top-full right-0 mt-1.5 w-[360px] rounded-xl bg-surface-container-high border border-outline-variant/60 shadow-[0_16px_40px_rgba(0,0,0,0.8)] p-3.5 z-50 flex flex-col gap-3" data-update-popover role="dialog"><div class="flex items-center justify-between gap-2 pb-2 border-b border-outline-variant/30"><div class="flex items-center gap-2"><svg class="ms-svg text-[18px] text-primary-container" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><div class="flex flex-col"><span class="font-label-sm text-label-sm text-on-surface font-semibold leading-tight">TeleVault v1.5.0</span><span class="font-label-xs text-[10px] text-outline">Atual: v1.4.0 · 28,4 MB</span></div></div><span class="px-1.5 py-0.5 rounded bg-primary-container/15 text-primary font-label-xs text-[9px] font-semibold">NOVA VERSÃO</span></div><div class="flex flex-col gap-2.5" data-update-details><ul class="flex flex-col gap-1.5 font-body-sm text-body-sm text-on-surface-variant"><li class="flex items-start gap-1.5"><svg class="ms-svg text-[14px] text-secondary mt-0.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l4 4 8-8"/></svg><span>Identificação de pastas em canais privados</span></li><li class="flex items-start gap-1.5"><svg class="ms-svg text-[14px] text-secondary mt-0.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l4 4 8-8"/></svg><span>Driver WinFsp v2.1 com leitura paralela (+35% I/O)</span></li><li class="flex items-start gap-1.5"><svg class="ms-svg text-[14px] text-secondary mt-0.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l4 4 8-8"/></svg><span>Reconexão automática MTProto DC4 aprimorada</span></li></ul><div class="flex items-center gap-2 pt-1"><button class="flex-1 h-8 px-3 rounded-lg bg-primary-container text-on-primary-fixed font-label-xs text-label-xs font-semibold hover:brightness-110 transition-all cursor-pointer flex items-center justify-center gap-1.5" data-update-start onclick="(function(btn){var w=btn.closest('[data-update-wrap]');var det=w.querySelector('[data-update-details]');var prog=w.querySelector('[data-update-progress]');var done=w.querySelector('[data-update-done]');var bar=w.querySelector('[data-update-bar]');var pctEl=w.querySelector('[data-update-pct]');var mbEl=w.querySelector('[data-update-mb]');var stageEl=w.querySelector('[data-update-stage]');det.classList.add('hidden');prog.classList.remove('hidden');var pct=0;var timer=setInterval(function(){pct+=8;if(pct>=100){pct=100;clearInterval(timer);setTimeout(function(){prog.classList.add('hidden');done.classList.remove('hidden');},250);}bar.style.width=pct+'%';pctEl.textContent=pct+'%';mbEl.textContent=(28.4*(pct/100)).toFixed(1).replace('.',',')+' / 28,4 MB';if(pct<45){stageEl.textContent='Baixando pacote assinado...';}else if(pct<80){stageEl.textContent='Verificando assinatura SHA-256...';}else{stageEl.textContent='Aplicando atualização...';}},120);})(this)" type="button"><svg class="ms-svg text-[15px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 19h16"/></svg><span>Atualizar</span></button><button class="h-8 px-3 rounded-lg bg-surface-container text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest font-label-xs text-label-xs transition-colors cursor-pointer" onclick="(function(btn){var w=btn.closest('[data-update-wrap]');w.querySelector('[data-update-popover]').classList.add('hidden');w.querySelector('[data-update-trigger]').setAttribute('aria-expanded','false');})(this)" type="button">Depois</button></div></div><div class="hidden flex flex-col gap-2" data-update-progress><div class="flex items-center justify-between text-on-surface"><span class="font-body-sm text-body-sm font-medium" data-update-stage>Baixando pacote assinado...</span><span class="font-label-xs text-label-xs text-primary font-semibold" data-update-pct>0%</span></div><div class="h-2 w-full rounded-full bg-surface-container-highest overflow-hidden"><div class="h-full rounded-full bg-gradient-to-r from-primary-container to-secondary transition-all duration-150" data-update-bar style="width: 0%"></div></div><div class="flex items-center justify-between font-label-xs text-[10px] text-outline"><span data-update-mb>0,0 / 28,4 MB</span><span>SHA-256 · Ed25519</span></div></div><div class="hidden flex flex-col gap-2.5" data-update-done><div class="flex items-center gap-2 text-secondary"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg><span class="font-body-sm text-body-sm font-semibold">Atualização v1.5.0 pronta!</span></div><p class="font-body-sm text-body-sm text-on-surface-variant leading-snug">Reinicie o TeleVault para aplicar o novo driver e remontar a unidade T:\.</p><button class="w-full h-8 px-3 rounded-lg bg-secondary-container text-on-secondary-container font-label-xs text-label-xs font-semibold hover:brightness-110 transition-all cursor-pointer" onclick="(function(btn){var w=btn.closest('[data-update-wrap]');w.querySelector('[data-update-popover]').classList.add('hidden');w.querySelector('[data-update-trigger]').setAttribute('aria-expanded','false');w.querySelector('[data-update-trigger]').innerHTML='<span class=\'w-1.5 h-1.5 rounded-full bg-secondary\'></span><span class=\'font-label-xs text-label-xs font-medium text-secondary\'>v1.5.0 aplicada · Reiniciar</span>';})(this)" type="button">Reiniciar agora</button></div></div></div><script>(function(){if(window.__tvUpdatePopInit)return;window.__tvUpdatePopInit=true;document.addEventListener('click',function(e){document.querySelectorAll('[data-update-popover]').forEach(function(p){if(!p.closest('[data-update-wrap]').contains(e.target)){p.classList.add('hidden');var t=p.closest('[data-update-wrap]').querySelector('[data-update-trigger]');if(t)t.setAttribute('aria-expanded','false');}});});document.addEventListener('keydown',function(e){if(e.key==='Escape'){document.querySelectorAll('[data-update-popover]').forEach(function(p){p.classList.add('hidden');var t=p.closest('[data-update-wrap]').querySelector('[data-update-trigger]');if(t)t.setAttribute('aria-expanded','false');});}});})();</script><button aria-label="Minimizar" class="w-[46px] h-10 flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors"><svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button><button aria-label="Maximizar" class="w-[46px] h-10 flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors"><svg class="ms-svg text-[14px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="1"/></svg></button><button aria-label="Fechar" class="w-[46px] h-10 flex items-center justify-center text-on-surface-variant hover:bg-[#E81123] hover:text-white transition-colors"><svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></header><aside class="fixed left-0 top-10 bottom-6 w-60 bg-surface-container-low/95 backdrop-blur-2xl z-40 flex flex-col justify-between p-space-md border-r border-outline-variant/20"><div class="flex flex-col gap-space-md"><div class="flex items-center gap-space-md px-space-xs py-space-xs"><div class="w-9 h-9 rounded-xl bg-surface-container flex items-center justify-center text-primary shadow-[0_0_16px_-2px_rgba(34,225,255,0.25)]"><svg class="ms-svg text-[20px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V6l8-4z"/><path d="M12 8v8M8 12h8"/></svg></div><div class="flex flex-col"><span class="font-headline-sm text-headline-sm text-on-surface leading-tight">TeleVault</span><span class="font-label-xs text-label-xs text-on-surface-variant">Cofre criptografado</span></div></div><nav class="flex flex-col gap-space-xs" data-active-classes="bg-surface-container text-primary font-bold shadow-[inset_2px_0_0_0_#22e1ff]"><a class="group flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="unidade" href="../01904967f2ac4bc1b6baad9b1647f588/index.html"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14h18"/><circle cx="7" cy="16.5" r="0.8" fill="currentColor"/></svg><span class="font-body-md text-body-md">Unidade</span></div><span class="font-label-xs text-label-xs opacity-40 group-hover:opacity-100">⌘1</span></a><a class="group flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="arquivos" href="../d85619a0e2b5481480aa6bb0f7de0ca4/index.html"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"/></svg><span class="font-body-md text-body-md">Arquivos no Drive</span></div><span class="font-label-xs text-label-xs opacity-40 group-hover:opacity-100">⌘2</span></a><a class="group flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="transferencias" href="../8954ac5bc3814aef9c1179b5fdeb1ff6/index.html"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 16V4m0 0L4 7m3-3l3 3"/><path d="M17 8v12m0 0l-3-3m3 3l3-3"/></svg><span class="font-body-md text-body-md">Transferências</span></div><span class="font-label-xs text-label-xs opacity-40 group-hover:opacity-100">⌘3</span></a><a class="group flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="sincronizar" href="../8ff39d4cb3ab4dc784ceccb4682f1ef3/index.html"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5M20 20v-4h-4"/></svg><span class="font-body-md text-body-md">Sincronizar</span></div><span class="font-label-xs text-label-xs opacity-40 group-hover:opacity-100">⌘4</span></a><a aria-current="page" class="group flex items-center justify-between px-space-md py-space-sm rounded-lg bg-surface-container text-primary font-bold shadow-[inset_2px_0_0_0_#22e1ff] transition-all" data-path="opcoes" href="../3fce1f31208e4499a9de3d3fa0bf38bd/index.html"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="#0f141b"/><circle cx="15" cy="12" r="2" fill="#0f141b"/><circle cx="11" cy="18" r="2" fill="#0f141b"/></svg><span class="font-body-md text-body-md">Opções</span></div><span class="font-label-xs text-label-xs opacity-80 group-hover:opacity-100 text-primary">⌘5</span></a><a class="group flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="registro" href="../ebdd0e22ac5b43ca98a7fe464dfcd1a4/index.html"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg><span class="font-body-md text-body-md">Registro</span></div><span class="font-label-xs text-label-xs opacity-40 group-hover:opacity-100">⌘6</span></a></nav></div><div class="flex flex-col gap-space-sm pt-space-md border-t border-outline-variant/15"><a class="grid grid-cols-2 gap-1.5 px-space-sm py-1.5 rounded-lg bg-surface-container/70 border border-outline-variant/20 hover:bg-surface-container-high hover:border-primary-container/40 transition-colors" href="../8954ac5bc3814aef9c1179b5fdeb1ff6/index.html" title="Abrir Transferências"><div class="flex flex-col"><div class="flex items-center gap-1"><svg class="ms-svg text-primary-container text-[13px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m0 0l-6 6m6-6l6 6"/></svg><span class="font-label-xs text-[9px] text-on-surface-variant uppercase tracking-wider">Up</span></div><span class="font-label-xs text-label-xs text-primary font-semibold">14,2 MB/s</span></div><div class="flex flex-col border-l border-outline-variant/25 pl-2"><div class="flex items-center gap-1"><svg class="ms-svg text-secondary text-[13px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m0 0l-6-6m6 6l6-6"/></svg><span class="font-label-xs text-[9px] text-on-surface-variant uppercase tracking-wider">Down</span></div><span class="font-label-xs text-label-xs text-secondary font-semibold">18,5 MB/s</span></div></a><div class="relative" data-profile-wrap><div class="hidden absolute bottom-full left-0 right-0 mb-2 rounded-xl bg-surface-container-high border border-outline-variant/60 shadow-[0_12px_32px_rgba(0,0,0,0.65)] p-1.5 z-50 flex flex-col gap-0.5" data-profile-popover role="menu"><div class="px-2.5 py-1.5 border-b border-outline-variant/30 mb-0.5"><div class="font-label-xs text-label-xs text-on-surface font-semibold">@baggute</div><div class="font-label-xs text-[9px] text-outline">ID 891048291 · DC4 Amsterdã</div></div><a class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-body-sm font-body-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface transition-colors" href="../3fce1f31208e4499a9de3d3fa0bf38bd/index.html" role="menuitem"><svg class="ms-svg text-[15px] text-primary" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 19c0-3 2.7-5 6-5s6 2 6 5"/><circle cx="18" cy="15" r="2.5"/></svg><span>Opções da conta</span></a><a class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-body-sm font-body-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface transition-colors" href="../6587aa72d35c422db1567e380a8c2d87/index.html" role="menuitem"><svg class="ms-svg text-[15px] text-amber-400" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Bloquear cofre agora</span></a><div class="my-0.5 border-t border-outline-variant/30"></div><a class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-body-sm font-body-sm text-error hover:bg-error-container/30 transition-colors" href="../949bdec02d1347369811290e1f8cb8af/index.html" role="menuitem"><svg class="ms-svg text-[15px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg><span>Sair da conta</span></a></div><div class="flex items-center justify-between p-space-sm rounded-lg bg-surface-container-lowest/80 backdrop-blur-md"><div class="flex items-center gap-space-sm"><div class="relative w-7 h-7 rounded-full bg-surface-container-highest flex items-center justify-center text-primary"><svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6"/></svg><span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-secondary shadow-[0_0_6px_rgba(143,255,181,0.9)]"></span></div><div class="flex flex-col"><span class="font-label-sm text-label-sm text-on-surface font-medium leading-none">@baggute</span><span class="font-label-xs text-label-xs text-secondary leading-none mt-1">Conectado</span></div></div><button aria-expanded="false" aria-haspopup="menu" aria-label="Opções do perfil" class="p-1 rounded-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer" data-profile-trigger onclick="(function(b,e){e.stopPropagation();var w=b.closest('[data-profile-wrap]');var p=w.querySelector('[data-profile-popover]');var open=p.classList.toggle('hidden')===false;b.setAttribute('aria-expanded',String(open));})(this,event)" type="button"><svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="6" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="18" r="1.3" fill="currentColor"/></svg></button></div></div><script>(function(){if(window.__tvProfilePopInit)return;window.__tvProfilePopInit=true;document.addEventListener('click',function(e){document.querySelectorAll('[data-profile-popover]').forEach(function(p){if(!p.closest('[data-profile-wrap]').contains(e.target)){p.classList.add('hidden');var t=p.closest('[data-profile-wrap]').querySelector('[data-profile-trigger]');if(t)t.setAttribute('aria-expanded','false');}});});document.addEventListener('keydown',function(e){if(e.key==='Escape'){document.querySelectorAll('[data-profile-popover]').forEach(function(p){p.classList.add('hidden');});}});})();</script><div class="px-space-xs flex items-center justify-between"><span class="font-label-xs text-label-xs text-on-surface-variant">Armazenamento cifrado local</span><svg class="ms-svg text-primary text-[12px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V6l8-4z"/><path d="M9 12l2 2 4-4"/></svg></div></div></aside><div class="pl-60 pb-6"><main class="relative pt-10 min-h-screen bg-surface-container-lowest w-full px-space-lg py-space-lg flex flex-col"><div class="flex flex-col w-full gap-space-lg">
+<!-- Top Settings Title & Telemetry Header -->
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-space-md pb-space-xs">
+<div class="flex flex-col gap-space-xs">
+<div class="flex items-center gap-space-sm">
+<h1 class="font-headline-lg text-headline-lg text-on-surface tracking-tight">Opções</h1>
+<div class="px-space-xs py-0.5 rounded-full bg-primary-container/15 flex items-center gap-space-xs">
+<span class="w-1.5 h-1.5 rounded-full bg-primary shadow-[0_0_8px_rgba(34,225,255,0.7)]"></span>
+<span class="font-label-xs text-label-xs text-primary font-semibold">PREFERÊNCIAS V1.4.0</span>
+</div>
+<div class="hidden sm:flex items-center px-space-xs py-0.5 rounded-full bg-surface-container-high text-on-surface-variant">
+<span class="font-label-xs text-label-xs">SYS: WIN-X64</span>
+</div>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant max-w-2xl">
+        Gerenciamento de cache local, segurança da partição virtual criptografada e vinculação da conta Telegram.
+      </p>
+</div>
+<!-- Quick Status Pill -->
+<div class="flex items-center self-start md:self-auto gap-space-sm px-space-md py-space-xs rounded-xl bg-surface-container-low shadow-sm">
+<svg class="ms-svg text-[16px] text-secondary" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V6l8-4z"/></svg>
+<div class="flex flex-col">
+<div class="flex items-center gap-space-xs">
+<span class="font-label-xs text-label-xs text-on-surface font-medium">Auto-salvamento ativo</span>
+<span class="w-1 h-1 rounded-full bg-outline-variant"></span>
+<span class="font-label-xs text-label-xs text-secondary">DPAPI OK</span>
+</div>
+<span class="font-label-xs text-label-xs text-on-surface-variant">Metadados protegidos via DPAPI local</span>
+</div>
+</div>
+</div>
+<!-- Bento Section Layout (3 Structured Cards) -->
+<div class="flex flex-col gap-space-lg">
+<!-- Card 1: Geral e Cache -->
+<section class="flex flex-col rounded-xl bg-surface-container-low p-space-lg shadow-sm">
+<!-- Card Header -->
+<div class="flex items-center justify-between pb-space-md">
+<div class="flex items-center gap-space-md">
+<div class="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center text-primary">
+<svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="#0f141b"/><circle cx="15" cy="12" r="2" fill="#0f141b"/><circle cx="11" cy="18" r="2" fill="#0f141b"/></svg>
+</div>
+<div class="flex flex-col">
+<div class="flex items-center gap-space-xs">
+<span class="font-headline-sm text-headline-sm text-on-surface">Geral e Cache</span>
+<span class="font-label-xs text-label-xs text-on-surface-variant px-1.5 py-0.5 rounded bg-surface-container">VFS CACHE</span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Políticas do subsistema local e alocação de buffer em disco SSD</span>
+</div>
+</div>
+<span class="font-label-xs text-label-xs text-outline hidden sm:inline-block">PARTIÇÃO T:\WINSPUR</span>
+</div>
+<!-- Settings List -->
+<div class="flex flex-col gap-space-md pt-space-md">
+<!-- Toggle 1 -->
+<div class="flex items-center justify-between p-space-md rounded-lg bg-surface-container hover:bg-surface-container-high transition-colors">
+<div class="flex flex-col gap-0.5 pr-space-md">
+<span class="font-body-md text-body-md text-on-surface font-medium">Montar a unidade automaticamente ao abrir</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Inicializa a partição virtual T:\ assim que o binário do TeleVault for carregado</span>
+</div>
+<button aria-checked="true" class="group relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full bg-primary-container p-0.5 transition-colors duration-200 ease-in-out focus:outline-none" type="button">
+<span class="translate-x-5 pointer-events-none inline-block h-5 w-5 transform rounded-full bg-surface-container-lowest shadow-md transition duration-200 ease-in-out"></span>
+</button>
+</div>
+<!-- Toggle 2 -->
+<div class="flex items-center justify-between p-space-md rounded-lg bg-surface-container hover:bg-surface-container-high transition-colors">
+<div class="flex flex-col gap-0.5 pr-space-md">
+<span class="font-body-md text-body-md text-on-surface font-medium">Iniciar com o Windows</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Executa em background na bandeja do sistema operacional (SysTray) ao ligar o PC</span>
+</div>
+<button aria-checked="true" class="group relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full bg-secondary-container p-0.5 transition-colors duration-200 ease-in-out focus:outline-none" type="button">
+<span class="translate-x-5 pointer-events-none inline-block h-5 w-5 transform rounded-full bg-surface-container-lowest shadow-md transition duration-200 ease-in-out"></span>
+</button>
+</div>
+<!-- Toggle 3 -->
+<div class="flex items-center justify-between p-space-md rounded-lg bg-surface-container hover:bg-surface-container-high transition-colors">
+<div class="flex flex-col gap-0.5 pr-space-md">
+<span class="font-body-md text-body-md text-on-surface font-medium">Pré-carregamento automático de miniaturas</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Gera cache rápido de previews para imagens e vídeos dentro do Windows Explorer</span>
+</div>
+<button aria-checked="true" class="group relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full bg-primary-container p-0.5 transition-colors duration-200 ease-in-out focus:outline-none" type="button">
+<span class="translate-x-5 pointer-events-none inline-block h-5 w-5 transform rounded-full bg-surface-container-lowest shadow-md transition duration-200 ease-in-out"></span>
+</button>
+</div>
+<!-- Cache Limit & Slider Controls -->
+<div class="flex flex-col gap-space-sm p-space-md rounded-lg bg-surface-container">
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
+<div class="flex flex-col">
+<span class="font-body-md text-body-md text-on-surface font-medium">Cache local máximo em disco</span>
+<span class="font-label-xs text-label-xs text-on-surface-variant font-label-xs">C:\Users\baggute\.televault\cache</span>
+</div>
+<!-- Numeric Stepper -->
+<div class="flex items-center self-start sm:self-auto gap-space-xs bg-surface-container-lowest px-space-sm py-1 rounded-lg shadow-inner">
+<span class="font-label-xs text-label-xs text-on-surface-variant font-label-xs">LIMITE:</span>
+<span class="font-label-md text-label-md text-primary font-bold px-1">10</span>
+<span class="font-label-xs text-label-xs text-on-surface-variant font-label-xs">GB</span>
+<div class="flex flex-col ml-space-xs gap-0.5">
+<button class="w-4 h-3 flex items-center justify-center bg-surface-container-high rounded-sm text-on-surface-variant hover:text-primary hover:bg-surface-bright text-[10px] transition-colors leading-none" type="button">▲</button>
+<button class="w-4 h-3 flex items-center justify-center bg-surface-container-high rounded-sm text-on-surface-variant hover:text-primary hover:bg-surface-bright text-[10px] transition-colors leading-none" type="button">▼</button>
+</div>
+</div>
+</div>
+<!-- Capacity Bar Visualizer -->
+<div class="flex flex-col gap-space-xs pt-space-xs">
+<div class="h-2 w-full bg-surface-container-lowest rounded-full overflow-hidden flex">
+<div class="h-full bg-primary-container shadow-[0_0_8px_rgba(34,225,255,0.7)]" style="width: 20%;"></div>
+<div class="h-full bg-surface-container-highest" style="width: 80%;"></div>
+</div>
+<div class="flex items-center justify-between font-label-xs text-label-xs text-on-surface-variant">
+<span>Alocado: <strong class="text-on-surface">10.0 GB</strong> (20% do teto selecionado)</span>
+<span>Disponível em disco C:\: <strong class="text-secondary">42.4 GB livres</strong></span>
+</div>
+</div>
+</div>
+<!-- Action Row -->
+<div class="flex flex-wrap items-center justify-between gap-space-sm pt-space-xs">
+<div class="flex items-center gap-space-xs font-label-xs text-label-xs text-on-surface-variant">
+<svg class="ms-svg text-[15px] text-outline" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+<span>Alterações de buffer não requerem reinicialização da sessão MTProto</span>
+</div>
+<div class="flex items-center gap-space-sm">
+<button class="flex items-center gap-space-xs px-space-md py-space-sm rounded-lg bg-surface-container text-on-surface-variant hover:text-error hover:bg-error-container/20 transition-all font-body-sm text-body-sm" type="button">
+<svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4l-4 10M6 14h8l2 6H4l2-6z"/></svg>
+<span>Limpar cache de carregamento</span>
+<span class="font-label-xs text-label-xs px-1.5 py-0.5 rounded bg-surface-container-lowest text-on-surface-variant">512 MB</span>
+</button>
+<button class="flex items-center gap-space-xs px-space-md py-space-sm rounded-lg bg-primary-container text-on-primary-container font-headline-sm text-headline-sm font-semibold hover:brightness-110 active:scale-95 transition-all shadow-[0_0_20px_-4px_rgba(34,225,255,0.4)]" type="button">
+<svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>
+<span>Salvar alterações</span>
+</button>
+</div>
+</div>
+</div>
+</section>
+<!-- Card 2: Cofre Criptografado -->
+<section class="flex flex-col rounded-xl bg-surface-container-low p-space-lg shadow-sm">
+<!-- Header with Status -->
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm pb-space-md">
+<div class="flex items-center gap-space-md">
+<div class="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center text-secondary">
+<svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+</div>
+<div class="flex flex-col">
+<div class="flex items-center gap-space-xs">
+<span class="font-headline-sm text-headline-sm text-on-surface">Cofre Criptografado</span>
+<span class="font-label-xs text-label-xs text-secondary px-1.5 py-0.5 rounded bg-secondary-container/10">FIPS COMPLIANT</span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Parâmetros criptográficos ChaCha20-Poly1305 / AES-256-GCM e derivação Argon2id</span>
+</div>
+</div>
+<div class="flex items-center gap-space-sm self-start sm:self-auto">
+<!-- Live Status -->
+<div class="flex items-center gap-space-xs px-space-sm py-1 rounded-full bg-secondary-container/15">
+<span class="w-2 h-2 rounded-full bg-secondary shadow-[0_0_8px_rgba(143,255,181,0.9)] animate-pulse"></span>
+<span class="font-label-xs text-label-xs text-secondary font-semibold uppercase tracking-wider">Desbloqueado</span>
+</div>
+<span class="font-label-xs text-label-xs text-on-surface-variant hidden md:inline-block">Unidade T:\ ativa</span>
+<button class="flex items-center gap-space-xs px-space-sm py-1 rounded-lg bg-surface-container text-on-surface-variant hover:text-error hover:bg-error-container/20 transition-all font-label-xs text-label-xs font-semibold" type="button">
+<svg class="ms-svg text-[14px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+<span>Bloquear agora</span>
+</button>
+</div>
+</div>
+<!-- 2-Column Crypto Partition -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-space-lg pt-space-md">
+<!-- Left Sub-panel: Alterar Senha Mestra -->
+<div class="flex flex-col gap-space-md p-space-md rounded-lg bg-surface-container">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-space-xs">
+<svg class="ms-svg text-[16px] text-primary" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="12" r="3.5"/><path d="M11.5 12H21M18 12v3M21 12v2"/></svg>
+<span class="font-headline-sm text-headline-sm text-on-surface">Alterar senha mestra</span>
+</div>
+<span class="font-label-xs text-label-xs text-on-surface-variant">KEK / DERIVADA</span>
+</div>
+<div class="flex flex-col gap-space-sm">
+<div class="flex flex-col gap-1">
+<label class="font-label-xs text-label-xs text-on-surface-variant">Senha mestra atual</label>
+<div class="flex items-center bg-surface-container-lowest px-space-sm rounded-lg h-9">
+<input class="bg-transparent text-on-surface font-label-md text-label-md w-full focus:outline-none tracking-widest cursor-not-allowed text-outline" readonly type="password" value="••••••••••••••••">
+<svg class="ms-svg text-outline text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+</div>
+</div>
+<div class="flex flex-col gap-1">
+<label class="font-label-xs text-label-xs text-on-surface-variant">Nova senha mestra</label>
+<div class="flex items-center bg-surface-container-lowest px-space-sm rounded-lg h-9 focus-within:bg-surface-container-high transition-colors">
+<input class="bg-transparent text-on-surface font-body-sm text-body-sm w-full focus:outline-none placeholder:text-outline" placeholder="Digite uma frase-passe forte..." type="password">
+<svg class="ms-svg text-outline-variant text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.5 5.2A9.8 9.8 0 0 1 12 5c6 0 10 7 10 7a16 16 0 0 1-3.2 4.2M6.5 6.5A16 16 0 0 0 2 12s4 7 10 7a9.7 9.7 0 0 0 4.5-1.1"/></svg>
+</div>
+</div>
+<div class="flex flex-col gap-1">
+<label class="font-label-xs text-label-xs text-on-surface-variant">Confirmar nova senha</label>
+<div class="flex items-center bg-surface-container-lowest px-space-sm rounded-lg h-9 focus-within:bg-surface-container-high transition-colors">
+<input class="bg-transparent text-on-surface font-body-sm text-body-sm w-full focus:outline-none placeholder:text-outline" placeholder="Repita a nova senha mestra..." type="password">
+<svg class="ms-svg text-outline-variant text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>
+</div>
+</div>
+<!-- Strength Meter & Argon2 Indicator -->
+<div class="flex flex-col gap-1 pt-space-xs">
+<div class="flex items-center justify-between font-label-xs text-label-xs">
+<span class="text-on-surface-variant">Complexidade: <strong class="text-secondary">256-bit Argon2id (m=64MB, t=3, p=4)</strong></span>
+<span class="text-secondary font-semibold">Excelente</span>
+</div>
+<div class="grid grid-cols-4 gap-1 h-1.5 w-full bg-surface-container-lowest rounded-full overflow-hidden">
+<div class="bg-secondary shadow-[0_0_6px_rgba(143,255,181,0.6)]"></div>
+<div class="bg-secondary shadow-[0_0_6px_rgba(143,255,181,0.6)]"></div>
+<div class="bg-secondary shadow-[0_0_6px_rgba(143,255,181,0.6)]"></div>
+<div class="bg-secondary/60"></div>
+</div>
+</div>
+<button class="mt-space-xs w-full flex items-center justify-center gap-space-xs py-space-sm rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface font-body-sm text-body-sm font-medium transition-colors" type="button">
+<svg class="ms-svg text-[16px] text-primary" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="3"/><path d="M12 10.5V20M12 16h3M12 19h2"/></svg>
+<span>Atualizar senha mestra</span>
+</button>
+</div>
+</div>
+<!-- Right Sub-panel: Chave e Recuperação -->
+<div class="flex flex-col justify-between p-space-md rounded-lg bg-surface-container gap-space-md">
+<div class="flex flex-col gap-space-sm">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-space-xs">
+<svg class="ms-svg text-[16px] text-primary" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6z"/><path d="M14 3v6h6M12 12v6m0 0l-2.5-2.5M12 18l2.5-2.5"/></svg>
+<span class="font-headline-sm text-headline-sm text-on-surface">Exportar / Importar chave (.tvkey)</span>
+</div>
+<span class="font-label-xs text-label-xs text-on-surface-variant">PAPER KEY</span>
+</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant">
+              O arquivo de recuperação contém a semente primária de 256 bits encapsulada com criptografia de envelope. Permite restaurar seus blocos de dados no Telegram mesmo em caso de perda da senha mestra local.
+            </p>
+<!-- TPM / Security Hardware Badge -->
+<div class="flex items-center gap-space-sm p-space-sm rounded-lg bg-surface-container-lowest">
+<svg class="ms-svg text-primary text-[20px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V6l8-4z"/><path d="M9 12l2 2 4-4"/></svg>
+<div class="flex flex-col">
+<span class="font-label-xs text-label-xs text-on-surface font-semibold">Chave vinculada ao TPM 2.0 / Windows Hello</span>
+<span class="font-label-xs text-label-xs text-outline">Hardware-isolated keystore ativo no chip de segurança do PC</span>
+</div>
+</div>
+</div>
+<div class="flex flex-col sm:flex-row items-center gap-space-sm pt-space-xs">
+<button class="w-full flex items-center justify-center gap-space-xs px-space-md py-space-sm rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface font-body-sm text-body-sm transition-colors" type="button">
+<svg class="ms-svg text-[16px] text-primary" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 19h16"/></svg>
+<span>Exportar (.tvkey)</span>
+</button>
+<button class="w-full flex items-center justify-center gap-space-xs px-space-md py-space-sm rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface font-body-sm text-body-sm transition-colors" type="button">
+<svg class="ms-svg text-[16px] text-on-surface-variant" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6z"/><path d="M14 3v6h6M12 17v-5m0 0l-2.5 2.5M12 12l2.5 2.5"/></svg>
+<span>Importar chave</span>
+</button>
+</div>
+</div>
+</div>
+</section>
+<!-- Card 3: Conta e Dados -->
+<section class="flex flex-col rounded-xl bg-surface-container-low p-space-lg shadow-sm">
+<!-- Card Header -->
+<div class="flex items-center justify-between pb-space-md">
+<div class="flex items-center gap-space-md">
+<div class="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center text-primary">
+<svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 17h11a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.5 8 4.5 4.5 0 0 0 6.5 17z"/></svg>
+</div>
+<div class="flex flex-col">
+<div class="flex items-center gap-space-xs">
+<span class="font-headline-sm text-headline-sm text-on-surface">Conta e dados</span>
+<span class="font-label-xs text-label-xs text-primary px-1.5 py-0.5 rounded bg-primary-container/10">TELEGRAM MTPROTO</span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Armazenamento em nuvem ilimitado via Telegram MTProto v2.0 com chunks criptografados</span>
+</div>
+</div>
+<div class="hidden sm:flex items-center gap-space-xs text-label-xs font-label-xs text-secondary">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>
+<span>SESSÃO CRIPTOGRAFADA VÁLIDA</span>
+</div>
+</div>
+<!-- Account Summary Row -->
+<div class="flex flex-col gap-space-md pt-space-md">
+<div class="grid grid-cols-1 md:grid-cols-2 gap-space-md">
+<!-- Profile Card Item -->
+<div class="flex items-center justify-between p-space-md rounded-lg bg-surface-container">
+<div class="flex items-center gap-space-md">
+<div class="relative w-10 h-10 rounded-full bg-surface-container-highest flex items-center justify-center text-primary shadow-[0_0_12px_-2px_rgba(34,225,255,0.3)]">
+<svg class="ms-svg text-[20px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6"/></svg>
+<span class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-secondary shadow-[0_0_6px_rgba(143,255,181,0.9)]"></span>
+</div>
+<div class="flex flex-col">
+<div class="flex items-center gap-space-xs">
+<span class="font-headline-sm text-headline-sm text-on-surface">@baggute</span>
+<span class="font-label-xs text-label-xs text-secondary bg-secondary-container/15 px-1 rounded">ATIVO</span>
+</div>
+<span class="font-label-xs text-label-xs text-on-surface-variant font-label-xs">ID: 891048291 • DataCenter: DC4 Amsterdam</span>
+</div>
+</div>
+<span class="font-label-xs text-label-xs text-outline font-label-xs">PING 32ms</span>
+</div>
+<!-- Channel Info Item -->
+<div class="flex items-center justify-between p-space-md rounded-lg bg-surface-container">
+<div class="flex items-center gap-space-md">
+<div class="w-10 h-10 rounded-lg bg-surface-container-highest flex items-center justify-center text-primary">
+<svg class="ms-svg text-[20px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"/><path d="M12 9l1 2.2 2.4.3-1.7 1.7.4 2.4-2.1-1.1-2.1 1.1.4-2.4-1.7-1.7 2.4-.3z"/></svg>
+</div>
+<div class="flex flex-col">
+<span class="font-body-md text-body-md text-on-surface font-medium">TeleVault Storage</span>
+<div class="flex items-center gap-space-xs mt-0.5">
+<span class="font-label-xs text-label-xs text-on-surface-variant">Canal Privado MTProto</span>
+<span class="w-1 h-1 rounded-full bg-outline-variant"></span>
+<span class="font-label-xs text-label-xs text-secondary font-semibold">42.8 GB utilizados</span>
+</div>
+</div>
+</div>
+<svg class="ms-svg text-outline text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>
+</div>
+</div>
+<!-- Operational Action Row -->
+<div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-space-sm pt-space-xs">
+<div class="flex flex-wrap items-center gap-space-sm">
+<!-- Sync Index -->
+<button class="flex items-center gap-space-xs px-space-md py-space-sm rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-body-sm text-body-sm transition-colors" type="button">
+<svg class="ms-svg text-[16px] text-primary" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 16 7a4.5 4.5 0 0 1 2 8.5"/><path d="M9 17a3 3 0 0 1 5.2-2M15 13v2.5h-2.5M15 17a3 3 0 0 1-5.2 2M9 21v-2.5h2.5"/></svg>
+<span>Salvar índice no Telegram</span>
+<span class="font-label-xs text-label-xs text-outline ml-1 font-label-xs">SQLite.enc</span>
+</button>
+<!-- Open Data Folder -->
+<button class="flex items-center gap-space-xs px-space-md py-space-sm rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-body-sm text-body-sm transition-colors" type="button">
+<svg class="ms-svg text-[16px] text-on-surface-variant" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v1H6L3 18V7z"/><path d="M3 18l3-8h15l-3 8H3z"/></svg>
+<span>Abrir pasta de dados</span>
+<span class="font-label-xs text-label-xs text-outline font-label-xs">%APPDATA%</span>
+</button>
+</div>
+<!-- Danger Logout -->
+<button class="group flex items-center justify-center gap-space-xs px-space-md py-space-sm rounded-lg bg-surface-container text-error hover:bg-error-container/20 transition-all font-body-sm text-body-sm font-medium" onclick="window.location.href='../949bdec02d1347369811290e1f8cb8af/index.html'" title="Desconecta e desmonta a unidade T:\" type="button">
+<svg class="ms-svg text-[16px] text-error group-hover:translate-x-0.5 transition-transform" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>
+<span>Sair da conta</span>
+</button>
+</div>
+</div>
+</section>
+<!-- Informational Footer Meta -->
+<div class="flex flex-col sm:flex-row items-center justify-between px-space-xs text-on-surface-variant font-label-xs text-label-xs gap-space-xs pb-space-md">
+<div class="flex items-center gap-space-sm">
+<span>TELEVAULT RUNTIME DESKTOP</span>
+<span class="text-outline">/</span>
+<span>BUILD 2025.04.14-RELEASE</span>
+<span class="text-outline">/</span>
+<span class="text-secondary">ESTADO: EM OPERAÇÃO NOMINAL</span>
+</div>
+<div class="flex items-center gap-space-xs">
+<svg class="ms-svg text-[12px] text-primary" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg>
+<span>CONSOLE RPC: IPC_LOCAL_PIPE://TELEVAULT</span>
+</div>
+</div>
+</div>
+</div></main></div><footer class="fixed bottom-0 left-0 right-0 h-6 bg-surface-container-lowest border-t border-outline-variant/20 z-50 flex items-center justify-between px-space-md text-on-surface-variant text-label-xs font-label-xs"><div class="flex items-center gap-space-md"><div class="flex items-center gap-space-xs"><span class="w-1.5 h-1.5 rounded-full bg-secondary shadow-[0_0_6px_rgba(143,255,181,0.8)]"></span><span class="text-secondary">SOCKET MTPROTO CONECTADO</span></div><span class="text-outline">|</span><span>DC: <strong class="text-on-surface">DC4 (Amsterdã)</strong></span><span class="text-outline">|</span><span>LATÊNCIA: <strong class="text-secondary">32ms</strong></span><span class="text-outline">|</span><span>ENCRIPTAÇÃO: <strong class="text-on-surface">AES-256-GCM / SHA-256</strong></span></div><div class="flex items-center gap-space-md"><span>MEMÓRIA RAM: <strong class="text-on-surface">48.2 MB</strong></span><span class="text-outline">|</span><span class="flex items-center gap-space-xs text-primary"><svg class="ms-svg text-[12px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 16 7a4.5 4.5 0 0 1 2 8.5H6z"/><path d="M9.5 12.5l2 2 3.5-3.5"/></svg><span>SINCRONIA ESTÁVEL</span></span></div></footer></body></html>

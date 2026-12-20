@@ -1,0 +1,4253 @@
+{
+  "screen": "sincronizar",
+  "totalControls": 40,
+  "byRole": {
+    "primaria": 18,
+    "secundaria": 13,
+    "terciaria": 7,
+    "destrutiva": 2
+  },
+  "summary": {
+    "specificationStatus": {
+      "confirmed": 26,
+      "partial": 2,
+      "inferred": 0,
+      "unknown": 0,
+      "conflict": 12
+    },
+    "totalTestCases": 41,
+    "testCasesByAutomationStatus": {
+      "ready": 39,
+      "blocked": 0,
+      "manual": 0,
+      "not-applicable": 2
+    }
+  },
+  "controls": [
+    {
+      "id": "button-1",
+      "label": "Atualização v1.5.0 disponível",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Atualização v1.5.0 disponível",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Exibir popover com detalhes e ações da atualização disponível na titlebar.",
+        "preconditions": [
+          "Aplicativo inicializado com status de atualização disponível ou visível na titlebar"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Alterna a visibilidade do popover de atualização e atualiza aria-expanded.",
+        "stateChanges": [
+          "aria-expanded alterna entre true/false",
+          "Popover de atualização alterna classe hidden"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Popover exibido com versão atual e disponível",
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Atualização v1.5.0 disponível",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-update-trigger]",
+          "recommendedAssertions": [
+            "Popover alterna visibilidade ao clicar",
+            "aria-expanded reflete estado aberto/fechado"
+          ],
+          "requiredMocks": [
+            "state.updateStatus"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão na titlebar abre popover [data-update-wrap]"
+        },
+        {
+          "source": "renderer/modules/updates-view.ts#UpdatesView._bindPopover",
+          "type": "PRODUCTION",
+          "description": "Trigger [data-update-trigger] alterna [data-update-popover] e aria-expanded"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "UpdatesView._bindPopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-1-tc1",
+          "title": "Alternar popover de atualização ao clicar no indicador da titlebar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "UpdateStatusState com atualização disponível"
+          ],
+          "steps": [
+            "Clicar em [data-update-trigger]"
+          ],
+          "expectedResults": [
+            "Popover fica visível e aria-expanded=\"true\""
+          ],
+          "assertions": [
+            "popover.classList.contains(\"hidden\") === false",
+            "trigger.getAttribute(\"aria-expanded\") === \"true\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-2",
+      "label": "Atualizar",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Atualizar",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Iniciar verificação/download da atualização disponível a partir do popover.",
+        "preconditions": [
+          "Popover de atualização aberto",
+          "Estado de atualização permite verificação/download"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Dispara verificação e download de atualização via IPC checkForUpdates.",
+        "stateChanges": [
+          "updateStatus.state muda para checking/downloading"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": null,
+          "error": "Toast ou mensagem inline de erro na verificação",
+          "loading": "Verificando / Baixando atualização..."
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Requisição de release via electron-updater"
+        ],
+        "failureScenarios": [
+          "Falha de rede ou release indisponível (404)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Atualizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-update-start]",
+          "recommendedAssertions": [
+            "Chamada IPC checkForUpdates executada"
+          ],
+          "requiredMocks": [
+            "window.api.checkForUpdates"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão oculto \"Atualizar\" dentro do popover de atualização"
+        },
+        {
+          "source": "renderer/modules/updates-view.ts#UpdatesView._bindPopover",
+          "type": "PRODUCTION",
+          "description": "Elemento [data-update-start] invoca _checkUpdates() -> checkForUpdates"
+        }
+      ],
+      "ambiguities": [
+        "No protótipo o botão \"Atualizar\" simula progresso imediato de download; em produção [data-update-start] chama checkForUpdates."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "UpdatesView._checkUpdates",
+        "ipcChannel": "checkForUpdates"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-2-tc1",
+          "title": "Acionar verificação/download de atualização via IPC checkForUpdates",
+          "type": "integration",
+          "priority": "P2",
+          "preconditions": [
+            "Popover de atualização aberto"
+          ],
+          "steps": [
+            "Clicar em [data-update-start]"
+          ],
+          "expectedResults": [
+            "Canal IPC checkForUpdates invocado"
+          ],
+          "assertions": [
+            "ipc.checkForUpdates foi chamado uma vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/updates-view.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-3",
+      "label": "Depois",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Depois",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Adiar atualização fechando o popover de atualização.",
+        "preconditions": [
+          "Popover de atualização aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Fecha o popover sem iniciar instalação/download.",
+        "stateChanges": [
+          "Popover recebe classe hidden",
+          "aria-expanded volta para false"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Depois",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-update-close]",
+          "recommendedAssertions": [
+            "Popover fechado após clique"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Depois\" fecha o popover e redefine aria-expanded=\"false\""
+        },
+        {
+          "source": "renderer/modules/updates-view.ts#UpdatesView._closePopover",
+          "type": "PRODUCTION",
+          "description": "[data-update-close] fecha popover e redefine aria-expanded"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "UpdatesView._closePopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-3-tc1",
+          "title": "Fechar popover de atualização ao clicar em Depois",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Popover de atualização aberto"
+          ],
+          "steps": [
+            "Clicar em [data-update-close]"
+          ],
+          "expectedResults": [
+            "Popover oculto e aria-expanded=\"false\""
+          ],
+          "assertions": [
+            "popover.classList.contains(\"hidden\") === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-4",
+      "label": "Reiniciar agora",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Reiniciar agora",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Reiniciar o aplicativo e aplicar a atualização já baixada.",
+        "preconditions": [
+          "updateStatus.state === \"downloaded\""
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca o canal IPC installUpdate para reiniciar e instalar a nova versão.",
+        "stateChanges": [
+          "Aplicativo encerra e reinicia com nova versão"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Encerramento da sessão Electron atual e instalação do pacote"
+        ],
+        "failureScenarios": [
+          "Falha do instalador ou atualização não baixada"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Reiniciar agora",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-update-install]",
+          "recommendedAssertions": [
+            "Canal IPC installUpdate invocado"
+          ],
+          "requiredMocks": [
+            "window.api.installUpdate"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão oculto \"Reiniciar agora\" exibido após progresso de atualização"
+        },
+        {
+          "source": "renderer/modules/updates-view.ts#UpdatesView._bindPopover",
+          "type": "PRODUCTION",
+          "description": "[data-update-install] chama ipc.call(..., \"installUpdate\")"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "UpdatesView._bindPopover",
+        "ipcChannel": "installUpdate"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-4-tc1",
+          "title": "Invocar installUpdate ao clicar em Reiniciar agora",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Atualização em estado downloaded"
+          ],
+          "steps": [
+            "Clicar em [data-update-install]"
+          ],
+          "expectedResults": [
+            "Canal IPC installUpdate invocado"
+          ],
+          "assertions": [
+            "ipc.installUpdate foi chamado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/updates-view.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-5",
+      "label": "Minimizar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Minimizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Minimizar a janela principal do aplicativo.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca window.api.winMinimize() na barra de título customizada.",
+        "stateChanges": [
+          "Janela minimizada na barra de tarefas"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Execução de winMinimize no main process"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Minimizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnWinMin",
+          "recommendedAssertions": [
+            "window.api.winMinimize chamado ao clicar"
+          ],
+          "requiredMocks": [
+            "window.api.winMinimize"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de controle de janela aria-label=\"Minimizar\""
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._bindWindowControls",
+          "type": "PRODUCTION",
+          "description": "#btnWinMin.onclick chama _ipc.raw.winMinimize()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._bindWindowControls",
+        "ipcChannel": "winMinimize"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-5-tc1",
+          "title": "Acionar winMinimize ao clicar em Minimizar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em #btnWinMin"
+          ],
+          "expectedResults": [
+            "IPC winMinimize invocado"
+          ],
+          "assertions": [
+            "raw.winMinimize chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-6",
+      "label": "Maximizar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Maximizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar entre maximizar e restaurar a janela principal.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca window.api.winMaximize() na barra de título customizada.",
+        "stateChanges": [
+          "body.win-maximized alterna conforme state.winMaximized"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Execução de winMaximize no main process"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Maximizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnWinMax",
+          "recommendedAssertions": [
+            "window.api.winMaximize chamado ao clicar"
+          ],
+          "requiredMocks": [
+            "window.api.winMaximize"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de controle de janela aria-label=\"Maximizar\""
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._bindWindowControls",
+          "type": "PRODUCTION",
+          "description": "#btnWinMax.onclick chama _ipc.raw.winMaximize()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._bindWindowControls",
+        "ipcChannel": "winMaximize"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-6-tc1",
+          "title": "Acionar winMaximize ao clicar em Maximizar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em #btnWinMax"
+          ],
+          "expectedResults": [
+            "IPC winMaximize invocado"
+          ],
+          "assertions": [
+            "raw.winMaximize chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-7",
+      "label": "Fechar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Fechar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Fechar a janela principal do aplicativo.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca window.api.winClose() na barra de título customizada.",
+        "stateChanges": [
+          "Janela fechada ou enviada para bandeja conforme config"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Execução de winClose no main process"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Fechar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnWinClose",
+          "recommendedAssertions": [
+            "window.api.winClose chamado ao clicar"
+          ],
+          "requiredMocks": [
+            "window.api.winClose"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de controle de janela aria-label=\"Fechar\""
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._bindWindowControls",
+          "type": "PRODUCTION",
+          "description": "#btnWinClose.onclick chama _ipc.raw.winClose()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._bindWindowControls",
+        "ipcChannel": "winClose"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-7-tc1",
+          "title": "Acionar winClose ao clicar em Fechar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em #btnWinClose"
+          ],
+          "expectedResults": [
+            "IPC winClose invocado"
+          ],
+          "assertions": [
+            "raw.winClose chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-8",
+      "label": "Unidade⌘1",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Unidade⌘1",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Unidade (status de montagem e cofre).",
+        "preconditions": [
+          "Usuário autenticado",
+          "Montagem não bloqueada em progresso"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl+1 / Cmd+1",
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Ativa item de navegação unidade e exibe #screenDrive.",
+        "stateChanges": [
+          "store.screen = \"unidade\"",
+          "Classe active aplicada ao item .nav[data-tela=\"unidade\"]"
+        ],
+        "navigation": "screenDrive",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Unidade",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".nav[data-tela=\"unidade\"]",
+          "recommendedAssertions": [
+            "Tela screenDrive visível",
+            "Atalho Ctrl+1 navega para unidade"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link de sidebar Unidade ⌘1"
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._navigateTo",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP[\"1\"] = \"unidade\" e .nav[data-tela=\"unidade\"]"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-a-8-tc1",
+          "title": "Navegar para tela Unidade via clique ou Ctrl+1",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Clicar em .nav[data-tela=\"unidade\"]"
+          ],
+          "expectedResults": [
+            "store.screen === \"unidade\" e #screenDrive visível"
+          ],
+          "assertions": [
+            "screenDrive não possui classe hidden"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-9",
+      "label": "Arquivos no Drive⌘2",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Arquivos no Drive⌘2",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Arquivos (explorador do Drive).",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Ativa tela de arquivos e dispara refresh da listagem.",
+        "stateChanges": [
+          "store.screen = \"arquivos\""
+        ],
+        "navigation": "screenFiles",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Arquivos",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".nav[data-tela=\"arquivos\"]",
+          "recommendedAssertions": [
+            "Tela screenFiles exibida e FilesView.refresh() chamado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item \"Arquivos no Drive\" exibe atalho ⌘2"
+        },
+        {
+          "source": "renderer/index.html#L110-L115",
+          "type": "PRODUCTION",
+          "description": "Botão .nav[data-tela=\"arquivos\"] tem rótulo \"Arquivos\" sem atalho ⌘2"
+        },
+        {
+          "source": "renderer/app.ts#CTRL_TAB_MAP",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP[\"2\"] aponta para \"sync\", não para \"arquivos\""
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo mostra rótulo \"Arquivos no Drive\" com atalho ⌘2, mas em produção o rótulo é \"Arquivos\" e Ctrl+2 navega para \"sync\"."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-a-9-tc1",
+          "title": "Navegar para tela Arquivos ao clicar no item da sidebar",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Clicar em .nav[data-tela=\"arquivos\"]"
+          ],
+          "expectedResults": [
+            "store.screen === \"arquivos\" e #screenFiles visível"
+          ],
+          "assertions": [
+            "FilesView.refresh acionado"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "renderer/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-10",
+      "label": "Transferências⌘3",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Transferências⌘3",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Transferências.",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Ativa .nav[data-tela=\"transferencias\"] e exibe #screenTransfers.",
+        "stateChanges": [
+          "store.screen = \"transferencias\""
+        ],
+        "navigation": "screenTransfers",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Transferências",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".nav[data-tela=\"transferencias\"]",
+          "recommendedAssertions": [
+            "Tela screenTransfers visível ao clicar"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item \"Transferências\" exibe atalho ⌘3"
+        },
+        {
+          "source": "renderer/app.ts#CTRL_TAB_MAP",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP não possui entrada para tecla \"3\""
+        },
+        {
+          "source": "renderer/index.html#L116-L123",
+          "type": "PRODUCTION",
+          "description": "Botão .nav[data-tela=\"transferencias\"] não exibe badge .nav-kbd"
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo anuncia atalho ⌘3 para Transferências, mas produção não mapeia Ctrl+3 em CTRL_TAB_MAP."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-a-10-tc1",
+          "title": "Navegar para tela Transferências ao clicar na sidebar",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Clicar em .nav[data-tela=\"transferencias\"]"
+          ],
+          "expectedResults": [
+            "store.screen === \"transferencias\" e #screenTransfers visível"
+          ],
+          "assertions": [
+            "screenTransfers exibida"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "renderer/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-11",
+      "label": "Sincronizar⌘4",
+      "tipo": "link",
+      "papel": "primária",
+      "acao": "Acionar Sincronizar⌘4",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Sincronizar e garantir carregamento da lista de conversas.",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl+2 / Cmd+2 (produção) vs ⌘4 (protótipo)",
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Ativa .nav[data-tela=\"sync\"], exibe #screenSync e chama SyncView.ensureChatsLoaded().",
+        "stateChanges": [
+          "store.screen = \"sync\""
+        ],
+        "navigation": "screenSync",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Sincronizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".nav[data-tela=\"sync\"]",
+          "recommendedAssertions": [
+            "Tela screenSync exibida e ensureChatsLoaded() executado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item \"Sincronizar\" exibe atalho ⌘4"
+        },
+        {
+          "source": "renderer/index.html#L124-L132",
+          "type": "PRODUCTION",
+          "description": "Botão .nav[data-tela=\"sync\"] exibe atalho ⌘2"
+        },
+        {
+          "source": "renderer/app.ts#CTRL_TAB_MAP",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP[\"2\"] === \"sync\"; CTRL_TAB_MAP[\"4\"] === \"registro\""
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo mostra ⌘4 para Sincronizar, enquanto produção usa ⌘2 (Ctrl+2)."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-a-11-tc1",
+          "title": "Navegar para Sincronizar e carregar conversas",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Clicar em .nav[data-tela=\"sync\"]"
+          ],
+          "expectedResults": [
+            "store.screen === \"sync\" e ensureChatsLoaded() chamado"
+          ],
+          "assertions": [
+            "screenSync visível"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-12",
+      "label": "Opções⌘5",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Opções⌘5",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Opções (no protótipo via sidebar; em produção movida para o menu de perfil).",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Em produção, acesso a Opções ocorre apenas via [data-profile-action=\"options\"]; atalho ⌘5 navega para Auditoria.",
+        "stateChanges": [
+          "No protótipo: navega para Opções; em produção: item não existe na sidebar"
+        ],
+        "navigation": "screenOptions",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Opções",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-profile-action=\"options\"]",
+          "recommendedAssertions": [
+            "Verificar divergência de navegação entre sidebar e popover de perfil"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Sidebar exibe link \"Opções ⌘5\""
+        },
+        {
+          "source": "renderer/app.ts#L189",
+          "type": "PRODUCTION",
+          "description": "Comentário explícito: \"Opções saiu da sidebar: acesso somente pelas configurações do usuário.\""
+        },
+        {
+          "source": "renderer/app.ts#CTRL_TAB_MAP",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP[\"5\"] aponta para \"auditoria\""
+        }
+      ],
+      "ambiguities": [
+        "Divergência estrutural protótipo vs produção: Opções foi removida da sidebar em produção (acessível apenas pelo menu do perfil) e ⌘5 foi reatribuído para Auditoria."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._runProfileAction",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-a-12-tc1",
+          "title": "Confirmar que Ctrl+5 navega para Auditoria e Opções está apenas no popover do perfil",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Verificar ausência de .nav[data-tela=\"opcoes\"] na sidebar e presença de [data-profile-action=\"options\"]"
+          ],
+          "expectedResults": [
+            "Item Opções ausente na sidebar; acessível pelo menu do perfil"
+          ],
+          "assertions": [
+            "document.querySelector(\".nav[data-tela=opcoes]\") === null"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "renderer/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-13",
+      "label": "Registro⌘6",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Registro⌘6",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Registro.",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl+4 / Cmd+4 (produção) vs ⌘6 (protótipo)",
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Ativa .nav[data-tela=\"registro\"] e exibe #screenLog.",
+        "stateChanges": [
+          "store.screen = \"registro\""
+        ],
+        "navigation": "screenLog",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Registro",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".nav[data-tela=\"registro\"]",
+          "recommendedAssertions": [
+            "Tela screenLog visível ao clicar ou usar Ctrl+4"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Sidebar exibe \"Registro ⌘6\""
+        },
+        {
+          "source": "renderer/index.html#L134-L140",
+          "type": "PRODUCTION",
+          "description": "Botão .nav[data-tela=\"registro\"] exibe atalho ⌘4"
+        },
+        {
+          "source": "renderer/app.ts#CTRL_TAB_MAP",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP[\"4\"] === \"registro\"; \"6\" não existe em CTRL_TAB_MAP"
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo mostra atalho ⌘6 para Registro, enquanto produção usa ⌘4."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-a-13-tc1",
+          "title": "Navegar para Registro via clique ou Ctrl+4",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Clicar em .nav[data-tela=\"registro\"]"
+          ],
+          "expectedResults": [
+            "store.screen === \"registro\" e #screenLog visível"
+          ],
+          "assertions": [
+            "screenLog exibida"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "renderer/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-14",
+      "label": "Abrir Transferências",
+      "tipo": "link",
+      "papel": "primária",
+      "acao": "Acionar Abrir Transferências",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Exibir o resumo de throughput de upload e navegar para Transferências.",
+        "preconditions": [
+          "Pelo menos um upload ativo em state.activity"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Quando visível, o card de upload navega para a tela Transferências ao clicar ou pressionar Enter/Espaço; a velocidade agregada continua sendo atualizada.",
+        "stateChanges": [
+          "Navegação para a tela transferencias"
+        ],
+        "navigation": {
+          "targetScreen": "transferencias"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Abrir Transferências",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível; ativa com Enter ou Espaço"
+        },
+        "testability": {
+          "automationId": "#sidebarUploadCard",
+          "recommendedAssertions": [
+            "Card visível durante upload ativo",
+            "Clique e Enter/Espaço navegam para Transferências"
+          ],
+          "requiredMocks": [
+            "state.activity"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link <a> clicável com title=\"Abrir Transferências\""
+        },
+        {
+          "source": "renderer/index.html#L154-L160",
+          "type": "PRODUCTION",
+          "description": "#sidebarUploadCard é uma <div> de telemetria sem link/click handler"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._updateSidebarUploadSpeed",
+          "type": "PRODUCTION",
+          "description": "Apenas atualiza visibilidade e texto #sidebarUploadSpeed"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts",
+          "type": "PRODUCTION",
+          "description": "#sidebarUploadCard recebe handlers de click e teclado e aciona a navegação para Transferências."
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView.bind",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-a-14-tc1",
+          "title": "Abrir Transferências pelo card de throughput",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "state.activity contém itens de upload"
+          ],
+          "steps": [
+            "Exibir o card com upload ativo",
+            "Clicar no card ou acioná-lo por teclado"
+          ],
+          "expectedResults": [
+            "A tela Transferências é ativada"
+          ],
+          "assertions": [
+            "A navegação ativa o item transferencias"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-15",
+      "label": "Opções da conta",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Opções da conta",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Abrir a tela Opções da conta a partir do menu do perfil.",
+        "preconditions": [
+          "Popover do perfil aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Fecha o popover do perfil, define tela atual para \"opcoes\" e carrega OptionsView.",
+        "stateChanges": [
+          "store.screen = \"opcoes\"",
+          "Popover fechado"
+        ],
+        "navigation": "screenOptions",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Opções da conta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-profile-action=\"options\"]",
+          "recommendedAssertions": [
+            "Tela screenOptions exibida após clique"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item oculto \"Opções da conta\" no popover do perfil"
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._runProfileAction",
+          "type": "PRODUCTION",
+          "description": "action === \"options\" ativa screenOptions e chama _views.options.load()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._runProfileAction",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-a-15-tc1",
+          "title": "Abrir tela Opções ao selecionar Opções da conta no menu do perfil",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Popover do perfil aberto"
+          ],
+          "steps": [
+            "Clicar em [data-profile-action=\"options\"]"
+          ],
+          "expectedResults": [
+            "Popover fecha e #screenOptions é exibida"
+          ],
+          "assertions": [
+            "store.screen === \"opcoes\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-16",
+      "label": "Bloquear cofre agora",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Bloquear cofre agora",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Bloquear o cofre criptográfico imediatamente.",
+        "preconditions": [
+          "Cofre configurado e desbloqueado",
+          "Popover do perfil aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Fecha o popover e invoca o canal IPC vaultBloquear.",
+        "stateChanges": [
+          "Estado do cofre muda para bloqueado após retorno do main process"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Limpeza da chave mestre em memória no main process"
+        ],
+        "failureScenarios": [
+          "Falha IPC ao bloquear cofre"
+        ],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Bloquear cofre agora",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-profile-action=\"lock\"]",
+          "recommendedAssertions": [
+            "Canal IPC vaultBloquear invocado"
+          ],
+          "requiredMocks": [
+            "window.api.vaultBloquear"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item oculto \"Bloquear cofre agora\" no popover do perfil"
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._runProfileAction",
+          "type": "PRODUCTION",
+          "description": "action === \"lock\" invoca _ipc.call(null, \"vaultBloquear\")"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._runProfileAction",
+        "ipcChannel": "vaultBloquear"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-a-16-tc1",
+          "title": "Invocar vaultBloquear ao clicar em Bloquear cofre agora",
+          "type": "integration",
+          "priority": "P0",
+          "preconditions": [
+            "Cofre desbloqueado"
+          ],
+          "steps": [
+            "Abrir popover de perfil",
+            "Clicar em [data-profile-action=\"lock\"]"
+          ],
+          "expectedResults": [
+            "Canal IPC vaultBloquear invocado"
+          ],
+          "assertions": [
+            "ipc.vaultBloquear chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-17",
+      "label": "Sair da conta",
+      "tipo": "link",
+      "papel": "destrutiva",
+      "acao": "Acionar Sair da conta",
+      "estado": "oculto",
+      "confirmacao": "Diálogo de confirmação antes de executar ação destrutiva",
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Encerrar a sessão da conta Telegram conectada.",
+        "preconditions": [
+          "Usuário autenticado",
+          "Popover do perfil aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Fecha o popover e invoca o canal IPC sair.",
+        "stateChanges": [
+          "Sessão encerrada",
+          "Retorno para tela de login"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": true,
+          "message": "Diálogo de confirmação antes de executar ação destrutiva (previsto no protótipo)",
+          "confirmAction": "Executar IPC sair",
+          "cancelAction": "Manter sessão ativa"
+        },
+        "sideEffects": [
+          "Desmontagem da unidade e desconexão da sessão Telegram"
+        ],
+        "failureScenarios": [
+          "Falha ao encerrar sessão no backend"
+        ],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Sair da conta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-profile-action=\"logout\"]",
+          "recommendedAssertions": [
+            "Canal IPC sair invocado"
+          ],
+          "requiredMocks": [
+            "window.api.sair"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/actions.json",
+          "type": "PROTOTYPE",
+          "description": "Controle marcado como destrutivo com confirmação antes de executar"
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._runProfileAction",
+          "type": "PRODUCTION",
+          "description": "action === \"logout\" chama _ipc.call(null, \"sair\") diretamente sem diálogo de confirmação"
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo especifica confirmação antes de sair da conta, mas produção executa IPC \"sair\" imediatamente ao clicar."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._runProfileAction",
+        "ipcChannel": "sair"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-a-17-tc1",
+          "title": "Invocar IPC sair ao acionar Sair da conta",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Usuário autenticado"
+          ],
+          "steps": [
+            "Clicar em [data-profile-action=\"logout\"]"
+          ],
+          "expectedResults": [
+            "Canal IPC sair chamado"
+          ],
+          "assertions": [
+            "ipc.sair chamado 1 vez"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-18",
+      "label": "Opções do perfil",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Opções do perfil",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir ou fechar o menu popover de opções do perfil do usuário.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Escape fecha quando aberto",
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Alterna a visibilidade de [data-profile-popover] e atualiza aria-expanded.",
+        "stateChanges": [
+          "Popover alterna classe hidden",
+          "aria-expanded alterna true/false"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Opções do perfil",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-profile-trigger]",
+          "recommendedAssertions": [
+            "Popover abre no clique e fecha com Escape ou clique externo"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão [data-profile-trigger] aria-label=\"Opções do perfil\""
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._bindProfilePopover",
+          "type": "PRODUCTION",
+          "description": "Alterna [data-profile-popover] e fecha com clique fora ou Escape"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._bindProfilePopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-18-tc1",
+          "title": "Abrir e fechar popover do perfil por clique e Escape",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em [data-profile-trigger]",
+            "Pressionar Escape"
+          ],
+          "expectedResults": [
+            "Popover abre e depois fecha"
+          ],
+          "assertions": [
+            "aria-expanded === \"true\" após clique e \"false\" após Escape"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btnClearCache",
+      "label": "Limpar cache local ⌥C",
+      "tipo": "botão",
+      "papel": "destrutiva",
+      "acao": "Acionar Limpar cache local ⌥C",
+      "estado": "habilitado",
+      "confirmacao": "Diálogo de confirmação antes de executar ação destrutiva",
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Limpar o cache local NVMe / prévias.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Alt+C (protótipo; ausente em produção)",
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Permite limpar cache local a partir da tela Sincronizar, após confirmação; usa nvmeCacheClear ou limparPrevias conforme a API disponível.",
+        "stateChanges": [
+          "Cache local limpo e feedback de sucesso apresentado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": true,
+          "message": "Limpar o cache local? Arquivos online-only poderão precisar ser baixados novamente.",
+          "confirmAction": "Invocar API de limpeza de cache",
+          "cancelAction": "Manter cache"
+        },
+        "sideEffects": [
+          "Remove arquivos em cache local"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Limpar cache local ⌥C",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnClearCache",
+          "recommendedAssertions": [
+            "Validar onde a limpeza de cache está exposta"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btnClearCache (\"Limpar cache local ⌥C\") no header de Sincronizar"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts",
+          "type": "PRODUCTION",
+          "description": "SyncView não possui controle de limpeza de cache nem handler para Alt+C"
+        },
+        {
+          "source": "renderer/modules/files-view.ts#L925",
+          "type": "PRODUCTION",
+          "description": "nvmeCacheClear / limparPrevias é chamado em FilesView e OptionsView"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts",
+          "type": "PRODUCTION",
+          "description": "_clearCache oferece a limpeza também na tela Sincronizar e exige confirmação."
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView._clearCache",
+        "ipcChannel": "nvmeCacheClear|limparPrevias"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-btnClearCache-tc1",
+          "title": "Limpar cache local pela tela Sincronizar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Acionar Limpar cache ou Alt+C",
+            "Confirmar a operação"
+          ],
+          "expectedResults": [
+            "API de limpeza invocada e feedback apresentado"
+          ],
+          "assertions": [
+            "Cancelar não chama a API",
+            "Confirmar chama uma API uma vez"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-19",
+      "label": "Copiar caminho",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Copiar caminho",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Copiar o caminho da pasta Telegram montada para a área de transferência.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Resolve o caminho base (CFAPI mountPath ou letra:\\Volume\\Telegram) e grava em navigator.clipboard.",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Caminho copiado.",
+          "error": "Não foi possível copiar o caminho.",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "Permissão negada na API de clipboard"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Copiar caminho",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnCopySyncPath",
+          "recommendedAssertions": [
+            "Caminho correto copiado no modo CFAPI e no modo letra"
+          ],
+          "requiredMocks": [
+            "navigator.clipboard.writeText"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão title=\"Copiar caminho\""
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView._copySyncPath",
+          "type": "PRODUCTION",
+          "description": "#btnCopySyncPath copia target para navigator.clipboard.writeText"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView._copySyncPath",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-19-tc1",
+          "title": "Copiar caminho de sincronização no formato CFAPI e WinFsp",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em #btnCopySyncPath"
+          ],
+          "expectedResults": [
+            "Clipboard recebe caminho terminado em \\Telegram e toast \"Caminho copiado.\" é exibido"
+          ],
+          "assertions": [
+            "clipboard.writeText chamado com caminho esperado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-20",
+      "label": "Abrir no Explorer",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Abrir no Explorer",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir a unidade/pasta montada no Windows Explorer.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca window.api.abrirUnidade().",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Abre janela do Windows Explorer no ponto de montagem"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Abrir no Explorer",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnOpenSyncPath",
+          "recommendedAssertions": [
+            "IPC abrirUnidade chamado ao clicar"
+          ],
+          "requiredMocks": [
+            "window.api.abrirUnidade"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Abrir no Explorer\""
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView.bind",
+          "type": "PRODUCTION",
+          "description": "#btnOpenSyncPath e buildFolderCard chamam _ipc.raw.abrirUnidade()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView.bind",
+        "ipcChannel": "abrirUnidade"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-20-tc1",
+          "title": "Invocar abrirUnidade ao clicar em Abrir no Explorer",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar no botão \"Abrir no Explorer\""
+          ],
+          "expectedResults": [
+            "window.api.abrirUnidade chamado"
+          ],
+          "assertions": [
+            "raw.abrirUnidade chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts",
+            "renderer/modules/sync-renderers.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "autoSyncToggle",
+      "label": "Auto-sync periódico (15 min)",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Auto-sync periódico (15 min)",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Ativar ou desativar a sincronização automática periódica.",
+        "preconditions": [],
+        "trigger": {
+          "event": "change",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca IPC salvarSync com { conversas: [], auto: checked }.",
+        "stateChanges": [
+          "state.sync.auto atualizado após persistência"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Agenda ou cancela ciclo periódico de sync no main process"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "switch",
+          "accessibleName": "Auto-sync periódico (15 min)",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#optSyncAuto",
+          "recommendedAssertions": [
+            "salvarSync chamado com estado booleano do checkbox"
+          ],
+          "requiredMocks": [
+            "window.api.salvarSync"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Checkbox #autoSyncToggle (\"Auto-sync periódico (15 min)\")"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView.bind",
+          "type": "PRODUCTION",
+          "description": "#optSyncAuto.onchange chama _ipc.call(null, \"salvarSync\", { conversas: [], auto })"
+        }
+      ],
+      "ambiguities": [
+        "ID no protótipo (#autoSyncToggle) difere do ID em produção (#optSyncAuto)."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView.bind",
+        "ipcChannel": "salvarSync"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-autoSyncToggle-tc1",
+          "title": "Persistir flag auto-sync ao alternar #optSyncAuto",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Alternar checkbox #optSyncAuto"
+          ],
+          "expectedResults": [
+            "IPC salvarSync chamado com auto: true/false"
+          ],
+          "assertions": [
+            "ipc.salvarSync recebeu { conversas: [], auto }"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btnSyncNow",
+      "label": "Sincronizar agora ⌘S",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Sincronizar agora ⌘S",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Salvar seleção de conversas (se carregadas) e iniciar sincronização imediata.",
+        "preconditions": [
+          "Se lista de conversas carregada, ao menos 1 conversa deve estar marcada"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl+S / Cmd+S",
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Valida seleção, salva via salvarSync e dispara sincronizar.",
+        "stateChanges": [
+          "btnSyncNow desabilitado enquanto state.sync.rodando === true",
+          "Barra de progresso #syncBar exibida"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Sincronizando... os arquivos vão aparecendo na pasta Telegram da unidade.",
+          "error": "Marque pelo menos uma conversa.",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Inicia varredura e indexação de mídias nas conversas marcadas"
+        ],
+        "failureScenarios": [
+          "Nenhuma conversa marcada",
+          "Falha em salvarSync ou sincronizar"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Sincronizar agora ⌘S",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnSyncNow",
+          "recommendedAssertions": [
+            "Bloqueia com toast de erro se nenhuma conversa marcada",
+            "Chama salvarSync e sincronizar em sequência"
+          ],
+          "requiredMocks": [
+            "window.api.salvarSync",
+            "window.api.sincronizar"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btnSyncNow (\"Sincronizar agora ⌘S\")"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView._syncNow",
+          "type": "PRODUCTION",
+          "description": "Valida seleção, chama salvarSync e sincronizar"
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._tryActionShortcut",
+          "type": "PRODUCTION",
+          "description": "Ctrl+S na tela sync clica em #btnSyncNow"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView._syncNow",
+        "ipcChannel": "sincronizar"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-btnSyncNow-tc1",
+          "title": "Impedir sincronização quando nenhuma conversa está marcada",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "_chats carregado com todos on: false"
+          ],
+          "steps": [
+            "Clicar em #btnSyncNow"
+          ],
+          "expectedResults": [
+            "Toast de erro \"Marque pelo menos uma conversa.\" e nenhuma chamada a sincronizar"
+          ],
+          "assertions": [
+            "ipc.sincronizar não chamado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts"
+          ]
+        },
+        {
+          "id": "sincronizar-btnSyncNow-tc2",
+          "title": "Salvar seleção e iniciar sincronização quando há conversas marcadas",
+          "type": "integration",
+          "priority": "P0",
+          "preconditions": [
+            "_chats com pelo menos 1 chat on: true"
+          ],
+          "steps": [
+            "Clicar em #btnSyncNow"
+          ],
+          "expectedResults": [
+            "salvarSync seguido de sincronizar executados e toast exibido"
+          ],
+          "assertions": [
+            "Ordem de chamadas: salvarSync -> sincronizar"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-21",
+      "label": "Abrir pasta no Windows",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Abrir pasta no Windows",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir a unidade/pasta montada no Windows Explorer.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca window.api.abrirUnidade().",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Abre janela do Windows Explorer no ponto de montagem"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Abrir pasta no Windows",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".folder-actions .ico-btn-sm:first-child",
+          "recommendedAssertions": [
+            "IPC abrirUnidade chamado ao clicar"
+          ],
+          "requiredMocks": [
+            "window.api.abrirUnidade"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Abrir pasta no Windows\""
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView.bind",
+          "type": "PRODUCTION",
+          "description": "#btnOpenSyncPath e buildFolderCard chamam _ipc.raw.abrirUnidade()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView.bind",
+        "ipcChannel": "abrirUnidade"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-21-tc1",
+          "title": "Invocar abrirUnidade ao clicar em Abrir pasta no Windows",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar no botão \"Abrir pasta no Windows\""
+          ],
+          "expectedResults": [
+            "window.api.abrirUnidade chamado"
+          ],
+          "assertions": [
+            "raw.abrirUnidade chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts",
+            "renderer/modules/sync-renderers.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-22",
+      "label": "Configurações do canal",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Configurações do canal",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir opções/detalhes do canal mapeado.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Abre um diálogo acessível com caminho local, identificador do canal, quantidade de arquivos, tamanho e estado.",
+        "stateChanges": [
+          "Diálogo de detalhes do canal aberto"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Configurações do canal",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".folder-actions .ico-btn-sm:nth-child(2)",
+          "recommendedAssertions": [
+            "Verificar se ação do botão foi conectada"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão title=\"Configurações do canal\""
+        },
+        {
+          "source": "renderer/modules/sync-renderers.ts#L128",
+          "type": "PRODUCTION",
+          "description": "buildSmallIconBtn(\"Detalhes do canal\", Icons.moreVert(\"ico-15\")) sem callback onClick"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts",
+          "type": "PRODUCTION",
+          "description": "_showFolderDetails preenche e abre o diálogo de detalhes do canal."
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/sync-renderers.ts",
+        "method": "buildFolderCard → SyncView._showFolderDetails",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-22-tc1",
+          "title": "Abrir detalhes do canal",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Acionar Detalhes do canal em um card"
+          ],
+          "expectedResults": [
+            "Diálogo apresenta metadados do canal e pode ser fechado"
+          ],
+          "assertions": [
+            "Dialog open",
+            "Nome, caminho, ID, arquivos e estado exibidos"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/modules/sync-renderers.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-23",
+      "label": "Abrir pasta no Windows",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Abrir pasta no Windows",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir a unidade/pasta montada no Windows Explorer.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca window.api.abrirUnidade().",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Abre janela do Windows Explorer no ponto de montagem"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Abrir pasta no Windows",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".folder-actions .ico-btn-sm:first-child",
+          "recommendedAssertions": [
+            "IPC abrirUnidade chamado ao clicar"
+          ],
+          "requiredMocks": [
+            "window.api.abrirUnidade"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Abrir pasta no Windows\""
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView.bind",
+          "type": "PRODUCTION",
+          "description": "#btnOpenSyncPath e buildFolderCard chamam _ipc.raw.abrirUnidade()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView.bind",
+        "ipcChannel": "abrirUnidade"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-23-tc1",
+          "title": "Invocar abrirUnidade ao clicar em Abrir pasta no Windows",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar no botão \"Abrir pasta no Windows\""
+          ],
+          "expectedResults": [
+            "window.api.abrirUnidade chamado"
+          ],
+          "assertions": [
+            "raw.abrirUnidade chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts",
+            "renderer/modules/sync-renderers.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-24",
+      "label": "Configurações do canal",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Configurações do canal",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir opções/detalhes do canal mapeado.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Abre um diálogo acessível com caminho local, identificador do canal, quantidade de arquivos, tamanho e estado.",
+        "stateChanges": [
+          "Diálogo de detalhes do canal aberto"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Configurações do canal",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".folder-actions .ico-btn-sm:nth-child(2)",
+          "recommendedAssertions": [
+            "Verificar se ação do botão foi conectada"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão title=\"Configurações do canal\""
+        },
+        {
+          "source": "renderer/modules/sync-renderers.ts#L128",
+          "type": "PRODUCTION",
+          "description": "buildSmallIconBtn(\"Detalhes do canal\", Icons.moreVert(\"ico-15\")) sem callback onClick"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts",
+          "type": "PRODUCTION",
+          "description": "_showFolderDetails preenche e abre o diálogo de detalhes do canal."
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/sync-renderers.ts",
+        "method": "buildFolderCard → SyncView._showFolderDetails",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-24-tc1",
+          "title": "Abrir detalhes do canal",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Acionar Detalhes do canal em um card"
+          ],
+          "expectedResults": [
+            "Diálogo apresenta metadados do canal e pode ser fechado"
+          ],
+          "assertions": [
+            "Dialog open",
+            "Nome, caminho, ID, arquivos e estado exibidos"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/modules/sync-renderers.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-25",
+      "label": "Abrir pasta no Windows",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Abrir pasta no Windows",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir a unidade/pasta montada no Windows Explorer.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca window.api.abrirUnidade().",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Abre janela do Windows Explorer no ponto de montagem"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Abrir pasta no Windows",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".folder-actions .ico-btn-sm:first-child",
+          "recommendedAssertions": [
+            "IPC abrirUnidade chamado ao clicar"
+          ],
+          "requiredMocks": [
+            "window.api.abrirUnidade"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Abrir pasta no Windows\""
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView.bind",
+          "type": "PRODUCTION",
+          "description": "#btnOpenSyncPath e buildFolderCard chamam _ipc.raw.abrirUnidade()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView.bind",
+        "ipcChannel": "abrirUnidade"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-25-tc1",
+          "title": "Invocar abrirUnidade ao clicar em Abrir pasta no Windows",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar no botão \"Abrir pasta no Windows\""
+          ],
+          "expectedResults": [
+            "window.api.abrirUnidade chamado"
+          ],
+          "assertions": [
+            "raw.abrirUnidade chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts",
+            "renderer/modules/sync-renderers.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-26",
+      "label": "Configurações do canal",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Configurações do canal",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir opções/detalhes do canal mapeado.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Abre um diálogo acessível com caminho local, identificador do canal, quantidade de arquivos, tamanho e estado.",
+        "stateChanges": [
+          "Diálogo de detalhes do canal aberto"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Configurações do canal",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".folder-actions .ico-btn-sm:nth-child(2)",
+          "recommendedAssertions": [
+            "Verificar se ação do botão foi conectada"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão title=\"Configurações do canal\""
+        },
+        {
+          "source": "renderer/modules/sync-renderers.ts#L128",
+          "type": "PRODUCTION",
+          "description": "buildSmallIconBtn(\"Detalhes do canal\", Icons.moreVert(\"ico-15\")) sem callback onClick"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts",
+          "type": "PRODUCTION",
+          "description": "_showFolderDetails preenche e abre o diálogo de detalhes do canal."
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/sync-renderers.ts",
+        "method": "buildFolderCard → SyncView._showFolderDetails",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-26-tc1",
+          "title": "Abrir detalhes do canal",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Acionar Detalhes do canal em um card"
+          ],
+          "expectedResults": [
+            "Diálogo apresenta metadados do canal e pode ser fechado"
+          ],
+          "assertions": [
+            "Dialog open",
+            "Nome, caminho, ID, arquivos e estado exibidos"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/modules/sync-renderers.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-27",
+      "label": "Criar novo canal privado como pasta",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Criar novo canal privado como pasta",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Criar um novo canal privado no Telegram mapeado como pasta na unidade.",
+        "preconditions": [
+          "Nome informado no campo #inpNewFolderChannel (em produção)"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Valida nome não vazio, invoca criarCanalPasta(name), limpa input e exibe toast.",
+        "stateChanges": [
+          "Input #inpNewFolderChannel limpo após criação",
+          "Nova pasta aparece em state.sync.pastas"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Canal privado \"<nome>\" criado como pasta.",
+          "error": "Informe um nome para a pasta/canal.",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Cria canal privado no Telegram via MTProto"
+        ],
+        "failureScenarios": [
+          "Nome vazio",
+          "Erro da API do Telegram"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Criar novo canal privado como pasta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnCreateFolderChannel",
+          "recommendedAssertions": [
+            "Valida nome vazio",
+            "Chama criarCanalPasta com nome trimado"
+          ],
+          "requiredMocks": [
+            "window.api.criarCanalPasta"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Criar novo canal privado como pasta\""
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView._createFolderChannel",
+          "type": "PRODUCTION",
+          "description": "Lê #inpNewFolderChannel e chama criarCanalPasta(name)"
+        }
+      ],
+      "ambiguities": [
+        "Protótipo não exibe o campo de texto #inpNewFolderChannel presente em produção."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView._createFolderChannel",
+        "ipcChannel": "criarCanalPasta"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-button-27-tc1",
+          "title": "Validar erro ao criar canal-pasta sem nome e criação com nome válido",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Tela Sincronizar ativa"
+          ],
+          "steps": [
+            "Clicar com input vazio",
+            "Preencher #inpNewFolderChannel e clicar em #btnCreateFolderChannel"
+          ],
+          "expectedResults": [
+            "Primeiro clique exibe toast de erro; segundo chama criarCanalPasta"
+          ],
+          "assertions": [
+            "ipc.criarCanalPasta chamado com nome esperado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "searchChatInput",
+      "label": "Procurar conversa ou canal...",
+      "tipo": "input",
+      "papel": "primária",
+      "acao": "Inserir/selecionar Procurar conversa ou canal...",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar a lista de conversas/canais pelo título.",
+        "preconditions": [],
+        "trigger": {
+          "event": "input",
+          "keyboard": "Tecla / foca o campo em produção",
+          "mouse": "Clique para digitar"
+        },
+        "expectedBehavior": "Filtra _chats por title.toLowerCase().includes(query) e re-renderiza #chatList.",
+        "stateChanges": [
+          "#chatList exibe apenas conversas correspondentes"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "textbox",
+          "accessibleName": "Procurar conversa ou canal...",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#chatFilter",
+          "recommendedAssertions": [
+            "Filtragem case-insensitive",
+            "Exibe estado vazio quando nada corresponde"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Input #searchChatInput"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView._renderChats",
+          "type": "PRODUCTION",
+          "description": "Usa #chatFilter para filtrar _chats"
+        },
+        {
+          "source": "renderer/app.ts#SLASH_FOCUS_MAP",
+          "type": "PRODUCTION",
+          "description": "SLASH_FOCUS_MAP.sync === \"chatFilter\""
+        }
+      ],
+      "ambiguities": [
+        "ID no protótipo (#searchChatInput) difere do ID em produção (#chatFilter)."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView._renderChats",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-searchChatInput-tc1",
+          "title": "Filtrar conversas por substring no título",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "_chats carregado"
+          ],
+          "steps": [
+            "Digitar termo em #chatFilter"
+          ],
+          "expectedResults": [
+            "Apenas conversas compatíveis renderizadas"
+          ],
+          "assertions": [
+            "Quantidade de .chat-item corresponde ao filtro"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "filterOwnBtn",
+      "label": "Só os meus",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Só os meus",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar automaticamente apenas Mensagens Salvas e chats criados pelo usuário.",
+        "preconditions": [
+          "Conversas carregadas em _chats"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Define c.on = (c.kind === \"salvas\" || c.criador) para cada chat e re-renderiza.",
+        "stateChanges": [
+          "Checkboxes atualizados",
+          "Contador de selecionadas atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Só os meus",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnSelectOwn",
+          "recommendedAssertions": [
+            "Apenas chats próprios e Mensagens Salvas ficam marcados"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #filterOwnBtn (\"Só os meus\")"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView._selectOwnChats",
+          "type": "PRODUCTION",
+          "description": "#btnSelectOwn marca c.kind === \"salvas\" || c.criador"
+        }
+      ],
+      "ambiguities": [
+        "ID no protótipo (#filterOwnBtn) difere do ID em produção (#btnSelectOwn)."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView._selectOwnChats",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-filterOwnBtn-tc1",
+          "title": "Marcar somente Mensagens Salvas e chats onde criador === true",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "_chats com mistura de chats próprios e de terceiros"
+          ],
+          "steps": [
+            "Clicar em #btnSelectOwn"
+          ],
+          "expectedResults": [
+            "Somente chats próprios e salvas têm on === true"
+          ],
+          "assertions": [
+            "Todos os outros chats têm on === false"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btnUncheckAll",
+      "label": "Desmarcar todos",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Desmarcar todos",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Desmarcar todas as conversas da lista de sincronização.",
+        "preconditions": [
+          "Conversas carregadas em _chats"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Define c.on = false para todas as conversas e re-renderiza.",
+        "stateChanges": [
+          "Todos checkboxes desmarcados",
+          "Contador de selecionadas zerado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Desmarcar todos",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnUnselectAll",
+          "recommendedAssertions": [
+            "Todos os chats ficam com on === false"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btnUncheckAll (\"Desmarcar todos\")"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView._unselectAllChats",
+          "type": "PRODUCTION",
+          "description": "#btnUnselectAll define c.on = false em _chats"
+        }
+      ],
+      "ambiguities": [
+        "ID no protótipo (#btnUncheckAll) difere do ID em produção (#btnUnselectAll)."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView._unselectAllChats",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-btnUncheckAll-tc1",
+          "title": "Desmarcar todas as conversas ao clicar em Desmarcar todos",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "_chats com itens marcados"
+          ],
+          "steps": [
+            "Clicar em #btnUnselectAll"
+          ],
+          "expectedResults": [
+            "0 conversas selecionadas"
+          ],
+          "assertions": [
+            "_chats.every(c => !c.on) === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-28",
+      "label": "[input-28]",
+      "tipo": "input",
+      "papel": "primária",
+      "acao": "Inserir/selecionar [input-28]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar seleção de sincronização da conversa Mensagens Salvas (data-chat-id=\"1\").",
+        "preconditions": [],
+        "trigger": {
+          "event": "change",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Atualiza chat.on, alterna classe unselected na linha, atualiza rótulo lateral (Ativo/Pausado/E2EE) e recalcula contador.",
+        "stateChanges": [
+          "chat.on = checked",
+          "Contador #nSelectedChats atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "checkbox",
+          "accessibleName": "Mensagens Salvas (data-chat-id=\"1\")",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".chat-item input[type=\"checkbox\"]",
+          "recommendedAssertions": [
+            "Estado chat.on e contador atualizados ao marcar/desmarcar"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Checkbox .chat-checkbox de Mensagens Salvas (data-chat-id=\"1\")"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView._toggleChat",
+          "type": "PRODUCTION",
+          "description": "buildChatRow chama _toggleChat atualizando chat.on e contadores"
+        }
+      ],
+      "ambiguities": [
+        "No actions.json original o rótulo foi extraído genericamente como [input-28] por falta de aria-label no checkbox do protótipo."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView._toggleChat",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-input-28-tc1",
+          "title": "Alternar seleção da conversa Mensagens Salvas (data-chat-id=\"1\")",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Alterar estado checked do checkbox da linha"
+          ],
+          "expectedResults": [
+            "chat.on atualizado e contador recalculado"
+          ],
+          "assertions": [
+            "Classe unselected reflete !chat.on"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts",
+            "renderer/modules/sync-renderers.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-29",
+      "label": "[input-29]",
+      "tipo": "input",
+      "papel": "primária",
+      "acao": "Inserir/selecionar [input-29]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar seleção de sincronização da conversa Dev Squad Core (data-chat-id=\"2\").",
+        "preconditions": [],
+        "trigger": {
+          "event": "change",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Atualiza chat.on, alterna classe unselected na linha, atualiza rótulo lateral (Ativo/Pausado/E2EE) e recalcula contador.",
+        "stateChanges": [
+          "chat.on = checked",
+          "Contador #nSelectedChats atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "checkbox",
+          "accessibleName": "Dev Squad Core (data-chat-id=\"2\")",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".chat-item input[type=\"checkbox\"]",
+          "recommendedAssertions": [
+            "Estado chat.on e contador atualizados ao marcar/desmarcar"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Checkbox .chat-checkbox de Dev Squad Core (data-chat-id=\"2\")"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView._toggleChat",
+          "type": "PRODUCTION",
+          "description": "buildChatRow chama _toggleChat atualizando chat.on e contadores"
+        }
+      ],
+      "ambiguities": [
+        "No actions.json original o rótulo foi extraído genericamente como [input-29] por falta de aria-label no checkbox do protótipo."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView._toggleChat",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-input-29-tc1",
+          "title": "Alternar seleção da conversa Dev Squad Core (data-chat-id=\"2\")",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Alterar estado checked do checkbox da linha"
+          ],
+          "expectedResults": [
+            "chat.on atualizado e contador recalculado"
+          ],
+          "assertions": [
+            "Classe unselected reflete !chat.on"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts",
+            "renderer/modules/sync-renderers.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-30",
+      "label": "[input-30]",
+      "tipo": "input",
+      "papel": "primária",
+      "acao": "Inserir/selecionar [input-30]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar seleção de sincronização da conversa Arquitetura & Infra (data-chat-id=\"3\").",
+        "preconditions": [],
+        "trigger": {
+          "event": "change",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Atualiza chat.on, alterna classe unselected na linha, atualiza rótulo lateral (Ativo/Pausado/E2EE) e recalcula contador.",
+        "stateChanges": [
+          "chat.on = checked",
+          "Contador #nSelectedChats atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "checkbox",
+          "accessibleName": "Arquitetura & Infra (data-chat-id=\"3\")",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".chat-item input[type=\"checkbox\"]",
+          "recommendedAssertions": [
+            "Estado chat.on e contador atualizados ao marcar/desmarcar"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Checkbox .chat-checkbox de Arquitetura & Infra (data-chat-id=\"3\")"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView._toggleChat",
+          "type": "PRODUCTION",
+          "description": "buildChatRow chama _toggleChat atualizando chat.on e contadores"
+        }
+      ],
+      "ambiguities": [
+        "No actions.json original o rótulo foi extraído genericamente como [input-30] por falta de aria-label no checkbox do protótipo."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView._toggleChat",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-input-30-tc1",
+          "title": "Alternar seleção da conversa Arquitetura & Infra (data-chat-id=\"3\")",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Alterar estado checked do checkbox da linha"
+          ],
+          "expectedResults": [
+            "chat.on atualizado e contador recalculado"
+          ],
+          "assertions": [
+            "Classe unselected reflete !chat.on"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts",
+            "renderer/modules/sync-renderers.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-31",
+      "label": "[input-31]",
+      "tipo": "input",
+      "papel": "primária",
+      "acao": "Inserir/selecionar [input-31]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar seleção de sincronização da conversa Rafael Costa (Trabalho) (data-chat-id=\"4\").",
+        "preconditions": [],
+        "trigger": {
+          "event": "change",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Atualiza chat.on, alterna classe unselected na linha, atualiza rótulo lateral (Ativo/Pausado/E2EE) e recalcula contador.",
+        "stateChanges": [
+          "chat.on = checked",
+          "Contador #nSelectedChats atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "checkbox",
+          "accessibleName": "Rafael Costa (Trabalho) (data-chat-id=\"4\")",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".chat-item input[type=\"checkbox\"]",
+          "recommendedAssertions": [
+            "Estado chat.on e contador atualizados ao marcar/desmarcar"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Checkbox .chat-checkbox de Rafael Costa (Trabalho) (data-chat-id=\"4\")"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView._toggleChat",
+          "type": "PRODUCTION",
+          "description": "buildChatRow chama _toggleChat atualizando chat.on e contadores"
+        }
+      ],
+      "ambiguities": [
+        "No actions.json original o rótulo foi extraído genericamente como [input-31] por falta de aria-label no checkbox do protótipo."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView._toggleChat",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-input-31-tc1",
+          "title": "Alternar seleção da conversa Rafael Costa (Trabalho) (data-chat-id=\"4\")",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Alterar estado checked do checkbox da linha"
+          ],
+          "expectedResults": [
+            "chat.on atualizado e contador recalculado"
+          ],
+          "assertions": [
+            "Classe unselected reflete !chat.on"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts",
+            "renderer/modules/sync-renderers.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-32",
+      "label": "[input-32]",
+      "tipo": "input",
+      "papel": "primária",
+      "acao": "Inserir/selecionar [input-32]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar seleção de sincronização da conversa TeleVault Bot Logs (data-chat-id=\"5\").",
+        "preconditions": [],
+        "trigger": {
+          "event": "change",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Atualiza chat.on, alterna classe unselected na linha, atualiza rótulo lateral (Ativo/Pausado/E2EE) e recalcula contador.",
+        "stateChanges": [
+          "chat.on = checked",
+          "Contador #nSelectedChats atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "checkbox",
+          "accessibleName": "TeleVault Bot Logs (data-chat-id=\"5\")",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".chat-item input[type=\"checkbox\"]",
+          "recommendedAssertions": [
+            "Estado chat.on e contador atualizados ao marcar/desmarcar"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Checkbox .chat-checkbox de TeleVault Bot Logs (data-chat-id=\"5\")"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView._toggleChat",
+          "type": "PRODUCTION",
+          "description": "buildChatRow chama _toggleChat atualizando chat.on e contadores"
+        }
+      ],
+      "ambiguities": [
+        "No actions.json original o rótulo foi extraído genericamente como [input-32] por falta de aria-label no checkbox do protótipo."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView._toggleChat",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-input-32-tc1",
+          "title": "Alternar seleção da conversa TeleVault Bot Logs (data-chat-id=\"5\")",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Alterar estado checked do checkbox da linha"
+          ],
+          "expectedResults": [
+            "chat.on atualizado e contador recalculado"
+          ],
+          "assertions": [
+            "Classe unselected reflete !chat.on"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts",
+            "renderer/modules/sync-renderers.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btnCancelChanges",
+      "label": "Cancelar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Cancelar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Descartar alterações não salvas na seleção de conversas.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Descarta alterações não salvas e restaura a seleção inicial de conversas.",
+        "stateChanges": [
+          "Checkboxes restaurados para a última seleção salva"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Cancelar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnCancelChanges",
+          "recommendedAssertions": [
+            "Verificar divergência de UI entre protótipo e produção"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btnCancelChanges (\"Cancelar\") no rodapé do card de conversas"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView.bind",
+          "type": "PRODUCTION",
+          "description": "SyncView não possui #btnCancelChanges (apenas #btnCancelQr que recarrega conversas)"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts",
+          "type": "PRODUCTION",
+          "description": "_cancelChatChanges restaura cópia da seleção inicial e re-renderiza as conversas."
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView._cancelChatChanges",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-btnCancelChanges-tc1",
+          "title": "Descartar alterações da seleção de conversas",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela sincronizar ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Alterar a seleção de conversas",
+            "Acionar Cancelar"
+          ],
+          "expectedResults": [
+            "Seleção volta ao estado salvo anteriormente"
+          ],
+          "assertions": [
+            "Estado dos checkboxes igual ao snapshot salvo"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btnSaveSelection",
+      "label": "Salvar escolha",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Salvar escolha",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Persistir a lista de conversas selecionadas para sincronização.",
+        "preconditions": [
+          "Conversas carregadas em _chats"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca salvarSync({ conversas: _selectedPayload() }) e exibe toast de sucesso.",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Escolha salva.",
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Grava seleção de conversas na configuração persistida"
+        ],
+        "failureScenarios": [
+          "IPC salvarSync retorna null"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Salvar escolha",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnSaveChats",
+          "recommendedAssertions": [
+            "salvarSync recebe payload com { key, title, kind, ref, on }"
+          ],
+          "requiredMocks": [
+            "window.api.salvarSync"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/sincronizar/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btnSaveSelection (\"Salvar escolha\")"
+        },
+        {
+          "source": "renderer/modules/sync-view.ts#SyncView._saveChats",
+          "type": "PRODUCTION",
+          "description": "#btnSaveChats chama salvarSync com _selectedPayload()"
+        }
+      ],
+      "ambiguities": [
+        "ID no protótipo (#btnSaveSelection) difere do ID em produção (#btnSaveChats)."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/sync-view.ts",
+        "method": "SyncView._saveChats",
+        "ipcChannel": "salvarSync"
+      },
+      "testCases": [
+        {
+          "id": "sincronizar-btnSaveSelection-tc1",
+          "title": "Salvar seleção de conversas via IPC salvarSync",
+          "type": "integration",
+          "priority": "P0",
+          "preconditions": [
+            "_chats carregado"
+          ],
+          "steps": [
+            "Clicar em #btnSaveChats"
+          ],
+          "expectedResults": [
+            "IPC salvarSync chamado e toast \"Escolha salva.\" exibido"
+          ],
+          "assertions": [
+            "Payload contém conversas selecionadas"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    }
+  ]
+}

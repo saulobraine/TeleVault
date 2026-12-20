@@ -199,6 +199,7 @@ class TeleVaultApp {
       return;
     }
     if (action === 'logout') {
+      if (!confirm('Sair da conta? A unidade será desmontada. Os arquivos continuam no canal do Telegram.')) return;
       await this._ipc.call(null, 'sair');
     }
   }

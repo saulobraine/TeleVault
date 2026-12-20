@@ -1,0 +1,2802 @@
+{
+  "screen": "drive-sync-navigation-f1",
+  "totalControls": 26,
+  "byRole": {
+    "primaria": 0,
+    "secundaria": 25,
+    "terciaria": 0,
+    "destrutiva": 1
+  },
+  "summary": {
+    "specificationStatus": {
+      "confirmed": 13,
+      "partial": 13,
+      "inferred": 0,
+      "unknown": 0,
+      "conflict": 0
+    },
+    "testCasesAutomationStatus": {
+      "ready": 26,
+      "blocked": 0,
+      "manual": 0,
+      "not-applicable": 0
+    },
+    "totalTestCases": 26
+  },
+  "controls": [
+    {
+      "id": "button-1",
+      "label": "Verificar arquivos locais",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Verificar arquivos locais",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Verificar integridade e arquivos faltantes locais",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Verificar integridade e arquivos faltantes locais",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Verificar arquivos locais'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'verificarFaltantesSync' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Verificar arquivos locais",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-1",
+          "recommendedAssertions": [
+            "Elemento 'button-1' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.verificarFaltantesSync"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/sync-view.ts",
+          "type": "PRODUCTION",
+          "description": "Referenciado em sync-view.ts (verificarFaltantesSync) + IPC 'verificarFaltantesSync'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "sync-view.ts",
+        "method": "verificarFaltantesSync",
+        "ipcChannel": "verificarFaltantesSync"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-button-1",
+          "title": "Verificar arquivos locais — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Verificar arquivos locais'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Verificar integridade e arquivos faltantes locais",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-1' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+            "apps/desktop/renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-2",
+      "label": "Sincronizar tudo",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Sincronizar tudo",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir diálogo de sincronização com escopo 'tudo'",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Abrir diálogo de sincronização com escopo 'tudo'",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Sincronizar tudo'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Sincronizar tudo",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-2",
+          "recommendedAssertions": [
+            "Elemento 'button-2' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Referenciado em files-view.ts (_openDriveSyncDialog)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_openDriveSyncDialog",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-button-2",
+          "title": "Sincronizar tudo — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Sincronizar tudo'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Abrir diálogo de sincronização com escopo 'tudo'",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-2' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-3",
+      "label": "Abrir no Explorador",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Abrir no Explorador",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir unidade montada no Windows Explorer",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Abrir unidade montada no Windows Explorer",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Abrir no Explorador'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'abrirUnidade' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Abrir no Explorador",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-3",
+          "recommendedAssertions": [
+            "Elemento 'button-3' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.abrirUnidade"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/drive-view.ts",
+          "type": "PRODUCTION",
+          "description": "Referenciado em drive-view.ts (openDrive) + IPC 'abrirUnidade'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "drive-view.ts",
+        "method": "openDrive",
+        "ipcChannel": "abrirUnidade"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-button-3",
+          "title": "Abrir no Explorador — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Abrir no Explorador'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Abrir unidade montada no Windows Explorer",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-3' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+            "apps/desktop/renderer/modules/drive-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-4",
+      "label": "⬇ Enviar arquivos ou pastas",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar ⬇ Enviar arquivos ou pastas",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar e enviar arquivos/pastas locais para o Drive",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Selecionar e enviar arquivos/pastas locais para o Drive",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '⬇ Enviar arquivos ou pastas'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'uploadArquivos' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "⬇ Enviar arquivos ou pastas",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-4",
+          "recommendedAssertions": [
+            "Elemento 'button-4' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.uploadArquivos"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Referenciado em files-view.ts (uploadFiles) + IPC 'uploadArquivos'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "uploadFiles",
+        "ipcChannel": "uploadArquivos"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-button-4",
+          "title": "⬇ Enviar arquivos ou pastas — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '⬇ Enviar arquivos ou pastas'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Selecionar e enviar arquivos/pastas locais para o Drive",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-4' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-5",
+      "label": "Sincronizar selecionados",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Sincronizar selecionados",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir diálogo de sincronização com escopo nos itens selecionados",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Abrir diálogo de sincronização com escopo nos itens selecionados",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Sincronizar selecionados'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Sincronizar selecionados",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-5",
+          "recommendedAssertions": [
+            "Elemento 'button-5' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Referenciado em files-view.ts (_openDriveSyncDialog)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_openDriveSyncDialog",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-button-5",
+          "title": "Sincronizar selecionados — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Sincronizar selecionados'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Abrir diálogo de sincronização com escopo nos itens selecionados",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-5' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-6",
+      "label": "Manter offline",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Manter offline",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Hidratar/fixar itens selecionados para uso offline",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Hidratar/fixar itens selecionados para uso offline",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Manter offline'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'fileContextAction' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Manter offline",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-6",
+          "recommendedAssertions": [
+            "Elemento 'button-6' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.fileContextAction"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Referenciado em files-view.ts (fileContextAction) + IPC 'fileContextAction'"
+        }
+      ],
+      "ambiguities": [
+        "Ação da barra contextual no frame F1; validar mapeamento exato de ação em fileContextAction."
+      ],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "fileContextAction",
+        "ipcChannel": "fileContextAction"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-button-6",
+          "title": "Manter offline — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Manter offline'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Hidratar/fixar itens selecionados para uso offline",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-6' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-7",
+      "label": "Copiar caminhos",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Copiar caminhos",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Copiar caminhos selecionados para área de transferência",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Copiar caminhos selecionados para área de transferência",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Copiar caminhos'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Feedback visual / toast de status após conclusão",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Copiar caminhos",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-7",
+          "recommendedAssertions": [
+            "Elemento 'button-7' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Referenciado em files-view.ts (copySelectedPaths)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "copySelectedPaths",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-button-7",
+          "title": "Copiar caminhos — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Copiar caminhos'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Copiar caminhos selecionados para área de transferência",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-7' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-8",
+      "label": "Limpar seleção",
+      "tipo": "botão",
+      "papel": "destrutiva",
+      "acao": "Acionar Limpar seleção",
+      "estado": "habilitado",
+      "confirmacao": "Diálogo de confirmação antes de executar ação destrutiva",
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Desmarcar todos os itens selecionados na lista",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Desmarcar todos os itens selecionados na lista",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Limpar seleção'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": true,
+          "message": "Diálogo de confirmação antes de executar ação destrutiva",
+          "confirmAction": "Confirmar",
+          "cancelAction": "Cancelar"
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Limpar seleção",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-8",
+          "recommendedAssertions": [
+            "Elemento 'button-8' presente no DOM com papel 'destrutiva'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=destrutiva, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Referenciado em files-view.ts (clearSelection)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "clearSelection",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-button-8",
+          "title": "Limpar seleção — validar acionamento e feedback",
+          "type": "safety",
+          "priority": "high",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Limpar seleção'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Desmarcar todos os itens selecionados na lista",
+            "Exibe confirmação antes de concluir"
+          ],
+          "assertions": [
+            "Elemento 'button-8' presente no DOM com papel 'destrutiva'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-9",
+      "label": "[input-9]",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar [input-9]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-9)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-9)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[input-9]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "[input-9]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-9",
+          "recommendedAssertions": [
+            "Elemento 'input-9' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
+      ],
+      "productionMapping": {
+        "status": "unresolved",
+        "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-input-9",
+          "title": "[input-9] — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '[input-9]'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-9)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-9' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-10",
+      "label": "[input-10]",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar [input-10]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-10)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-10)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[input-10]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "[input-10]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-10",
+          "recommendedAssertions": [
+            "Elemento 'input-10' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
+      ],
+      "productionMapping": {
+        "status": "unresolved",
+        "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-input-10",
+          "title": "[input-10] — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '[input-10]'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-10)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-10' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-11",
+      "label": "[input-11]",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar [input-11]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-11)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-11)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[input-11]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "[input-11]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-11",
+          "recommendedAssertions": [
+            "Elemento 'input-11' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
+      ],
+      "productionMapping": {
+        "status": "unresolved",
+        "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-input-11",
+          "title": "[input-11] — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '[input-11]'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-11)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-11' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-12",
+      "label": "[input-12]",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar [input-12]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-12)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-12)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[input-12]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "[input-12]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-12",
+          "recommendedAssertions": [
+            "Elemento 'input-12' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
+      ],
+      "productionMapping": {
+        "status": "unresolved",
+        "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-input-12",
+          "title": "[input-12] — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '[input-12]'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-12)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-12' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-13",
+      "label": "[input-13]",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar [input-13]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-13)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-13)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[input-13]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "[input-13]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-13",
+          "recommendedAssertions": [
+            "Elemento 'input-13' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
+      ],
+      "productionMapping": {
+        "status": "unresolved",
+        "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-input-13",
+          "title": "[input-13] — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '[input-13]'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-13)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-13' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-14",
+      "label": "[input-14]",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar [input-14]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-14)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-14)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[input-14]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "[input-14]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-14",
+          "recommendedAssertions": [
+            "Elemento 'input-14' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
+      ],
+      "productionMapping": {
+        "status": "unresolved",
+        "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-input-14",
+          "title": "[input-14] — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '[input-14]'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-14)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-14' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-15",
+      "label": "[input-15]",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar [input-15]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-15)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-15)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[input-15]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "[input-15]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-15",
+          "recommendedAssertions": [
+            "Elemento 'input-15' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
+      ],
+      "productionMapping": {
+        "status": "unresolved",
+        "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-input-15",
+          "title": "[input-15] — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '[input-15]'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-15)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-15' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-16",
+      "label": "[input-16]",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar [input-16]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-16)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-16)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[input-16]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "[input-16]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-16",
+          "recommendedAssertions": [
+            "Elemento 'input-16' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
+      ],
+      "productionMapping": {
+        "status": "unresolved",
+        "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-input-16",
+          "title": "[input-16] — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '[input-16]'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-16)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-16' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-17",
+      "label": "Procurar…",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Procurar…",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar pasta local para adicionar à sincronização",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Selecionar pasta local para adicionar à sincronização",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Procurar…'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'escolherSyncRoot' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Procurar…",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-17",
+          "recommendedAssertions": [
+            "Elemento 'button-17' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.escolherSyncRoot"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/sync-view.ts",
+          "type": "PRODUCTION",
+          "description": "Referenciado em sync-view.ts (escolherSyncRoot) + IPC 'escolherSyncRoot'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "sync-view.ts",
+        "method": "escolherSyncRoot",
+        "ipcChannel": "escolherSyncRoot"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-button-17",
+          "title": "Procurar… — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Procurar…'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Selecionar pasta local para adicionar à sincronização",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-17' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+            "apps/desktop/renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-18",
+      "label": "[input-18]",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar [input-18]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-18)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-18)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[input-18]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "[input-18]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-18",
+          "recommendedAssertions": [
+            "Elemento 'input-18' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
+      ],
+      "productionMapping": {
+        "status": "unresolved",
+        "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-input-18",
+          "title": "[input-18] — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '[input-18]'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-18)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-18' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-19",
+      "label": "[input-19]",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar [input-19]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-19)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-19)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[input-19]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "[input-19]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-19",
+          "recommendedAssertions": [
+            "Elemento 'input-19' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
+      ],
+      "productionMapping": {
+        "status": "unresolved",
+        "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-input-19",
+          "title": "[input-19] — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '[input-19]'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-19)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-19' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-20",
+      "label": "[input-20]",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar [input-20]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-20)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-20)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[input-20]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "[input-20]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-20",
+          "recommendedAssertions": [
+            "Elemento 'input-20' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
+      ],
+      "productionMapping": {
+        "status": "unresolved",
+        "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-input-20",
+          "title": "[input-20] — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '[input-20]'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-20)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-20' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-21",
+      "label": "[input-21]",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar [input-21]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Checkbox/input de seleção ou configuração no frame F1 (input-21)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Checkbox/input de seleção ou configuração no frame F1 (input-21)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[input-21]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "[input-21]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-21",
+          "recommendedAssertions": [
+            "Elemento 'input-21' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Input ilustrativo do frame de referência F1 sem id semântico dedicado no HTML estático."
+      ],
+      "productionMapping": {
+        "status": "unresolved",
+        "rationale": "Input sem label/semântica acessível no inventário do frame F1; precisa de identificação visual/funcional antes de atribuir um handler.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-input-21",
+          "title": "[input-21] — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '[input-21]'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Checkbox/input de seleção ou configuração no frame F1 (input-21)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-21' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-22",
+      "label": "Cancelar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Cancelar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Cancelar configuração/job de sincronização",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Cancelar configuração/job de sincronização",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Cancelar'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'cancelDriveSyncJob' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Cancelar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-22",
+          "recommendedAssertions": [
+            "Elemento 'button-22' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.cancelDriveSyncJob"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Referenciado em files-view.ts (_cancelDriveSyncJob) + IPC 'cancelDriveSyncJob'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_cancelDriveSyncJob",
+        "ipcChannel": "cancelDriveSyncJob"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-button-22",
+          "title": "Cancelar — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Cancelar'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Cancelar configuração/job de sincronização",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-22' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-23",
+      "label": "Adicionar pasta",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Adicionar pasta",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Confirmar adição de pasta configurada à lista de sincronização",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Confirmar adição de pasta configurada à lista de sincronização",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Adicionar pasta'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'salvarSync' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Adicionar pasta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-23",
+          "recommendedAssertions": [
+            "Elemento 'button-23' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.salvarSync"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/sync-view.ts",
+          "type": "PRODUCTION",
+          "description": "Referenciado em sync-view.ts (salvarSync) + IPC 'salvarSync'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "sync-view.ts",
+        "method": "salvarSync",
+        "ipcChannel": "salvarSync"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-button-23",
+          "title": "Adicionar pasta — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Adicionar pasta'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Confirmar adição de pasta configurada à lista de sincronização",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-23' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+            "apps/desktop/renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-24",
+      "label": "Enviar 42 item(ns)",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Enviar 42 item(ns)",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Iniciar job de sincronização",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Iniciar job de sincronização",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Enviar 42 item(ns)'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'startDriveSyncJob' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Enviar 42 item(ns)",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-24",
+          "recommendedAssertions": [
+            "Elemento 'button-24' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.startDriveSyncJob"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Referenciado em files-view.ts (_startDriveSyncJob) + IPC 'startDriveSyncJob'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_startDriveSyncJob",
+        "ipcChannel": "startDriveSyncJob"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-button-24",
+          "title": "Enviar 42 item(ns) — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Enviar 42 item(ns)'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Iniciar job de sincronização",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-24' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-25",
+      "label": "Cancelar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Cancelar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Cancelar configuração/job de sincronização",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Cancelar configuração/job de sincronização",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Cancelar'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'cancelDriveSyncJob' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Cancelar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-25",
+          "recommendedAssertions": [
+            "Elemento 'button-25' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.cancelDriveSyncJob"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Referenciado em files-view.ts (_cancelDriveSyncJob) + IPC 'cancelDriveSyncJob'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_cancelDriveSyncJob",
+        "ipcChannel": "cancelDriveSyncJob"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-button-25",
+          "title": "Cancelar — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Cancelar'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Cancelar configuração/job de sincronização",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-25' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-26",
+      "label": "Cancelando…",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Cancelando…",
+      "estado": "desabilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Cancelar configuração/job de sincronização",
+        "preconditions": [
+          "Estado bloqueado ou operação em andamento"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Cancelar configuração/job de sincronização",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'cancelDriveSyncJob' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Cancelando…",
+          "keyboardAccessible": false,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-26",
+          "recommendedAssertions": [
+            "Elemento 'button-26' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "requiredMocks": [
+            "window.teledrive.cancelDriveSyncJob"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=desabilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Referenciado em files-view.ts (_cancelDriveSyncJob) + IPC 'cancelDriveSyncJob'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_cancelDriveSyncJob",
+        "ipcChannel": "cancelDriveSyncJob"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-navigation-f1-button-26",
+          "title": "Cancelando… — validar estado desabilitado",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-navigation-f1' carregada",
+            "Estado de bloqueio/execução ativo mantendo controle desabilitado"
+          ],
+          "steps": [
+            "Renderizar estado 'drive-sync-navigation-f1'",
+            "Localizar controle 'Cancelando…'",
+            "Verificar atributo disabled/aria-disabled e tentar acionar"
+          ],
+          "expectedResults": [
+            "Controle permanece não-interativo e nenhuma mutação/IPC é disparada"
+          ],
+          "assertions": [
+            "Elemento 'button-26' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-navigation-f1/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    }
+  ]
+}

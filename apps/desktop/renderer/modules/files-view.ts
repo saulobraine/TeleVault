@@ -949,6 +949,7 @@ namespace TeleVaultUI {
     }
 
     private async _clearNvmeCache(): Promise<void> {
+      if (!confirm('Limpar o cache local NVMe? Arquivos poderão precisar ser baixados novamente.')) return;
       const button = this._dom.byId('btn-clear-nvme-cache');
       const rawApi = this._ipc.raw;
       const method = rawApi.nvmeCacheClear ? 'nvmeCacheClear' : 'limparPrevias';

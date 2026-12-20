@@ -1,0 +1,2124 @@
+{
+  "screen": "drive-sync-blocked-empty-states",
+  "totalControls": 20,
+  "byRole": {
+    "primaria": 1,
+    "secundaria": 17,
+    "terciaria": 1,
+    "destrutiva": 1
+  },
+  "summary": {
+    "specificationStatus": {
+      "confirmed": 9,
+      "partial": 11,
+      "inferred": 0,
+      "unknown": 0,
+      "conflict": 0
+    },
+    "testCasesAutomationStatus": {
+      "ready": 20,
+      "blocked": 0,
+      "manual": 0,
+      "not-applicable": 0
+    },
+    "totalTestCases": 20
+  },
+  "controls": [
+    {
+      "id": "input-1",
+      "label": "Local → nuvem",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Local → nuvem",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar direção no cenário de estados bloqueados",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Selecionar direção no cenário de estados bloqueados",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Local → nuvem'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Local → nuvem",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-1",
+          "recommendedAssertions": [
+            "Elemento 'input-1' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para files-view.ts (_onDriveSyncOptionsChanged)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_onDriveSyncOptionsChanged",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-input-1",
+          "title": "Local → nuvem — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Local → nuvem'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Selecionar direção no cenário de estados bloqueados",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-1' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-2",
+      "label": "Local → nuvem",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Local → nuvem",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar direção no cenário de estados bloqueados",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Selecionar direção no cenário de estados bloqueados",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Local → nuvem'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Local → nuvem",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-2",
+          "recommendedAssertions": [
+            "Elemento 'input-2' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para files-view.ts (_onDriveSyncOptionsChanged)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_onDriveSyncOptionsChanged",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-input-2",
+          "title": "Local → nuvem — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Local → nuvem'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Selecionar direção no cenário de estados bloqueados",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-2' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-3",
+      "label": "Local → nuvem",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Local → nuvem",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar direção no cenário de estados bloqueados",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Selecionar direção no cenário de estados bloqueados",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Local → nuvem'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Local → nuvem",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-3",
+          "recommendedAssertions": [
+            "Elemento 'input-3' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para files-view.ts (_onDriveSyncOptionsChanged)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_onDriveSyncOptionsChanged",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-input-3",
+          "title": "Local → nuvem — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Local → nuvem'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Selecionar direção no cenário de estados bloqueados",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-3' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-4",
+      "label": "Local → nuvem",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Local → nuvem",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar direção no cenário de estados bloqueados",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Selecionar direção no cenário de estados bloqueados",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Local → nuvem'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Local → nuvem",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-4",
+          "recommendedAssertions": [
+            "Elemento 'input-4' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para files-view.ts (_onDriveSyncOptionsChanged)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_onDriveSyncOptionsChanged",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-input-4",
+          "title": "Local → nuvem — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Local → nuvem'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Selecionar direção no cenário de estados bloqueados",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-4' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-5",
+      "label": "Nuvem → local",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Nuvem → local",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar direção no cenário de estados bloqueados",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Selecionar direção no cenário de estados bloqueados",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Nuvem → local'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Nuvem → local",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-5",
+          "recommendedAssertions": [
+            "Elemento 'input-5' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para files-view.ts (_onDriveSyncOptionsChanged)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_onDriveSyncOptionsChanged",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-input-5",
+          "title": "Nuvem → local — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Nuvem → local'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Selecionar direção no cenário de estados bloqueados",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-5' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-6",
+      "label": "Analisar alterações",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Analisar alterações",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Analisar alterações antes de detectar bloqueios/conflitos",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Analisar alterações antes de detectar bloqueios/conflitos",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Analisar alterações'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'previewDriveSync' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Analisar alterações",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-6",
+          "recommendedAssertions": [
+            "Elemento 'button-6' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.previewDriveSync"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para files-view.ts (_previewDriveSync)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_previewDriveSync",
+        "ipcChannel": "previewDriveSync"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-button-6",
+          "title": "Analisar alterações — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Analisar alterações'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Analisar alterações antes de detectar bloqueios/conflitos",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-6' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "summary-7",
+      "label": "Ver itens preservados e motivos",
+      "tipo": "menu",
+      "papel": "terciária",
+      "acao": "Acionar Ver itens preservados e motivos",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Expandir lista de itens preservados e motivos de bloqueio",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Expandir lista de itens preservados e motivos de bloqueio",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Ver itens preservados e motivos'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Ver itens preservados e motivos",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "summary-7",
+          "recommendedAssertions": [
+            "Elemento 'summary-7' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (menu, papel=terciária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para files-view.ts (_renderDriveSyncPreview)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_renderDriveSyncPreview",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-summary-7",
+          "title": "Ver itens preservados e motivos — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Ver itens preservados e motivos'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Expandir lista de itens preservados e motivos de bloqueio",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'summary-7' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-8",
+      "label": "Manter local",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Manter local",
+      "estado": "desabilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Controle de resolução de conflitos / estado bloqueado (Manter local)",
+        "preconditions": [
+          "Estado bloqueado ou operação em andamento"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Controle de resolução de conflitos / estado bloqueado (Manter local)",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Manter local",
+          "keyboardAccessible": false,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-8",
+          "recommendedAssertions": [
+            "Elemento 'button-8' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=desabilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Especificado em stitch-ref/drive-sync-blocked-empty-states-spec.md como estado bloqueado ou futuro ('em breve'); não possui handler IPC ativo em produção."
+      ],
+      "productionMapping": {
+        "status": "not-implemented",
+        "rationale": "Estado adicional do protótipo Drive Sync sem handler correspondente no fluxo de produção atualmente identificado; manter como lacuna de implementação, sem simular sucesso.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-button-8",
+          "title": "Manter local — validar estado desabilitado",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Estado de bloqueio/execução ativo mantendo controle desabilitado"
+          ],
+          "steps": [
+            "Renderizar estado 'drive-sync-blocked-empty-states'",
+            "Localizar controle 'Manter local'",
+            "Verificar atributo disabled/aria-disabled e tentar acionar"
+          ],
+          "expectedResults": [
+            "Controle permanece não-interativo e nenhuma mutação/IPC é disparada"
+          ],
+          "assertions": [
+            "Elemento 'button-8' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-9",
+      "label": "Aceitar nuvem",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Aceitar nuvem",
+      "estado": "desabilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Controle de resolução de conflitos / estado bloqueado (Aceitar nuvem)",
+        "preconditions": [
+          "Estado bloqueado ou operação em andamento"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Controle de resolução de conflitos / estado bloqueado (Aceitar nuvem)",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Aceitar nuvem",
+          "keyboardAccessible": false,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-9",
+          "recommendedAssertions": [
+            "Elemento 'button-9' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=desabilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Especificado em stitch-ref/drive-sync-blocked-empty-states-spec.md como estado bloqueado ou futuro ('em breve'); não possui handler IPC ativo em produção."
+      ],
+      "productionMapping": {
+        "status": "not-implemented",
+        "rationale": "Estado adicional do protótipo Drive Sync sem handler correspondente no fluxo de produção atualmente identificado; manter como lacuna de implementação, sem simular sucesso.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-button-9",
+          "title": "Aceitar nuvem — validar estado desabilitado",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Estado de bloqueio/execução ativo mantendo controle desabilitado"
+          ],
+          "steps": [
+            "Renderizar estado 'drive-sync-blocked-empty-states'",
+            "Localizar controle 'Aceitar nuvem'",
+            "Verificar atributo disabled/aria-disabled e tentar acionar"
+          ],
+          "expectedResults": [
+            "Controle permanece não-interativo e nenhuma mutação/IPC é disparada"
+          ],
+          "assertions": [
+            "Elemento 'button-9' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-10",
+      "label": "Manter ambos (cópia)",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Manter ambos (cópia)",
+      "estado": "desabilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Controle de resolução de conflitos / estado bloqueado (Manter ambos (cópia))",
+        "preconditions": [
+          "Estado bloqueado ou operação em andamento"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Controle de resolução de conflitos / estado bloqueado (Manter ambos (cópia))",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Manter ambos (cópia)",
+          "keyboardAccessible": false,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-10",
+          "recommendedAssertions": [
+            "Elemento 'button-10' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=desabilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Especificado em stitch-ref/drive-sync-blocked-empty-states-spec.md como estado bloqueado ou futuro ('em breve'); não possui handler IPC ativo em produção."
+      ],
+      "productionMapping": {
+        "status": "not-implemented",
+        "rationale": "Estado adicional do protótipo Drive Sync sem handler correspondente no fluxo de produção atualmente identificado; manter como lacuna de implementação, sem simular sucesso.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-button-10",
+          "title": "Manter ambos (cópia) — validar estado desabilitado",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Estado de bloqueio/execução ativo mantendo controle desabilitado"
+          ],
+          "steps": [
+            "Renderizar estado 'drive-sync-blocked-empty-states'",
+            "Localizar controle 'Manter ambos (cópia)'",
+            "Verificar atributo disabled/aria-disabled e tentar acionar"
+          ],
+          "expectedResults": [
+            "Controle permanece não-interativo e nenhuma mutação/IPC é disparada"
+          ],
+          "assertions": [
+            "Elemento 'button-10' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-11",
+      "label": "Publicação bloqueada — 2 conflitos",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Publicação bloqueada — 2 conflitos",
+      "estado": "desabilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Controle de resolução de conflitos / estado bloqueado (Publicação bloqueada — 2 conflitos)",
+        "preconditions": [
+          "Estado bloqueado ou operação em andamento"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Controle de resolução de conflitos / estado bloqueado (Publicação bloqueada — 2 conflitos)",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Publicação bloqueada — 2 conflitos",
+          "keyboardAccessible": false,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-11",
+          "recommendedAssertions": [
+            "Elemento 'button-11' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=desabilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Especificado em stitch-ref/drive-sync-blocked-empty-states-spec.md como estado bloqueado ou futuro ('em breve'); não possui handler IPC ativo em produção."
+      ],
+      "productionMapping": {
+        "status": "not-implemented",
+        "rationale": "Estado adicional do protótipo Drive Sync sem handler correspondente no fluxo de produção atualmente identificado; manter como lacuna de implementação, sem simular sucesso.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-button-11",
+          "title": "Publicação bloqueada — 2 conflitos — validar estado desabilitado",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Estado de bloqueio/execução ativo mantendo controle desabilitado"
+          ],
+          "steps": [
+            "Renderizar estado 'drive-sync-blocked-empty-states'",
+            "Localizar controle 'Publicação bloqueada — 2 conflitos'",
+            "Verificar atributo disabled/aria-disabled e tentar acionar"
+          ],
+          "expectedResults": [
+            "Controle permanece não-interativo e nenhuma mutação/IPC é disparada"
+          ],
+          "assertions": [
+            "Elemento 'button-11' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-12",
+      "label": "Limpar cache local",
+      "tipo": "botão",
+      "papel": "destrutiva",
+      "acao": "Acionar Limpar cache local",
+      "estado": "desabilitado",
+      "confirmacao": "Diálogo de confirmação antes de executar ação destrutiva",
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Ação contextual de estado bloqueado/vazio (Limpar cache local)",
+        "preconditions": [
+          "Estado bloqueado ou operação em andamento"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Ação contextual de estado bloqueado/vazio (Limpar cache local)",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": true,
+          "message": "Diálogo de confirmação antes de executar ação destrutiva",
+          "confirmAction": "Confirmar",
+          "cancelAction": "Cancelar"
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Limpar cache local",
+          "keyboardAccessible": false,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-12",
+          "recommendedAssertions": [
+            "Elemento 'button-12' presente no DOM com papel 'destrutiva'",
+            "disabled === true"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=destrutiva, estado=desabilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Controle de recuperação/revisão definido no frame de estados bloqueados/vazios."
+      ],
+      "productionMapping": {
+        "status": "implemented",
+        "rationale": "A limpeza de cache é implementada em FilesView e exige confirmação antes de invocar a API de cache.",
+        "module": "renderer/modules/files-view.ts",
+        "method": "_clearNvmeCache",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-button-12",
+          "title": "Limpar cache local — validar estado desabilitado",
+          "type": "safety",
+          "priority": "high",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Estado de bloqueio/execução ativo mantendo controle desabilitado"
+          ],
+          "steps": [
+            "Renderizar estado 'drive-sync-blocked-empty-states'",
+            "Localizar controle 'Limpar cache local'",
+            "Verificar atributo disabled/aria-disabled e tentar acionar"
+          ],
+          "expectedResults": [
+            "Controle permanece não-interativo e nenhuma mutação/IPC é disparada"
+          ],
+          "assertions": [
+            "Elemento 'button-12' presente no DOM com papel 'destrutiva'",
+            "disabled === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-13",
+      "label": "Revisar conflitos",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Revisar conflitos",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Ação contextual de estado bloqueado/vazio (Revisar conflitos)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Ação contextual de estado bloqueado/vazio (Revisar conflitos)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Revisar conflitos'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Revisar conflitos",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-13",
+          "recommendedAssertions": [
+            "Elemento 'button-13' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Controle de recuperação/revisão definido no frame de estados bloqueados/vazios."
+      ],
+      "productionMapping": {
+        "status": "not-implemented",
+        "rationale": "Estado adicional do protótipo Drive Sync sem handler correspondente no fluxo de produção atualmente identificado; manter como lacuna de implementação, sem simular sucesso.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-button-13",
+          "title": "Revisar conflitos — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Revisar conflitos'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Ação contextual de estado bloqueado/vazio (Revisar conflitos)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-13' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-14",
+      "label": "Resolução por item — em breve",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Resolução por item — em breve",
+      "estado": "desabilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Controle de resolução de conflitos / estado bloqueado (Resolução por item — em breve)",
+        "preconditions": [
+          "Estado bloqueado ou operação em andamento"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Controle de resolução de conflitos / estado bloqueado (Resolução por item — em breve)",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Resolução por item — em breve",
+          "keyboardAccessible": false,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-14",
+          "recommendedAssertions": [
+            "Elemento 'button-14' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=desabilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Especificado em stitch-ref/drive-sync-blocked-empty-states-spec.md como estado bloqueado ou futuro ('em breve'); não possui handler IPC ativo em produção."
+      ],
+      "productionMapping": {
+        "status": "not-applicable",
+        "rationale": "O próprio controle declara em breve e permanece desabilitado no protótipo; não representa ação atualmente executável.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-button-14",
+          "title": "Resolução por item — em breve — validar estado desabilitado",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Estado de bloqueio/execução ativo mantendo controle desabilitado"
+          ],
+          "steps": [
+            "Renderizar estado 'drive-sync-blocked-empty-states'",
+            "Localizar controle 'Resolução por item — em breve'",
+            "Verificar atributo disabled/aria-disabled e tentar acionar"
+          ],
+          "expectedResults": [
+            "Controle permanece não-interativo e nenhuma mutação/IPC é disparada"
+          ],
+          "assertions": [
+            "Elemento 'button-14' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-15",
+      "label": "Sincronizar agora — bloqueado",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Sincronizar agora — bloqueado",
+      "estado": "desabilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Controle de resolução de conflitos / estado bloqueado (Sincronizar agora — bloqueado)",
+        "preconditions": [
+          "Estado bloqueado ou operação em andamento"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Controle de resolução de conflitos / estado bloqueado (Sincronizar agora — bloqueado)",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Feedback visual / toast de status após conclusão",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": "Estado ocupado/desabilitado durante IPC"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Sincronizar agora — bloqueado",
+          "keyboardAccessible": false,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-15",
+          "recommendedAssertions": [
+            "Elemento 'button-15' presente no DOM com papel 'primária'",
+            "disabled === true"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=primária, estado=desabilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Especificado em stitch-ref/drive-sync-blocked-empty-states-spec.md como estado bloqueado ou futuro ('em breve'); não possui handler IPC ativo em produção."
+      ],
+      "productionMapping": {
+        "status": "not-implemented",
+        "rationale": "Estado adicional do protótipo Drive Sync sem handler correspondente no fluxo de produção atualmente identificado; manter como lacuna de implementação, sem simular sucesso.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-button-15",
+          "title": "Sincronizar agora — bloqueado — validar estado desabilitado",
+          "type": "functional",
+          "priority": "high",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Estado de bloqueio/execução ativo mantendo controle desabilitado"
+          ],
+          "steps": [
+            "Renderizar estado 'drive-sync-blocked-empty-states'",
+            "Localizar controle 'Sincronizar agora — bloqueado'",
+            "Verificar atributo disabled/aria-disabled e tentar acionar"
+          ],
+          "expectedResults": [
+            "Controle permanece não-interativo e nenhuma mutação/IPC é disparada"
+          ],
+          "assertions": [
+            "Elemento 'button-15' presente no DOM com papel 'primária'",
+            "disabled === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-16",
+      "label": "Revisar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Revisar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Ação contextual de estado bloqueado/vazio (Revisar)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Ação contextual de estado bloqueado/vazio (Revisar)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Revisar'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Revisar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-16",
+          "recommendedAssertions": [
+            "Elemento 'button-16' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Controle de recuperação/revisão definido no frame de estados bloqueados/vazios."
+      ],
+      "productionMapping": {
+        "status": "not-implemented",
+        "rationale": "Estado adicional do protótipo Drive Sync sem handler correspondente no fluxo de produção atualmente identificado; manter como lacuna de implementação, sem simular sucesso.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-button-16",
+          "title": "Revisar — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Revisar'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Ação contextual de estado bloqueado/vazio (Revisar)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-16' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-17",
+      "label": "+ Adicionar pasta",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar + Adicionar pasta",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Ação de estado vazio para adicionar primeira pasta sincronizada",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Ação de estado vazio para adicionar primeira pasta sincronizada",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '+ Adicionar pasta'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'salvarSync' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "+ Adicionar pasta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-17",
+          "recommendedAssertions": [
+            "Elemento 'button-17' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.salvarSync"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/sync-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para sync-view.ts (salvarSync)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "sync-view.ts",
+        "method": "salvarSync",
+        "ipcChannel": "salvarSync"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-button-17",
+          "title": "+ Adicionar pasta — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '+ Adicionar pasta'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Ação de estado vazio para adicionar primeira pasta sincronizada",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-17' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+            "apps/desktop/renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-18",
+      "label": "Tentar novamente",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Tentar novamente",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Ação contextual de estado bloqueado/vazio (Tentar novamente)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Ação contextual de estado bloqueado/vazio (Tentar novamente)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Tentar novamente'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Tentar novamente",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-18",
+          "recommendedAssertions": [
+            "Elemento 'button-18' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Controle de recuperação/revisão definido no frame de estados bloqueados/vazios."
+      ],
+      "productionMapping": {
+        "status": "not-implemented",
+        "rationale": "Estado adicional do protótipo Drive Sync sem handler correspondente no fluxo de produção atualmente identificado; manter como lacuna de implementação, sem simular sucesso.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-button-18",
+          "title": "Tentar novamente — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Tentar novamente'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Ação contextual de estado bloqueado/vazio (Tentar novamente)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-18' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-19",
+      "label": "Enviar arquivos",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Enviar arquivos",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Ação de estado vazio para enviar primeiros arquivos ao Drive",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Ação de estado vazio para enviar primeiros arquivos ao Drive",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Enviar arquivos'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'uploadArquivos' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Enviar arquivos",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-19",
+          "recommendedAssertions": [
+            "Elemento 'button-19' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.uploadArquivos"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para files-view.ts (uploadFiles)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "uploadFiles",
+        "ipcChannel": "uploadArquivos"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-button-19",
+          "title": "Enviar arquivos — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Enviar arquivos'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Ação de estado vazio para enviar primeiros arquivos ao Drive",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-19' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-20",
+      "label": "Tentar novamente",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Tentar novamente",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Ação contextual de estado bloqueado/vazio (Tentar novamente)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Ação contextual de estado bloqueado/vazio (Tentar novamente)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Tentar novamente'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Tentar novamente",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-20",
+          "recommendedAssertions": [
+            "Elemento 'button-20' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Controle de recuperação/revisão definido no frame de estados bloqueados/vazios."
+      ],
+      "productionMapping": {
+        "status": "not-implemented",
+        "rationale": "Estado adicional do protótipo Drive Sync sem handler correspondente no fluxo de produção atualmente identificado; manter como lacuna de implementação, sem simular sucesso.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-blocked-empty-states-button-20",
+          "title": "Tentar novamente — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-blocked-empty-states' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Tentar novamente'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Ação contextual de estado bloqueado/vazio (Tentar novamente)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-20' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-blocked-empty-states/index.html"
+          ]
+        }
+      ]
+    }
+  ]
+}

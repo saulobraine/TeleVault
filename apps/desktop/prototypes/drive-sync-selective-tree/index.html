@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeleVault passo 5 — Árvore seletiva por subárvore no diálogo de sync (5 estados)</title>
+<!--
+  PASSO 5 DO PRISM (em curso na árvore de trabalho, sem commit) — REFERÊNCIA VISUAL, NAO É CÓDIGO.
+  Base real conferida no fonte:
+    files-helpers.ts:169-216 (elegiveis upload/download-placeholder; arvore por segmentos; (raiz))
+    files-view.ts:400-504 (arvore+checkboxes, indeterminate, excluir/incluir, CTA por contagem)
+    files-view.ts:552-573 (revalidacao com escopo selecionado; msg de selecao vazia)
+    files-view.ts:276-282 (trava do job: hoje SEM os inputs da arvore — ver estado E e nota)
+    style.css:1113-1129 (.drive-sync-option 15px accent ciano) + :2071-2073 (tree-folder/meta/tree)
+  Fonte das opcoes: 12px var(--fs-body-sm) DECIDIDO em F1b (producao ainda herda 11px — fix aberto).
+  Dialogo: 560px --low radius 12px; painel --surface; ame o mesmo padrao de drive-sync-dialog.html.
+  Sem PNG do Stitch web (sem acesso autenticado): limitacao registrada na nota. Zero CDN/script.
+-->
+<style>
+@font-face {
+  font-family: "Inter";
+  src: url("../../renderer/fonts/inter-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../../renderer/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root{--lowest:#0a0e15;--low:#181c23;--surface:#1c2027;--high:#262a32;--highest:#31353d;--texto:#dfe2ed;--suave:#bac9cd;--outline-var:#3b494c;--ciano:#bff3ff;--cyan:#22e1ff;--oncyan:#001f25;--verde:#8fffb5;--amber:#ffd34d;--erro:#ffb4ab;--mono:"JetBrains Mono","Cascadia Code",Consolas,monospace;--sans:"Inter",system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--lowest);color:var(--texto);font-family:var(--sans);font-size:13px;line-height:1.45;padding:26px 18px 44px}
+h1{font-size:19px;margin:0 0 6px;text-align:center}.sub{color:var(--suave);font-size:12px;max-width:980px;margin:0 auto 14px;text-align:center}
+code{font-family:var(--mono);font-size:11px;background:var(--surface);color:var(--ciano);padding:2px 6px;border-radius:4px}
+.framecap{display:flex;gap:8px;align-items:center;max-width:900px;margin:26px auto 10px;flex-wrap:wrap}
+.tag{font:600 10px/12px var(--mono);letter-spacing:.05em;background:var(--surface);color:var(--cyan);padding:3px 8px;border-radius:999px}
+.tag.fix{background:var(--cyan);color:var(--oncyan)}
+.framecap span{font:500 10px/12px var(--mono);color:var(--suave);letter-spacing:.05em}
+.note{max-width:900px;margin:10px auto 0;color:var(--suave);font-size:12px}.note b{color:var(--texto)}
+.center{display:flex;flex-direction:column;align-items:center}
+.dialogbox{width:560px;max-width:calc(100vw - 36px);background:var(--low);border:1px solid var(--outline-var);border-radius:12px;box-shadow:0 24px 64px rgba(0,0,0,.85)}
+.dlg-body{padding:16px;display:flex;flex-direction:column;gap:12px;max-height:640px;overflow-y:auto}
+.btn{border:0;border-radius:8px;padding:8px 14px;font-size:13px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:default}
+.pri{background:var(--cyan);color:var(--oncyan)}.sec{background:var(--surface);color:var(--texto)}.sec.hi{background:var(--high)}
+.btn.dis{opacity:.45;cursor:not-allowed}
+.panel{background:var(--surface);border-radius:8px;padding:12px 16px;display:flex;flex-direction:column;gap:8px}
+.panel p{margin:0;color:var(--suave);font-size:12px;line-height:16px}
+.hint{color:var(--suave);font-size:12px;margin:0}
+fieldset{border:1px solid var(--outline-var);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;margin:0}
+legend{font:500 10px/12px var(--mono);letter-spacing:.05em;color:var(--suave);padding:0 4px}
+.opt{display:flex;flex-direction:row;align-items:flex-start;gap:8px;cursor:pointer;font-size:12px;line-height:16px;font-weight:500;color:var(--texto)}
+.opt input{width:15px;height:15px;flex:none;margin:0;accent-color:var(--cyan);cursor:pointer}
+.opt.dis{opacity:.45;cursor:not-allowed}.opt.dis input{cursor:not-allowed}
+.box{width:15px;height:15px;flex:none;border-radius:3px;display:grid;place-items:center;margin-top:1px}
+.box.on{background:var(--cyan)}.box.part{background:var(--cyan)}
+.box.off{border:1.5px solid var(--outline);background:var(--lowest)}
+.box svg{display:block}
+.locked{opacity:.45}
+.tree{margin:0;padding-left:22px;color:var(--suave);font-size:12px;line-height:16px;list-style:none}
+.tree li{margin:0}
+.treefolder{color:var(--texto);font-weight:600}
+.treemeta{color:var(--suave);font-family:var(--mono);font-size:10px;line-height:12px;margin-left:8px}
+.treeitems{max-height:180px;overflow-y:auto;overflow-wrap:anywhere}
+.plain{color:var(--suave);font-size:12px;line-height:16px}
+.pill{display:inline-flex;align-items:center;gap:6px;font:500 10px/14px var(--mono);padding:2px 8px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
+.p-err{background:rgba(255,180,171,.13);border-color:rgba(255,180,171,.45);color:var(--erro)}
+.p-pend{background:rgba(255,211,77,.12);border-color:rgba(255,211,77,.3);color:var(--amber)}
+.prog{width:100%;height:8px;border-radius:999px;background:var(--highest);overflow:hidden}.prog i{display:block;height:100%;background:var(--cyan)}
+.mono{font-family:var(--mono);font-size:11px;color:var(--suave)}.mono.cy{color:var(--ciano)}.mono.er{color:var(--erro)}
+::-webkit-scrollbar{width:6px;height:6px}::-webkit-scrollbar-thumb{background:var(--highest);border-radius:999px}
+</style>
+</head>
+<body>
+<h1>Passo 5 — Árvore seletiva por subárvore (diálogo de sync)</h1>
+<p class="sub">Cinco estados no padrão do diálogo já especificado (560px, painel <code>--surface</code>, opções <b>12px</b> decididos em F1b). Só itens elegíveis entram na árvore (<code>upload-eligible</code> + <code>download-placeholder-eligible</code>); o resto é linha de texto. Checkbox de pasta = <b>indeterminate</b> quando parcial. Sem PNG do Stitch web (limitação na nota).</p>
+
+<p class="framecap"><span class="tag fix">A · PRÉVIA AGRUPADA</span><span>TUDO MARCADO AO ABRIR · ELEGÍVEIS EM ÁRVORE</span></p>
+<div class="center"><div class="dialogbox"><div class="dlg-body">
+  <div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0;font-size:15px;font-weight:600">Sincronizar arquivos</h3><span class="mono">✕</span></div>
+  <p class="hint" style="margin:0">Escopo: tudo</p>
+  <fieldset><legend>DIREÇÃO</legend>
+    <label class="opt"><input type="radio" name="a-dir" checked aria-hidden="true"><span>Local → nuvem</span></label>
+    <label class="opt"><input type="radio" name="a-dir" aria-hidden="true"><span>Nuvem → local</span></label></fieldset>
+  <button class="btn sec" style="width:100%">Analisar alterações</button>
+  <section class="panel" aria-live="polite">
+    <h4 style="margin:0;font-size:13.5px;font-weight:600">Prévia — nada foi alterado</h4>
+    <p>Local → nuvem · 42 ação(ões) elegível(is) · 1,4 GB estimados</p>
+    <span style="color:var(--ciano);font-size:12px">Ver itens e motivos ▾ (aberto)</span>
+    <div class="treeitems"><ul class="tree" style="padding-left:0">
+      <li><label class="opt"><span class="box on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg></span><span class="treefolder">Documentos_Fiscais</span><span class="treemeta">42 item(ns) · 1,4 GB</span></label>
+        <ul class="tree">
+          <li><label class="opt"><span class="box on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg></span><span class="treefolder">Backups</span><span class="treemeta">12 item(ns) · 412 KB</span></label>
+            <ul class="tree">
+              <li><label class="opt"><span class="box on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg></span><span>relatorio-2026.pdf · 412 KB</span></label></li>
+              <li><label class="opt"><span class="box on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg></span><span>contrato-q4.xlsx · 96 KB</span></label></li>
+            </ul></li>
+          <li><label class="opt"><span class="box on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg></span><span class="treefolder">Fiscais_2026</span><span class="treemeta">30 item(ns) · 1,4 GB</span></label>
+            <ul class="tree">
+              <li><label class="opt"><span class="box on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg></span><span>nota-fiscal-dez.pdf · 2,3 MB</span></label></li>
+            </ul></li>
+        </ul></li>
+    </ul>
+    <p class="plain" style="margin:4px 0 0">planilha/orcamento.xlsx — ignorado; estado desconhecido</p></div>
+    <p role="status">Revise a lista. Nada será alterado até selecionar a ação acima.</p>
+    <button class="btn pri" style="width:100%">Enviar 42 item(ns)</button>
+  </section>
+</div></div></div>
+<p class="note"><b>A — agrupada:</b> elegíveis viram árvore por segmentos do path (<code>buildDriveSyncSelectiveTree</code>); pasta = nome 600 <code>--texto</code> + meta mono <code>N item(ns) · bytes</code>. Tudo nasce marcado (exclusões vazias) e o CTA já conta os selecionados. Não-elegíveis são linhas de texto puro, sem checkbox, fora da contagem. A árvore rola nos 180px de <code>.drive-sync-items</code>.</p>
+
+<p class="framecap"><span class="tag fix">B · PARCIAL MARCADO</span><span>1 ITEM DESMARCADO → PASTAS EM INDETERMINATE</span></p>
+<div class="center"><div class="dialogbox"><div class="dlg-body">
+  <section class="panel" aria-live="polite" style="margin-top:44px">
+    <h4 style="margin:0;font-size:13.5px;font-weight:600">Prévia — nada foi alterado</h4>
+    <p>Local → nuvem · 42 ação(ões) elegível(is) · 1,4 GB estimados</p>
+    <div class="treeitems"><ul class="tree" style="padding-left:0">
+      <li><label class="opt"><span class="box part"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><line x1="5" y1="12" x2="19" y2="12"/></svg></span><span class="treefolder">Documentos_Fiscais</span><span class="treemeta">42 item(ns) · 1,4 GB</span></label>
+        <ul class="tree">
+          <li><label class="opt"><span class="box on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg></span><span class="treefolder">Backups</span><span class="treemeta">12 item(ns) · 412 KB</span></label></li>
+          <li><label class="opt"><span class="box part"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><line x1="5" y1="12" x2="19" y2="12"/></svg></span><span class="treefolder">Fiscais_2026</span><span class="treemeta">30 item(ns) · 1,4 GB</span></label>
+            <ul class="tree">
+              <li><label class="opt"><span class="box off"></span><span>nota-fiscal-dez.pdf · 2,3 MB</span></label></li>
+              <li><label class="opt"><span class="box on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg></span><span>declaracao-ir.pdf · 1,1 MB</span></label></li>
+            </ul></li>
+        </ul></li>
+    </ul></div>
+    <p role="status">Revise a lista. Nada será alterado até selecionar a ação acima.</p>
+    <button class="btn pri" style="width:100%">Enviar 41 item(ns)</button>
+  </section>
+</div></div></div>
+<p class="note"><b>B — parcial:</b> desmarcar 1 item põe <code>Fiscais_2026</code> e a raiz em <b>indeterminate</b> (traço ciano, não meio-check) e o CTA cai na hora para <b>41</b> (<code>_refreshDriveSyncSelectiveControls</code>). Nenhuma reanálise roda ao alternar: a seleção é só o conjunto de exclusões até o clique em Iniciar.</p>
+
+<p class="framecap"><span class="tag fix">C · PASTA TODA MARCADA</span><span>CLIQUE NA PASTA = CASCATA EM TODOS OS DESCENDENTES</span></p>
+<div class="center"><div class="dialogbox"><div class="dlg-body">
+  <section class="panel" aria-live="polite" style="margin-top:44px">
+    <h4 style="margin:0;font-size:13.5px;font-weight:600">Prévia — nada foi alterado</h4>
+    <p>Local → nuvem · 42 ação(ões) elegível(is) · 1,4 GB estimados</p>
+    <div class="treeitems"><ul class="tree" style="padding-left:0">
+      <li><label class="opt"><span class="box part"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><line x1="5" y1="12" x2="19" y2="12"/></svg></span><span class="treefolder">Documentos_Fiscais</span><span class="treemeta">42 item(ns) · 1,4 GB</span></label>
+        <ul class="tree">
+          <li><label class="opt"><span class="box off"></span><span class="treefolder">Backups</span><span class="treemeta">12 item(ns) · 412 KB</span></label>
+            <ul class="tree">
+              <li><label class="opt"><span class="box off"></span><span>relatorio-2026.pdf · 412 KB</span></label></li>
+              <li><label class="opt"><span class="box off"></span><span>contrato-q4.xlsx · 96 KB</span></label></li>
+            </ul></li>
+          <li><label class="opt"><span class="box on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg></span><span class="treefolder">Fiscais_2026</span><span class="treemeta">30 item(ns) · 1,4 GB</span></label>
+            <ul class="tree">
+              <li><label class="opt"><span class="box on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg></span><span>nota-fiscal-dez.pdf · 2,3 MB</span></label></li>
+              <li><label class="opt"><span class="box on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg></span><span>declaracao-ir.pdf · 1,1 MB</span></label></li>
+            </ul></li>
+        </ul></li>
+    </ul></div>
+    <p role="status">Revise a lista. Nada será alterado até selecionar a ação acima.</p>
+    <button class="btn pri" style="width:100%">Enviar 30 item(ns)</button>
+  </section>
+</div></div></div>
+<p class="note"><b>C — pasta toda:</b> marcar/desmarcar a pasta inclui/exclui <b>todos os descendentes elegíveis</b> de uma vez (<code>selectiveFolderPaths</code>); irmã desmarcada mantém a raiz em indeterminate e o CTA conta só <b>30</b>. Desmarcar a raiz excluída zera a seleção: CTA morre e, se forçado, a mensagem é “Nenhum item selecionado na subárvore. Marque ao menos uma pasta ou item.” (<code>files-view.ts:557</code>).</p>
+
+<p class="framecap"><span class="tag fix">D · CONFLITO NA SUBÁRVORE</span><span>CONFLITO FORA DA ÁRVORE · META E CTA SÓ CONTAM ELEGÍVEIS</span></p>
+<div class="center"><div class="dialogbox"><div class="dlg-body">
+  <section class="panel" aria-live="polite" style="margin-top:44px">
+    <h4 style="margin:0;font-size:13.5px;font-weight:600">Prévia — nada foi alterado</h4>
+    <p>Local → nuvem · 42 ação(ões) elegível(is) · 1,4 GB estimados</p>
+    <div class="treeitems"><ul class="tree" style="padding-left:0">
+      <li><label class="opt"><span class="box on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg></span><span class="treefolder">Documentos_Fiscais</span><span class="treemeta">42 item(ns) · 1,4 GB</span></label>
+        <ul class="tree">
+          <li><label class="opt"><span class="box on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg></span><span class="treefolder">Fiscais_2026</span><span class="treemeta">30 item(ns) · 1,4 GB</span></label>
+            <ul class="tree">
+              <li><label class="opt"><span class="box on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg></span><span>nota-fiscal-dez.pdf · 2,3 MB</span></label></li>
+              <li class="plain">aniversario.jpg — conflito; sem sobrescrita <span class="pill p-err">conflito</span> <span class="pill" style="background:rgba(7,233,135,.12);border-color:rgba(7,233,135,.3);color:var(--verde)">local preservado</span></li>
+            </ul></li>
+        </ul></li>
+    </ul></div>
+    <p role="status">Revise a lista. Conflitos não entram na seleção nem na contagem do botão.</p>
+    <button class="btn pri" style="width:100%">Enviar 42 item(ns)</button>
+    <p class="mono" style="margin:0">Se a regra D1 travar a publicação inteira por este conflito, vale o estado B1 de drive-sync-blocked-empty-states.html — este frame não publica por cima dele.</p>
+  </section>
+</div></div></div>
+<p class="note"><b>D — conflito dentro:</b> item <code>conflict</code> <b>nunca</b> ganha checkbox: é linha de texto com motivo (“conflito; sem sobrescrita”), fora da meta <code>N item(ns)</code> da pasta e fora do CTA. Marcar a pasta inteira não o inclui por acidente — a cascata só varre elegíveis (<code>selectiveFolderPaths</code> sobre a árvore elegível).</p>
+
+<p class="framecap"><span class="tag fix">E · JOB RODANDO — SELEÇÃO TRAVADA</span><span>PRÉVIA OCULTA · OPÇÕES E ÁRVORE MORTAS</span></p>
+<div class="center"><div class="dialogbox"><div class="dlg-body">
+  <div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0;font-size:15px;font-weight:600">Sincronizar arquivos</h3><span class="mono" style="opacity:.45">✕ travado no job</span></div>
+  <p class="hint" style="margin:0">Escopo: tudo</p>
+  <fieldset class="locked"><legend>DIREÇÃO</legend>
+    <label class="opt dis"><input type="radio" name="e-dir" checked disabled aria-hidden="true"><span>Local → nuvem</span></label>
+    <label class="opt dis"><input type="radio" name="e-dir" disabled aria-hidden="true"><span>Nuvem → local</span></label></fieldset>
+  <button class="btn sec dis" disabled style="width:100%">Analisar alterações</button>
+  <div class="locked" aria-hidden="true" style="border:1px dashed var(--outline-var);border-radius:8px;padding:10px 12px">
+    <span class="mono">árvore seletiva (oculta no job — seleção travada, checkboxes disabled)</span>
+    <ul class="tree" style="padding-left:0;margin-top:6px">
+      <li><label class="opt dis"><span class="box on"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#001f25" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg></span><span class="treefolder">Fiscais_2026</span><span class="treemeta">30 item(ns)</span></label></li>
+    </ul></div>
+  <section class="panel" aria-live="polite">
+    <h4 style="margin:0;font-size:13.5px;font-weight:600">Local → nuvem · Tudo</h4>
+    <p>Em andamento</p>
+    <div class="prog"><i style="width:71%"></i></div>
+    <p class="mono" style="margin:0">30/42 itens · 29 concluídos · 0 conflitos · 0 ignorados · 0 falhas</p>
+    <p class="mono" style="margin:0">Atual: Fiscais_2026/declaracao-ir.pdf</p>
+    <div><button class="btn sec hi">Cancelar</button></div>
+    <p class="mono" style="margin:0">Seleção congelada nos 30 validados (“Revalidando seleção…” precedeu o job quando houve exclusão).</p>
+  </section>
+</div></div></div>
+<p class="note"><b>E — travada:</b> ao iniciar, a prévia some e o job assume (<code>files-view.ts:597-602</code>); direção/hydrate/Analisar já morrem via <code>_setDriveSyncOptionsDisabled</code>. <b>Fix aberto para o Prism:</b> os inputs <code>[data-selective-folder]</code>/<code>[data-selective-path]</code> ainda não estão nesse seletor — somar os dois à trava (hoje a árvore só está inacessível porque o painel está oculto). Cancelar segue cooperativo; Esc/✕ inertes.</p>
+</body>
+</html>

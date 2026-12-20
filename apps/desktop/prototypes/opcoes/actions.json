@@ -1,0 +1,3859 @@
+{
+  "screen": "opcoes",
+  "totalControls": 35,
+  "byRole": {
+    "primaria": 10,
+    "secundaria": 16,
+    "terciaria": 7,
+    "destrutiva": 2
+  },
+  "summary": {
+    "specificationStatus": {
+      "confirmed": 22,
+      "partial": 5,
+      "inferred": 3,
+      "unknown": 0,
+      "conflict": 5
+    },
+    "testCasesAutomationStatus": {
+      "ready": 21,
+      "blocked": 5,
+      "manual": 9,
+      "not-applicable": 0
+    },
+    "totalTestCases": 35
+  },
+  "controls": [
+    {
+      "id": "button-1",
+      "label": "Atualização v1.5.0 disponível",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Atualização v1.5.0 disponível",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir popover de atualização disponível (v1.5.0) na titlebar",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Abrir popover de atualização disponível (v1.5.0) na titlebar",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Atualização v1.5.0 disponível'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Feedback visual / toast de status após conclusão",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": "Estado ocupado/desabilitado durante IPC"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'checkForUpdates' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Atualização v1.5.0 disponível",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-1",
+          "recommendedAssertions": [
+            "Elemento 'button-1' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.checkForUpdates"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=primária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/updates-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para updates-view.ts (checkForUpdates) via IPC 'checkForUpdates'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "updates-view.ts",
+        "method": "checkForUpdates",
+        "ipcChannel": "checkForUpdates"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-1",
+          "title": "Atualização v1.5.0 disponível — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "high",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Atualização v1.5.0 disponível'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Abrir popover de atualização disponível (v1.5.0) na titlebar",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-1' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-2",
+      "label": "Atualizar",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Atualizar",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Iniciar verificação/download da atualização no popover",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Iniciar verificação/download da atualização no popover",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Atualizar'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Feedback visual / toast de status após conclusão",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": "Estado ocupado/desabilitado durante IPC"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'checkForUpdates' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Atualizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-2",
+          "recommendedAssertions": [
+            "Elemento 'button-2' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.checkForUpdates"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=primária, estado=oculto)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/updates-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para updates-view.ts (checkForUpdates) via IPC 'checkForUpdates'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "updates-view.ts",
+        "method": "checkForUpdates",
+        "ipcChannel": "checkForUpdates"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-2",
+          "title": "Atualizar — validar visibilidade condicional",
+          "type": "functional",
+          "priority": "high",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Atualizar'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Iniciar verificação/download da atualização no popover",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-2' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "manual",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-3",
+      "label": "Depois",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Depois",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Fechar popover de atualização e adiar",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Fechar popover de atualização e adiar",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Depois'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Depois",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-3",
+          "recommendedAssertions": [
+            "Elemento 'button-3' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=oculto)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/updates-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para updates-view.ts (closePopover)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "updates-view.ts",
+        "method": "closePopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-3",
+          "title": "Depois — validar visibilidade condicional",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Depois'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Fechar popover de atualização e adiar",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-3' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "manual",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-4",
+      "label": "Reiniciar agora",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Reiniciar agora",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Reiniciar aplicativo para instalar atualização baixada",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Reiniciar aplicativo para instalar atualização baixada",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Reiniciar agora'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'installUpdate' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Reiniciar agora",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-4",
+          "recommendedAssertions": [
+            "Elemento 'button-4' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.installUpdate"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=oculto)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/updates-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para updates-view.ts (installUpdate) via IPC 'installUpdate'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "updates-view.ts",
+        "method": "installUpdate",
+        "ipcChannel": "installUpdate"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-4",
+          "title": "Reiniciar agora — validar visibilidade condicional",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Reiniciar agora'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Reiniciar aplicativo para instalar atualização baixada",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-4' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "manual",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-5",
+      "label": "Minimizar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Minimizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Minimizar janela principal do TeleVault",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Minimizar janela principal do TeleVault",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Minimizar'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'winMinimize' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Minimizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-5",
+          "recommendedAssertions": [
+            "Elemento 'button-5' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.winMinimize"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/app.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para app.ts (winMinimize) via IPC 'winMinimize'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "app.ts",
+        "method": "winMinimize",
+        "ipcChannel": "winMinimize"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-5",
+          "title": "Minimizar — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Minimizar'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Minimizar janela principal do TeleVault",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-5' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-6",
+      "label": "Maximizar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Maximizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar maximizar/restaurar janela principal",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Alternar maximizar/restaurar janela principal",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Maximizar'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'winMaximize' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Maximizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-6",
+          "recommendedAssertions": [
+            "Elemento 'button-6' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.winMaximize"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/app.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para app.ts (winMaximize) via IPC 'winMaximize'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "app.ts",
+        "method": "winMaximize",
+        "ipcChannel": "winMaximize"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-6",
+          "title": "Maximizar — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Maximizar'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Alternar maximizar/restaurar janela principal",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-6' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-7",
+      "label": "Fechar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Fechar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Fechar janela (ou recolher para bandeja conforme opção)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Fechar janela (ou recolher para bandeja conforme opção)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Fechar'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'winClose' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Fechar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-7",
+          "recommendedAssertions": [
+            "Elemento 'button-7' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.winClose"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/app.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para app.ts (winClose) via IPC 'winClose'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "app.ts",
+        "method": "winClose",
+        "ipcChannel": "winClose"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-7",
+          "title": "Fechar — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Fechar'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Fechar janela (ou recolher para bandeja conforme opção)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-7' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-8",
+      "label": "Unidade⌘1",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Unidade⌘1",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para tela Unidade (⌘1)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Navegar para tela Unidade (⌘1)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Unidade⌘1'"
+        ],
+        "navigation": "Navega para destino 'Unidade⌘1'",
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Unidade⌘1",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "a-8",
+          "recommendedAssertions": [
+            "Elemento 'a-8' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (link, papel=terciária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/app.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para app.ts (showScreen)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "app.ts",
+        "method": "showScreen",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-a-8",
+          "title": "Unidade⌘1 — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Unidade⌘1'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Navegar para tela Unidade (⌘1)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'a-8' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-9",
+      "label": "Arquivos no Drive⌘2",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Arquivos no Drive⌘2",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para tela Arquivos no Drive",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Navegar para tela Arquivos no Drive",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Arquivos no Drive⌘2'"
+        ],
+        "navigation": "Navega para destino 'Arquivos no Drive⌘2'",
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Arquivos no Drive⌘2",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "a-9",
+          "recommendedAssertions": [
+            "Elemento 'a-9' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (link, papel=terciária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/app.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para app.ts (showScreen)"
+        }
+      ],
+      "ambiguities": [
+        "Protótipo Stitch exibe atalho ⌘2 para Arquivos no Drive; produção (renderer/index.html) atribui ⌘2 para Sincronizar e não define atalho para Arquivos."
+      ],
+      "productionMapping": {
+        "module": "app.ts",
+        "method": "showScreen",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-a-9",
+          "title": "Arquivos no Drive⌘2 — validar acionamento e feedback",
+          "type": "regression",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Arquivos no Drive⌘2'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Navegar para tela Arquivos no Drive",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'a-9' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-10",
+      "label": "Transferências⌘3",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Transferências⌘3",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para tela Transferências",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Navegar para tela Transferências",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Transferências⌘3'"
+        ],
+        "navigation": "Navega para destino 'Transferências⌘3'",
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Transferências⌘3",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "a-10",
+          "recommendedAssertions": [
+            "Elemento 'a-10' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (link, papel=terciária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/app.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para app.ts (showScreen)"
+        }
+      ],
+      "ambiguities": [
+        "Protótipo Stitch exibe atalho ⌘3 para Transferências; produção não define atalho ⌘3 na sidebar."
+      ],
+      "productionMapping": {
+        "module": "app.ts",
+        "method": "showScreen",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-a-10",
+          "title": "Transferências⌘3 — validar acionamento e feedback",
+          "type": "regression",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Transferências⌘3'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Navegar para tela Transferências",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'a-10' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-11",
+      "label": "Sincronizar⌘4",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Sincronizar⌘4",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para tela Sincronizar",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Navegar para tela Sincronizar",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Sincronizar⌘4'"
+        ],
+        "navigation": "Navega para destino 'Sincronizar⌘4'",
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Sincronizar⌘4",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "a-11",
+          "recommendedAssertions": [
+            "Elemento 'a-11' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (link, papel=terciária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/app.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para app.ts (showScreen)"
+        }
+      ],
+      "ambiguities": [
+        "Protótipo Stitch exibe ⌘4 para Sincronizar; produção usa ⌘2."
+      ],
+      "productionMapping": {
+        "module": "app.ts",
+        "method": "showScreen",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-a-11",
+          "title": "Sincronizar⌘4 — validar acionamento e feedback",
+          "type": "regression",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Sincronizar⌘4'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Navegar para tela Sincronizar",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'a-11' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-12",
+      "label": "Opções⌘5",
+      "tipo": "link",
+      "papel": "primária",
+      "acao": "Acionar Opções⌘5",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para tela Opções",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Navegar para tela Opções",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Opções⌘5'"
+        ],
+        "navigation": "Navega para destino 'Opções⌘5'",
+        "feedback": {
+          "type": "toast",
+          "success": "Feedback visual / toast de status após conclusão",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": "Estado ocupado/desabilitado durante IPC"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Opções⌘5",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "a-12",
+          "recommendedAssertions": [
+            "Elemento 'a-12' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (link, papel=primária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/app.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para app.ts (showScreen)"
+        }
+      ],
+      "ambiguities": [
+        "Protótipo Stitch inclui Opções na sidebar com ⌘5; produção abre Opções pelo menu do perfil e usa ⌘5 para Auditoria."
+      ],
+      "productionMapping": {
+        "module": "app.ts",
+        "method": "showScreen",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-a-12",
+          "title": "Opções⌘5 — validar acionamento e feedback",
+          "type": "regression",
+          "priority": "high",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Opções⌘5'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Navegar para tela Opções",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'a-12' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-13",
+      "label": "Registro⌘6",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Registro⌘6",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para tela Registro",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Navegar para tela Registro",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Registro⌘6'"
+        ],
+        "navigation": "Navega para destino 'Registro⌘6'",
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Registro⌘6",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "a-13",
+          "recommendedAssertions": [
+            "Elemento 'a-13' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "conflict",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (link, papel=terciária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/app.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para app.ts (showScreen)"
+        }
+      ],
+      "ambiguities": [
+        "Protótipo Stitch exibe ⌘6 para Registro; produção usa ⌘4 e inclui Auditoria (⌘5)."
+      ],
+      "productionMapping": {
+        "module": "app.ts",
+        "method": "showScreen",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-a-13",
+          "title": "Registro⌘6 — validar acionamento e feedback",
+          "type": "regression",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Registro⌘6'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Navegar para tela Registro",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'a-13' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-14",
+      "label": "Abrir Transferências",
+      "tipo": "link",
+      "papel": "primária",
+      "acao": "Acionar Abrir Transferências",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Exibir o resumo de throughput de upload e navegar para Transferências.",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Quando visível, o card de upload navega para a tela Transferências ao clicar ou pressionar Enter/Espaço; a velocidade agregada continua sendo atualizada.",
+        "stateChanges": [
+          "Navegação para a tela transferencias"
+        ],
+        "navigation": {
+          "targetScreen": "transferencias"
+        },
+        "feedback": {
+          "type": "toast",
+          "success": "Feedback visual / toast de status após conclusão",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": "Estado ocupado/desabilitado durante IPC"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Abrir Transferências",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível; ativa com Enter ou Espaço"
+        },
+        "testability": {
+          "automationId": "#sidebarUploadCard",
+          "recommendedAssertions": [
+            "Card visível durante upload ativo",
+            "Clique e Enter/Espaço navegam para Transferências"
+          ],
+          "requiredMocks": [
+            "state.activity"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (link, papel=primária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/app.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para app.ts (showScreen)"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts",
+          "type": "PRODUCTION",
+          "description": "#sidebarUploadCard recebe handlers de click e teclado e aciona a navegação para Transferências."
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView.bind",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-a-14",
+          "title": "Abrir Transferências pelo card de throughput",
+          "type": "functional",
+          "priority": "high",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Exibir o card com upload ativo",
+            "Clicar no card ou acioná-lo por teclado"
+          ],
+          "expectedResults": [
+            "A tela Transferências é ativada"
+          ],
+          "assertions": [
+            "A navegação ativa o item transferencias"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-15",
+      "label": "Opções da conta",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Opções da conta",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Abrir Opções da conta a partir do menu do perfil",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Abrir Opções da conta a partir do menu do perfil",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Opções da conta'"
+        ],
+        "navigation": "Navega para destino 'Opções da conta'",
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Opções da conta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "a-15",
+          "recommendedAssertions": [
+            "Elemento 'a-15' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (link, papel=terciária, estado=oculto)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/app.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para app.ts (showScreen)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "app.ts",
+        "method": "showScreen",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-a-15",
+          "title": "Opções da conta — validar visibilidade condicional",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Opções da conta'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Abrir Opções da conta a partir do menu do perfil",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'a-15' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "manual",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-16",
+      "label": "Bloquear cofre agora",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Bloquear cofre agora",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Bloquear cofre imediatamente pelo menu do perfil",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Bloquear cofre imediatamente pelo menu do perfil",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Bloquear cofre agora'"
+        ],
+        "navigation": "Navega para destino 'Bloquear cofre agora'",
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'vaultBloquear' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Bloquear cofre agora",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "a-16",
+          "recommendedAssertions": [
+            "Elemento 'a-16' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.vaultBloquear"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (link, papel=terciária, estado=oculto)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/vault-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para vault-view.ts (lockVault) via IPC 'vaultBloquear'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "vault-view.ts",
+        "method": "lockVault",
+        "ipcChannel": "vaultBloquear"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-a-16",
+          "title": "Bloquear cofre agora — validar visibilidade condicional",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Bloquear cofre agora'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Bloquear cofre imediatamente pelo menu do perfil",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'a-16' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "manual",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/vault-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-17",
+      "label": "Sair da conta",
+      "tipo": "link",
+      "papel": "destrutiva",
+      "acao": "Acionar Sair da conta",
+      "estado": "oculto",
+      "confirmacao": "Diálogo de confirmação antes de executar ação destrutiva",
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Encerrar sessão Telegram e desmontar unidade",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Encerrar sessão Telegram e desmontar unidade",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Sair da conta'"
+        ],
+        "navigation": "Navega para destino 'Sair da conta'",
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": true,
+          "message": "Diálogo de confirmação antes de executar ação destrutiva",
+          "confirmAction": "Confirmar",
+          "cancelAction": "Cancelar"
+        },
+        "sideEffects": [
+          "Invoca IPC 'sair' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Sair da conta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "a-17",
+          "recommendedAssertions": [
+            "Elemento 'a-17' presente no DOM com papel 'destrutiva'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.sair"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (link, papel=destrutiva, estado=oculto)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/options-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para options-view.ts (_logout) via IPC 'sair'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "options-view.ts",
+        "method": "_logout",
+        "ipcChannel": "sair"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-a-17",
+          "title": "Sair da conta — validar visibilidade condicional",
+          "type": "safety",
+          "priority": "high",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Sair da conta'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Encerrar sessão Telegram e desmontar unidade",
+            "Exibe confirmação antes de concluir"
+          ],
+          "assertions": [
+            "Elemento 'a-17' presente no DOM com papel 'destrutiva'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "manual",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/options-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-18",
+      "label": "Opções do perfil",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Opções do perfil",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir/fechar popover de opções do perfil na sidebar",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Abrir/fechar popover de opções do perfil na sidebar",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Opções do perfil'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Opções do perfil",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-18",
+          "recommendedAssertions": [
+            "Elemento 'button-18' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/app.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para app.ts (toggleProfilePopover)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "app.ts",
+        "method": "toggleProfilePopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-18",
+          "title": "Opções do perfil — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Opções do perfil'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Abrir/fechar popover de opções do perfil na sidebar",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-18' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-19",
+      "label": "[button-19]",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar [button-19]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Controle de ação/toggle sem texto acessível no protótipo Stitch (opções)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Controle de ação/toggle sem texto acessível no protótipo Stitch (opções)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[button-19]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Feedback visual / toast de status após conclusão",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": "Estado ocupado/desabilitado durante IPC"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "[button-19]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-19",
+          "recommendedAssertions": [
+            "aria-label ou texto visível definido antes de automação E2E"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "inferred",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=primária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Botão sem label textual ou aria-label no HTML exportado do Stitch; função exata requer inspeção visual/design."
+      ],
+      "productionMapping": {
+        "status": "unresolved",
+        "rationale": "Controle sem nome acessível e com semântica inferida; não é seguro associá-lo a um handler sem identificar sua finalidade.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-19",
+          "title": "Auditar finalidade e acessibilidade de 'button-19'",
+          "type": "accessibility",
+          "priority": "low",
+          "preconditions": [
+            "Protótipo 'opcoes' aberto"
+          ],
+          "steps": [
+            "Inspecionar elemento 'button-19' no DOM e screenshot"
+          ],
+          "expectedResults": [
+            "Definir aria-label e confirmar se o controle permanece na produção"
+          ],
+          "assertions": [
+            "aria-label ou texto visível definido antes de automação E2E"
+          ],
+          "automationStatus": "manual",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-20",
+      "label": "[button-20]",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar [button-20]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Controle de ação/toggle sem texto acessível no protótipo Stitch (opções)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Controle de ação/toggle sem texto acessível no protótipo Stitch (opções)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[button-20]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "[button-20]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-20",
+          "recommendedAssertions": [
+            "aria-label ou texto visível definido antes de automação E2E"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "inferred",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Botão sem label textual ou aria-label no HTML exportado do Stitch; função exata requer inspeção visual/design."
+      ],
+      "productionMapping": {
+        "status": "unresolved",
+        "rationale": "Controle sem nome acessível e com semântica inferida; não é seguro associá-lo a um handler sem identificar sua finalidade.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-20",
+          "title": "Auditar finalidade e acessibilidade de 'button-20'",
+          "type": "accessibility",
+          "priority": "low",
+          "preconditions": [
+            "Protótipo 'opcoes' aberto"
+          ],
+          "steps": [
+            "Inspecionar elemento 'button-20' no DOM e screenshot"
+          ],
+          "expectedResults": [
+            "Definir aria-label e confirmar se o controle permanece na produção"
+          ],
+          "assertions": [
+            "aria-label ou texto visível definido antes de automação E2E"
+          ],
+          "automationStatus": "manual",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-21",
+      "label": "[button-21]",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar [button-21]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Controle de ação/toggle sem texto acessível no protótipo Stitch (opções)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Controle de ação/toggle sem texto acessível no protótipo Stitch (opções)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[button-21]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Feedback visual / toast de status após conclusão",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": "Estado ocupado/desabilitado durante IPC"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "[button-21]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-21",
+          "recommendedAssertions": [
+            "aria-label ou texto visível definido antes de automação E2E"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "inferred",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=primária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Botão sem label textual ou aria-label no HTML exportado do Stitch; função exata requer inspeção visual/design."
+      ],
+      "productionMapping": {
+        "status": "unresolved",
+        "rationale": "Controle sem nome acessível e com semântica inferida; não é seguro associá-lo a um handler sem identificar sua finalidade.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-21",
+          "title": "Auditar finalidade e acessibilidade de 'button-21'",
+          "type": "accessibility",
+          "priority": "low",
+          "preconditions": [
+            "Protótipo 'opcoes' aberto"
+          ],
+          "steps": [
+            "Inspecionar elemento 'button-21' no DOM e screenshot"
+          ],
+          "expectedResults": [
+            "Definir aria-label e confirmar se o controle permanece na produção"
+          ],
+          "assertions": [
+            "aria-label ou texto visível definido antes de automação E2E"
+          ],
+          "automationStatus": "manual",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-22",
+      "label": "▲",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar ▲",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Incrementar valor numérico de tuning (stepper ▲)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Incrementar valor numérico de tuning (stepper ▲)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '▲'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Feedback visual / toast de status após conclusão",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": "Estado ocupado/desabilitado durante IPC"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'salvarOpcoes' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "▲",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-22",
+          "recommendedAssertions": [
+            "Elemento 'button-22' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.salvarOpcoes"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=primária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/options-tuning.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para options-tuning.ts (_readTuning) via IPC 'salvarOpcoes'"
+        }
+      ],
+      "ambiguities": [
+        "Stepper visual do protótipo Stitch; produção usa inputs/selects em options-tuning.ts."
+      ],
+      "productionMapping": {
+        "module": "options-tuning.ts",
+        "method": "_readTuning",
+        "ipcChannel": "salvarOpcoes"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-22",
+          "title": "▲ — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "high",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '▲'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Incrementar valor numérico de tuning (stepper ▲)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-22' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/options-tuning.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-23",
+      "label": "▼",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar ▼",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Decrementar valor numérico de tuning (stepper ▼)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Decrementar valor numérico de tuning (stepper ▼)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '▼'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Feedback visual / toast de status após conclusão",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": "Estado ocupado/desabilitado durante IPC"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'salvarOpcoes' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "▼",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-23",
+          "recommendedAssertions": [
+            "Elemento 'button-23' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.salvarOpcoes"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=primária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/options-tuning.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para options-tuning.ts (_readTuning) via IPC 'salvarOpcoes'"
+        }
+      ],
+      "ambiguities": [
+        "Stepper visual do protótipo Stitch; produção usa inputs/selects em options-tuning.ts."
+      ],
+      "productionMapping": {
+        "module": "options-tuning.ts",
+        "method": "_readTuning",
+        "ipcChannel": "salvarOpcoes"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-23",
+          "title": "▼ — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "high",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '▼'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Decrementar valor numérico de tuning (stepper ▼)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-23' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/options-tuning.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-24",
+      "label": "Limpar cache de carregamento 512 MB",
+      "tipo": "botão",
+      "papel": "destrutiva",
+      "acao": "Acionar Limpar cache de carregamento 512 MB",
+      "estado": "habilitado",
+      "confirmacao": "Diálogo de confirmação antes de executar ação destrutiva",
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Limpar cache local de carregamento/NVMe (512 MB)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Limpar cache local de carregamento/NVMe (512 MB)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Limpar cache de carregamento 512 MB'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": true,
+          "message": "Diálogo de confirmação antes de executar ação destrutiva",
+          "confirmAction": "Confirmar",
+          "cancelAction": "Cancelar"
+        },
+        "sideEffects": [
+          "Invoca IPC 'nvmeCacheClear' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Limpar cache de carregamento 512 MB",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-24",
+          "recommendedAssertions": [
+            "Elemento 'button-24' presente no DOM com papel 'destrutiva'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.nvmeCacheClear"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=destrutiva, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para files-view.ts (clearNvmeCache) via IPC 'nvmeCacheClear'"
+        }
+      ],
+      "ambiguities": [
+        "Protótipo exibe botão dedicado na tela Opções; produção expõe canal nvmeCacheClear / limparPrevias."
+      ],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "clearNvmeCache",
+        "ipcChannel": "nvmeCacheClear"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-24",
+          "title": "Limpar cache de carregamento 512 MB — validar acionamento e feedback",
+          "type": "safety",
+          "priority": "high",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Limpar cache de carregamento 512 MB'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Limpar cache local de carregamento/NVMe (512 MB)",
+            "Exibe confirmação antes de concluir"
+          ],
+          "assertions": [
+            "Elemento 'button-24' presente no DOM com papel 'destrutiva'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-25",
+      "label": "Salvar alterações",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Salvar alterações",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Persistir preferências e parâmetros de tuning alterados",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Persistir preferências e parâmetros de tuning alterados",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Salvar alterações'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Feedback visual / toast de status após conclusão",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": "Estado ocupado/desabilitado durante IPC"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'salvarOpcoes' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Salvar alterações",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-25",
+          "recommendedAssertions": [
+            "Elemento 'button-25' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.salvarOpcoes"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=primária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/options-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para options-view.ts (saveCurrent) via IPC 'salvarOpcoes'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "options-view.ts",
+        "method": "saveCurrent",
+        "ipcChannel": "salvarOpcoes"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-25",
+          "title": "Salvar alterações — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "high",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Salvar alterações'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Persistir preferências e parâmetros de tuning alterados",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-25' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/options-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-26",
+      "label": "Bloquear agora",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Bloquear agora",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Bloquear cofre criptografado imediatamente",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Bloquear cofre criptografado imediatamente",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Bloquear agora'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'vaultBloquear' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Bloquear agora",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-26",
+          "recommendedAssertions": [
+            "Elemento 'button-26' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.vaultBloquear"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/vault-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para vault-view.ts (lockVault) via IPC 'vaultBloquear'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "vault-view.ts",
+        "method": "lockVault",
+        "ipcChannel": "vaultBloquear"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-26",
+          "title": "Bloquear agora — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Bloquear agora'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Bloquear cofre criptografado imediatamente",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-26' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/vault-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-27",
+      "label": "[input-27]",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar [input-27]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Campo de senha mestra atual (sem label explícito no DOM Stitch)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Campo de senha mestra atual (sem label explícito no DOM Stitch)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a '[input-27]'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'vaultTrocarSenha' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "[input-27]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-27",
+          "recommendedAssertions": [
+            "Elemento 'input-27' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.vaultTrocarSenha"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "partial",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/vault-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para vault-view.ts (changePassword) via IPC 'vaultTrocarSenha'"
+        }
+      ],
+      "ambiguities": [
+        "Input sem placeholder/label associado no DOM Stitch; inferido como senha atual antes dos campos de nova senha."
+      ],
+      "productionMapping": {
+        "module": "vault-view.ts",
+        "method": "changePassword",
+        "ipcChannel": "vaultTrocarSenha"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-input-27",
+          "title": "[input-27] — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle '[input-27]'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Campo de senha mestra atual (sem label explícito no DOM Stitch)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-27' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/vault-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-28",
+      "label": "Digite uma frase-passe forte...",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Digite uma frase-passe forte...",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Inserir nova senha mestra do cofre",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Inserir nova senha mestra do cofre",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Digite uma frase-passe forte...'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'vaultTrocarSenha' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Digite uma frase-passe forte...",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-28",
+          "recommendedAssertions": [
+            "Elemento 'input-28' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.vaultTrocarSenha"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/vault-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para vault-view.ts (changePassword) via IPC 'vaultTrocarSenha'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "vault-view.ts",
+        "method": "changePassword",
+        "ipcChannel": "vaultTrocarSenha"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-input-28",
+          "title": "Digite uma frase-passe forte... — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Digite uma frase-passe forte...'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Inserir nova senha mestra do cofre",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-28' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/vault-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-29",
+      "label": "Repita a nova senha mestra...",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Repita a nova senha mestra...",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Confirmar nova senha mestra do cofre",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Confirmar nova senha mestra do cofre",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Repita a nova senha mestra...'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'vaultTrocarSenha' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Repita a nova senha mestra...",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-29",
+          "recommendedAssertions": [
+            "Elemento 'input-29' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.vaultTrocarSenha"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/vault-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para vault-view.ts (changePassword) via IPC 'vaultTrocarSenha'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "vault-view.ts",
+        "method": "changePassword",
+        "ipcChannel": "vaultTrocarSenha"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-input-29",
+          "title": "Repita a nova senha mestra... — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Repita a nova senha mestra...'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Confirmar nova senha mestra do cofre",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-29' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/vault-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-30",
+      "label": "Atualizar senha mestra",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Atualizar senha mestra",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Executar troca da senha mestra do cofre",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Executar troca da senha mestra do cofre",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Atualizar senha mestra'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'vaultTrocarSenha' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Atualizar senha mestra",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-30",
+          "recommendedAssertions": [
+            "Elemento 'button-30' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.vaultTrocarSenha"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/vault-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para vault-view.ts (changePassword) via IPC 'vaultTrocarSenha'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "vault-view.ts",
+        "method": "changePassword",
+        "ipcChannel": "vaultTrocarSenha"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-30",
+          "title": "Atualizar senha mestra — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Atualizar senha mestra'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Executar troca da senha mestra do cofre",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-30' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/vault-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-31",
+      "label": "Exportar (.tvkey)",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Exportar (.tvkey)",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Exportar arquivo de chave cifrado (.tvkey)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Exportar arquivo de chave cifrado (.tvkey)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Exportar (.tvkey)'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Feedback visual / toast de status após conclusão",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'vaultExportarChave' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Exportar (.tvkey)",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-31",
+          "recommendedAssertions": [
+            "Elemento 'button-31' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.vaultExportarChave"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/vault-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para vault-view.ts (exportKey) via IPC 'vaultExportarChave'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "vault-view.ts",
+        "method": "exportKey",
+        "ipcChannel": "vaultExportarChave"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-31",
+          "title": "Exportar (.tvkey) — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Exportar (.tvkey)'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Exportar arquivo de chave cifrado (.tvkey)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-31' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/vault-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-32",
+      "label": "Importar chave",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Importar chave",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Importar arquivo de chave cifrado (.tvkey)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Importar arquivo de chave cifrado (.tvkey)",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Importar chave'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'vaultImportarChave' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Importar chave",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-32",
+          "recommendedAssertions": [
+            "Elemento 'button-32' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.vaultImportarChave"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/vault-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para vault-view.ts (importKey) via IPC 'vaultImportarChave'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "vault-view.ts",
+        "method": "importKey",
+        "ipcChannel": "vaultImportarChave"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-32",
+          "title": "Importar chave — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Importar chave'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Importar arquivo de chave cifrado (.tvkey)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-32' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/vault-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-33",
+      "label": "Salvar índice no Telegram SQLite.enc",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Salvar índice no Telegram SQLite.enc",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Salvar backup do índice cifrado (SQLite.enc) no Telegram",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Salvar backup do índice cifrado (SQLite.enc) no Telegram",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Salvar índice no Telegram SQLite.enc'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Feedback visual / toast de status após conclusão",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": "Estado ocupado/desabilitado durante IPC"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'backup' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Salvar índice no Telegram SQLite.enc",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-33",
+          "recommendedAssertions": [
+            "Elemento 'button-33' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.backup"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=primária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/options-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para options-view.ts (backup) via IPC 'backup'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "options-view.ts",
+        "method": "backup",
+        "ipcChannel": "backup"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-33",
+          "title": "Salvar índice no Telegram SQLite.enc — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "high",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Salvar índice no Telegram SQLite.enc'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Salvar backup do índice cifrado (SQLite.enc) no Telegram",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-33' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/options-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-34",
+      "label": "Abrir pasta de dados %APPDATA%",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Abrir pasta de dados %APPDATA%",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir pasta de dados local (%APPDATA%) no Explorer",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Abrir pasta de dados local (%APPDATA%) no Explorer",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Abrir pasta de dados %APPDATA%'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'abrirDados' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Abrir pasta de dados %APPDATA%",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-34",
+          "recommendedAssertions": [
+            "Elemento 'button-34' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.abrirDados"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/options-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para options-view.ts (openDataDir) via IPC 'abrirDados'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "options-view.ts",
+        "method": "openDataDir",
+        "ipcChannel": "abrirDados"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-34",
+          "title": "Abrir pasta de dados %APPDATA% — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Abrir pasta de dados %APPDATA%'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Abrir pasta de dados local (%APPDATA%) no Explorer",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-34' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/options-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-35",
+      "label": "Desconecta e desmonta a unidade T:\\",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Desconecta e desmonta a unidade T:\\",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Desconectar conta Telegram e desmontar unidade T:\\",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Desconectar conta Telegram e desmontar unidade T:\\",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Desconecta e desmonta a unidade T:\\'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'sair' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Desconecta e desmonta a unidade T:\\",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-35",
+          "recommendedAssertions": [
+            "Elemento 'button-35' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.sair"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/opcoes/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/options-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para options-view.ts (_logout) via IPC 'sair'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "options-view.ts",
+        "method": "_logout",
+        "ipcChannel": "sair"
+      },
+      "testCases": [
+        {
+          "id": "TC-opcoes-button-35",
+          "title": "Desconecta e desmonta a unidade T:\\ — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'opcoes' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Desconecta e desmonta a unidade T:\\'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Desconectar conta Telegram e desmontar unidade T:\\",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-35' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/opcoes/index.html",
+            "apps/desktop/renderer/modules/options-view.ts"
+          ]
+        }
+      ]
+    }
+  ]
+}

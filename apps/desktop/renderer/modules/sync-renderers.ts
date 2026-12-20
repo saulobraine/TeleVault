@@ -75,6 +75,7 @@ namespace TeleVaultUI {
     folder: FolderInfo,
     onOpenDrive: () => void,
     onReactivate: (button: HTMLElement, key: string) => void,
+    onDetails: (folder: FolderInfo) => void,
   ): HTMLElement {
     const card = document.createElement('div');
     card.className = 'folder-card';
@@ -121,7 +122,7 @@ namespace TeleVaultUI {
     if (!folder.off || folder.apagado) {
       actions.append(
         buildSmallIconBtn('Abrir pasta no Windows', Icons.folder('ico-15'), onOpenDrive),
-        buildSmallIconBtn('Detalhes do canal', Icons.moreVert('ico-15')),
+        buildSmallIconBtn('Detalhes do canal', Icons.moreVert('ico-15'), () => onDetails(folder)),
       );
     }
 
