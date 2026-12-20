@@ -756,6 +756,43 @@ test('cancelamento durante o backoff interrompe a espera e faz rollback', async 
   assert.equal(checkpointStore.records.size, 0);
 });
 
+test('cancelamento durante a leitura impede o envio da parte que ainda nao foi lida', async () => {
+  const controller = new AbortController();
+  let releaseSecondRead;
+  let secondReadStarted;
+  const secondReadGate = new Promise((resolve) => { releaseSecondRead = resolve; });
+  const secondReadStartedGate = new Promise((resolve) => { secondReadStarted = resolve; });
+  const reader = {
+    reads: [],
+    async readPart(plan) {
+      this.reads.push(plan.partIndex);
+      if (plan.partIndex === 1) {
+        secondReadStarted();
+        await secondReadGate;
+      }
+      return Buffer.alloc(plan.encSize, plan.partIndex);
+    },
+  };
+  const sender = new FakeSender();
+  const checkpointStore = new MemoryCheckpointStore();
+  const deleter = new FakeDeleter();
+  const { core } = makeCore({ reader, sender, checkpointStore, deleter });
+
+  const upload = core.uploadFile(baseRequest({ signal: controller.signal }));
+  await secondReadStartedGate;
+  controller.abort();
+  releaseSecondRead();
+
+  await assert.rejects(
+    () => upload,
+    (error) => error instanceof UploadCancelledError && error.code === 'ECONNABORTED',
+  );
+  assert.deepEqual(reader.reads, [0, 1]);
+  assert.deepEqual(sender.successes.map((part) => part.partIndex), [0]);
+  assert.deepEqual(deleter.deleted, [5000]);
+  assert.equal(checkpointStore.records.size, 0);
+});
+
 test('checkpoint com tamanho divergente nao e aceito como retomada', async () => {
   const checkpointStore = new MemoryCheckpointStore();
   checkpointStore.records.set('/pasta/arquivo.bin', {

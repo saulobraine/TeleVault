@@ -610,12 +610,13 @@ export class UploadCore {
   }
 
   private async sendPlanOnce(state: UploadRunState, plan: UploadPartPlan): Promise<CompletedPart> {
-    if (state.streaming) return this.sendPlanOnceStreaming(plan);
-    return this.sendPlanOnceBytes(plan);
+    if (state.streaming) return this.sendPlanOnceStreaming(state, plan);
+    return this.sendPlanOnceBytes(state, plan);
   }
 
-  private async sendPlanOnceBytes(plan: UploadPartPlan): Promise<CompletedPart> {
+  private async sendPlanOnceBytes(state: UploadRunState, plan: UploadPartPlan): Promise<CompletedPart> {
     const payload = await this.reader!.readPart(plan);
+    if (this.isAborted(state)) throw new UploadCancelledError([]);
     if (!payload || typeof payload.byteLength !== 'number' || payload.byteLength !== plan.encSize) {
       const actualSize = payload && typeof payload.byteLength === 'number' ? payload.byteLength : 'nada';
       throw nonRetryableError(
@@ -631,9 +632,10 @@ export class UploadCore {
     return { partIndex: plan.partIndex, msgId, plainSize: plan.plainSize, encSize: plan.encSize };
   }
 
-  private async sendPlanOnceStreaming(plan: UploadPartPlan): Promise<CompletedPart> {
+  private async sendPlanOnceStreaming(state: UploadRunState, plan: UploadPartPlan): Promise<CompletedPart> {
     const payload = await this.streamReader!.openPart(plan);
     try {
+      if (this.isAborted(state)) throw new UploadCancelledError([]);
       if (!payload || typeof payload.byteLength !== 'number' || payload.byteLength !== plan.encSize) {
         const declaredSize = payload && typeof payload.byteLength === 'number' ? payload.byteLength : 'nada';
         throw nonRetryableError(
