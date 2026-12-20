@@ -2,8 +2,8 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `2f2be63` (E2E multiprocesso, gates de validação e auditoria runtime atualizados)
-Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/FreeBSD implementados, ainda sem runner nativo. Nesta rodada, crash-window queue 2/2, pre-journal 3/3, publicação + CAS 18/18 e E2E de crash entre commit do índice e remoção do checkpoint 1/1 passaram. Suíte padrão terminou com exit 0 (saída truncada antes do resumo); `test:rclone` passou com 1.837 PASS / 0 FAIL / 2 SKIP (97,3s) após uma primeira tentativa exit 1 sem diagnóstico preservado na saída truncada. `npm run check`, `npm run compile` e QA estático (17 PASS / 0 FAIL / 1 N/A) passaram. Validação remota Telegram segue pendente.
+HEAD de referência: `4890ed6` (E2E multiprocesso e runner rclone atualizados; validação adicional WSL2/Node 22 registrada nesta rodada)
+Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/WSL2 + Node 22 passou nos testes focados de lock/crash; runner Linux nativo/CI e FreeBSD ainda pendentes. Nesta rodada, crash-window queue 2/2, pre-journal 3/3, publicação + CAS 18/18 e E2E de crash entre commit do índice e remoção do checkpoint 1/1 passaram. Suíte padrão terminou com exit 0 (saída truncada antes do resumo); `test:rclone` passou com 1.837 PASS / 0 FAIL / 2 SKIP (97,3s) após uma primeira tentativa exit 1 sem diagnóstico preservado na saída truncada. `npm run check`, `npm run compile` e QA estático (17 PASS / 0 FAIL / 1 N/A) passaram. Validação remota Telegram segue pendente.
 
 ## Objetivo
 
@@ -247,3 +247,15 @@ A alteração reforça a regra de segurança: sem testemunha durável das partes
 - [ ] Telegram real/isolado para prova de deduplicação remota; Linux/FreeBSD nativos; Node 22/24; E2E CFAPI isolado permanecem pendentes.
 
 Resultado: a lacuna E2E local de crash foi fechada com um processo filho real e armazenamento persistente, sem adicionar hook de produção. O teste valida a fronteira de durabilidade no Windows; não prova deduplicação remota do Telegram nem substitui os gates de outras plataformas. Sem push/merge.
+
+## Atualização — 20/12/2026 (validação Linux/WSL2 com Node 22)
+
+- [x] Ambiente Linux WSL2 identificado: kernel Linux 6.6.87.2-microsoft-standard-WSL2, Node v22.22.1.
+- [x] Sob Linux/WSL2 + Node 22, testes focados `put-publication-intent`, `put-crash-process-e2e` e `send-media-random-id`: 13/13 PASS. Isso inclui lock cross-processo com exclusão do segundo processo e recuperação após crash, exercitando a implementação `flock`.
+- [x] `npm run check` e `npm run compile` passaram sob Node 22/Linux.
+- [ ] Tentativa da suíte completa sob WSL2 excedeu o limite de execução da ferramenta; não há resultado final confiável e nenhum resumo deve ser inferido.
+- [ ] Runner Linux nativo/CI e FreeBSD continuam pendentes; WSL2 é evidência Linux útil, mas não substitui runner dedicado.
+- [ ] Node 24 permanece sem runtime disponível nesta máquina. Windows Node 26.14.0 e WSL2 Node 22.22.1 estão disponíveis.
+- [ ] Telegram real isolado e deduplicação remota de `randomId` continuam pendentes.
+
+Resultado: a implementação `flock` deixa de estar apenas implementada: seu caminho de exclusão/recuperação passou nos testes focados em Linux/WSL2 com Node 22. Não declarar validação integral de plataforma ou exactly-once. Sem push/merge.
