@@ -22,7 +22,7 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 - [ ] Serializar `TransferRecord` com schema versionado e validar tamanho/forma antes de atravessar N-API.
 - [ ] Mapear respostas de sucesso e falha para `Result<u64, TransferFailure>`, preservando classificação retryable.
 - [ ] Expor uma fachada `NativeTransferExecutor` que possua `Arc<TransferExecutor>`, adaptador e controle.
-- [ ] Permitir inserir trabalho na fila do executor de forma durável; não manter duas filas divergentes entre `NativeTransferQueue` e executor.
+- [~] Core agora expõe `TransferExecutor::enqueue`, persistindo snapshot candidato antes de publicar a mutação; teste de reopen aprovado. Falta expor essa operação pela N-API e consolidar a fila N-API em uma única máquina de estados.
 - [ ] Expor `runNext`/execução limitada, snapshot, pause, resume e cancel com semântica consistente.
 - [ ] Garantir que falha de persistência impeça publicação do estado em memória.
 - [ ] Não declarar suporte a contexto Telegram ou confirmação esparsa nesta primeira integração.

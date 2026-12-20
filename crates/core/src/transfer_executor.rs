@@ -8,8 +8,9 @@ use tokio::task::JoinSet;
 
 use crate::{
     CoreError, CoreErrorCode, CoreResult, TelegramUploadContext, TransferCheckpointStore,
-    TransferControl, TransferProtocolContext, TransferQueue, TransferQueueSnapshot, TransferRecord,
-    TransferRetryPolicy, UploadPartCheckpointStore, UploadPartCheckpointTracker,
+    TransferControl, TransferDirection, TransferProtocolContext, TransferQueue,
+    TransferQueueSnapshot, TransferRecord, TransferRetryPolicy, UploadPartCheckpointStore,
+    UploadPartCheckpointTracker,
 };
 
 /// A transport failure with an explicit retry classification.
@@ -138,6 +139,23 @@ impl TransferExecutor {
     pub fn with_upload_part_checkpoint_store(mut self, store: UploadPartCheckpointStore) -> Self {
         self.upload_part_checkpoints = Some(Arc::new(store));
         self
+    }
+
+    /// Enqueues work into the executor-owned queue and durably saves the candidate
+    /// snapshot before publishing it. This keeps queue mutations and dispatch on
+    /// the same in-memory state machine and journal.
+    pub async fn enqueue(
+        &self,
+        id: impl Into<String>,
+        direction: TransferDirection,
+        total_bytes: u64,
+    ) -> CoreResult<TransferRecord> {
+        let mut queue = self.queue.lock().await;
+        let mut candidate = queue.clone();
+        let record = candidate.enqueue(id, direction, total_bytes)?;
+        self.save_queue(&candidate).await?;
+        *queue = candidate;
+        Ok(record)
     }
 
     /// Runs the next queued transfer. Concurrent callers claim distinct records

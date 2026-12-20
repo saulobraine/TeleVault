@@ -75,7 +75,8 @@ Este diretório é a fonte operacional do plano. Cada etapa possui especificaç�
 
 ## Revalidação — 2026-12-19 (sessão atual)
 
-- [x] `cargo test -p televault-core --locked` aprovado novamente: todos os grupos, incluindo executor, recuperação, checkpoints e interop.
+- [x] `cargo test -p televault-core --locked` aprovado novamente: todos os grupos, incluindo executor (23 testes), recuperação, checkpoints e interop.
+- [x] `TransferExecutor::enqueue` adicionado com persistência do snapshot candidato antes da publicação; teste comprova restauração do item enfileirado pelo mesmo journal.
 - [x] `cargo test -p televault-node --locked` aprovado: 8 testes.
 - [x] `cargo clippy -p televault-node --all-targets --locked -- -D warnings` aprovado.
 - [x] `cargo fmt --all -- --check` aprovado.

@@ -111,6 +111,36 @@ fn executor() -> (TransferExecutor, tempfile::TempDir) {
     (TransferExecutor::new(queue, store, retry), directory)
 }
 
+#[tokio::test]
+async fn executor_enqueue_persists_before_publishing_and_restores_from_same_journal() {
+    let directory = tempfile::tempdir().unwrap();
+    let journal = directory.path().join("enqueue-before-dispatch.journal");
+    let store = TransferCheckpointStore::open(&journal).unwrap();
+    let executor = TransferExecutor::new(
+        TransferQueue::new(3),
+        store,
+        TransferRetryPolicy::new(1, 4, 2).unwrap(),
+    );
+
+    let record = executor
+        .enqueue("queued-by-executor", TransferDirection::Upload, 512)
+        .await
+        .unwrap();
+    assert_eq!(record.status, TransferStatus::Queued);
+    assert_eq!(executor.queue_snapshot().await.records, vec![record]);
+
+    let restored = TransferCheckpointStore::open(&journal)
+        .unwrap()
+        .load()
+        .unwrap()
+        .expect("enqueue must be durable before returning");
+    assert_eq!(restored.to_snapshot().records[0].id, "queued-by-executor");
+    assert_eq!(
+        restored.to_snapshot().records[0].status,
+        TransferStatus::Queued
+    );
+}
+
 struct ConcurrencyTransport {
     active: std::sync::atomic::AtomicUsize,
     maximum_active: std::sync::atomic::AtomicUsize,
