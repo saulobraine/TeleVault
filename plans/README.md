@@ -54,7 +54,7 @@ Este diretório é a fonte operacional do plano. Cada etapa possui especificaç�
 ## Estado de execução
 
 Última referência documental: `docs/architecture/rust-core-foundation.md`.
-Último commit confirmado antes desta atualização: `2a7c98d` (registro da bridge assíncrona N-API inicial).
+Último commit confirmado: `3fa3ca5` (enqueue durável no estado do TransferExecutor).
 
 ## Atualização de execução — 2026-12-19
 
