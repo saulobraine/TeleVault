@@ -64,7 +64,7 @@ declare module './storage' {
     _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<void>;
     _runUploadWorker(ctx: UploadCtx): Promise<void>;
     _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
-    _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<TgMessage>;
+    _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void): Promise<TgMessage>;
     _tryParallelUpload(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
     uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<{ msgId: number; size: number }>;
   }
@@ -422,6 +422,7 @@ TelegramStorage.prototype._sendMedia = async function (
   isCancelled?: () => boolean,
   waitIfPaused?: () => Promise<void>,
   owner?: BotPoolEntry,
+  onProgress?: (p: number, botName?: string) => void,
 ): Promise<TgMessage> {
   const pool = owner ? owner.pool : this._mediaPoolFor();
   const client = owner?.client ?? this.client;
@@ -430,7 +431,7 @@ TelegramStorage.prototype._sendMedia = async function (
     if (isCancelled && isCancelled()) throw abortUploadError();
     try {
       const mediaBytes = typeof (handle as { size?: unknown })?.size === 'number' ? (handle as { size: number }).size : 0;
-      const msg = await pool.run(() => client.sendFile(peer, { file: handle, caption, forceDocument: true }), mediaBytes);
+      const msg = await pool.run(() => client.sendFile(peer, { file: handle, caption, forceDocument: true, workers: pool.laneCount, progressCallback: onProgress ? (p: number) => onProgress(Number(p), owner?.name) : undefined }), mediaBytes);
       pool.notifySuccess();
       if (attempt > 0) this.log(`[upload:media] concluida apos ${attempt + 1} tentativas`);
       return msg;
@@ -536,13 +537,8 @@ TelegramStorage.prototype.uploadFile = async function (
     if (waitIfPaused) await waitIfPaused();
     if (isCancelled && isCancelled()) throw abortUploadError();
     if (!handle) {
-      await this._uploadByteBucketFor().consume(size);
-      if (waitIfPaused) await waitIfPaused();
-      if (isCancelled && isCancelled()) throw abortUploadError();
-      return (entry.client ?? this.client).sendFile(targetPeer, {
-        file: new CustomFile(name, size, localPath), caption: cap, forceDocument: true, workers: entry.pool.laneCount,
-        progressCallback: onProgress ? (p: number) => onProgress(Number(p), entry.name) : undefined,
-      });
+      const fallbackFile = new CustomFile(name, size, localPath);
+      return this._sendMedia(targetPeer, fallbackFile, cap, isCancelled, waitIfPaused, entry, onProgress);
     }
     return this._sendMedia(targetPeer, handle, cap, isCancelled, waitIfPaused, entry);
   };

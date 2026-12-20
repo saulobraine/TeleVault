@@ -101,6 +101,34 @@ test('_tryParallelUpload propaga rejeição permanente do MessagePacker sem fall
   );
 });
 
+test('uploadFile envia fallback sequencial pelo caminho protegido _sendMedia', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'tdc-up-'));
+  try {
+    const p = path.join(dir, 'fallback.bin');
+    await writeFile(p, randomBytes(64));
+    const tg = new TelegramStorage({ apiId: 1, apiHash: 'x', log() {} });
+    tg.peer = {};
+    const pool = { laneCount: 3 };
+    const owner = { id: 'primary', name: 'Principal', isPrimary: true, pool, client: { sendFile: async () => { throw new Error('bypass _sendMedia'); } } };
+    tg._botPoolFor = () => ({ acquireEntry: async () => owner, releaseEntry() {} });
+    tg._tryParallelUpload = async () => null;
+    let args;
+    tg._sendMedia = async (...received) => { args = received; return { id: 43 }; };
+
+    const result = await tg.uploadFile(p, 'fallback.bin', 'caption', () => {});
+
+    assert.equal(result.msgId, 43);
+    assert.equal(args[0], tg.peer);
+    assert.ok(args[1] instanceof CustomFile);
+    assert.equal(args[1].name, 'fallback.bin');
+    assert.equal(args[2], 'caption');
+    assert.equal(args[5], owner);
+    assert.equal(typeof args[6], 'function');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('uploadFile cai no caminho padrão quando o upload paralelo falha', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tdc-up-'));
   try {
