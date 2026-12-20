@@ -36,3 +36,5 @@ prints/
 *.patch
 *.jar
 !apps/android/gradle/wrapper/gradle-wrapper.jar
+/apps/desktop/prototypes/
+/worktrees/
