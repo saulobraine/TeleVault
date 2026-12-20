@@ -55,7 +55,9 @@ TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, j
   // on each backup attempt, but a crash retry of the same revision must retain
   // the same SendMedia randomId until lastBackupMsgId is committed by the caller.
   const peerId = this.peer?.channelId?.toString() ?? 'unknown-peer';
-  const sourceHash = createHash('sha256').update(JSON.stringify(json), 'utf8').digest('hex');
+  const stableJson: IndexJson = { ...json };
+  delete stableJson.savedAt; // serializeIndex stamps Date.now() on every retry.
+  const sourceHash = createHash('sha256').update(JSON.stringify(stableJson), 'utf8').digest('hex');
   const operationId = `index-backup:v1:${peerId}:${oldMsgId ?? 'none'}:${sourceHash}`;
   if (masterKey) {
     const filePath = path.join(tmpDir, ENC_INDEX_FILE_NAME);

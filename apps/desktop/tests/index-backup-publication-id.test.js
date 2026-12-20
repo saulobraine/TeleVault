@@ -66,10 +66,9 @@ test('backupIndex keeps the same publication identity across randomized encrypti
   };
 
   try {
-    const json = { rev: 4, meta: {}, nodes: [] };
     const masterKey = Buffer.alloc(32, 7);
-    await storage.backupIndex(json, dir, masterKey, 50);
-    await storage.backupIndex(json, dir, masterKey, 50);
+    await storage.backupIndex({ rev: 4, savedAt: 100, meta: {}, nodes: [] }, dir, masterKey, 50);
+    await storage.backupIndex({ rev: 4, savedAt: 200, meta: {}, nodes: [] }, dir, masterKey, 50);
 
     assert.notEqual(encryptedHashes[0], encryptedHashes[1], 'AES-GCM deve produzir envelopes distintos por IV');
     assert.equal(randomIds[0], randomIds[1], 'logical payload + prior message must preserve SendMedia identity');
