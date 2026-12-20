@@ -564,18 +564,23 @@ namespace TeleVaultUI {
         if (truncated) this._dom.setText('drive-sync-preview-truncated', `Mostrando ${visible.length} de ${items.length} itens.`);
       }
       const expired = preview.expiresAt <= Date.now();
-      const canStart = preview.eligibleItems > 0 && !expired;
+      const canStart = preview.eligibleItems > 0 && !preview.blockedByConflicts && !expired;
       const start = this._dom.byId<HTMLButtonElement>('btn-start-drive-sync');
       if (start) start.disabled = !canStart;
       const hydrate = preview.direction === 'cloud-to-local' && this._dom.byId<HTMLInputElement>('drive-sync-hydrate')?.checked === true;
-      this._dom.setText('btn-start-drive-sync', preview.direction === 'local-to-cloud'
-        ? `Enviar ${preview.eligibleItems} item(ns)`
-        : `${hydrate ? 'Baixar' : 'Aplicar'} ${preview.eligibleItems} item(ns)`);
+      const conflictCount = counts.get('conflict') || 0;
+      this._dom.setText('btn-start-drive-sync', preview.blockedByConflicts
+        ? `Publicação bloqueada — ${conflictCount} conflito(s)`
+        : preview.direction === 'local-to-cloud'
+          ? `Enviar ${preview.eligibleItems} item(ns)`
+          : `${hydrate ? 'Baixar' : 'Aplicar'} ${preview.eligibleItems} item(ns)`);
       this._dom.setText('drive-sync-preview-message', expired
         ? 'Esta prévia expirou. Analise novamente antes de iniciar.'
-        : preview.eligibleItems === 0
-          ? 'Não há ações elegíveis. Conflitos e itens desconhecidos não serão alterados.'
-          : 'Revise a lista. Nada será alterado até selecionar a ação acima.');
+        : preview.blockedByConflicts
+          ? `Publicação travada por ${conflictCount} conflito(s). Nenhum item deste escopo será aplicado; os arquivos locais e na nuvem permanecem preservados. Revise os itens e resolva o conflito na origem antes de analisar novamente.`
+          : preview.eligibleItems === 0
+            ? 'Não há ações elegíveis. Itens desconhecidos não serão alterados.'
+            : 'Revise a lista. Nada será alterado até selecionar a ação acima.');
     }
 
     private _renderDriveSyncSelectiveItems(preview: DriveSyncPreview, items: DriveSyncPlanItem[]): void {
@@ -607,6 +612,7 @@ namespace TeleVaultUI {
       checkbox.type = 'checkbox';
       checkbox.checked = paths.every((itemPath) => !this._driveSyncExcludedSet().has(itemPath));
       checkbox.indeterminate = !checkbox.checked;
+      checkbox.disabled = preview.blockedByConflicts;
       checkbox.dataset.selectiveFolder = node.path;
       checkbox.setAttribute('aria-label', `Incluir pasta ${node.name} na sincronização`);
       checkbox.addEventListener('change', () => {
@@ -648,6 +654,7 @@ namespace TeleVaultUI {
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
       checkbox.checked = !this._driveSyncExcludedSet().has(itemPath);
+      checkbox.disabled = preview.blockedByConflicts;
       checkbox.dataset.selectivePath = itemPath;
       checkbox.setAttribute('aria-label', `Incluir ${this._safeDriveSyncRelativePath(itemPath)} na sincronização`);
       checkbox.addEventListener('change', () => {
@@ -669,19 +676,24 @@ namespace TeleVaultUI {
         const excludedCount = paths.filter((itemPath) => this._driveSyncExcludedSet().has(itemPath)).length;
         input.checked = excludedCount === 0 && paths.length > 0;
         input.indeterminate = excludedCount > 0 && excludedCount < paths.length;
+        input.disabled = preview.blockedByConflicts;
       }
       for (const element of this._dom.queryAll('[data-selective-path]')) {
         const input = element as HTMLInputElement;
         input.checked = !this._driveSyncExcludedSet().has(input.dataset.selectivePath || '');
+        input.disabled = preview.blockedByConflicts;
       }
       const selected = collectDriveSyncSelectivePaths(preview.plan?.items || [], this._driveSyncExcludedSet());
       const expired = preview.expiresAt <= Date.now();
       const start = this._dom.byId<HTMLButtonElement>('btn-start-drive-sync');
-      if (start) start.disabled = selected.count === 0 || expired;
+      if (start) start.disabled = selected.count === 0 || preview.blockedByConflicts || expired;
       const hydrate = preview.direction === 'cloud-to-local' && this._dom.byId<HTMLInputElement>('drive-sync-hydrate')?.checked === true;
-      this._dom.setText('btn-start-drive-sync', preview.direction === 'local-to-cloud'
-        ? `Enviar ${selected.count} item(ns)`
-        : `${hydrate ? 'Baixar' : 'Aplicar'} ${selected.count} item(ns)`);
+      const conflictCount = (preview.plan?.items || []).filter((item) => item.status === 'conflict').length;
+      this._dom.setText('btn-start-drive-sync', preview.blockedByConflicts
+        ? `Publicação bloqueada — ${conflictCount} conflito(s)`
+        : preview.direction === 'local-to-cloud'
+          ? `Enviar ${selected.count} item(ns)`
+          : `${hydrate ? 'Baixar' : 'Aplicar'} ${selected.count} item(ns)`);
     }
 
     private _safeDriveSyncRelativePath(rawPath: string): string {
@@ -718,6 +730,11 @@ namespace TeleVaultUI {
     private async _startDriveSyncJob(): Promise<void> {
       const preview = this._driveSyncPreview;
       if (!preview || this._driveSyncJobActive) return;
+      if (preview.blockedByConflicts) {
+        this._dom.setText('drive-sync-preview-message', 'Publicação bloqueada por conflito. Nenhum item foi aplicado; resolva o conflito na origem e gere uma nova prévia.');
+        this._dom.byId<HTMLButtonElement>('btn-start-drive-sync')?.setAttribute('disabled', '');
+        return;
+      }
       if (preview.expiresAt <= Date.now()) {
         this._driveSyncPreview = null;
         this._dom.setText('drive-sync-preview-message', 'A prévia expirou. Analise novamente antes de iniciar.');
@@ -767,9 +784,11 @@ namespace TeleVaultUI {
         if (result.status !== 'started' || !result.jobId) {
           this._driveSyncPreview = null;
           const stale = Boolean(result.stalePaths?.length);
-          this._dom.setText('drive-sync-preview-message', stale
-            ? 'Os itens mudaram desde a prévia. Analise novamente; nada foi aplicado com este plano.'
-            : `Falha ao iniciar: ${result.error || 'nenhuma sincronização foi confirmada.'}`);
+          this._dom.setText('drive-sync-preview-message', result.error === 'scope-blocked-by-conflicts'
+            ? `Publicação bloqueada por conflito. ${result.stalePaths?.length || 0} conflito(s) impedem todo o escopo; nenhum arquivo foi alterado. Resolva na origem e gere nova prévia.`
+            : stale
+              ? 'Os itens mudaram desde a prévia. Analise novamente; nada foi aplicado com este plano.'
+              : `Falha ao iniciar: ${result.error || 'nenhuma sincronização foi confirmada.'}`);
           if (button) button.disabled = stale;
           return;
         }

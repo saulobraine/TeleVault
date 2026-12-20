@@ -31,6 +31,13 @@ function collectText(el) {
   return `${el.textContent || ''} ${(el.children || []).map(collectText).join(' ')}`;
 }
 
+function collectElements(el, predicate, result = []) {
+  if (!el || typeof el !== 'object') return result;
+  if (predicate(el)) result.push(el);
+  for (const child of el.children || []) collectElements(child, predicate, result);
+  return result;
+}
+
 function createFilesView() {
   const elements = new Map();
   const byId = (id) => {
@@ -68,11 +75,11 @@ function createFilesView() {
   return { view, byId };
 }
 
-test('production sync preview exposes conflicts but still permits eligible items (D1 parity gap)', () => {
+test('D1 conflict blocks the full scope and preserves all preview items without starting', async () => {
   const { view, byId } = createFilesView();
   const preview = {
     status: 'ready', planId: 'plan-1', planRevision: 1, expiresAt: Date.now() + 60000,
-    direction: 'local-to-cloud', eligibleItems: 1, eligibleBytes: 10,
+    direction: 'local-to-cloud', eligibleItems: 1, eligibleBytes: 10, blockedByConflicts: true,
     plan: { items: [
       { path: 'Docs/pronto.pdf', status: 'upload-eligible', size: 10, reason: '' },
       { path: 'Docs/conflito.pdf', status: 'conflict', size: 20, reason: 'changed' },
@@ -82,13 +89,24 @@ test('production sync preview exposes conflicts but still permits eligible items
   assert.match(collectText(byId('drive-sync-preview-counts')), /Conflitos/);
   assert.match(collectText(byId('drive-sync-preview-items')), /pronto\.pdf/);
   assert.match(collectText(byId('drive-sync-preview-items')), /conflito\.pdf/);
-  assert.equal(byId('btn-start-drive-sync').disabled, false, 'eligible item may proceed independently');
+  const selectiveInputs = collectElements(byId('drive-sync-preview-items'), (element) => element.type === 'checkbox');
+  assert.ok(selectiveInputs.length > 0, 'eligible items remain visible in the preview');
+  assert.ok(selectiveInputs.every((input) => input.disabled), 'selective controls cannot bypass a scope conflict');
+  assert.equal(byId('btn-start-drive-sync').disabled, true, 'any conflict blocks publication of otherwise eligible items');
+  assert.match(byId('btn-start-drive-sync').textContent, /Publicação bloqueada/);
+  assert.match(byId('drive-sync-preview-message').textContent, /Nenhum item deste escopo será aplicado/);
 
   const onlyConflict = {
     ...preview, eligibleItems: 0,
     plan: { items: [{ path: 'Docs/conflito.pdf', status: 'conflict', size: 20, reason: 'changed' }] },
   };
   view._renderDriveSyncPreview(onlyConflict);
-  assert.equal(byId('btn-start-drive-sync').disabled, true, 'conflict alone never enables publication');
-  assert.match(byId('drive-sync-preview-message').textContent, /Não há ações elegíveis/);
+  assert.equal(byId('btn-start-drive-sync').disabled, true, 'conflict-only scope stays blocked');
+  assert.match(byId('drive-sync-preview-message').textContent, /Publicação travada/);
+
+  let startCalls = 0;
+  view._driveSyncPreview = preview;
+  view._ipc.raw.startDriveSyncJob = async () => { startCalls++; return { ok: true, data: { status: 'started', jobId: 'unsafe' } }; };
+  await view._startDriveSyncJob();
+  assert.equal(startCalls, 0, 'renderer does not call IPC when the preview is blocked');
 });

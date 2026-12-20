@@ -60,6 +60,7 @@ interface DriveSyncPreview {
   hydrate: boolean;
   eligibleItems: number;
   eligibleBytes: number;
+  blockedByConflicts: boolean;
   plan: { items: DriveSyncPlanItem[]; indexRevision: number };
 }
 interface DriveSyncJobItem {
