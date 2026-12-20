@@ -5,6 +5,7 @@ import path = require('node:path');
 import * as cryptoMod from '../crypto';
 import type { EncryptedEnvelope } from '../crypto';
 import type { ChatRef, IndexPart } from '../index-store';
+import { acquireUploadOperationLock } from './upload-operation-lock';
 
 /** Metadata for a single uploaded part stored inside a checkpoint. */
 export interface CheckpointPart {
@@ -30,8 +31,6 @@ export interface PublicationJournalState {
   ownerId: string;
   msgId?: number;
 }
-
-const activeOperationLocks = new Set<string>();
 
 export interface UploadCheckpoint {
   v: number;
@@ -251,19 +250,8 @@ export class UploadCheckpointStore {
     return path.join(this.checkpointDir, `${sha256Hex(reqPath)}.json`);
   }
 
-  /** Fail closed when another PUT for the same checkpoint is already active in this process. */
-  tryAcquireOperationLock(reqPath: string): () => void {
-    const key = path.resolve(this.filePathFor(reqPath));
-    if (activeOperationLocks.has(key)) {
-      throw Object.assign(new Error(`Já existe uma publicação ativa para ${reqPath}.`), { code: 'EUPLOADINPROGRESS' });
-    }
-    activeOperationLocks.add(key);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      activeOperationLocks.delete(key);
-    };
+  acquireOperationLock(reqPath: string): Promise<() => Promise<void>> {
+    return acquireUploadOperationLock(this.filePathFor(reqPath) + '.lock', reqPath);
   }
 
   async load(reqPath: string): Promise<UploadCheckpoint | null> {

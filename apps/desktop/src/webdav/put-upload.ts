@@ -319,14 +319,14 @@ async function runUploadWithSlot(
   queuedManualPaused: boolean,
 ): Promise<{ id: string; started: number }> {
   slot.tracker = tracker;
-  let releaseOperationLock: (() => void) | null = null;
+  let releaseOperationLock: (() => Promise<void>) | null = null;
   try {
     if (isCancelled()) throw abortError();
     const masterKey = ctx.getMasterKey();
     if (!masterKey || ctx.getVaultEpoch() !== state.startEpoch) throw lockedError();
 
     const store = createCheckpointStore(ctx);
-    releaseOperationLock = store.tryAcquireOperationLock(reqPath);
+    releaseOperationLock = await store.acquireOperationLock(reqPath);
     state.ref = ctx.hooks.channelFor ? await ctx.hooks.channelFor(reqPath) : null;
     if (isCancelled()) throw abortError();
     await prepareResumeOrCleanStale(ctx, reqPath, state, store, masterKey, isCancelled);
@@ -374,7 +374,7 @@ async function runUploadWithSlot(
     ctx.onActivity();
     throw err;
   } finally {
-    releaseOperationLock?.();
+    await releaseOperationLock?.();
     slot.tracker = null;
     ctx._untrack(tracker);
   }

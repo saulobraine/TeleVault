@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawn } = require('node:child_process');
 const cryptoMod = require('../src/crypto');
 const { uploadEncryptedParts } = require('../src/webdav/put-upload');
 const { UploadCheckpointStore } = require('../src/webdav/upload-checkpoint');
@@ -256,4 +257,101 @@ test('committed checkpoint survives post-index-commit cleanup failure without pu
   } finally {
     env.cleanup();
   }
+});
+
+
+test('cross-process upload lock excludes a second process and is released after owner crash', async (t) => {
+  const env = makeEnvironment();
+  t.after(env.cleanup);
+  const storePath = require.resolve('../src/webdav/upload-checkpoint');
+  const childSource = `
+    const { UploadCheckpointStore } = require(${JSON.stringify(storePath)});
+    (async () => {
+      const store = new UploadCheckpointStore(process.argv[1]);
+      const release = await store.acquireOperationLock('/cross-process.bin');
+      process.stdout.write('ACQUIRED\\n');
+      process.stdin.resume();
+      process.stdin.once('end', async () => {
+        await release();
+        process.exit(0);
+      });
+    })().catch((error) => {
+      process.stdout.write('ERROR:' + (error.code || error.message) + '\\n');
+      process.exit(2);
+    });
+  `;
+  const startChild = () => {
+    const child = spawn(process.execPath, ['-e', childSource, env.ctx.checkpointDir], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    const ready = new Promise((resolve, reject) => {
+      const deadline = setTimeout(() => reject(new Error('child lock acquisition timed out')), 10000);
+      child.stdout.on('data', () => {
+        const line = stdout.split(/\r?\n/).find((entry) => entry.length > 0);
+        if (!line) return;
+        clearTimeout(deadline);
+        if (line === 'ACQUIRED') resolve();
+        else reject(new Error(`child failed to acquire: ${line}; ${stderr}`));
+      });
+      child.once('exit', (code) => {
+        clearTimeout(deadline);
+        reject(new Error(`child exited before lock readiness: ${code}; ${stderr}`));
+      });
+    });
+    return { child, ready };
+  };
+
+  const first = startChild();
+  t.after(async () => {
+    if (first.child.exitCode !== null || first.child.signalCode !== null) return;
+    first.child.kill();
+    await new Promise((resolve) => first.child.once('exit', resolve));
+  });
+  await first.ready;
+  // The lease age is deliberately exceeded: a live process must never be
+  // displaced merely because its upload is long-running or its event loop stalls.
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  const second = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['-e', childSource, env.ctx.checkpointDir], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    let output = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { output += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.once('exit', (code) => resolve({ code, output, stderr }));
+    child.once('error', reject);
+  });
+  assert.equal(second.code, 2);
+  assert.match(second.output, /EUPLOADINPROGRESS/);
+
+  first.child.kill();
+  await new Promise((resolve, reject) => {
+    first.child.once('exit', resolve);
+    first.child.once('error', reject);
+  });
+
+  const recovered = new UploadCheckpointStore(env.ctx.checkpointDir);
+  let release = null;
+  const recoveryDeadline = Date.now() + 5000;
+  while (!release && Date.now() < recoveryDeadline) {
+    try {
+      release = await recovered.acquireOperationLock('/cross-process.bin');
+    } catch (error) {
+      if (error.code !== 'EUPLOADINPROGRESS') throw error;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  assert.equal(typeof release, 'function', 'kernel lock must be reclaimed after the owner process exits');
+  await release();
 });

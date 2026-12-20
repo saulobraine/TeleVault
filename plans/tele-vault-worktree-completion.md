@@ -169,3 +169,37 @@ Aceite final: requisitos críticos concluídos, árvore limpa, commits rastreáv
 Estados permitidos: Completed, Partial, Blocked, Implemented-not-validated, Planned.
 
 **Próxima etapa:** validar `randomId` em sessão/canal Telegram isolado (sem credenciais no chat), implementar lock multi-processo com recuperação segura após crash e testar crash entre commit do índice e remoção do checkpoint.
+
+## Atualização — 20/12/2026 (lock de publicação multi-processo)
+
+Estado desta rodada: **Implemented-not-validated / bloqueado para commit**.
+
+- [x] Implementada API assíncrona `UploadCheckpointStore.acquireOperationLock` e integração no ciclo de vida do PUT; o lock é liberado no `finally`.
+- [x] Adicionado teste com dois processos: o segundo processo é recusado com `EUPLOADINPROGRESS`; após encerrar abruptamente o processo proprietário, um novo processo consegue recuperar o lock.
+- [x] Validações executadas: `npm run check` PASS; `npm run compile` PASS; `node --test apps/desktop/tests/put-publication-intent.test.js` PASS (6/6); `git diff --check` PASS.
+- [ ] Não executar commit ainda: a recuperação de lock órfão atual usa PID + timestamp e renomeia o lock canônico após leitura/verificação. A janela entre a última verificação e o `rename` permite que dois recuperadores concorrentes disputem o lock; um recuperador atrasado pode renomear um lock recém-adquirido por outro processo. A checagem de PID também não é prova de identidade do processo devido a possível reutilização de PID.
+- [ ] Substituir o protocolo de arquivo/PID por primitiva kernel mantida por processo auxiliar (Windows named mutex; POSIX `flock`) ou mecanismo equivalente com aquisição/liberação atômica e recuperação automática pelo SO.
+- [ ] Adicionar teste de concorrência entre múltiplos recuperadores e teste de encerramento do processo auxiliar; executar a suíte completa depois da correção.
+- [ ] Revalidar o diff integral e só então criar commit com stage explícito dos três arquivos WebDAV.
+
+O worktree Rust permanece separado e inalterado. Nenhum push foi realizado.
+
+## Atualização — 20/12/2026 (lock multi-processo por primitiva do SO)
+
+Esta seção substitui a avaliação anterior de lock por PID/timestamp. O protocolo de arquivo com recuperação por idade foi removido.
+
+- [x] Windows: lock mantido por processo auxiliar PowerShell usando named mutex `Local\\TeleVaultUpload_<sha256>`; mutex abandonado é adquirido pelo próximo proprietário e liberado pelo kernel quando o processo auxiliar termina.
+- [x] Linux: lock mantido por `flock -n` em processo auxiliar; encerramento do helper libera o lock pelo kernel.
+- [x] A aplicação mantém o helper vivo durante todo o PUT e fecha stdin no release; o helper sai e libera a primitiva. Se a aplicação encerra abruptamente, o pipe fecha e o helper termina.
+- [x] Falha de spawn/saída inesperada/plataforma sem implementação falha fechada com `EUPLOADLOCKUNAVAILABLE`; lock ocupado retorna `EUPLOADINPROGRESS`.
+- [x] Removidos PID, timestamp, timeout de stale lock e rename/quarantine de lock órfão; não há takeover baseado em idade nem janela TOCTOU de reclaimer.
+- [x] Teste de processo independente valida exclusão entre processos, bloqueio do segundo owner e liberação/recuperação após matar abruptamente o processo proprietário.
+- [x] Teste de concorrência same-process continua validando falha fechada antes de qualquer publicação.
+- [x] EOL normalizado para LF nos arquivos editados; diff revisado sem churn de arquivo inteiro.
+- [x] `npm run check` PASS; `npm run compile` PASS; `node --test apps/desktop/tests/put-publication-intent.test.js` PASS (6/6); QA estático PASS (17 PASS, 0 FAIL, 1 N/A); `git diff --check` PASS.
+- [ ] `npm test` excedeu o timeout de 1.800s; houve grande quantidade de testes passando na saída, mas sem resumo final. Resultado global permanece inconclusivo, não PASS. Resultado global permanece **inconclusivo**, não PASS.
+- [ ] Telegram real com sessão/canal isolado e deduplicação remota de `randomId` continuam pendentes.
+- [ ] E2E CFAPI gated e smoke rclone/WebDAV continuam pendentes.
+- [ ] macOS e outras plataformas fora de Windows/Linux falham fechadas; adicionar primitiva nativa suportada antes de declarar suporte multi-processo nelas.
+
+Decisão: implementação e testes focados estão aprovados para commit; a suíte completa e integrações reais continuam como gates de conclusão do worktree. Não promover exactly-once sem prova remota. Nenhum push/merge realizado.
