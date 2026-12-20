@@ -118,7 +118,16 @@ async function preJournalReplacedParts(ctx: DriveContext, reqPath: string): Prom
   const parts = existing && existing.type === 'file' ? (existing.parts || []) : [];
   if (!parts.length) return [];
   const journaled = await journalOrphanPartsBestEffort(ctx, parts, 'pre-commit');
-  return journaled ? parts : [];
+  if (!journaled) {
+    // Replacing the index without a durable witness can orphan the old remote
+    // parts permanently if the process crashes before post-commit cleanup.
+    // Keep the old index and the new upload checkpoint intact; retry after the
+    // journal storage is writable again.
+    throw Object.assign(new Error('Não foi possível persistir a intenção de limpeza das partes substituídas.'), {
+      code: 'EORPHANJOURNALUNAVAILABLE',
+    });
+  }
+  return parts;
 }
 
 // The commit did not land (CAS 412): pre-journaled parts are still the live

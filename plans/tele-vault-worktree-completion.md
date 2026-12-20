@@ -2,7 +2,7 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `1bcc01d` (lock multi-processo, estabilização P0 e concorrência do runner rclone comitados; plano desta rodada pendente de commit)
+HEAD de referência: `d052d0c` (lock multi-processo, runners e validação Node documentados; proteção pre-journal desta rodada pendente de commit)
 Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/FreeBSD implementados, ainda sem runner nativo. Nesta rodada o runner padrão terminou com 1.834 PASS / 0 FAIL / 3 SKIP (105,0s); o wrapper `npm test` excedeu o limite da ferramenta após imprimir o resumo. `npm run test:rclone` PASS com 1.835 PASS / 0 FAIL / 2 SKIP (90,1s). Validação remota Telegram segue pendente.
 
 ## Objetivo
@@ -58,6 +58,7 @@ Aceite: baseline reproduzível e inventário completo.
 - [x] Testar corrupção do checkpoint: `ECHECKPOINTCORRUPT` falha fechado; `ENOENT` é a única condição tratada como checkpoint ausente.
 - [x] Checkpoints legados incompletos sem `publicationVersion` são bloqueados (`ELEGACY_PUBLICATION_UNKNOWN`) para não repetir uma parte de resultado desconhecido.
 - [x] Limpar checkpoint após commit do índice (`removeCheckpointBestEffort` existente); o estado `committed` da parte permanece até o commit do índice.
+- [x] Falhar fechado se o journal pré-commit das partes substituídas não puder ser persistido: `EORPHANJOURNALUNAVAILABLE`, sem chamar `IndexStore.putFile` nem apagar as partes antigas (`prejournal-cancel-hunt.test.js`, 3/3).
 - [x] Cobrir retomada com checkpoint `committed` preservado após falha de limpeza pós-commit: o retry restaura a parte persistida e não chama `SendMedia` novamente (`put-publication-intent.test.js`).
 - [ ] E2E de processo completo interrompido entre `IndexStore.putFile` persistido e remoção do checkpoint; o teste acima cobre a fronteira de retomada no uploader, mas não simula encerramento abrupto do processo nem persistência/reload do índice.
 Aceite parcial: journal e recuperação do `msgId` confirmado estão implementados; falta E2E de processo completo entre commit do índice e remoção do checkpoint, além da prova remota de deduplicação `randomId`. Lock multi-processo implementado e validado no Windows.
@@ -98,6 +99,7 @@ Aceite: retomada previsível, sem sucesso falso ou reenvio cego; logs diagnostic
 - [ ] Teste real em sessão Telegram isolada/canal de teste; credenciais fora do chat.
 - [x] Testes existentes validam SHA-256/fingerprint após retomada; falta teste real end-to-end do `SendMedia(randomId)`.
 - [x] Não usar perfil pessoal nem registrar SyncRoot real.
+- [x] Falha de persistência do pre-journal: PUT aborta antes do commit do índice e preserva partes antigas; cobertura focada 3/3.
 Aceite: testes passam; teste real confirma integridade/ausência de duplicação ou limitação é bloqueio explícito.
 
 ### F5 — CFAPI, QA e desktop
@@ -121,7 +123,8 @@ Aceite: build reproduzível, runtime limpo e riscos restantes explícitos.
 
 ### F7 — Revisão e entrega
 - [x] Revisar diff integral, arquivos gerados, EOL e ignorados; normalizar EOL para evitar churn.
-- [x] Rodar `npm run check`, `npm run compile`, runner padrão (1.834 PASS / 0 FAIL / 3 SKIP; 105,0s), runner rclone (1.835 PASS / 0 FAIL / 2 SKIP; 90,1s), QA estático (17 PASS / 0 FAIL / 1 N/A), `npm audit --omit=dev` (0), `npm run pack` e `git diff --check`. O wrapper `npm test` atingiu timeout da ferramenta após imprimir o resumo; a execução direta do mesmo runner concluiu com exit 0. `npm run test:rclone` foi alinhado a `--test-concurrency=4` para evitar condições de corrida no cenário de fila.
+- [x] Gates antes da alteração pre-journal: runner padrão (1.834 PASS / 0 FAIL / 3 SKIP; 105,0s), runner rclone (1.835 PASS / 0 FAIL / 2 SKIP; 90,1s), QA estático (17 PASS / 0 FAIL / 1 N/A), `npm audit --omit=dev` (0) e `npm run pack` aprovados.
+- [x] Nesta alteração: `npm run check`, `npm run compile`, `prejournal-cancel-hunt` + `put-publication-intent` + `webdav-put-cas` (21/21) e QA estático (17 PASS / 0 FAIL / 1 N/A) aprovados; `git diff --check` PASS. A suíte completa não foi repetida após o fail-closed do pre-journal.
 - [x] Atualizar este plano com evidências e estado de cada requisito.
 - [x] Commits Conventional Commits pequenos após gates; stage explícito.
 - [x] Confirmar status, branch, HEAD e histórico; árvore limpa.
@@ -169,7 +172,7 @@ Aceite final: requisitos críticos concluídos, árvore limpa, commits rastreáv
 
 Estados permitidos: Completed, Partial, Blocked, Implemented-not-validated, Planned.
 
-**Próxima etapa:** validar `randomId` em sessão/canal Telegram isolado (sem credenciais no chat), exercitar Linux/FreeBSD em runner nativo, revalidar os gates em Node 22/24, cobrir crash real entre commit do índice e remoção do checkpoint e executar E2E CFAPI apenas em ambiente isolado. O teste P0 foi sincronizado para aguardar a entrada real no storage; ambos os runners passaram.
+**Próxima etapa:** cobrir encerramento abrupto do processo entre persistência do índice e remoção do checkpoint; validar `randomId` em sessão/canal Telegram isolado (sem credenciais no chat); exercitar Linux/FreeBSD em runner nativo; revalidar gates em Node 22/24; e executar E2E CFAPI apenas em ambiente isolado. A falha do pre-journal agora bloqueia o commit para não perder partes antigas.
 
 ## Atualização — 20/12/2026 (primeira implementação de lock multi-processo)
 

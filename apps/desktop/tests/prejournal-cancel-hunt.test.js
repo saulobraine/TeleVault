@@ -26,6 +26,7 @@ let cancelAtCasPoint = false;
 let _pendingCancel = null;
 let cancelOnNextJournalWrite = false;
 let throwOnPutFile = false;
+let failJournalWrite = false;
 let activeMocks = null;
 const putPath = require.resolve('../src/webdav/put.js');
 const originalLoad = Module._load;
@@ -47,6 +48,7 @@ const fakeJournalFs = {
   promises: {
     ...realJournalPromises,
     rename: async (...args) => {
+      if (failJournalWrite) throw Object.assign(new Error('simulated journal ENOSPC'), { code: 'ENOSPC' });
       if (cancelOnNextJournalWrite && _pendingCancel && typeof _pendingCancel.cancel === 'function') {
         // The cancel lands while the pre-journal record await is in flight —
         // exactly the P2 window. The write itself completes; handlePut must
@@ -106,12 +108,13 @@ const OLD_PARTS = [
 
 function buildEnv(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-prejournal-cancel-'));
-  t.after(() => { cancelAtCasPoint = false; cancelOnNextJournalWrite = false; throwOnPutFile = false; fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { cancelAtCasPoint = false; cancelOnNextJournalWrite = false; throwOnPutFile = false; failJournalWrite = false; fs.rmSync(dir, { recursive: true, force: true }); });
   const checkpointDir = path.join(dir, 'checkpoints');
   fs.mkdirSync(checkpointDir, { recursive: true });
   const logs = [];
   const deletedIds = [];
   const rolledBack = [];
+  let putFileCalls = 0;
   let currentParts = OLD_PARTS;
   activeMocks = {
     putReceive: {
@@ -163,6 +166,13 @@ function buildEnv(t) {
           : null;
       },
       putFile: (reqPath) => {
+        putFileCalls += 1;
+        if (currentParts.length) {
+          const journalPath = path.join(checkpointDir, 'orphan-deletes.json');
+          assert.ok(fs.existsSync(journalPath), 'journal deve estar persistido antes de putFile');
+          const journalParts = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+          assert.deepEqual(journalParts.map((part) => part.msgId).sort((a, b) => a - b), currentParts.map((part) => part.msgId).sort((a, b) => a - b), 'journal deve testemunhar todas as partes antigas antes do commit');
+        }
         if (throwOnPutFile) throw Object.assign(new Error('putFile failed after pre-journal'), { code: 'ECOMMIT' });
         return reqPath === '/doc.bin' ? OLD_PARTS : [];
       },
@@ -184,7 +194,7 @@ function buildEnv(t) {
     registerTransferControl() {},
     _tmpInUse: new Set(),
   };
-  return { ctx, handlePut, logs, deletedIds, rolledBack, checkpointDir, dir };
+  return { ctx, handlePut, logs, deletedIds, rolledBack, checkpointDir, dir, get putFileCalls() { return putFileCalls; } };
 }
 
 test('cancel no meio do preJournal: intent nao deleta parte viva e some no sweep', async (t) => {
@@ -223,6 +233,24 @@ test('cancel no meio do preJournal: intent nao deleta parte viva e some no sweep
   // the cancelled upload's part (99) is a genuine orphan and IS collected.
   assert.deepEqual(swept.filter((id) => OLD_PARTS.some((p) => p.msgId === id)), [], 'sweep nunca deleta parte referenciada');
   assert.deepEqual(await journal.load(), [], `intent residuo sai no sweep (antes=${JSON.stringify(beforeSweep)})`);
+});
+
+test('falha ao persistir preJournal bloqueia commit e preserva as partes antigas', async (t) => {
+  const env = buildEnv(t);
+  failJournalWrite = true;
+  const response = makeResponse();
+  let error = null;
+  try {
+    await env.handlePut(env.ctx, makeRequest(), response, '/doc.bin');
+  } catch (err) {
+    error = err;
+  }
+
+  assert.ok(error, 'PUT deve falhar fechado quando o journal nao pode ser persistido');
+  assert.equal(error.code, 'EORPHANJOURNALUNAVAILABLE');
+  assert.equal(env.putFileCalls, 0, 'o indice nao pode ser substituido sem testemunha duravel das partes antigas');
+  assert.deepEqual(env.deletedIds, [], 'nenhuma parte antiga pode ser apagada');
+  assert.ok(env.logs.some((line) => line.includes('Não consegui jornalizar partes órfãs (pre-commit)')));
 });
 
 test('cancelamentos repetidos no preJournal: journal nao cresce sem teto entre sweeps', async (t) => {
