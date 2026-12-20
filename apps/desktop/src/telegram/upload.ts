@@ -152,12 +152,15 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
   const botPool = this._botPoolFor();
   let retries = 0;
   for (;;) {
+    if (state.error) throw state.error;
     if (waitIfPaused) await waitIfPaused();
+    if (state.error) throw state.error;
     if (isCancelled && isCancelled()) throw abortUploadError();
     let lease: BotLease | undefined;
     try {
       const partBytes = (partReq as { bytes?: { length?: number } } | null)?.bytes?.length;
       lease = await acquireOwnerLane(botPool, owner, partBytes);
+      if (state.error) throw state.error;
       if (isCancelled && isCancelled()) throw abortUploadError();
       const sender = await botPool.senderFor(lease);
       const tSend = Date.now();
@@ -197,6 +200,9 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
       // same part can overlap the still-pending request and duplicate side effects.
       // Fail this upload attempt and let the normal resume path reconcile it.
       if (err.isPartTimeout) {
+        // Publish the fatal state before releasing the lane in finally. Workers
+        // already queued for a lane must observe it and avoid starting new RPCs.
+        state.error = e;
         this.log(`[upload] parte=${label} tentativa ${attempt} classe=timeout-part-send decisao=fail-ambiguous ${crus}`);
         logResumo();
         throw e;

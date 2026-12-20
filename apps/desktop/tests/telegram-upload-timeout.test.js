@@ -47,6 +47,45 @@ test('_sendPartWithRetry nao repete timeout de resultado remoto ambiguo, mesmo s
   assert.ok(logs.some((line) => line.includes('decisao=fail-ambiguous')));
 });
 
+test('_sendPartWithRetry impede novo RPC de worker que estava aguardando lane quando outro worker sofre timeout ambiguo', async () => {
+  const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {} });
+  storage.tuning = { ...storage.tuning, partSendTimeoutMs: 30 };
+
+  let attempts = 0;
+  let acquireCalls = 0;
+  let resolveSecondAcquire;
+  let releaseCalls = 0;
+  const secondAcquire = new Promise((resolve) => { resolveSecondAcquire = resolve; });
+  const firstLease = { bot: { id: 'primary', pool: { isConnected: () => true } }, lane: { index: 0 } };
+  const secondLease = { bot: firstLease.bot, lane: { index: 1 } };
+  storage._botPool = {
+    acquire: async () => {
+      acquireCalls++;
+      if (acquireCalls === 1) return firstLease;
+      await secondAcquire;
+      return secondLease;
+    },
+    senderFor: async () => ({ send: async () => {
+      attempts++;
+      return new Promise(() => {});
+    } }),
+    reportSuccess: () => {},
+    reportFlood: () => {},
+    release: () => { releaseCalls++; },
+  };
+
+  const state = { uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0 };
+  const timedOut = storage._sendPartWithRetry({ filePart: 0 }, state);
+  const queued = storage._sendPartWithRetry({ filePart: 1 }, state);
+  await assert.rejects(timedOut, (error) => error.code === 'ETIMEDOUT');
+  assert.equal(state.error?.code, 'ETIMEDOUT', 'timeout fatal published before lane release');
+  resolveSecondAcquire();
+  await assert.rejects(queued, (error) => error.code === 'ETIMEDOUT');
+
+  assert.equal(attempts, 1, 'queued worker must not start its RPC after ambiguous timeout');
+  assert.equal(releaseCalls, 2, 'both leases are released');
+});
+
 test('_sendPartWithRetry nunca segura lease do MediaDcConnectionPool ao pausar (zero deadlock com lanes=2)', async () => {
   const storage = new TelegramStorage({
     apiId: '1',
