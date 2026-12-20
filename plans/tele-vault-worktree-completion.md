@@ -2,8 +2,8 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `fa3c2aa` (auditoria dev/build e revisão do pack; CI ampliada nesta rodada para Node 22/24 e runner Linux nativo)
-Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/WSL2 + Node 22 passou nos testes focados de lock/crash; runner Linux nativo/CI e FreeBSD ainda pendentes. Nesta rodada, crash-window queue 2/2, pre-journal 3/3, publicação + CAS 18/18 e E2E de crash entre commit do índice e remoção do checkpoint 1/1 passaram. Suíte padrão terminou com exit 0 (saída truncada antes do resumo); `test:rclone` passou com 1.837 PASS / 0 FAIL / 2 SKIP (97,3s) após uma primeira tentativa exit 1 sem diagnóstico preservado na saída truncada. `npm run check`, `npm run compile` e QA estático (17 PASS / 0 FAIL / 1 N/A) passaram. Validação remota Telegram segue pendente.
+HEAD de referência: `b491e6c` (CI com matriz Windows Node 22/24 e job POSIX Linux para lock/publicação/crash)
+Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/WSL2 + Node 22 passou nos testes focados e na suíte completa. Nesta rodada, `npm test` em WSL2/Node 22: 1.836 PASS / 0 FAIL / 3 SKIP (88,3s); testes POSIX focados: 13/13 PASS. Windows Node 26: `npm test` 1.836/0/3, `test:rclone` 1.837/0/2, scanner periódico 30/30 repetições, check/compile, QA 17/0/1 N/A e pack PASS. `npm audit --omit=dev`: 0 vulnerabilidades; auditoria completa: 25 (23 moderate, 2 high) em dev/build. CI Node24 e runner GitHub Linux aguardam execução remota; FreeBSD e deduplicação Telegram real seguem pendentes.
 
 ## Objetivo
 
@@ -116,7 +116,8 @@ Aceite: gates sem falhas; E2E seguro ou bloqueio documentado; nenhum PASS sem ev
 - [x] Investigar patches estáveis para `tar`, `semver`, `glob`, `minimatch` e semantic-release: auditoria completa identificou 23 moderate/2 high, todos dev/build; npm sugere downgrades major, sem correção automática compatível confirmada.
 - [ ] Remediar a cadeia dev/build vulnerável com atualizações coordenadas compatíveis e regressão completa; não aplicar downgrade major automático nem override amplo.
 - [x] Preservar Node 22/24; não adotar ferramentas que exijam Node 26 sem decisão.
-- [ ] Reexecutar `npm run check`, suíte padrão, `test:rclone` e pack em Node 22/24; o runner desta sessão foi Node v26.14.0.
+- [x] Node 22.22.1/WSL2: `npm run check`, `npm run compile`, suíte completa `npm test` (1.836 PASS / 0 FAIL / 3 SKIP; 88,3s) e testes POSIX focados (13/13) aprovados.
+- [ ] Node 24 e `test:rclone`/pack em Node 22/24 ainda dependem da matriz CI; runner Windows local permanece Node v26.14.0.
 - [x] Não usar Electron Builder alpha; pack usou electron-builder 26.18.1.
 - [x] Auditoria baseline: runtime 0 vulnerabilidades; árvore completa 23 moderate / 2 high em dependências dev/build.
 - [x] `npm run pack` PASS; artefato `apps/desktop/dist/win-unpacked/TeleVault.exe` criado e Fuses aplicados.
@@ -167,10 +168,10 @@ Aceite final: requisitos críticos concluídos, árvore limpa, commits rastreáv
 | F1 — Journal/identidade | Partial | Checkpoint atômico e journal por parte (`prepared/sending/unknown/confirmed/committed`); `randomId` derivado de `fileId + partIndex`; `confirmed` recupera `msgId` após crash sem novo SendMedia; checkpoint `committed` preservado após falha de limpeza é retomado sem novo RPC. Lock multi-processo atômico, com recuperação serializada por mutex/flock, validado em Windows com quatro recuperadores simultâneos. E2E real de processo filho agora comprova persistência do índice e sobrevivência do checkpoint/journal na janela de crash; deduplicação Telegram remota permanece pendente. |
 | F2 — Publicação idempotente | Implemented-not-validated | Adaptador `_fileToMedia → Api.messages.SendMedia(randomId)` integrado em primary/bots; callbacks persistem `sending/unknown/confirmed`; resultado ambíguo preserva testemunha. Testes locais cobrem `InputFile`, `InputFileBig`, `CustomFile`, retry/restart, owner fixo, quatro recuperadores simultâneos e recuperação após crash. Falta confirmar deduplicação remota em Telegram real. |
 | F3 — Recuperação/conectividade | Partial | Checkpoint persistido antes da publicação, mesma identidade em retry/restart simulado, validação de partes remotas e cancelamento rechecado após `channelFor`/preparação. Monitor geral de conectividade permanece isolado no worktree `network-connectivity-resilience`. |
-| F4 — Integração | Partial | Runner padrão após o E2E de crash: exit 0 (resumo não capturado). Runner rclone: 1.837 PASS / 0 FAIL / 2 SKIP (97,3s, exit 0); a primeira tentativa desta rodada falhou sem diagnóstico disponível na saída truncada, e a repetição passou. `put-publication-intent` cobre concorrência same-process, owner ativo entre processos após limiar de stale, recuperação pós-crash e quatro recuperadores concorrentes com exatamente um vencedor. Falta teste com Telegram real isolado e runner POSIX nativo. |
+| F4 — Integração | Partial | Windows Node 26: runner padrão 1.836 PASS / 0 FAIL / 3 SKIP; rclone 1.837 PASS / 0 FAIL / 2 SKIP (88,8s); scanner CFAPI 30/30 execuções. WSL2/Linux Node 22: suíte completa 1.836 PASS / 0 FAIL / 3 SKIP (88,3s), testes focados POSIX 13/13. CI inclui job Linux nativo, ainda sem execução GitHub; falta Telegram real isolado e FreeBSD. |
 | F5 — CFAPI/QA | Partial | QA estático nesta rodada: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch); `npm run test:rclone` PASS 1.837/0/2 e inclui a integração rclone habilitada. E2E CFAPI continua gated por `TELEVAULT_CFAPI_E2E=1` e SyncRoot Windows isolado. |
 | F6 — Segurança/release | Partial | `npm run pack` PASS em segunda execução; primeira execução teve ENOENT transitório ao renomear `electron.exe`, a repetição empacotou `TeleVault.exe` e aplicou Fuses. Auditoria completa baseline: 23 moderate / 2 high em dependências dev/build; runtime 0. |
-| F7 — Revisão/entrega | Partial | Commits anteriores incluem lock multi-processo, recuperação concorrente, fail-closed pre-journal e E2E de crash. Nesta rodada, teste periódico ficou determinístico (50/50 execuções), `npm test` exit 0 (saída truncada; sem nova contagem), check/compile, QA 17/0/1 N/A e `git diff --check` aprovados. Os testes POSIX focados em WSL2/Node 22 passaram 13/13. CI agora inclui matriz Windows Node 22/24 e job Linux nativo para lock/publicação/crash; YAML validado, execução remota ainda pendente. Auditoria completa segue 23 moderate / 2 high; runtime 0. Sem push/merge; Telegram remoto, FreeBSD e CFAPI E2E continuam pendentes. |
+| F7 — Revisão/entrega | Partial | Commits `7ae7000` e `b491e6c` estabilizam o scanner e adicionam matriz CI Windows Node 22/24 + job Linux POSIX. Scanner 30/30; Windows Node 26: `npm test` 1.836/0/3, rclone 1.837/0/2, QA 17/0/1 N/A, check/compile/pack PASS. WSL2 Node 22: `npm test` 1.836/0/3 em 88,3s e testes focados POSIX 13/13. Auditoria runtime 0; dev/build 23 moderate / 2 high. CI remoto e Node24 ainda aguardam execução. Sem push/merge; Telegram remoto, FreeBSD e CFAPI E2E continuam pendentes. |
 
 Estados permitidos: Completed, Partial, Blocked, Implemented-not-validated, Planned.
 
@@ -265,9 +266,9 @@ Resultado: a lacuna E2E local de crash foi fechada com um processo filho real e 
 - [x] Ambiente Linux WSL2 identificado: kernel Linux 6.6.87.2-microsoft-standard-WSL2, Node v22.22.1.
 - [x] Sob Linux/WSL2 + Node 22, testes focados `put-publication-intent`, `put-crash-process-e2e` e `send-media-random-id`: 13/13 PASS. Isso inclui lock cross-processo com exclusão do segundo processo e recuperação após crash, exercitando a implementação `flock`.
 - [x] `npm run check` e `npm run compile` passaram sob Node 22/Linux.
-- [ ] Tentativa da suíte completa sob WSL2 excedeu o limite de execução da ferramenta; não há resultado final confiável e nenhum resumo deve ser inferido.
-- [x] `.github/workflows/ci.yml` agora agenda um job POSIX em `ubuntu-latest` para lock/publicação/crash (`put-publication-intent`, `put-crash-process-e2e`, `send-media-random-id`) e matriz Windows Node 22/24; YAML validado localmente.
-- [ ] A execução do novo job Linux e da matriz Windows Node 22/24 depende do próximo push/PR; nenhum push foi feito. FreeBSD continua sem runner dedicado.
+- [x] Suíte completa sob WSL2/Node 22: `npm test` 1.836 PASS / 0 FAIL / 3 SKIP em 88,3s; execução terminou com exit 0.
+- [x] `.github/workflows/ci.yml` agenda job POSIX em `ubuntu-latest` para lock/publicação/crash (`put-publication-intent`, `put-crash-process-e2e`, `send-media-random-id`) e matriz Windows Node 22/24; YAML validado localmente.
+- [ ] Execução do job Linux e da matriz Windows Node 22/24 depende do próximo push/PR; nenhum push foi feito. FreeBSD continua sem runner dedicado.
 - [ ] Node 24 ainda não foi executado localmente; a matriz CI foi preparada para fornecer essa evidência. Windows Node 26.14.0 e WSL2 Node 22.22.1 estão disponíveis.
 - [ ] Telegram real isolado e deduplicação remota de `randomId` continuam pendentes.
 
