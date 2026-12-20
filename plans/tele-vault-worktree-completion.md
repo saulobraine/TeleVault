@@ -112,6 +112,7 @@ Aceite: gates sem falhas; E2E seguro ou bloqueio documentado; nenhum PASS sem ev
 ### F6 — Segurança e release
 - [ ] Investigar patches estáveis para `tar`, `semver`, `glob`, `minimatch` e semantic-release.
 - [x] Preservar Node 22/24; não adotar ferramentas que exijam Node 26 sem decisão.
+- [ ] Reexecutar `npm run check`, suíte padrão, `test:rclone` e pack em Node 22/24; o runner desta sessão foi Node v26.14.0.
 - [x] Não usar Electron Builder alpha; pack usou electron-builder 26.18.1.
 - [x] Auditoria baseline: runtime 0 vulnerabilidades; árvore completa 23 moderate / 2 high em dependências dev/build.
 - [x] `npm run pack` PASS; artefato `apps/desktop/dist/win-unpacked/TeleVault.exe` criado e Fuses aplicados.
@@ -168,7 +169,7 @@ Aceite final: requisitos críticos concluídos, árvore limpa, commits rastreáv
 
 Estados permitidos: Completed, Partial, Blocked, Implemented-not-validated, Planned.
 
-**Próxima etapa:** validar `randomId` em sessão/canal Telegram isolado (sem credenciais no chat), exercitar Linux/FreeBSD em runner nativo, cobrir crash real entre commit do índice e remoção do checkpoint e executar E2E CFAPI apenas em ambiente isolado. O teste P0 foi sincronizado para aguardar a entrada real no storage; ambos os runners passaram.
+**Próxima etapa:** validar `randomId` em sessão/canal Telegram isolado (sem credenciais no chat), exercitar Linux/FreeBSD em runner nativo, revalidar os gates em Node 22/24, cobrir crash real entre commit do índice e remoção do checkpoint e executar E2E CFAPI apenas em ambiente isolado. O teste P0 foi sincronizado para aguardar a entrada real no storage; ambos os runners passaram.
 
 ## Atualização — 20/12/2026 (primeira implementação de lock multi-processo)
 
