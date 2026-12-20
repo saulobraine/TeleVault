@@ -73,8 +73,12 @@ function dirsRelated(a: string, b: string): boolean {
 // (that lives in _pendingRemovals, windowed by time).
 export const RENAMER_KNOWN_MAX = 50000;
 
-/** How long an unpaired create with a rename candidate waits for a late removal. */
-const ARRIVAL_HOLD_MS = 250;
+/**
+ * Filesystem notifications can be delayed by Windows scheduling under load.
+ * Keep both rename halves alive long enough to pair without leaking create+delete.
+ */
+const RENAME_PAIR_WINDOW_MS = 1000;
+const ARRIVAL_HOLD_MS = RENAME_PAIR_WINDOW_MS;
 
 export class RenamePairer {
   private readonly _known = new Set<string>();
@@ -88,7 +92,7 @@ export class RenamePairer {
   private readonly _windowMs: number;
   private readonly _maxKnown: number;
 
-  constructor(windowMs = 250, maxKnown = RENAMER_KNOWN_MAX) {
+  constructor(windowMs = RENAME_PAIR_WINDOW_MS, maxKnown = RENAMER_KNOWN_MAX) {
     this._windowMs = windowMs;
     this._maxKnown = Math.max(1, maxKnown);
   }
@@ -613,7 +617,7 @@ export class SyncRootWatcher {
       // A rename may have consumed the removal while this timer was pending.
       if (!this._pairer.consumeRemoval(full)) return;
       this._emit({ kind: 'delete', path: full, isPlaceholder: false, at: this._now() });
-    }, 300));
+    }, RENAME_PAIR_WINDOW_MS));
   }
 
   private _emit(event: LocalEvent): void {

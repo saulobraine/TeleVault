@@ -171,6 +171,38 @@ test('watcher: cross-directory rename emits rename and no delete for the old pat
   }
 });
 
+test('watcher: cross-directory rename still pairs when the second notification is delayed beyond 250ms', async (t) => {
+  const root = tmpRoot();
+  const sourceDir = path.join(root, 'dirA');
+  const destinationDir = path.join(root, 'dirB');
+  fs.mkdirSync(sourceDir);
+  fs.mkdirSync(destinationDir);
+  const source = path.join(sourceDir, 'delayed.txt');
+  const target = path.join(destinationDir, 'delayed.txt');
+  fs.writeFileSync(source, 'payload');
+  const { events, onEvent } = collect();
+  const manual = createManualWatcher(root, onEvent);
+  t.after(() => { manual.watcher.stop(); rmrf(root); });
+  manual.watcher.start();
+
+  const readyDeadline = Date.now() + 2000;
+  while ((!manual.callbacks.has(sourceDir.replace(/\\/g, '/'))
+    || !manual.callbacks.has(destinationDir.replace(/\\/g, '/')))  && Date.now() < readyDeadline) await sleep(5);
+  assert.equal(manual.callbacks.has(sourceDir.replace(/\\/g, '/')), true, 'source directory watcher attached');
+  assert.equal(manual.callbacks.has(destinationDir.replace(/\\/g, '/')), true, 'destination directory watcher attached');
+
+  fs.renameSync(source, target);
+  manual.notify(destinationDir, 'delayed.txt');
+  await sleep(350); // deliberately exceeds the former 250ms pairing window
+  manual.notify(sourceDir, 'delayed.txt');
+
+  const deadline = Date.now() + 1500;
+  while (!events.some((event) => event.kind === 'rename') && Date.now() < deadline) await sleep(10);
+  assert.deepEqual(events.map((event) => event.kind), ['rename']);
+  assert.equal(events[0].fromPath.replace(/\\/g, '/'), source.replace(/\\/g, '/'));
+  assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
+});
+
 test('watcher: arquivo movido de fora para a raiz chega como create sem exigir rename pareado', async (t) => {
   const root = tmpRoot();
   const source = externalFile(root, 'root.txt');
@@ -372,7 +404,9 @@ test('watcher: a create then a delete emit one of each, no rename', async () => 
     fs.writeFileSync(p, 'x');
     await sleep(400);
     fs.unlinkSync(p);
-    await sleep(700);
+    const deadline = Date.now() + 2000;
+    while ((!events.some((event) => event.kind === 'create')
+      || !events.some((event) => event.kind === 'delete')) && Date.now() < deadline) await sleep(10);
     const kinds = events.map((e) => e.kind);
     assert.ok(kinds.includes('create'), `no create in ${JSON.stringify(kinds)}`);
     assert.ok(kinds.includes('delete'), `no delete in ${JSON.stringify(kinds)}`);

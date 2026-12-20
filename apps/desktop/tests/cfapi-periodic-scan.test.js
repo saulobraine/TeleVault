@@ -99,6 +99,11 @@ test('periodic scan: candidato usa lifecycle/bridge normal e chega ao upload fak
     },
     placeholders: { async setInSyncState() {} },
     isPlaceholder: async () => false,
+    watcherFsOps: {
+      watch: () => ({ close() {} }),
+      readdirSync: fs.readdirSync,
+      statSync: fs.statSync,
+    },
     log: () => {},
   });
   t.after(async () => { await lifecycle.stop(); rmrfRetry(root); });
