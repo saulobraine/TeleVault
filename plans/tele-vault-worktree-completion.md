@@ -2,7 +2,7 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `ea924bd` (base desta atualização; correção CFAPI e validações Node 24 desta rodada foram comitadas em seguida)
+HEAD de referência: `e565b68` (correção CFAPI de rename atrasado; revalidação incremental registrada ao final deste plano)
 Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/WSL2 + Node 22 passou nos testes focados e na suíte completa: 1.836 PASS / 0 FAIL / 3 SKIP (88,3s), testes POSIX focados 13/13. Windows Node 24.24.0 passou na suíte completa: 1.836 PASS / 0 FAIL / 3 SKIP (95,99s), `test:rclone` 1.837/0/2 (92,61s), `check`, `compile`, testes focados publicação 13/13 e `pack` exit 0. Node 24 e Node 26 passaram na suíte CFAPI watcher 27/27 após ampliação da janela de pareamento de rename de 1s para 2s e determinização do teste de ordem de eventos. QA estático: 17 PASS / 0 FAIL / 1 N/A. Auditoria runtime anterior: 0 vulnerabilidades; árvore dev/build: 25 (23 moderate, 2 high). Execução remota da matriz CI, Linux nativo, FreeBSD, CFAPI E2E real e deduplicação Telegram real seguem pendentes.
 
 ## Objetivo
@@ -323,7 +323,7 @@ Resultado: cobertura de CI para Node 24 e Linux foi implementada e comitada; val
 - [x] `electron-builder@26.18.1` fixa `app-builder-lib@26.18.1`; `@semantic-release/npm@14.0.1` fixa a faixa `npm@^12.2.1`. Não foi encontrado, na metadata consultada, release estável compatível dessas cadeias que elimine os advisories sem trocar major ou alterar o pipeline de release.
 - [x] `npm audit --omit=dev` confirmou novamente runtime limpo. Nenhum `npm audit fix --force`, override amplo ou downgrade foi aplicado.
 - [ ] A remediação dev/build permanece bloqueada por releases upstream compatíveis; reavaliar quando `app-builder-lib` e/ou a cadeia `@semantic-release/npm` publicarem dependências corrigidas, ou planejar migração deliberada do pipeline de release com testes próprios.
-- [ ] Diagnóstico auxiliar `npm ls electron-builder app-builder-lib semantic-release @semantic-release/npm npm tar glob minimatch semver --all` retornou `ELSPROBLEMS`, reportando versões de `semver` inválidas em caminhos locais de `app-builder-lib`, `@electron/get` e `tiny-async-pool`. Não foi alterado o lockfile; investigar em instalação limpa antes de decidir se é estado residual de `node_modules` ou conflito de overrides.
+- [x] Diagnóstico auxiliar `npm ls electron-builder app-builder-lib semantic-release @semantic-release/npm npm tar glob minimatch semver --all` foi repetido em 20/12/2026 no worktree atual e terminou exit 0, sem `ELSPROBLEMS`; `npm ls semver --all --depth=5` também terminou exit 0. O erro registrado anteriormente não se reproduziu no estado atual. Nenhum lockfile foi alterado.
 
 Resultado: sem correção segura de dependências disponível dentro dos contratos atuais. A pendência foi refinada com versões/ranges verificáveis; runtime segue sem findings. Sem push/merge.
 
@@ -363,7 +363,12 @@ Resultado: regressão de pareamento identificada, reproduzida em vermelho e corr
 - [x] `npm run test:rclone`: exit 0. A saída detalhada foi truncada pela ferramenta antes do resumo TAP; portanto não atribuir contagem global a esta execução.
 - [x] `npm run check`, `npm run compile`, `npm --workspace=apps/desktop run qa` e `git diff --check`: exit 0.
 - [x] QA estático: 18 critérios, 17 PASS, 0 FAIL, 1 N/A (G18 depende de frames/regiões Stitch).
-- [ ] `npm run pack` ainda não foi repetido em Node 26 nesta rodada; o último pack comprovado permanece Node 24.24.0.
+- [x] `npm run pack` permanece validado em Node 24.24.0 após a correção CFAPI; não foi repetido em Node 26 nesta revalidação incremental.
+- [x] `npm test` no worktree atual terminou exit 0; a saída da ferramenta foi truncada antes do resumo TAP final, portanto não registrar contagem nova. A contagem global previamente comprovada permanece 1.836 PASS / 0 FAIL / 3 SKIP em Node 24.
+- [x] `npm --workspace=apps/desktop run test:rclone` no worktree atual terminou exit 0; a saída foi truncada antes do resumo TAP final, portanto não registrar contagem nova. A contagem global previamente comprovada permanece 1.837 PASS / 0 FAIL / 2 SKIP em Node 24.
+- [x] `npm run check`, `npm run compile`, `node --test apps/desktop/tests/cfapi-watcher.test.js` (27/27) e `git diff --check`: PASS no estado atual.
+- [x] `npm audit --omit=dev`: 0 vulnerabilidades runtime. `npm audit --json`: 25 findings (23 moderate, 2 high, 0 critical), sem mudança no lockfile.
+- [x] `npm ls electron-builder app-builder-lib semantic-release @semantic-release/npm npm tar glob minimatch semver --all` e `npm ls semver --all --depth=5`: exit 0, sem `ELSPROBLEMS`; o diagnóstico anterior não se reproduziu.
 - [ ] Node 22 `test:rclone`/pack, runners GitHub, Telegram real/randomId, CFAPI E2E isolado, FreeBSD e remediação dev/build continuam pendentes conforme os gates anteriores.
 
-Decisão desta rodada: nenhum código de produção foi alterado porque os próximos gates de maior risco dependem de ambiente externo (Telegram isolado, SyncRoot dedicado e CI hospedado) ou de matriz Node 22 ainda não instalada. Não foi criado commit vazio nem alterada a worktree Rust. Esta atualização registra apenas evidência realmente obtida; não promove os gates externos a concluídos.
+Decisão desta rodada: a correção CFAPI e os gates locais foram revalidados; nenhuma mudança adicional de produção foi justificada. O `npm ls` anteriormente problemático está saudável no estado atual, enquanto a auditoria ainda aponta findings dev/build. Nenhuma operação remota foi feita e nenhuma worktree paralela foi alterada.
