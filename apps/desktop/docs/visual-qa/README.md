@@ -45,7 +45,7 @@ Os artefatos em `.visual/` são gerados e ignorados pelo Git. As fontes de refer
 ## Estado atual
 
 - 14 telas, 421 controles e 424 casos de teste.
-- 102 divergências/semânticas resolvidas com base no renderer como fonte funcional, incluindo navegação de arquivos, controles da janela, upload, atualização, logout, cache, ações de sincronização, pin offline, criação de canal privado e retry de sincronização por pasta.
+- 104 divergências/semânticas resolvidas com base no renderer como fonte funcional, incluindo navegação de arquivos, controles da janela, upload, atualização, logout, cache, ações de sincronização, pin offline, criação de canal privado, retry de sincronização por pasta e steppers de limite de cache.
 - 389 especificações confirmadas, 31 parciais e 1 ainda não resolvida.
 - 17/17 capturas visíveis e sem erros de console/renderer.
 - 252/252 tokens e 38/38 regiões dentro da tolerância.

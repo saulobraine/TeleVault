@@ -295,6 +295,22 @@ add('opcoes', 'button-24',
     spec.productionMapping = { module: 'renderer/modules/options-view.ts', method: 'OptionsView._clearCache', ipcChannel: 'limparPrevias' };
   });
 
+add('opcoes', 'button-22',
+  'O primeiro stepper do protótipo está associado ao limite de cache em GB. OptionsView._bindCacheControls vincula btnCacheUp a _stepCache(1), atualiza optCache e persiste por saveCurrent.',
+  (spec) => {
+    spec.expectedBehavior = 'Aumenta em 1 GB o limite de cache local, atualiza a representação visual e persiste as opções por salvarOpcoes; o valor respeita a faixa suportada de 1 a 500 GB.';
+    spec.productionMapping = { module: 'renderer/modules/options-view.ts', method: 'OptionsView._stepCache', control: 'btnCacheUp', delta: 1, ipcChannel: 'salvarOpcoes' };
+    spec.sideEffects = ['Persiste cacheSizeGB por salvarOpcoes.'];
+  });
+
+add('opcoes', 'button-23',
+  'O segundo stepper do protótipo está associado ao limite de cache em GB. OptionsView._bindCacheControls vincula btnCacheDown a _stepCache(-1), atualiza optCache e persiste por saveCurrent.',
+  (spec) => {
+    spec.expectedBehavior = 'Diminui em 1 GB o limite de cache local, atualiza a representação visual e persiste as opções por salvarOpcoes; o valor respeita a faixa suportada de 1 a 500 GB.';
+    spec.productionMapping = { module: 'renderer/modules/options-view.ts', method: 'OptionsView._stepCache', control: 'btnCacheDown', delta: -1, ipcChannel: 'salvarOpcoes' };
+    spec.sideEffects = ['Persiste cacheSizeGB por salvarOpcoes.'];
+  });
+
 const optionSwitches = [
   {
     id: 'button-19',
@@ -390,7 +406,7 @@ for (const entry of fs.readdirSync(PROTOTYPES, { withFileTypes: true }).filter((
   const controls = Array.isArray(document.controls) ? document.controls as JsonRecord[] : [];
   totalResolved += controls.filter((control) => record(control.resolution).decision === 'production-source-of-truth').length;
 }
-if (totalResolved !== 102) throw new Error(`Expected 102 evidence-backed reconciliations, found ${totalResolved}.`);
-console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/102 total); the unresolved 2FA help destination remains untouched.`);
+if (totalResolved !== 104) throw new Error(`Expected 104 evidence-backed reconciliations, found ${totalResolved}.`);
+console.log(`Applied ${applied} new evidence-backed reconciliations (${totalResolved}/104 total); the unresolved 2FA help destination remains untouched.`);
 
 export {};

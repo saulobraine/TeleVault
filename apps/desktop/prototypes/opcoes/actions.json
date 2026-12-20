@@ -2369,7 +2369,7 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Incrementar valor numérico de tuning (stepper ▲)",
+        "expectedBehavior": "Aumenta em 1 GB o limite de cache local, atualiza a representação visual e persiste as opções por salvarOpcoes; o valor respeita a faixa suportada de 1 a 500 GB.",
         "stateChanges": [
           "Atualiza estado local/IPC referente a '▲'"
         ],
@@ -2387,7 +2387,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Invoca IPC 'salvarOpcoes' via PreloadBridge"
+          "Persiste cacheSizeGB por salvarOpcoes."
         ],
         "failureScenarios": [
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
@@ -2408,9 +2408,16 @@
             "window.teledrive.salvarOpcoes"
           ],
           "requiresIntegration": true
+        },
+        "productionMapping": {
+          "module": "renderer/modules/options-view.ts",
+          "method": "OptionsView._stepCache",
+          "control": "btnCacheUp",
+          "delta": 1,
+          "ipcChannel": "salvarOpcoes"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/opcoes/index.html",
@@ -2459,7 +2466,12 @@
             "apps/desktop/renderer/modules/options-tuning.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O primeiro stepper do protótipo está associado ao limite de cache em GB. OptionsView._bindCacheControls vincula btnCacheUp a _stepCache(1), atualiza optCache e persiste por saveCurrent.",
+        "resolvedAt": "2026-12-20T03:10:39.792Z"
+      }
     },
     {
       "id": "button-23",
@@ -2482,7 +2494,7 @@
           "keyboard": "Enter / Space",
           "mouse": "click"
         },
-        "expectedBehavior": "Decrementar valor numérico de tuning (stepper ▼)",
+        "expectedBehavior": "Diminui em 1 GB o limite de cache local, atualiza a representação visual e persiste as opções por salvarOpcoes; o valor respeita a faixa suportada de 1 a 500 GB.",
         "stateChanges": [
           "Atualiza estado local/IPC referente a '▼'"
         ],
@@ -2500,7 +2512,7 @@
           "cancelAction": null
         },
         "sideEffects": [
-          "Invoca IPC 'salvarOpcoes' via PreloadBridge"
+          "Persiste cacheSizeGB por salvarOpcoes."
         ],
         "failureScenarios": [
           "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
@@ -2521,9 +2533,16 @@
             "window.teledrive.salvarOpcoes"
           ],
           "requiresIntegration": true
+        },
+        "productionMapping": {
+          "module": "renderer/modules/options-view.ts",
+          "method": "OptionsView._stepCache",
+          "control": "btnCacheDown",
+          "delta": -1,
+          "ipcChannel": "salvarOpcoes"
         }
       },
-      "specificationStatus": "partial",
+      "specificationStatus": "confirmed",
       "evidence": [
         {
           "source": "apps/desktop/prototypes/opcoes/index.html",
@@ -2572,7 +2591,12 @@
             "apps/desktop/renderer/modules/options-tuning.ts"
           ]
         }
-      ]
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O segundo stepper do protótipo está associado ao limite de cache em GB. OptionsView._bindCacheControls vincula btnCacheDown a _stepCache(-1), atualiza optCache e persiste por saveCurrent.",
+        "resolvedAt": "2026-12-20T03:10:39.793Z"
+      }
     },
     {
       "id": "button-24",
