@@ -301,7 +301,7 @@ Decisão: runtime permanece limpo; riscos de desenvolvimento/build são explíci
 
 ## Atualização — 20/12/2026 (CI multiplataforma e revalidação local)
 
-- [x] Commit `07c1baf ci: validate Node 24 and POSIX upload lock` versiona a matriz Windows Node 22/24 e adiciona job `ubuntu-latest` dedicado aos testes POSIX de publicação/lock/crash. O plano foi alinhado no mesmo commit.
+- [x] Commit `b491e6c ci: validate Node 24 and POSIX upload lock` versiona a matriz Windows Node 22/24 e adiciona job `ubuntu-latest` dedicado aos testes POSIX de publicação/lock/crash. O plano foi alinhado no mesmo commit.
 - [x] `npm run check`, `npm run compile`, `npm --workspace=apps/desktop run qa` (17 PASS / 0 FAIL / 1 N/A) e `git diff --check`: PASS em Windows/Node 26.14.0.
 - [x] Testes focados Windows (`put-publication-intent`, `put-crash-process-e2e`, `send-media-random-id`): 13/13 PASS.
 - [x] `npm run compile` e os mesmos testes focados em WSL2/Linux com Node 22.22.1: 13/13 PASS, exercitando `flock` no Linux.
