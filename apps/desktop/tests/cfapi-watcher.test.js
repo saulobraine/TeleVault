@@ -474,6 +474,144 @@ test('watcher: stopping a session wakes queued reparse probes without leaking sl
   assert.equal(watcher._activeReparseProbes, 0, 'settled probes must release all slots');
 });
 
+test('watcher: restart transfers probe capacity from a canceled scan to three new concurrent scans', async (t) => {
+  const root = tmpRoot();
+  let oldActive = 0;
+  let newActive = 0;
+  let totalActive = 0;
+  let peak = 0;
+  let oldCalls = 0;
+  let newCalls = 0;
+  let releaseOld;
+  let releaseNew;
+  const oldGate = new Promise((resolve) => { releaseOld = resolve; });
+  const newGate = new Promise((resolve) => { releaseNew = resolve; });
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent() {},
+    recursive: true,
+    fsOps: {
+      watch() { return { close() {} }; },
+      async lstat(target) {
+        totalActive++;
+        peak = Math.max(peak, totalActive);
+        if (target.includes('old-')) {
+          oldActive++;
+          oldCalls++;
+          await oldGate;
+          oldActive--;
+        } else {
+          newActive++;
+          newCalls++;
+          await newGate;
+          newActive--;
+        }
+        totalActive--;
+        return { isSymbolicLink: () => false };
+      },
+    },
+  });
+  t.after(() => { watcher.stop(); releaseOld(); releaseNew(); rmrf(root); });
+
+  const makeEntries = (prefix) => Array.from({ length: 40 }, (_, index) => ({
+    name: `${prefix}-${index}.txt`,
+    isDirectory: () => false,
+    isSymbolicLink: () => false,
+  }));
+  const waitFor = async (predicate, message) => {
+    const deadline = Date.now() + 2000;
+    while (!predicate() && Date.now() < deadline) await sleep(2);
+    assert.ok(predicate(), message);
+  };
+
+  watcher.start();
+  const oldSession = watcher._sessionId;
+  const oldScan = watcher._probeReparsePoints(root, makeEntries('old'), oldSession);
+  await waitFor(() => oldCalls === 16, 'old session did not occupy all probe slots');
+
+  watcher.stop();
+  watcher.start();
+  const newSession = watcher._sessionId;
+  const newScans = ['new-a', 'new-b', 'new-c'].map((prefix) =>
+    watcher._probeReparsePoints(root, makeEntries(prefix), newSession));
+  await sleep(10);
+
+  assert.equal(oldCalls, 16, 'canceled waiters must not start old-session filesystem work');
+  assert.equal(newCalls, 0, 'new session must wait while old in-flight probes own all slots');
+  assert.equal(watcher._activeReparseProbes, 16, 'old in-flight reservations remain accounted during restart');
+
+  releaseOld();
+  await waitFor(() => newCalls === 16, 'new session did not receive released probe capacity');
+  assert.equal(peak, 16, 'slot handoff must not briefly exceed the global limit');
+
+  releaseNew();
+  await Promise.all([oldScan, ...newScans]);
+
+  assert.equal(oldCalls, 16, 'old scan must stop after its original in-flight probes settle');
+  assert.equal(newCalls, 120, 'all three new scans must complete every eligible probe');
+  assert.equal(totalActive, 0, 'all filesystem probes must settle');
+  assert.equal(oldActive, 0);
+  assert.equal(newActive, 0);
+  assert.equal(watcher._activeReparseProbes, 0, 'restart must not leak reservations');
+  assert.equal(watcher._reparseProbeWaiters.length, 0, 'restart must drain all waiters');
+});
+
+test('watcher: stop immediately after a probe-slot handoff returns the granted reservation', async (t) => {
+  const root = tmpRoot();
+  let calls = 0;
+  let active = 0;
+  let releaseProbes;
+  const probeGate = new Promise((resolve) => { releaseProbes = resolve; });
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent() {},
+    recursive: true,
+    fsOps: {
+      watch() { return { close() {} }; },
+      async lstat() {
+        calls++;
+        active++;
+        await probeGate;
+        active--;
+        return { isSymbolicLink: () => false };
+      },
+    },
+  });
+  t.after(() => { watcher.stop(); releaseProbes(); rmrf(root); });
+
+  watcher.start();
+  const sessionId = watcher._sessionId;
+  const inFlight = Array.from({ length: 16 }, (_, index) =>
+    watcher._isReparsePoint(path.join(root, `active-${index}.txt`), undefined, sessionId));
+  const deadline = Date.now() + 2000;
+  while (calls < 16 && Date.now() < deadline) await sleep(2);
+  assert.equal(calls, 16, 'all probe slots should be occupied');
+
+  const grantedBeforeStop = watcher._isReparsePoint(path.join(root, 'granted.txt'), undefined, sessionId);
+  assert.equal(watcher._reparseProbeWaiters.length, 1, 'the extra probe must wait for a slot');
+
+  const releaseSlot = watcher._releaseReparseProbeSlot.bind(watcher);
+  let stoppedOnHandoff = false;
+  watcher._releaseReparseProbeSlot = () => {
+    releaseSlot();
+    if (!stoppedOnHandoff) {
+      stoppedOnHandoff = true;
+      watcher.stop();
+    }
+  };
+
+  // The first release grants the queued waiter; stop() runs synchronously before
+  // that waiter's promise continuation can re-check its now-stale session.
+  releaseProbes();
+  await Promise.all([...inFlight, grantedBeforeStop]);
+
+  assert.equal(stoppedOnHandoff, true, 'test must stop in the grant/continuation interleaving');
+  assert.equal(calls, 16, 'a granted-but-canceled waiter must not start lstat');
+  assert.equal(active, 0, 'all already-started probes must settle');
+  assert.equal(watcher._activeReparseProbes, 0, 'the canceled granted reservation must be returned');
+  assert.equal(watcher._reparseProbeWaiters.length, 0, 'no queued waiters may survive stop');
+});
+
 test('watcher: reparse probe catches junctions even when Dirent reports neither directory nor symlink', async (t) => {
   const root = tmpRoot();
   const added = path.join(root, 'added');
@@ -539,6 +677,7 @@ test('watcher: file symlink is identified as a reparse point', async (t) => {
   fs.writeFileSync(outside, 'outside payload');
   const { events, onEvent } = collect();
   let onRaw = null;
+  const lstatCalls = [];
   const watcher = new SyncRootWatcher({
     syncRootPath: root,
     onEvent,
@@ -551,7 +690,10 @@ test('watcher: file symlink is identified as a reparse point', async (t) => {
       statSync: fs.statSync.bind(fs),
       readdir: fs.promises.readdir.bind(fs.promises),
       stat: fs.promises.stat.bind(fs.promises),
-      lstat: fs.promises.lstat.bind(fs.promises),
+      async lstat(target) {
+        lstatCalls.push(target);
+        return fs.promises.lstat(target);
+      },
     },
   });
   t.after(() => { watcher.stop(); rmrf(root); rmrf(outside); });
@@ -573,7 +715,8 @@ test('watcher: file symlink is identified as a reparse point', async (t) => {
     isFile: () => true,
     isSymbolicLink: () => false,
   };
-  assert.equal(await watcher._isReparsePoint(link, staleRegularDirent), true, 'lstat must reject a file replaced after readdir even when the stale Dirent says regular file');
+  assert.equal(await watcher._isReparsePoint(link, staleRegularDirent, watcher._sessionId), true, 'lstat must reject a file replaced after readdir even when the stale Dirent says regular file');
+  assert.ok(lstatCalls.some((target) => target === link), 'the active-session assertion must actually execute lstat');
   onRaw('rename', 'redirected.txt');
   await sleep(30);
   assert.deepEqual(events, [], 'a file symlink reported by fs.watch must never be emitted as an in-root file');

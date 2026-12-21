@@ -669,3 +669,16 @@ Decisão: finding de handoff resolvido e coberto por concorrência entre scans e
 - [ ] Benchmark com árvore representativa e E2E real do Windows Cloud Files API permanecem pendentes.
 
 Decisão: commit aprovado sem findings bloqueadores nesta revisão. Não foi necessário novo commit de código; esta anotação de revisão do plano será registrada em commit separado.
+
+## Atualização — 21/12/2026 (stress de restart do semáforo e benchmark lstat)
+
+- [x] Code review identificou que o teste `file symlink is identified as a reparse point` chamava `_isReparsePoint` sem `sessionId`; a implementação falhava fechada imediatamente e a asserção podia passar sem executar `lstat`. O teste agora fornece `watcher._sessionId`, instrumenta `lstat` e exige evidência de que a chamada ocorreu.
+- [x] Adicionado stress test com uma sessão antiga ocupando as 16 reservas, `stop()`/`start()` e três scans simultâneos da nova sessão (120 entradas). O teste prova que os probes antigos em voo mantêm as reservas, waiters antigos cancelados não iniciam I/O, a capacidade é transferida para a nova sessão sem exceder 16 e todos os slots são liberados.
+- [x] `node --test apps/desktop/tests/cfapi-watcher.test.js` — 42/42 PASS.
+- [x] Os stress tests de restart/handoff com três scans e stop imediatamente após concessão de vaga foram repetidos 5 vezes cada — 1/1 PASS em cada execução.
+- [x] Benchmark local Windows Node 26.14.0, 5.000 arquivos reais, 3 rodadas de `lstat`: serial 111,5/116,9/121,5 ms (mediana 116,9 ms); concorrência limitada a 16: 15,4/15,8/17,2 ms (mediana 15,8 ms). Ganho aproximado de 7,4x neste microbenchmark. Limitação: mede apenas I/O de `lstat` em cache/árvore local, não o tempo total do watcher, placeholders, rede ou árvores de produção; não usar como garantia de performance real.
+- [x] `npm run check`, `npm run compile`, QA estático (17 PASS / 0 FAIL / 1 N/A) e `git diff --check` — PASS.
+- [x] Suíte global `npm test`: 1.854 testes, 1.851 PASS / 0 FAIL / 3 SKIP, duração 90,6s; log integral contém resumo TAP. Os três skips incluem E2E nativos gated por ambiente.
+- [ ] E2E Cloud Files API com SyncRoot isolado e benchmark end-to-end de árvores representativas continuam pendentes; o microbenchmark não substitui esses gates.
+
+Decisão: a correção de teste fecha uma falsa prova de symlink; o stress cobre a transferência de reserva entre sessões sob três scans; o benchmark sustenta a escolha de concorrência limitada, sem promover resultado sintético a SLA. Nenhuma lógica de produção alterada nesta rodada. Sem push/merge/PR.
