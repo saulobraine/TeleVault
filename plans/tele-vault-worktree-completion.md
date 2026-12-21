@@ -531,3 +531,13 @@ Decisão: entradas ambíguas são verificadas por `lstat` antes de serem classif
 - [ ] A validação do watcher usa junction/symlink real neste host, mas ainda não substitui E2E com Cloud Files API e SyncRoot isolado; CI hosted, FreeBSD, Telegram remoto/randomId, findings dev/build e validação nativa Rust permanecem pendentes.
 
 Decisão: revisão sem bloqueadores adicionais no diff CFAPI; a regressão de custo de `lstat` foi encontrada pela suíte global e corrigida antes de aceitar o commit. `9d18a73` já contém a implementação/testes/registro principal; esta atualização registra a validação independente posterior. Sem push/merge/PR.
+
+## Atualização — 21/12/2026 (runner rclone após rejeição de junctions ambíguas)
+
+- [x] Após o commit `9d18a73`, `npm run test:rclone` foi repetido com sucesso: 1.846 PASS / 0 FAIL / 2 SKIP (1.848 testes; 97,42s). Resumo TAP final conferido no log temporário.
+- [x] `node --test apps/desktop/tests/cfapi-watcher.test.js`: 36/36 PASS; cobre junction raiz, junction dinâmica, scan recursivo, entrada ambígua (`Dirent` sem classificação) e falha `lstat`.
+- [x] `npm run compile`, `npm run check`, QA estático (17 PASS / 0 FAIL / 1 N/A) e `git diff --check`: PASS.
+- [x] Working tree limpa antes desta atualização; commits `d505b7f`, `edd8f2f`, `9d18a73` e `1d59c01` preservados.
+- [ ] E2E real Cloud Files API/SyncRoot continua gated e não foi executado. Permanecem Telegram remoto `randomId`, CI hosted, FreeBSD, dependências dev/build e validação nativa Rust.
+
+Decisão: a suíte rclone passou após a mudança de produção que rejeita junctions com `Dirent` ambíguo, e o custo de inspeção de arquivos regulares permanece evitado pelo fast path `Dirent.isFile()`. Sem push/merge/PR.
