@@ -381,6 +381,9 @@ export class SyncRootWatcher {
   private async _watchDir(dir: string, depth: number, emitExisting: boolean, sessionId: number): Promise<void> {
     const maxDepth = this._opts.maxDepth ?? 32;
     if (!this._isSessionActive(sessionId) || depth > maxDepth || this._watchers.has(dir)) return;
+    // The configured SyncRoot is the trust boundary; nested paths must be
+    // revalidated immediately before attaching a watcher (TOCTOU after scan).
+    if (depth > 0 && (await this._isReparsePoint(dir) || !this._isSessionActive(sessionId))) return;
     let watcher: fs.FSWatcher;
     try {
       watcher = this._fs.watch(dir, { persistent: false }, (_evt, name) => {
@@ -459,9 +462,8 @@ export class SyncRootWatcher {
 
   private async _isReparsePoint(full: string, entry?: fs.Dirent): Promise<boolean> {
     if (entry?.isSymbolicLink?.()) return true;
-    // Dirent reliably identifies ordinary files; avoid one lstat syscall per
-    // file while still probing directories and unknown entries (junctions).
-    if (entry?.isFile?.()) return false;
+    // Dirent describes the result of readdir, not the current path. The entry
+    // can be replaced before stat/scan, so every non-symlink Dirent needs lstat.
     try {
       const lstat = this._fs.lstat ?? fs.promises.lstat.bind(fs.promises);
       return (await lstat(full)).isSymbolicLink();
@@ -568,6 +570,7 @@ export class SyncRootWatcher {
     const now = this._now();
     const stat = await this._stat(full).catch(() => null);
     if (!this._isSessionActive(sessionId)) return;
+    if (stat && (await this._isReparsePoint(full) || !this._isSessionActive(sessionId))) return;
 
     if (!stat) {
       if (!this._recursive && !this._pairer.isKnown(full)) return;

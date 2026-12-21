@@ -542,6 +542,20 @@ Decisão: revisão sem bloqueadores adicionais no diff CFAPI; a regressão de cu
 
 Decisão: a suíte rclone passou após a mudança de produção que rejeita junctions com `Dirent` ambíguo, e o custo de inspeção de arquivos regulares permanece evitado pelo fast path `Dirent.isFile()`. Sem push/merge/PR.
 
+## Atualização — 21/12/2026 (code review adicional: TOCTOU de Dirent e classificação de links)
+
+- [x] Revisado o histórico recente do watcher CFAPI (`d03ff5a` até `9d18a73`), os caminhos de attach inicial, scan recursivo, descoberta dinâmica e classificação de notificações, além dos testes correspondentes.
+- [x] Finding corrigido: `Dirent.isFile()` descreve a entrada observada no `readdir`, mas não garante que o caminho continue sendo arquivo quando o scan o processar. Um arquivo poderia ser substituído por junction/link entre `readdir` e `stat`; o fast path dispensava `lstat` e reabria a janela TOCTOU. `_isReparsePoint` agora revalida com `lstat` todas as entradas que não foram explicitamente identificadas como symlink pelo Dirent, inclusive arquivos regulares.
+- [x] A classificação de notificações revalida o caminho existente com `_isReparsePoint` depois do `stat` e antes de emitir eventos ou iniciar a travessia, cobrindo também links de arquivo (não apenas junctions de diretório).
+- [x] `_watchDir` revalida diretórios descendentes imediatamente antes de anexar watcher, evitando confiar apenas no resultado anterior do scan. A raiz configurada continua sendo a fronteira de confiança fornecida pelo runtime.
+- [x] Testes CFAPI ampliados: confirmam `lstat` mesmo para Dirent `isFile()`, detecção de file symlink e preservação dos cenários de junction ambígua/recursiva e falha de probe.
+- [x] `node --test apps/desktop/tests/cfapi-watcher.test.js`: 37/37 PASS.
+- [x] `npm run check`: PASS; `npm run compile`: PASS; `git diff --check`: PASS.
+- [x] `npm test`: 1.849 testes, 1.846 PASS / 0 FAIL / 3 SKIP (92,55s). Os 3 skips incluem os gates E2E reais de Cloud Files, ainda condicionados a `TELEVAULT_CFAPI_E2E=1`.
+- [ ] `npm run test:rclone` não foi repetido nesta revisão. E2E real CFAPI/SyncRoot, Telegram remoto `randomId`, CI hosted, FreeBSD, findings dev/build e validação nativa Rust continuam pendentes.
+
+Decisão: o fast path `Dirent.isFile()` foi removido por não ser seguro contra substituição do caminho entre `readdir` e processamento. O custo adicional de `lstat` por entrada é deliberado até existir uma validação equivalente baseada em handle/identidade que feche a janela TOCTOU sem sacrificar a segurança. A revisão local não substitui E2E com Cloud Files API real. Sem push/merge/PR.
+
 ## Atualização — 21/12/2026 (continuidade: baseline global e reavaliação de dependências)
 
 - [x] Estado inicial desta rodada: branch `fix/test-suite-concurrency-default`, HEAD `7ccb868`; working tree limpa. As worktrees paralelas foram inventariadas e permaneceram intocadas.

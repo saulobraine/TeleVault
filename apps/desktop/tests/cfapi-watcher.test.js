@@ -392,17 +392,56 @@ test('watcher: reparse probe catches junctions even when Dirent reports neither 
   });
   t.after(() => { watcher.stop(); rmrf(root); });
 
+  assert.equal(await watcher._isReparsePoint(path.join(root, 'ordinary.txt'), regularFile), false);
+  assert.ok(lstatCalls.some((target) => normalize(target) === normalize(path.join(root, 'ordinary.txt'))), 'a regular Dirent must still be revalidated against the current path');
   watcher.start();
   const deadline = Date.now() + 1000;
-  while (lstatCalls.length === 0 && Date.now() < deadline) await sleep(5);
+  while (!lstatCalls.some((target) => normalize(target) === normalize(path.join(root, 'ordinary.txt'))) && Date.now() < deadline) await sleep(5);
   await watcher._scanNewDirectory(added, 1, watcher._sessionId);
 
   assert.ok(lstatCalls.some((target) => normalize(target) === normalize(path.join(root, 'root-junction'))));
   assert.ok(lstatCalls.some((target) => normalize(target) === normalize(path.join(added, 'nested-junction'))));
-  assert.ok(!lstatCalls.some((target) => normalize(target) === normalize(path.join(root, 'ordinary.txt'))), 'regular Dirent files need no lstat round-trip');
   assert.deepEqual(statCalls, [], 'stat must never follow an entry whose lstat identifies a reparse point');
   assert.deepEqual(watchCalls, [root], 'junctions must never receive their own watcher');
   assert.deepEqual(events, [], 'junction targets must never be emitted as ordinary files');
+});
+
+test('watcher: file symlink is identified as a reparse point', async (t) => {
+  const root = tmpRoot();
+  const outside = path.join(path.dirname(root), `${path.basename(root)}-file-link-target.txt`);
+  const link = path.join(root, 'redirected.txt');
+  fs.writeFileSync(outside, 'outside payload');
+  try {
+    fs.symlinkSync(outside, link, 'file');
+  } catch (error) {
+    rmrf(root);
+    rmrf(outside);
+    if (process.platform === 'win32' && ['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) {
+      t.skip(`file symlink creation unavailable in this Windows environment: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent() {},
+    recursive: false,
+    isPlaceholder: async () => false,
+    fsOps: {
+      watch() { return { close() {} }; },
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+      readdir: fs.promises.readdir.bind(fs.promises),
+      stat: fs.promises.stat.bind(fs.promises),
+      lstat: fs.promises.lstat.bind(fs.promises),
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); rmrf(outside); });
+
+  watcher.start();
+  await sleep(25);
+  assert.equal(await watcher._isReparsePoint(link), true, 'lstat must identify the file symlink');
 });
 
 test('watcher: lstat failure fails closed and does not recurse into an unverified directory', async (t) => {
