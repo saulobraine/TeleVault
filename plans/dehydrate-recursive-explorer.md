@@ -841,3 +841,25 @@ Se o Edge mudar de local ou não estiver instalado, ajustar a variável para um 
 #### Resultado
 - Nenhuma alteração funcional foi feita nesta retomada: o host concorrido impede validação dinâmica e a auditoria estática não demonstrou defeito que justifique uma mudança sem testes.
 - Nenhum commit adicional, push, PR, merge ou deploy foi realizado.
+
+### Code-review e reconciliação do estado — 2026-12-21 (HEAD 98674c5)
+
+#### Escopo revisado
+- Revisado o commit HEAD `98674c5c2cab7f7bcf87eb4c961bcd4991718f28`: alteração exclusivamente documental em `plans/dehydrate-recursive-explorer.md`, com 32 linhas adicionadas.
+- O conteúdo registra corretamente a auditoria estática anterior, o bloqueio de concorrência e os gates ainda abertos. Não há código de produção ou teste alterado nesse commit.
+- A nota de baseline HEAD 78f0f20 descreve o estado no início daquela retomada, antes do commit documental 98674c5; o HEAD atual foi revalidado separadamente nesta revisão.
+
+#### Estado revalidado
+- Branch: `fix/windows-native-workthree`.
+- HEAD: `98674c5` (`docs: record current desktop validation blockers`).
+- Working tree limpa; `git diff --stat` vazio e `git diff --check` sem apontamentos.
+- Foram encontrados processos Node de suítes concorrentes, incluindo `npm test:rclone`, execução geral de testes desktop e testes focados de concorrência/upload, além de serviços Node conectados.
+- Nenhum processo foi interrompido e nenhuma nova suíte/build/instalação foi iniciada.
+
+#### Resultado do code-review
+- Nenhum achado de código novo: o commit revisado contém apenas documentação.
+- Nenhuma alteração funcional ou documental adicional estava pendente no working tree antes desta atualização.
+- Não há base segura para um commit de código nesta retomada; a atualização deste registro será o único delta documental.
+- Skill específica de planos: não instalada/disponível no catálogo consultado. Mantida a estrutura do plano mestre existente.
+- E8.1, E8.2, E8.3, E8.4 e E9 permanecem abertas. Próxima ação: aguardar a liberação natural do host, revalidar processos e então executar os gates dinâmicos na sequência já definida.
+- Sem push, PR, merge ou deploy.
