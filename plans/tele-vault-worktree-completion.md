@@ -711,3 +711,14 @@ Decisão: commits `cf79396` e `d54ba11` aprovados nesta revisão; nenhum finding
 - [ ] Só declarar deduplicação remota comprovada após evidência do servidor. Até lá, o contrato local é validado, mas `exactly-once` permanece não comprovado em integração real.
 
 Decisão: a implementação e os contratos locais passaram nesta rodada, sem finding bloqueador identificado na revisão focada. O gate pedido — deduplicação efetiva no Telegram — permanece **bloqueado por falta de sessão e canal de teste isolados neste ambiente**. Skill específica de plano não consta no catálogo instalado; este registro foi incorporado diretamente ao plano canônico. Sem push/merge/PR.
+
+## Revalidação — 21/12/2026 (item 1: suíte principal e runner rclone)
+
+- [x] Estado da branch conferido: `fix/test-suite-concurrency-default`, HEAD `cf31919`; nenhuma alteração rastreada pendente antes desta atualização. A worktree Rust permaneceu limpa.
+- [x] `npm test` em Windows / Node 26.14.0: 1.854 testes, 1.851 PASS / 0 FAIL / 3 SKIP; duração reportada 102,37s. Resumo TAP integral capturado.
+- [x] `npm run test:rclone` em Windows / Node 26.14.0: 1.854 testes, 1.852 PASS / 0 FAIL / 2 SKIP; duração reportada 114,69s. O processo interno reportou `RCLONE_EXIT=0` e o resumo TAP integral foi capturado; o limite de 120s do executor foi atingido durante a etapa subsequente de leitura do log, não durante a execução dos testes.
+- [x] `npm run check`, `npm run compile` e `git diff --check`: exit 0.
+- [!] Havia outros processos Node/testes ativos durante a janela de validação. Nenhum processo foi encerrado e nenhuma outra worktree foi modificada. Os resultados reportados são verdes, mas a carga concorrente reduz a força da evidência de determinismo; repetir `test:rclone` em janela sem concorrência é recomendado antes do release.
+- [ ] Os 3 SKIP da suíte principal continuam incluindo E2E Cloud Files API condicionados a ambiente/SyncRoot isolado; não equivalem a aprovação de E2E nativo.
+
+Decisão: o gate local do item 1 está **verde quanto a falhas de teste** (0 FAIL nas duas suítes). Permanecem os skips E2E explícitos e a recomendação de repetição sem concorrência. Nenhuma correção de código foi necessária nesta rodada; esta atualização registra apenas evidências. Sem push/merge/PR.
