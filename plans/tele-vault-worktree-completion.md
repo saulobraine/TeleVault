@@ -644,3 +644,18 @@ Decisão: a falha observada no teste de controle de transferência era uma condi
 - [x] Nenhum arquivo do watcher foi editado, staged ou incluído no commit desta rodada; as alterações concorrentes permanecem intactas no worktree.
 
 Decisão: não aprovar nem incorporar o diff de concorrência do watcher até corrigir/resolver a transferência de vaga e demonstrar o teto global sob scans simultâneas. A correção pause/resume/cancel abaixo é independente e será commitada por caminhos explícitos.
+
+## Atualização — 21/12/2026 (limite global e cancelamento de probes reparse CFAPI)
+
+- [x] Retomado o diff concorrente do watcher após revisão do estado atual; a implementação foi mantida e corrigida sem descartar as alterações existentes.
+- [x] Corrigido o semáforo global: a vaga é transferida diretamente ao próximo waiter elegível, mantendo `_activeReparseProbes` constante durante o handoff. Chamadas novas não ultrapassam a fila pendente.
+- [x] Waiters pertencentes a sessões encerradas são descartados sem consumir a reserva; `stop()` acorda todos os waiters ainda não atendidos. Se uma vaga já concedida for retomada após o cancelamento, ela é devolvida pelo caminho normal de release.
+- [x] As varreduras de `_watchDir` e `_scanNewDirectory` agora usam workers limitados e o semáforo compartilhado para `lstat`; o limite de 16 é global por instância do watcher, não por scan.
+- [x] Cobertura adicionada para duas varreduras concorrentes (96 probes concluídos, pico global nunca acima de 16) e para stop com 16 probes em voo e waiters enfileirados (fila drenada, nenhum probe novo após cancelamento e zero slots vazados).
+- [x] `node --test apps/desktop/tests/cfapi-watcher.test.js` — 40/40 PASS.
+- [x] `npm run check` — PASS; QA estático — 17 PASS / 0 FAIL / 1 N/A (G18 depende de regiões/frames Stitch); `git diff --check` — PASS.
+- [x] `npm test` — exit 0; 1.852 testes no total, 1.849 PASS / 0 FAIL / 3 SKIP. A primeira execução revelou uma chamada direta de teste a `_isReparsePoint` sem sessão ativa; o teste foi corrigido para iniciar o watcher e fornecer o sessionId, preservando o contrato de cancelamento.
+- [ ] E2E Cloud Files API com SyncRoot Windows isolado continua pendente; os skips não equivalem a validação nativa.
+- [ ] Benchmark de árvores reais/grandes ainda deve medir o custo de `lstat` por entrada antes de qualquer otimização adicional.
+
+Decisão: finding de handoff resolvido e coberto por concorrência entre scans e cancelamento. A implementação e os testes do watcher estão prontos para commit local após revisão final; nenhuma alteração nas outras worktrees. Sem push/merge/PR.

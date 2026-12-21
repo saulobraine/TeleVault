@@ -348,6 +348,132 @@ test('watcher: recursive discovery ignores nested junction entries instead of em
   assert.deepEqual(events, [], 'a junction entry must not be emitted as a file or traversed');
 });
 
+test('watcher: reparse probes are bounded and concurrent for large directories', async (t) => {
+  const root = tmpRoot();
+  const entries = Array.from({ length: 40 }, (_, index) => ({
+    name: `file-${String(index).padStart(3, '0')}.txt`,
+    isDirectory: () => false,
+    isFile: () => true,
+    isSymbolicLink: () => false,
+  }));
+  let active = 0;
+  let peak = 0;
+  let calls = 0;
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent() {},
+    recursive: false,
+    fsOps: {
+      watch() { return { close() {} }; },
+      async readdir() { return entries; },
+      async lstat() {
+        active++;
+        calls++;
+        peak = Math.max(peak, active);
+        await sleep(5);
+        active--;
+        return { isSymbolicLink: () => false, isDirectory: () => false };
+      },
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); });
+
+  watcher.start();
+  const deadline = Date.now() + 2000;
+  while (calls < entries.length && Date.now() < deadline) await sleep(5);
+
+  assert.equal(calls, entries.length, 'every regular Dirent must still receive a current-path lstat');
+  assert.ok(peak > 1, `probes should overlap; peak concurrency was ${peak}`);
+  assert.ok(peak <= 16, `probe concurrency must remain bounded at 16; peak was ${peak}`);
+});
+
+test('watcher: concurrent directory scans share one global reparse-probe limit', async (t) => {
+  const root = tmpRoot();
+  let active = 0;
+  let peak = 0;
+  let calls = 0;
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent() {},
+    recursive: true,
+    fsOps: {
+      watch() { return { close() {} }; },
+      async lstat() {
+        active++;
+        calls++;
+        peak = Math.max(peak, active);
+        await sleep(8);
+        active--;
+        return { isSymbolicLink: () => false };
+      },
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); });
+
+  watcher.start();
+  const sessionId = watcher._sessionId;
+  const makeEntries = (prefix) => Array.from({ length: 48 }, (_, index) => ({
+    name: `${prefix}-${index}.txt`,
+    isDirectory: () => false,
+    isSymbolicLink: () => false,
+  }));
+
+  await Promise.all([
+    watcher._probeReparsePoints(root, makeEntries('first'), sessionId),
+    watcher._probeReparsePoints(root, makeEntries('second'), sessionId),
+  ]);
+
+  assert.equal(calls, 96, 'both scans must finish every eligible probe');
+  assert.ok(peak > 1, 'independent scans should overlap');
+  assert.ok(peak <= 16, `global probe concurrency exceeded 16: ${peak}`);
+  assert.equal(watcher._activeReparseProbes, 0, 'all acquired slots must be released');
+});
+
+test('watcher: stopping a session wakes queued reparse probes without leaking slots', async (t) => {
+  const root = tmpRoot();
+  let active = 0;
+  let calls = 0;
+  let releaseProbes;
+  const probeGate = new Promise((resolve) => { releaseProbes = resolve; });
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent() {},
+    recursive: true,
+    fsOps: {
+      watch() { return { close() {} }; },
+      async lstat() {
+        active++;
+        calls++;
+        await probeGate;
+        active--;
+        return { isSymbolicLink: () => false };
+      },
+    },
+  });
+  t.after(() => { watcher.stop(); releaseProbes(); rmrf(root); });
+
+  watcher.start();
+  const entries = Array.from({ length: 40 }, (_, index) => ({
+    name: `queued-${index}.txt`,
+    isDirectory: () => false,
+    isSymbolicLink: () => false,
+  }));
+  const scan = watcher._probeReparsePoints(root, entries, watcher._sessionId);
+  const deadline = Date.now() + 2000;
+  while (calls < 16 && Date.now() < deadline) await sleep(2);
+  assert.equal(calls, 16, 'the first 16 probes should occupy all slots');
+
+  watcher.stop();
+  await sleep(5);
+  assert.equal(watcher._reparseProbeWaiters.length, 0, 'stop must wake and drain queued waiters');
+  assert.equal(calls, 16, 'stopped scans must not start additional filesystem probes');
+
+  releaseProbes();
+  await scan;
+  assert.equal(active, 0, 'in-flight filesystem probes must settle');
+  assert.equal(watcher._activeReparseProbes, 0, 'settled probes must release all slots');
+});
+
 test('watcher: reparse probe catches junctions even when Dirent reports neither directory nor symlink', async (t) => {
   const root = tmpRoot();
   const added = path.join(root, 'added');
@@ -392,9 +518,9 @@ test('watcher: reparse probe catches junctions even when Dirent reports neither 
   });
   t.after(() => { watcher.stop(); rmrf(root); });
 
-  assert.equal(await watcher._isReparsePoint(path.join(root, 'ordinary.txt'), regularFile), false);
-  assert.ok(lstatCalls.some((target) => normalize(target) === normalize(path.join(root, 'ordinary.txt'))), 'a regular Dirent must still be revalidated against the current path');
   watcher.start();
+  assert.equal(await watcher._isReparsePoint(path.join(root, 'ordinary.txt'), regularFile, watcher._sessionId), false);
+  assert.ok(lstatCalls.some((target) => normalize(target) === normalize(path.join(root, 'ordinary.txt'))), 'a regular Dirent must still be revalidated against the current path');
   const deadline = Date.now() + 1000;
   while (!lstatCalls.some((target) => normalize(target) === normalize(path.join(root, 'ordinary.txt'))) && Date.now() < deadline) await sleep(5);
   await watcher._scanNewDirectory(added, 1, watcher._sessionId);

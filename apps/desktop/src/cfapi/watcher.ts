@@ -80,6 +80,9 @@ export const RENAMER_KNOWN_MAX = 50000;
 const RENAME_PAIR_WINDOW_MS = 2000;
 const ARRIVAL_HOLD_MS = RENAME_PAIR_WINDOW_MS;
 
+// Keep lstat I/O concurrent without flooding the Windows filesystem thread pool.
+const REPARSE_PROBE_CONCURRENCY = 16;
+
 export class RenamePairer {
   private readonly _known = new Set<string>();
   // basename -> known paths, so a candidate lookup for an arrival is O(bucket)
@@ -266,6 +269,11 @@ export class SyncRootWatcher {
   private readonly _scanRetryTimers = new Map<string, NodeJS.Timeout>();
   private _started = false;
   private _sessionId = 0;
+  private _activeReparseProbes = 0;
+  private readonly _reparseProbeWaiters: Array<{
+    sessionId: number;
+    resolve: (acquired: boolean) => void;
+  }> = [];
 
   constructor(opts: SyncRootWatcherOptions) {
     this._opts = opts;
@@ -324,6 +332,8 @@ export class SyncRootWatcher {
     this._arrivalTimers.clear();
     this._pairer.clearPending();
     this._recentFileEvents.clear();
+    // Waiters have not reserved a slot yet; wake them so stopped scans can drain.
+    for (const waiter of this._reparseProbeWaiters.splice(0)) waiter.resolve(false);
     for (const t of this._scanRetryTimers.values()) clearTimeout(t);
     this._scanRetryTimers.clear();
   }
@@ -383,7 +393,7 @@ export class SyncRootWatcher {
     if (!this._isSessionActive(sessionId) || depth > maxDepth || this._watchers.has(dir)) return;
     // The configured SyncRoot is the trust boundary; nested paths must be
     // revalidated immediately before attaching a watcher (TOCTOU after scan).
-    if (depth > 0 && (await this._isReparsePoint(dir) || !this._isSessionActive(sessionId))) return;
+    if (depth > 0 && (await this._isReparsePoint(dir, undefined, sessionId) || !this._isSessionActive(sessionId))) return;
     let watcher: fs.FSWatcher;
     try {
       watcher = this._fs.watch(dir, { persistent: false }, (_evt, name) => {
@@ -402,15 +412,15 @@ export class SyncRootWatcher {
       return;
     }
     if (!this._isSessionActive(sessionId)) return;
-    for (const entry of entries) {
+    const reparsePoints = await this._probeReparsePoints(dir, entries, sessionId);
+    if (!this._isSessionActive(sessionId)) return;
+    for (let index = 0; index < entries.length; index++) {
       if (!this._isSessionActive(sessionId)) return;
+      const entry = entries[index];
       const full = path.posix.join(dir, entry.name);
       const rel = this._rel(full);
       if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) continue;
-      // Dirent.isDirectory() is false for Windows junctions even though stat() follows them.
-      const isReparse = await this._isReparsePoint(full, entry);
-      if (!this._isSessionActive(sessionId)) return;
-      if (isReparse) continue;
+      if (reparsePoints[index]) continue;
       if (entry.isDirectory()) {
         const placeholder = await this._isPlaceholderPath(full);
         if (!this._isSessionActive(sessionId)) return;
@@ -460,17 +470,74 @@ export class SyncRootWatcher {
     if (typeof timer.unref === 'function') timer.unref();
   }
 
-  private async _isReparsePoint(full: string, entry?: fs.Dirent): Promise<boolean> {
+  private async _acquireReparseProbeSlot(sessionId: number): Promise<boolean> {
+    if (!this._isSessionActive(sessionId)) return false;
+    if (this._activeReparseProbes < REPARSE_PROBE_CONCURRENCY && this._reparseProbeWaiters.length === 0) {
+      this._activeReparseProbes++;
+      return true;
+    }
+
+    const acquired = await new Promise<boolean>((resolve) => {
+      this._reparseProbeWaiters.push({ sessionId, resolve });
+    });
+    // A stop can race with a granted waiter before its continuation resumes.
+    // Return the reserved slot instead of leaking capacity in that case.
+    if (!acquired) return false;
+    if (!this._isSessionActive(sessionId)) {
+      this._releaseReparseProbeSlot();
+      return false;
+    }
+    return true;
+  }
+
+  private _releaseReparseProbeSlot(): void {
+    while (this._reparseProbeWaiters.length > 0) {
+      const next = this._reparseProbeWaiters.shift()!;
+      if (!this._isSessionActive(next.sessionId)) {
+        next.resolve(false);
+        continue;
+      }
+      // Transfer the existing reservation directly. The active count remains
+      // unchanged, so a fresh caller cannot steal the slot during handoff.
+      next.resolve(true);
+      return;
+    }
+    this._activeReparseProbes--;
+  }
+
+  private async _probeReparsePoints(dir: string, entries: fs.Dirent[], sessionId: number): Promise<boolean[]> {
+    const reparsePoints = new Array<boolean>(entries.length).fill(false);
+    let nextIndex = 0;
+    const worker = async (): Promise<void> => {
+      while (this._isSessionActive(sessionId)) {
+        const index = nextIndex++;
+        if (index >= entries.length) return;
+        const entry = entries[index];
+        const full = path.posix.join(dir, entry.name);
+        const rel = this._rel(full);
+        if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) continue;
+        reparsePoints[index] = await this._isReparsePoint(full, entry, sessionId);
+      }
+    };
+    const workerCount = Math.min(REPARSE_PROBE_CONCURRENCY, entries.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    return reparsePoints;
+  }
+
+  private async _isReparsePoint(full: string, entry: fs.Dirent | undefined, sessionId: number): Promise<boolean> {
     if (entry?.isSymbolicLink?.()) return true;
-    // Dirent describes the result of readdir, not the current path. The entry
-    // can be replaced before stat/scan, so every non-symlink Dirent needs lstat.
+    if (!(await this._acquireReparseProbeSlot(sessionId))) return true;
     try {
+      // Dirent describes the result of readdir, not the current path. The entry
+      // can be replaced before stat/scan, so every non-symlink Dirent needs lstat.
       const lstat = this._fs.lstat ?? fs.promises.lstat.bind(fs.promises);
       return (await lstat(full)).isSymbolicLink();
     } catch {
       // An unreadable reparse-point probe is not proof that recursion is safe.
       // Fail closed to avoid following junctions or other redirections outside the SyncRoot.
       return true;
+    } finally {
+      this._releaseReparseProbeSlot();
     }
   }
 
@@ -480,7 +547,7 @@ export class SyncRootWatcher {
     if (!this._isSessionActive(sessionId)) return;
     // A newly created directory can itself be a junction/symlink. stat()
     // follows it, so inspect the directory entry before traversing its contents.
-    if (await this._isReparsePoint(dir) || !this._isSessionActive(sessionId)) return;
+    if (await this._isReparsePoint(dir, undefined, sessionId) || !this._isSessionActive(sessionId)) return;
     if (depth > maxDepth) {
       this._log('CfApi scan ignorado: profundidade máxima excedida:', dir);
       return;
@@ -493,15 +560,15 @@ export class SyncRootWatcher {
       return;
     }
     if (!this._isSessionActive(sessionId)) return;
-    for (const entry of entries) {
+    const reparsePoints = await this._probeReparsePoints(dir, entries, sessionId);
+    if (!this._isSessionActive(sessionId)) return;
+    for (let index = 0; index < entries.length; index++) {
       if (!this._isSessionActive(sessionId)) return;
+      const entry = entries[index];
       const full = path.posix.join(dir, entry.name);
       const rel = this._rel(full);
       if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) continue;
-      // Reject junctions/symlinks even when Dirent reports isDirectory() false.
-      const isReparse = await this._isReparsePoint(full, entry);
-      if (!this._isSessionActive(sessionId)) return;
-      if (isReparse) continue;
+      if (reparsePoints[index]) continue;
       if (entry.isDirectory()) {
         const placeholder = await this._isPlaceholderPath(full);
         if (!this._isSessionActive(sessionId)) return;
@@ -570,7 +637,7 @@ export class SyncRootWatcher {
     const now = this._now();
     const stat = await this._stat(full).catch(() => null);
     if (!this._isSessionActive(sessionId)) return;
-    if (stat && (await this._isReparsePoint(full) || !this._isSessionActive(sessionId))) return;
+    if (stat && (await this._isReparsePoint(full, undefined, sessionId) || !this._isSessionActive(sessionId))) return;
 
     if (!stat) {
       if (!this._recursive && !this._pairer.isKnown(full)) return;
@@ -587,7 +654,7 @@ export class SyncRootWatcher {
     if (stat.isDirectory()) {
       // stat() follows directory links. Never attach a watcher or recurse
       // until the directory entry itself has been verified as non-reparse.
-      if (await this._isReparsePoint(full) || !this._isSessionActive(sessionId)) return;
+      if (await this._isReparsePoint(full, undefined, sessionId) || !this._isSessionActive(sessionId)) return;
       if (this._recursive) {
         // fs.watch(recursive) may report only the new directory, not its already
         // populated descendants. Walk it asynchronously; discoveries are creates,
