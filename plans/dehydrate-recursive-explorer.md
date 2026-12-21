@@ -863,3 +863,26 @@ Se o Edge mudar de local ou não estiver instalado, ajustar a variável para um 
 - Skill específica de planos: não instalada/disponível no catálogo consultado. Mantida a estrutura do plano mestre existente.
 - E8.1, E8.2, E8.3, E8.4 e E9 permanecem abertas. Próxima ação: aguardar a liberação natural do host, revalidar processos e então executar os gates dinâmicos na sequência já definida.
 - Sem push, PR, merge ou deploy.
+
+### Continuação autorizada — revalidação dos bloqueios E8 (2026-12-21)
+
+#### Estado observado antes de retomar os testes
+- HEAD inicial: `211cbb3`; branch `fix/windows-native-workthree`; working tree limpa.
+- `git diff --check` aprovado.
+- Inventário recontado: 310 arquivos `*.test.js` em `apps/desktop/tests`.
+- Foram encontrados 20 processos Node relevantes no host. Entre eles há duas execuções gerais de testes desktop, `npm test:rclone`, testes de upload concorrente e processos filhos de testes. Serviços Node de ferramentas também estão ativos.
+- O host continua concorrido. Nenhum processo foi encerrado e nenhum teste, build ou instalação foi iniciado nesta retomada.
+- `apps/desktop/.visual/stitch` continua ausente; E8.2 permanece bloqueada por falta das referências oficiais.
+- Confirmados os scripts disponíveis: `test:batched` (compile + runner), `parity`, `qa`, `visual` e `tokens`. A existência dos scripts não equivale a validação executada.
+
+#### Decisão e próxima execução
+1. Aguardar o término natural das suítes concorrentes e reconsultar processos.
+2. Com o host livre, executar `visual-compare-outcome.test.js` isoladamente e depois `npm run parity`; sem Stitch, o resultado correto continua N/A/exit 2.
+3. Executar `npm run test:batched` com o inventário recontado, guardar o JSON e tratar falhas reproduzíveis.
+4. Solicitar/obter as referências oficiais Stitch; não gerar baselines substitutos.
+5. Avançar E8.3/E8.4 somente com a worktree e o ambiente Windows/SyncRoot adequados, preservando o limite de propriedade do código Rust.
+6. Não declarar E9 concluída sem evidências dos gates E8.1–E8.4.
+
+#### Resultado desta retomada
+- Não houve alteração de código; a execução dinâmica permanece bloqueada por concorrência verificável e E8.2 permanece sem insumo externo.
+- Esta atualização documental será commitada isoladamente. Nenhum push, PR, merge ou deploy.
