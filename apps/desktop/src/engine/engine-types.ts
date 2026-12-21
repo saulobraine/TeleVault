@@ -104,6 +104,8 @@ export interface NativeMountController {
     maxCacheBytes: number;
     hydratedCount: number;
     hydratedFiles: NvmeCacheFileEntry[];
+    skippedCount?: number;
+    statsComplete?: boolean;
   }>;
   clearCache?(): Promise<{ evictedCount: number; freedBytes: number; mode?: string }>;
   performFileAction?(action: 'pin' | 'dehydrate' | 'syncFolder', relPath: string): Promise<ContextActionResult & {

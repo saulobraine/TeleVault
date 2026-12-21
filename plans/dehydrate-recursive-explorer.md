@@ -764,3 +764,48 @@ Se o Edge mudar de local ou não estiver instalado, ajustar a variável para um 
 - E8.3 permanece parcialmente aberta: testes e build do crate passaram neste checkout, mas ainda faltam validação de SyncRoot real, dirty/conflicts/upload em andamento, junctions/reparse points e confirmação operacional do binário carregado pelo Desktop.
 - E8.1 (suíte Node completa), E8.2 (referências Stitch), E8.4 (aceite operacional completo) e E9 permanecem abertas.
 - Nenhum push, PR, merge ou deploy foi realizado.
+
+### Continuação — transparência de inventário parcial de cache (2026-12-21)
+
+#### Problema identificado
+- O sidecar getDiskAllocationStats agora retorna skippedCount quando encontra reparse points. O consumidor de estatísticas públicas (getSidecarCacheStats/CfApiRuntime.getCacheStats) anteriormente descartava esse campo e expunha total/quantidade sem indicar que a enumeração era parcial.
+- O coletor de candidatos de eviction também registrava apenas a quantidade de arquivos observados, sem sinalizar que o inventário omitiu entradas.
+
+#### Implementação
+- getSidecarCacheStats agora retorna skippedCount e statsComplete; a completude é falsa quando o sidecar está indisponível ou quando algum reparse point foi ignorado.
+- O contrato público NativeMountController.getCacheStats expõe esses campos como opcionais para preservar compatibilidade com implementações existentes (rclone e controladores de teste).
+- CfApiRuntime.getCacheStats propaga o contrato atualizado.
+- collectEvictableEntries registra explicitamente inventário parcial no log quando skippedCount > 0; a lista de candidatos permanece limitada aos arquivos efetivamente observados.
+- Teste de regressão cobre inventário parcial, inventário completo e sidecar indisponível.
+
+#### Validação
+- npm run compile: aprovado.
+- node --test --test-force-exit --test-concurrency=1 tests/cfapi-runtime-wiring.test.js: 20 aprovados, 0 falhas.
+- node --test --test-force-exit --test-concurrency=1 tests/cache-dehydration-after-transfer.test.js tests/cfapi-runtime-wiring.test.js: 33 aprovados, 0 falhas.
+- git diff --check: aprovado.
+
+#### Pendências
+- TOCTOU na enumeração/abertura dos itens continua aberto; não foi aplicada uma refatoração de handles sem desenho e testes específicos para Windows Cloud Files.
+- E8.1 (suíte desktop completa), E8.2 (referências Stitch), E8.3 (aceite operacional adicional) e E8.4 (SyncRoot/Explorer real) continuam pendentes; E9 não pode ser fechado.
+- A validação após o endurecimento final está registrada na seção seguinte: compile e 33 testes focados aprovados; a etapa foi commitada após essa revalidação.
+
+### Revisão de código e validação final do contrato de estatísticas (2026-12-21)
+
+#### Achados da revisão
+- A primeira revisão identificou que converter skippedCount com Number(...) podia transformar ausência, texto ou valores inválidos em zero e permitir falso statsComplete=true.
+- A validação de totalAllocatedBytes também aceitava valores coercíveis (por exemplo, string numérica ou null) como números válidos.
+- Corrigido com validação estrita: skippedCount precisa ser inteiro seguro, numérico e não negativo; totalAllocatedBytes precisa ser número finito e não negativo. Resposta ausente, sem hydratedFiles array, sem skippedCount ou com qualquer campo inválido permanece incompleta.
+- collectEvictableEntries agora registra completude desconhecida quando o sidecar não fornece skippedCount válido, em vez de sugerir inventário completo.
+- O contrato TypeScript continua opcional em NativeMountController para manter compatibilidade com controladores que ainda não fornecem esses metadados; o adaptador CFAPI, porém, sempre devolve os campos normalizados.
+
+#### Validação após a correção
+- npm run compile em apps/desktop: aprovado.
+- node --test --test-force-exit --test-concurrency=1 tests/cfapi-runtime-wiring.test.js: 20 aprovados, 0 falhas.
+- node --test --test-force-exit --test-concurrency=1 tests/cache-dehydration-after-transfer.test.js tests/cfapi-runtime-wiring.test.js: 33 aprovados, 0 falhas.
+- Regressões cobrem inventário parcial, completo, sidecar indisponível, resposta vazia, skippedCount ausente/textual/negativo e totalAllocatedBytes textual/nulo.
+- A validação focada foi executada sem processos Node/npm concorrentes detectados.
+
+#### Revisão de escopo e pendências
+- Nenhum achado bloqueador permanece no diff desta etapa após a correção fail-closed.
+- E8.1 (suíte desktop completa), E8.2 (referências Stitch), E8.3 (validação nativa/sidecar e cenários operacionais adicionais), E8.4 (SyncRoot/Explorer real) e E9 continuam abertos. Os testes focados aprovados não substituem esses gates.
+- A skill específica de planos não está instalada/disponível no catálogo desta sessão; o plano mestre existente foi atualizado mantendo sua estrutura e histórico.

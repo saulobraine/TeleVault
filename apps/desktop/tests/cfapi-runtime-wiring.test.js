@@ -23,7 +23,7 @@ const { SuppressedPaths } = require('../src/cfapi/reconciler');
 const { SyncJournalStore } = require('../src/cfapi/sync-journal');
 const { CfApiLifecycle } = require('../src/cfapi/lifecycle');
 const { runBootDiscovery } = require('../src/cfapi/discovery');
-const { runBackgroundBootDiscovery } = require('../src/main/cfapi-helpers');
+const { runBackgroundBootDiscovery, getSidecarCacheStats } = require('../src/main/cfapi-helpers');
 
 function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'televault-wiring-'));
@@ -284,6 +284,42 @@ test('createFolderStatusCallbacks sends setInSyncState (1/2) and notifyShellItem
   assert.deepEqual(sent[0], { action: 'setInSyncState', path: 'docs', state: 1 });
   assert.deepEqual(sent[1], { action: 'setInSyncState', path: 'docs', state: 2 });
   assert.deepEqual(sent[2], { action: 'notifyShellItem', path: 'docs', isDir: true });
+});
+
+test('cache stats identify partial sidecar inventories caused by skipped reparse points', async () => {
+  const partial = await getSidecarCacheStats('C:/SyncRoot', 10, async () => ({
+    totalAllocatedBytes: 4096,
+    hydratedFiles: [{ path: 'visible.bin', allocatedBytes: 4096, lastAccessMs: 1, pinState: 'inherit', inSync: true }],
+    skippedCount: 2,
+  }));
+  assert.equal(partial.skippedCount, 2);
+  assert.equal(partial.statsComplete, false);
+  assert.equal(partial.hydratedCount, 1);
+
+  const complete = await getSidecarCacheStats('C:/SyncRoot', 10, async () => ({
+    totalAllocatedBytes: 4096,
+    hydratedFiles: [],
+    skippedCount: 0,
+  }));
+  assert.equal(complete.skippedCount, 0);
+  assert.equal(complete.statsComplete, true);
+
+  const unavailable = await getSidecarCacheStats('C:/SyncRoot', 10, null);
+  assert.equal(unavailable.statsComplete, false);
+
+  const malformed = await getSidecarCacheStats('C:/SyncRoot', 10, async () => ({}));
+  assert.equal(malformed.statsComplete, false, 'an incomplete sidecar response is not a complete inventory');
+
+  for (const invalid of [
+    { totalAllocatedBytes: 4096, hydratedFiles: [] },
+    { totalAllocatedBytes: 4096, hydratedFiles: [], skippedCount: '0' },
+    { totalAllocatedBytes: 4096, hydratedFiles: [], skippedCount: -1 },
+    { totalAllocatedBytes: '4096', hydratedFiles: [], skippedCount: 0 },
+    { totalAllocatedBytes: null, hydratedFiles: [], skippedCount: 0 },
+  ]) {
+    const stats = await getSidecarCacheStats('C:/SyncRoot', 10, async () => invalid);
+    assert.equal(stats.statsComplete, false, `malformed inventory must fail closed: ${JSON.stringify(invalid)}`);
+  }
 });
 
 test('collectEvictableEntries queries getDiskAllocationStats and merges journal pinState/inSync', async () => {

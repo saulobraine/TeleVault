@@ -157,6 +157,8 @@ export class CfApiRuntime {
     maxCacheBytes: number;
     hydratedCount: number;
     hydratedFiles: Array<{ path: string; allocatedBytes: number; lastAccessMs: number; pinState: string; inSync: boolean }>;
+    skippedCount: number;
+    statsComplete: boolean;
   }> {
     const send = this._manager ? (cmd: Record<string, unknown>) => this._manager!.sendCommand(cmd) : null;
     return getSidecarCacheStats(this._cfg.syncRootPath, this._engine.config?.cacheSizeGB, send);
