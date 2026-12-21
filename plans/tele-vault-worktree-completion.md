@@ -2,7 +2,7 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `9d18a73` (proteção de junctions com Dirent ambíguo; matriz local Windows Node 22/26 e gates de release registrados ao final deste plano)
+HEAD de referência: `7ccb868` (runner rclone revalidado após proteção de junctions ambíguas; matriz local Windows Node 22/26 e gates de release registrados ao final deste plano)
 Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/WSL2 + Node 22 passou nos testes focados e na suíte completa: 1.836 PASS / 0 FAIL / 3 SKIP (88,3s), testes POSIX focados 13/13. Windows Node 24.24.0 passou na suíte completa: 1.836 PASS / 0 FAIL / 3 SKIP (95,99s), `test:rclone` 1.837/0/2 (92,61s), `check`, `compile`, testes focados publicação 13/13 e `pack` exit 0. Node 24 e Node 26 passaram na suíte CFAPI watcher 27/27 após ampliação da janela de pareamento de rename de 1s para 2s e determinização do teste de ordem de eventos. QA estático: 17 PASS / 0 FAIL / 1 N/A. Auditoria runtime anterior: 0 vulnerabilidades; árvore dev/build: 25 (23 moderate, 2 high). Execução remota da matriz CI, Linux nativo, FreeBSD, CFAPI E2E real e deduplicação Telegram real seguem pendentes.
 
 ## Objetivo
@@ -541,3 +541,16 @@ Decisão: revisão sem bloqueadores adicionais no diff CFAPI; a regressão de cu
 - [ ] E2E real Cloud Files API/SyncRoot continua gated e não foi executado. Permanecem Telegram remoto `randomId`, CI hosted, FreeBSD, dependências dev/build e validação nativa Rust.
 
 Decisão: a suíte rclone passou após a mudança de produção que rejeita junctions com `Dirent` ambíguo, e o custo de inspeção de arquivos regulares permanece evitado pelo fast path `Dirent.isFile()`. Sem push/merge/PR.
+
+## Atualização — 21/12/2026 (continuidade: baseline global e reavaliação de dependências)
+
+- [x] Estado inicial desta rodada: branch `fix/test-suite-concurrency-default`, HEAD `7ccb868`; working tree limpa. As worktrees paralelas foram inventariadas e permaneceram intocadas.
+- [x] Windows Node 26.14.0: `npm run check` e `npm run compile` — exit 0.
+- [x] Windows Node 26.14.0: `npm test` — 1.846 PASS / 0 FAIL / 3 SKIP (1.849 testes; 97,91s), resumo TAP conferido no arquivo temporário.
+- [x] QA estático: 17 PASS / 0 FAIL / 1 N/A (G18 depende de frames/regiões Stitch); `git diff --check` PASS.
+- [x] `npm audit --omit=dev`: 0 vulnerabilidades runtime.
+- [x] `npm audit`: 25 findings (23 moderate, 2 high), todas em dependências de desenvolvimento/build. Reconsulta do registry confirma que `app-builder-lib@26.18.0` ainda declara `tar@^7.5.7`, `semver@~7.7.3`, `minimatch@^10.2.5`, e `npm@12.2.3` ainda declara `tar@^7.5.22`, `glob@^13.0.6`, `minimatch@^10.2.5`; não há correção por atualização patch desses pais que aceite os mínimos corrigidos sem sair dos ranges. Não aplicar `--force` nem overrides.
+- [ ] Permanecem bloqueios que exigem ambiente/credenciais/operação remota: Telegram isolado para deduplicação `randomId`, E2E Cloud Files API com SyncRoot isolado, CI hosted após push/PR autorizado e FreeBSD nativo.
+- [ ] Permanecem gates da migração Rust (build Windows/MSVC, N-API real, reconciliação de journal no startup e soak/performance); worktree Rust não foi alterada.
+
+Decisão: a baseline local global está verde e a auditoria de dependências foi atualizada. O próximo trabalho de código deve focar em um gate que possa ser exercitado localmente sem credenciais ou efeitos no SyncRoot; não é seguro mascarar os findings dev/build com downgrades ou overrides. Sem push/merge/PR.
