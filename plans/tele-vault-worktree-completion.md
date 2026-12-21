@@ -430,3 +430,16 @@ Decisão: os gates locais disponíveis passaram; não foi encontrada regressão 
 - [ ] A integração Rust continua sem build nativo Windows/MSVC validado (`cl.exe` ausente), módulo N-API real validado, reconciliação automática de journal no startup e soak/performance comparativo. Não promover a feature flag.
 
 Decisão: a correção de ciclo de vida do watcher passou nos testes focados repetidos e no runner rclone completo (exit 0), além de check/compile. Ela será comitada junto dos testes e deste plano, com stage explícito. Nenhum push/merge/PR ou alteração no worktree Rust.
+
+## Atualização — 20/12/2026 (isolamento de operações assíncronas entre sessões CFAPI)
+
+- [x] Identificada uma segunda janela de lifecycle: `_watchDir`, `_scanNewDirectory`, probes de placeholder, retry timers e callbacks podiam concluir trabalho assíncrono iniciado antes de `stop()` depois que a mesma instância já havia sido reiniciada.
+- [x] Adicionado identificador monotônico de sessão (`_sessionId`) e helper `_isSessionActive`; `start()` cria uma geração e `stop()` invalida imediatamente a geração anterior.
+- [x] Watchers recursivos e por diretório capturam a geração; callbacks nativos, debounce, classificação, scans, placeholder probes, retries, hold/release de arrivals e timers de delete verificam a mesma geração antes de alterar estado ou emitir eventos.
+- [x] `_watchDir` e `_scanNewDirectory` verificam a geração após cada `await` de filesystem/probe e antes de anexar watchers, sem permitir que uma varredura antiga injete diretórios na nova sessão.
+- [x] Adicionado teste determinístico que bloqueia a primeira leitura assíncrona, executa stop/start, libera a leitura antiga e comprova que ela não anexa watcher filho nem emite descoberta na sessão nova.
+- [x] `npm run compile`: PASS; `node --test apps/desktop/tests/cfapi-watcher.test.js`: 30/30 PASS; `npm --workspace=apps/desktop run qa`: 17 PASS / 0 FAIL / 1 N/A; `git diff --check`: PASS.
+- [ ] A repetição da suíte global `npm test` nesta rodada não produziu resumo TAP: o comando excedeu o limite do executor enquanto havia várias suítes Node simultâneas em worktrees paralelos. Não classificar como PASS nem atribuir contagem global nova; os testes focados do watcher passaram integralmente.
+- [ ] Permanecem os gates externos já listados: Telegram real/randomId, CI hosted, CFAPI E2E com SyncRoot isolado, FreeBSD e remediação compatível das vulnerabilidades dev/build.
+
+Decisão: o watcher agora invalida trabalho assíncrono de sessões anteriores, além de limpar pares de rename pendentes no stop. A regressão específica passou no teste determinístico e a suíte CFAPI watcher completa passou 30/30; validação global ainda precisa ser repetida em ambiente sem concorrência de outros worktrees. Sem push/merge.

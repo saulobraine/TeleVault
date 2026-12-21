@@ -158,6 +158,53 @@ test('pairer: clearing pending halves prevents a rename from crossing watcher se
 
 // ---- SyncRootWatcher: cross-directory rename ---------------------------
 
+test('watcher: async scan from a stopped session cannot attach watchers after restart', async (t) => {
+  const root = tmpRoot();
+  const nested = path.join(root, 'late-child');
+  fs.mkdirSync(nested);
+  const { events, onEvent } = collect();
+  let releaseFirstRead;
+  let readCount = 0;
+  const activeWatchers = new Set();
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent,
+    recursive: false,
+    isPlaceholder: async () => false,
+    fsOps: {
+      watch(dir) {
+        const normalized = dir.replace(/\\\\/g, '/');
+        activeWatchers.add(normalized);
+        return { close() { activeWatchers.delete(normalized); } };
+      },
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+      async readdir(dir, options) {
+        readCount++;
+        if (readCount === 1) {
+          return new Promise((resolve) => { releaseFirstRead = () => resolve(fs.readdirSync(dir, options)); });
+        }
+        return [];
+      },
+      stat: fs.promises.stat.bind(fs.promises),
+      lstat: fs.promises.lstat.bind(fs.promises),
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); });
+
+  watcher.start();
+  assert.equal(typeof releaseFirstRead, 'function', 'first session entered its asynchronous scan');
+  watcher.stop();
+  watcher.start();
+  await sleep(20);
+  assert.deepEqual([...activeWatchers], [root], 'only the restarted session root watcher should be active');
+
+  releaseFirstRead();
+  await sleep(40);
+  assert.deepEqual([...activeWatchers], [root], 'stale scan must not attach a child watcher');
+  assert.deepEqual(events, [], 'stale scan must not emit discoveries');
+});
+
 test('watcher: cross-directory rename emits rename and no delete for the old path', async () => {
   const root = tmpRoot();
   fs.mkdirSync(path.join(root, 'dirA'));

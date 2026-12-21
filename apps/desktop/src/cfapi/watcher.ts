@@ -265,6 +265,7 @@ export class SyncRootWatcher {
   private readonly _recentFileEvents = new Map<string, { at: number; mtimeMs: number; size: number }>();
   private readonly _scanRetryTimers = new Map<string, NodeJS.Timeout>();
   private _started = false;
+  private _sessionId = 0;
 
   constructor(opts: SyncRootWatcherOptions) {
     this._opts = opts;
@@ -286,20 +287,21 @@ export class SyncRootWatcher {
   start(): void {
     if (this._started) return;
     this._started = true;
+    const sessionId = ++this._sessionId;
     const root = norm(this._opts.syncRootPath);
     if (this._recursive) {
-      this._watchRootRecursive(root);
+      this._watchRootRecursive(root, sessionId);
       return;
     }
     // The initial tree is the placeholder mirror, not new local data: seed,
     // never emit. Async traversal keeps large trees off the main-thread sync I/O path.
-    void this._watchDir(root, 0, false);
+    void this._watchDir(root, 0, false, sessionId);
   }
 
-  private _watchRootRecursive(root: string): void {
+  private _watchRootRecursive(root: string, sessionId: number): void {
     try {
       const watcher = this._fs.watch(root, { recursive: true, persistent: false }, (_evt, name) => {
-        this._onRaw(root, name);
+        if (this._isSessionActive(sessionId)) this._onRaw(root, name);
       });
       this._watchers.set(root, watcher);
       this._depth.set(root, 0);
@@ -310,6 +312,7 @@ export class SyncRootWatcher {
 
   stop(): void {
     this._started = false;
+    this._sessionId++;
     for (const w of this._watchers.values()) w.close();
     this._watchers.clear();
     this._depth.clear();
@@ -322,6 +325,10 @@ export class SyncRootWatcher {
     this._pairer.clearPending();
     for (const t of this._scanRetryTimers.values()) clearTimeout(t);
     this._scanRetryTimers.clear();
+  }
+
+  private _isSessionActive(sessionId: number): boolean {
+    return this._started && this._sessionId === sessionId;
   }
 
   get watching(): number {
@@ -370,12 +377,14 @@ export class SyncRootWatcher {
    * appeared at runtime), files already inside it are emitted as creates —
    * otherwise anything written before the attach would be silently lost.
    */
-  private async _watchDir(dir: string, depth: number, emitExisting: boolean): Promise<void> {
+  private async _watchDir(dir: string, depth: number, emitExisting: boolean, sessionId: number): Promise<void> {
     const maxDepth = this._opts.maxDepth ?? 32;
-    if (depth > maxDepth || this._watchers.has(dir)) return;
+    if (!this._isSessionActive(sessionId) || depth > maxDepth || this._watchers.has(dir)) return;
     let watcher: fs.FSWatcher;
     try {
-      watcher = this._fs.watch(dir, { persistent: false }, (_evt, name) => this._onRaw(dir, name));
+      watcher = this._fs.watch(dir, { persistent: false }, (_evt, name) => {
+        if (this._isSessionActive(sessionId)) this._onRaw(dir, name);
+      });
     } catch (e) {
       this._log('CfApi watch falhou:', dir, (e as Error).message);
       return;
@@ -388,22 +397,27 @@ export class SyncRootWatcher {
     } catch {
       return;
     }
-    if (!this._started) return;
+    if (!this._isSessionActive(sessionId)) return;
     for (const entry of entries) {
-      if (!this._started) return;
+      if (!this._isSessionActive(sessionId)) return;
       const full = path.posix.join(dir, entry.name);
       const rel = this._rel(full);
       if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) continue;
       if (entry.isDirectory()) {
         const placeholder = await this._isPlaceholderPath(full);
-        if (placeholder === null) { this._scheduleDirectoryRetry(dir); continue; }
-        if (placeholder || await this._isReparseDirectory(full, entry)) continue;
-        await this._watchDir(full, depth + 1, emitExisting);
+        if (!this._isSessionActive(sessionId)) return;
+        if (placeholder === null) { this._scheduleDirectoryRetry(dir, sessionId); continue; }
+        if (placeholder) continue;
+        const isReparse = await this._isReparseDirectory(full, entry);
+        if (!this._isSessionActive(sessionId)) return;
+        if (isReparse) continue;
+        await this._watchDir(full, depth + 1, emitExisting, sessionId);
         continue;
       }
       if (emitExisting) {
         const stat = await this._stat(full).catch(() => null);
-        if (stat) await this._emitDiscoveredFile(full, stat);
+        if (!this._isSessionActive(sessionId)) return;
+        if (stat) await this._emitDiscoveredFile(full, stat, sessionId);
       }
       this._pairer.seed([full]);
     }
@@ -428,13 +442,14 @@ export class SyncRootWatcher {
     }
   }
 
-  private _scheduleDirectoryRetry(dir: string): void {
-    if (!this._started || this._scanRetryTimers.has(dir)) return;
+  private _scheduleDirectoryRetry(dir: string, sessionId: number): void {
+    if (!this._isSessionActive(sessionId) || this._scanRetryTimers.has(dir)) return;
     const relative = path.posix.relative(norm(this._opts.syncRootPath), dir);
     const depth = relative ? relative.split('/').filter(Boolean).length : 0;
     const timer = setTimeout(() => {
+      if (this._scanRetryTimers.get(dir) !== timer) return;
       this._scanRetryTimers.delete(dir);
-      if (this._started) void this._scanNewDirectory(dir, depth);
+      if (this._isSessionActive(sessionId)) void this._scanNewDirectory(dir, depth, sessionId);
     }, this._placeholderRetryMs);
     this._scanRetryTimers.set(dir, timer);
     if (typeof timer.unref === 'function') timer.unref();
@@ -451,8 +466,9 @@ export class SyncRootWatcher {
   }
 
   /** Scans a newly arrived directory asynchronously; never turns it into a MOVE. */
-  private async _scanNewDirectory(dir: string, depth: number): Promise<void> {
+  private async _scanNewDirectory(dir: string, depth: number, sessionId: number): Promise<void> {
     const maxDepth = this._opts.maxDepth ?? 32;
+    if (!this._isSessionActive(sessionId)) return;
     if (depth > maxDepth) {
       this._log('CfApi scan ignorado: profundidade máxima excedida:', dir);
       return;
@@ -464,33 +480,39 @@ export class SyncRootWatcher {
       this._log('CfApi scan de diretório falhou:', dir, (e as Error).message);
       return;
     }
-    if (!this._started) return;
+    if (!this._isSessionActive(sessionId)) return;
     for (const entry of entries) {
-      if (!this._started) return;
+      if (!this._isSessionActive(sessionId)) return;
       const full = path.posix.join(dir, entry.name);
       const rel = this._rel(full);
       if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) continue;
       if (entry.isDirectory()) {
         const placeholder = await this._isPlaceholderPath(full);
-        if (placeholder === null) { this._scheduleDirectoryRetry(dir); continue; }
-        if (placeholder || await this._isReparseDirectory(full, entry)) continue;
-        await this._scanNewDirectory(full, depth + 1);
+        if (!this._isSessionActive(sessionId)) return;
+        if (placeholder === null) { this._scheduleDirectoryRetry(dir, sessionId); continue; }
+        if (placeholder) continue;
+        const isReparse = await this._isReparseDirectory(full, entry);
+        if (!this._isSessionActive(sessionId)) return;
+        if (isReparse) continue;
+        await this._scanNewDirectory(full, depth + 1, sessionId);
         continue;
       }
       const stat = await this._stat(full).catch(() => null);
+      if (!this._isSessionActive(sessionId)) return;
       if (!stat) continue;
-      await this._emitDiscoveredFile(full, stat);
+      await this._emitDiscoveredFile(full, stat, sessionId);
     }
   }
 
-  private async _emitDiscoveredFile(full: string, stat: fs.Stats): Promise<void> {
+  private async _emitDiscoveredFile(full: string, stat: fs.Stats, sessionId: number): Promise<void> {
     const placeholder = await this._isPlaceholderPath(full);
+    if (!this._isSessionActive(sessionId)) return;
     if (placeholder === true) {
       this._pairer.seed([full]);
       return;
     }
     if (placeholder === null) {
-      this._scheduleDirectoryRetry(parentOf(full));
+      this._scheduleDirectoryRetry(parentOf(full), sessionId);
       return;
     }
     const wasKnown = this._pairer.isKnown(full);
@@ -516,22 +538,25 @@ export class SyncRootWatcher {
   }
 
   private _onRaw(dir: string, name: string | null): void {
-    if (!name) return;
+    if (!this._started || !name) return;
+    const sessionId = this._sessionId;
     const full = norm(path.posix.join(dir, norm(String(name))));
     const rel = this._rel(full);
     if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) return;
     const existing = this._debounceTimers.get(full);
     if (existing) clearTimeout(existing);
-    this._debounceTimers.set(full, setTimeout(() => {
+    const timer = setTimeout(() => {
+      if (this._debounceTimers.get(full) !== timer) return;
       this._debounceTimers.delete(full);
-      void this._classify(full);
-    }, this._debounceMs));
+      if (this._isSessionActive(sessionId)) void this._classify(full, sessionId);
+    }, this._debounceMs);
+    this._debounceTimers.set(full, timer);
   }
 
-  private async _classify(full: string): Promise<void> {
+  private async _classify(full: string, sessionId: number): Promise<void> {
     const now = this._now();
     const stat = await this._stat(full).catch(() => null);
-    if (!this._started) return;
+    if (!this._isSessionActive(sessionId)) return;
 
     if (!stat) {
       if (!this._recursive && !this._pairer.isKnown(full)) return;
@@ -541,7 +566,7 @@ export class SyncRootWatcher {
         this._claimHeldArrival(arrival, full);
         return;
       }
-      this._later(full);
+      this._later(full, sessionId);
       return;
     }
 
@@ -551,22 +576,23 @@ export class SyncRootWatcher {
         // populated descendants. Walk it asynchronously; discoveries are creates,
         // never speculative MOVE operations.
         const rootDepth = this._depth.get(norm(this._opts.syncRootPath)) ?? 0;
-        await this._scanNewDirectory(full, full.split('/').filter(Boolean).length - norm(this._opts.syncRootPath).split('/').filter(Boolean).length + rootDepth);
+        await this._scanNewDirectory(full, full.split('/').filter(Boolean).length - norm(this._opts.syncRootPath).split('/').filter(Boolean).length + rootDepth, sessionId);
         return;
       }
       // Attach immediately; the async scan emits files already present in the tree.
       const parentDepth = this._depth.get(parentOf(full)) ?? 0;
-      await this._watchDir(full, parentDepth + 1, true);
+      await this._watchDir(full, parentDepth + 1, true, sessionId);
       return;
     }
 
     const placeholder = await this._isPlaceholderPath(full);
+    if (!this._isSessionActive(sessionId)) return;
     if (placeholder === true) {
       this._pairer.seed([full]);
       return;
     }
     if (placeholder === null) {
-      this._scheduleDirectoryRetry(parentOf(full));
+      this._scheduleDirectoryRetry(parentOf(full), sessionId);
       return;
     }
 
@@ -584,27 +610,28 @@ export class SyncRootWatcher {
     // removal beyond the pairing window under load): hold it briefly so the
     // late removal can still turn it into a rename instead of create+delete.
     if (!wasKnown && this._pairer.hasRenameCandidate(full)) {
-      this._holdCreate(full, stat);
+      this._holdCreate(full, stat, sessionId);
       return;
     }
     this._emitFileEvent(full, stat, wasKnown ? 'change' : 'create');
   }
 
-  private _holdCreate(full: string, stat: fs.Stats): void {
+  private _holdCreate(full: string, stat: fs.Stats, sessionId: number): void {
     if (this._pairer.isArrivalHeld(full)) return; // already held; release re-stats
     this._pairer.holdArrival(full, this._now());
     const timer = setTimeout(() => {
+      if (this._arrivalTimers.get(full) !== timer) return;
       this._arrivalTimers.delete(full);
-      void this._releaseHeldCreate(full, stat);
+      if (this._isSessionActive(sessionId)) void this._releaseHeldCreate(full, stat, sessionId);
     }, ARRIVAL_HOLD_MS);
     this._arrivalTimers.set(full, timer);
   }
 
-  private async _releaseHeldCreate(full: string, heldStat: fs.Stats): Promise<void> {
+  private async _releaseHeldCreate(full: string, heldStat: fs.Stats, sessionId: number): Promise<void> {
     // A removal may have claimed this arrival while the timer was pending.
     if (!this._pairer.releaseArrival(full)) return;
     const fresh = await this._stat(full).catch(() => heldStat);
-    if (!this._started) return;
+    if (!this._isSessionActive(sessionId)) return;
     this._emitFileEvent(full, fresh, 'create');
   }
 
@@ -616,15 +643,17 @@ export class SyncRootWatcher {
   }
 
   /** Declares an unmatched removal a delete only if it is still unpaired. */
-  private _later(full: string): void {
+  private _later(full: string, sessionId: number): void {
     const existing = this._removalTimers.get(full);
     if (existing) clearTimeout(existing);
-    this._removalTimers.set(full, setTimeout(() => {
+    const timer = setTimeout(() => {
+      if (this._removalTimers.get(full) !== timer) return;
       this._removalTimers.delete(full);
       // A rename may have consumed the removal while this timer was pending.
-      if (!this._pairer.consumeRemoval(full)) return;
+      if (!this._isSessionActive(sessionId) || !this._pairer.consumeRemoval(full)) return;
       this._emit({ kind: 'delete', path: full, isPlaceholder: false, at: this._now() });
-    }, RENAME_PAIR_WINDOW_MS));
+    }, RENAME_PAIR_WINDOW_MS);
+    this._removalTimers.set(full, timer);
   }
 
   private _emit(event: LocalEvent): void {
