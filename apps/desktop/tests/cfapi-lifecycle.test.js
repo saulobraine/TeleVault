@@ -255,22 +255,27 @@ test('lifecycle: stop() drains in-flight work and clears the retry timer', async
   const life = makeLifecycle(root, fakes, { uploads });
   life.start();
 
-  fs.writeFileSync(path.join(root, 'lento.txt'), 'x');
-  assert.ok(await waitFor(() => uploadStarted), 'watcher never entered the in-flight upload');
+  try {
+    fs.writeFileSync(path.join(root, 'lento.txt'), 'x');
+    assert.ok(await waitFor(() => uploadStarted), 'watcher never entered the in-flight upload');
 
-  const stopping = life.stop();
-  resolveSlow();
-  await stopping;
+    const stopping = life.stop();
+    resolveSlow();
+    await stopping;
 
-  assert.equal(life.status().running, false);
-  assert.equal(life.status().watching, 0, 'every watcher must be closed');
-  assert.equal(fakes.calls.upload.length, 1, 'the in-flight upload had to finish before stop resolved');
+    assert.equal(life.status().running, false);
+    assert.equal(life.status().watching, 0, 'every watcher must be closed');
+    assert.equal(fakes.calls.upload.length, 1, 'the in-flight upload had to finish before stop resolved');
 
-  const retriesAfterStop = life.status().lastRetry;
-  await sleep(120);
-  assert.equal(life.status().lastRetry, retriesAfterStop, 'retry timer still firing after stop');
-
-  fs.rmSync(root, { recursive: true, force: true });
+    const retriesAfterStop = life.status().lastRetry;
+    await sleep(120);
+    assert.equal(life.status().lastRetry, retriesAfterStop, 'retry timer still firing after stop');
+  } finally {
+    // Also release the fake upload and stop the watcher if an assertion times out.
+    resolveSlow();
+    await life.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('lifecycle: double start does not duplicate the watcher or the timer', async () => {

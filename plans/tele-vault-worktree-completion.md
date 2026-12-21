@@ -606,3 +606,14 @@ Decisão: corrigidos dois falsos negativos/instabilidades de teste sem alterar o
 - [ ] Gates externos anteriores permanecem: E2E Cloud Files API com SyncRoot isolado, Telegram remoto `randomId`, CI hosted autorizado, FreeBSD, dependências dev/build e validação nativa Rust.
 
 Decisão: a mudança de lifecycle é exclusivamente de determinismo do teste; nenhuma lógica de produção foi alterada. O shutdown agora é testado após confirmação observável de que o upload está realmente em voo. Commit desta correção separado; sem push/merge/PR.
+
+## Atualização — 21/12/2026 (revisão final do lifecycle e teardown resiliente)
+
+- [x] Revisado o commit `acb6f87 test(cfapi): wait for upload before asserting lifecycle drain`: mudança restrita ao teste; aguarda o início observável de `uploadFile` em vez de inferir o estado por atraso fixo. O teste continua percorrendo `fs.watch` → lifecycle → bridge → fake upload e só então invoca `stop()`.
+- [x] Revisão adicional encontrou uma lacuna no caminho de falha do próprio teste: se `waitFor` expirasse, o watcher e o timer poderiam permanecer ativos porque o teardown não estava em `finally`. O teste agora sempre libera a promise fake, aguarda `life.stop()` e remove o diretório temporário, inclusive após falha de asserção.
+- [x] `node --test apps/desktop/tests/cfapi-lifecycle.test.js`: 10/10 PASS; repetido em cinco execuções consecutivas adicionais: 10/10 PASS em cada execução.
+- [x] `npm run check` — PASS; QA estático — 17 PASS / 0 FAIL / 1 N/A; `git diff --check` — PASS.
+- [ ] A suíte global permanece sem resumo TAP integral nesta rodada; não declarar `npm test` ou `test:rclone` globalmente aprovados.
+- [ ] E2E Cloud Files API com SyncRoot isolado, Telegram remoto `randomId`, CI hosted autorizado, FreeBSD, dependências dev/build e validação nativa Rust permanecem gates externos/pendentes.
+
+Decisão: `acb6f87` não apresenta defeito de lógica no caminho exercitado; o ajuste adicional torna o teste autocontido e evita vazamento de watcher/timer em caso de falha. Nenhuma alteração de produção. Sem push/merge/PR.
