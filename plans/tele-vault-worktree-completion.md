@@ -580,3 +580,15 @@ Decisão: a baseline local global está verde e a auditoria de dependências foi
 - [ ] E2E Cloud Files API com SyncRoot isolado segue pendente; os testes locais de symlink/junction não substituem validação com a API nativa.
 
 Decisão: o refinamento do teste de symlink valida o caminho completo de notificação e o caso de `Dirent` obsoleto. A implementação principal já está em `3db5dc0`; esta atualização registra o teste adicional e os riscos residuais sem declarar eliminação completa de TOCTOU. Sem push/merge/PR.
+
+## Atualização — 21/12/2026 (robustez de testes sob carga concorrente)
+
+- [x] Revisado o primeiro `npm run test:rclone` após a atualização do watcher: a execução terminou com falha em `tests/p1-download-error-tab-repro.test.js` por `ENOTEMPTY` durante a remoção recursiva do diretório temporário no Windows. O cleanup agora usa `maxRetries: 10` e `retryDelay: 50ms`, limitando o retry ao teardown do teste.
+- [x] O teste `p1-download-error-tab-repro.test.js` passou 3 execuções consecutivas após a mudança (2/2 por execução), além de uma execução focal adicional (2/2).
+- [x] Uma execução completa subsequente do rclone falhou em `P0 QA (a)`: o teste exigia `peak === 3` apesar do contrato e do nome exigirem apenas `peak <= 3`. Sob contenção de CPU, a execução pode terminar sem saturar exatamente três slots. A asserção foi corrigida para verificar o limite superior; o teste de reviewer separado continua provando saturação exata e o teto de concorrência.
+- [x] `node --test apps/desktop/tests/upload-concurrency-p0.test.js`: 14/14 PASS após a correção; `node --test apps/desktop/tests/p1-download-error-tab-repro.test.js`: 2/2 PASS; `node --test apps/desktop/tests/cfapi-watcher.test.js`: 37/37 PASS.
+- [x] `npm run check`, `npm run compile`, QA estático (17 PASS / 0 FAIL / 1 N/A) e `git diff --check`: PASS.
+- [ ] A suíte rclone completa ainda não foi comprovada verde após estas duas correções. A tentativa seguinte excedeu o limite do executor enquanto havia 78–87 processos `node.exe` ativos de trabalho concorrente em worktrees; não foram encerrados processos de outros agentes nem tocadas suas alterações. Repetir `npm run test:rclone` em janela sem concorrência e registrar o resumo TAP.
+- [ ] Worktree também contém alteração concorrente em `apps/desktop/tests/cfapi-lifecycle.test.js`; ela não foi inspecionada, staged ou incluída neste trabalho.
+
+Decisão: corrigidos dois falsos negativos/instabilidades de teste sem alterar o código de produção: cleanup temporário tolerante ao atraso do filesystem Windows e asserção P0 alinhada ao contrato de limite máximo. Não declarar suíte global aprovada até repetir rclone sem contenção concorrente. Sem push/merge/PR.
