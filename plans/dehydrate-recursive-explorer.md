@@ -809,3 +809,35 @@ Se o Edge mudar de local ou não estiver instalado, ajustar a variável para um 
 - Nenhum achado bloqueador permanece no diff desta etapa após a correção fail-closed.
 - E8.1 (suíte desktop completa), E8.2 (referências Stitch), E8.3 (validação nativa/sidecar e cenários operacionais adicionais), E8.4 (SyncRoot/Explorer real) e E9 continuam abertos. Os testes focados aprovados não substituem esses gates.
 - A skill específica de planos não está instalada/disponível no catálogo desta sessão; o plano mestre existente foi atualizado mantendo sua estrutura e histórico.
+
+### Retomada — auditoria estática e concorrência do host (2026-12-21)
+
+#### Baseline
+- Branch: fix/windows-native-workthree.
+- HEAD: 78f0f20 (fix(cfapi): expose partial cache inventory status).
+- Working tree inicialmente limpa; git diff --check aprovado.
+- Inventário atual confirmado por PowerShell: 310 arquivos *.test.js em apps/desktop/tests.
+
+#### Concorrência e decisão operacional
+- O host está executando uma bateria npm test:rclone, incluindo os processos filhos da suíte desktop, além de testes upload-concurrency-p0 e serviços Node de ferramentas conectadas.
+- Nenhum processo foi interrompido e nenhuma nova compilação, suíte, instalação ou teste foi iniciado nesta retomada.
+- E8.1 permanece bloqueada até as suítes concorrentes terminarem naturalmente; reconsultar processos imediatamente antes de executar qualquer teste.
+
+#### Auditoria estática
+- Revisados run-tests-batched.js e test-batch-runner.test.js: enumeração recursiva e ordenada, lotes sem sobreposição, concorrência interna limitada a 2, timeouts por teste/lote, validação de resumo TAP, interrupção em lote inválido e relatório JSON. Nenhum defeito reproduzível foi confirmado na leitura estática.
+- Revisados visual-compare.js e visual-compare-outcome.test.js: zero regiões resulta em not-applicable e exit code 2; somente comparações reais podem resultar em aprovação.
+- Revisado qa-gate.js: G18 trata parity sem regiões como N/A, sem converter ausência de comparação em aprovação.
+- O diretório apps/desktop/.visual/stitch não existe nesta worktree. Portanto E8.2 não pode avançar até receber/exportar as referências oficiais; não fabricar baselines a partir das capturas do próprio app.
+- O pacote desktop mantém test:batched como compile seguido do runner; npm test e test:rclone permanecem inalterados.
+
+#### Próxima sequência
+1. Aguardar término natural de npm test:rclone e testes concorrentes; confirmar ausência de suítes/builds ativos.
+2. Executar primeiro visual-compare-outcome.test.js e npm run parity; confirmar N/A/exit 2 enquanto não houver Stitch.
+3. Executar npm run test:batched para os 310 arquivos e preservar o relatório JSON; corrigir somente falhas reproduzíveis.
+4. Obter referências Stitch oficiais para E8.2.
+5. Manter validação Rust na worktree proprietária e realizar o aceite operacional E8.3/E8.4 em SyncRoot descartável/autorizada.
+6. Não fechar E9 sem evidências dos gates E8.1–E8.4.
+
+#### Resultado
+- Nenhuma alteração funcional foi feita nesta retomada: o host concorrido impede validação dinâmica e a auditoria estática não demonstrou defeito que justifique uma mudança sem testes.
+- Nenhum commit adicional, push, PR, merge ou deploy foi realizado.
