@@ -481,3 +481,15 @@ Decisão: o estado temporal de deduplicação agora é descartado junto com time
 - [ ] Repetir a suíte global sem concorrência de worktrees; gates externos continuam Telegram `randomId`, CI hosted, CFAPI E2E com SyncRoot isolado, FreeBSD, remediação de dependências dev/build e validação nativa Rust (MSVC/N-API/journal/soak).
 
 Decisão: erro ao inspecionar reparse point agora falha fechado e não autoriza travessia. Alteração limitada ao watcher e seu teste; nenhuma outra worktree foi modificada. Sem push/merge/PR.
+
+## Atualização — 21/12/2026 (bloqueio de junctions criadas dinamicamente)
+
+- [x] Teste de regressão criado antes da correção: cria uma junction real (`junction` no Windows; symlink de diretório em POSIX), dispara a notificação de uma pasta adicionada após o início do watcher e verifica que o destino externo não recebe watcher nem tem arquivos descobertos. O teste falhou antes da implementação: o watcher anexava um handle em `SyncRoot/redirected`.
+- [x] Causa: `_classify()` usava `stat()` (que segue junctions) e anexava watcher/varria a pasta sem inspecionar o próprio caminho. A proteção existente só verificava diretórios filhos durante a travessia.
+- [x] `_classify()` agora verifica `lstat`/reparse antes de anexar watcher ou iniciar scan; falha de inspeção continua fail-closed. `_scanNewDirectory()` também verifica a raiz do scan antes de ler seus filhos.
+- [x] `_isReparseDirectory()` aceita ausência de `Dirent` para caminhos dinâmicos e usa optional chaining seguro; isso permite aplicar a mesma inspeção a um caminho que veio de notificação, sem metadados `Dirent`.
+- [x] Windows Node 26.14.0: `node --test apps/desktop/tests/cfapi-watcher.test.js` — 33/33 PASS, 0 FAIL, 0 SKIP. O teste de junction nativo passou nesta máquina.
+- [x] `npm run compile`, `npm run check` e `git diff --check`: exit 0.
+- [ ] Ainda não foi repetida a suíte global `npm test`; worktrees paralelas seguem ativas. Permanecem os gates externos Telegram `randomId`, CI hosted, CFAPI E2E com SyncRoot isolado, FreeBSD, remediação dev/build e validação nativa Rust.
+
+Decisão: tanto diretórios já presentes quanto diretórios criados durante a sessão agora são verificados antes de atravessar uma junction/reparse. A regressão foi reproduzida antes da correção e passou com junction real no Windows. Sem push/merge/PR; worktrees paralelas preservadas.

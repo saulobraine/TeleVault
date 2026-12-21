@@ -205,6 +205,62 @@ test('watcher: async scan from a stopped session cannot attach watchers after re
   assert.deepEqual(events, [], 'stale scan must not emit discoveries');
 });
 
+test('watcher: dynamically created junction is never watched or traversed', async (t) => {
+  const root = tmpRoot();
+  const outside = path.join(path.dirname(root), `${path.basename(root)}-junction-target`);
+  const junction = path.join(root, 'redirected');
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside payload');
+  const activeWatchers = new Set();
+  const { events, onEvent } = collect();
+  let linkError;
+  try {
+    fs.symlinkSync(outside, junction, process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    linkError = error;
+  }
+  if (linkError) {
+    rmrf(root);
+    rmrf(outside);
+    if (process.platform === 'win32' && ['EPERM', 'EACCES', 'ENOTSUP'].includes(linkError.code)) {
+      t.skip(`junction creation unavailable in this Windows environment: ${linkError.code}`);
+      return;
+    }
+    throw linkError;
+  }
+
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent,
+    recursive: false,
+    debounceMs: 10,
+    isPlaceholder: async () => false,
+    fsOps: {
+      watch(dir) {
+        const normalized = dir.replace(/\\\\/g, '/');
+        activeWatchers.add(normalized);
+        return { close() { activeWatchers.delete(normalized); } };
+      },
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); rmrf(outside); });
+
+  watcher.start();
+  await sleep(30);
+  assert.deepEqual([...activeWatchers], [root.replace(/\\\\/g, '/')], 'startup traversal must skip the junction');
+  fs.rmSync(junction, { recursive: true, force: true });
+  fs.symlinkSync(outside, junction, process.platform === 'win32' ? 'junction' : 'dir');
+  const rootCallback = [...activeWatchers][0];
+  // Trigger classification for a directory that appeared after startup.
+  watcher._onRaw(rootCallback, 'redirected');
+  await sleep(100);
+
+  assert.deepEqual([...activeWatchers], [root.replace(/\\\\/g, '/')], 'dynamic junction must not receive a watcher');
+  assert.deepEqual(events, [], 'files outside the SyncRoot must never be discovered');
+});
+
 test('watcher: lstat failure fails closed and does not recurse into an unverified directory', async (t) => {
   const root = tmpRoot();
   const nested = path.join(root, 'possibly-redirected');

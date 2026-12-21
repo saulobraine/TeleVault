@@ -456,8 +456,8 @@ export class SyncRootWatcher {
     if (typeof timer.unref === 'function') timer.unref();
   }
 
-  private async _isReparseDirectory(full: string, entry: fs.Dirent): Promise<boolean> {
-    if (entry.isSymbolicLink?.()) return true;
+  private async _isReparseDirectory(full: string, entry?: fs.Dirent): Promise<boolean> {
+    if (entry?.isSymbolicLink?.()) return true;
     try {
       const lstat = this._fs.lstat ?? fs.promises.lstat.bind(fs.promises);
       return (await lstat(full)).isSymbolicLink();
@@ -472,6 +472,9 @@ export class SyncRootWatcher {
   private async _scanNewDirectory(dir: string, depth: number, sessionId: number): Promise<void> {
     const maxDepth = this._opts.maxDepth ?? 32;
     if (!this._isSessionActive(sessionId)) return;
+    // A newly created directory can itself be a junction/symlink. stat()
+    // follows it, so inspect the directory entry before traversing its contents.
+    if (await this._isReparseDirectory(dir) || !this._isSessionActive(sessionId)) return;
     if (depth > maxDepth) {
       this._log('CfApi scan ignorado: profundidade máxima excedida:', dir);
       return;
@@ -574,6 +577,9 @@ export class SyncRootWatcher {
     }
 
     if (stat.isDirectory()) {
+      // stat() follows directory links. Never attach a watcher or recurse
+      // until the directory entry itself has been verified as non-reparse.
+      if (await this._isReparseDirectory(full) || !this._isSessionActive(sessionId)) return;
       if (this._recursive) {
         // fs.watch(recursive) may report only the new directory, not its already
         // populated descendants. Walk it asynchronously; discoveries are creates,
