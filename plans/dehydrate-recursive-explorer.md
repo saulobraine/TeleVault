@@ -886,3 +886,14 @@ Se o Edge mudar de local ou não estiver instalado, ajustar a variável para um 
 #### Resultado desta retomada
 - Não houve alteração de código; a execução dinâmica permanece bloqueada por concorrência verificável e E8.2 permanece sem insumo externo.
 - Esta atualização documental será commitada isoladamente. Nenhum push, PR, merge ou deploy.
+
+### Plano detalhado da E8.1 — suíte completa do Desktop (2026-12-21)
+
+- Criado `plans/e8-1-full-desktop-test-suite.md` com escopo, pré-condições, gates, comandos, tratamento de falhas/timeouts, critérios quantitativos, riscos e checklist operacional.
+- A etapa cobre a liberação segura do host, baseline Git/inventário, teste isolado do harness, compilação, execução sequencial em lotes, análise/correção de falhas, repetição integral e registro das evidências.
+- Parâmetros conhecidos do runner: lote padrão 20, timeout por lote 150 s, timeout por teste 60 s e concorrência 2; o plano recomenda iniciar com lotes de 10 para facilitar isolamento, sem reduzir cobertura.
+- Inventário histórico: 310 arquivos `*.test.js`; precisa ser recontado antes da execução. O total TAP de testes será obtido do relatório, não inferido do número de arquivos.
+- Estado observado nesta elaboração: branch `fix/windows-native-workthree`, HEAD `07b9aa3`; não foram vistos arquivos modificados no status reportado.
+- Bloqueio atual: há processos de `npm run test:rclone`, suites Node gerais e testes focados de concorrência/upload ativos. Nenhum processo foi encerrado e nenhum novo teste/build/instalação foi iniciado.
+- E8.1 permanece **planejada e bloqueada**, não executada nem aprovada. Próxima ação: aguardar o término natural dos processos relevantes e iniciar pela Fase 0 do plano detalhado.
+- Nenhum push, PR, merge ou deploy realizado.
