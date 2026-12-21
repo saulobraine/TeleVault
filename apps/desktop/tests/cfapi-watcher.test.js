@@ -306,6 +306,105 @@ test('watcher: recursive scan rejects a junction before reading its target', asy
   assert.deepEqual(events, [], 'files outside the SyncRoot must never be discovered');
 });
 
+test('watcher: recursive discovery ignores nested junction entries instead of emitting them as files', async (t) => {
+  const root = tmpRoot();
+  const outside = path.join(path.dirname(root), `${path.basename(root)}-nested-junction-target`);
+  const added = path.join(root, 'added');
+  fs.mkdirSync(added);
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside payload');
+  try {
+    fs.symlinkSync(outside, path.join(added, 'redirected'), process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    rmrf(root);
+    rmrf(outside);
+    if (process.platform === 'win32' && ['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) {
+      t.skip(`junction creation unavailable in this Windows environment: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+
+  const { events, onEvent } = collect();
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent,
+    recursive: true,
+    isPlaceholder: async () => false,
+    fsOps: {
+      watch() { return { close() {} }; },
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+      readdir: fs.promises.readdir.bind(fs.promises),
+      stat: fs.promises.stat.bind(fs.promises),
+      lstat: fs.promises.lstat.bind(fs.promises),
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); rmrf(outside); });
+
+  watcher.start();
+  await watcher._scanNewDirectory(added, 1, watcher._sessionId);
+
+  assert.deepEqual(events, [], 'a junction entry must not be emitted as a file or traversed');
+});
+
+test('watcher: reparse probe catches junctions even when Dirent reports neither directory nor symlink', async (t) => {
+  const root = tmpRoot();
+  const added = path.join(root, 'added');
+  fs.mkdirSync(added);
+  const events = [];
+  const lstatCalls = [];
+  const statCalls = [];
+  const watchCalls = [];
+  const normalize = (value) => value.split(path.sep).join('/');
+  const fakeJunction = (name) => ({
+    name,
+    isDirectory: () => false,
+    isFile: () => false,
+    isSymbolicLink: () => false,
+  });
+  const regularFile = { name: 'ordinary.txt', isDirectory: () => false, isFile: () => true, isSymbolicLink: () => false };
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent: (event) => events.push(event),
+    recursive: false,
+    isPlaceholder: async () => false,
+    fsOps: {
+      watch(dir) {
+        watchCalls.push(dir);
+        return { close() {} };
+      },
+      async readdir(dir) {
+        if (normalize(dir) === normalize(root)) return [fakeJunction('root-junction'), regularFile];
+        if (normalize(dir) === normalize(added)) return [fakeJunction('nested-junction')];
+        throw new Error(`unexpected traversal into ${dir}`);
+      },
+      async lstat(target) {
+        lstatCalls.push(target);
+        if (target.endsWith('junction')) return { isSymbolicLink: () => true };
+        return { isSymbolicLink: () => false };
+      },
+      async stat(target) {
+        statCalls.push(target);
+        throw new Error(`stat must not follow junction: ${target}`);
+      },
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); });
+
+  watcher.start();
+  const deadline = Date.now() + 1000;
+  while (lstatCalls.length === 0 && Date.now() < deadline) await sleep(5);
+  await watcher._scanNewDirectory(added, 1, watcher._sessionId);
+
+  assert.ok(lstatCalls.some((target) => normalize(target) === normalize(path.join(root, 'root-junction'))));
+  assert.ok(lstatCalls.some((target) => normalize(target) === normalize(path.join(added, 'nested-junction'))));
+  assert.ok(!lstatCalls.some((target) => normalize(target) === normalize(path.join(root, 'ordinary.txt'))), 'regular Dirent files need no lstat round-trip');
+  assert.deepEqual(statCalls, [], 'stat must never follow an entry whose lstat identifies a reparse point');
+  assert.deepEqual(watchCalls, [root], 'junctions must never receive their own watcher');
+  assert.deepEqual(events, [], 'junction targets must never be emitted as ordinary files');
+});
+
 test('watcher: lstat failure fails closed and does not recurse into an unverified directory', async (t) => {
   const root = tmpRoot();
   const nested = path.join(root, 'possibly-redirected');

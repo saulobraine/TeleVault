@@ -404,14 +404,15 @@ export class SyncRootWatcher {
       const full = path.posix.join(dir, entry.name);
       const rel = this._rel(full);
       if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) continue;
+      // Dirent.isDirectory() is false for Windows junctions even though stat() follows them.
+      const isReparse = await this._isReparsePoint(full, entry);
+      if (!this._isSessionActive(sessionId)) return;
+      if (isReparse) continue;
       if (entry.isDirectory()) {
         const placeholder = await this._isPlaceholderPath(full);
         if (!this._isSessionActive(sessionId)) return;
         if (placeholder === null) { this._scheduleDirectoryRetry(dir, sessionId); continue; }
         if (placeholder) continue;
-        const isReparse = await this._isReparseDirectory(full, entry);
-        if (!this._isSessionActive(sessionId)) return;
-        if (isReparse) continue;
         await this._watchDir(full, depth + 1, emitExisting, sessionId);
         continue;
       }
@@ -456,8 +457,11 @@ export class SyncRootWatcher {
     if (typeof timer.unref === 'function') timer.unref();
   }
 
-  private async _isReparseDirectory(full: string, entry?: fs.Dirent): Promise<boolean> {
+  private async _isReparsePoint(full: string, entry?: fs.Dirent): Promise<boolean> {
     if (entry?.isSymbolicLink?.()) return true;
+    // Dirent reliably identifies ordinary files; avoid one lstat syscall per
+    // file while still probing directories and unknown entries (junctions).
+    if (entry?.isFile?.()) return false;
     try {
       const lstat = this._fs.lstat ?? fs.promises.lstat.bind(fs.promises);
       return (await lstat(full)).isSymbolicLink();
@@ -474,7 +478,7 @@ export class SyncRootWatcher {
     if (!this._isSessionActive(sessionId)) return;
     // A newly created directory can itself be a junction/symlink. stat()
     // follows it, so inspect the directory entry before traversing its contents.
-    if (await this._isReparseDirectory(dir) || !this._isSessionActive(sessionId)) return;
+    if (await this._isReparsePoint(dir) || !this._isSessionActive(sessionId)) return;
     if (depth > maxDepth) {
       this._log('CfApi scan ignorado: profundidade máxima excedida:', dir);
       return;
@@ -492,14 +496,15 @@ export class SyncRootWatcher {
       const full = path.posix.join(dir, entry.name);
       const rel = this._rel(full);
       if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) continue;
+      // Reject junctions/symlinks even when Dirent reports isDirectory() false.
+      const isReparse = await this._isReparsePoint(full, entry);
+      if (!this._isSessionActive(sessionId)) return;
+      if (isReparse) continue;
       if (entry.isDirectory()) {
         const placeholder = await this._isPlaceholderPath(full);
         if (!this._isSessionActive(sessionId)) return;
         if (placeholder === null) { this._scheduleDirectoryRetry(dir, sessionId); continue; }
         if (placeholder) continue;
-        const isReparse = await this._isReparseDirectory(full, entry);
-        if (!this._isSessionActive(sessionId)) return;
-        if (isReparse) continue;
         await this._scanNewDirectory(full, depth + 1, sessionId);
         continue;
       }
@@ -579,7 +584,7 @@ export class SyncRootWatcher {
     if (stat.isDirectory()) {
       // stat() follows directory links. Never attach a watcher or recurse
       // until the directory entry itself has been verified as non-reparse.
-      if (await this._isReparseDirectory(full) || !this._isSessionActive(sessionId)) return;
+      if (await this._isReparsePoint(full) || !this._isSessionActive(sessionId)) return;
       if (this._recursive) {
         // fs.watch(recursive) may report only the new directory, not its already
         // populated descendants. Walk it asynchronously; discoveries are creates,

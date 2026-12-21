@@ -2,7 +2,7 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `a39cf6e` (matriz local Windows Node 22/26 e gates de release registrados ao final deste plano)
+HEAD de referência: `edd8f2f` (base da atualização CFAPI de 21/12/2026; matriz local Windows Node 22/26 e gates de release registrados ao final deste plano)
 Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/WSL2 + Node 22 passou nos testes focados e na suíte completa: 1.836 PASS / 0 FAIL / 3 SKIP (88,3s), testes POSIX focados 13/13. Windows Node 24.24.0 passou na suíte completa: 1.836 PASS / 0 FAIL / 3 SKIP (95,99s), `test:rclone` 1.837/0/2 (92,61s), `check`, `compile`, testes focados publicação 13/13 e `pack` exit 0. Node 24 e Node 26 passaram na suíte CFAPI watcher 27/27 após ampliação da janela de pareamento de rename de 1s para 2s e determinização do teste de ordem de eventos. QA estático: 17 PASS / 0 FAIL / 1 N/A. Auditoria runtime anterior: 0 vulnerabilidades; árvore dev/build: 25 (23 moderate, 2 high). Execução remota da matriz CI, Linux nativo, FreeBSD, CFAPI E2E real e deduplicação Telegram real seguem pendentes.
 
 ## Objetivo
@@ -504,3 +504,17 @@ Decisão: tanto diretórios já presentes quanto diretórios criados durante a s
 - [ ] E2E CFAPI com SyncRoot isolado continua gated por `TELEVAULT_CFAPI_E2E=1`; os dois skips CFAPI não são PASS. Telegram remoto/randomId, CI hosted, FreeBSD, dependências dev/build e gates Rust continuam pendentes.
 
 Decisão: após o restart do servidor, a suíte global e o runner rclone foram executados integralmente e passaram, com resumos TAP verificados. A proteção de junction agora tem cobertura tanto para watcher por diretório quanto para scan recursivo. O gate E2E real de Cloud Files continua explicitamente pendente. Sem push/merge/PR.
+
+## Atualização — 21/12/2026 (proteção de junctions com Dirent ambíguo)
+
+- [x] Estado inicial confirmado: branch `fix/test-suite-concurrency-default`, HEAD `edd8f2f`; apenas `watcher.ts` e `cfapi-watcher.test.js` estavam modificados. Nenhuma worktree paralela foi alterada.
+- [x] Revisão identificou uma lacuna na classificação: alguns provedores/filesystems podem reportar junction como `Dirent.isDirectory() === false` e também não sinalizar `isSymbolicLink()`. Se o código tratasse isso como arquivo comum, poderia chamar `stat()` (que segue a junction) e emitir o destino externo.
+- [x] A inspeção de reparse point foi generalizada de `_isReparseDirectory` para `_isReparsePoint` e movida antes da ramificação arquivo/diretório nos dois caminhos de varredura: attach inicial por diretório e descoberta dinâmica recursiva.
+- [x] O helper agora usa `Dirent.isFile()` como fast path seguro para arquivos regulares, evitando uma chamada `lstat` por arquivo em diretórios grandes; diretórios e entradas de tipo desconhecido continuam exigindo `lstat`.
+- [x] Teste determinístico simula junction cujo Dirent retorna `isDirectory=false`, `isFile=false` e `isSymbolicLink=false`, mas cujo `lstat` identifica reparse. Cobre tanto scan inicial quanto descoberta dinâmica e comprova que nenhum `stat`, watcher ou evento alcança o destino. O teste foi observado vermelho antes do fast path: arquivos regulares ainda recebiam `lstat`; após a implementação passou.
+- [x] Windows Node 26.14.0: `npm run check`, `npm run compile` e `node --test apps/desktop/tests/cfapi-watcher.test.js` — 36/36 PASS.
+- [x] Suíte global `npm test`: 1.845 PASS / 0 FAIL / 3 SKIP (1.848 testes; 102,69s).
+- [x] QA estático: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames/regiões Stitch); `npm audit --omit=dev`: 0 vulnerabilidades runtime; `git diff --check`: PASS.
+- [ ] Permanecem E2E CFAPI com SyncRoot isolado, deduplicação remota Telegram `randomId`, CI hosted, FreeBSD, findings dev/build e validação nativa Rust conforme as fases anteriores.
+
+Decisão: entradas ambíguas são verificadas por `lstat` antes de serem classificadas como arquivos ou diretórios, sem pagar esse custo para arquivos regulares identificados com segurança. A proteção cobre os dois caminhos de varredura. Sem push/merge/PR.
