@@ -323,6 +323,7 @@ export class SyncRootWatcher {
     for (const t of this._arrivalTimers.values()) clearTimeout(t);
     this._arrivalTimers.clear();
     this._pairer.clearPending();
+    this._recentFileEvents.clear();
     for (const t of this._scanRetryTimers.values()) clearTimeout(t);
     this._scanRetryTimers.clear();
   }

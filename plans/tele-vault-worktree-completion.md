@@ -443,3 +443,30 @@ Decisão: a correção de ciclo de vida do watcher passou nos testes focados rep
 - [ ] Permanecem os gates externos já listados: Telegram real/randomId, CI hosted, CFAPI E2E com SyncRoot isolado, FreeBSD e remediação compatível das vulnerabilidades dev/build.
 
 Decisão: o watcher agora invalida trabalho assíncrono de sessões anteriores, além de limpar pares de rename pendentes no stop. A regressão específica passou no teste determinístico e a suíte CFAPI watcher completa passou 30/30; validação global ainda precisa ser repetida em ambiente sem concorrência de outros worktrees. Sem push/merge.
+
+## Atualização — 20/12/2026 (validação pós-commit d03ff5a)
+
+- [x] Commit de produção/teste/plano já presente no histórico: `d03ff5a fix(cfapi): isolate async watcher sessions` (117 linhas de implementação, 47 linhas de teste e registro do plano). Foi revisado contra o diff; nenhuma alteração de produção adicional foi mantida fora do commit.
+- [x] Windows Node 26.14.0: `npm run check`, `npm run compile` e `node --test apps/desktop/tests/cfapi-watcher.test.js` — 30/30 PASS.
+- [x] `npm test`: exit 0; saída truncada antes do resumo TAP, portanto sem contagem global nova.
+- [x] `npm run test:rclone`: exit 0; saída truncada antes do resumo TAP, portanto sem contagem global nova.
+- [x] `npm --workspace=apps/desktop run qa`: 17 PASS / 0 FAIL / 1 N/A (G18 depende de frames/regiões Stitch).
+- [x] `npm run pack`: exit 0; Electron Builder 26.18.1, Electron 45.5.0, Fuses aplicados. Aviso de dependências duplicadas permanece informativo; assinatura ignorada por ausência de certificado.
+- [x] `npm audit --omit=dev`: 0 vulnerabilidades runtime.
+- [x] Worktree Rust continua limpa em `fdee9a2`; não foi alterada. Nenhum push/merge/PR.
+- [ ] Permanecem Telegram real/randomId, CI hosted Windows Node 22/24 + Ubuntu, CFAPI E2E com SyncRoot isolado, FreeBSD nativo e remediação compatível dos findings dev/build.
+
+Decisão: a regressão de sessão assíncrona está implementada e comitada em `d03ff5a`; os gates locais disponíveis passaram. As suítes globais terminaram exit 0, mas sem resumo visível não publicar contagens. Esta atualização registra evidências adicionais e pendências externas, sem promover Rust nem executar operações remotas.
+
+## Atualização — 20/12/2026 (deduplicação de eventos isolada por sessão CFAPI)
+
+- [x] Revisão do ciclo `stop()/start()` identificou que `_recentFileEvents` sobrevivia ao encerramento da sessão. Como o cache compara caminho, `mtimeMs` e tamanho dentro da janela de deduplicação, um evento legítimo logo após reiniciar o watcher podia ser descartado como duplicata da sessão anterior.
+- [x] Teste de regressão adicionado primeiro: em duas sessões consecutivas, notificar o mesmo arquivo inalterado deve emitir um evento `change` em cada sessão. Antes da correção, o teste falhou de forma reproduzível (1 evento em vez de 2).
+- [x] `SyncRootWatcher.stop()` agora limpa `_recentFileEvents`, sem apagar `_known` nem alterar a classificação change/create entre sessões.
+- [x] Após `npm run compile` atualizar o JavaScript gerado ignorado, `node --test apps/desktop/tests/cfapi-watcher.test.js`: 31/31 PASS. Uma tentativa anterior antes do compile executou o JS gerado antigo e não é considerada evidência; uma execução subsequente também expôs um teste de ordem de notificação sensível à concorrência, que passou na execução limpa posterior.
+- [x] `npm run check`, `npm run compile` e `git diff --check`: exit 0.
+- [x] `npm run test:rclone`, `npm --workspace=apps/desktop run qa` e `npm audit --omit=dev`: comando encadeado terminou com exit 0; a saída foi truncada pelo executor, portanto não registrar contagens TAP/QA nem número de findings desta execução. A última evidência de runtime permanece 0 vulnerabilidades.
+- [ ] Repetir `npm test` global em ambiente sem concorrência de worktrees; não há nova contagem global nesta rodada.
+- [ ] Permanecem os gates externos: deduplicação remota `randomId` Telegram, CI hosted, CFAPI E2E com SyncRoot isolado, FreeBSD e revisão/remediação compatível da árvore dev/build. Rust permanece opt-in até build Windows/MSVC, N-API real, recuperação de journal no startup e soak/performance.
+
+Decisão: o estado temporal de deduplicação agora é descartado junto com timers e pares pendentes ao parar o watcher; caminhos conhecidos continuam preservados. A regressão foi observada vermelha antes da correção e verde após recompilar e executar a suíte focada. Sem push/merge/PR e sem alteração nas worktrees paralelas.

@@ -274,6 +274,41 @@ test('watcher: cross-directory rename still pairs when the second notification i
   assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
 });
 
+test('watcher: stop/start resets file-event deduplication for the new session', async (t) => {
+  const root = tmpRoot();
+  const file = path.join(root, 'stable.txt');
+  fs.writeFileSync(file, 'same payload');
+  const { events, onEvent } = collect();
+  const manual = createManualWatcher(root, onEvent);
+  t.after(() => { manual.watcher.stop(); rmrf(root); });
+
+  const waitForRoot = async () => {
+    const deadline = Date.now() + 2000;
+    while (!manual.callbacks.has(root) && Date.now() < deadline) await sleep(5);
+    assert.equal(manual.callbacks.has(root), true, 'root watcher attached');
+  };
+  const waitForEvents = async (count) => {
+    const deadline = Date.now() + 2000;
+    while (events.length < count && Date.now() < deadline) await sleep(5);
+  };
+
+  manual.watcher.start();
+  await waitForRoot();
+  manual.notify(root, 'stable.txt');
+  await waitForEvents(1);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].kind, 'change');
+
+  manual.watcher.stop();
+  manual.watcher.start();
+  await waitForRoot();
+  manual.notify(root, 'stable.txt');
+  await waitForEvents(2);
+
+  assert.equal(events.length, 2, 'the new session must not inherit the previous session deduplication window');
+  assert.deepEqual(events.map((event) => event.kind), ['change', 'change']);
+});
+
 test('watcher: stop/start discards pending rename halves from the previous session', async (t) => {
   const root = tmpRoot();
   const sourceDir = path.join(root, 'dirA');
