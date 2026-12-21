@@ -241,8 +241,10 @@ test('lifecycle: stop() drains in-flight work and clears the retry timer', async
   const fakes = makeFakes();
   let resolveSlow;
   const slowGate = new Promise((resolve) => { resolveSlow = resolve; });
+  let uploadStarted = false;
   const uploads = {
     async uploadFile(p) {
+      uploadStarted = true;
       await slowGate;
       fakes.calls.upload.push(p);
       return { fileId: 'x', encSize: 1, size: 1 };
@@ -254,7 +256,7 @@ test('lifecycle: stop() drains in-flight work and clears the retry timer', async
   life.start();
 
   fs.writeFileSync(path.join(root, 'lento.txt'), 'x');
-  await sleep(120); // let the debounce fire and the bridge enter the upload
+  assert.ok(await waitFor(() => uploadStarted), 'watcher never entered the in-flight upload');
 
   const stopping = life.stop();
   resolveSlow();

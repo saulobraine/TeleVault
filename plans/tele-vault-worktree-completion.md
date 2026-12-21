@@ -592,3 +592,17 @@ Decisão: o refinamento do teste de symlink valida o caminho completo de notific
 - [ ] Worktree também contém alteração concorrente em `apps/desktop/tests/cfapi-lifecycle.test.js`; ela não foi inspecionada, staged ou incluída neste trabalho.
 
 Decisão: corrigidos dois falsos negativos/instabilidades de teste sem alterar o código de produção: cleanup temporário tolerante ao atraso do filesystem Windows e asserção P0 alinhada ao contrato de limite máximo. Não declarar suíte global aprovada até repetir rclone sem contenção concorrente. Sem push/merge/PR.
+
+
+## Atualização — 21/12/2026 (code review e estabilização do teste de shutdown CFAPI)
+
+- [x] Code review do commit `c606812 test: harden Windows cleanup and concurrency assertions`: cleanup recursivo no Windows usa retries limitados a falhas transitórias suportadas por `fs.rm`; a asserção de concorrência verifica o contrato correto (`peak <= limite`), enquanto o teste reviewer separado mantém a prova de saturação exata. Sem bloqueadores no diff.
+- [x] A alteração concorrente inicialmente observada em `p1-download-error-tab-repro.test.js` e `upload-concurrency-p0.test.js` foi integrada em `c606812`; não foi re-stageada nem duplicada nesta rodada.
+- [x] Code review identificou fragilidade independente em `cfapi-lifecycle.test.js`: o teste de `stop()` dependia de sleep fixo de 120 ms para presumir que o watcher já havia iniciado o upload. Sob contenção, a asserção falhava antes de existir trabalho in-flight; não era evidência de defeito em produção.
+- [x] O teste agora sinaliza `uploadStarted` no início do fake `uploadFile` e aguarda essa condição com `waitFor` antes de chamar `stop()`. Preserva a prova real do caminho watcher → bridge → upload e do drain durante shutdown.
+- [x] Validação focal: `node --test apps/desktop/tests/cfapi-lifecycle.test.js` — 10/10 PASS; `node --test apps/desktop/tests/p1-download-error-tab-repro.test.js` — 2/2 PASS; `node --test apps/desktop/tests/upload-concurrency-p0.test.js` — 14/14 PASS.
+- [x] `npm run check` — PASS; QA estático — 17 PASS / 0 FAIL / 1 N/A (G18 depende de frames/regiões Stitch); `git diff --check` — PASS.
+- [ ] A suíte global `npm test` não foi concluída: a execução de verificação em background deixou de produzir saída após avançar parcialmente pela suíte, sem resumo TAP; somente os processos iniciados por esta rodada foram encerrados. Não declarar a suíte global verde. Repetir em janela sem contenção e conferir o resumo TAP integral.
+- [ ] Gates externos anteriores permanecem: E2E Cloud Files API com SyncRoot isolado, Telegram remoto `randomId`, CI hosted autorizado, FreeBSD, dependências dev/build e validação nativa Rust.
+
+Decisão: a mudança de lifecycle é exclusivamente de determinismo do teste; nenhuma lógica de produção foi alterada. O shutdown agora é testado após confirmação observável de que o upload está realmente em voo. Commit desta correção separado; sem push/merge/PR.
