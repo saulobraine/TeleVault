@@ -11,6 +11,15 @@ const { DriveServer } = require('../src/webdav');
 const { IndexStore } = require('../src/index-store');
 const { handleRcloneOutput } = require('../src/mount/rclone-process');
 
+async function waitFor(predicate, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return predicate();
+}
+
 test('handleRcloneOutput ignora erro benigno de symlink na raiz e preserva lastErr/erros reais', () => {
   const logs = [];
   let woke = false;
@@ -137,6 +146,8 @@ test('DriveServer pauseTransfer, resumeTransfer e cancelTransfer controlam uploa
   let startedUpload = false;
   let waitedAfterPause = false;
   let sawCancelled = false;
+  let pauseWaitResolve = null;
+  let pauseWaitEntered = new Promise((resolve) => { pauseWaitResolve = resolve; });
 
   const storage = {
     async uploadFile(_localPath, _name, _cap, _onProgress, _ref, isCancelled, waitIfPaused) {
@@ -144,6 +155,7 @@ test('DriveServer pauseTransfer, resumeTransfer e cancelTransfer controlam uploa
       await new Promise((r) => { uploadStepResolve = r; });
       if (waitIfPaused) {
         waitedAfterPause = true;
+        pauseWaitResolve();
         await waitIfPaused();
       }
       if (isCancelled && isCancelled()) {
@@ -193,9 +205,9 @@ test('DriveServer pauseTransfer, resumeTransfer e cancelTransfer controlam uploa
   assert.equal(server.active.get(activeId1).paused, true);
   assert.equal(server.active.get(activeId1).manualPaused, true);
 
-  // Libera primeiro passo -> deve estacionar em waitIfPaused até resumeTransfer
+  // Libera primeiro passo e espera o upload entrar efetivamente em waitIfPaused.
   uploadStepResolve();
-  await new Promise((r) => setTimeout(r, 20));
+  await pauseWaitEntered;
   assert.equal(waitedAfterPause, true);
   assert.equal(server.active.has(activeId1), true);
 
@@ -207,7 +219,9 @@ test('DriveServer pauseTransfer, resumeTransfer e cancelTransfer controlam uploa
 
   // 2) Cancelar upload pausado aborta imediatamente e não grava no índice
   startedUpload = false;
+  waitedAfterPause = false;
   sawCancelled = false;
+  pauseWaitEntered = new Promise((resolve) => { pauseWaitResolve = resolve; });
   const put2 = new Promise((resolve) => {
     const req = http.request({
       hostname: '127.0.0.1',
@@ -227,14 +241,14 @@ test('DriveServer pauseTransfer, resumeTransfer e cancelTransfer controlam uploa
   const [activeId2] = [...server.active.keys()];
   assert.equal(server.pauseTransfer(activeId2), true);
   uploadStepResolve();
-  await new Promise((r) => setTimeout(r, 20));
+  await pauseWaitEntered;
+  assert.equal(waitedAfterPause, true);
 
   assert.equal(server.cancelTransfer(activeId2), true);
   await put2;
-  await new Promise((r) => setTimeout(r, 30));
   assert.equal(sawCancelled, true);
   assert.equal(index.get('/arquivo2.bin'), null);
-  assert.equal(server.active.size, 0);
+  assert.ok(await waitFor(() => server.active.size === 0), 'upload cancelado deve sair do conjunto de ativos');
 });
 
 test('TransfersView conecta botões de pausar/retomar/cancelar e não inclui item cancelado no histórico concluído', async () => {

@@ -617,3 +617,30 @@ Decisão: a mudança de lifecycle é exclusivamente de determinismo do teste; ne
 - [ ] E2E Cloud Files API com SyncRoot isolado, Telegram remoto `randomId`, CI hosted autorizado, FreeBSD, dependências dev/build e validação nativa Rust permanecem gates externos/pendentes.
 
 Decisão: `acb6f87` não apresenta defeito de lógica no caminho exercitado; o ajuste adicional torna o teste autocontido e evita vazamento de watcher/timer em caso de falha. Nenhuma alteração de produção. Sem push/merge/PR.
+
+
+## Atualização — 21/12/2026 (determinismo de pause/resume/cancel e suíte global)
+
+- [x] Revisão do estado inicial: branch `fix/test-suite-concurrency-default`, HEAD `acb6f87`, working tree limpa. Não havia alterações concorrentes pendentes neste worktree; worktrees paralelas foram preservadas.
+- [x] `npm run check` — PASS.
+- [x] QA estático — 17 PASS / 0 FAIL / 1 N/A; G18 permanece N/A por ausência de regiões/frames Stitch medidos.
+- [x] A primeira tentativa da suíte global excedeu o limite do executor e expôs uma falha no teste `DriveServer pauseTransfer, resumeTransfer e cancelTransfer controlam upload ativo`. A execução focal inicial passou, mas a inspeção mostrou duas esperas temporais fixas (20ms e 30ms) que não sincronizavam com a entrada real em `waitIfPaused()` nem com a remoção do tracker ativo.
+- [x] O teste em `apps/desktop/tests/fixes-regression.test.js` agora usa uma promessa resolvida quando o fake de storage entra em `waitIfPaused()`, cobrindo pause/resume e pause/cancel sem sleeps arbitrários. A remoção do tracker cancelado é aguardada por polling limitado a 3s, com falha explícita se não ocorrer.
+- [x] `node --test apps/desktop/tests/fixes-regression.test.js` — 9/9 PASS após a alteração.
+- [x] Teste de pause/resume/cancel executado 5 vezes consecutivas — 5/5 PASS.
+- [x] `git diff --check` — PASS.
+- [x] Suíte global `npm test` concluída em nova execução: 1.849 testes, 1.846 PASS, 0 FAIL, 3 SKIP; duração 84,3s. O log completo foi inspecionado e contém o resumo TAP final.
+- [ ] E2E Cloud Files API com SyncRoot isolado continua pendente; os 3 SKIP não equivalem a validação nativa.
+- [ ] Permanecem os gates externos já registrados: Telegram remoto `randomId`, CI hosted autorizado, FreeBSD, dependências dev/build e validação nativa Rust.
+
+Decisão: a falha observada no teste de controle de transferência era uma condição de corrida no próprio teste, causada por sleeps fixos. A correção usa sinais observáveis e espera limitada; não altera lógica de produção. A suíte global agora está comprovadamente verde neste ambiente Windows. Sem push/merge/PR.
+
+
+### Nota de revisão de alterações concorrentes no watcher (não incluídas neste commit)
+
+- [ ] O diff concorrente em `apps/desktop/src/cfapi/watcher.ts` e `apps/desktop/tests/cfapi-watcher.test.js` foi inspecionado e permaneceu fora do staging/commit desta rodada.
+- [!] Ponto de revisão: `_releaseReparseProbeSlot()` decrementa `_activeReparseProbes` antes de acordar um waiter; o waiter incrementa somente após retomar. A vaga não fica reservada durante a transferência, permitindo que uma nova chamada adquira a vaga livre antes do waiter acordado e, em corrida entre sessões/varreduras, o contador ultrapasse o teto 16. Preferir handoff que mantenha o contador e transfira a vaga diretamente ao waiter; se o waiter estiver cancelado, repassar a vaga ou decrementar quando não houver sucessor.
+- [ ] O teste novo de concorrência usa uma única chamada de `_probeReparsePoints`, cujo próprio workerCount já é limitado a 16; não estressa duas varreduras simultâneas competindo pelo semáforo global. Adicionar teste com scans concorrentes para provar o limite compartilhado e o caminho de cancelamento de sessão antes de integrar o diff.
+- [x] Nenhum arquivo do watcher foi editado, staged ou incluído no commit desta rodada; as alterações concorrentes permanecem intactas no worktree.
+
+Decisão: não aprovar nem incorporar o diff de concorrência do watcher até corrigir/resolver a transferência de vaga e demonstrar o teto global sob scans simultâneas. A correção pause/resume/cancel abaixo é independente e será commitada por caminhos explícitos.
