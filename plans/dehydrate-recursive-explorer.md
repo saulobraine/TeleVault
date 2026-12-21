@@ -738,3 +738,29 @@ Se o Edge mudar de local ou não estiver instalado, ajustar a variável para um 
 #### Resultado desta retomada
 - Nao foi identificada alteracao funcional TS/JS segura que possa ser implementada sem executar validacoes concorrentes ou sem os insumos Stitch/Rust/Explorer.
 - E8.1, E8.2, E8.3, E8.4 e E9 permanecem abertas.
+
+### Revisão de código e validação do sidecar — 2026-12-21
+
+#### Autorização e escopo
+- Nesta retomada, o usuário solicitou explicitamente análise, code-review e commit das alterações presentes. A autorização foi aplicada somente ao diff atual de `placeholders.rs` e ao binário sidecar correspondente; não altera a regra geral de propriedade da outra worktree Rust.
+- O catálogo de skills instalado nesta sessão não contém uma skill de planos. Esta atualização segue a estrutura e os critérios já existentes neste plano mestre.
+
+#### Revisão e correção
+- O diff inicial tinha 2.606 linhas afetadas por diferenças de finais de linha; `git diff --ignore-space-at-eol` isolou 52 linhas funcionais no arquivo Rust.
+- A mudança identifica symlinks e qualquer atributo `FILE_ATTRIBUTE_REPARSE_POINT`, rejeita uma raiz reparse e não percorre reparse points descendentes.
+- Code-review identificou que os descendentes ignorados não eram contabilizados, permitindo resultado aparentemente completo. Corrigido: `collect_subtree` agora retorna a contagem de reparse points ignorados; `hydrateRecursive`, `dehydrateRecursive` e `getDiskAllocationStats` expõem `skippedCount`.
+- O teste Windows agora exige a criação do symlink, verifica a travessia aninhada, confirma `skippedCount == 1` e verifica a rejeição de uma raiz reparse.
+
+#### Validação executada
+- `cargo test`: **44 aprovados, 0 falhas** no host Windows; inclui o teste de reparse point.
+- `cargo build --release`: aprovado.
+- O artefato release foi copiado para `apps/desktop/vendor/televault-cfapi/bin/televault-cfapi.exe`, conforme o gate local do sidecar.
+- `cargo fmt --check`: **não aprovado**. O rustfmt reporta divergências preexistentes em múltiplos módulos do crate, não apenas no diff desta revisão. Não foi executada formatação global para evitar alterações alheias ao escopo.
+- `git diff --check`: aprovado.
+
+#### Riscos residuais e próximos gates
+- A enumeração ainda usa caminhos e `symlink_metadata` antes de abrir os itens; permanece uma janela TOCTOU se um diretório/arquivo for substituído por reparse point entre a inspeção e a operação. A defesa completa exige travessia e revalidação baseadas em handles/identidade antes de pin/hydrate/dehydrate. Não declarar o hardening TOCTOU concluído.
+- A cobertura adicionada exercita symlink de arquivo; junctions e symlinks de diretório ainda precisam de teste operacional dedicado.
+- E8.3 permanece parcialmente aberta: testes e build do crate passaram neste checkout, mas ainda faltam validação de SyncRoot real, dirty/conflicts/upload em andamento, junctions/reparse points e confirmação operacional do binário carregado pelo Desktop.
+- E8.1 (suíte Node completa), E8.2 (referências Stitch), E8.4 (aceite operacional completo) e E9 permanecem abertas.
+- Nenhum push, PR, merge ou deploy foi realizado.
