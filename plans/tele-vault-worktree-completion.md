@@ -2,7 +2,7 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `e565b68` (correção CFAPI de rename atrasado; revalidação incremental registrada ao final deste plano)
+HEAD de referência: `a39cf6e` (matriz local Windows Node 22/26 e gates de release registrados ao final deste plano)
 Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/WSL2 + Node 22 passou nos testes focados e na suíte completa: 1.836 PASS / 0 FAIL / 3 SKIP (88,3s), testes POSIX focados 13/13. Windows Node 24.24.0 passou na suíte completa: 1.836 PASS / 0 FAIL / 3 SKIP (95,99s), `test:rclone` 1.837/0/2 (92,61s), `check`, `compile`, testes focados publicação 13/13 e `pack` exit 0. Node 24 e Node 26 passaram na suíte CFAPI watcher 27/27 após ampliação da janela de pareamento de rename de 1s para 2s e determinização do teste de ordem de eventos. QA estático: 17 PASS / 0 FAIL / 1 N/A. Auditoria runtime anterior: 0 vulnerabilidades; árvore dev/build: 25 (23 moderate, 2 high). Execução remota da matriz CI, Linux nativo, FreeBSD, CFAPI E2E real e deduplicação Telegram real seguem pendentes.
 
 ## Objetivo
@@ -410,3 +410,23 @@ Decisão: matriz local Windows Node 22/26 agora tem suíte/rclone, check/compile
 - [ ] Permanecem Telegram real/randomId, CFAPI E2E com SyncRoot isolado, FreeBSD e remediação compatível das vulnerabilidades dev/build (auditoria anterior: 23 moderate / 2 high).
 
 Decisão: os gates locais disponíveis passaram; não foi encontrada regressão que justificasse alteração de produção. Atualização apenas documental, sem mudar o lockfile nem dependências. Sem push/merge.
+
+## Atualização — 20/12/2026 (revalidação após HEAD a39cf6e)
+
+- [x] Estado inicial conferido: branch `fix/test-suite-concurrency-default`, HEAD `a39cf6e`; worktree principal limpo. Worktree Rust `feat/rust-core-foundation`, HEAD `fdee9a2`, também limpo e preservado.
+- [x] `npm run check`: exit 0.
+- [x] `npm run compile`: exit 0.
+- [x] QA estático: 18 critérios, 17 PASS, 0 FAIL, 1 N/A (G18 depende de frames/regiões Stitch).
+- [x] `node --test apps/desktop/tests/cfapi-watcher.test.js`: 27/27 PASS, incluindo rename cross-directory com notificação atrasada em 1.100ms.
+- [x] `npm run test:rclone`: exit 0. A saída da ferramenta foi truncada antes do resumo TAP; não registrar contagem global nova nem inferir quantidade de skips a partir desta execução.
+- [x] `git diff --check`: exit 0 antes da atualização deste plano.
+- [x] Revisão adicional identificou uma janela de estado entre sessões: `RenamePairer` mantinha metades de rename (`_pendingRemovals`/`_heldArrivals`) depois de `SyncRootWatcher.stop()`, permitindo que um evento da sessão seguinte fosse pareado com evento antigo.
+- [x] Implementado `RenamePairer.clearPending()` e chamado em `SyncRootWatcher.stop()` após cancelar os timers; o conjunto de caminhos conhecidos é preservado para que a próxima sessão mantenha a classificação change/create, mas nenhum par incompleto atravessa o stop/start.
+- [x] Adicionados testes unitários para limpar chegada/remoção pendente e teste de integração stop/start que reutiliza basename em diretórios diferentes; os eventos da nova sessão devem emitir `create`, nunca `rename` cruzado.
+- [x] `npm run check` e `npm run compile` após a alteração: exit 0. O primeiro teste focado foi executado antes de `compile` e usou o JS gerado antigo; após `compile` atualizar o JS ignorado, a suíte focada passou 29/29 e repetiu 3 vezes (87/87 PASS).
+- [x] `npm run test:rclone`: exit 0 após `compile`; saída truncada antes do resumo TAP, portanto não atribuir nova contagem global.
+- [x] QA estático: 17 PASS / 0 FAIL / 1 N/A (G18 sem frames Stitch); `git diff --check`: PASS.
+- [ ] Permanecem os gates externos: deduplicação remota de `randomId` em Telegram isolado; execução hosted da matriz Windows Node 22/24 e Ubuntu; E2E CFAPI com SyncRoot isolado; FreeBSD nativo; remediação coordenada das vulnerabilidades dev/build (25 findings na última auditoria: 23 moderate, 2 high; runtime 0).
+- [ ] A integração Rust continua sem build nativo Windows/MSVC validado (`cl.exe` ausente), módulo N-API real validado, reconciliação automática de journal no startup e soak/performance comparativo. Não promover a feature flag.
+
+Decisão: a correção de ciclo de vida do watcher passou nos testes focados repetidos e no runner rclone completo (exit 0), além de check/compile. Ela será comitada junto dos testes e deste plano, com stage explícito. Nenhum push/merge/PR ou alteração no worktree Rust.

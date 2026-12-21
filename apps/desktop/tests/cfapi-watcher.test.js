@@ -136,6 +136,26 @@ test('pairer: no rename candidate means the create is never held', () => {
   assert.equal(pairer.hasRenameCandidate('/root/dirB/a.txt'), false);
 });
 
+test('pairer: clearing pending halves prevents a rename from crossing watcher sessions', () => {
+  const source = '/root/dirA/a.txt';
+  const target = '/root/dirB/a.txt';
+
+  const heldArrival = new RenamePairer(250);
+  heldArrival.seed([source]);
+  heldArrival.classifyArrival(target, 100);
+  heldArrival.holdArrival(target, 100);
+  heldArrival.clearPending();
+  assert.equal(heldArrival.isArrivalHeld(target), false);
+  assert.equal(heldArrival.recordRemoval(source, 110), null, 'a removal after reset must not claim an old arrival');
+
+  const pendingRemoval = new RenamePairer(250);
+  pendingRemoval.seed([source]);
+  pendingRemoval.recordRemoval(source, 100);
+  pendingRemoval.clearPending();
+  assert.equal(pendingRemoval.isRemovalPending(source), false);
+  assert.equal(pendingRemoval.pairArrival(target, 110), null, 'an arrival after reset must not claim an old removal');
+});
+
 // ---- SyncRootWatcher: cross-directory rename ---------------------------
 
 test('watcher: cross-directory rename emits rename and no delete for the old path', async () => {
@@ -205,6 +225,43 @@ test('watcher: cross-directory rename still pairs when the second notification i
   assert.deepEqual(events.map((event) => event.kind), ['rename']);
   assert.equal(events[0].fromPath.replace(/\\/g, '/'), source.replace(/\\/g, '/'));
   assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
+});
+
+test('watcher: stop/start discards pending rename halves from the previous session', async (t) => {
+  const root = tmpRoot();
+  const sourceDir = path.join(root, 'dirA');
+  const destinationDir = path.join(root, 'dirB');
+  fs.mkdirSync(sourceDir);
+  fs.mkdirSync(destinationDir);
+  fs.writeFileSync(path.join(sourceDir, 'reused.txt'), 'old');
+  const { events, onEvent } = collect();
+  const manual = createManualWatcher(root, onEvent);
+  t.after(() => { manual.watcher.stop(); rmrf(root); });
+
+  const waitForDirectories = async () => {
+    const deadline = Date.now() + 2000;
+    while ((!manual.callbacks.has(sourceDir.replace(/\\/g, '/'))
+      || !manual.callbacks.has(destinationDir.replace(/\\/g, '/'))) && Date.now() < deadline) await sleep(5);
+    assert.equal(manual.callbacks.has(sourceDir.replace(/\\/g, '/')), true, 'source directory watcher attached');
+    assert.equal(manual.callbacks.has(destinationDir.replace(/\\/g, '/')), true, 'destination directory watcher attached');
+  };
+
+  manual.watcher.start();
+  await waitForDirectories();
+  fs.unlinkSync(path.join(sourceDir, 'reused.txt'));
+  manual.notify(sourceDir, 'reused.txt');
+  await sleep(80); // let the removal enter the pending-pair window
+  manual.watcher.stop();
+
+  manual.watcher.start();
+  await waitForDirectories();
+  fs.writeFileSync(path.join(destinationDir, 'reused.txt'), 'new');
+  manual.notify(destinationDir, 'reused.txt');
+
+  const deadline = Date.now() + 2000;
+  while (events.length === 0 && Date.now() < deadline) await sleep(10);
+  assert.deepEqual(events.map((event) => event.kind), ['create']);
+  assert.equal(events[0].path.replace(/\\/g, '/'), path.join(destinationDir, 'reused.txt').replace(/\\/g, '/'));
 });
 
 test('watcher: arquivo movido de fora para a raiz chega como create sem exigir rename pareado', async (t) => {

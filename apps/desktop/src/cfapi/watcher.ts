@@ -174,6 +174,12 @@ export class RenamePairer {
     return false;
   }
 
+  /** Discards unpaired halves when the owning watcher session stops. */
+  clearPending(): void {
+    this._pendingRemovals.clear();
+    this._heldArrivals.clear();
+  }
+
   /** Holds an unpaired create so a late removal can still claim it as a rename. */
   holdArrival(arrival: string, now: number): void {
     this._heldArrivals.set(norm(arrival), now);
@@ -313,6 +319,7 @@ export class SyncRootWatcher {
     this._removalTimers.clear();
     for (const t of this._arrivalTimers.values()) clearTimeout(t);
     this._arrivalTimers.clear();
+    this._pairer.clearPending();
     for (const t of this._scanRetryTimers.values()) clearTimeout(t);
     this._scanRetryTimers.clear();
   }
