@@ -398,3 +398,15 @@ Decisão: os gates disponíveis nesta rodada foram executados; nenhuma alteraç�
 - [ ] Node 22 `pack` deixa de ser pendência: foi validado em Windows nesta rodada. Permanecem a execução da matriz CI hospedada, Telegram real/randomId, CFAPI E2E com SyncRoot isolado, FreeBSD e remediação segura da árvore dev/build.
 
 Decisão: matriz local Windows Node 22/26 agora tem suíte/rclone, check/compile e empacotamento cobertos pelas evidências atuais. Não há alteração de produção segura adicional sem avançar os gates externos; TypeScript permanece oficial e Rust opt-in. Sem push/merge.
+
+## Atualização — 20/12/2026 (gates locais no HEAD a39cf6e)
+
+- [x] Estado inicial confirmado: `a39cf6e` na branch `fix/test-suite-concurrency-default`; worktree limpa. Nenhuma worktree paralela foi alterada.
+- [x] `cd apps/desktop && npm run check && npm test`: exit 0 no Windows/Node 26.14.0. A saída do runner foi truncada pela ferramenta; não atribuir contagem global nova a esta execução. Os dois testes de SyncRoot CFAPI seguem gated e não foram executados contra Cloud Files real.
+- [x] `npm --workspace=apps/desktop run qa`: 18 critérios, 17 PASS, 0 FAIL, 1 N/A (G18 sem frames/regiões Stitch).
+- [x] `npm audit --omit=dev`: 0 vulnerabilidades runtime.
+- [x] `git diff --check`: PASS; worktree permaneceu limpa após as verificações.
+- [ ] Execução do workflow em runners hospedados ainda depende de push/PR autorizado; sem execução remota não há evidência de Windows hosted Node 22/24 nem Ubuntu nativo nesta rodada.
+- [ ] Permanecem Telegram real/randomId, CFAPI E2E com SyncRoot isolado, FreeBSD e remediação compatível das vulnerabilidades dev/build (auditoria anterior: 23 moderate / 2 high).
+
+Decisão: os gates locais disponíveis passaram; não foi encontrada regressão que justificasse alteração de produção. Atualização apenas documental, sem mudar o lockfile nem dependências. Sem push/merge.
