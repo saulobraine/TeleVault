@@ -2,7 +2,7 @@
 
 Data: 2026-12-20
 Branch: `fix/test-suite-concurrency-default`
-HEAD de referência: `edd8f2f` (base da atualização CFAPI de 21/12/2026; matriz local Windows Node 22/26 e gates de release registrados ao final deste plano)
+HEAD de referência: `9d18a73` (proteção de junctions com Dirent ambíguo; matriz local Windows Node 22/26 e gates de release registrados ao final deste plano)
 Estado: Em execução; journal por parte e lock multi-processo implementados. Windows validado com processos reais; Linux/WSL2 + Node 22 passou nos testes focados e na suíte completa: 1.836 PASS / 0 FAIL / 3 SKIP (88,3s), testes POSIX focados 13/13. Windows Node 24.24.0 passou na suíte completa: 1.836 PASS / 0 FAIL / 3 SKIP (95,99s), `test:rclone` 1.837/0/2 (92,61s), `check`, `compile`, testes focados publicação 13/13 e `pack` exit 0. Node 24 e Node 26 passaram na suíte CFAPI watcher 27/27 após ampliação da janela de pareamento de rename de 1s para 2s e determinização do teste de ordem de eventos. QA estático: 17 PASS / 0 FAIL / 1 N/A. Auditoria runtime anterior: 0 vulnerabilidades; árvore dev/build: 25 (23 moderate, 2 high). Execução remota da matriz CI, Linux nativo, FreeBSD, CFAPI E2E real e deduplicação Telegram real seguem pendentes.
 
 ## Objetivo
@@ -518,3 +518,16 @@ Decisão: após o restart do servidor, a suíte global e o runner rclone foram e
 - [ ] Permanecem E2E CFAPI com SyncRoot isolado, deduplicação remota Telegram `randomId`, CI hosted, FreeBSD, findings dev/build e validação nativa Rust conforme as fases anteriores.
 
 Decisão: entradas ambíguas são verificadas por `lstat` antes de serem classificadas como arquivos ou diretórios, sem pagar esse custo para arquivos regulares identificados com segurança. A proteção cobre os dois caminhos de varredura. Sem push/merge/PR.
+
+## Atualização — 21/12/2026 (code review e gates após commit 9d18a73)
+
+- [x] Revisado o diff de `d505b7f`, `edd8f2f` e `9d18a73`: proteção aplicada ao scan inicial por diretório, à descoberta recursiva e à descoberta dinâmica de diretório antes de seguir uma junction/reparse.
+- [x] Code review confirmou que `lstat` falha fechado para entradas ambíguas e que `Dirent.isFile()` evita uma chamada de filesystem por arquivo regular; o teste cobre o contrato de performance e a rejeição de entradas com tipo ambíguo.
+- [x] A primeira execução global após a mudança detectou uma regressão: `lstat` era chamado também para arquivos regulares. O fast path `Dirent.isFile()` foi incorporado em `9d18a73`; após isso, o teste focal e a suíte global foram repetidos com sucesso.
+- [x] Windows Node 26.14.0: `node --test tests/cfapi-watcher.test.js` — 36/36 PASS, 0 FAIL, 0 SKIP.
+- [x] Windows Node 26.14.0: `npm test` — 1.845 PASS / 0 FAIL / 3 SKIP (1.848 testes; 101,35s).
+- [x] `npm run check`, `npm run compile` e `npm run qa`: exit 0; QA estático 17 PASS / 0 FAIL / 1 N/A (G18 sem frames/regiões Stitch).
+- [x] `git diff --check`: PASS; working tree limpa em `9d18a73`.
+- [ ] A validação do watcher usa junction/symlink real neste host, mas ainda não substitui E2E com Cloud Files API e SyncRoot isolado; CI hosted, FreeBSD, Telegram remoto/randomId, findings dev/build e validação nativa Rust permanecem pendentes.
+
+Decisão: revisão sem bloqueadores adicionais no diff CFAPI; a regressão de custo de `lstat` foi encontrada pela suíte global e corrigida antes de aceitar o commit. `9d18a73` já contém a implementação/testes/registro principal; esta atualização registra a validação independente posterior. Sem push/merge/PR.
