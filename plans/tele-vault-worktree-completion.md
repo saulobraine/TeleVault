@@ -697,3 +697,17 @@ Decisão: a correção de teste fecha uma falsa prova de symlink; o stress cobre
 - [ ] Telegram remoto `randomId`, CI hosted autorizado, FreeBSD, dependências dev/build e validação nativa Rust permanecem gates independentes já registrados.
 
 Decisão: commits `cf79396` e `d54ba11` aprovados nesta revisão; nenhum finding bloqueador e nenhuma alteração de produção adicional necessária. Esta atualização registra evidências e limitações. Sem push/merge/PR.
+
+## Validação — 21/12/2026 (publicação idempotente no Telegram)
+
+- [x] Estado inicial conferido: branch `fix/test-suite-concurrency-default`, HEAD `3221964`, working tree limpa. Worktrees paralelas foram inventariadas e preservadas.
+- [x] Revisado `apps/desktop/src/telegram/send-media.ts`: validação de `randomId` decimal positivo dentro do intervalo signed 64-bit; construção explícita de `Api.messages.SendMedia`; persistência de `sending` antes de `client.invoke`; `confirmed` somente após resposta com `msgId` válido; falha após invoke é classificada como ambígua e tenta persistir `unknown`.
+- [x] Revisado `apps/desktop/src/webdav/put-upload.ts`: identidade de operação `fileId` é persistida antes do primeiro envio; `randomId` é derivado de `fileId + partIndex`; retry conserva a identidade; checkpoint `confirmed` é promovido para `committed` após restart sem novo `SendMedia`; estados `sending/unknown` não são tratados como confirmação.
+- [x] Revisados os testes de contrato: determinismo por operação/parte, `InputFile`, `InputFileBig`, `CustomFile`, ordem `sending → invoke → confirmed`, falha ambígua `ECONNRESET`, persistência/reuso do mesmo `randomId` em retry, recuperação de `confirmed` e bloqueio de checkpoint legado sem identidade.
+- [x] Execução focal `node --test apps/desktop/tests/send-media-random-id.test.js apps/desktop/tests/put-publication-intent.test.js`: 12/12 PASS, 0 FAIL, 0 SKIP.
+- [x] Nenhum segredo ou sessão Telegram foi exposto. O ambiente desta execução não apresentou variáveis de ambiente relacionadas a Telegram; não foi feita publicação real nem enviado conteúdo para canal de produção.
+- [ ] **Gate remoto não validado:** executar em conta/sessão de teste e canal privado descartável. Enviar uma parte com `randomId=R`, simular perda da resposta depois de o Telegram aceitar o RPC, reiniciar o processo e repetir o mesmo `SendMedia` com `R`; verificar no canal que existe exatamente uma mensagem e que a resposta/reconciliação aponta para o mesmo `msgId`. Repetir com outra identidade para provar que uma operação distinta publica uma nova mensagem.
+- [ ] Repetir o cenário remoto com interrupção/reconexão e restart real do processo, preservando o checkpoint em disco; coletar contagem de mensagens e IDs antes/depois. Nunca executar contra o canal de produção.
+- [ ] Só declarar deduplicação remota comprovada após evidência do servidor. Até lá, o contrato local é validado, mas `exactly-once` permanece não comprovado em integração real.
+
+Decisão: a implementação e os contratos locais passaram nesta rodada, sem finding bloqueador identificado na revisão focada. O gate pedido — deduplicação efetiva no Telegram — permanece **bloqueado por falta de sessão e canal de teste isolados neste ambiente**. Skill específica de plano não consta no catálogo instalado; este registro foi incorporado diretamente ao plano canônico. Sem push/merge/PR.
