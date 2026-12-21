@@ -682,3 +682,18 @@ Decisão: commit aprovado sem findings bloqueadores nesta revisão. Não foi nec
 - [ ] E2E Cloud Files API com SyncRoot isolado e benchmark end-to-end de árvores representativas continuam pendentes; o microbenchmark não substitui esses gates.
 
 Decisão: a correção de teste fecha uma falsa prova de symlink; o stress cobre a transferência de reserva entre sessões sob três scans; o benchmark sustenta a escolha de concorrência limitada, sem promover resultado sintético a SLA. Nenhuma lógica de produção alterada nesta rodada. Sem push/merge/PR.
+
+## Revisão — 21/12/2026 (commits cf79396 e d54ba11)
+
+- [x] Estado inicial confirmado: branch `fix/test-suite-concurrency-default`, HEAD `d54ba11`, working tree limpa; worktrees paralelas inventariadas e preservadas.
+- [x] Code review de `cf79396 fix(cfapi): bound concurrent reparse probes globally` e `d54ba11 test(cfapi): stress reparse probe session handoff`: revisados o contador de reservas, handoff FIFO, cancelamento de waiters, stop/start, retorno de reserva concedida após cancelamento, scans concorrentes e caminhos fail-closed.
+- [x] Sem finding bloqueador no código revisado. A vaga permanece contabilizada durante o handoff; waiters obsoletos são descartados; probes em voo liberam a reserva em `finally`; a capacidade é compartilhada entre scans da mesma instância. O novo teste cobre explicitamente stop síncrono imediatamente após concessão da vaga.
+- [x] Corrigida falsa prova no teste de symlink: `_isReparsePoint` recebe sessão ativa, `lstat` é instrumentado e o teste exige que a sondagem realmente aconteça.
+- [x] `node --test apps/desktop/tests/cfapi-watcher.test.js` — 42/42 PASS.
+- [x] `npm run check` — exit 0; `npm run compile` — exit 0; QA estático — 17 PASS / 0 FAIL / 1 N/A (G18 sem frames/regiões Stitch); `git diff --check` — PASS.
+- [x] `npm test` — exit 0 nesta revisão. O executor truncou a saída e não disponibilizou o resumo TAP no retorno; portanto não atualizo a contagem global nesta entrada. Os três E2E CFAPI gated continuam não equivalendo a validação nativa.
+- [x] Benchmark Windows Node 26.14.0 já registrado acima: 5.000 arquivos, mediana `lstat` serial 116,9 ms e concorrência limitada 16 em 15,8 ms (≈7,4x neste microbenchmark); não representa SLA nem substitui benchmark end-to-end.
+- [ ] E2E Cloud Files API com SyncRoot Windows isolado e benchmark end-to-end em árvores representativas permanecem pendentes.
+- [ ] Telegram remoto `randomId`, CI hosted autorizado, FreeBSD, dependências dev/build e validação nativa Rust permanecem gates independentes já registrados.
+
+Decisão: commits `cf79396` e `d54ba11` aprovados nesta revisão; nenhum finding bloqueador e nenhuma alteração de produção adicional necessária. Esta atualização registra evidências e limitações. Sem push/merge/PR.
