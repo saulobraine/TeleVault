@@ -14,6 +14,7 @@ import {
 } from './upload-checkpoint';
 import type { DriveContext, ErrorLike, IsCancelledFn, PartProgressState, PutPartMeta, PutState, TransferTracker, UploadSlot } from './types';
 import { rebaseTrackerToSent } from './tracker';
+import { deriveSendMediaRandomId } from '../telegram/send-media';
 
 function abortError(): Error {
   return Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
@@ -177,11 +178,18 @@ async function prepareResumeOrCleanStale(
 ): Promise<void> {
   const existing = await store.load(reqPath);
   if (!existing) return;
+  if ((existing.publicationVersion ?? 0) < 1 && existing.parts.length < state.partsMeta.length) {
+    throw Object.assign(
+      new Error('Checkpoint legado sem identidade SendMedia: retomada automática bloqueada para evitar mensagem duplicada.'),
+      { code: 'ELEGACY_PUBLICATION_UNKNOWN' },
+    );
+  }
   const resumedKey = store.validateMatch(existing, {
     reqPath,
     totalPlain: state.totalPlain,
     partSizeMib: state.partSizeMib,
     contentSha256: state.contentSha256,
+    ref: state.ref,
     partsMeta: state.partsMeta,
     masterKey,
   });
@@ -213,6 +221,21 @@ async function prepareResumeOrCleanStale(
   state.fileKey = resumedKey;
   state.wrappedKey = existing.wrappedKey;
   state.uploadedParts = checkpointPartsToIndexParts(existing);
+  state.pendingPublication = existing.pendingPublication;
+  state.publicationState = existing.publicationState;
+  // A confirmed SendMedia response may have reached disk before the part list
+  // was committed. Promote that witness into the durable part list on restart.
+  const confirmed = state.publicationState;
+  if (confirmed?.status === 'confirmed' && confirmed.msgId && confirmed.partIndex === state.uploadedParts.length) {
+    const meta = state.partsMeta[confirmed.partIndex];
+    if (!meta) throw Object.assign(new Error('Journal confirmado aponta para uma parte inexistente.'), { code: 'ECHECKPOINTCORRUPT' });
+    const recoveredPart: IndexPart = { msgId: confirmed.msgId, size: meta.plainSize, encSize: meta.encSize };
+    if (state.ref) Object.assign(recoveredPart, { chat: state.ref, dono: true });
+    state.uploadedParts.push(recoveredPart);
+    state.publicationState = { ...confirmed, status: 'committed' };
+    delete state.pendingPublication;
+    await store.save(buildCheckpointPayload(reqPath, state));
+  }
 }
 
 function sumUploadedEncBytes(partsMeta: readonly PutPartMeta[], count: number): number {
@@ -239,6 +262,7 @@ function toCheckpointParts(parts: readonly IndexPart[], partsMeta: readonly PutP
 function buildCheckpointPayload(reqPath: string, state: PutState): UploadCheckpoint {
   return {
     v: 1,
+    publicationVersion: 1,
     reqPath,
     totalPlain: state.totalPlain,
     partSizeMib: state.partSizeMib,
@@ -247,6 +271,8 @@ function buildCheckpointPayload(reqPath: string, state: PutState): UploadCheckpo
     wrappedKey: state.wrappedKey!,
     ref: state.ref,
     parts: toCheckpointParts(state.uploadedParts, state.partsMeta),
+    ...(state.pendingPublication ? { pendingPublication: { ...state.pendingPublication } } : {}),
+    ...(state.publicationState ? { publicationState: { ...state.publicationState } } : {}),
   };
 }
 
@@ -293,15 +319,33 @@ async function runUploadWithSlot(
   queuedManualPaused: boolean,
 ): Promise<{ id: string; started: number }> {
   slot.tracker = tracker;
+  let releaseOperationLock: (() => Promise<void>) | null = null;
   try {
     if (isCancelled()) throw abortError();
     const masterKey = ctx.getMasterKey();
     if (!masterKey || ctx.getVaultEpoch() !== state.startEpoch) throw lockedError();
 
     const store = createCheckpointStore(ctx);
+    releaseOperationLock = await store.acquireOperationLock(reqPath);
     state.ref = ctx.hooks.channelFor ? await ctx.hooks.channelFor(reqPath) : null;
+    if (isCancelled()) throw abortError();
     await prepareResumeOrCleanStale(ctx, reqPath, state, store, masterKey, isCancelled);
+    if (isCancelled()) throw abortError();
+    if (!state.wrappedKey) {
+      throw Object.assign(new Error(`Não consegui persistir a identidade de publicação para ${reqPath}: wrappedKey ausente.`), { code: 'ECHECKPOINT' });
+    }
+    // Persist the fileId before the first SendMedia RPC. It becomes the stable
+    // operation identity from which every part randomId is derived; a crash
+    // after remote acceptance but before the part checkpoint can then retry
+    // with the same Telegram identity instead of publishing a duplicate.
+    try {
+      await store.save(buildCheckpointPayload(reqPath, state));
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw Object.assign(new Error(`Não consegui persistir a intenção de publicação para ${reqPath}: ${detail}`), { code: (err as ErrorLike)?.code ?? 'ECHECKPOINT' });
+    }
 
+    if (isCancelled()) throw abortError();
     tracker.partsState = initPartsState(state);
     // Single-tracker reuse: recvAt.manualPaused is the same object (no-op);
     // slot coming from send-admission is granted unpaused by construction.
@@ -330,6 +374,7 @@ async function runUploadWithSlot(
     ctx.onActivity();
     throw err;
   } finally {
+    await releaseOperationLock?.();
     slot.tracker = null;
     ctx._untrack(tracker);
   }
@@ -509,6 +554,8 @@ function waitForPartRetry(
 
 async function sendOnePartWithRetryPark(
   ctx: DriveContext,
+  reqPath: string,
+  store: UploadCheckpointStore,
   state: PutState,
   pt: PutPartMeta,
   partEntry: PartProgressState | undefined,
@@ -527,6 +574,36 @@ async function sendOnePartWithRetryPark(
       ctx.onActivity();
     }
     try {
+      if (state.pendingPublication && state.pendingPublication.partIndex !== pt.partIndex) {
+        throw Object.assign(new Error('Identidade pendente de publicação não corresponde à próxima parte.'), { code: 'ECHECKPOINT' });
+      }
+      const preferredOwnerId = state.pendingPublication?.partIndex === pt.partIndex
+        ? state.pendingPublication.ownerId
+        : undefined;
+      const randomId = deriveSendMediaRandomId(state.fileId, pt.partIndex);
+      const onOwnerSelected = async (ownerId: string): Promise<void> => {
+        state.pendingPublication = { partIndex: pt.partIndex, ownerId };
+        const previous = state.publicationState;
+        if (!previous || previous.partIndex !== pt.partIndex || previous.randomId !== randomId) {
+          state.publicationState = { status: 'prepared', partIndex: pt.partIndex, randomId, ownerId };
+        } else {
+          state.publicationState = { ...previous, ownerId };
+        }
+        await store.save(buildCheckpointPayload(reqPath, state));
+      };
+      const onPublicationState = async (status: 'sending' | 'unknown' | 'confirmed', msgId?: number): Promise<void> => {
+        const previous = state.publicationState;
+        if (!previous || previous.partIndex !== pt.partIndex || previous.randomId !== randomId) {
+          throw Object.assign(new Error('Journal de publicação ausente antes do RPC SendMedia.'), { code: 'ECHECKPOINT' });
+        }
+        state.publicationState = {
+          ...previous,
+          status,
+          ...(msgId !== undefined ? { msgId } : {}),
+        };
+        if (status !== 'confirmed') delete state.publicationState.msgId;
+        await store.save(buildCheckpointPayload(reqPath, state));
+      };
       return await ctx.storage!.uploadFile(
         pt.filePath,
         partName,
@@ -544,6 +621,10 @@ async function sendOnePartWithRetryPark(
         state.ref,
         isCancelled,
         waitIfPaused,
+        randomId,
+        preferredOwnerId,
+        onOwnerSelected,
+        onPublicationState,
       );
     } catch (err) {
       const errMsg = (err as ErrorLike).message || String(err);
@@ -592,7 +673,7 @@ async function sendPartsSequentially(
     if (ctx.getVaultEpoch() !== state.startEpoch || !ctx.getMasterKey()) throw lockedError();
     if (pt.plainSize === 0 || pt.encSize === 0) continue;
 
-    const res = await sendOnePartWithRetryPark(ctx, state, pt, partEntry, tracker, sent, isCancelled, waitIfPaused, gate);
+    const res = await sendOnePartWithRetryPark(ctx, reqPath, store, state, pt, partEntry, tracker, sent, isCancelled, waitIfPaused, gate);
     sent += pt.encSize;
     if (partEntry) {
       partEntry.status = 'done';
@@ -601,6 +682,15 @@ async function sendPartsSequentially(
       ctx.onActivity();
     }
     ctx.log(`Parte ${pt.partIndex} enviada: msgId=${res.msgId} plain=${pt.plainSize} B enc=${pt.encSize} B`);
+    const publication = state.publicationState;
+    state.publicationState = {
+      status: 'committed',
+      partIndex: pt.partIndex,
+      randomId: publication?.partIndex === pt.partIndex ? publication.randomId : deriveSendMediaRandomId(state.fileId, pt.partIndex),
+      ownerId: publication?.partIndex === pt.partIndex ? publication.ownerId : state.pendingPublication?.ownerId ?? 'primary',
+      msgId: res.msgId,
+    };
+    delete state.pendingPublication;
     const entry: IndexPart = { msgId: res.msgId, size: pt.plainSize, encSize: pt.encSize };
     if (state.ref) Object.assign(entry, { chat: state.ref, dono: true });
     state.uploadedParts.push(entry);

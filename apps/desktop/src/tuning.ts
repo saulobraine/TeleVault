@@ -3,7 +3,7 @@ export const MAX_TRANSFERS = 100;
 export const DEFAULT_TRANSFERS = 4;
 
 export const MIN_LOGICAL_PART_MIB = 1;
-export const MAX_LOGICAL_PART_MIB = 2048;
+export const MAX_LOGICAL_PART_MIB = 1999;
 export const DEFAULT_LOGICAL_PART_MIB = 20;
 
 export const TELEGRAM_MAX_PARTS = 4000;
@@ -44,13 +44,13 @@ export const DEFAULT_TUNING = {
 };
 
 /**
- * Agranding beyond 512 KiB is legitimate for big files: Telegram caps an upload
- * at 4000 parts, so a 2.1 GB file needs ~1 MiB parts and a 2.5 GB file needs
- * them to stay under the cap. Capping at 512 KiB made those uploads impossible
- * and produced FILE_PARTS_INVALID storms. The list stays ascending because
- * normalizePartSizeKib picks the largest value not exceeding the request.
+ * Telegram requires every MTProto part to divide 512 KiB evenly and never exceed
+ * 512 KiB. Larger values cause GramJS payload rejection and FILE_PART_TOO_BIG.
+ * The list stays ascending because normalizePartSizeKib picks the largest value
+ * not exceeding the request. Logical parts are capped separately to leave room
+ * for AES-GCM overhead within the 4000-part conservative limit.
  */
-export const VALID_PART_SIZES_KIB: readonly number[] = [64, 128, 256, 512, 1024, 2048];
+export const VALID_PART_SIZES_KIB: readonly number[] = [64, 128, 256, 512];
 
 export function clampTransfers(val: unknown): number {
   if (val === undefined || val === null || val === '') return DEFAULT_TRANSFERS;

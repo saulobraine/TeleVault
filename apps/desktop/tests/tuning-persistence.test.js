@@ -29,7 +29,7 @@ test('DriveServer aceita maxUploads e setMaxUploads ate 100', async (t) => {
   assert.equal(srv.maxUploads, 1);
 });
 
-test('Engine.saveOptions persiste tuning (sem resetar partSizeKib para 512), propaga para tg.tuning e DriveServer.setMaxUploads', async (t) => {
+test('Engine.saveOptions migra tuning MTProto legado para 512 KiB e propaga para tg.tuning e DriveServer.setMaxUploads', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tv-tuning-persist-'));
   t.after(async () => { await rm(dir, { recursive: true, force: true }); });
 
@@ -56,31 +56,31 @@ test('Engine.saveOptions persiste tuning (sem resetar partSizeKib para 512), pro
     },
   });
 
-  assert.equal(applied.partSizeMib, 2048);
+  assert.equal(applied.partSizeMib, 1999);
   assert.equal(applied.transfersSimultaneas, 64);
-  assert.equal(applied.tuning.partSizeKib, 2048);
-  assert.equal(applied.tuning.logicalPartMib, 2048);
+  assert.equal(applied.tuning.partSizeKib, 512);
+  assert.equal(applied.tuning.logicalPartMib, 1999);
   assert.equal(applied.tuning.transfers, 64);
   assert.equal(applied.tuning.uploadLanes, 6);
   assert.equal(applied.tuning.readParallelism, 8);
 
-  // Reopening Options (read) must preserve partSizeKib=2048, not reset to 512.
+  // Legacy 2 MiB settings are migrated to the Telegram-safe 512 KiB limit.
   const reopened = engine.opcoes();
-  assert.equal(reopened.tuning.partSizeKib, 2048);
-  assert.equal(reopened.partSizeMib, 2048);
+  assert.equal(reopened.tuning.partSizeKib, 512);
+  assert.equal(reopened.partSizeMib, 1999);
   assert.equal(reopened.transfersSimultaneas, 64);
 
   // Live propagation to tg.tuning and DriveServer.maxUploads.
-  assert.equal(engine.tg.tuning.partSizeKib, 2048);
+  assert.equal(engine.tg.tuning.partSizeKib, 512);
   assert.equal(engine.tg.tuning.uploadLanes, 6);
-  assert.equal(engine.tg.tuning.logicalPartMib, 2048);
+  assert.equal(engine.tg.tuning.logicalPartMib, 1999);
   assert.equal(engine.server.maxUploads, 64);
 
   // IPC structured-clone safety (no functions inside state().tuning or opcoes().tuning).
   assert.doesNotThrow(() => structuredClone(reopened));
   assert.doesNotThrow(() => structuredClone(engine.state()));
-  assert.equal(engine.state().partSizeMib, 2048);
-  assert.equal(engine.state().tuning.partSizeKib, 2048);
+  assert.equal(engine.state().partSizeMib, 1999);
+  assert.equal(engine.state().tuning.partSizeKib, 512);
 
   // Persisted config must hydrate a fresh Engine instance on restart.
   const lastSaved = savedConfigs[savedConfigs.length - 1];
@@ -92,10 +92,10 @@ test('Engine.saveOptions persiste tuning (sem resetar partSizeKib para 512), pro
   t.after(async () => { await engine2.shutdown().catch(() => {}); });
 
   engine2._newClient('');
-  assert.equal(engine2.opcoes().tuning.partSizeKib, 2048);
-  assert.equal(engine2.opcoes().partSizeMib, 2048);
+  assert.equal(engine2.opcoes().tuning.partSizeKib, 512);
+  assert.equal(engine2.opcoes().partSizeMib, 1999);
   assert.equal(engine2.opcoes().transfersSimultaneas, 64);
-  assert.equal(engine2.tg.tuning.partSizeKib, 2048);
+  assert.equal(engine2.tg.tuning.partSizeKib, 512);
   assert.equal(engine2.tg.tuning.uploadLanes, 6);
 });
 

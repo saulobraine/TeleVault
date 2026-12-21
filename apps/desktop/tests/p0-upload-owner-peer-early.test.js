@@ -50,12 +50,12 @@ test('H3: resolve do bot lancando falha cedo (zero partes via bot) e conclui via
 
   const botEntry = {
     id: 'bot-1', name: 'Bot 1', token: 'token-bot', isPrimary: false,
-    pool: { laneCount: 4 },
+    pool: { laneCount: 4, run: (task) => task(), notifySuccess() {} },
     client: { sendFile: async () => { botSendFileCalls++; return { id: 9 }; } },
   };
   const primaryEntry = {
     id: 'primary', name: 'Principal', token: null, isPrimary: true,
-    pool: { laneCount: 2 },
+    pool: { laneCount: 2, run: (task) => task(), notifySuccess() {} },
     client: {
       sendFile: async (_peer, opts) => { primarySendFileOpts = opts; return { id: 7 }; },
     },
@@ -92,7 +92,7 @@ test('H3: workers do fallback sendFile = lanes do pool do owner', async () => {
   let captured = null;
   const primaryEntry = {
     id: 'primary', name: 'Principal', token: null, isPrimary: true,
-    pool: { laneCount: 4 },
+    pool: { laneCount: 4, run: (task) => task(), notifySuccess() {} },
     client: {
       sendFile: async (_peer, opts) => { captured = opts; return { id: 11 }; },
     },

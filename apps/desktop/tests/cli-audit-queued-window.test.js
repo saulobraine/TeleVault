@@ -9,10 +9,19 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
 const { UploadPool } = require('../src/webdav/upload-pool');
 const { uploadEncryptedParts } = require('../src/webdav/put-upload');
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
+
+function makeCheckpointDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-queued-window-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
 
 function deferred() {
   let resolve;
@@ -62,7 +71,7 @@ function makeCtx({ pool, trackers, delayCheckpointMs = 60 }) {
 
 function makeState() {
   return {
-    totalPlain: 10, totalEnc: 10, partSizeMib: 20, contentSha256: 'x',
+    totalPlain: 10, totalEnc: 10, partSizeMib: 20, contentSha256: 'a'.repeat(64),
     partsMeta: [{ partIndex: 0, plainSize: 10, encSize: 10, filePath: 'C:\\Temp\\part0.bin' }],
     uploadedParts: [], startEpoch: 1, fileKey: Buffer.alloc(32, 9), fileId: 'f1',
     // R2 (#154): o caminho real sempre tem wrappedKey (gerado na cifra em
@@ -75,13 +84,13 @@ function makeState() {
 
 const isCancelledFn = () => Object.assign(() => false, { onCancel: null, cancel: () => {} });
 
-test('janela: apos o grant, queued=false enquanto channelFor/prep ainda nao enviou byte', async () => {
+test('janela: apos o grant, queued=false enquanto channelFor/prep ainda nao enviou byte', async (t) => {
   const trackers = [];
   const gate = deferred();
   const pool = new UploadPool(1, () => {});
   const ctx = makeCtx({ pool, trackers });
   ctx.hooks.channelFor = async () => { await gate.promise; return null; };
-  ctx.checkpointDir = require('node:os').tmpdir();
+  ctx.checkpointDir = makeCheckpointDir(t);
 
   const running = uploadEncryptedParts(ctx, '/file.bin', makeState(), isCancelledFn());
   // Espera o grant acontecer (slot sai do pool) sem liberar channelFor.
@@ -123,13 +132,13 @@ test('pool: contagem de simultaneas nao usa tracker.queued (gate e o _slots inte
   pool.release(slotB);
 });
 
-test('cancel na janela: isCancelled() e checado no inicio de runUploadWithSlot (:267)', async () => {
+test('cancel na janela: isCancelled() e checado apos channelFor antes do envio', async (t) => {
   const trackers = [];
   const gate = deferred();
   const pool = new UploadPool(1, () => {});
   const ctx = makeCtx({ pool, trackers });
   ctx.hooks.channelFor = async () => { await gate.promise; return null; };
-  ctx.checkpointDir = require('node:os').tmpdir();
+  ctx.checkpointDir = makeCheckpointDir(t);
 
   let cancelled = false;
   const isCancelled = Object.assign(() => cancelled, { onCancel: null, cancel: () => { cancelled = true; } });

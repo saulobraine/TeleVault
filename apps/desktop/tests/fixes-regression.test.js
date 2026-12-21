@@ -11,6 +11,15 @@ const { DriveServer } = require('../src/webdav');
 const { IndexStore } = require('../src/index-store');
 const { handleRcloneOutput } = require('../src/mount/rclone-process');
 
+async function waitFor(predicate, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return predicate();
+}
+
 test('handleRcloneOutput ignora erro benigno de symlink na raiz e preserva lastErr/erros reais', () => {
   const logs = [];
   let woke = false;
@@ -27,7 +36,7 @@ test('handleRcloneOutput ignora erro benigno de symlink na raiz e preserva lastE
   assert.match(logs[0], /The service rclone has been started/);
 });
 
-test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning respeita potencias de 2 ate 2 MiB', async () => {
+test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning respeita partes MTProto ate 512 KiB', async () => {
   const optionsSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'modules', 'options-view.js'), 'utf8');
   const inputs = new Map();
   const makeInput = (id, value, min = '', max = '') => {
@@ -53,7 +62,7 @@ test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning re
   makeInput('optCache', '10', '1', '500');
   makeInput('optTransfers', '2', '1', '10');
   makeInput('optLanes', '2', '1', '8');
-  makeInput('optPartSize', '512', '64', '2048');
+  makeInput('optPartSize', '512', '64', '512');
   makeInput('optMinInterval', '170', '0', '60000');
   makeInput('optStartInterval', '250', '0', '60000');
   makeInput('optMaxInterval', '1000', '0', '60000');
@@ -110,7 +119,7 @@ test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning re
   assert.equal(inputs.get('optMsgCacheTtl').value, '30');
   assert.equal(savedPayloads.at(-1).tuning.msgCacheTtlMs, 1800000);
 
-  // Stepping optPartSize walks 512 -> 256 -> 128 -> 64 -> 128 -> 256 -> 512 -> 512
+  // Stepping optPartSize walks the supported MTProto sizes and stops at 512 KiB
   view._stepTuning({ dataset: { target: 'optPartSize', step: '-64' } });
   assert.equal(inputs.get('optPartSize').value, '256');
   view._stepTuning({ dataset: { target: 'optPartSize', step: '-64' } });
@@ -119,14 +128,13 @@ test('OptionsView._applyProfile preserva msgCacheTtlMs = 30 min e _stepTuning re
   assert.equal(inputs.get('optPartSize').value, '256');
   view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
   assert.equal(inputs.get('optPartSize').value, '512');
-  // 512 KiB já não é o teto: arquivos grandes precisam de partes maiores para
-  // não estourar o limite de 4000 partes do Telegram.
+  // 512 KiB é o teto MTProto; o stepping não pode sugerir partes maiores.
   view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
-  assert.equal(inputs.get('optPartSize').value, '1024');
+  assert.equal(inputs.get('optPartSize').value, '512');
   view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
-  assert.equal(inputs.get('optPartSize').value, '2048');
+  assert.equal(inputs.get('optPartSize').value, '512');
   view._stepTuning({ dataset: { target: 'optPartSize', step: '64' } });
-  assert.equal(inputs.get('optPartSize').value, '2048', 'não passa de 2 MiB');
+  assert.equal(inputs.get('optPartSize').value, '512', 'não ultrapassa o limite de 512 KiB');
 });
 
 test('DriveServer pauseTransfer, resumeTransfer e cancelTransfer controlam upload ativo', async (t) => {
@@ -138,6 +146,8 @@ test('DriveServer pauseTransfer, resumeTransfer e cancelTransfer controlam uploa
   let startedUpload = false;
   let waitedAfterPause = false;
   let sawCancelled = false;
+  let pauseWaitResolve = null;
+  let pauseWaitEntered = new Promise((resolve) => { pauseWaitResolve = resolve; });
 
   const storage = {
     async uploadFile(_localPath, _name, _cap, _onProgress, _ref, isCancelled, waitIfPaused) {
@@ -145,6 +155,7 @@ test('DriveServer pauseTransfer, resumeTransfer e cancelTransfer controlam uploa
       await new Promise((r) => { uploadStepResolve = r; });
       if (waitIfPaused) {
         waitedAfterPause = true;
+        pauseWaitResolve();
         await waitIfPaused();
       }
       if (isCancelled && isCancelled()) {
@@ -194,9 +205,9 @@ test('DriveServer pauseTransfer, resumeTransfer e cancelTransfer controlam uploa
   assert.equal(server.active.get(activeId1).paused, true);
   assert.equal(server.active.get(activeId1).manualPaused, true);
 
-  // Libera primeiro passo -> deve estacionar em waitIfPaused até resumeTransfer
+  // Libera primeiro passo e espera o upload entrar efetivamente em waitIfPaused.
   uploadStepResolve();
-  await new Promise((r) => setTimeout(r, 20));
+  await pauseWaitEntered;
   assert.equal(waitedAfterPause, true);
   assert.equal(server.active.has(activeId1), true);
 
@@ -208,7 +219,9 @@ test('DriveServer pauseTransfer, resumeTransfer e cancelTransfer controlam uploa
 
   // 2) Cancelar upload pausado aborta imediatamente e não grava no índice
   startedUpload = false;
+  waitedAfterPause = false;
   sawCancelled = false;
+  pauseWaitEntered = new Promise((resolve) => { pauseWaitResolve = resolve; });
   const put2 = new Promise((resolve) => {
     const req = http.request({
       hostname: '127.0.0.1',
@@ -228,14 +241,14 @@ test('DriveServer pauseTransfer, resumeTransfer e cancelTransfer controlam uploa
   const [activeId2] = [...server.active.keys()];
   assert.equal(server.pauseTransfer(activeId2), true);
   uploadStepResolve();
-  await new Promise((r) => setTimeout(r, 20));
+  await pauseWaitEntered;
+  assert.equal(waitedAfterPause, true);
 
   assert.equal(server.cancelTransfer(activeId2), true);
   await put2;
-  await new Promise((r) => setTimeout(r, 30));
   assert.equal(sawCancelled, true);
   assert.equal(index.get('/arquivo2.bin'), null);
-  assert.equal(server.active.size, 0);
+  assert.ok(await waitFor(() => server.active.size === 0), 'upload cancelado deve sair do conjunto de ativos');
 });
 
 test('TransfersView conecta botões de pausar/retomar/cancelar e não inclui item cancelado no histórico concluído', async () => {

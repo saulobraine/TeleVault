@@ -5,6 +5,7 @@
 // attach to the prototype from sibling modules.
 import { TelegramClient, Api } from 'telegram';
 import { computeCheck } from 'telegram/Password';
+import { sendFileWithRandomId } from './send-media';
 import { PreviewCache } from '../previews';
 import brand = require('../brand');
 import type { Tuning } from '../tuning';
@@ -187,8 +188,15 @@ export class TelegramStorage {
         raw.downloadProfilePhoto(entity, options) as Promise<Buffer | string | undefined>,
       checkAuthorization: () => raw.checkAuthorization(),
       sendCode: (api: { apiId: number; apiHash: string }, phone: string) => raw.sendCode(api, phone),
-      sendFile: async (peer: unknown, opts: Record<string, unknown>) =>
-        toTgMessage(await raw.sendFile(peer as never, opts as never)),
+      sendFile: async (peer: unknown, opts: Record<string, unknown>) => {
+        const randomId = opts.randomId;
+        if (typeof randomId === 'string') {
+          const sendOptions = { ...opts };
+          delete sendOptions.randomId;
+          return toTgMessage(await sendFileWithRandomId(raw, peer, sendOptions, randomId));
+        }
+        return toTgMessage(await raw.sendFile(peer as never, opts as never));
+      },
       getMessages: async (peer: unknown, opts: Record<string, unknown>) =>
         (await raw.getMessages(peer as never, opts as never)).map(toTgMessage),
       forwardMessages: async (peer: unknown, opts: Record<string, unknown>) =>

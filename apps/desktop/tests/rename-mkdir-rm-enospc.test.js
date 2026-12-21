@@ -115,7 +115,7 @@ test('dropStaleCheckpoint com mkdir ENOSPC ao jornalizar aborta sem apagar nada 
   fs.mkdirSync(checkpointDir, { recursive: true });
   const store = new UploadCheckpointStore(checkpointDir);
   await store.save({
-    v: 1, reqPath: '/doc.bin', totalPlain: 999, partSizeMib: 1, contentSha256: 'a'.repeat(64),
+    v: 1, publicationVersion: 1, reqPath: '/doc.bin', totalPlain: 999, partSizeMib: 1, contentSha256: 'a'.repeat(64),
     fileId: 'stale-file', wrappedKey: { v: 1, iv: 'a', tag: 'b', ct: 'c' },
     ref: { type: 'channel', id: 7 },
     parts: [{ partIndex: 0, msgId: 77, plainSize: 100, encSize: 112 }],

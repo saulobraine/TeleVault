@@ -42,7 +42,7 @@ export interface EngineConfig {
   vault?: VaultMeta | null;
   masterKey?: unknown;
   syncRootPath?: string;
-  /** Logical part size in MiB (1..2048). Each part is one Telegram message. */
+  /** Logical part size in MiB (1..1999), with AES-GCM overhead under 4000 MTProto parts. */
   partSizeMib?: number;
   /** Aggregate upload rate limit in KiB/s (0 = unlimited). */
   uploadLimitKibPerSec?: number;

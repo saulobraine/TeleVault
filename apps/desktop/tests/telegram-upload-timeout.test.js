@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { TelegramStorage } = require('../src/telegram');
 const { MediaDcConnectionPool } = require('../src/telegram/media-dc-pool');
 
-test('_sendPartWithRetry aplica timeout por parte e retenta ate concluir', async () => {
+test('_sendPartWithRetry nao repete timeout de resultado remoto ambiguo, mesmo se a resposta chegar tarde', async () => {
   const logs = [];
   const storage = new TelegramStorage({
     apiId: '1',
@@ -18,16 +18,13 @@ test('_sendPartWithRetry aplica timeout por parte e retenta ate concluir', async
 
   let attempts = 0;
   let released = 0;
+  let resolveLate;
   const fakePool = {
     acquire: async () => ({ bot: { id: 'primary', pool: { isConnected: () => true } }, lane: { index: 0 } }),
     senderFor: async () => ({
       send: async () => {
         attempts++;
-        if (attempts === 1) {
-          // Hang forever on first attempt to trigger per-part timeout
-          return new Promise(() => {});
-        }
-        return true;
+        return new Promise((resolve) => { resolveLate = resolve; });
       },
     }),
     reportSuccess: () => {},
@@ -37,12 +34,68 @@ test('_sendPartWithRetry aplica timeout por parte e retenta ate concluir', async
   storage._botPool = fakePool;
 
   const state = { floods: 0, floodMs: 0, retries: 0 };
-  await storage._sendPartWithRetry({ filePart: 0, fileTotalParts: 2 }, state);
+  await assert.rejects(
+    storage._sendPartWithRetry({ filePart: 0, fileTotalParts: 2 }, state),
+    (error) => error.code === 'ETIMEDOUT' && error.isPartTimeout === true,
+  );
+  resolveLate(true);
+  await new Promise((resolve) => setImmediate(resolve));
 
-  assert.equal(attempts, 2);
-  assert.equal(state.retries, 1);
-  assert.equal(released, 2);
-  assert.ok(logs.some((line) => /timeout|expirou/i.test(line)));
+  assert.equal(attempts, 1);
+  assert.equal(state.retries, 0);
+  assert.equal(released, 1);
+  assert.ok(logs.some((line) => line.includes('decisao=fail-ambiguous')));
+});
+
+test('_sendPartWithRetry impede novo RPC de worker que estava aguardando lane quando outro worker sofre timeout ambiguo', async () => {
+  const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {} });
+  storage.tuning = { ...storage.tuning, partSendTimeoutMs: 30 };
+
+  let attempts = 0;
+  let acquireCalls = 0;
+  let resolveSecondAcquire;
+  let releaseCalls = 0;
+  const secondAcquire = new Promise((resolve) => { resolveSecondAcquire = resolve; });
+  const firstLease = { bot: { id: 'primary', pool: { isConnected: () => true } }, lane: { index: 0 } };
+  const secondLease = { bot: firstLease.bot, lane: { index: 1 } };
+  storage._botPool = {
+    acquire: async () => {
+      acquireCalls++;
+      if (acquireCalls === 1) return firstLease;
+      await secondAcquire;
+      return secondLease;
+    },
+    senderFor: async () => ({ send: async () => {
+      attempts++;
+      return new Promise(() => {});
+    } }),
+    reportSuccess: () => {},
+    reportFlood: () => {},
+    release: () => { releaseCalls++; },
+  };
+
+  const state = { uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0 };
+  const timedOut = storage._sendPartWithRetry({ filePart: 0 }, state);
+  const queued = storage._sendPartWithRetry({ filePart: 1 }, state);
+  await assert.rejects(timedOut, (error) => error.code === 'ETIMEDOUT');
+  assert.equal(state.error?.code, 'ETIMEDOUT', 'timeout fatal published before lane release');
+  resolveSecondAcquire();
+  await assert.rejects(queued, (error) => error.code === 'ETIMEDOUT');
+
+  assert.equal(attempts, 1, 'queued worker must not start its RPC after ambiguous timeout');
+  assert.equal(releaseCalls, 2, 'both leases are released');
+});
+
+test('_tryParallelUpload nao aciona fallback de conexao unica apos timeout MTProto ambiguo', async () => {
+  const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {} });
+  storage._uploadParts = async () => {
+    throw Object.assign(new Error('timeout ambiguo'), { code: 'ETIMEDOUT', isPartTimeout: true });
+  };
+
+  await assert.rejects(
+    storage._tryParallelUpload('file.bin', 20 * 1024 * 1024, 'file.bin'),
+    (error) => error.code === 'ETIMEDOUT' && error.isPartTimeout === true,
+  );
 });
 
 test('_sendPartWithRetry nunca segura lease do MediaDcConnectionPool ao pausar (zero deadlock com lanes=2)', async () => {

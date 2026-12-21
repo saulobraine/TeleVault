@@ -527,7 +527,22 @@ export class IndexStore {
         else this._fs.writeFileExclusiveSync(lockPath, token);
         return { lockPath, token };
       } catch (error) {
-        if ((error as { code?: unknown }).code !== 'EEXIST') throw error;
+        const code = (error as { code?: unknown }).code;
+        if (code === 'EPERM') {
+          // Windows may report EPERM instead of EEXIST when wx collides with
+          // an existing lockfile (e.g. transient sharing/AV contention). Only
+          // treat it as contention when the lock is readable; otherwise keep
+          // the original permission error visible to the caller.
+          try {
+            if (this._fs.readFile) await this._fs.readFile(lockPath, 'utf8');
+            else this._fs.readFileSync(lockPath, 'utf8');
+          } catch (probeError) {
+            if ((probeError as { code?: unknown }).code === 'ENOENT') continue;
+            throw error;
+          }
+        } else if (code !== 'EEXIST') {
+          throw error;
+        }
         if (await this._takeOverStaleLock(lockPath)) continue;
         if (this._now() >= deadline) throw new IndexLockBusyError();
         // P2(1): async backoff by default (event loop stays responsive);

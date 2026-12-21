@@ -14,14 +14,17 @@ import type { DriveContext, IsCancelledFn, PutPartMeta, PutState } from './types
 // Changing PART_PLAIN_MAX would break reads of existing files — keep it as-is.
 // New uploads use this smaller cap so a failed upload only requires re-sending 20 MiB.
 import { CHUNK_SIZE_KIB_DEFAULT } from './constants';
+import { clampLogicalPartMib } from '../tuning';
 
 /** Logical part size in bytes: configurable, defaulting to 20 MiB. */
 function partTargetBytes(ctx: DriveContext): number {
-  const mib = Number(typeof ctx.getPartSizeMib === 'function' ? ctx.getPartSizeMib() : 0) || 20;
-  // Guard: a part below one block would never rotate, and one above 2 GiB
-  // would exceed the per-message ceiling.
-  const clamped = Math.min(2048, Math.max(1, Math.round(mib)));
-  return clamped * 1024 * 1024;
+  const requestedMib = Number(typeof ctx.getPartSizeMib === 'function' ? ctx.getPartSizeMib() : 0);
+  const safeMib = Number.isFinite(requestedMib) && requestedMib !== 0
+    ? Math.max(1, Math.round(requestedMib))
+    : 20;
+  // Guard: a part below one block would never rotate. The shared 1999 MiB
+  // ceiling leaves room for AES-GCM overhead under 4000 x 512 KiB MTProto parts.
+  return clampLogicalPartMib(safeMib) * 1024 * 1024;
 }
 
 function endStream(stream: fs.WriteStream): Promise<void> {

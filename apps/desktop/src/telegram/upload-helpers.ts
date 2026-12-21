@@ -20,7 +20,7 @@ export function partLabel(req: unknown): string {
 }
 
 export function deriveDeterministicFileId(
-  prefixSha256: string,
+  contentSha256: string,
   name: string,
   size: number,
   partSize: number,
@@ -29,7 +29,7 @@ export function deriveDeterministicFileId(
 ): UploadCtx['fileId'] {
   const digest = crypto
     .createHash('sha256')
-    .update(`${prefixSha256}|${name}|${size}|${partSize}|${ownerId}|${dcId}`, 'utf8')
+    .update(`${contentSha256}|${name}|${size}|${partSize}|${ownerId}|${dcId}`, 'utf8')
     .digest()
     .subarray(0, 8);
   digest[7] = digest[7] & 0x7f;
