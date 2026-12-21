@@ -659,3 +659,13 @@ Decisão: não aprovar nem incorporar o diff de concorrência do watcher até co
 - [ ] Benchmark de árvores reais/grandes ainda deve medir o custo de `lstat` por entrada antes de qualquer otimização adicional.
 
 Decisão: finding de handoff resolvido e coberto por concorrência entre scans e cancelamento. A implementação e os testes do watcher estão prontos para commit local após revisão final; nenhuma alteração nas outras worktrees. Sem push/merge/PR.
+
+## Revisão posterior — commit cf79396
+
+- [x] Code review do commit `cf79396 fix(cfapi): bound concurrent reparse probes globally`: revisados o ciclo start/stop, aquisição/liberação do semáforo, handoff, scans concorrentes e caminhos de fail-closed.
+- [x] Não foram encontrados bloqueadores no diff: reservas concedidas permanecem contabilizadas durante handoff; waiters de sessões antigas são descartados; probes que já iniciaram liberam a reserva em `finally`; o limite é compartilhado entre scans da mesma instância.
+- [x] Revalidação focal após o commit: `node --test apps/desktop/tests/cfapi-watcher.test.js` — 40/40 PASS; `git diff --check` — PASS; working tree limpa.
+- [ ] Cobertura futura recomendada: stress test repetido com três ou mais scans e ciclos stop/start sobrepostos, incluindo um waiter que receba a reserva imediatamente antes do cancelamento. O caminho atual está protegido pelo recheck da sessão e release, mas esse interleaving específico não tem teste dedicado.
+- [ ] Benchmark com árvore representativa e E2E real do Windows Cloud Files API permanecem pendentes.
+
+Decisão: commit aprovado sem findings bloqueadores nesta revisão. Não foi necessário novo commit de código; esta anotação de revisão do plano será registrada em commit separado.
