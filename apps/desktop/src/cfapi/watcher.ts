@@ -462,7 +462,9 @@ export class SyncRootWatcher {
       const lstat = this._fs.lstat ?? fs.promises.lstat.bind(fs.promises);
       return (await lstat(full)).isSymbolicLink();
     } catch {
-      return false;
+      // An unreadable reparse-point probe is not proof that recursion is safe.
+      // Fail closed to avoid following junctions or other redirections outside the SyncRoot.
+      return true;
     }
   }
 

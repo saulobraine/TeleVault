@@ -205,6 +205,40 @@ test('watcher: async scan from a stopped session cannot attach watchers after re
   assert.deepEqual(events, [], 'stale scan must not emit discoveries');
 });
 
+test('watcher: lstat failure fails closed and does not recurse into an unverified directory', async (t) => {
+  const root = tmpRoot();
+  const nested = path.join(root, 'possibly-redirected');
+  fs.mkdirSync(nested);
+  fs.writeFileSync(path.join(nested, 'must-not-be-discovered.txt'), 'payload');
+  const activeWatchers = new Set();
+  const { events, onEvent } = collect();
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent,
+    recursive: false,
+    isPlaceholder: async () => false,
+    fsOps: {
+      watch(dir) {
+        const normalized = dir.replace(/\\/g, '/');
+        activeWatchers.add(normalized);
+        return { close() { activeWatchers.delete(normalized); } };
+      },
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+      readdir: fs.promises.readdir.bind(fs.promises),
+      stat: fs.promises.stat.bind(fs.promises),
+      async lstat() { throw Object.assign(new Error('probe denied'), { code: 'EACCES' }); },
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); });
+
+  watcher.start();
+  await sleep(40);
+
+  assert.deepEqual([...activeWatchers], [root], 'only the trusted SyncRoot itself may be watched');
+  assert.deepEqual(events, [], 'contents of an unverified directory must not be discovered');
+});
+
 test('watcher: cross-directory rename emits rename and no delete for the old path', async () => {
   const root = tmpRoot();
   fs.mkdirSync(path.join(root, 'dirA'));

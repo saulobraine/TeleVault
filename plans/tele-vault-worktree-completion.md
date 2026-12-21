@@ -470,3 +470,14 @@ Decisão: a regressão de sessão assíncrona está implementada e comitada em `
 - [ ] Permanecem os gates externos: deduplicação remota `randomId` Telegram, CI hosted, CFAPI E2E com SyncRoot isolado, FreeBSD e revisão/remediação compatível da árvore dev/build. Rust permanece opt-in até build Windows/MSVC, N-API real, recuperação de journal no startup e soak/performance.
 
 Decisão: o estado temporal de deduplicação agora é descartado junto com timers e pares pendentes ao parar o watcher; caminhos conhecidos continuam preservados. A regressão foi observada vermelha antes da correção e verde após recompilar e executar a suíte focada. Sem push/merge/PR e sem alteração nas worktrees paralelas.
+
+## Atualização — 20/12/2026 (verificação de reparse point fail-closed)
+
+- [x] Auditoria do watcher encontrou comportamento fail-open em `_isReparseDirectory`: se `lstat` falhasse (por exemplo, `EACCES`), o método retornava `false` e autorizava recursão numa pasta cuja natureza não foi verificada. Em Windows, isso pode permitir seguir junction/reparse redirecionado para fora da SyncRoot.
+- [x] Alterado o fallback de erro para tratar a pasta como insegura (`true`), interrompendo recursão tanto no scan inicial quanto na descoberta de diretórios novos. `Dirent.isSymbolicLink()` continua sendo rejeitado antes da consulta assíncrona.
+- [x] Adicionado teste de regressão com `lstat` injetado que lança `EACCES`: o watcher mantém apenas o handle da raiz e não descobre arquivos sob a pasta não verificada.
+- [x] `npm run compile`: PASS; `node --test apps/desktop/tests/cfapi-watcher.test.js`: 32/32 PASS; `npm run check`: PASS; `git diff --check`: PASS.
+- [ ] Validar o comportamento em Windows real com junction/reparse point e permissões restritas; teste atual simula falha de inspeção sem criar junction nativo.
+- [ ] Repetir a suíte global sem concorrência de worktrees; gates externos continuam Telegram `randomId`, CI hosted, CFAPI E2E com SyncRoot isolado, FreeBSD, remediação de dependências dev/build e validação nativa Rust (MSVC/N-API/journal/soak).
+
+Decisão: erro ao inspecionar reparse point agora falha fechado e não autoriza travessia. Alteração limitada ao watcher e seu teste; nenhuma outra worktree foi modificada. Sem push/merge/PR.
