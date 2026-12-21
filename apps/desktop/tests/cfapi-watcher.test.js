@@ -261,6 +261,51 @@ test('watcher: dynamically created junction is never watched or traversed', asyn
   assert.deepEqual(events, [], 'files outside the SyncRoot must never be discovered');
 });
 
+test('watcher: recursive scan rejects a junction before reading its target', async (t) => {
+  const root = tmpRoot();
+  const outside = path.join(path.dirname(root), `${path.basename(root)}-recursive-junction-target`);
+  const junction = path.join(root, 'redirected');
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside payload');
+  try {
+    fs.symlinkSync(outside, junction, process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    rmrf(root);
+    rmrf(outside);
+    if (process.platform === 'win32' && ['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) {
+      t.skip(`junction creation unavailable in this Windows environment: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+
+  const { events, onEvent } = collect();
+  let reads = 0;
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent,
+    recursive: true,
+    fsOps: {
+      watch() { return { close() {} }; },
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+      async readdir(dir, options) {
+        reads++;
+        return fs.promises.readdir(dir, options);
+      },
+      stat: fs.promises.stat.bind(fs.promises),
+      lstat: fs.promises.lstat.bind(fs.promises),
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); rmrf(outside); });
+
+  watcher.start();
+  await watcher._scanNewDirectory(junction, 1, watcher._sessionId);
+
+  assert.equal(reads, 0, 'recursive scan must reject the junction before readdir');
+  assert.deepEqual(events, [], 'files outside the SyncRoot must never be discovered');
+});
+
 test('watcher: lstat failure fails closed and does not recurse into an unverified directory', async (t) => {
   const root = tmpRoot();
   const nested = path.join(root, 'possibly-redirected');

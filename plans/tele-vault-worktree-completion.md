@@ -493,3 +493,14 @@ Decisão: erro ao inspecionar reparse point agora falha fechado e não autoriza 
 - [ ] Ainda não foi repetida a suíte global `npm test`; worktrees paralelas seguem ativas. Permanecem os gates externos Telegram `randomId`, CI hosted, CFAPI E2E com SyncRoot isolado, FreeBSD, remediação dev/build e validação nativa Rust.
 
 Decisão: tanto diretórios já presentes quanto diretórios criados durante a sessão agora são verificados antes de atravessar uma junction/reparse. A regressão foi reproduzida antes da correção e passou com junction real no Windows. Sem push/merge/PR; worktrees paralelas preservadas.
+
+## Atualização — 21/12/2026 (varredura recursiva e gates globais pós-restart)
+
+- [x] Cobertura adicional do caminho recursivo: teste com junction real chama o scan dinâmico e prova que `readdir` não é executado no destino externo. A proteção é verificada antes de ler qualquer filho.
+- [x] Windows Node 26.14.0: `node --test apps/desktop/tests/cfapi-watcher.test.js` — 34/34 PASS, 0 FAIL, 0 SKIP.
+- [x] Suíte global `npm test`: 1.843 PASS / 0 FAIL / 3 SKIP (1.846 testes; 95,19s). Saída TAP integral capturada em arquivo temporário e resumo final conferido.
+- [x] `npm run test:rclone`: 1.844 PASS / 0 FAIL / 2 SKIP (1.846 testes; 92,78s). Saída TAP integral capturada em arquivo temporário e resumo final conferido.
+- [x] `npm run compile`, `npm run check`, QA estático (17 PASS / 0 FAIL / 1 N/A) e `git diff --check`: PASS.
+- [ ] E2E CFAPI com SyncRoot isolado continua gated por `TELEVAULT_CFAPI_E2E=1`; os dois skips CFAPI não são PASS. Telegram remoto/randomId, CI hosted, FreeBSD, dependências dev/build e gates Rust continuam pendentes.
+
+Decisão: após o restart do servidor, a suíte global e o runner rclone foram executados integralmente e passaram, com resumos TAP verificados. A proteção de junction agora tem cobertura tanto para watcher por diretório quanto para scan recursivo. O gate E2E real de Cloud Files continua explicitamente pendente. Sem push/merge/PR.
