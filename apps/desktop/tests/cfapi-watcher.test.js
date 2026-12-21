@@ -411,25 +411,16 @@ test('watcher: file symlink is identified as a reparse point', async (t) => {
   const outside = path.join(path.dirname(root), `${path.basename(root)}-file-link-target.txt`);
   const link = path.join(root, 'redirected.txt');
   fs.writeFileSync(outside, 'outside payload');
-  try {
-    fs.symlinkSync(outside, link, 'file');
-  } catch (error) {
-    rmrf(root);
-    rmrf(outside);
-    if (process.platform === 'win32' && ['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) {
-      t.skip(`file symlink creation unavailable in this Windows environment: ${error.code}`);
-      return;
-    }
-    throw error;
-  }
-
+  const { events, onEvent } = collect();
+  let onRaw = null;
   const watcher = new SyncRootWatcher({
     syncRootPath: root,
-    onEvent() {},
+    onEvent,
     recursive: false,
+    debounceMs: 1,
     isPlaceholder: async () => false,
     fsOps: {
-      watch() { return { close() {} }; },
+      watch(_dir, _options, listener) { onRaw = listener; return { close() {} }; },
       readdirSync: fs.readdirSync.bind(fs),
       statSync: fs.statSync.bind(fs),
       readdir: fs.promises.readdir.bind(fs.promises),
@@ -440,8 +431,26 @@ test('watcher: file symlink is identified as a reparse point', async (t) => {
   t.after(() => { watcher.stop(); rmrf(root); rmrf(outside); });
 
   watcher.start();
-  await sleep(25);
-  assert.equal(await watcher._isReparsePoint(link), true, 'lstat must identify the file symlink');
+  assert.equal(typeof onRaw, 'function', 'root watcher must be attached before injecting the notification');
+  try {
+    fs.symlinkSync(outside, link, 'file');
+  } catch (error) {
+    if (process.platform === 'win32' && ['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) {
+      t.skip(`file symlink creation unavailable in this Windows environment: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+  const staleRegularDirent = {
+    name: 'redirected.txt',
+    isDirectory: () => false,
+    isFile: () => true,
+    isSymbolicLink: () => false,
+  };
+  assert.equal(await watcher._isReparsePoint(link, staleRegularDirent), true, 'lstat must reject a file replaced after readdir even when the stale Dirent says regular file');
+  onRaw('rename', 'redirected.txt');
+  await sleep(30);
+  assert.deepEqual(events, [], 'a file symlink reported by fs.watch must never be emitted as an in-root file');
 });
 
 test('watcher: lstat failure fails closed and does not recurse into an unverified directory', async (t) => {

@@ -568,3 +568,15 @@ Decisão: o fast path `Dirent.isFile()` foi removido por não ser seguro contra 
 - [ ] Permanecem gates da migração Rust (build Windows/MSVC, N-API real, reconciliação de journal no startup e soak/performance); worktree Rust não foi alterada.
 
 Decisão: a baseline local global está verde e a auditoria de dependências foi atualizada. O próximo trabalho de código deve focar em um gate que possa ser exercitado localmente sem credenciais ou efeitos no SyncRoot; não é seguro mascarar os findings dev/build com downgrades ou overrides. Sem push/merge/PR.
+
+## Atualização — 21/12/2026 (validação adicional de symlink no watcher CFAPI)
+
+- [x] Commit `3db5dc0 fix(cfapi): revalidate watcher entries against reparse races` revisado: `lstat` é aplicado também a entradas `Dirent.isFile()`, notificações existentes são revalidadas antes de emitir eventos e diretórios descendentes são revalidados antes de anexar watcher.
+- [x] O teste de symlink de arquivo foi reforçado para criar o link após o watcher da raiz estar ativo, injetar a notificação `fs.watch` e provar que nenhum evento de arquivo é emitido.
+- [x] O teste também simula um `Dirent` obsoleto que ainda classifica o caminho como arquivo regular; `_isReparsePoint` deve rejeitar o caminho após o `lstat` atual.
+- [x] Windows Node 26.14.0: `node --test apps/desktop/tests/cfapi-watcher.test.js` — 37/37 PASS; `npm run check`, `npm run compile` e `git diff --check` — PASS.
+- [ ] Não há benchmark de árvore grande nesta rodada: o `lstat` por entrada adiciona uma operação de filesystem por arquivo e seu impacto deve ser medido em árvores representativas antes de otimização.
+- [ ] A inspeção por caminho ainda não elimina a janela entre `lstat` e `fs.watch`/`stat`; eliminar integralmente esse TOCTOU pode exigir API baseada em handle/identidade. A classificação de notificações faz `stat` antes do `lstat`, mas não lê conteúdo; manter como risco residual explícito.
+- [ ] E2E Cloud Files API com SyncRoot isolado segue pendente; os testes locais de symlink/junction não substituem validação com a API nativa.
+
+Decisão: o refinamento do teste de symlink valida o caminho completo de notificação e o caso de `Dirent` obsoleto. A implementação principal já está em `3db5dc0`; esta atualização registra o teste adicional e os riscos residuais sem declarar eliminação completa de TOCTOU. Sem push/merge/PR.
