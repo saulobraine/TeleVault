@@ -7,6 +7,7 @@ import { CfApiSyncBridge, joinSyncRoot } from './sync-bridge';
 import type { LocalEvent, LocalEventKind, PlaceholderStateApi, UploadBridge, WatchFs } from './sync-bridge';
 import { SyncStateTracker, toCfInSyncState } from './sync-state';
 import { SyncRootWatcher } from './watcher';
+import type { SyncRootWatcherFsOps } from './watcher';
 import { clampTransfers } from '../tuning';
 
 export type SidecarLifecycleEvent =
@@ -32,6 +33,8 @@ export interface CfApiLifecycleConfig {
   maxConcurrent?: number;
   isPlaceholder?: (filePath: string) => Promise<boolean | null>;
   suppressed?: { isSuppressed(relPath: string): boolean };
+  /** Injectable watcher I/O for deterministic lifecycle tests. */
+  watcherFsOps?: SyncRootWatcherFsOps;
 }
 
 // F4: hard cap for the dedup map (see _recordEvent sweep).
@@ -109,6 +112,7 @@ export class CfApiLifecycle {
       isPlaceholder: cfg.isPlaceholder,
       now: cfg.now,
       suppressed: cfg.suppressed,
+      fsOps: cfg.watcherFsOps,
     });
   }
 

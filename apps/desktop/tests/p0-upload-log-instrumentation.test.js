@@ -112,23 +112,21 @@ test('log parte: erro outro lanca com classe outro + crus errorMessage/message',
   assert.ok(lines.some((l) => /classe=outro/.test(l) && /errorMessage=RPC_FAIL_X/.test(l) && /message=weird failure/.test(l) && /throw=final/.test(l)), JSON.stringify(lines));
 });
 
-test('log media: transiente em .message loga tentativa e conclusao', async () => {
+test('log media: resultado ambiguo em .message registra fail-sem-retry', async () => {
   const logs = [];
   const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: (...a) => logs.push(a.join(' ')) });
   let calls = 0;
   storage.client = {
     sendFile: async () => {
       calls++;
-      if (calls === 1) throw new Error('socket hang up');
-      return { id: 55 };
+      throw new Error('socket hang up');
     },
   };
   storage._mediaPool = { run: async (t) => t(), notifySuccess: () => {}, notifyFlood: () => {} };
-  const msg = await storage._sendMedia('peer', 'handle', 'cap-log');
-  assert.equal(msg.id, 55);
-  const lines = logs.filter((l) => /\[upload:midea\]|\[upload:media\]/.test(l));
-  assert.ok(lines.some((l) => /tentativa 1\/6/.test(l) && /classe=transiente/.test(l)), JSON.stringify(lines));
-  assert.ok(lines.some((l) => /concluida/.test(l)), JSON.stringify(lines));
+  await assert.rejects(() => storage._sendMedia('peer', 'handle', 'cap-log'), /socket hang up/);
+  assert.equal(calls, 1);
+  const lines = logs.filter((l) => /\[upload:media\]/.test(l));
+  assert.ok(lines.some((l) => /tentativa 1\/6/.test(l) && /classe=resultado-ambiguo/.test(l) && /fail-sem-retry/.test(l)), JSON.stringify(lines));
 });
 
 test('log media: sucesso direto nao loga [upload:media]', async () => {

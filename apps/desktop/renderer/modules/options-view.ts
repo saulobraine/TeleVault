@@ -309,6 +309,7 @@ namespace TeleVaultUI {
           });
         }
         el.addEventListener('change', () => {
+          if (field.id === 'optPartSize') el.value = String(normalizeOptionsPartSizeKib(el.value));
           updateRateLimitFeedbackInDom(this._dom);
           this.saveCurrent({ silent: true });
         });

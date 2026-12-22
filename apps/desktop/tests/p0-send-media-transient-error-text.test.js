@@ -1,9 +1,6 @@
 'use strict';
-// Fase 2, hipótese 1: _sendMedia lia só err.errorMessage ao testar
-// TRANSIENT_MEDIA_RE. Erro transiente de mídia com texto só em .message
-// (ex.: Error('socket hang up')) caía no throw imediato em vez de retentar
-// até o teto de 5 tentativas — mesma classe do defeito corrigido em
-// _sendPartWithRetry na Fase 1, sem extractTelegramErrorText aqui.
+// A resposta perdida de messages.SendMedia tem resultado remoto ambiguo:
+// repetir client.sendFile cria outro randomId e pode publicar mensagem duplicada.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -18,50 +15,67 @@ function makeStorage(sendFileImpl) {
   });
   storage.client = { sendFile: sendFileImpl };
   let runs = 0;
+  let floods = 0;
   storage._mediaPool = {
     run: async (task) => { runs++; return task(); },
     notifySuccess: () => {},
-    notifyFlood: () => {},
+    notifyFlood: () => { floods++; },
   };
-  return { storage, getRuns: () => runs };
+  return { storage, getRuns: () => runs, getFloods: () => floods };
 }
 
-test('Fase2 H1: transiente em .message no sendMedia retenta e conclui', async () => {
-  let calls = 0;
-  const { storage, getRuns } = makeStorage(async () => {
-    calls++;
-    if (calls === 1) throw new Error('socket hang up');
-    return { id: 42 };
+for (const [label, makeError] of [
+  ['socket hang up em .message', () => new Error('socket hang up')],
+  ['read ECONNRESET em .message', () => Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })],
+  ['TIMEOUT em .errorMessage', () => Object.assign(new Error('boom'), { errorMessage: 'TIMEOUT' })],
+]) {
+  test(`SendMedia nao repete resultado ambiguo: ${label}`, async () => {
+    let calls = 0;
+    const { storage, getRuns } = makeStorage(async () => {
+      calls++;
+      throw makeError();
+    });
+    await assert.rejects(() => storage._sendMedia('peer', 'handle', 'cap'), /socket hang up|ECONNRESET|boom/);
+    assert.equal(calls, 1, 'a mesma operação de publicação não deve ganhar outro randomId');
+    assert.equal(getRuns(), 1);
   });
-  const msg = await storage._sendMedia('peer', 'handle', 'cap');
-  assert.equal(msg.id, 42);
-  assert.equal(calls, 2);
-  assert.equal(getRuns(), 2);
+}
+
+test('cancelamento enquanto aguarda lane impede iniciar SendMedia', async () => {
+  let cancelled = false;
+  let startTask;
+  let sends = 0;
+  const { storage } = makeStorage(async () => { sends++; return { id: 1 }; });
+  storage._mediaPool.run = (task) => new Promise((resolve, reject) => {
+    startTask = () => Promise.resolve().then(task).then(resolve, reject);
+  });
+  const pending = storage._sendMedia('peer', 'handle', 'cap', () => cancelled);
+  cancelled = true;
+  await startTask();
+  await assert.rejects(pending, (error) => error.code === 'ECONNABORTED');
+  assert.equal(sends, 0, 'a tarefa enfileirada deve verificar cancelamento antes do RPC');
 });
 
-test('Fase2 H1: read ECONNRESET em .message no sendMedia retenta e conclui', async () => {
-  let calls = 0;
+test('cancelamento preserva a marca de resultado ambiguo do SendMedia', async () => {
+  let cancelled = false;
   const { storage } = makeStorage(async () => {
-    calls++;
-    if (calls === 1) {
-      const err = new Error('read ECONNRESET');
-      err.code = 'ECONNRESET';
-      throw err;
-    }
-    return { id: 43 };
+    cancelled = true;
+    throw Object.assign(new Error('read ECONNRESET'), { isMediaCommitAmbiguous: true });
   });
-  const msg = await storage._sendMedia('peer', 'handle', 'cap');
-  assert.equal(msg.id, 43);
-  assert.equal(calls, 2);
+  await assert.rejects(
+    () => storage._sendMedia('peer', 'handle', 'cap', () => cancelled, undefined, undefined, undefined, '123456789'),
+    (error) => error.code === 'ECONNABORTED' && error.isMediaCommitAmbiguous === true,
+  );
 });
 
-test('Fase2 H1: transiente so em .errorMessage mantem o retry atual (guarda)', async () => {
+test('SendMedia ainda retenta FLOOD_WAIT explicito, que confirma rejeicao do servidor', async () => {
   let calls = 0;
-  const { storage } = makeStorage(async () => {
+  const { storage, getRuns, getFloods } = makeStorage(async () => {
     calls++;
     if (calls === 1) {
-      const err = new Error('boom');
-      err.errorMessage = 'TIMEOUT';
+      const err = new Error('FLOOD_WAIT_1');
+      err.errorMessage = 'FLOOD_WAIT_1';
+      err.seconds = 1;
       throw err;
     }
     return { id: 44 };
@@ -69,4 +83,6 @@ test('Fase2 H1: transiente so em .errorMessage mantem o retry atual (guarda)', a
   const msg = await storage._sendMedia('peer', 'handle', 'cap');
   assert.equal(msg.id, 44);
   assert.equal(calls, 2);
+  assert.equal(getRuns(), 2);
+  assert.equal(getFloods(), 1);
 });

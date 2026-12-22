@@ -1,14 +1,10 @@
 # HARD RULE: nada é publicado/pushed ao GitHub sem aprovação explícita do usuário.
-# Este workflow NÃO roda automaticamente em push. Ele só é executado por dispatch
-# manual (Actions > Run workflow), que É a aprovação explícita por execução.
-# Não reintroduza o gatilho `push:` aqui sem autorização — ele publicava releases e
-# sobrescrevia o feed de auto-update (clobber do whitelabel).
+# Este workflow só pode ser executado por dispatch manual (Actions > Run workflow).
+# Não adicione gatilhos automáticos (push, pull_request, schedule) sem autorização:
+# a publicação sobrescreve assets e feeds de auto-update do whitelabel.
 name: Release (manual, aprovação obrigatória)
 
 on:
-  push:
-    branches:
-      - develop
   workflow_dispatch:
     inputs:
       tag:
@@ -31,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     # Defesa em profundidade: mesmo que um gatilho `push:` seja reintroduzido por
     # engano, o publish só ocorre em dispatch manual (aprovação explícita).
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/develop') }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     outputs:
       new_release_published: ${{ steps.semrel.outputs.new_release_published }}
       new_release_version: ${{ steps.semrel.outputs.new_release_version }}
@@ -44,10 +40,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup Node.js 22.x
+      - name: Setup Node.js 26.14.x
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26.14
           cache: 'npm'
 
       - name: Install dependencies
@@ -55,7 +51,7 @@ jobs:
 
       - name: Run semantic-release
         id: semrel
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.tag == '' }}
+        if: ${{ inputs.tag == '' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

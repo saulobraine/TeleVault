@@ -142,6 +142,7 @@ test('partsState preserva partes retomadas do UploadCheckpointStore e marca stat
     const store = new UploadCheckpointStore(path.join(dir, 'checkpoints'));
     await store.save({
       v: 1,
+      publicationVersion: 1,
       reqPath: '/docs/fail.bin',
       totalPlain: state.totalPlain,
       partSizeMib: state.partSizeMib,

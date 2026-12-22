@@ -11,7 +11,7 @@ import { ByteTokenBucket } from '../byte-token-bucket';
 import { BotPool } from './bot-pool';
 import type { BotLease, BotPoolEntry } from './bot-pool';
 import { BotSessionManager, BOT_ADMIN_ERR_RE } from './bot-sessions';
-import { computePrefixSha256 } from './upload-part-checkpoint';
+import { computeFileHandleSha256 } from './upload-part-checkpoint';
 import type { PartCheckpointTracker } from './upload-part-checkpoint';
 import type { TgMessage, UploadStats, UploadState, UploadCtx, ChatRef } from './protocol';
 import {
@@ -45,6 +45,10 @@ function getPrefetchMap(ctx: UploadCtx): Map<number, Promise<Buffer>> {
   return map;
 }
 
+function fileVersion(stat: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }): string {
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+}
+
 declare module './storage' {
   interface TelegramStorage {
     _botPool?: BotPool | null;
@@ -60,9 +64,9 @@ declare module './storage' {
     _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<void>;
     _runUploadWorker(ctx: UploadCtx): Promise<void>;
     _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
-    _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<TgMessage>;
+    _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void, randomId?: string, onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>): Promise<TgMessage>;
     _tryParallelUpload(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
-    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>): Promise<{ msgId: number; size: number }>;
+    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, randomId?: string, preferredOwnerId?: string, onOwnerSelected?: (ownerId: string) => Promise<void>, onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>): Promise<{ msgId: number; size: number }>;
   }
 }
 
@@ -152,12 +156,15 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
   const botPool = this._botPoolFor();
   let retries = 0;
   for (;;) {
+    if (state.error) throw state.error;
     if (waitIfPaused) await waitIfPaused();
+    if (state.error) throw state.error;
     if (isCancelled && isCancelled()) throw abortUploadError();
     let lease: BotLease | undefined;
     try {
       const partBytes = (partReq as { bytes?: { length?: number } } | null)?.bytes?.length;
       lease = await acquireOwnerLane(botPool, owner, partBytes);
+      if (state.error) throw state.error;
       if (isCancelled && isCancelled()) throw abortUploadError();
       const sender = await botPool.senderFor(lease);
       const tSend = Date.now();
@@ -189,6 +196,18 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
       }
       if (SESSION_REVOKED_RE.test(extractTelegramErrorText(e))) {
         this.log(`[upload] parte=${label} tentativa ${attempt} classe=session-revoked throw=session-revoked ${crus}`);
+        logResumo();
+        throw e;
+      }
+      // A timeout only ends our wait; it cannot cancel an MTProto request already
+      // written to the socket. Its remote outcome is ambiguous, so retrying the
+      // same part can overlap the still-pending request and duplicate side effects.
+      // Fail this upload attempt and let the normal resume path reconcile it.
+      if (err.isPartTimeout) {
+        // Publish the fatal state before releasing the lane in finally. Workers
+        // already queued for a lane must observe it and avoid starting new RPCs.
+        state.error = e;
+        this.log(`[upload] parte=${label} tentativa ${attempt} classe=timeout-part-send decisao=fail-ambiguous ${crus}`);
         logResumo();
         throw e;
       }
@@ -300,42 +319,86 @@ TelegramStorage.prototype._uploadParts = async function (
 
   const cpStore = this._partCheckpointStore;
   const trackParts = Boolean(cpStore && cpStore.shouldTrack(size));
-  const prefixSha256 = trackParts ? await computePrefixSha256(localPath) : '';
+  const fh = await fs.promises.open(localPath, 'r');
+  let initialVersion = '';
   const ownerId = owner?.id ?? 'primary';
   const dcId = Number((owner?.client as { session?: { dcId?: number } } | undefined)?.session?.dcId ?? this.getDcId() ?? 0) || 0;
-  const fileId = trackParts
-    ? deriveDeterministicFileId(prefixSha256, name, size, partSize, ownerId, dcId)
-    : readBigIntFromBuffer(generateRandomBytes(8), true, true);
-  const completed = trackParts
-    ? await cpStore!.prepareResume({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, prefixSha256, ownerId, dcId })
-    : new Set<number>();
-  const tracker = trackParts
-    ? cpStore!.createTracker({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, prefixSha256, ownerId, dcId, completedParts: completed })
-    : null;
+  let fileId: UploadCtx['fileId'] | undefined = undefined;
+  let contentSha256 = '';
+  let completed = new Set<number>();
+  let tracker: PartCheckpointTracker | null = null;
+  let state: UploadState | null = null;
+  let ctx: UploadCtx | null = null;
+  let fileChanged = false;
 
-  const fh = await fs.promises.open(localPath, 'r');
-  const state: UploadState = { uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0, lastBotName: owner?.name };
-  const ctx: UploadCtx = { fh, localPath, size, partSize, partCount, fileId, isLarge, state, onProgress, isCancelled, waitIfPaused, owner };
-  if (tracker) PART_RESUME_STATE.set(ctx, { completed, tracker });
   try {
-    await Promise.allSettled(Array.from({ length: workerCount }, () => this._runUploadWorker(ctx)));
+    const initialStat = await fh.stat({ bigint: true });
+    initialVersion = fileVersion(initialStat);
+    if (initialStat.size !== BigInt(size)) {
+      throw new Error(`Arquivo mudou antes do upload: tamanho esperado=${size}, atual=${initialStat.size}`);
+    }
+    if (trackParts) {
+      contentSha256 = await computeFileHandleSha256(fh, size);
+      if (fileVersion(await fh.stat({ bigint: true })) !== initialVersion) {
+        throw new Error('Arquivo foi alterado durante o cálculo do hash; upload cancelado.');
+      }
+    }
+    fileId = trackParts
+      ? deriveDeterministicFileId(contentSha256, name, size, partSize, ownerId, dcId)
+      : readBigIntFromBuffer(generateRandomBytes(8), true, true);
+    completed = trackParts
+      ? await cpStore!.prepareResume({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, contentSha256, ownerId, dcId })
+      : new Set<number>();
+    tracker = trackParts
+      ? cpStore!.createTracker({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, contentSha256, ownerId, dcId, completedParts: completed })
+      : null;
+
+    state = { uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0, lastBotName: owner?.name };
+    ctx = { fh, localPath, size, partSize, partCount, fileId, isLarge, state, onProgress, isCancelled, waitIfPaused, owner };
+    if (tracker) PART_RESUME_STATE.set(ctx, { completed, tracker });
+    await Promise.allSettled(Array.from({ length: workerCount }, () => this._runUploadWorker(ctx!)));
+
+    fileChanged = fileVersion(await fh.stat({ bigint: true })) !== initialVersion;
+    if (trackParts && await computeFileHandleSha256(fh, size) !== contentSha256) fileChanged = true;
+    if (fileChanged) {
+      if (tracker) await cpStore!.remove(fileId.toString(), ownerId, dcId);
+      throw new Error('Arquivo foi alterado durante o upload; checkpoint invalidado e envio precisa ser reiniciado.');
+    }
+    if (state.error) {
+      if (tracker) await tracker.flush().catch((flushErr) => {
+        this.log(`[upload] flush de checkpoint falhou durante erro primario arquivo=${localPath} erro=${flushErr instanceof Error ? flushErr.message : String(flushErr)}`);
+      });
+      throw state.error;
+    }
+    if (tracker) await tracker.finish();
+  } catch (error) {
+    try {
+      fileChanged = initialVersion !== '' && fileVersion(await fh.stat({ bigint: true })) !== initialVersion;
+      if (trackParts && tracker && !fileChanged) {
+        fileChanged = await computeFileHandleSha256(fh, size) !== contentSha256;
+      }
+    } catch {
+      // If the descriptor cannot be inspected or re-hashed, invalidate resume state conservatively.
+      fileChanged = trackParts && tracker !== null;
+    }
+    if (fileChanged && tracker && fileId !== undefined) {
+      await cpStore!.remove(fileId.toString(), ownerId, dcId).catch((removeErr) => {
+        this.log(`[upload] checkpoint nao pode ser invalidado apos mutacao arquivo=${localPath} erro=${removeErr instanceof Error ? removeErr.message : String(removeErr)}`);
+      });
+    }
+    throw error;
   } finally {
-    PREFETCH_BUFFERS.delete(ctx);
-    PART_RESUME_STATE.delete(ctx);
+    if (ctx) {
+      PREFETCH_BUFFERS.delete(ctx);
+      PART_RESUME_STATE.delete(ctx);
+    }
     await fh.close().catch((closeErr) => {
-      // Logs2 A6: close só loga se falhar DURANTE erro primário (contexto, sem mascarar).
-      if (state.error) {
+      if (state?.error) {
         this.log(`[upload] close do arquivo falhou durante erro primario arquivo=${localPath} erro=${closeErr instanceof Error ? closeErr.message : String(closeErr)}`);
       }
     });
   }
-  if (state.error) {
-    if (tracker) await tracker.flush().catch((flushErr) => {
-      this.log(`[upload] flush de checkpoint falhou durante erro primario arquivo=${localPath} erro=${flushErr instanceof Error ? flushErr.message : String(flushErr)}`);
-    });
-    throw state.error;
-  }
-  if (tracker) await tracker.finish();
+  if (fileId === undefined || !state) throw new Error('Estado interno do upload incompleto.');
   if (stats) {
     Object.assign(stats, {
       partSize,
@@ -359,6 +422,9 @@ TelegramStorage.prototype._sendMedia = async function (
   isCancelled?: () => boolean,
   waitIfPaused?: () => Promise<void>,
   owner?: BotPoolEntry,
+  onProgress?: (p: number, botName?: string) => void,
+  randomId?: string,
+  onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>,
 ): Promise<TgMessage> {
   const pool = owner ? owner.pool : this._mediaPoolFor();
   const client = owner?.client ?? this.client;
@@ -367,7 +433,10 @@ TelegramStorage.prototype._sendMedia = async function (
     if (isCancelled && isCancelled()) throw abortUploadError();
     try {
       const mediaBytes = typeof (handle as { size?: unknown })?.size === 'number' ? (handle as { size: number }).size : 0;
-      const msg = await pool.run(() => client.sendFile(peer, { file: handle, caption, forceDocument: true }), mediaBytes);
+      const msg = await pool.run(() => {
+        if (isCancelled && isCancelled()) throw abortUploadError();
+        return client.sendFile(peer, { file: handle, caption, forceDocument: true, workers: pool.laneCount, progressCallback: onProgress ? (p: number) => onProgress(Number(p), owner?.name) : undefined, ...(randomId ? { randomId } : {}), ...(onPublicationState ? { onPublicationState } : {}) });
+      }, mediaBytes);
       pool.notifySuccess();
       if (attempt > 0) this.log(`[upload:media] concluida apos ${attempt + 1} tentativas`);
       return msg;
@@ -376,7 +445,11 @@ TelegramStorage.prototype._sendMedia = async function (
       const crus = `errorMessage=${String(err.errorMessage || '')} message=${String(err.message || '')} code=${String(err.code ?? '')}`;
       if (isCancelled && isCancelled()) {
         this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=cancelado throw=cancelado ${crus}`);
-        throw abortUploadError();
+        const cancelled = abortUploadError();
+        if ((err as { isMediaCommitAmbiguous?: boolean }).isMediaCommitAmbiguous) {
+          Object.assign(cancelled, { isMediaCommitAmbiguous: true });
+        }
+        throw cancelled;
       }
       const msg = extractTelegramErrorText(e);
       if (SESSION_REVOKED_RE.test(msg)) {
@@ -392,6 +465,12 @@ TelegramStorage.prototype._sendMedia = async function (
         }
         this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=flood decisao=retry ${crus}`);
         continue;
+      }
+      if (/TIMEOUT|ECONNRESET|closed|disconnect|socket hang up/i.test(msg)) {
+        // SendMedia may have committed the message before its response was lost.
+        // Retrying with a fresh randomId can create a duplicate visible message.
+        this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=resultado-ambiguo decisao=fail-sem-retry ${crus}`);
+        throw e;
       }
       if (!TRANSIENT_MEDIA_RE.test(msg) || attempt >= 5) {
         this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=${TRANSIENT_MEDIA_RE.test(msg) ? 'transiente' : 'outro'} throw=final ${crus}`);
@@ -419,8 +498,13 @@ TelegramStorage.prototype._tryParallelUpload = async function (
   try {
     return await this._uploadParts(localPath, size, name, onProgress, stats, isCancelled, waitIfPaused, owner);
   } catch (e) {
-    const err = e as { code?: string; message?: string };
-    if (err && err.code === 'ECONNABORTED') throw e;
+    const err = e as { code?: string; message?: string; isPartTimeout?: boolean };
+    if (err && (err.code === 'ECONNABORTED' || err.isPartTimeout)) throw e;
+    const errorText = extractTelegramErrorText(e);
+    if (/Request Payload is too big|FILE_PARTS_INVALID|FILE_PART_TOO_BIG|FILE_PART_SIZE_INVALID|FILE_PART_SIZE_CHANGED|FILE_PART_INVALID|excede o limite do Telegram/i.test(errorText)) {
+      this.log(`[upload] falha de protocolo não recuperável; fallback desativado: ${errorText}`);
+      throw e;
+    }
     this.log('Upload paralelo falhou, usando conexão única:', err.message || e);
     return null;
   }
@@ -434,7 +518,11 @@ TelegramStorage.prototype.uploadFile = async function (
   onProgress?: (p: number, botName?: string) => void,
   ref?: ChatRef | null,
   isCancelled?: () => boolean,
-  waitIfPaused?: () => Promise<void>
+  waitIfPaused?: () => Promise<void>,
+  randomId?: string,
+  preferredOwnerId?: string,
+  onOwnerSelected?: (ownerId: string) => Promise<void>,
+  onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>,
 ): Promise<{ msgId: number; size: number }> {
   if (waitIfPaused) await waitIfPaused();
   if (isCancelled && isCancelled()) throw abortUploadError();
@@ -445,9 +533,12 @@ TelegramStorage.prototype.uploadFile = async function (
   const stats: UploadStats = {};
   const t0 = Date.now();
   const botPool = this._botPoolFor();
-  const owner = await botPool.acquireEntry();
+  const owner = await botPool.acquireEntry(preferredOwnerId);
 
   const uploadViaOwner = async (entry: BotPoolEntry): Promise<TgMessage> => {
+    if (onOwnerSelected) await onOwnerSelected(entry.id);
+    // Persist the selected account before any part upload or SendMedia RPC.
+    // A retry of this operation must never rotate to another Telegram account.
     // Resolve o peer do bot ANTES das partes: subir 4000 chunks e só no fim
     // descobrir que a sessão do bot não resolve o canal desperdiça o upload.
     // O resolvePeerForBot devolve o peer primário como fallback legítimo
@@ -462,15 +553,10 @@ TelegramStorage.prototype.uploadFile = async function (
     if (waitIfPaused) await waitIfPaused();
     if (isCancelled && isCancelled()) throw abortUploadError();
     if (!handle) {
-      await this._uploadByteBucketFor().consume(size);
-      if (waitIfPaused) await waitIfPaused();
-      if (isCancelled && isCancelled()) throw abortUploadError();
-      return (entry.client ?? this.client).sendFile(targetPeer, {
-        file: new CustomFile(name, size, localPath), caption: cap, forceDocument: true, workers: entry.pool.laneCount,
-        progressCallback: onProgress ? (p: number) => onProgress(Number(p), entry.name) : undefined,
-      });
+      const fallbackFile = new CustomFile(name, size, localPath);
+      return this._sendMedia(targetPeer, fallbackFile, cap, isCancelled, waitIfPaused, entry, onProgress, randomId, onPublicationState);
     }
-    return this._sendMedia(targetPeer, handle, cap, isCancelled, waitIfPaused, entry);
+    return this._sendMedia(targetPeer, handle, cap, isCancelled, waitIfPaused, entry, onProgress, randomId, onPublicationState);
   };
 
   const tMedia = Date.now();
