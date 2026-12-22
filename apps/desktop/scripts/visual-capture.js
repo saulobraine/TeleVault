@@ -199,7 +199,11 @@ function installFakeApi(state) {
 async function main() {
     fs.mkdirSync(OUT_DIR, { recursive: true });
     fs.writeFileSync(path.join(OUT_DIR, 'manifest.json'), '[]');
-    const browser = await chromium.launch();
+    const browser = await chromium.launch({
+        ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+            ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+            : {}),
+    });
     // Local prototype references are rendered at 1280px; capture the app at the
     // same CSS viewport so geometry and typography are compared at 1:1 scale.
     const width = Number(process.env.CAPTURE_WIDTH) || 1280;
@@ -223,10 +227,11 @@ async function main() {
             st = { ...st, vault: { ...st.vault, status: screen.vault } };
         await page.addInitScript(installFakeApi, st);
         await page.goto('file://' + path.join(RENDERER, 'index.html').replace(/\\/g, '/'));
-        await page.waitForTimeout(100);
-        const ready = await page.evaluate(() => Boolean(window.TeleVaultUI));
-        if (!ready)
-            throw new Error('renderer não inicializou para ' + screen.name);
+        await page.waitForFunction(() => Boolean(window.TeleVaultUI));
+        // The namespace is created by the first module, before app.js finishes
+        // booting. Wait until the initial IPC state has been rendered before
+        // clicking navigation controls, otherwise the click can be lost.
+        await page.waitForFunction(() => Array.from(document.querySelectorAll('.screen')).some((el) => !el.classList.contains('hidden')), undefined, { timeout: 15000 });
         if (screen.viaProfile) {
             await page.evaluate(() => {
                 document.querySelector('[data-profile-trigger]')?.click();

@@ -364,10 +364,18 @@ function main() {
         process.exitCode = 1;
     }
 }
-try {
-    main();
+function parityOutcome(total, failures) {
+    if (total === 0)
+        return 'not-applicable';
+    return failures > 0 ? 'failed' : 'passed';
 }
-catch (error) {
-    console.error('Falha na comparação visual:', error instanceof Error ? error.message : String(error));
-    process.exitCode = 2;
+if (require.main === module) {
+    try {
+        main();
+    }
+    catch (error) {
+        console.error('Falha na comparação visual:', error instanceof Error ? error.message : String(error));
+        process.exitCode = 2;
+    }
 }
+module.exports = { parityOutcome };

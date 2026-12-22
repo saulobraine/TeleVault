@@ -61,7 +61,11 @@ async function main(): Promise<void> {
     }
   }
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({
+    ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+      ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+      : {}),
+  });
   let computed: Record<string, string> = {};
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 1024 } });

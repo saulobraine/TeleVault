@@ -379,6 +379,15 @@ function main(): void {
     process.exitCode = 1;
   }
 }
-try { main(); } catch (error) { console.error('Falha na comparação visual:', error instanceof Error ? error.message : String(error)); process.exitCode = 2; }
+function parityOutcome(total: number, failures: number): 'not-applicable' | 'failed' | 'passed' {
+  if (total === 0) return 'not-applicable';
+  return failures > 0 ? 'failed' : 'passed';
+}
+
+if (require.main === module) {
+  try { main(); } catch (error) { console.error('Falha na comparação visual:', error instanceof Error ? error.message : String(error)); process.exitCode = 2; }
+}
+
+module.exports = { parityOutcome };
 
 export {};
