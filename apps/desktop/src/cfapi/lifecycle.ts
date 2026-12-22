@@ -226,10 +226,20 @@ export class CfApiLifecycle {
     return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
   }
 
-  private _readMtimeMs(targetPath: string): number | null {
+  private async _readMtimeMs(targetPath: string): Promise<number | null> {
+    const watchFs = this._cfg.fs as {
+      exists(path: string): boolean;
+      stat(path: string): { mtimeMs: number };
+      existsAsync?: (path: string) => Promise<boolean>;
+      statAsync?: (path: string) => Promise<{ mtimeMs: number }>;
+    };
     try {
-      if (!this._cfg.fs.exists(targetPath)) return null;
-      return this._cfg.fs.stat(targetPath).mtimeMs;
+      if (typeof watchFs.existsAsync === 'function' && typeof watchFs.statAsync === 'function') {
+        if (!(await watchFs.existsAsync(targetPath))) return null;
+        return (await watchFs.statAsync(targetPath)).mtimeMs;
+      }
+      if (!watchFs.exists(targetPath)) return null;
+      return watchFs.stat(targetPath).mtimeMs;
     } catch {
       return null;
     }
@@ -269,15 +279,20 @@ export class CfApiLifecycle {
     }
   }
 
-  private _dispatch(event: LocalEvent, fromSidecar: boolean): Promise<boolean> {
-    if (!this._running) return Promise.resolve(false);
+  private async _dispatch(event: LocalEvent, fromSidecar: boolean): Promise<boolean> {
+    if (!this._running) return false;
     if (this._scanExclusive) {
       this._deferredEvents.push({ event, fromSidecar });
-      return Promise.resolve(false);
+      return false;
     }
-    const mtimeMs = event.kind === 'create' || event.kind === 'change' ? this._readMtimeMs(event.path) : null;
+    const mtimeMs = event.kind === 'create' || event.kind === 'change' ? await this._readMtimeMs(event.path) : null;
+    if (!this._running) return false;
+    if (this._scanExclusive) {
+      this._deferredEvents.push({ event, fromSidecar });
+      return false;
+    }
     if (this._isDuplicateEvent(event, mtimeMs)) {
-      return Promise.resolve(this._tracker.stateOf(event.path) === 'in-sync');
+      return this._tracker.stateOf(event.path) === 'in-sync';
     }
     this._recordEvent(event, mtimeMs);
     if (fromSidecar && event.kind !== 'create') {

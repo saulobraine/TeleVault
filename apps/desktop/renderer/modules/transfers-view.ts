@@ -13,7 +13,6 @@ namespace TeleVaultUI {
     private _filter = 'all';
     private _lastRenderMs = 0;
     private _renderTimer: ReturnType<typeof setTimeout> | null = null;
-    private _pollTimer: ReturnType<typeof setInterval> | null = null;
     private _pollInFlight = false;
     private _partSizeMib = DEFAULT_PART_SIZE_MIB;
     private _expandedIds = new Set<string>();
@@ -40,7 +39,6 @@ namespace TeleVaultUI {
       this._syncPauseAllControl(state);
       const changed = this._tracker.track(state.activity, state.transferHistory);
       this._updateSidebarUploadSpeed(state);
-      this._syncPolling(state);
       this._scheduleRender(state, changed);
     }
 
@@ -119,18 +117,6 @@ namespace TeleVaultUI {
       const totalBps = uploads.reduce((acc, a) => acc + (Number(a.speedBps) || 0), 0);
       speedEl.textContent = Formatters.speed(totalBps);
       card.classList.remove('hidden');
-    }
-
-    private _syncPolling(state: RendererState): void {
-      const hasActive = (state.activity || []).length > 0;
-      if (hasActive && !this._pollTimer) {
-        this._pollTimer = setInterval(() => void this._pollState(), RENDER_TICK_MS);
-        return;
-      }
-      if (!hasActive && this._pollTimer) {
-        clearInterval(this._pollTimer);
-        this._pollTimer = null;
-      }
     }
 
     private async _pollState(): Promise<void> {
