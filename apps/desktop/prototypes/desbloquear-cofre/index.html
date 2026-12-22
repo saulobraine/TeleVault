@@ -1,0 +1,292 @@
+<!DOCTYPE html><html class="dark" lang="pt-BR"><head><meta charset="utf-8"><meta content="width=device-width, initial-scale=1.0" name="viewport"><meta content="web_dashboard" name="shell-type">
+
+<style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><style id="local-tokens-and-fonts">
+
+@font-face {
+  font-family: "Inter";
+  src: url("../../renderer/fonts/inter-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../../renderer/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
+  --lowest: #0a0e15;
+  --base: #0f141b;
+  --low: #181c23;
+  --surface: #1c2027;
+  --high: #262a32;
+  --highest: #31353d;
+  --texto: #dfe2ed;
+  --suave: #bac9cd;
+  --outline: #859397;
+  --outline-var: #3b494c;
+  --outline-variant: #3b494c;
+  --ciano: #bff3ff;
+  --primary: #bff3ff;
+  --ciano-container: #22e1ff;
+  --primary-container: #22e1ff;
+  --on-ciano: #001f25;
+  --verde: #8fffb5;
+  --secondary: #8fffb5;
+  --verde-container: #07e987;
+  --secondary-container: #07e987;
+  --lavanda: #c9bfff;
+  --tertiary: #ede7ff;
+  --tertiary-container: #d0c7ff;
+  --amber: #ffd34d;
+  --erro: #ffb4ab;
+  --error: #ffb4ab;
+  --erro-container: #93000a;
+  --error-container: #93000a;
+}
+.ms-svg {
+  width: 1em;
+  height: 1em;
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+</style>
+<style id="compiled-tailwind">
+*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0, 0, 0, 0);white-space:nowrap;border-width:0}.pointer-events-none{pointer-events:none}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.inset-0{inset:0px}.-bottom-0\.5{bottom:-0.125rem}.-bottom-1{bottom:-0.25rem}.-right-0\.5{right:-0.125rem}.-right-1{right:-0.25rem}.-top-32{top:-8rem}.bottom-0{bottom:0px}.left-0{left:0px}.left-1\/2{left:50%}.right-0{right:0px}.right-1\/4{right:25%}.top-0{top:0px}.top-10{top:2.5rem}.top-48{top:12rem}.z-40{z-index:40}.z-50{z-index:50}.mx-space-xs{margin-left:0.25rem;margin-right:0.25rem}.mb-space-lg{margin-bottom:1rem}.mb-space-md{margin-bottom:0.75rem}.mb-space-xs{margin-bottom:0.25rem}.ml-1{margin-left:0.25rem}.ml-2{margin-left:0.5rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.mt-2{margin-top:0.5rem}.mt-space-lg{margin-top:1rem}.mt-space-md{margin-top:0.75rem}.mt-space-xs{margin-top:0.25rem}.flex{display:flex}.grid{display:grid}.h-1\.5{height:0.375rem}.h-10{height:2.5rem}.h-11{height:2.75rem}.h-16{height:4rem}.h-2{height:0.5rem}.h-3{height:0.75rem}.h-4{height:1rem}.h-5{height:1.25rem}.h-7{height:1.75rem}.h-8{height:2rem}.h-9{height:2.25rem}.h-\[260px\]{height:260px}.h-\[2px\]{height:2px}.h-\[360px\]{height:360px}.h-full{height:100%}.min-h-screen{min-height:100vh}.w-1\.5{width:0.375rem}.w-16{width:4rem}.w-2{width:0.5rem}.w-4{width:1rem}.w-60{width:15rem}.w-7{width:1.75rem}.w-8{width:2rem}.w-9{width:2.25rem}.w-\[1px\]{width:1px}.w-\[38\%\]{width:38%}.w-\[380px\]{width:380px}.w-\[46px\]{width:46px}.w-\[720px\]{width:720px}.w-full{width:100%}.min-w-0{min-width:0px}.max-w-\[420px\]{max-width:420px}.max-w-\[540px\]{max-width:540px}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.-translate-x-1\/2{--tw-translate-x:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.scale-125{--tw-scale-x:1.25;--tw-scale-y:1.25;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}@keyframes pulse{50%{opacity:.5}}.animate-pulse{animation:pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite}.cursor-default{cursor:default}.cursor-pointer{cursor:pointer}.select-none{-webkit-user-select:none;user-select:none}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1{gap:0.25rem}.gap-1\.5{gap:0.375rem}.gap-space-md{gap:0.75rem}.gap-space-sm{gap:0.5rem}.gap-space-xs{gap:0.25rem}.gap-x-3{column-gap:0.75rem}.gap-x-4{column-gap:1rem}.gap-y-1{row-gap:0.25rem}.overflow-hidden{overflow:hidden}.rounded{border-radius:0.125rem}.rounded-full{border-radius:0.75rem}.rounded-lg{border-radius:0.25rem}.rounded-xl{border-radius:0.5rem}.bg-on-primary-fixed\/15{background-color:rgb(0 31 37 / 0.15)}.bg-primary-container{--tw-bg-opacity:1;background-color:rgb(34 225 255 / var(--tw-bg-opacity, 1))}.bg-primary-container\/10{background-color:rgb(34 225 255 / 0.1)}.bg-primary-container\/15{background-color:rgb(34 225 255 / 0.15)}.bg-primary-container\/20{background-color:rgb(34 225 255 / 0.2)}.bg-secondary{--tw-bg-opacity:1;background-color:rgb(143 255 181 / var(--tw-bg-opacity, 1))}.bg-secondary-container{--tw-bg-opacity:1;background-color:rgb(7 233 135 / var(--tw-bg-opacity, 1))}.bg-secondary-container\/10{background-color:rgb(7 233 135 / 0.1)}.bg-secondary\/5{background-color:rgb(143 255 181 / 0.05)}.bg-surface-container{--tw-bg-opacity:1;background-color:rgb(28 32 39 / var(--tw-bg-opacity, 1))}.bg-surface-container-high{--tw-bg-opacity:1;background-color:rgb(38 42 50 / var(--tw-bg-opacity, 1))}.bg-surface-container-highest{--tw-bg-opacity:1;background-color:rgb(49 53 61 / var(--tw-bg-opacity, 1))}.bg-surface-container-low{--tw-bg-opacity:1;background-color:rgb(24 28 35 / var(--tw-bg-opacity, 1))}.bg-surface-container-low\/50{background-color:rgb(24 28 35 / 0.5)}.bg-surface-container-low\/95{background-color:rgb(24 28 35 / 0.95)}.bg-surface-container-lowest{--tw-bg-opacity:1;background-color:rgb(10 14 21 / var(--tw-bg-opacity, 1))}.bg-surface-container-lowest\/60{background-color:rgb(10 14 21 / 0.6)}.bg-surface-container-lowest\/80{background-color:rgb(10 14 21 / 0.8)}.bg-surface-container-lowest\/90{background-color:rgb(10 14 21 / 0.9)}.bg-surface-container\/60{background-color:rgb(28 32 39 / 0.6)}.bg-transparent{background-color:transparent}.bg-gradient-to-r{background-image:linear-gradient(to right, var(--tw-gradient-stops))}.from-transparent{--tw-gradient-from:transparent var(--tw-gradient-from-position);--tw-gradient-to:rgb(0 0 0 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.via-primary-container{--tw-gradient-to:rgb(34 225 255 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #22e1ff var(--tw-gradient-via-position), var(--tw-gradient-to)}.to-transparent{--tw-gradient-to:transparent var(--tw-gradient-to-position)}.p-space-md{padding:0.75rem}.p-space-sm{padding:0.5rem}.p-space-xl{padding:1.5rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-space-lg{padding-left:1rem;padding-right:1rem}.px-space-md{padding-left:0.75rem;padding-right:0.75rem}.px-space-xs{padding-left:0.25rem;padding-right:0.25rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-space-lg{padding-top:1rem;padding-bottom:1rem}.py-space-sm{padding-top:0.5rem;padding-bottom:0.5rem}.py-space-xl{padding-top:1.5rem;padding-bottom:1.5rem}.py-space-xs{padding-top:0.25rem;padding-bottom:0.25rem}.pb-space-xs{padding-bottom:0.25rem}.pl-3{padding-left:0.75rem}.pl-60{padding-left:15rem}.pl-space-md{padding-left:0.75rem}.pr-0{padding-right:0px}.pr-2{padding-right:0.5rem}.pt-10{padding-top:2.5rem}.pt-2{padding-top:0.5rem}.pt-space-md{padding-top:0.75rem}.text-center{text-align:center}.font-body-md{font-family:Inter}.font-body-sm{font-family:Inter}.font-headline-lg{font-family:Inter}.font-headline-sm{font-family:Inter}.font-label-md{font-family:JetBrains Mono}.font-label-sm{font-family:JetBrains Mono}.font-label-xs{font-family:JetBrains Mono}.font-mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}.text-\[10px\]{font-size:10px}.text-\[12px\]{font-size:12px}.text-\[14px\]{font-size:14px}.text-\[16px\]{font-size:16px}.text-\[18px\]{font-size:18px}.text-\[20px\]{font-size:20px}.text-\[32px\]{font-size:32px}.text-body-md{font-size:13px;line-height:18px;letter-spacing:0em;font-weight:400}.text-body-sm{font-size:12px;line-height:16px;letter-spacing:0em;font-weight:400}.text-headline-lg{font-size:24px;line-height:32px;letter-spacing:-0.02em;font-weight:600}.text-headline-sm{font-size:15px;line-height:20px;letter-spacing:-0.01em;font-weight:600}.text-label-md{font-size:12px;line-height:16px;letter-spacing:0.02em;font-weight:500}.text-label-sm{font-size:11px;line-height:14px;letter-spacing:0.04em;font-weight:500}.text-label-xs{font-size:10px;line-height:12px;letter-spacing:0.05em;font-weight:500}.font-medium{font-weight:500}.font-semibold{font-weight:600}.leading-none{line-height:1}.leading-relaxed{line-height:1.625}.leading-snug{line-height:1.375}.leading-tight{line-height:1.25}.tracking-tight{letter-spacing:-0.025em}.tracking-wide{letter-spacing:0.025em}.text-error{--tw-text-opacity:1;color:rgb(255 180 171 / var(--tw-text-opacity, 1))}.text-on-primary-fixed{--tw-text-opacity:1;color:rgb(0 31 37 / var(--tw-text-opacity, 1))}.text-on-secondary-container{--tw-text-opacity:1;color:rgb(0 100 54 / var(--tw-text-opacity, 1))}.text-on-surface{--tw-text-opacity:1;color:rgb(223 226 237 / var(--tw-text-opacity, 1))}.text-on-surface-variant{--tw-text-opacity:1;color:rgb(186 201 205 / var(--tw-text-opacity, 1))}.text-on-surface-variant\/80{color:rgb(186 201 205 / 0.8)}.text-primary{--tw-text-opacity:1;color:rgb(191 243 255 / var(--tw-text-opacity, 1))}.text-primary-container{--tw-text-opacity:1;color:rgb(34 225 255 / var(--tw-text-opacity, 1))}.text-secondary{--tw-text-opacity:1;color:rgb(143 255 181 / var(--tw-text-opacity, 1))}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.opacity-40{opacity:0.4}.opacity-45{opacity:0.45}.opacity-70{opacity:0.7}.opacity-80{opacity:0.8}.shadow-\[0_0_10px_rgba\(7\2c 233\2c 135\2c 0\.8\)\]{--tw-shadow:0 0 10px rgba(7,233,135,0.8);--tw-shadow-colored:0 0 10px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_16px_-2px_rgba\(34\2c 225\2c 255\2c 0\.25\)\]{--tw-shadow:0 0 16px -2px rgba(34,225,255,0.25);--tw-shadow-colored:0 0 16px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_24px_rgba\(34\2c 225\2c 255\2c 0\.35\)\]{--tw-shadow:0 0 24px rgba(34,225,255,0.35);--tw-shadow-colored:0 0 24px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_6px_rgba\(143\2c 255\2c 181\2c 0\.8\)\]{--tw-shadow:0 0 6px rgba(143,255,181,0.8);--tw-shadow-colored:0 0 6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_6px_rgba\(143\2c 255\2c 181\2c 0\.9\)\]{--tw-shadow:0 0 6px rgba(143,255,181,0.9);--tw-shadow-colored:0 0 6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_8px_rgba\(143\2c 255\2c 181\2c 0\.8\)\]{--tw-shadow:0 0 8px rgba(143,255,181,0.8);--tw-shadow-colored:0 0 8px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_1px_8px_rgba\(0\2c 0\2c 0\2c 0\.04\)\]{--tw-shadow:0 1px 8px rgba(0,0,0,0.04);--tw-shadow-colored:0 1px 8px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_20px_50px_-15px_rgba\(0\2c 0\2c 0\2c 0\.8\)\2c 0_0_30px_rgba\(34\2c 225\2c 255\2c 0\.06\)\]{--tw-shadow:0 20px 50px -15px rgba(0,0,0,0.8),0 0 30px rgba(34,225,255,0.06);--tw-shadow-colored:0 20px 50px -15px var(--tw-shadow-color), 0 0 30px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_4px_24px_rgba\(34\2c 225\2c 255\2c 0\.25\)\]{--tw-shadow:0 4px 24px rgba(34,225,255,0.25);--tw-shadow-colored:0 4px 24px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.blur-\[100px\]{--tw-blur:blur(100px);filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.blur-\[130px\]{--tw-blur:blur(130px);filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.blur-xl{--tw-blur:blur(24px);filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.backdrop-blur-2xl{--tw-backdrop-blur:blur(40px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.backdrop-blur-md{--tw-backdrop-blur:blur(12px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.backdrop-blur-xl{--tw-backdrop-blur:blur(24px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-colors{transition-property:color, background-color, border-color, fill, stroke, -webkit-text-decoration-color;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, -webkit-text-decoration-color;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-opacity{transition-property:opacity;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-transform{transition-property:transform;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.placeholder\:text-on-surface-variant\/40::placeholder{color:rgb(186 201 205 / 0.4)}.after\:absolute::after{content:var(--tw-content);position:absolute}.after\:left-\[2px\]::after{content:var(--tw-content);left:2px}.after\:top-\[2px\]::after{content:var(--tw-content);top:2px}.after\:h-4::after{content:var(--tw-content);height:1rem}.after\:w-4::after{content:var(--tw-content);width:1rem}.after\:rounded-full::after{content:var(--tw-content);border-radius:0.75rem}.after\:bg-on-surface::after{content:var(--tw-content);--tw-bg-opacity:1;background-color:rgb(223 226 237 / var(--tw-bg-opacity, 1))}.after\:transition-all::after{content:var(--tw-content);transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.after\:content-\[\'\'\]::after{--tw-content:'';content:var(--tw-content)}.focus-within\:shadow-\[0_0_20px_rgba\(34\2c 225\2c 255\2c 0\.25\)\]:focus-within{--tw-shadow:0 0 20px rgba(34,225,255,0.25);--tw-shadow-colored:0 0 20px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.hover\:bg-\[\#E81123\]:hover{--tw-bg-opacity:1;background-color:rgb(232 17 35 / var(--tw-bg-opacity, 1))}.hover\:bg-surface-container:hover{--tw-bg-opacity:1;background-color:rgb(28 32 39 / var(--tw-bg-opacity, 1))}.hover\:bg-surface-container-high:hover{--tw-bg-opacity:1;background-color:rgb(38 42 50 / var(--tw-bg-opacity, 1))}.hover\:text-on-surface:hover{--tw-text-opacity:1;color:rgb(223 226 237 / var(--tw-text-opacity, 1))}.hover\:text-primary:hover{--tw-text-opacity:1;color:rgb(191 243 255 / var(--tw-text-opacity, 1))}.hover\:text-white:hover{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.hover\:opacity-75:hover{opacity:0.75}.hover\:shadow-\[0_0_32px_rgba\(34\2c 225\2c 255\2c 0\.5\)\]:hover{--tw-shadow:0 0 32px rgba(34,225,255,0.5);--tw-shadow-colored:0 0 32px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.active\:scale-\[0\.98\]:active{--tw-scale-x:0.98;--tw-scale-y:0.98;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.group:focus-within .group-focus-within\:text-primary{--tw-text-opacity:1;color:rgb(191 243 255 / var(--tw-text-opacity, 1))}.group:hover .group-hover\:scale-110{--tw-scale-x:1.1;--tw-scale-y:1.1;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.group:hover .group-hover\:opacity-100{opacity:1}.peer:checked ~ .peer-checked\:bg-secondary-container{--tw-bg-opacity:1;background-color:rgb(7 233 135 / var(--tw-bg-opacity, 1))}.peer:checked ~ .peer-checked\:after\:translate-x-full::after{content:var(--tw-content);--tw-translate-x:100%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.peer:checked ~ .peer-checked\:after\:border-surface-container-lowest::after{content:var(--tw-content);--tw-border-opacity:1;border-color:rgb(10 14 21 / var(--tw-border-opacity, 1))}.peer:focus ~ .peer-focus\:outline-none{outline:2px solid transparent;outline-offset:2px}
+</style>
+</head><body class="bg-surface-container-lowest text-on-surface antialiased select-none"><header class="fixed top-0 left-0 right-0 h-10 bg-surface-container-lowest/90 backdrop-blur-xl z-50 flex items-center justify-between pl-space-md pr-0 shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="flex items-center gap-space-sm flex-1 h-full cursor-default"><svg class="ms-svg text-primary text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="font-label-sm text-label-sm text-on-surface tracking-wide">TeleVault v1.4.0 — Cofre Criptografado</span><div class="h-3 w-[1px] bg-surface-container-highest mx-space-xs"></div><div class="flex items-center gap-space-xs px-space-xs py-0.5 rounded-full bg-secondary-container/10"><span class="w-1.5 h-1.5 rounded-full bg-secondary shadow-[0_0_8px_rgba(143,255,181,0.8)]"></span><span class="font-label-xs text-label-xs text-secondary">TELEGRAM MTPROTO ATIVO</span></div></div><div class="flex items-center h-full"><button aria-label="Minimizar" class="w-[46px] h-10 flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors"><svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button><button aria-label="Maximizar" class="w-[46px] h-10 flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors"><svg class="ms-svg text-[14px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="1"/></svg></button><button aria-label="Fechar" class="w-[46px] h-10 flex items-center justify-center text-on-surface-variant hover:bg-[#E81123] hover:text-white transition-colors"><svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></header><aside class="fixed left-0 top-10 bottom-0 w-60 bg-surface-container-low/95 backdrop-blur-2xl z-40 flex flex-col justify-between p-space-md"><div class="flex flex-col gap-space-md"><div class="flex items-center gap-space-md px-space-xs py-space-xs"><div class="w-9 h-9 rounded-xl bg-surface-container flex items-center justify-center text-primary shadow-[0_0_16px_-2px_rgba(34,225,255,0.25)]"><svg class="ms-svg text-[20px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V6l8-4z"/><path d="M12 8v8M8 12h8"/></svg></div><div class="flex flex-col"><span class="font-headline-sm text-headline-sm text-on-surface leading-tight">TeleVault</span><span class="font-label-xs text-label-xs text-on-surface-variant">Cofre criptografado</span></div></div><nav class="flex flex-col gap-space-xs" data-active-classes="bg-surface-container text-primary font-bold shadow-[inset_2px_0_0_0_#22e1ff]"><a class="group flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="unidade" href="#"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14h18"/><circle cx="7" cy="16.5" r="0.8" fill="currentColor"/></svg><span class="font-body-md text-body-md">Unidade</span></div><span class="font-label-xs text-label-xs opacity-40 group-hover:opacity-100">⌘1</span></a><a class="group flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="sincronizar" href="#"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5M20 20v-4h-4"/></svg><span class="font-body-md text-body-md">Sincronizar</span></div><span class="font-label-xs text-label-xs opacity-40 group-hover:opacity-100">⌘2</span></a><a class="group flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="opcoes" href="#"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="#0f141b"/><circle cx="15" cy="12" r="2" fill="#0f141b"/><circle cx="11" cy="18" r="2" fill="#0f141b"/></svg><span class="font-body-md text-body-md">Opções</span></div><span class="font-label-xs text-label-xs opacity-40 group-hover:opacity-100">⌘3</span></a><a class="group flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="registro" href="#"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg><span class="font-body-md text-body-md">Registro</span></div><span class="font-label-xs text-label-xs opacity-40 group-hover:opacity-100">⌘4</span></a></nav></div><div class="flex flex-col gap-space-sm pt-space-md"><div class="flex items-center justify-between p-space-sm rounded-lg bg-surface-container-lowest/80 backdrop-blur-md"><div class="flex items-center gap-space-sm"><div class="relative w-7 h-7 rounded-full bg-surface-container-highest flex items-center justify-center text-primary"><svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6"/></svg><span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-secondary shadow-[0_0_6px_rgba(143,255,181,0.9)]"></span></div><div class="flex flex-col"><span class="font-label-sm text-label-sm text-on-surface font-medium leading-none">@baggute</span><span class="font-label-xs text-label-xs text-secondary leading-none mt-1">Conectado</span></div></div><svg class="ms-svg text-on-surface-variant text-[16px] hover:text-on-surface cursor-pointer" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="6" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="18" r="1.3" fill="currentColor"/></svg></div><div class="px-space-xs flex items-center justify-between"><span class="font-label-xs text-label-xs text-on-surface-variant">Armazenamento cifrado local</span><svg class="ms-svg text-primary text-[12px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V6l8-4z"/><path d="M9 12l2 2 4-4"/></svg></div></div></aside><div class="pl-60"><main class="relative pt-10 min-h-screen bg-surface-container-lowest w-full px-space-lg py-space-lg flex flex-col"><div class="flex flex-col w-full">
+<div class="relative w-full flex flex-col items-center justify-center py-space-xl overflow-hidden">
+<!-- Ambient Cryptographic Grid Glow -->
+<div class="absolute -top-32 left-1/2 -translate-x-1/2 w-[720px] h-[360px] bg-primary-container/10 blur-[130px] pointer-events-none rounded-full"></div>
+<div class="absolute top-48 right-1/4 w-[380px] h-[260px] bg-secondary/5 blur-[100px] pointer-events-none rounded-full"></div>
+<!-- Centered Unlock Cryptographic Card -->
+<div class="relative w-full max-w-[540px] flex flex-col bg-surface-container-low shadow-[0_20px_50px_-15px_rgba(0,0,0,0.8),0_0_30px_rgba(34,225,255,0.06)] rounded-xl overflow-hidden p-space-xl">
+<!-- Top Subtle Cyan Edge Glow -->
+<div class="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-primary-container to-transparent opacity-80"></div>
+<!-- Security Emblem Header -->
+<div class="flex flex-col items-center text-center mb-space-lg relative">
+<div class="relative flex items-center justify-center mb-space-md">
+<div class="absolute inset-0 bg-primary-container/20 rounded-full blur-xl scale-125 animate-pulse"></div>
+<div class="relative w-16 h-16 rounded-xl bg-surface-container-high flex items-center justify-center text-primary-container shadow-[0_4px_24px_rgba(34,225,255,0.25)]">
+<svg class="ms-svg text-[32px]" style="font-variation-settings: &#39;FILL&#39; 1;" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V6l8-4z"/><path d="M12 8v8M8 12h8"/></svg>
+<!-- Micro Emerald Tag Indicator -->
+<span class="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-secondary-container flex items-center justify-center shadow-[0_0_10px_rgba(7,233,135,0.8)]">
+<svg class="ms-svg text-[10px] text-on-secondary-container" style="font-variation-settings: &#39;FILL&#39; 1;" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>
+</span>
+</div>
+</div>
+<h1 class="font-headline-lg text-headline-lg text-on-surface tracking-tight">Desbloquear cofre</h1>
+<p class="font-body-md text-body-md text-on-surface-variant max-w-[420px] mt-space-xs leading-relaxed">
+          Insira sua chave de autenticação para derivar as credenciais AES-256-GCM e montar a unidade virtual segura.
+        </p>
+</div>
+<!-- Telegram Secure Handshake Pill/Banner -->
+<div class="relative flex items-start gap-space-md p-space-md rounded-lg bg-surface-container-lowest/90 mb-space-lg">
+<div class="w-8 h-8 rounded-lg bg-primary-container/15 flex items-center justify-center text-primary shrink-0 mt-0.5">
+<svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 16 7a4.5 4.5 0 0 1 2 8.5"/><path d="M9 17a3 3 0 0 1 5.2-2M15 13v2.5h-2.5M15 17a3 3 0 0 1-5.2 2M9 21v-2.5h2.5"/></svg>
+</div>
+<div class="flex flex-col min-w-0 flex-1">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-primary font-semibold tracking-wide">CANAL TELEGRAM SINCRONIZADO</span>
+<span class="flex items-center gap-1 font-label-xs text-label-xs text-secondary">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary shadow-[0_0_6px_rgba(143,255,181,0.9)]"></span>
+              MTProto v2.0
+            </span>
+</div>
+<p class="font-body-sm text-body-sm text-on-surface mt-1">
+            Há um índice remoto cifrado no Telegram aguardando desbloqueio com a senha mestra.
+          </p>
+<div class="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 pt-2 bg-surface-container/60 rounded px-2 py-1 font-label-xs text-label-xs text-on-surface-variant">
+<span>Canal: <strong class="text-on-surface">@tele_vault_sec</strong></span>
+<span>·</span>
+<span>Chunks: <strong class="text-on-surface">142 itens</strong></span>
+<span>·</span>
+<span>Cifra: <strong class="text-secondary">ChaCha20-Poly1305</strong></span>
+</div>
+</div>
+</div>
+<!-- Form Interaction -->
+<form class="flex flex-col gap-space-md" onsubmit="event.preventDefault(); triggerUnlock();">
+<div class="flex flex-col gap-space-xs">
+<div class="flex items-center justify-between">
+<label class="font-label-sm text-label-sm text-on-surface flex items-center gap-1.5" for="master-pwd">
+<svg class="ms-svg text-[14px] text-primary" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="12" r="3.5"/><path d="M11 12h10M18 12v3M21 12v2"/></svg>
+              Senha mestra do cofre
+            </label>
+<span class="font-label-xs text-label-xs text-secondary flex items-center gap-1 bg-surface-container px-2 py-0.5 rounded">
+<svg class="ms-svg text-[12px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V6l8-4z"/></svg>
+              Força: 256 bits PBKDF2
+            </span>
+</div>
+<!-- Password Field with Native Focus Cyan Aura -->
+<div class="relative flex items-center rounded-lg bg-surface-container-lowest transition-all group focus-within:shadow-[0_0_20px_rgba(34,225,255,0.25)]">
+<svg class="ms-svg text-[18px] text-on-surface-variant pl-3 pr-2 select-none group-focus-within:text-primary transition-colors" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18M6 8v5M3.8 9.2l4.4 2.6M8.2 9.2l-4.4 2.6M12 8v5M9.8 9.2l4.4 2.6M14.2 9.2l-4.4 2.6M18 8v5M15.8 9.2l4.4 2.6M20.2 9.2l-4.4 2.6"/></svg>
+<input autocomplete="current-password" class="w-full bg-transparent py-2.5 text-on-surface font-label-md text-label-md placeholder:text-on-surface-variant/40 focus:outline-none" id="master-pwd" placeholder="Digite sua senha de cifragem" type="password" value="VaultKeySecurePassPhrase2025#">
+<button aria-label="Alternar visibilidade da senha" class="px-3 text-on-surface-variant hover:text-primary transition-colors flex items-center" id="toggle-pwd-btn" onclick="togglePasswordVisibility()" type="button">
+<svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+</button>
+</div>
+</div>
+<!-- Options: Windows DPAPI Switch & Biometrics -->
+<div class="flex items-center justify-between py-1">
+<label class="flex items-center gap-space-sm cursor-pointer select-none">
+<input checked class="sr-only peer" id="dpapi-switch" type="checkbox">
+<div class="w-9 h-5 bg-surface-container-highest peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-surface-container-lowest after:content-[&#39;&#39;] after:absolute after:top-[2px] after:left-[2px] after:bg-on-surface after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-secondary-container"></div>
+<div class="flex flex-col">
+<span class="font-body-md text-body-md text-on-surface leading-snug">Lembrar neste computador (Windows DPAPI)</span>
+<span class="font-label-xs text-label-xs text-on-surface-variant">Criptografado pelo TPM 2.0 / Windows Hello</span>
+</div>
+</label>
+<svg class="ms-svg text-primary text-[20px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11v4M9 10a3 3 0 0 1 6 0v3a5 5 0 0 1-1 3M6 12a6 6 0 0 1 12 0v2"/><path d="M4 10a8 8 0 0 1 16 0"/></svg>
+</div>
+<!-- Action Buttons -->
+<div class="flex flex-col gap-space-sm mt-space-xs">
+<button class="group relative w-full h-11 bg-primary-container text-on-primary-fixed font-headline-sm text-headline-sm rounded-lg flex items-center justify-center gap-space-sm shadow-[0_0_24px_rgba(34,225,255,0.35)] hover:shadow-[0_0_32px_rgba(34,225,255,0.5)] active:scale-[0.98] transition-all overflow-hidden" id="unlock-submit" type="submit">
+<svg class="ms-svg text-[20px] transition-transform group-hover:scale-110" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></svg>
+<span>Desbloquear cofre</span>
+<div class="ml-2 flex items-center bg-on-primary-fixed/15 px-2 py-0.5 rounded font-label-xs text-label-xs">
+<span>↵ Enter</span>
+</div>
+</button>
+<button class="w-full h-9 bg-surface-container text-on-surface hover:text-primary font-body-md text-body-md rounded-lg flex items-center justify-center gap-space-sm hover:bg-surface-container-high transition-all" onclick="triggerKeyFileDialog()" type="button">
+<svg class="ms-svg text-[16px] text-on-surface-variant" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6z"/><path d="M14 3v6h6M12 17v-5m0 0l-2.5 2.5M12 12l2.5 2.5"/></svg>
+<span>Importar arquivo de chave (.tvkey)</span>
+<span class="font-label-xs text-label-xs text-on-surface-variant ml-1 opacity-70">⌘O</span>
+</button>
+</div>
+</form>
+<!-- Card Security Badges Footer -->
+<div class="flex items-center justify-between pt-space-md mt-space-md bg-surface-container-lowest/60 rounded-lg px-space-md">
+<div class="flex items-center gap-1.5 font-label-xs text-label-xs text-on-surface-variant">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>
+<span>Zero-Knowledge</span>
+</div>
+<div class="flex items-center gap-1.5 font-label-xs text-label-xs text-on-surface-variant">
+<svg class="ms-svg text-[12px] text-primary" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/></svg>
+<span>Argon2id KDF</span>
+</div>
+<div class="flex items-center gap-1.5 font-label-xs text-label-xs text-on-surface-variant">
+<svg class="ms-svg text-[12px] text-on-surface-variant" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M9 2h6"/></svg>
+<span>Auto-bloqueio: 15 min</span>
+</div>
+</div>
+</div>
+<!-- Ghosted / Preview Panel of the Locked Virtual Drive -->
+<div class="relative w-full max-w-[540px] mt-space-md bg-surface-container-low/50 backdrop-blur-md rounded-xl p-space-md opacity-45 hover:opacity-75 transition-opacity">
+<div class="flex items-center justify-between pb-space-xs mb-space-xs">
+<div class="flex items-center gap-space-sm">
+<svg class="ms-svg text-primary text-[20px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-5.5-6-10a6 6 0 1 1 12 0c0 4.5-6 10-6 10z"/><path d="M12 7v4M12 14h.01"/></svg>
+<div class="flex flex-col">
+<span class="font-label-sm text-label-sm text-on-surface font-semibold">Unidade T:\ (TeleVault) aguardando montagem</span>
+<span class="font-label-xs text-label-xs text-on-surface-variant">Driver WinFsp v2.0 · Sistema de Arquivos Virtual Cifrado</span>
+</div>
+</div>
+<div class="flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container font-label-xs text-label-xs text-error">
+<svg class="ms-svg text-[12px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+<span>BLOQUEADA</span>
+</div>
+</div>
+<!-- Capacity & Transferred Mock Metric Bars -->
+<div class="grid grid-cols-2 gap-space-md pt-2">
+<div class="flex flex-col gap-1">
+<div class="flex justify-between font-label-xs text-label-xs text-on-surface-variant">
+<span>Uso de Nuvem (Telegram)</span>
+<span>42.8 GB / Ilimitado</span>
+</div>
+<div class="w-full h-1.5 bg-surface-container-highest rounded-full overflow-hidden">
+<div class="h-full bg-primary-container rounded-full w-[38%]"></div>
+</div>
+</div>
+<div class="flex flex-col gap-1">
+<div class="flex justify-between font-label-xs text-label-xs text-on-surface-variant">
+<span>Integridade SHA-256</span>
+<span class="text-secondary">100% Verificado</span>
+</div>
+<div class="w-full h-1.5 bg-surface-container-highest rounded-full overflow-hidden">
+<div class="h-full bg-secondary rounded-full w-full"></div>
+</div>
+</div>
+</div>
+</div>
+<!-- Bottom Native Diagnostic Status Strip -->
+<div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 mt-space-lg text-center font-label-xs text-label-xs text-on-surface-variant/80">
+<div class="flex items-center gap-1.5">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary shadow-[0_0_6px_rgba(143,255,181,0.8)]"></span>
+<span>MTProto Socket: Ativo</span>
+</div>
+<span>•</span>
+<div class="flex items-center gap-1.5">
+<svg class="ms-svg text-[12px] text-primary" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+<span>Sessão segura TLS 1.3</span>
+</div>
+<span>•</span>
+<span>ID do Cliente: <strong class="text-on-surface font-mono">TV-WIN-8910F</strong></span>
+<span>•</span>
+<span class="text-secondary">Telegram DC4 (Amsterdam)</span>
+</div>
+</div>
+</div>
+<script>
+  function togglePasswordVisibility() {
+    const pwdInput = document.getElementById('master-pwd');
+    const pwdIcon = document.getElementById('pwd-icon');
+    if (!pwdInput || !pwdIcon) return;
+
+    if (pwdInput.type === 'password') {
+      pwdInput.type = 'text';
+      pwdIcon.textContent = 'visibility_off';
+    } else {
+      pwdInput.type = 'password';
+      pwdIcon.textContent = 'visibility';
+    }
+  }
+
+  function triggerUnlock() {
+    const btn = document.getElementById('unlock-submit');
+    if (!btn) return;
+
+    const originalText = btn.innerHTML;
+    btn.innerHTML = `
+      <svg class="animate-spin -ml-1 mr-2 h-4 w-4 text-on-primary-fixed" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+      </svg>
+      <span>Derivando chaves Argon2id...</span>
+    `;
+    btn.disabled = true;
+
+    setTimeout(() => {
+      btn.innerHTML = `
+        <svg class="ms-svg text-[20px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>
+        <span>Cofre montado em T:\\</span>
+      `;
+      btn.classList.remove('bg-primary-container', 'text-on-primary-fixed');
+      btn.classList.add('bg-secondary-container', 'text-on-secondary-container');
+      setTimeout(() => {
+        window.location.href = '../01904967f2ac4bc1b6baad9b1647f588/index.html';
+      }, 600);
+    }, 1200);
+  }
+
+  function triggerKeyFileDialog() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.tvkey,.key';
+    input.onchange = (e) => {
+      const file = e.target.files[0];
+      if (file) {
+        alert('Chave criptográfica importada com sucesso: ' + file.name);
+      }
+    };
+    input.click();
+  }
+</script></main></div></body></html>

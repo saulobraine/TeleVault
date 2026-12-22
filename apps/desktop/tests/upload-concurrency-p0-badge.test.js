@@ -81,7 +81,7 @@ test('badge: 2 ativos (!queued) + 18 queued renderiza separados e nunca soma 20'
     telemetry: { pendingSyncCount: 18, queuedUploads: 18, transferSpeedBps: 0 },
     mounted: { letter: 'T' },
   };
-  view._renderHeaderCounts(state, uploads, [], uploads, [], []);
+  view._renderHeaderCounts(state, uploads, [], uploads, [], [], []);
   const badge = byId('ftUploads').textContent;
   assert.equal(badge, 'Uploads (2 ativos · 18 na fila)');
   assert.equal(byId('kpiTransfQueued').textContent, '18', 'KPI queued separado');

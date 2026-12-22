@@ -60,6 +60,7 @@ interface DriveSyncPreview {
   hydrate: boolean;
   eligibleItems: number;
   eligibleBytes: number;
+  blockedByConflicts: boolean;
   plan: { items: DriveSyncPlanItem[]; indexRevision: number };
 }
 interface DriveSyncJobItem {
@@ -107,6 +108,7 @@ interface TeleVaultRendererApi {
   stopReconnect(): unknown;
   abrirUnidade(): void;
   openGithubProfile(): Promise<ApiEnvelope<{ opened: boolean }>>;
+  openTelegramTwoStepHelp(): Promise<ApiEnvelope<{ opened: boolean }>>;
   openDriveFile?(path: string): Promise<ApiEnvelope<{ ok: boolean }>>;
   openDriveFolder?(path: string): Promise<ApiEnvelope<{ ok: boolean }>>;
   limparPrevias?(): Promise<ApiEnvelope<unknown>>;

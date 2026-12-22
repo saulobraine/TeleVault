@@ -1,0 +1,3786 @@
+{
+  "screen": "auditoria",
+  "totalControls": 35,
+  "byRole": {
+    "primaria": 7,
+    "secundaria": 19,
+    "terciaria": 7,
+    "destrutiva": 2
+  },
+  "summary": {
+    "specificationStatus": {
+      "confirmed": 26,
+      "partial": 1,
+      "inferred": 0,
+      "unknown": 0,
+      "conflict": 8
+    },
+    "totalTestCases": 35,
+    "testCasesByAutomationStatus": {
+      "ready": 35,
+      "blocked": 0,
+      "manual": 0,
+      "not-applicable": 0
+    }
+  },
+  "controls": [
+    {
+      "id": "button-1",
+      "label": "Atualização v1.5.0 disponível",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Atualização v1.5.0 disponível",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Exibir popover com detalhes e ações da atualização disponível na titlebar.",
+        "preconditions": [
+          "Aplicativo inicializado com status de atualização disponível ou visível na titlebar"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Alterna a visibilidade do popover de atualização e atualiza aria-expanded.",
+        "stateChanges": [
+          "aria-expanded alterna entre true/false",
+          "Popover de atualização alterna classe hidden"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Popover exibido com versão atual e disponível",
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Atualização v1.5.0 disponível",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-update-trigger]",
+          "recommendedAssertions": [
+            "Popover alterna visibilidade ao clicar",
+            "aria-expanded reflete estado aberto/fechado"
+          ],
+          "requiredMocks": [
+            "state.updateStatus"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão na titlebar abre popover [data-update-wrap]"
+        },
+        {
+          "source": "renderer/modules/updates-view.ts#UpdatesView._bindPopover",
+          "type": "PRODUCTION",
+          "description": "Trigger [data-update-trigger] alterna [data-update-popover] e aria-expanded"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "UpdatesView._bindPopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-1-tc1",
+          "title": "Alternar popover de atualização ao clicar no indicador da titlebar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "UpdateStatusState com atualização disponível"
+          ],
+          "steps": [
+            "Clicar em [data-update-trigger]"
+          ],
+          "expectedResults": [
+            "Popover fica visível e aria-expanded=\"true\""
+          ],
+          "assertions": [
+            "popover.classList.contains(\"hidden\") === false",
+            "trigger.getAttribute(\"aria-expanded\") === \"true\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-2",
+      "label": "Atualizar",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Atualizar",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Iniciar verificação/download da atualização disponível a partir do popover.",
+        "preconditions": [
+          "Popover de atualização aberto",
+          "Estado de atualização permite verificação/download"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Executa checkForUpdates, atualiza a apresentação conforme o status real (checking, downloaded, error ou disabled) e exibe feedback; a instalação só ocorre em ação separada quando o status é downloaded.",
+        "stateChanges": [
+          "updateStatus recebe o estado retornado pelo processo principal."
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": null,
+          "error": "Toast ou mensagem inline de erro na verificação",
+          "loading": "Verificando / Baixando atualização..."
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Requisição de release via electron-updater"
+        ],
+        "failureScenarios": [
+          "Falha de rede ou release indisponível (404)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Atualizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-update-start]",
+          "recommendedAssertions": [
+            "Chamada IPC checkForUpdates executada"
+          ],
+          "requiredMocks": [
+            "window.api.checkForUpdates"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão oculto \"Atualizar\" dentro do popover de atualização"
+        },
+        {
+          "source": "renderer/modules/updates-view.ts#UpdatesView._bindPopover",
+          "type": "PRODUCTION",
+          "description": "Elemento [data-update-start] invoca _checkUpdates() -> checkForUpdates"
+        }
+      ],
+      "ambiguities": [
+        "No protótipo o botão \"Atualizar\" simula progresso imediato de download; em produção [data-update-start] chama checkForUpdates."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "UpdatesView._checkUpdates",
+        "ipcChannel": "checkForUpdates"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-2-tc1",
+          "title": "Acionar verificação/download de atualização via IPC checkForUpdates",
+          "type": "integration",
+          "priority": "P2",
+          "preconditions": [
+            "Popover de atualização aberto"
+          ],
+          "steps": [
+            "Clicar em [data-update-start]"
+          ],
+          "expectedResults": [
+            "Canal IPC checkForUpdates invocado"
+          ],
+          "assertions": [
+            "ipc.checkForUpdates foi chamado uma vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/updates-view.ts",
+            "preload.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "UpdatesView._checkUpdates chama checkForUpdates e apresenta o status retornado; não simula progresso de download local. A instalação é uma ação separada via installUpdate quando o status fica downloaded.",
+        "resolvedAt": "2026-12-20T02:52:37.300Z"
+      }
+    },
+    {
+      "id": "button-3",
+      "label": "Depois",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Depois",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Adiar atualização fechando o popover de atualização.",
+        "preconditions": [
+          "Popover de atualização aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Fecha o popover sem iniciar instalação/download.",
+        "stateChanges": [
+          "Popover recebe classe hidden",
+          "aria-expanded volta para false"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Depois",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-update-close]",
+          "recommendedAssertions": [
+            "Popover fechado após clique"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Depois\" fecha o popover e redefine aria-expanded=\"false\""
+        },
+        {
+          "source": "renderer/modules/updates-view.ts#UpdatesView._closePopover",
+          "type": "PRODUCTION",
+          "description": "[data-update-close] fecha popover e redefine aria-expanded"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "UpdatesView._closePopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-3-tc1",
+          "title": "Fechar popover de atualização ao clicar em Depois",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Popover de atualização aberto"
+          ],
+          "steps": [
+            "Clicar em [data-update-close]"
+          ],
+          "expectedResults": [
+            "Popover oculto e aria-expanded=\"false\""
+          ],
+          "assertions": [
+            "popover.classList.contains(\"hidden\") === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-4",
+      "label": "Reiniciar agora",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Reiniciar agora",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Reiniciar o aplicativo e aplicar a atualização já baixada.",
+        "preconditions": [
+          "updateStatus.state === \"downloaded\""
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca o canal IPC installUpdate para reiniciar e instalar a nova versão.",
+        "stateChanges": [
+          "Aplicativo encerra e reinicia com nova versão"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Encerramento da sessão Electron atual e instalação do pacote"
+        ],
+        "failureScenarios": [
+          "Falha do instalador ou atualização não baixada"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Reiniciar agora",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-update-install]",
+          "recommendedAssertions": [
+            "Canal IPC installUpdate invocado"
+          ],
+          "requiredMocks": [
+            "window.api.installUpdate"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão oculto \"Reiniciar agora\" exibido após progresso de atualização"
+        },
+        {
+          "source": "renderer/modules/updates-view.ts#UpdatesView._bindPopover",
+          "type": "PRODUCTION",
+          "description": "[data-update-install] chama ipc.call(..., \"installUpdate\")"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "UpdatesView._bindPopover",
+        "ipcChannel": "installUpdate"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-4-tc1",
+          "title": "Invocar installUpdate ao clicar em Reiniciar agora",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Atualização em estado downloaded"
+          ],
+          "steps": [
+            "Clicar em [data-update-install]"
+          ],
+          "expectedResults": [
+            "Canal IPC installUpdate invocado"
+          ],
+          "assertions": [
+            "ipc.installUpdate foi chamado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/updates-view.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-5",
+      "label": "Minimizar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Minimizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Minimizar a janela principal do aplicativo.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca window.api.winMinimize() na barra de título customizada.",
+        "stateChanges": [
+          "Janela minimizada na barra de tarefas"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Execução de winMinimize no main process"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Minimizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnWinMin",
+          "recommendedAssertions": [
+            "window.api.winMinimize chamado ao clicar"
+          ],
+          "requiredMocks": [
+            "window.api.winMinimize"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de controle de janela aria-label=\"Minimizar\""
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._bindWindowControls",
+          "type": "PRODUCTION",
+          "description": "#btnWinMin.onclick chama _ipc.raw.winMinimize()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._bindWindowControls",
+        "ipcChannel": "winMinimize"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-5-tc1",
+          "title": "Acionar winMinimize ao clicar em Minimizar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela auditoria ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em #btnWinMin"
+          ],
+          "expectedResults": [
+            "IPC winMinimize invocado"
+          ],
+          "assertions": [
+            "raw.winMinimize chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-6",
+      "label": "Maximizar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Maximizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar entre maximizar e restaurar a janela principal.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca window.api.winMaximize() na barra de título customizada.",
+        "stateChanges": [
+          "body.win-maximized alterna conforme state.winMaximized"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Execução de winMaximize no main process"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Maximizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnWinMax",
+          "recommendedAssertions": [
+            "window.api.winMaximize chamado ao clicar"
+          ],
+          "requiredMocks": [
+            "window.api.winMaximize"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de controle de janela aria-label=\"Maximizar\""
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._bindWindowControls",
+          "type": "PRODUCTION",
+          "description": "#btnWinMax.onclick chama _ipc.raw.winMaximize()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._bindWindowControls",
+        "ipcChannel": "winMaximize"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-6-tc1",
+          "title": "Acionar winMaximize ao clicar em Maximizar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela auditoria ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em #btnWinMax"
+          ],
+          "expectedResults": [
+            "IPC winMaximize invocado"
+          ],
+          "assertions": [
+            "raw.winMaximize chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-7",
+      "label": "Fechar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Fechar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Fechar a janela principal do aplicativo.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca window.api.winClose() na barra de título customizada.",
+        "stateChanges": [
+          "Janela fechada ou enviada para bandeja conforme config"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Execução de winClose no main process"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Fechar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnWinClose",
+          "recommendedAssertions": [
+            "window.api.winClose chamado ao clicar"
+          ],
+          "requiredMocks": [
+            "window.api.winClose"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de controle de janela aria-label=\"Fechar\""
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._bindWindowControls",
+          "type": "PRODUCTION",
+          "description": "#btnWinClose.onclick chama _ipc.raw.winClose()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._bindWindowControls",
+        "ipcChannel": "winClose"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-7-tc1",
+          "title": "Acionar winClose ao clicar em Fechar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela auditoria ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em #btnWinClose"
+          ],
+          "expectedResults": [
+            "IPC winClose invocado"
+          ],
+          "assertions": [
+            "raw.winClose chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-8",
+      "label": "Unidade⌘1",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Unidade⌘1",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Unidade (status de montagem e cofre).",
+        "preconditions": [
+          "Usuário autenticado",
+          "Montagem não bloqueada em progresso"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl+1 / Cmd+1",
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Ativa item de navegação unidade e exibe #screenDrive.",
+        "stateChanges": [
+          "store.screen = \"unidade\"",
+          "Classe active aplicada ao item .nav[data-tela=\"unidade\"]"
+        ],
+        "navigation": "screenDrive",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Unidade",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".nav[data-tela=\"unidade\"]",
+          "recommendedAssertions": [
+            "Tela screenDrive visível",
+            "Atalho Ctrl+1 navega para unidade"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link de sidebar Unidade ⌘1"
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._navigateTo",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP[\"1\"] = \"unidade\" e .nav[data-tela=\"unidade\"]"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "auditoria-a-8-tc1",
+          "title": "Navegar para tela Unidade via clique ou Ctrl+1",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Clicar em .nav[data-tela=\"unidade\"]"
+          ],
+          "expectedResults": [
+            "store.screen === \"unidade\" e #screenDrive visível"
+          ],
+          "assertions": [
+            "screenDrive não possui classe hidden"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-9",
+      "label": "Arquivos no Drive⌘2",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Arquivos no Drive⌘2",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Arquivos (explorador do Drive).",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": [],
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção screenFiles; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
+        "stateChanges": [
+          "store.screen = \"arquivos\""
+        ],
+        "navigation": "screenFiles",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Arquivos",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".nav[data-tela=\"arquivos\"]",
+          "recommendedAssertions": [
+            "Tela screenFiles exibida e FilesView.refresh() chamado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item \"Arquivos no Drive\" exibe atalho ⌘2"
+        },
+        {
+          "source": "renderer/index.html#L110-L115",
+          "type": "PRODUCTION",
+          "description": "Botão .nav[data-tela=\"arquivos\"] tem rótulo \"Arquivos\" sem atalho ⌘2"
+        },
+        {
+          "source": "renderer/app.ts#CTRL_TAB_MAP",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP[\"2\"] aponta para \"sync\", não para \"arquivos\""
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo mostra rótulo \"Arquivos no Drive\" com atalho ⌘2, mas em produção o rótulo é \"Arquivos\" e Ctrl+2 navega para \"sync\"."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "auditoria-a-9-tc1",
+          "title": "Navegar para tela Arquivos ao clicar no item da sidebar",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Clicar em .nav[data-tela=\"arquivos\"]"
+          ],
+          "expectedResults": [
+            "store.screen === \"arquivos\" e #screenFiles visível"
+          ],
+          "assertions": [
+            "FilesView.refresh acionado"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "renderer/index.html"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.515Z"
+      }
+    },
+    {
+      "id": "a-10",
+      "label": "Transferências⌘3",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Transferências⌘3",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Transferências.",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": [],
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção screenTransfers; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
+        "stateChanges": [
+          "store.screen = \"transferencias\""
+        ],
+        "navigation": "screenTransfers",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Transferências",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".nav[data-tela=\"transferencias\"]",
+          "recommendedAssertions": [
+            "Tela screenTransfers visível ao clicar"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item \"Transferências\" exibe atalho ⌘3"
+        },
+        {
+          "source": "renderer/app.ts#CTRL_TAB_MAP",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP não possui entrada para tecla \"3\""
+        },
+        {
+          "source": "renderer/index.html#L116-L123",
+          "type": "PRODUCTION",
+          "description": "Botão .nav[data-tela=\"transferencias\"] não exibe badge .nav-kbd"
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo anuncia atalho ⌘3 para Transferências, mas produção não mapeia Ctrl+3 em CTRL_TAB_MAP."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "auditoria-a-10-tc1",
+          "title": "Navegar para tela Transferências ao clicar na sidebar",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Clicar em .nav[data-tela=\"transferencias\"]"
+          ],
+          "expectedResults": [
+            "store.screen === \"transferencias\" e #screenTransfers visível"
+          ],
+          "assertions": [
+            "screenTransfers exibida"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "renderer/index.html"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.515Z"
+      }
+    },
+    {
+      "id": "a-11",
+      "label": "Sincronizar⌘4",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Sincronizar⌘4",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Sincronizar e garantir carregamento da lista de conversas.",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": [
+            "Ctrl+2",
+            "Cmd+2"
+          ],
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção screenSync; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
+        "stateChanges": [
+          "store.screen = \"sync\""
+        ],
+        "navigation": "screenSync",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Sincronizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".nav[data-tela=\"sync\"]",
+          "recommendedAssertions": [
+            "Tela screenSync exibida e ensureChatsLoaded() executado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item \"Sincronizar\" exibe atalho ⌘4"
+        },
+        {
+          "source": "renderer/index.html#L124-L132",
+          "type": "PRODUCTION",
+          "description": "Botão .nav[data-tela=\"sync\"] exibe atalho ⌘2"
+        },
+        {
+          "source": "renderer/app.ts#CTRL_TAB_MAP",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP[\"2\"] === \"sync\"; CTRL_TAB_MAP[\"4\"] === \"registro\""
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo mostra ⌘4 para Sincronizar, enquanto produção usa ⌘2 (Ctrl+2)."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "auditoria-a-11-tc1",
+          "title": "Navegar para Sincronizar e carregar conversas",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Clicar em .nav[data-tela=\"sync\"]"
+          ],
+          "expectedResults": [
+            "store.screen === \"sync\" e ensureChatsLoaded() chamado"
+          ],
+          "assertions": [
+            "screenSync visível"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "renderer/modules/sync-view.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.515Z"
+      }
+    },
+    {
+      "id": "a-12",
+      "label": "Opções⌘5",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Opções⌘5",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Opções (no protótipo via sidebar; em produção movida para o menu de perfil).",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": [],
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "A tela Opções é aberta pela ação options no menu de perfil; não existe item Opções na sidebar de produção.",
+        "stateChanges": [
+          "No protótipo: navega para Opções; em produção: item não existe na sidebar"
+        ],
+        "navigation": "screenOptions",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Opções",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-profile-action=\"options\"]",
+          "recommendedAssertions": [
+            "Verificar divergência de navegação entre sidebar e popover de perfil"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Sidebar exibe link \"Opções ⌘5\""
+        },
+        {
+          "source": "renderer/app.ts#L189",
+          "type": "PRODUCTION",
+          "description": "Comentário explícito: \"Opções saiu da sidebar: acesso somente pelas configurações do usuário.\""
+        },
+        {
+          "source": "renderer/app.ts#CTRL_TAB_MAP",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP[\"5\"] aponta para \"auditoria\""
+        }
+      ],
+      "ambiguities": [
+        "Divergência estrutural protótipo vs produção: Opções foi removida da sidebar em produção (acessível apenas pelo menu do perfil) e ⌘5 foi reatribuído para Auditoria."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._runProfileAction",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "auditoria-a-12-tc1",
+          "title": "Confirmar que Ctrl+5 navega para Auditoria e Opções está apenas no popover do perfil",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Verificar ausência de .nav[data-tela=\"opcoes\"] na sidebar e presença de [data-profile-action=\"options\"]"
+          ],
+          "expectedResults": [
+            "Item Opções ausente na sidebar; acessível pelo menu do perfil"
+          ],
+          "assertions": [
+            "document.querySelector(\".nav[data-tela=opcoes]\") === null"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "renderer/index.html"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.515Z"
+      }
+    },
+    {
+      "id": "a-13",
+      "label": "Registro⌘6",
+      "tipo": "link",
+      "papel": "primária",
+      "acao": "Acionar Registro⌘6",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Registro.",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": [
+            "Ctrl+4",
+            "Cmd+4"
+          ],
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção screenLog; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
+        "stateChanges": [
+          "store.screen = \"registro\""
+        ],
+        "navigation": "screenLog",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Registro",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".nav[data-tela=\"registro\"]",
+          "recommendedAssertions": [
+            "Tela screenLog visível ao clicar ou usar Ctrl+4"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Sidebar exibe \"Registro ⌘6\""
+        },
+        {
+          "source": "renderer/index.html#L134-L140",
+          "type": "PRODUCTION",
+          "description": "Botão .nav[data-tela=\"registro\"] exibe atalho ⌘4"
+        },
+        {
+          "source": "renderer/app.ts#CTRL_TAB_MAP",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP[\"4\"] === \"registro\"; \"6\" não existe em CTRL_TAB_MAP"
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo mostra atalho ⌘6 para Registro, enquanto produção usa ⌘4.",
+        "No protótipo de Auditoria, o item Registro está marcado com aria-current=\"page\" porque a sidebar do protótipo não possui item Auditoria separado."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "auditoria-a-13-tc1",
+          "title": "Navegar para Registro via clique ou Ctrl+4",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Clicar em .nav[data-tela=\"registro\"]"
+          ],
+          "expectedResults": [
+            "store.screen === \"registro\" e #screenLog visível"
+          ],
+          "assertions": [
+            "screenLog exibida"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "renderer/index.html"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.515Z"
+      }
+    },
+    {
+      "id": "a-14",
+      "label": "Abrir Transferências",
+      "tipo": "link",
+      "papel": "primária",
+      "acao": "Acionar Abrir Transferências",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Exibir o resumo de throughput de upload e navegar para Transferências.",
+        "preconditions": [
+          "Pelo menos um upload ativo em state.activity"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Quando visível, o card de upload navega para a tela Transferências ao clicar ou pressionar Enter/Espaço; a velocidade agregada continua sendo atualizada.",
+        "stateChanges": [
+          "Navegação para a tela transferencias"
+        ],
+        "navigation": {
+          "targetScreen": "transferencias"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Abrir Transferências",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível; ativa com Enter ou Espaço"
+        },
+        "testability": {
+          "automationId": "#sidebarUploadCard",
+          "recommendedAssertions": [
+            "Card visível durante upload ativo",
+            "Clique e Enter/Espaço navegam para Transferências"
+          ],
+          "requiredMocks": [
+            "state.activity"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link <a> clicável com title=\"Abrir Transferências\""
+        },
+        {
+          "source": "renderer/index.html#L154-L160",
+          "type": "PRODUCTION",
+          "description": "#sidebarUploadCard é uma <div> de telemetria sem link/click handler"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._updateSidebarUploadSpeed",
+          "type": "PRODUCTION",
+          "description": "Apenas atualiza visibilidade e texto #sidebarUploadSpeed"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts",
+          "type": "PRODUCTION",
+          "description": "#sidebarUploadCard recebe handlers de click e teclado e aciona a navegação para Transferências."
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView.bind",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "auditoria-a-14-tc1",
+          "title": "Abrir Transferências pelo card de throughput",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "state.activity contém itens de upload"
+          ],
+          "steps": [
+            "Exibir o card com upload ativo",
+            "Clicar no card ou acioná-lo por teclado"
+          ],
+          "expectedResults": [
+            "A tela Transferências é ativada"
+          ],
+          "assertions": [
+            "A navegação ativa o item transferencias"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-15",
+      "label": "Opções da conta",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Opções da conta",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Abrir a tela Opções da conta a partir do menu do perfil.",
+        "preconditions": [
+          "Popover do perfil aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Fecha o popover do perfil, define tela atual para \"opcoes\" e carrega OptionsView.",
+        "stateChanges": [
+          "store.screen = \"opcoes\"",
+          "Popover fechado"
+        ],
+        "navigation": "screenOptions",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Opções da conta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-profile-action=\"options\"]",
+          "recommendedAssertions": [
+            "Tela screenOptions exibida após clique"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item oculto \"Opções da conta\" no popover do perfil"
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._runProfileAction",
+          "type": "PRODUCTION",
+          "description": "action === \"options\" ativa screenOptions e chama _views.options.load()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._runProfileAction",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "auditoria-a-15-tc1",
+          "title": "Abrir tela Opções ao selecionar Opções da conta no menu do perfil",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Popover do perfil aberto"
+          ],
+          "steps": [
+            "Clicar em [data-profile-action=\"options\"]"
+          ],
+          "expectedResults": [
+            "Popover fecha e #screenOptions é exibida"
+          ],
+          "assertions": [
+            "store.screen === \"opcoes\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-16",
+      "label": "Bloquear cofre agora",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Bloquear cofre agora",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Bloquear o cofre criptográfico imediatamente.",
+        "preconditions": [
+          "Cofre configurado e desbloqueado",
+          "Popover do perfil aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Fecha o popover e invoca o canal IPC vaultBloquear.",
+        "stateChanges": [
+          "Estado do cofre muda para bloqueado após retorno do main process"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Limpeza da chave mestre em memória no main process"
+        ],
+        "failureScenarios": [
+          "Falha IPC ao bloquear cofre"
+        ],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Bloquear cofre agora",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-profile-action=\"lock\"]",
+          "recommendedAssertions": [
+            "Canal IPC vaultBloquear invocado"
+          ],
+          "requiredMocks": [
+            "window.api.vaultBloquear"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item oculto \"Bloquear cofre agora\" no popover do perfil"
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._runProfileAction",
+          "type": "PRODUCTION",
+          "description": "action === \"lock\" invoca _ipc.call(null, \"vaultBloquear\")"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._runProfileAction",
+        "ipcChannel": "vaultBloquear"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-a-16-tc1",
+          "title": "Invocar vaultBloquear ao clicar em Bloquear cofre agora",
+          "type": "integration",
+          "priority": "P0",
+          "preconditions": [
+            "Cofre desbloqueado"
+          ],
+          "steps": [
+            "Abrir popover de perfil",
+            "Clicar em [data-profile-action=\"lock\"]"
+          ],
+          "expectedResults": [
+            "Canal IPC vaultBloquear invocado"
+          ],
+          "assertions": [
+            "ipc.vaultBloquear chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-17",
+      "label": "Sair da conta",
+      "tipo": "link",
+      "papel": "destrutiva",
+      "acao": "Acionar Sair da conta",
+      "estado": "oculto",
+      "confirmacao": "Diálogo de confirmação antes de executar ação destrutiva",
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Encerrar a sessão da conta Telegram conectada.",
+        "preconditions": [
+          "Usuário autenticado",
+          "Popover do perfil aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Solicita confirmação; ao confirmar, encerra a sessão pelo IPC sair. Ao cancelar, mantém a sessão ativa.",
+        "stateChanges": [
+          "Sessão encerrada",
+          "Retorno para tela de login"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": true,
+          "message": "Sair da conta? A unidade será desmontada.",
+          "confirmAction": "Invocar IPC sair",
+          "cancelAction": "Manter sessão ativa"
+        },
+        "sideEffects": [
+          "Desmontagem da unidade e desconexão da sessão Telegram"
+        ],
+        "failureScenarios": [
+          "Falha ao encerrar sessão no backend"
+        ],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Sair da conta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-profile-action=\"logout\"]",
+          "recommendedAssertions": [
+            "Canal IPC sair invocado"
+          ],
+          "requiredMocks": [
+            "window.api.sair"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/actions.json",
+          "type": "PROTOTYPE",
+          "description": "Controle marcado como destrutivo com confirmação antes de executar"
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._runProfileAction",
+          "type": "PRODUCTION",
+          "description": "action === \"logout\" chama _ipc.call(null, \"sair\") diretamente sem diálogo de confirmação"
+        },
+        {
+          "source": "renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_runProfileAction('logout') exige confirmação antes de invocar o IPC sair."
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._runProfileAction",
+        "ipcChannel": "sair"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-a-17-tc1",
+          "title": "Confirmar logout antes de encerrar a sessão",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Usuário autenticado"
+          ],
+          "steps": [
+            "Acionar Sair da conta",
+            "Confirmar no diálogo"
+          ],
+          "expectedResults": [
+            "IPC sair é invocado somente após confirmação"
+          ],
+          "assertions": [
+            "Cancelar não invoca IPC sair",
+            "Confirmar invoca IPC sair uma vez"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-18",
+      "label": "Opções do perfil",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Opções do perfil",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir ou fechar o menu popover de opções do perfil do usuário.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Escape fecha quando aberto",
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Alterna a visibilidade de [data-profile-popover] e atualiza aria-expanded.",
+        "stateChanges": [
+          "Popover alterna classe hidden",
+          "aria-expanded alterna true/false"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Opções do perfil",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-profile-trigger]",
+          "recommendedAssertions": [
+            "Popover abre no clique e fecha com Escape ou clique externo"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão [data-profile-trigger] aria-label=\"Opções do perfil\""
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._bindProfilePopover",
+          "type": "PRODUCTION",
+          "description": "Alterna [data-profile-popover] e fecha com clique fora ou Escape"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._bindProfilePopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-18-tc1",
+          "title": "Abrir e fechar popover do perfil por clique e Escape",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela auditoria ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em [data-profile-trigger]",
+            "Pressionar Escape"
+          ],
+          "expectedResults": [
+            "Popover abre e depois fecha"
+          ],
+          "assertions": [
+            "aria-expanded === \"true\" após clique e \"false\" após Escape"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btn-export",
+      "label": "Exportar ⌘E",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Exportar ⌘E",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Exportar eventos de auditoria no formato padrão (ou abrir fluxo de exportação).",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl+E / Cmd+E",
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca auditoriaExportar e exibe toast com arquivo e quantidade exportada quando não cancelado.",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Auditoria exportada em <fileName> (<count> eventos).",
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Abre diálogo de salvamento e grava arquivo no disco"
+        ],
+        "failureScenarios": [
+          "Usuário cancela diálogo (res.cancelled === true)",
+          "Erro de escrita em disco"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Exportar ⌘E",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnAuditExport",
+          "recommendedAssertions": [
+            "auditoriaExportar invocado",
+            "Toast omitido quando res.cancelled === true"
+          ],
+          "requiredMocks": [
+            "window.api.auditoriaExportar"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btn-export (\"Exportar ⌘E\")"
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._exportAudit",
+          "type": "PRODUCTION",
+          "description": "#btnAuditExport chama auditoriaExportar"
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._tryActionShortcut",
+          "type": "PRODUCTION",
+          "description": "Ctrl+E na tela auditoria clica em #btnAuditExport"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._exportAudit",
+        "ipcChannel": "auditoriaExportar"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-btn-export-tc1",
+          "title": "Exportar auditoria e exibir toast com contagem quando não cancelado",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela auditoria ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em #btnAuditExport"
+          ],
+          "expectedResults": [
+            "auditoriaExportar invocado e toast exibido"
+          ],
+          "assertions": [
+            "toast.show chamado com fileName e count"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-19",
+      "label": "Arquivo RAW (.log) UTF-8",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Arquivo RAW (.log) UTF-8",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Exportar trilha de auditoria no formato Arquivo RAW (.log) UTF-8.",
+        "preconditions": [
+          "Menu de formatos #auditExportMenu aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Fecha menu de exportação e invoca auditoriaExportar({ format: \"raw\" }).",
+        "stateChanges": [
+          "#auditExportMenu fechado",
+          "aria-expanded=\"false\""
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Auditoria exportada em <fileName> (<count> eventos).",
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Grava arquivo exportado no formato selecionado"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Arquivo RAW (.log) UTF-8",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-export-format=\"raw\"]",
+          "recommendedAssertions": [
+            "auditoriaExportar chamado com { format: \"raw\" }"
+          ],
+          "requiredMocks": [
+            "window.api.auditoriaExportar"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Opção de menu \"Arquivo RAW (.log) UTF-8\""
+        },
+        {
+          "source": "renderer/index.html#L2282-L2285",
+          "type": "PRODUCTION",
+          "description": "Menuitem [data-export-format=\"raw\"]"
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._bindExportMenu",
+          "type": "PRODUCTION",
+          "description": "Chama _exportAudit(\"raw\")"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._exportAudit",
+        "ipcChannel": "auditoriaExportar"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-19-tc1",
+          "title": "Exportar auditoria no formato raw",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Menu de exportação aberto"
+          ],
+          "steps": [
+            "Clicar em [data-export-format=\"raw\"]"
+          ],
+          "expectedResults": [
+            "auditoriaExportar chamado com { format: \"raw\" } e menu fechado"
+          ],
+          "assertions": [
+            "Payload enviado contém format: \"raw\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts",
+            "renderer/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-20",
+      "label": "JSON Criptográfico Merkle Tree",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar JSON Criptográfico Merkle Tree",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Exportar trilha de auditoria no formato JSON Criptográfico Merkle Tree.",
+        "preconditions": [
+          "Menu de formatos #auditExportMenu aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Fecha menu de exportação e invoca auditoriaExportar({ format: \"merkle\" }).",
+        "stateChanges": [
+          "#auditExportMenu fechado",
+          "aria-expanded=\"false\""
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Auditoria exportada em <fileName> (<count> eventos).",
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Grava arquivo exportado no formato selecionado"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "JSON Criptográfico Merkle Tree",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-export-format=\"merkle\"]",
+          "recommendedAssertions": [
+            "auditoriaExportar chamado com { format: \"merkle\" }"
+          ],
+          "requiredMocks": [
+            "window.api.auditoriaExportar"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Opção de menu \"JSON Criptográfico Merkle Tree\""
+        },
+        {
+          "source": "renderer/index.html#L2282-L2285",
+          "type": "PRODUCTION",
+          "description": "Menuitem [data-export-format=\"merkle\"]"
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._bindExportMenu",
+          "type": "PRODUCTION",
+          "description": "Chama _exportAudit(\"merkle\")"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._exportAudit",
+        "ipcChannel": "auditoriaExportar"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-20-tc1",
+          "title": "Exportar auditoria no formato merkle",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Menu de exportação aberto"
+          ],
+          "steps": [
+            "Clicar em [data-export-format=\"merkle\"]"
+          ],
+          "expectedResults": [
+            "auditoriaExportar chamado com { format: \"merkle\" } e menu fechado"
+          ],
+          "assertions": [
+            "Payload enviado contém format: \"merkle\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts",
+            "renderer/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-21",
+      "label": "Auditoria CSV SIEM Sync",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Auditoria CSV SIEM Sync",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Exportar trilha de auditoria no formato Auditoria CSV SIEM Sync.",
+        "preconditions": [
+          "Menu de formatos #auditExportMenu aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Fecha menu de exportação e invoca auditoriaExportar({ format: \"csv\" }).",
+        "stateChanges": [
+          "#auditExportMenu fechado",
+          "aria-expanded=\"false\""
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Auditoria exportada em <fileName> (<count> eventos).",
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Grava arquivo exportado no formato selecionado"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Auditoria CSV SIEM Sync",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-export-format=\"csv\"]",
+          "recommendedAssertions": [
+            "auditoriaExportar chamado com { format: \"csv\" }"
+          ],
+          "requiredMocks": [
+            "window.api.auditoriaExportar"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Opção de menu \"Auditoria CSV SIEM Sync\""
+        },
+        {
+          "source": "renderer/index.html#L2282-L2285",
+          "type": "PRODUCTION",
+          "description": "Menuitem [data-export-format=\"csv\"]"
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._bindExportMenu",
+          "type": "PRODUCTION",
+          "description": "Chama _exportAudit(\"csv\")"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._exportAudit",
+        "ipcChannel": "auditoriaExportar"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-21-tc1",
+          "title": "Exportar auditoria no formato csv",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Menu de exportação aberto"
+          ],
+          "steps": [
+            "Clicar em [data-export-format=\"csv\"]"
+          ],
+          "expectedResults": [
+            "auditoriaExportar chamado com { format: \"csv\" } e menu fechado"
+          ],
+          "assertions": [
+            "Payload enviado contém format: \"csv\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts",
+            "renderer/index.html"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-22",
+      "label": "Todos 1.840",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Todos 1.840",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar eventos de auditoria por: Todos os eventos.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Define _typeFilter=\"\" e _levelFilter=\"\", marca botão como active e recarrega via auditoriaEventos.",
+        "stateChanges": [
+          "Botão selecionado recebe classe active",
+          "#auditList atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Todos 1.840",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#audFilters .filter-btn[data-tipo=\"\"][data-level=\"\"]",
+          "recommendedAssertions": [
+            "auditoriaEventos recebe type/category/level corretos"
+          ],
+          "requiredMocks": [
+            "window.api.auditoriaEventos"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de filtro \"Todos 1.840\""
+        },
+        {
+          "source": "renderer/index.html#L2338-L2346",
+          "type": "PRODUCTION",
+          "description": "Botão em #audFilters com data-tipo=\"\" data-level=\"\""
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._selectFilter",
+          "type": "PRODUCTION",
+          "description": "Atualiza filtros e chama this.load()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._selectFilter",
+        "ipcChannel": "auditoriaEventos"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-22-tc1",
+          "title": "Aplicar filtro Todos os eventos e consultar auditoriaEventos",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela auditoria ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar no filtro Todos os eventos"
+          ],
+          "expectedResults": [
+            "auditoriaEventos chamado com filtros esperados"
+          ],
+          "assertions": [
+            "_typeFilter === \"\" && _levelFilter === \"\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-23",
+      "label": "[CRYPTO]",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar [CRYPTO]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar eventos de auditoria por: Eventos [CRYPTO].",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Define _typeFilter=\"CRYPTO\" e _levelFilter=\"\", marca botão como active e recarrega via auditoriaEventos.",
+        "stateChanges": [
+          "Botão selecionado recebe classe active",
+          "#auditList atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "[CRYPTO]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#audFilters .filter-btn[data-tipo=\"CRYPTO\"][data-level=\"\"]",
+          "recommendedAssertions": [
+            "auditoriaEventos recebe type/category/level corretos"
+          ],
+          "requiredMocks": [
+            "window.api.auditoriaEventos"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de filtro \"[CRYPTO]\""
+        },
+        {
+          "source": "renderer/index.html#L2338-L2346",
+          "type": "PRODUCTION",
+          "description": "Botão em #audFilters com data-tipo=\"CRYPTO\" data-level=\"\""
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._selectFilter",
+          "type": "PRODUCTION",
+          "description": "Atualiza filtros e chama this.load()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._selectFilter",
+        "ipcChannel": "auditoriaEventos"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-23-tc1",
+          "title": "Aplicar filtro Eventos [CRYPTO] e consultar auditoriaEventos",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela auditoria ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar no filtro Eventos [CRYPTO]"
+          ],
+          "expectedResults": [
+            "auditoriaEventos chamado com filtros esperados"
+          ],
+          "assertions": [
+            "_typeFilter === \"CRYPTO\" && _levelFilter === \"\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-24",
+      "label": "[MTPROTO]",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar [MTPROTO]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar eventos de auditoria por: Eventos [MTPROTO].",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Define _typeFilter=\"MTPROTO\" e _levelFilter=\"\", marca botão como active e recarrega via auditoriaEventos.",
+        "stateChanges": [
+          "Botão selecionado recebe classe active",
+          "#auditList atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "[MTPROTO]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#audFilters .filter-btn[data-tipo=\"MTPROTO\"][data-level=\"\"]",
+          "recommendedAssertions": [
+            "auditoriaEventos recebe type/category/level corretos"
+          ],
+          "requiredMocks": [
+            "window.api.auditoriaEventos"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de filtro \"[MTPROTO]\""
+        },
+        {
+          "source": "renderer/index.html#L2338-L2346",
+          "type": "PRODUCTION",
+          "description": "Botão em #audFilters com data-tipo=\"MTPROTO\" data-level=\"\""
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._selectFilter",
+          "type": "PRODUCTION",
+          "description": "Atualiza filtros e chama this.load()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._selectFilter",
+        "ipcChannel": "auditoriaEventos"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-24-tc1",
+          "title": "Aplicar filtro Eventos [MTPROTO] e consultar auditoriaEventos",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela auditoria ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar no filtro Eventos [MTPROTO]"
+          ],
+          "expectedResults": [
+            "auditoriaEventos chamado com filtros esperados"
+          ],
+          "assertions": [
+            "_typeFilter === \"MTPROTO\" && _levelFilter === \"\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-25",
+      "label": "[MERKLE]",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar [MERKLE]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar eventos de auditoria por: Eventos [MERKLE].",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Define _typeFilter=\"MERKLE\" e _levelFilter=\"\", marca botão como active e recarrega via auditoriaEventos.",
+        "stateChanges": [
+          "Botão selecionado recebe classe active",
+          "#auditList atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "[MERKLE]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#audFilters .filter-btn[data-tipo=\"MERKLE\"][data-level=\"\"]",
+          "recommendedAssertions": [
+            "auditoriaEventos recebe type/category/level corretos"
+          ],
+          "requiredMocks": [
+            "window.api.auditoriaEventos"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de filtro \"[MERKLE]\""
+        },
+        {
+          "source": "renderer/index.html#L2338-L2346",
+          "type": "PRODUCTION",
+          "description": "Botão em #audFilters com data-tipo=\"MERKLE\" data-level=\"\""
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._selectFilter",
+          "type": "PRODUCTION",
+          "description": "Atualiza filtros e chama this.load()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._selectFilter",
+        "ipcChannel": "auditoriaEventos"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-25-tc1",
+          "title": "Aplicar filtro Eventos [MERKLE] e consultar auditoriaEventos",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela auditoria ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar no filtro Eventos [MERKLE]"
+          ],
+          "expectedResults": [
+            "auditoriaEventos chamado com filtros esperados"
+          ],
+          "assertions": [
+            "_typeFilter === \"MERKLE\" && _levelFilter === \"\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-26",
+      "label": "[WIN_FSP]",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar [WIN_FSP]",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar eventos de auditoria por: Eventos [WIN_FSP].",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Define _typeFilter=\"WIN_FSP\" e _levelFilter=\"\", marca botão como active e recarrega via auditoriaEventos.",
+        "stateChanges": [
+          "Botão selecionado recebe classe active",
+          "#auditList atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "[WIN_FSP]",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#audFilters .filter-btn[data-tipo=\"WIN_FSP\"][data-level=\"\"]",
+          "recommendedAssertions": [
+            "auditoriaEventos recebe type/category/level corretos"
+          ],
+          "requiredMocks": [
+            "window.api.auditoriaEventos"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de filtro \"[WIN_FSP]\""
+        },
+        {
+          "source": "renderer/index.html#L2338-L2346",
+          "type": "PRODUCTION",
+          "description": "Botão em #audFilters com data-tipo=\"WIN_FSP\" data-level=\"\""
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._selectFilter",
+          "type": "PRODUCTION",
+          "description": "Atualiza filtros e chama this.load()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._selectFilter",
+        "ipcChannel": "auditoriaEventos"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-26-tc1",
+          "title": "Aplicar filtro Eventos [WIN_FSP] e consultar auditoriaEventos",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela auditoria ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar no filtro Eventos [WIN_FSP]"
+          ],
+          "expectedResults": [
+            "auditoriaEventos chamado com filtros esperados"
+          ],
+          "assertions": [
+            "_typeFilter === \"WIN_FSP\" && _levelFilter === \"\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-27",
+      "label": "Alertas 2",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Alertas 2",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar eventos de auditoria por: Alertas (WARN).",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Define _typeFilter=\"\" e _levelFilter=\"WARN\", marca botão como active e recarrega via auditoriaEventos.",
+        "stateChanges": [
+          "Botão selecionado recebe classe active",
+          "#auditList atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Alertas 2",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#audFilters .filter-btn[data-tipo=\"\"][data-level=\"WARN\"]",
+          "recommendedAssertions": [
+            "auditoriaEventos recebe type/category/level corretos"
+          ],
+          "requiredMocks": [
+            "window.api.auditoriaEventos"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de filtro \"Alertas 2\""
+        },
+        {
+          "source": "renderer/index.html#L2338-L2346",
+          "type": "PRODUCTION",
+          "description": "Botão em #audFilters com data-tipo=\"\" data-level=\"WARN\""
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._selectFilter",
+          "type": "PRODUCTION",
+          "description": "Atualiza filtros e chama this.load()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._selectFilter",
+        "ipcChannel": "auditoriaEventos"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-27-tc1",
+          "title": "Aplicar filtro Alertas (WARN) e consultar auditoriaEventos",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela auditoria ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar no filtro Alertas (WARN)"
+          ],
+          "expectedResults": [
+            "auditoriaEventos chamado com filtros esperados"
+          ],
+          "assertions": [
+            "_typeFilter === \"\" && _levelFilter === \"WARN\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-28",
+      "label": "Falhas 0",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Falhas 0",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar eventos de auditoria por: Falhas (ERR).",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Define _typeFilter=\"\" e _levelFilter=\"ERR\", marca botão como active e recarrega via auditoriaEventos.",
+        "stateChanges": [
+          "Botão selecionado recebe classe active",
+          "#auditList atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Falhas 0",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#audFilters .filter-btn[data-tipo=\"\"][data-level=\"ERR\"]",
+          "recommendedAssertions": [
+            "auditoriaEventos recebe type/category/level corretos"
+          ],
+          "requiredMocks": [
+            "window.api.auditoriaEventos"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de filtro \"Falhas 0\""
+        },
+        {
+          "source": "renderer/index.html#L2338-L2346",
+          "type": "PRODUCTION",
+          "description": "Botão em #audFilters com data-tipo=\"\" data-level=\"ERR\""
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._selectFilter",
+          "type": "PRODUCTION",
+          "description": "Atualiza filtros e chama this.load()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._selectFilter",
+        "ipcChannel": "auditoriaEventos"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-28-tc1",
+          "title": "Aplicar filtro Falhas (ERR) e consultar auditoriaEventos",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela auditoria ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar no filtro Falhas (ERR)"
+          ],
+          "expectedResults": [
+            "auditoriaEventos chamado com filtros esperados"
+          ],
+          "assertions": [
+            "_typeFilter === \"\" && _levelFilter === \"ERR\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "log-search-input",
+      "label": "Filtrar por hash, chunk ID, nonce...",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Filtrar por hash, chunk ID, nonce...",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar eventos de auditoria por hash, chunk ID, nonce ou texto.",
+        "preconditions": [],
+        "trigger": {
+          "event": "input",
+          "keyboard": "Tecla / foca o campo em produção",
+          "mouse": "Clique para digitar"
+        },
+        "expectedBehavior": "Envia query/search no payload de auditoriaEventos a cada alteração de input.",
+        "stateChanges": [
+          "#auditList atualizado com eventos filtrados"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "textbox",
+          "accessibleName": "Filtrar por hash, chunk ID, nonce...",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#auditFilter",
+          "recommendedAssertions": [
+            "Payload de auditoriaEventos inclui query e search"
+          ],
+          "requiredMocks": [
+            "window.api.auditoriaEventos"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Input #log-search-input"
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._buildQueryPayload",
+          "type": "PRODUCTION",
+          "description": "Lê #auditFilter e chama load() -> auditoriaEventos"
+        },
+        {
+          "source": "renderer/app.ts#SLASH_FOCUS_MAP",
+          "type": "PRODUCTION",
+          "description": "SLASH_FOCUS_MAP.auditoria === \"auditFilter\""
+        }
+      ],
+      "ambiguities": [
+        "ID no protótipo (#log-search-input) difere do ID em produção (#auditFilter)."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._buildQueryPayload",
+        "ipcChannel": "auditoriaEventos"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-log-search-input-tc1",
+          "title": "Enviar termo de busca no payload de auditoriaEventos",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela auditoria ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Digitar hash em #auditFilter"
+          ],
+          "expectedResults": [
+            "auditoriaEventos chamado com query/search preenchidos"
+          ],
+          "assertions": [
+            "payload.query === termoDigitado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "toggle-autoscroll",
+      "label": "Alternar Rolagem Automática",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Alternar Rolagem Automática",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar rolagem automática do feed de eventos de auditoria.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Inverte _autoScroll, alterna classe active em #btnAudAutoScroll e rola #auditList ao final quando ativado.",
+        "stateChanges": [
+          "_autoScroll alterna boolean",
+          "auditList.scrollTop = auditList.scrollHeight quando ativo"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Alternar Rolagem Automática",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnAudAutoScroll",
+          "recommendedAssertions": [
+            "Estado _autoScroll e classe active alternam"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #toggle-autoscroll"
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._toggleAutoScroll",
+          "type": "PRODUCTION",
+          "description": "#btnAudAutoScroll alterna _autoScroll e rola #auditList"
+        }
+      ],
+      "ambiguities": [
+        "ID no protótipo (#toggle-autoscroll) difere do ID em produção (#btnAudAutoScroll)."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._toggleAutoScroll",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "auditoria-toggle-autoscroll-tc1",
+          "title": "Alternar auto-scroll no feed de auditoria",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela auditoria ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em #btnAudAutoScroll"
+          ],
+          "expectedResults": [
+            "_autoScroll invertido e classe active atualizada"
+          ],
+          "assertions": [
+            "btnAudAutoScroll.classList.contains(\"active\") reflete _autoScroll"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "toggle-pause",
+      "label": "Pausar fluxo ao vivo",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Pausar fluxo ao vivo",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Pausar ou retomar a atualização ao vivo dos eventos de auditoria.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Inverte _paused, alterna classe active em #btnAudPause e chama load() ao retomar.",
+        "stateChanges": [
+          "_paused alterna boolean",
+          "load() bloqueado enquanto _paused === true"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Pausar fluxo ao vivo",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnAudPause",
+          "recommendedAssertions": [
+            "Quando pausado load() retorna cedo; ao retomar dispara load()"
+          ],
+          "requiredMocks": [
+            "window.api.auditoriaEventos"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #toggle-pause"
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._togglePause",
+          "type": "PRODUCTION",
+          "description": "#btnAudPause alterna _paused e recarrega ao retomar"
+        }
+      ],
+      "ambiguities": [
+        "ID no protótipo (#toggle-pause) difere do ID em produção (#btnAudPause)."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._togglePause",
+        "ipcChannel": "auditoriaEventos"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-toggle-pause-tc1",
+          "title": "Pausar e retomar carregamento ao vivo de eventos",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela auditoria ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em #btnAudPause para pausar",
+            "Chamar load()",
+            "Clicar novamente para retomar"
+          ],
+          "expectedResults": [
+            "load() não consulta IPC enquanto pausado; consulta ao retomar"
+          ],
+          "assertions": [
+            "auditoriaEventos não chamado durante pausa"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clear-buffer",
+      "label": "Limpar buffer visual",
+      "tipo": "botão",
+      "papel": "destrutiva",
+      "acao": "Acionar Limpar buffer visual",
+      "estado": "habilitado",
+      "confirmacao": "Diálogo de confirmação antes de executar ação destrutiva",
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Limpar o buffer visual de eventos exibidos sem apagar a trilha criptográfica persistida.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Limpa apenas a janela visual de eventos exibidos, sem apagar a trilha criptográfica persistida.",
+        "stateChanges": [
+          "#auditList limpo para eventos anteriores ao marco de limpeza"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Limpar buffer visual",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnAudClear",
+          "recommendedAssertions": [
+            "Eventos anteriores ao marco são filtrados por _applyClearWindow"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/actions.json",
+          "type": "PROTOTYPE",
+          "description": "confirmacao exige diálogo antes da ação destrutiva"
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._clearEvents",
+          "type": "PRODUCTION",
+          "description": "#btnAudClear limpa imediatamente sem diálogo de confirmação"
+        },
+        {
+          "source": "renderer/modules/audit-view.ts",
+          "type": "PRODUCTION",
+          "description": "_clearEvents atualiza o marco visual de limpeza e preserva os eventos persistidos."
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._clearEvents",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "auditoria-clear-buffer-tc1",
+          "title": "Ocultar eventos anteriores após acionar Limpar buffer visual",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "_eventsCache populado"
+          ],
+          "steps": [
+            "Clicar em #btnAudClear"
+          ],
+          "expectedResults": [
+            "Eventos anteriores ao marco deixam de ser exibidos; trilha persistida permanece intacta"
+          ],
+          "assertions": [
+            "Lista exibida fica vazia até chegarem novos eventos"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/modules/audit-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btn-copy-selection",
+      "label": "Copiar Linhas",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Copiar Linhas",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Copiar as linhas de auditoria atualmente carregadas no formato texto estruturado.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Formata _eventsCache em linhas [ISO] [LEVEL] [CATEGORY] detail | Hash=... e grava em navigator.clipboard.",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Linhas de auditoria copiadas.",
+          "error": "Não foi possível copiar linhas.",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "Erro ao gravar na área de transferência"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Copiar Linhas",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnAudCopyLines",
+          "recommendedAssertions": [
+            "clipboard.writeText recebe linhas formatadas e toast é exibido"
+          ],
+          "requiredMocks": [
+            "navigator.clipboard.writeText"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btn-copy-selection (\"Copiar Linhas\")"
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._copyLines",
+          "type": "PRODUCTION",
+          "description": "#btnAudCopyLines formata _eventsCache e grava no clipboard"
+        }
+      ],
+      "ambiguities": [
+        "ID no protótipo (#btn-copy-selection) difere do ID em produção (#btnAudCopyLines)."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._copyLines",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "auditoria-btn-copy-selection-tc1",
+          "title": "Copiar linhas de auditoria formatadas para o clipboard",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "_eventsCache contém eventos"
+          ],
+          "steps": [
+            "Clicar em #btnAudCopyLines"
+          ],
+          "expectedResults": [
+            "Clipboard recebe linhas com timestamp ISO, nível, categoria e Hash"
+          ],
+          "assertions": [
+            "toast.show(\"Linhas de auditoria copiadas.\")"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-29",
+      "label": "Validar Prova de Merkle deste Bloco",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Validar Prova de Merkle deste Bloco",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Validar criptograficamente a prova de Merkle do evento selecionado no inspetor.",
+        "preconditions": [
+          "Um evento selecionado em _selectedId"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca auditoriaVerificar(this._selectedId), exibe resultado em #audInspStatus e dispara toast.",
+        "stateChanges": [
+          "#audInspStatus visível com resultado da verificação"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Evento #<id> verificado.",
+          "error": "Falha ao verificar #<id>.",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "Prova criptográfica inválida (ok/valid === false)",
+          "Nenhum evento selecionado"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Validar Prova de Merkle deste Bloco",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnAuditVerifyItem",
+          "recommendedAssertions": [
+            "auditoriaVerificar chamado com _selectedId",
+            "#audInspStatus atualizado com resultado"
+          ],
+          "requiredMocks": [
+            "window.api.auditoriaVerificar"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/auditoria/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Validar Prova de Merkle deste Bloco\""
+        },
+        {
+          "source": "renderer/modules/audit-view.ts#AuditView._verifySelectedItem",
+          "type": "PRODUCTION",
+          "description": "#btnAuditVerifyItem chama auditoriaVerificar(this._selectedId)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/audit-view.ts",
+        "method": "AuditView._verifySelectedItem",
+        "ipcChannel": "auditoriaVerificar"
+      },
+      "testCases": [
+        {
+          "id": "auditoria-button-29-tc1",
+          "title": "Validar prova de Merkle do evento selecionado e exibir status válido/inválido",
+          "type": "integration",
+          "priority": "P0",
+          "preconditions": [
+            "Evento selecionado no inspetor"
+          ],
+          "steps": [
+            "Clicar em #btnAuditVerifyItem"
+          ],
+          "expectedResults": [
+            "auditoriaVerificar chamado com ID do evento e #audInspStatus atualizado"
+          ],
+          "assertions": [
+            "audInspStatus não contém hidden"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/audit-view.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    }
+  ]
+}

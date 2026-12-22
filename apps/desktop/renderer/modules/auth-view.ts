@@ -184,6 +184,7 @@ namespace TeleVaultUI {
       this._dom.byId('btnGoToPhone')!.onclick = () => this._clickTab('tel');
       this._dom.byId('btnBackToQr')!.onclick = () => this._clickTab('qr');
       this._dom.byId('btnRefreshQr')!.onclick = () => this._refreshQr();
+      this._dom.byId('btnTwoStepHelp')?.addEventListener('click', () => { void this._openTwoStepHelp(); });
     }
 
     private _switchTab(tabName: string): void {
@@ -220,6 +221,15 @@ namespace TeleVaultUI {
         this._qrRequested = false;
         this._ipc.raw.stopReconnect();
       };
+    }
+
+    private async _openTwoStepHelp(): Promise<void> {
+      try {
+        const result = await this._ipc.raw.openTelegramTwoStepHelp();
+        if (!result?.ok) this._toast.show(result?.error || 'Não foi possível abrir a ajuda do Telegram.', true);
+      } catch {
+        this._toast.show('Não foi possível abrir a ajuda do Telegram.', true);
+      }
     }
 
     private _updatePhonePreview(): void {

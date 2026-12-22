@@ -373,6 +373,7 @@ function loadRendererRuntime(harness, apiOverrides = {}, windowOverrides = {}) {
     Error,
     TypeError,
     URL,
+    confirm: () => true,
   });
 
   for (const rel of scriptPaths) {

@@ -442,6 +442,10 @@ test('painel: erro do job aparece só no card da pasta afetada, retentar abre o 
   retry.listeners.get('click')[0]();
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(byId('drive-sync-dialog').open, true, 'retry abre o diálogo de sync na pasta');
+  assert.equal(view._driveSyncScope.kind, 'selected', 'retry usa escopo selecionado');
+  assert.equal(view._driveSyncScope.paths.length, 1, 'retry não amplia o escopo');
+  assert.equal(view._driveSyncScope.paths[0], '/Docs', 'retry mantém somente a pasta que falhou');
+  assert.equal(view._driveSyncPreview, null, 'retry exige nova prévia em vez de reenviar o job anterior');
 
   const jobLimpo = {
     ...runningJob('completed'),

@@ -75,6 +75,10 @@ namespace TeleVaultUI {
     folder: FolderInfo,
     onOpenDrive: () => void,
     onReactivate: (button: HTMLElement, key: string) => void,
+    onDetails: (folder: FolderInfo) => void,
+    sync?: SyncState | null,
+    onRetryOrReview?: (folder: FolderInfo) => void,
+    onErrorDetails?: (folder: FolderInfo) => void,
   ): HTMLElement {
     const card = document.createElement('div');
     card.className = 'folder-card';
@@ -97,19 +101,44 @@ namespace TeleVaultUI {
     info.append(title, idLabel, countLabel);
     left.append(iconBox, info);
 
+    const folderError = folder.chave ? sync?.errosPorPasta?.[folder.chave] : undefined;
+    const blocked = folderError?.kind === 'conflict';
+    const hasError = Boolean(folderError);
     const pill = document.createElement('span');
-    pill.className = folder.apagado ? 'badge-err-sm' : 'badge-green-sm';
-    if (!folder.apagado && !folder.off) {
+    pill.className = folder.apagado || hasError ? 'badge-err-sm' : 'badge-green-sm';
+    if (!folder.apagado && !folder.off && !hasError) {
       const dot = document.createElement('span');
       dot.className = 'dot-green-sm';
       pill.appendChild(dot);
     }
     const statusText = document.createElement('span');
-    statusText.textContent = folder.apagado ? 'Canal apagado' : (folder.off ? 'Fora da unidade' : 'Sincronizado');
+    statusText.textContent = blocked ? 'Bloqueado' : hasError ? 'Erro' : folder.apagado ? 'Canal apagado' : (folder.off ? 'Fora da unidade' : 'Sincronizado');
     pill.appendChild(statusText);
+    if (hasError && folderError?.message) {
+      const errorLabel = document.createElement('small');
+      errorLabel.className = 'folder-cnt';
+      errorLabel.textContent = folderError.message;
+      info.appendChild(errorLabel);
+    }
 
     const actions = document.createElement('div');
     actions.className = 'folder-actions';
+    if (onRetryOrReview && (blocked || folderError?.retryable)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'sec';
+      button.textContent = blocked ? 'Revisar' : 'Tentar de novo';
+      button.onclick = () => onRetryOrReview(folder);
+      actions.appendChild(button);
+    }
+    if (hasError && onErrorDetails) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'sec';
+      button.textContent = 'Ver detalhes';
+      button.onclick = () => onErrorDetails(folder);
+      actions.appendChild(button);
+    }
     if (folder.off && !folder.apagado) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -121,7 +150,7 @@ namespace TeleVaultUI {
     if (!folder.off || folder.apagado) {
       actions.append(
         buildSmallIconBtn('Abrir pasta no Windows', Icons.folder('ico-15'), onOpenDrive),
-        buildSmallIconBtn('Detalhes do canal', Icons.moreVert('ico-15')),
+        buildSmallIconBtn('Detalhes do canal', Icons.moreVert('ico-15'), () => onDetails(folder)),
       );
     }
 

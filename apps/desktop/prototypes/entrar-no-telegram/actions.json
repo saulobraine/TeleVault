@@ -1,0 +1,1742 @@
+{
+  "screen": "entrar-no-telegram",
+  "totalControls": 15,
+  "byRole": {
+    "primaria": 4,
+    "secundaria": 6,
+    "terciaria": 5,
+    "destrutiva": 0
+  },
+  "summary": {
+    "specificationStatus": {
+      "confirmed": 9,
+      "partial": 1,
+      "inferred": 0,
+      "unknown": 1,
+      "conflict": 4
+    },
+    "testCases": {
+      "total": 15,
+      "byAutomationStatus": {
+        "ready": 10,
+        "blocked": 5,
+        "manual": 0,
+        "not-applicable": 0
+      }
+    }
+  },
+  "controls": [
+    {
+      "id": "button-1",
+      "label": "Minimizar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Minimizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Minimizar janela principal do aplicativo",
+        "preconditions": [
+          "Janela do aplicativo aberta"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique esquerdo no botão Minimizar"
+        },
+        "expectedBehavior": "Janela minimizada na barra de tarefas",
+        "stateChanges": [
+          "Estado visual da janela alterado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca canal IPC winMinimize"
+        ],
+        "failureScenarios": [
+          "Canal IPC indisponível fora do ambiente Electron (protótipo estático)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Minimizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-1",
+          "recommendedAssertions": [
+            "window.api.winMinimize é chamado 1 vez"
+          ],
+          "requiredMocks": [
+            "window.api"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de barra de título com aria-label=\"Minimizar\""
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_bindWindowControls() vincula onclick a this._ipc.raw.winMinimize()"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal IPC 'winMinimize' exposto em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [
+        "No HTML estático do protótipo o botão não possui handler inline; comportamento confirmado via produção (app.ts)."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_bindWindowControls",
+        "ipcChannel": "winMinimize"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-1-01",
+          "title": "Acionar controle de janela Minimizar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Renderer inicializado com mock de window.api"
+          ],
+          "steps": [
+            "Clicar no botão Minimizar"
+          ],
+          "expectedResults": [
+            "Chamada IPC winMinimize disparada"
+          ],
+          "assertions": [
+            "expect(api.winMinimize).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-2",
+      "label": "Maximizar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Maximizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar estado maximizado/restaurado da janela",
+        "preconditions": [
+          "Janela do aplicativo aberta"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique esquerdo no botão Maximizar"
+        },
+        "expectedBehavior": "Janela alterna entre maximizada e restaurada; classe win-maximized atualizada no body",
+        "stateChanges": [
+          "winMaximized alterado no estado da janela"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca canal IPC winMaximize"
+        ],
+        "failureScenarios": [
+          "Canal IPC indisponível fora do ambiente Electron (protótipo estático)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Maximizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-2",
+          "recommendedAssertions": [
+            "window.api.winMaximize é chamado 1 vez"
+          ],
+          "requiredMocks": [
+            "window.api"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de barra de título com aria-label=\"Maximizar\""
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_bindWindowControls() vincula onclick a this._ipc.raw.winMaximize()"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal IPC 'winMaximize' exposto em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [
+        "No HTML estático do protótipo o botão não possui handler inline; comportamento confirmado via produção (app.ts)."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_bindWindowControls",
+        "ipcChannel": "winMaximize"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-2-01",
+          "title": "Acionar controle de janela Maximizar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Renderer inicializado com mock de window.api"
+          ],
+          "steps": [
+            "Clicar no botão Maximizar"
+          ],
+          "expectedResults": [
+            "Chamada IPC winMaximize disparada"
+          ],
+          "assertions": [
+            "expect(api.winMaximize).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-3",
+      "label": "Fechar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Fechar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Fechar janela principal do aplicativo (ou ocultar para bandeja)",
+        "preconditions": [
+          "Janela do aplicativo aberta"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique esquerdo no botão Fechar"
+        },
+        "expectedBehavior": "Janela é fechada ou minimizada para a bandeja conforme configuração do main process",
+        "stateChanges": [
+          "Estado visual da janela alterado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca canal IPC winClose"
+        ],
+        "failureScenarios": [
+          "Canal IPC indisponível fora do ambiente Electron (protótipo estático)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Fechar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-3",
+          "recommendedAssertions": [
+            "window.api.winClose é chamado 1 vez"
+          ],
+          "requiredMocks": [
+            "window.api"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de barra de título com aria-label=\"Fechar\""
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_bindWindowControls() vincula onclick a this._ipc.raw.winClose()"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal IPC 'winClose' exposto em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [
+        "No HTML estático do protótipo o botão não possui handler inline; comportamento confirmado via produção (app.ts)."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_bindWindowControls",
+        "ipcChannel": "winClose"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-3-01",
+          "title": "Acionar controle de janela Fechar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Renderer inicializado com mock de window.api"
+          ],
+          "steps": [
+            "Clicar no botão Fechar"
+          ],
+          "expectedResults": [
+            "Chamada IPC winClose disparada"
+          ],
+          "assertions": [
+            "expect(api.winClose).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-4",
+      "label": "Unidade⌘1",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Unidade⌘1",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Unidade pela barra lateral",
+        "preconditions": [
+          "Usuário autenticado na sessão (em produção)"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": [
+            "Ctrl+1",
+            "Cmd+1"
+          ],
+          "mouse": "Clique esquerdo no item Unidade"
+        },
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção tela correspondente ao botão; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
+        "stateChanges": [
+          "store.screen atualizado para 'unidade'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "unidade"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Dispara _onScreenActivated ao trocar de tela"
+        ],
+        "failureScenarios": [
+          "Bloqueado durante montagem em andamento (state.mounting && !state.mounted)",
+          "Bloqueado antes do login em produção"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Unidade⌘1",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-4",
+          "recommendedAssertions": [
+            "Navegação bloqueada antes do login ou redirecionada após autenticação"
+          ],
+          "requiredMocks": [
+            "StateStore"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link <a href=\"#\"> 'Unidade⌘1' visível e habilitado mesmo antes do login/desbloqueio"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP e _navigateTo controlam navegação; 'opcoes' foi removido da sidebar"
+        }
+      ],
+      "ambiguities": [
+        "Divergência de estado/acesso: sidebar exibida na tela de autenticação/desbloqueio no protótipo com link href='#', enquanto na produção (renderer/app.ts) a navegação via CTRL_TAB_MAP exige _store.isLoggedIn() e a tela de login ocupa o fluxo principal."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-4-01",
+          "title": "Verificar bloqueio/divergência de navegação 'Unidade' antes de autenticar",
+          "type": "regression",
+          "priority": "P1",
+          "preconditions": [
+            "Estado não autenticado ou cofre bloqueado"
+          ],
+          "steps": [
+            "Tentar acionar 'Unidade⌘1'"
+          ],
+          "expectedResults": [
+            "Navegação não deve expor telas protegidas sem autenticação"
+          ],
+          "assertions": [
+            "expect(store.screen).not.toBe('opcoes')"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:29.953Z"
+      }
+    },
+    {
+      "id": "a-5",
+      "label": "Sincronizar⌘2",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Sincronizar⌘2",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Sincronizar pela barra lateral",
+        "preconditions": [
+          "Usuário autenticado na sessão (em produção)"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": [
+            "Ctrl+2",
+            "Cmd+2"
+          ],
+          "mouse": "Clique esquerdo no item Sincronizar"
+        },
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção tela correspondente ao botão; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
+        "stateChanges": [
+          "store.screen atualizado para 'sync'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "sync"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Dispara _onScreenActivated ao trocar de tela"
+        ],
+        "failureScenarios": [
+          "Bloqueado durante montagem em andamento (state.mounting && !state.mounted)",
+          "Bloqueado antes do login em produção"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Sincronizar⌘2",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-5",
+          "recommendedAssertions": [
+            "Navegação bloqueada antes do login ou redirecionada após autenticação"
+          ],
+          "requiredMocks": [
+            "StateStore"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link <a href=\"#\"> 'Sincronizar⌘2' visível e habilitado mesmo antes do login/desbloqueio"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP e _navigateTo controlam navegação; 'opcoes' foi removido da sidebar"
+        }
+      ],
+      "ambiguities": [
+        "Divergência de estado/acesso: sidebar exibida na tela de autenticação/desbloqueio no protótipo com link href='#', enquanto na produção (renderer/app.ts) a navegação via CTRL_TAB_MAP exige _store.isLoggedIn() e a tela de login ocupa o fluxo principal."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-5-01",
+          "title": "Verificar bloqueio/divergência de navegação 'Sincronizar' antes de autenticar",
+          "type": "regression",
+          "priority": "P1",
+          "preconditions": [
+            "Estado não autenticado ou cofre bloqueado"
+          ],
+          "steps": [
+            "Tentar acionar 'Sincronizar⌘2'"
+          ],
+          "expectedResults": [
+            "Navegação não deve expor telas protegidas sem autenticação"
+          ],
+          "assertions": [
+            "expect(store.screen).not.toBe('opcoes')"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:29.953Z"
+      }
+    },
+    {
+      "id": "a-6",
+      "label": "Opções⌘3",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Opções⌘3",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Opções pela barra lateral",
+        "preconditions": [
+          "Usuário autenticado na sessão (em produção)"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": [],
+          "mouse": "Clique esquerdo no item Opções"
+        },
+        "expectedBehavior": "A tela Opções é aberta pela ação options no menu de perfil; não existe item Opções na sidebar de produção.",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "Bloqueado durante montagem em andamento (state.mounting && !state.mounted)",
+          "Bloqueado antes do login em produção"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Opções⌘3",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-6",
+          "recommendedAssertions": [
+            "Navegação bloqueada antes do login ou redirecionada após autenticação"
+          ],
+          "requiredMocks": [
+            "StateStore"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link <a href=\"#\"> 'Opções⌘3' visível e habilitado mesmo antes do login/desbloqueio"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP e _navigateTo controlam navegação; 'opcoes' foi removido da sidebar"
+        }
+      ],
+      "ambiguities": [
+        "Conflito protótipo vs produção: item 'Opções⌘3' existe na sidebar do protótipo com atalho ⌘3, mas em produção (renderer/app.ts) 'Opções' foi removido da sidebar ('Opções saiu da sidebar: acesso somente pelas configurações do usuário') e '3' não existe em CTRL_TAB_MAP.",
+        "Sidebar exibida na tela de autenticação/bloqueio no protótipo com links href='#', enquanto na produção a navegação por atalho exige usuário autenticado (isLoggedIn)."
+      ],
+      "productionMapping": {
+        "status": "different-entrypoint",
+        "rationale": "O item Opções não existe na sidebar de autenticação; a navegação de produção é feita pelo menu de perfil após autenticação.",
+        "module": "renderer/app.ts",
+        "method": "_runProfileAction",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-6-01",
+          "title": "Verificar bloqueio/divergência de navegação 'Opções' antes de autenticar",
+          "type": "regression",
+          "priority": "P1",
+          "preconditions": [
+            "Estado não autenticado ou cofre bloqueado"
+          ],
+          "steps": [
+            "Tentar acionar 'Opções⌘3'"
+          ],
+          "expectedResults": [
+            "Navegação não deve expor telas protegidas sem autenticação"
+          ],
+          "assertions": [
+            "expect(store.screen).not.toBe('opcoes')"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:29.953Z"
+      }
+    },
+    {
+      "id": "a-7",
+      "label": "Registro⌘4",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Registro⌘4",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Registro pela barra lateral",
+        "preconditions": [
+          "Usuário autenticado na sessão (em produção)"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": [
+            "Ctrl+4",
+            "Cmd+4"
+          ],
+          "mouse": "Clique esquerdo no item Registro"
+        },
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção tela correspondente ao botão; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
+        "stateChanges": [
+          "store.screen atualizado para 'registro'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "registro"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Dispara _onScreenActivated ao trocar de tela"
+        ],
+        "failureScenarios": [
+          "Bloqueado durante montagem em andamento (state.mounting && !state.mounted)",
+          "Bloqueado antes do login em produção"
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Registro⌘4",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "a-7",
+          "recommendedAssertions": [
+            "Navegação bloqueada antes do login ou redirecionada após autenticação"
+          ],
+          "requiredMocks": [
+            "StateStore"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link <a href=\"#\"> 'Registro⌘4' visível e habilitado mesmo antes do login/desbloqueio"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP e _navigateTo controlam navegação; 'opcoes' foi removido da sidebar"
+        }
+      ],
+      "ambiguities": [
+        "Divergência de estado/acesso: sidebar exibida na tela de autenticação/desbloqueio no protótipo com link href='#', enquanto na produção (renderer/app.ts) a navegação via CTRL_TAB_MAP exige _store.isLoggedIn() e a tela de login ocupa o fluxo principal."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-a-7-01",
+          "title": "Verificar bloqueio/divergência de navegação 'Registro' antes de autenticar",
+          "type": "regression",
+          "priority": "P1",
+          "preconditions": [
+            "Estado não autenticado ou cofre bloqueado"
+          ],
+          "steps": [
+            "Tentar acionar 'Registro⌘4'"
+          ],
+          "expectedResults": [
+            "Navegação não deve expor telas protegidas sem autenticação"
+          ],
+          "assertions": [
+            "expect(store.screen).not.toBe('opcoes')"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:29.953Z"
+      }
+    },
+    {
+      "id": "tab-qr",
+      "label": "QR Code Rápido Recomendado",
+      "tipo": "tab",
+      "papel": "primária",
+      "acao": "Acionar QR Code Rápido Recomendado",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar o método de autenticação via QR Code MTProto",
+        "preconditions": [
+          "Usuário desconectado",
+          "Credenciais API Telegram configuradas (hasApi=true em produção)"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique na aba QR Code Rápido"
+        },
+        "expectedBehavior": "Exibe a visualização do QR Code, inicia contagem regressiva de 120s e solicita sessão QR via IPC qrIniciar",
+        "stateChanges": [
+          "_activeTab = 'qr'",
+          "stepQr visível e stepPhone oculto"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "QR Code exibido com timer de expiração",
+          "error": "Exibe estado de carregamento enquanto gera sessão",
+          "loading": "Gerando sessão..."
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC qrIniciar quando status === 'desconectado'"
+        ],
+        "failureScenarios": [
+          "Falha ao gerar QR redefine _qrRequested = false"
+        ],
+        "accessibility": {
+          "role": "tab",
+          "accessibleName": "QR Code Rápido Recomendado",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "tab-qr",
+          "recommendedAssertions": [
+            "stepQr fica visível",
+            "qrIniciar é chamado quando desconectado"
+          ],
+          "requiredMocks": [
+            "window.api.qrIniciar"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/entrar-no-telegram/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #tab-qr chama switchAuthTab('qr')"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/auth-view.ts",
+          "type": "PRODUCTION",
+          "description": "_bindTabs() e _switchTab('qr') alternam aba e _renderQrState chama qrIniciar"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal 'qrIniciar' registrado em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/auth-view.ts",
+        "method": "_switchTab",
+        "ipcChannel": "qrIniciar"
+      },
+      "testCases": [
+        {
+          "id": "TC-tab-qr-01",
+          "title": "Alternar para aba QR Code e iniciar geração de sessão",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "hasApi=true",
+            "status='desconectado'",
+            "Aba ativa='tel'"
+          ],
+          "steps": [
+            "Clicar na aba QR Code"
+          ],
+          "expectedResults": [
+            "Painel stepQr visível, stepPhone oculto e IPC qrIniciar invocado"
+          ],
+          "assertions": [
+            "expect(stepQr.hidden).toBe(false)",
+            "expect(api.qrIniciar).toHaveBeenCalled()"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/auth-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tab-phone",
+      "label": "Número de Telefone",
+      "tipo": "tab",
+      "papel": "secundária",
+      "acao": "Acionar Número de Telefone",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar o método de autenticação por número de telefone",
+        "preconditions": [
+          "Usuário desconectado",
+          "Credenciais API Telegram configuradas"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique na aba Número de Telefone"
+        },
+        "expectedBehavior": "Oculta a visualização QR, exibe o formulário de número de telefone e cancela sessão QR ativa",
+        "stateChanges": [
+          "_activeTab = 'tel'",
+          "stepPhone visível e stepQr oculto"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC qrCancelar"
+        ],
+        "failureScenarios": [
+          "Sem rede ao enviar código posteriormente"
+        ],
+        "accessibility": {
+          "role": "tab",
+          "accessibleName": "Número de Telefone",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "tab-phone",
+          "recommendedAssertions": [
+            "stepPhone visível",
+            "qrCancelar invocado"
+          ],
+          "requiredMocks": [
+            "window.api.qrCancelar"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/entrar-no-telegram/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #tab-phone chama switchAuthTab('phone')"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/auth-view.ts",
+          "type": "PRODUCTION",
+          "description": "_switchTab('tel') chama this._ipc.raw.qrCancelar() e exibe stepPhone"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal 'qrCancelar' registrado em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/auth-view.ts",
+        "method": "_switchTab",
+        "ipcChannel": "qrCancelar"
+      },
+      "testCases": [
+        {
+          "id": "TC-tab-phone-01",
+          "title": "Alternar para aba Número de Telefone cancela QR ativo",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aba ativa='qr'"
+          ],
+          "steps": [
+            "Clicar na aba Número de Telefone"
+          ],
+          "expectedResults": [
+            "stepPhone exibido e qrCancelar chamado"
+          ],
+          "assertions": [
+            "expect(stepPhone.hidden).toBe(false)",
+            "expect(api.qrCancelar).toHaveBeenCalled()"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/auth-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-8",
+      "label": "Atualizar",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Atualizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Atualizar/regenerar o QR Code de emparelhamento MTProto",
+        "preconditions": [
+          "Aba QR Code ativa"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique em Atualizar"
+        },
+        "expectedBehavior": "Cancela a sessão QR atual, limpa a imagem anterior e solicita novo QR Code com novo timer de 120s",
+        "stateChanges": [
+          "_qrRequested = false",
+          "_lastQrUrl = ''",
+          "Timer reiniciado para 02:00"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Novo QR Code renderizado",
+          "error": null,
+          "loading": "Gerando sessão..."
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC qrCancelar seguido de qrIniciar no render"
+        ],
+        "failureScenarios": [
+          "Falha de conexão com DC Telegram mantém estado de carregamento"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Atualizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-8",
+          "recommendedAssertions": [
+            "qrCancelar chamado e _lastQrUrl limpo"
+          ],
+          "requiredMocks": [
+            "window.api.qrCancelar",
+            "window.api.qrIniciar"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/entrar-no-telegram/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão 'Atualizar' chama refreshQr() reiniciando timer para 02:00"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/auth-view.ts",
+          "type": "PRODUCTION",
+          "description": "btnRefreshQr.onclick chama _refreshQr() que invoca qrCancelar e re-renderiza"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/auth-view.ts",
+        "method": "_refreshQr",
+        "ipcChannel": "qrCancelar"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-8-01",
+          "title": "Atualizar QR Code reinicia sessão e timer",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "QR Code atual exibido"
+          ],
+          "steps": [
+            "Clicar no botão Atualizar"
+          ],
+          "expectedResults": [
+            "qrCancelar invocado e nova solicitação de QR iniciada"
+          ],
+          "assertions": [
+            "expect(api.qrCancelar).toHaveBeenCalled()"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/auth-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-9",
+      "label": "Entrar com número de telefone alternativo",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Entrar com número de telefone alternativo",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar da tela de QR Code para entrada alternativa via número de telefone",
+        "preconditions": [
+          "Aba QR Code ativa"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique em Entrar com número de telefone alternativo"
+        },
+        "expectedBehavior": "Aciona a aba de telefone e exibe o formulário de DDI/número",
+        "stateChanges": [
+          "_activeTab = 'tel'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC qrCancelar via _switchTab('tel')"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Entrar com número de telefone alternativo",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-9",
+          "recommendedAssertions": [
+            "Aba telefone selecionada"
+          ],
+          "requiredMocks": [
+            "window.api.qrCancelar"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/entrar-no-telegram/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão chama switchAuthTab('phone')"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/auth-view.ts",
+          "type": "PRODUCTION",
+          "description": "btnGoToPhone.onclick chama _clickTab('tel')"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/auth-view.ts",
+        "method": "_clickTab",
+        "ipcChannel": "qrCancelar"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-9-01",
+          "title": "Botão alternativo navega para login por telefone",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aba QR ativa"
+          ],
+          "steps": [
+            "Clicar em 'Entrar com número de telefone alternativo'"
+          ],
+          "expectedResults": [
+            "Aba de telefone ativada"
+          ],
+          "assertions": [
+            "expect(stepPhone.hidden).toBe(false)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/auth-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-10",
+      "label": "Precisa de ajuda com o 2FA?",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Precisa de ajuda com o 2FA?",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Destino definido como FAQ oficial do Telegram; canal IPC fixo, sem URL fornecida pelo renderer.",
+      "functionalSpec": {
+        "purpose": "Abrir a documentação oficial do Telegram sobre verificação em duas etapas.",
+        "preconditions": [
+          "Tela de login visível"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter quando focado",
+          "mouse": "Clique no link Precisa de ajuda com o 2FA?"
+        },
+        "expectedBehavior": "Ao clicar em Precisa de ajuda com o 2FA?, AuthView invoca openTelegramTwoStepHelp; o processo principal abre https://telegram.org/faq no navegador padrão.",
+        "stateChanges": [],
+        "navigation": {
+          "type": "external",
+          "url": "https://telegram.org/faq"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Abre a FAQ oficial do Telegram no navegador padrão."
+        ],
+        "failureScenarios": [
+          "Se o navegador externo não puder ser aberto, o IPC retorna erro sanitizado pelo envelope padrão."
+        ],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Precisa de ajuda com o 2FA?",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btnTwoStepHelp",
+          "recommendedAssertions": [
+            "O controle acessível está presente na tela de login.",
+            "O clique invoca openTelegramTwoStepHelp sem receber URL do renderer."
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/entrar-no-telegram/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link <a href=\"#\">Precisa de ajuda com o 2FA?</a> sem evento ou destino"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/auth-view.ts",
+          "type": "PRODUCTION",
+          "description": "Controle inexistente em AuthView"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/auth-view.ts",
+          "type": "PRODUCTION",
+          "description": "AuthView._bindTabs conecta btnTwoStepHelp ao IPC openTelegramTwoStepHelp."
+        },
+        {
+          "source": "apps/desktop/src/main/ipc/ipc-handlers.ts",
+          "type": "PRODUCTION",
+          "description": "O handler abre URL fixa https://telegram.org/faq por shell.openExternal."
+        },
+        {
+          "source": "apps/desktop/tests/auth-view-send-code.test.js",
+          "type": "TEST",
+          "description": "Teste valida que o clique invoca openTelegramTwoStepHelp sem aceitar URL arbitrária."
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/auth-view.ts",
+        "method": "AuthView._bindTabs",
+        "control": "btnTwoStepHelp",
+        "ipcChannel": "openTelegramTwoStepHelp",
+        "mainHandler": "ipc-handlers.ts / shell.openExternal"
+      },
+      "testCases": [
+        {
+          "id": "TC-a-10-01",
+          "title": "Ajuda 2FA abre a FAQ oficial do Telegram",
+          "type": "functional",
+          "priority": "P2",
+          "preconditions": [
+            "Tela de login visível."
+          ],
+          "steps": [
+            "Localizar Precisa de ajuda com o 2FA?",
+            "Acionar o controle por clique ou teclado."
+          ],
+          "expectedResults": [
+            "O IPC openTelegramTwoStepHelp é invocado.",
+            "O processo principal abre a FAQ oficial https://telegram.org/faq."
+          ],
+          "assertions": [
+            "O renderer não envia uma URL arbitrária.",
+            "O handler usa somente o destino oficial allowlisted."
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/tests/auth-view-send-code.test.js",
+            "apps/desktop/src/main/ipc/ipc-handlers.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A ajuda de 2FA abre a FAQ oficial do Telegram por um IPC dedicado e allowlisted; o renderer não aceita URL arbitrária.",
+        "resolvedAt": "2026-12-20T14:38:43.210Z"
+      }
+    },
+    {
+      "id": "input-11",
+      "label": "(11) 98765-4321",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar (11) 98765-4321",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Inserir número de telefone internacional com DDI para envio do código Telegram",
+        "preconditions": [
+          "Aba Número de Telefone selecionada"
+        ],
+        "trigger": {
+          "event": "input",
+          "keyboard": "Digitação de dígitos; Enter aciona envio de código",
+          "mouse": "Foco e preenchimento do campo"
+        },
+        "expectedBehavior": "Aceita número de telefone; em produção normaliza para formato E.164 (adiciona +55 para 10-11 dígitos) e atualiza prévia",
+        "stateChanges": [
+          "Valor do input atualizado",
+          "phonePreview atualizado em produção"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Prévia 'Será enviado como: +...' exibida em produção",
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "Número vazio ou inválido retorna erro na chamada IPC enviarCodigo"
+        ],
+        "accessibility": {
+          "role": "textbox",
+          "accessibleName": "(11) 98765-4321",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "input-11",
+          "recommendedAssertions": [
+            "AuthView.normalizePhone normaliza dígitos BR e DDI"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/entrar-no-telegram/index.html",
+          "type": "PROTOTYPE",
+          "description": "Input type='tel' oculto por padrão em #view-phone"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/auth-view.ts",
+          "type": "PRODUCTION",
+          "description": "phoneInput escuta 'input' (_updatePhonePreview) e 'Enter' (_bindEnterShortcuts)"
+        }
+      ],
+      "ambiguities": [
+        "No protótipo o prefixo '+55 (BR)' aparece fixo ao lado do input; na produção AuthView.normalizePhone aceita qualquer DDI com '+' ou '00'."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/auth-view.ts",
+        "method": "_updatePhonePreview",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-input-11-01",
+          "title": "Normalização de número brasileiro sem DDI e envio com Enter",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aba telefone ativa"
+          ],
+          "steps": [
+            "Digitar '11987654321' no campo de telefone"
+          ],
+          "expectedResults": [
+            "Prévia exibe '+5511987654321'"
+          ],
+          "assertions": [
+            "expect(AuthView.normalizePhone('11987654321')).toBe('+5511987654321')"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/auth-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-12",
+      "label": "Enviar Código de Confirmação",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Enviar Código de Confirmação",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Enviar código de verificação MTProto para o telefone informado",
+        "preconditions": [
+          "Aba Número de Telefone visível",
+          "Número de telefone informado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter no campo phoneInput",
+          "mouse": "Clique em Enviar Código de Confirmação"
+        },
+        "expectedBehavior": "Normaliza o telefone informado, invoca IPC enviarCodigo e, em sucesso, move o foco para o campo de código; o estado de autenticação recebido controla a exibição da etapa aguardando-codigo.",
+        "stateChanges": [
+          "O processo principal solicita o código MTProto e publica o estado de autenticação correspondente."
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Código solicitado",
+          "error": "Erro de rede ou número inválido",
+          "loading": "Botão em estado busy via _ipc.call"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC enviarCodigo"
+        ],
+        "failureScenarios": [
+          "Número inválido ou limite de tentativas Telegram (FLOOD_WAIT)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Enviar Código de Confirmação",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-12",
+          "recommendedAssertions": [
+            "Telefone é normalizado antes do IPC.",
+            "enviarCodigo recebe o telefone normalizado.",
+            "Sucesso move o foco para codeInput."
+          ],
+          "requiredMocks": [
+            "window.api.enviarCodigo"
+          ],
+          "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/auth-view.ts",
+          "method": "AuthView._sendCode",
+          "normalization": "AuthView.normalizePhone",
+          "control": "btnSendCode",
+          "ipcChannel": "enviarCodigo",
+          "mainHandler": "handleEnviarCodigo"
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/entrar-no-telegram/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão presente em #view-phone sem onclick no HTML do protótipo"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/auth-view.ts",
+          "type": "PRODUCTION",
+          "description": "btnSendCode.onclick chama _sendCode() -> IPC enviarCodigo"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal 'enviarCodigo' registrado em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [
+        "No protótipo o botão não possui handler JS inline e não há etapa visual de código/2FA no DOM estático."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/auth-view.ts",
+        "method": "_sendCode",
+        "ipcChannel": "enviarCodigo"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-12-01",
+          "title": "Enviar código normaliza telefone e invoca IPC enviarCodigo",
+          "type": "unit",
+          "priority": "P0",
+          "preconditions": [
+            "Aba telefone ativa",
+            "phoneInput preenchido com '11987654321'"
+          ],
+          "steps": [
+            "Clicar em 'Enviar Código de Confirmação'"
+          ],
+          "expectedResults": [
+            "enviarCodigo invocado com '+5511987654321'"
+          ],
+          "assertions": [
+            "expect(api.enviarCodigo).toHaveBeenCalledWith('+5511987654321')"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/auth-view.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "AuthView._bindLoginActions conecta #btnSendCode a _sendCode; AuthView.normalizePhone normaliza o número e o bridge IPC invoca enviarCodigo no processo principal, que delega para Engine.sendCode.",
+        "resolvedAt": "2026-12-20T03:37:41.276Z"
+      }
+    },
+    {
+      "id": "button-13",
+      "label": "Voltar para login via QR Code",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Voltar para login via QR Code",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Retornar do formulário de telefone para a tela de login via QR Code",
+        "preconditions": [
+          "Aba Número de Telefone visível"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique em Voltar para login via QR Code"
+        },
+        "expectedBehavior": "Alterna de volta para a aba QR Code",
+        "stateChanges": [
+          "_activeTab = 'qr'",
+          "stepQr visível"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Reinicia fluxo QR se necessário"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Voltar para login via QR Code",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-13",
+          "recommendedAssertions": [
+            "Aba QR reativada"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/entrar-no-telegram/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão chama switchAuthTab('qr')"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/auth-view.ts",
+          "type": "PRODUCTION",
+          "description": "btnBackToQr.onclick chama _clickTab('qr')"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/auth-view.ts",
+        "method": "_clickTab",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-button-13-01",
+          "title": "Voltar da aba telefone para aba QR Code",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aba telefone visível"
+          ],
+          "steps": [
+            "Clicar em 'Voltar para login via QR Code'"
+          ],
+          "expectedResults": [
+            "Painel QR exibido novamente"
+          ],
+          "assertions": [
+            "expect(stepQr.hidden).toBe(false)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/auth-view.ts"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1068 @@
+{
+  "screen": "drive-sync-pane-errors-pause",
+  "totalControls": 9,
+  "byRole": {
+    "primaria": 1,
+    "secundaria": 8,
+    "terciaria": 0,
+    "destrutiva": 0
+  },
+  "summary": {
+    "specificationStatus": {
+      "confirmed": 2,
+      "partial": 7,
+      "inferred": 0,
+      "unknown": 0,
+      "conflict": 0
+    },
+    "testCasesAutomationStatus": {
+      "ready": 9,
+      "blocked": 0,
+      "manual": 0,
+      "not-applicable": 0
+    },
+    "totalTestCases": 9
+  },
+  "controls": [
+    {
+      "id": "button-1",
+      "label": "Tentar de novo",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Tentar de novo",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Ação de recuperação/diagnóstico no painel de erros (Tentar de novo)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault",
+          "A pasta afetada está identificada e possui estado error."
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Reabre o diálogo de sincronização com escopo selected contendo somente o caminho da pasta afetada; a prévia é recalculada antes de qualquer alteração e o job anterior não é repetido cegamente.",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Tentar de novo'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Tentar de novo",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-1",
+          "recommendedAssertions": [
+            "O diálogo abre com escopo selected contendo apenas a pasta afetada.",
+            "A prévia deve ser executada antes de iniciar qualquer mutação.",
+            "Nenhum job anterior é reenviado automaticamente."
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-view.ts",
+          "method": "FilesView._onSyncedFolderAction",
+          "delegatedMethod": "FilesView._openDriveSyncDialog",
+          "scope": "selected:[pasta.path]"
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Ação ilustrada no frame stitch-ref/drive-sync-pane-errors-pause.html sem canal IPC dedicado exclusivo em preload.ts."
+      ],
+      "productionMapping": {
+        "status": "not-implemented",
+        "rationale": "Ação demonstrada apenas no frame estático de erros/pausa; nenhum handler equivalente foi confirmado na implementação de produção.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-pane-errors-pause-button-1",
+          "title": "Tentar de novo — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-pane-errors-pause' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Tentar de novo'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Ação de recuperação/diagnóstico no painel de erros (Tentar de novo)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-1' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O frame F1 declara explicitamente que os dois atalhos Tentar de novo reabrem o diálogo de sincronização com escopo selected=[pasta], para revalidar os itens sem repetir cegamente o job. FilesView._onSyncedFolderAction implementa esse caminho para estado error via _openDriveSyncDialog.",
+        "resolvedAt": "2026-12-20T03:07:11.809Z"
+      }
+    },
+    {
+      "id": "button-2",
+      "label": "Tentar de novo",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Tentar de novo",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Ação de recuperação/diagnóstico no painel de erros (Tentar de novo)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault",
+          "A pasta afetada está identificada e possui estado error."
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Reabre o diálogo de sincronização com escopo selected contendo somente o caminho da pasta afetada; a prévia é recalculada antes de qualquer alteração e o job anterior não é repetido cegamente.",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Tentar de novo'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Tentar de novo",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-2",
+          "recommendedAssertions": [
+            "O diálogo abre com escopo selected contendo apenas a pasta afetada.",
+            "A prévia deve ser executada antes de iniciar qualquer mutação.",
+            "Nenhum job anterior é reenviado automaticamente."
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/files-view.ts",
+          "method": "FilesView._onSyncedFolderAction",
+          "delegatedMethod": "FilesView._openDriveSyncDialog",
+          "scope": "selected:[pasta.path]"
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Ação ilustrada no frame stitch-ref/drive-sync-pane-errors-pause.html sem canal IPC dedicado exclusivo em preload.ts."
+      ],
+      "productionMapping": {
+        "status": "not-implemented",
+        "rationale": "Ação demonstrada apenas no frame estático de erros/pausa; nenhum handler equivalente foi confirmado na implementação de produção.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-pane-errors-pause-button-2",
+          "title": "Tentar de novo — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-pane-errors-pause' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Tentar de novo'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Ação de recuperação/diagnóstico no painel de erros (Tentar de novo)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-2' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O frame F1 declara explicitamente que os dois atalhos Tentar de novo reabrem o diálogo de sincronização com escopo selected=[pasta], para revalidar os itens sem repetir cegamente o job. FilesView._onSyncedFolderAction implementa esse caminho para estado error via _openDriveSyncDialog.",
+        "resolvedAt": "2026-12-20T03:07:11.810Z"
+      }
+    },
+    {
+      "id": "button-3",
+      "label": "Ver detalhes",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Ver detalhes",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Ação de recuperação/diagnóstico no painel de erros (Ver detalhes)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Abre um diálogo de detalhes da falha da pasta com caminho relativo, classificação, mensagem sanitizada, ocorrências, última ocorrência e orientação de recuperação; o código interno e exceções cruas nunca são exibidos.",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Ver detalhes'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Ver detalhes",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-3",
+          "recommendedAssertions": [
+            "Diálogo abre para a pasta afetada.",
+            "Mensagem vem do catálogo e os metadados são exibidos.",
+            "Código interno e texto de exceção não aparecem na interface."
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/sync-renderers.ts",
+          "method": "buildFolderCard",
+          "delegatedMethod": "SyncView._showSyncErrorDetails",
+          "dialog": "sync-error-details-dialog",
+          "fields": [
+            "path",
+            "kind",
+            "message",
+            "count",
+            "at",
+            "retryable"
+          ]
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Ação ilustrada no frame stitch-ref/drive-sync-pane-errors-pause.html sem canal IPC dedicado exclusivo em preload.ts."
+      ],
+      "productionMapping": {
+        "status": "not-implemented",
+        "rationale": "Ação demonstrada apenas no frame estático de erros/pausa; nenhum handler equivalente foi confirmado na implementação de produção.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-pane-errors-pause-button-3",
+          "title": "Ver detalhes — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-pane-errors-pause' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Ver detalhes'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Ação de recuperação/diagnóstico no painel de erros (Ver detalhes)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-3' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O botão Ver detalhes é renderizado por buildFolderCard para erros por pasta e abre SyncView._showSyncErrorDetails, que exibe apenas caminho relativo, kind, mensagem do catálogo, contagem, data e orientação de recuperação.",
+        "resolvedAt": "2026-12-20T03:36:26.424Z"
+      }
+    },
+    {
+      "id": "button-4",
+      "label": "Sincronizar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Sincronizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Disparar sincronização imediata da pasta",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Invoca sincronizar pelo bridge IPC para iniciar a sincronização da pasta/canal conforme o contexto atual.",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Sincronizar'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'sincronizar' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Sincronizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-4",
+          "recommendedAssertions": [
+            "Elemento 'button-4' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.sincronizar"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/sync-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para sync-view.ts (sincronizar)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "sync-view.ts",
+        "method": "sincronizar",
+        "ipcChannel": "sincronizar"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-pane-errors-pause-button-4",
+          "title": "Sincronizar — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-pane-errors-pause' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Sincronizar'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Disparar sincronização imediata da pasta",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-4' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
+            "apps/desktop/renderer/modules/sync-view.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O botão de sincronização invoca a ação de produção sincronizar; seu efeito é iniciar o fluxo de sincronização e não uma recuperação genérica de erro.",
+        "resolvedAt": "2026-12-20T02:54:05.338Z"
+      }
+    },
+    {
+      "id": "button-5",
+      "label": "Tentar de novo",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Tentar de novo",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Ação de recuperação/diagnóstico no painel de erros (Tentar de novo)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Para falhas classificadas como retryable, reabre o diálogo de sincronização no escopo selected da pasta afetada e recalcula a prévia antes de qualquer alteração; erros não retentáveis não exibem este botão.",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Tentar de novo'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Tentar de novo",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-5",
+          "recommendedAssertions": [
+            "Tentar de novo aparece apenas quando retryable é true.",
+            "O callback recebe a pasta afetada.",
+            "Uma nova prévia é exigida antes de qualquer mutação."
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/sync-renderers.ts",
+          "method": "buildFolderCard",
+          "guard": "folderError.retryable",
+          "caller": "SyncView._renderFolders",
+          "delegatedMethod": "FilesView.openDriveSyncForPaths",
+          "ipcChannel": "previewDriveSync"
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Ação ilustrada no frame stitch-ref/drive-sync-pane-errors-pause.html sem canal IPC dedicado exclusivo em preload.ts."
+      ],
+      "productionMapping": {
+        "status": "not-implemented",
+        "rationale": "Ação demonstrada apenas no frame estático de erros/pausa; nenhum handler equivalente foi confirmado na implementação de produção.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-pane-errors-pause-button-5",
+          "title": "Tentar de novo — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-pane-errors-pause' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Tentar de novo'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Ação de recuperação/diagnóstico no painel de erros (Tentar de novo)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-5' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "buildFolderCard oferece Tentar de novo somente quando FolderSyncError.retryable é true; o callback abre FilesView.openDriveSyncForPaths e exige uma prévia nova, sem reenviar cegamente o job anterior.",
+        "resolvedAt": "2026-12-20T03:36:26.424Z"
+      }
+    },
+    {
+      "id": "button-6",
+      "label": "Trazer de volta",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Trazer de volta",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Ação de recuperação/diagnóstico no painel de erros (Trazer de volta)",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Para uma pasta fora da unidade e não apagada, chama reativarPasta com a chave do canal e informa que a pasta voltou à unidade.",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Trazer de volta'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Trazer de volta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-6",
+          "recommendedAssertions": [
+            "Elemento 'button-6' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        },
+        "productionMapping": {
+          "module": "renderer/modules/sync-view.ts",
+          "method": "SyncView._reactivateFolder",
+          "ipcChannel": "reativarPasta"
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        }
+      ],
+      "ambiguities": [
+        "Ação ilustrada no frame stitch-ref/drive-sync-pane-errors-pause.html sem canal IPC dedicado exclusivo em preload.ts."
+      ],
+      "productionMapping": {
+        "status": "not-implemented",
+        "rationale": "Ação demonstrada apenas no frame estático de erros/pausa; nenhum handler equivalente foi confirmado na implementação de produção.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-pane-errors-pause-button-6",
+          "title": "Trazer de volta — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-pane-errors-pause' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Trazer de volta'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Ação de recuperação/diagnóstico no painel de erros (Trazer de volta)",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-6' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O botão Trazer de volta é implementado por buildFolderCard e SyncView._reactivateFolder, que chama IPC reativarPasta com a chave do canal.",
+        "resolvedAt": "2026-12-20T02:57:07.750Z"
+      }
+    },
+    {
+      "id": "button-7",
+      "label": "Pausar pasta",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Pausar pasta",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Pausar sincronização automática da pasta selecionada",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Pausar sincronização automática da pasta selecionada",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Pausar pasta'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'pausarPasta' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Pausar pasta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-7",
+          "recommendedAssertions": [
+            "Elemento 'button-7' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.pausarPasta"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para files-view.ts (pauseFolder)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "pauseFolder",
+        "ipcChannel": "pausarPasta"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-pane-errors-pause-button-7",
+          "title": "Pausar pasta — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-pane-errors-pause' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Pausar pasta'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Pausar sincronização automática da pasta selecionada",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-7' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-8",
+      "label": "Sincronizar agora",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Sincronizar agora",
+      "estado": "desabilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Botão primário bloqueado enquanto erro/pausa impede sincronização",
+        "preconditions": [
+          "Estado bloqueado ou operação em andamento",
+          "Estado do canal permite iniciar sincronização."
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Quando habilitado, invoca sincronizar; permanece desabilitado enquanto as condições de erro/pausa do estado impedem a sincronização.",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Feedback visual / toast de status após conclusão",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": "Estado ocupado/desabilitado durante IPC"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'sincronizar' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Sincronizar agora",
+          "keyboardAccessible": false,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-8",
+          "recommendedAssertions": [
+            "Elemento 'button-8' presente no DOM com papel 'primária'",
+            "disabled === true"
+          ],
+          "requiredMocks": [
+            "window.teledrive.sincronizar"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=primária, estado=desabilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/sync-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para sync-view.ts (sincronizar)"
+        }
+      ],
+      "ambiguities": [
+        "Estado desabilitado condicional exibido no frame de erro/pausa."
+      ],
+      "productionMapping": {
+        "module": "sync-view.ts",
+        "method": "sincronizar",
+        "ipcChannel": "sincronizar"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-pane-errors-pause-button-8",
+          "title": "Sincronizar agora — validar estado desabilitado",
+          "type": "functional",
+          "priority": "high",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-pane-errors-pause' carregada",
+            "Estado de bloqueio/execução ativo mantendo controle desabilitado"
+          ],
+          "steps": [
+            "Renderizar estado 'drive-sync-pane-errors-pause'",
+            "Localizar controle 'Sincronizar agora'",
+            "Verificar atributo disabled/aria-disabled e tentar acionar"
+          ],
+          "expectedResults": [
+            "Controle permanece não-interativo e nenhuma mutação/IPC é disparada"
+          ],
+          "assertions": [
+            "Elemento 'button-8' presente no DOM com papel 'primária'",
+            "disabled === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
+            "apps/desktop/renderer/modules/sync-view.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O botão usa o mesmo handler sincronizar, mas permanece desabilitado enquanto o estado de erro/pausa não permite a ação.",
+        "resolvedAt": "2026-12-20T02:54:05.338Z"
+      }
+    },
+    {
+      "id": "button-9",
+      "label": "Retomar sincronização",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Retomar sincronização",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Retomar sincronização da pasta pausada",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Retomar sincronização da pasta pausada",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Retomar sincronização'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'reativarPasta' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Retomar sincronização",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-9",
+          "recommendedAssertions": [
+            "Elemento 'button-9' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.reativarPasta"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/sync-view.ts",
+          "type": "PRODUCTION",
+          "description": "Mapeado para sync-view.ts (resumeFolder)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "sync-view.ts",
+        "method": "resumeFolder",
+        "ipcChannel": "reativarPasta"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-pane-errors-pause-button-9",
+          "title": "Retomar sincronização — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-pane-errors-pause' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Retomar sincronização'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Retomar sincronização da pasta pausada",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-9' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-pane-errors-pause/index.html",
+            "apps/desktop/renderer/modules/sync-view.ts"
+          ]
+        }
+      ]
+    }
+  ]
+}
