@@ -135,6 +135,7 @@ test('UploadCheckpointStore persiste atomicamente em <dir>/<sha256(reqPath)>.jso
     wrappedKey,
     ref: { type: 'channel', id: '999', hash: '111' },
     parts: [{ partIndex: 0, msgId: 101, plainSize: 1048576, encSize: 1048604 }],
+    pendingPublication: { partIndex: 1, ownerId: 'bot-2' },
   });
 
   const entries = await fsp.readdir(checkpointDir);
@@ -149,7 +150,16 @@ test('UploadCheckpointStore persiste atomicamente em <dir>/<sha256(reqPath)>.jso
   assert.ok(loaded);
   assert.equal(loaded.reqPath, reqPath);
   assert.equal(loaded.fileId, fileId);
+  assert.equal(loaded.publicationVersion, 0, 'checkpoints created before explicit SendMedia identity remain legacy');
   assert.equal(loaded.parts.length, 1);
+  assert.deepEqual(loaded.pendingPublication, { partIndex: 1, ownerId: 'bot-2' });
+  const matchTarget = {
+    reqPath, totalPlain: 10_000_000, partSizeMib: 1, contentSha256: 'ab'.repeat(32),
+    ref: { type: 'channel', id: '999', hash: '111' },
+    partsMeta: [{ plainSize: 1048576, encSize: 1048604 }], masterKey,
+  };
+  assert.ok(store.validateMatch(loaded, matchTarget), 'same peer may resume');
+  assert.equal(store.validateMatch(loaded, { ...matchTarget, ref: { type: 'channel', id: '1000', hash: '111' } }), null, 'changed peer must not reuse a publication identity');
 
   const unwrapped = unwrapFileKey(masterKey, loaded.wrappedKey, loaded.fileId);
   assert.deepEqual(unwrapped, fileKey);
@@ -159,6 +169,23 @@ test('UploadCheckpointStore persiste atomicamente em <dir>/<sha256(reqPath)>.jso
   await store.remove(reqPath);
   assert.equal(await store.load(reqPath), null);
   await store.remove(reqPath); // idempotente
+});
+
+test('UploadCheckpointStore falha fechado quando o checkpoint existe mas esta corrompido', async (t) => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-corrupt-'));
+  t.after(async () => { await rmWithRetry(dir); });
+
+  const store = new UploadCheckpointStore(path.join(dir, 'checkpoints'));
+  const reqPath = '/ambiguous.bin';
+  await fsp.mkdir(store.checkpointDir, { recursive: true });
+  await fsp.writeFile(store.filePathFor(reqPath), '{not-json', 'utf8');
+
+  await assert.rejects(
+    store.load(reqPath),
+    (error) => error && error.code === 'ECHECKPOINTCORRUPT',
+    'checkpoint corrompido nao pode ser tratado como ausencia e gerar uma nova identidade',
+  );
+  assert.equal(await store.load('/never-created.bin'), null, 'somente ENOENT representa checkpoint ausente');
 });
 
 test('UploadCheckpointStore retoma upload na parte 9/10 apos falha transiente e decifra inteiro via GET', async (t) => {

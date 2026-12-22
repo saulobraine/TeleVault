@@ -27,16 +27,16 @@ test('resolveTuning aplica overrides e clampa', () => {
   assert.equal(t.decayFactor, 1);
   assert.equal(t.prewarmWorkers, 0);
   assert.equal(t.msgCacheTtlMs, 1000);
-  assert.equal(t.partSizeKib, 1024);
+  assert.equal(t.partSizeKib, 512);
 });
 
-test('normalizePartSizeKib aceita até 2 MiB para arquivos grandes', () => {
-  // 512 KiB era o teto e tornava impossível subir arquivos acima de ~2 GB:
-  // o Telegram limita a 4000 partes, então 2.1 GB exige partes de 1 MiB.
-  assert.deepEqual([...VALID_PART_SIZES_KIB], [64, 128, 256, 512, 1024, 2048]);
-  assert.equal(normalizePartSizeKib(1024), 1024);
-  assert.equal(normalizePartSizeKib(2048), 2048);
-  assert.equal(normalizePartSizeKib(4096), 2048, 'acima do máximo, clampa em 2 MiB');
+test('normalizePartSizeKib respeita o teto MTProto de 512 KiB', () => {
+  // Telegram accepts at most 512 KiB per MTProto sub-part.
+
+  assert.deepEqual([...VALID_PART_SIZES_KIB], [64, 128, 256, 512]);
+  assert.equal(normalizePartSizeKib(1024), 512);
+  assert.equal(normalizePartSizeKib(2048), 512);
+  assert.equal(normalizePartSizeKib(4096), 512, 'acima do máximo, clampa em 512 KiB');
   assert.equal(normalizePartSizeKib(512), 512);
   assert.equal(normalizePartSizeKib(384), 256);
   assert.equal(normalizePartSizeKib(256), 256);
@@ -67,22 +67,22 @@ test('clampTransfers aceita 1..100 com default 4', () => {
   assert.equal(clampTransfers(250), 100);
 });
 
-test('clampLogicalPartMib aceita 1..2048 MB e resolveTuning respeita teto de 4000 partes do Telegram', () => {
+test('clampLogicalPartMib aceita 1..1999 MiB e resolveTuning respeita teto de 4000 partes do Telegram', () => {
   assert.equal(clampLogicalPartMib(undefined), 20);
   assert.equal(clampLogicalPartMib(0), 20);
   assert.equal(clampLogicalPartMib(-5), 20);
   assert.equal(clampLogicalPartMib(1), 1);
   assert.equal(clampLogicalPartMib(512), 512);
-  assert.equal(clampLogicalPartMib(2048), 2048);
-  assert.equal(clampLogicalPartMib(4096), 2048);
+  assert.equal(clampLogicalPartMib(2048), 1999);
+  assert.equal(clampLogicalPartMib(4096), 1999);
 
-  const minKibFor2048 = minPartSizeKibForLogicalPart(2048);
-  assert.equal(minKibFor2048, 1024);
-  assert.ok((2048 * 1024) / minKibFor2048 <= TELEGRAM_MAX_PARTS);
+  const minKibFor1999 = minPartSizeKibForLogicalPart(1999);
+  assert.equal(minKibFor1999, 512);
+  assert.ok((1999 * 1024) / minKibFor1999 <= TELEGRAM_MAX_PARTS);
 
   const resolved = resolveTuning({ logicalPartMib: 2048, partSizeKib: 512, transfers: 100 });
-  assert.equal(resolved.logicalPartMib, 2048);
-  assert.equal(resolved.partSizeKib, 1024);
+  assert.equal(resolved.logicalPartMib, 1999);
+  assert.equal(resolved.partSizeKib, 512);
   assert.equal(resolved.transfers, 100);
   assert.ok((resolved.logicalPartMib * 1024) / resolved.partSizeKib <= TELEGRAM_MAX_PARTS);
 });

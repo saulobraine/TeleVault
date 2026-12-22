@@ -50,9 +50,19 @@ namespace TeleVaultUI {
     limites: ['optUploadLimitKib', 'optDownloadLimitKib'],
   };
 
-  // Mirrors src/tuning.ts: 512 KiB was the ceiling and made files above
-  // ~2 GB unuploadable (Telegram caps at 4000 parts per file).
-  export const VALID_PART_SIZES_KIB: readonly number[] = [64, 128, 256, 512, 1024, 2048];
+  // Mirrors src/tuning.ts: Telegram limits each MTProto sub-part to 512 KiB.
+  export const VALID_PART_SIZES_KIB: readonly number[] = [64, 128, 256, 512];
+
+  export function normalizeOptionsPartSizeKib(value: number | string | undefined | null): number {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return 512;
+    let best = 64;
+    for (const candidate of VALID_PART_SIZES_KIB) {
+      if (candidate > parsed) break;
+      best = candidate;
+    }
+    return best;
+  }
 
   export function formatTuningNumber(value: number): string {
     if (!Number.isFinite(value)) return '';
@@ -79,7 +89,7 @@ namespace TeleVaultUI {
   export function clampOptionsPartSizeMib(value: number | string | undefined | null): number {
     const parsed = Number(value);
     if (!Number.isFinite(parsed) || parsed < 1) return 20;
-    return Math.min(2048, Math.round(parsed));
+    return Math.min(1999, Math.round(parsed));
   }
 
   export function formatOptionsPartSizeMib(mib: number): string {
@@ -127,7 +137,7 @@ namespace TeleVaultUI {
       if (rawValue === undefined || rawValue === null || rawValue === '') continue;
       const raw = Number(rawValue);
       if (!Number.isFinite(raw)) continue;
-      const value = field.scale ? raw / field.scale : raw;
+      const value = field.key === 'partSizeKib' ? normalizeOptionsPartSizeKib(raw) : field.scale ? raw / field.scale : raw;
       el.value = formatTuningNumber(value);
     }
     updateRateLimitFeedbackInDom(dom);
@@ -142,7 +152,8 @@ namespace TeleVaultUI {
       const min = el && el.min !== '' ? Number(el.min) : NaN;
       const max = el && el.max !== '' ? Number(el.max) : NaN;
       const clamped = Math.min(Number.isFinite(max) ? max : value, Math.max(Number.isFinite(min) ? min : value, value));
-      out[field.key] = field.scale ? clamped * field.scale : clamped;
+      const normalized = field.key === 'partSizeKib' ? normalizeOptionsPartSizeKib(clamped) : clamped;
+      out[field.key] = field.scale ? normalized * field.scale : normalized;
     }
     return out;
   }

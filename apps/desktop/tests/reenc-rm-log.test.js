@@ -100,9 +100,10 @@ function buildResumeEnv(t, { corruptPart1 = false } = {}) {
   };
   async function seedCheckpoint() {
     await store.save({
-      v: 1, reqPath: '/doc.bin', totalPlain: 32, partSizeMib: 1, contentSha256,
+      v: 1, publicationVersion: 1, reqPath: '/doc.bin', totalPlain: 32, partSizeMib: 1, contentSha256,
       fileId: fileIdA, wrappedKey: wrapFileKey(masterKey, keyA, fileIdA), ref: null,
       parts: [{ partIndex: 0, msgId: 55, plainSize: 16, encSize: enc0Size }],
+      pendingPublication: { partIndex: 1, ownerId: 'primary' },
     });
   }
   return {

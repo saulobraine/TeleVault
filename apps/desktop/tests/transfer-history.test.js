@@ -152,7 +152,7 @@ test('telemetry expõe pendingSyncCount (vfsMeta dirty + fila) e queuedUploads d
     // the barrier even when an assertion fails so the file process can exit.
     const queueDeadline = Date.now() + 5000;
     let stQueue = engine.state();
-    while (stQueue.telemetry.queuedUploads !== 2 && Date.now() < queueDeadline) {
+    while ((stQueue.telemetry.queuedUploads !== 2 || stQueue.telemetry.pendingSyncCount !== 3) && Date.now() < queueDeadline) {
       await new Promise((r) => setTimeout(r, 10));
       stQueue = engine.state();
     }
