@@ -14,6 +14,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const fs = require('node:fs');
 const path = require('node:path');
 const ROOT = path.resolve(process.env.TELEVAULT_QA_ROOT || path.resolve(__dirname, '..'));
+const STATIC_ONLY = process.argv.includes('--static');
+const MISSING_EVIDENCE_STATUS = STATIC_ONLY ? 'N/A' : 'FAIL';
 const HTML_PATH = path.join(ROOT, 'renderer', 'index.html');
 const CSS_PATH = path.join(ROOT, 'renderer', 'style.css');
 const HTML = fs.readFileSync(HTML_PATH, 'utf8');
@@ -193,7 +195,7 @@ function outsideRoot() {
 {
     const p = path.join(ROOT, '.visual', 'parity.json');
     if (!fs.existsSync(p))
-        record('G18', 'FAIL', 'relatório de paridade ausente; execute npm run parity com referências Stitch válidas');
+        record('G18', MISSING_EVIDENCE_STATUS, 'relatório de paridade ausente; execute npm run parity com referências Stitch válidas');
     else {
         try {
             const r = JSON.parse(fs.readFileSync(p, 'utf8'));
@@ -213,7 +215,7 @@ function outsideRoot() {
 {
     const p = path.join(ROOT, '.visual', 'tokens.json');
     if (!fs.existsSync(p))
-        record('G17', 'FAIL', 'relatório de tokens computados ausente; execute npm run tokens');
+        record('G17', MISSING_EVIDENCE_STATUS, 'relatório de tokens computados ausente; execute npm run tokens');
     else {
         try {
             const r = JSON.parse(fs.readFileSync(p, 'utf8'));
@@ -275,7 +277,7 @@ function outsideRoot() {
 {
     const p = path.join(ROOT, '.visual', 'manifest.json');
     if (!fs.existsSync(p))
-        record('G11', 'FAIL', 'manifesto de captura ausente; execute npm run visual');
+        record('G11', MISSING_EVIDENCE_STATUS, 'manifesto de captura ausente; execute npm run visual');
     else {
         try {
             const m = JSON.parse(fs.readFileSync(p, 'utf8'));
@@ -292,7 +294,7 @@ function outsideRoot() {
 {
     const p = path.join(ROOT, '.visual', 'manifest.json');
     if (!fs.existsSync(p))
-        record('G12', 'FAIL', 'manifesto de captura ausente; execute npm run visual');
+        record('G12', MISSING_EVIDENCE_STATUS, 'manifesto de captura ausente; execute npm run visual');
     else {
         try {
             const m = JSON.parse(fs.readFileSync(p, 'utf8'));
@@ -310,7 +312,7 @@ function outsideRoot() {
 {
     const p = path.join(ROOT, '.visual', 'prototype-validation.json');
     if (!fs.existsSync(p))
-        record('G19', 'FAIL', 'relatório de validação dos protótipos ausente; execute npm run validate:prototypes');
+        record('G19', MISSING_EVIDENCE_STATUS, 'relatório de validação dos protótipos ausente; execute npm run validate:prototypes');
     else {
         try {
             const validation = JSON.parse(fs.readFileSync(p, 'utf8'));
@@ -333,7 +335,7 @@ function outsideRoot() {
 {
     const p = path.join(ROOT, '.visual', 'prototype-validation.json');
     if (!fs.existsSync(p))
-        record('G20', 'FAIL', 'relatório de validação dos protótipos ausente');
+        record('G20', MISSING_EVIDENCE_STATUS, 'relatório de validação dos protótipos ausente');
     else {
         try {
             const validation = JSON.parse(fs.readFileSync(p, 'utf8'));
@@ -350,7 +352,7 @@ function outsideRoot() {
 {
     const p = path.join(ROOT, '.visual', 'prototype-validation.json');
     if (!fs.existsSync(p))
-        record('G21', 'FAIL', 'relatório de validação dos protótipos ausente');
+        record('G21', MISSING_EVIDENCE_STATUS, 'relatório de validação dos protótipos ausente');
     else {
         try {
             const validation = JSON.parse(fs.readFileSync(p, 'utf8'));
@@ -367,7 +369,7 @@ function outsideRoot() {
 {
     const p = path.join(ROOT, '.visual', 'prototype-validation.json');
     if (!fs.existsSync(p))
-        record('G22', 'FAIL', 'relatório de validação dos protótipos ausente');
+        record('G22', MISSING_EVIDENCE_STATUS, 'relatório de validação dos protótipos ausente');
     else {
         try {
             const validation = JSON.parse(fs.readFileSync(p, 'utf8'));
