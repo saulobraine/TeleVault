@@ -106,7 +106,11 @@ function check(label, actual, expected, failures) {
 }
 
 async function main() {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({
+    ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+      ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+      : {}),
+  });
   const page = await browser.newPage({ viewport: { width: 2560, height: 1440 } });
   await page.addInitScript(fakeApi);
   await page.goto('file:///' + path.join(RENDERER, 'index.html').replace(/\\/g, '/'));

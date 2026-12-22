@@ -282,16 +282,18 @@ namespace TeleVaultUI {
     if (entry.type === 'dir') {
       return [
         { id: 'open', label: 'Abrir pasta', icon: () => Icons.folder('ico-15'), run: () => act.onNavigate(entry.path) },
-        { id: 'syncFolder', label: 'Sincronizar canal', icon: () => Icons.refresh('ico-15'), run: () => act.onExecuteAction(entry, 'syncFolder') },
+        { id: 'pin', label: 'Manter pasta neste dispositivo', icon: () => Icons.download(), run: () => act.onExecuteAction(entry, 'pin') },
+        { id: 'syncFolder', label: 'Sincronizar pasta', icon: () => Icons.refresh('ico-15'), run: () => act.onExecuteAction(entry, 'syncFolder') },
         { id: 'verifyHash', label: 'Verificar árvore SHA-256', icon: () => Icons.fingerprint('ico-15'), run: () => act.onExecuteAction(entry, 'verifyHash') },
         { id: 'copy', label: 'Copiar caminho', icon: () => Icons.copy('ico-15'), run: () => act.onCopyText(formatFilesDisplayPath(act.state, entry.path)) },
         'divider',
-        { id: 'dehydrate', label: 'Remover do cache local', danger: true, icon: () => Icons.trash('ico-15'), run: () => act.onExecuteAction(entry, 'dehydrate') },
+        { id: 'dehydrate', label: 'Liberar espaço', danger: true, icon: () => Icons.trash('ico-15'), run: () => act.onExecuteAction(entry, 'dehydrate') },
+        { id: 'deleteItem', label: 'Excluir pasta do cofre', danger: true, icon: () => Icons.trash('ico-15'), run: () => act.onExecuteAction(entry, 'deleteItem') },
       ];
     }
     return [
       { id: 'openInExplorer', label: 'Abrir no Explorador', icon: () => Icons.externalLink('ico-15'), run: () => act.onExecuteAction(entry, 'openInExplorer') },
-      { id: 'pin', label: 'Manter em cache offline', icon: () => Icons.download(), run: () => act.onExecuteAction(entry, 'pin') },
+      { id: 'pin', label: 'Manter neste dispositivo', icon: () => Icons.download(), run: () => act.onExecuteAction(entry, 'pin') },
       { id: 'dehydrate', label: 'Liberar espaço', icon: () => Icons.archive('ico-15'), run: () => act.onExecuteAction(entry, 'dehydrate') },
       { id: 'verifyHash', label: 'Verificar hash SHA-256', icon: () => Icons.fingerprint('ico-15'), run: () => act.onExecuteAction(entry, 'verifyHash') },
       { id: 'copy', label: 'Copiar caminho', icon: () => Icons.copy('ico-15'), run: () => act.onCopyText(formatFilesDisplayPath(act.state, entry.path)) },

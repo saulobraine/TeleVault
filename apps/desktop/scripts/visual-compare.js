@@ -184,6 +184,11 @@ function dialogRegion(img, region) {
   };
 }
 
+function parityOutcome(total, failures) {
+  if (total === 0) return 'not-applicable';
+  return failures > 0 ? 'failed' : 'passed';
+}
+
 function main() {
   const rows = [];
   let failures = 0;
@@ -259,7 +264,11 @@ function main() {
     }, null, 2));
   } catch { /* the report is a convenience */ }
 
-  if (failures) {
+  const outcome = parityOutcome(rows.length, failures);
+  if (outcome === 'not-applicable') {
+    console.log('N/A: nenhuma região comparada; forneça as capturas Stitch em .visual/stitch.');
+    process.exitCode = 2;
+  } else if (outcome === 'failed') {
     console.log('REPROVADO: cor divergente acima do limite.');
     process.exitCode = 1;
   } else {
@@ -267,4 +276,6 @@ function main() {
   }
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = { parityOutcome };
