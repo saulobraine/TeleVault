@@ -933,7 +933,9 @@ test('watcher: arquivo movido de fora para subpasta observada chega como create'
   const manual = createManualWatcher(root, onEvent);
   t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
   manual.watcher.start();
-  await sleep(20); // initial async traversal attaches the existing subfolder watcher
+  const readyDeadline = Date.now() + 2000;
+  while (!manual.callbacks.has(destinationDir.replace(/\\/g, '/')) && Date.now() < readyDeadline) await sleep(5);
+  assert.equal(manual.callbacks.has(destinationDir.replace(/\\/g, '/')), true, 'destination directory watcher attached');
 
   const target = path.join(destinationDir, 'subfolder.txt');
   fs.renameSync(source, target);

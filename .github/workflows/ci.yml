@@ -69,7 +69,7 @@ jobs:
       # antes era só manual via npm run qa e nunca rodava no PR.
       - name: Run QA gate (static)
         working-directory: apps/desktop
-        run: node scripts/qa-gate.js
+        run: node scripts/qa-gate.js --static
 
       - name: Run test suite
         run: npm test
