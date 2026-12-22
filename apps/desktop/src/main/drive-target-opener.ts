@@ -2,8 +2,10 @@
 // Opens files/folders on the mounted drive using the correct path separator for the platform.
 
 import { shell } from 'electron';
-import * as path from 'path';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { Engine } from '../engine';
+import { normalizeContextPath } from '../cfapi/context-actions';
 
 /** Rejects absolute drive paths and any segment that escapes the mount root. */
 function isSafeRelativePath(relPath: string): boolean {
@@ -46,6 +48,38 @@ export class DriveTargetOpener {
     } catch (err) {
       this._engine.log('openDriveFolder: ' + (err instanceof Error ? err.message : String(err)));
       return { ok: false, error: 'Não foi possível mostrar a pasta.' };
+    }
+  }
+
+  /** Opens a directory in Explorer, or reveals a file without opening its contents. */
+  async openDriveItemInExplorer(rawPath: string): Promise<{ ok: boolean; error?: string }> {
+    const mountInfo = this._getMountInfo();
+    if (!mountInfo) return { ok: false, error: 'Unidade não montada.' };
+
+    let relPath: string;
+    try {
+      relPath = normalizeContextPath(rawPath);
+    } catch {
+      return { ok: false, error: 'Caminho inválido.' };
+    }
+
+    try {
+      const fullPath = this._joinMountPath(mountInfo, relPath);
+      const stats = fs.lstatSync(fullPath);
+      if (stats.isSymbolicLink()) return { ok: false, error: 'Links simbólicos não podem ser abertos por esta ação.' };
+      if (stats.isDirectory()) {
+        const error = await shell.openPath(fullPath);
+        if (error) return { ok: false, error: 'Não foi possível abrir a pasta no Explorador.' };
+        return { ok: true };
+      }
+      if (stats.isFile()) {
+        shell.showItemInFolder(fullPath);
+        return { ok: true };
+      }
+      return { ok: false, error: 'Tipo de item não suportado.' };
+    } catch (err) {
+      this._engine.log('openDriveItemInExplorer: ' + (err instanceof Error ? err.message : String(err)));
+      return { ok: false, error: 'Item indisponível no Explorador.' };
     }
   }
 

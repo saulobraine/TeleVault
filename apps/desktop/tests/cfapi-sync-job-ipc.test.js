@@ -65,6 +65,79 @@ test('sync job IPC handlers forward preview/start/status/cancel and validate sta
   ]);
 });
 
+test('syncDriveScope executa jobs bidirecionais somente no caminho selecionado', async () => {
+  const runtime = Object.create(CfApiRuntime.prototype);
+  const previews = [];
+  runtime._contextPathLock = { run: async (_path, operation) => operation() };
+  const starts = [];
+  let nextJob = 0;
+  runtime._running = true;
+  runtime._syncJobs = {};
+  runtime._cfg = { syncRootPath: 'C:\\SyncRoot' };
+  runtime._engine = { index: { get: (key) => key === '/docs/2026' ? { type: 'dir' } : null } };
+  runtime.previewDriveSync = async (request) => {
+    previews.push(request);
+    return {
+      status: 'ready',
+      planId: `plan-${previews.length}`,
+      planRevision: previews.length,
+      eligibleItems: 1,
+      plan: { items: [{ status: request.direction === 'local-to-cloud' ? 'upload-eligible' : 'download-placeholder-eligible' }] },
+    };
+  };
+  runtime.startDriveSyncJob = async (planId, planRevision) => {
+    starts.push([planId, planRevision]);
+    return { status: 'started', jobId: `job-${++nextJob}` };
+  };
+  runtime.getDriveSyncJob = (jobId) => ({
+    jobId,
+    state: 'completed',
+    finishedItems: 1,
+    items: [{ state: 'done' }],
+  });
+
+  const result = await runtime.syncDriveScope('docs\\2026');
+  assert.equal(result.ok, true);
+  assert.equal(result.action, 'syncFolder');
+  assert.equal(result.path, 'docs/2026');
+  assert.deepEqual(previews.map((request) => request.direction), ['local-to-cloud', 'cloud-to-local']);
+  assert.ok(previews.every((request) => request.scope.kind === 'selected'
+    && request.scope.paths.length === 1 && request.scope.paths[0] === 'docs/2026' && request.hydrate === false));
+  assert.deepEqual(starts, [['plan-1', 1], ['plan-2', 2]]);
+  assert.deepEqual(result.directions.map((item) => item.state), ['completed', 'completed']);
+});
+
+test('syncDriveScope reports partial conflicts without claiming success', async () => {
+  const runtime = Object.create(CfApiRuntime.prototype);
+  runtime._running = true;
+  runtime._syncJobs = {};
+  runtime._cfg = { syncRootPath: 'C:\\SyncRoot' };
+  runtime._contextPathLock = { run: async (_path, operation) => operation() };
+  runtime._engine = { index: { get: (key) => key === '/docs' ? { type: 'dir' } : null } };
+  runtime.previewDriveSync = async (request) => ({
+    status: 'ready',
+    planId: request.direction,
+    planRevision: 1,
+    eligibleItems: 0,
+    plan: { items: [{ status: 'conflict' }] },
+  });
+  const result = await runtime.syncDriveScope('docs');
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.directions.map((item) => item.state), ['partial', 'partial']);
+  assert.deepEqual(result.directions.map((item) => item.conflicts), [1, 1]);
+});
+
+test('syncDriveScope rejects files before creating a sync plan', async () => {
+  const runtime = Object.create(CfApiRuntime.prototype);
+  runtime._cfg = { syncRootPath: 'C:\\SyncRoot' };
+  runtime._contextPathLock = { run: async (_path, operation) => operation() };
+  runtime._engine = { index: { get: () => ({ type: 'file' }) } };
+  let previews = 0;
+  runtime.previewDriveSync = async () => { previews++; throw new Error('must not preview'); };
+  await assert.rejects(() => runtime.syncDriveScope('docs/file.txt'), /requer uma pasta valida/);
+  assert.equal(previews, 0);
+});
+
 test('runtime local adapter forwards only a confirmed ordinary file as isPlaceholder:false', async () => {
   const runtime = Object.create(CfApiRuntime.prototype);
   runtime._running = true;
@@ -437,5 +510,395 @@ test('FilesView via Object.create renders selective preview and starts plan with
   assert.equal(calls[1][0], 'start');
   assert.equal(JSON.stringify(calls[1][1]), JSON.stringify({ planId: 'plan-2', planRevision: 4 }));
   assert.equal(view._driveSyncJobActive, true);
+});
+
+test('FilesView reports partial context sync as an error instead of success', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: { televault: { fileContextAction: async () => ({
+      ok: false, action: 'syncFolder', directions: [{ state: 'partial', conflicts: 1, errors: 0 }],
+    }) } },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  const errors = [];
+  const successes = [];
+  view._toast = { show: (message, isError) => errors.push({ message, isError }) };
+  view._showFileToast = (message) => successes.push(message);
+  view._ipc = { raw: {} };
+
+  await view._executeContextAction({ path: 'docs', type: 'dir', name: 'Docs' }, 'syncFolder');
+  const failures = errors.filter((item) => item.isError);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0].message, /pendências/);
+  assert.ok(errors.some((item) => /em andamento/.test(item.message) && !item.isError));
+  assert.deepEqual(successes, []);
+});
+
+test('FilesView never falls back from folder sync to a global sync command', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const calls = [];
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: { televault: null },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  view._toast = { show: (message, isError) => calls.push(['toast', message, isError]) };
+  view._ipc = { raw: {}, call: async (...args) => { calls.push(['ipc', ...args]); return {}; } };
+
+  await view._executeContextAction({ path: 'docs', type: 'dir', name: 'Docs' }, 'syncFolder');
+  assert.equal(calls.filter((call) => call[0] === 'ipc').length, 0);
+  assert.equal(calls[0][0], 'toast');
+  assert.ok(calls.some((call) => call[0] === 'toast' && call[2] === true));
+});
+
+test('FilesView navigates to a shell-selected folder, expands its ancestors and selects it', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: {}, CSS: { escape: (value) => value },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  const rendered = [];
+  const row = { scrollIntoView() {}, querySelector: () => ({ focus() {} }) };
+  view._ipc = { call: async (_target, channel, dir) => {
+    assert.equal(channel, 'listarArquivos');
+    assert.equal(dir, '/Docs');
+    return { path: '/Docs', entries: [{ path: '/Docs/2026', type: 'dir' }] };
+  } };
+  view._dom = {
+    setText() {},
+    query: (selector) => { rendered.push(selector); return row; },
+  };
+  view._entries = [];
+  view._currentDir = '/';
+  view._listingError = null;
+  view._selectedPaths = new Set();
+  view._expandedFolders = new Set();
+  view._cancelThumbnailRequests = () => {};
+  view._syncSelectionBar = () => {};
+  view._renderBreadcrumb = () => {};
+  view._renderFolderTree = () => {};
+  view._renderEntries = () => {};
+  view._showFileToast = (message) => { throw new Error(message); };
+
+  await view.navigateToPath('Docs\\\\2026');
+  assert.equal(view._currentDir, '/Docs');
+  assert.ok(view._selectedPaths.has('/Docs/2026'));
+  assert.ok(view._expandedFolders.has('/Docs'));
+  assert.ok(view._expandedFolders.has('/Docs/2026'));
+  assert.ok(rendered.includes('[data-path="/Docs/2026"]'));
+});
+
+test('FilesView does not select stale entries when shell navigation cannot refresh the parent', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: {}, CSS: { escape: (value) => value },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  view._ipc = { call: async () => null };
+  view._dom = { setText() {}, query: () => null };
+  view._entries = [{ path: '/Docs/2026', type: 'dir' }];
+  view._currentDir = '/';
+  view._listingError = null;
+  view._selectedPaths = new Set();
+  view._expandedFolders = new Set();
+  view._cancelThumbnailRequests = () => {};
+  view._syncSelectionBar = () => {};
+  view._renderBreadcrumb = () => {};
+  view._renderFolderTree = () => {};
+  view._renderEntries = () => {};
+  const messages = [];
+  view._showFileToast = (message) => messages.push(message);
+
+  await view.navigateToPath('Docs/2026');
+  assert.equal(view._selectedPaths.size, 0);
+  assert.ok(messages.length === 0, 'listing failure is already rendered by load()');
+});
+
+test('FilesView nao finge abrir no Explorador quando o IPC da acao nao existe', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: { televault: null },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  const calls = [];
+  view._toast = { show: (message, isError) => calls.push({ message, isError }) };
+  view._ipc = { raw: {}, call: async () => { assert.fail('nao deve executar fallback local'); } };
+  view.load = async () => { assert.fail('nao deve navegar no app como se fosse Explorer'); };
+  view._openFile = async () => { assert.fail('nao deve abrir conteudo como se fosse Explorer'); };
+
+  await view._executeContextAction({ path: 'docs', type: 'dir', name: 'Docs' }, 'openInExplorer');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].isError, true);
+});
+
+test('FilesView discards stale listings when shell navigation races with screen activation refresh', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: {}, CSS: { escape: (value) => value },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  let releaseStale;
+  const staleListing = new Promise((resolve) => { releaseStale = resolve; });
+  view._ipc = { call: async (_target, _channel, dir) => {
+    if (dir === '/') return staleListing;
+    return { path: '/Projetos', entries: [{ path: '/Projetos/Relat\\u00f3rios', type: 'dir' }] };
+  } };
+  view._dom = {
+    setText() {},
+    query: () => ({ scrollIntoView() {}, querySelector: () => ({ focus() {} }) }),
+  };
+  view._entries = [];
+  view._currentDir = '/';
+  view._listingError = null;
+  view._selectedPaths = new Set();
+  view._expandedFolders = new Set();
+  view._cancelThumbnailRequests = () => {};
+  view._syncSelectionBar = () => {};
+  view._renderBreadcrumb = () => {};
+  view._renderFolderTree = () => {};
+  view._renderEntries = () => {};
+  view._showFileToast = (message) => { throw new Error(message); };
+
+  const staleRefresh = view.load('/');
+  await view.navigateToPath('Projetos/Relat\\u00f3rios');
+  releaseStale({ path: '/', entries: [{ path: '/stale', type: 'dir' }] });
+  await staleRefresh;
+
+  assert.equal(view._currentDir, '/Projetos');
+  assert.ok(view._selectedPaths.has('/Projetos/Relat\\u00f3rios'));
+  assert.ok(view._expandedFolders.has('/Projetos/Relat\\u00f3rios'));
+  assert.ok(!view._entries.some((entry) => entry.path === '/stale'));
+});
+
+test('FilesView exige confirmacao explicita antes de excluir pasta e atualiza a listagem', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const prompts = [];
+  const actions = [];
+  const messages = [];
+  let reloads = 0;
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: {
+      confirm: (message) => { prompts.push(message); return true; },
+      televault: { fileContextAction: async (payload) => { actions.push(payload); return { ok: true, data: { ok: true } }; } },
+    },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  view._toast = { show: (message, isError) => messages.push({ message, isError }) };
+  view._showFileToast = (message) => messages.push({ message, isError: false });
+  view._ipc = { raw: {} };
+  view._currentDir = '/';
+  view.load = async () => { reloads++; };
+
+  await view._executeContextAction({ path: '/docs', type: 'dir', name: 'Docs' }, 'deleteItem');
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /todos os seus descendentes/);
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].action, 'deleteItem');
+  assert.equal(reloads, 1);
+  assert.ok(messages.some((item) => /excluído do cofre/.test(item.message)));
+});
+
+test('FilesView cancela exclusao sem chamar IPC quando confirmacao e recusada', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  let actions = 0;
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: {
+      confirm: () => false,
+      televault: { fileContextAction: async () => { actions++; return { ok: true }; } },
+    },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  view._toast = { show() {} };
+  view._showFileToast = () => {};
+  view._ipc = { raw: {} };
+
+  await view._executeContextAction({ path: '/docs/a.txt', type: 'file', name: 'a.txt' }, 'deleteItem');
+  assert.equal(actions, 0);
+});
+
+test('CfApiRuntime deleteDriveItem serializa DELETE remoto e reconcilia placeholders antes de concluir', async () => {
+  const runtime = Object.create(CfApiRuntime.prototype);
+  let nodes = [
+    { path: '/docs', type: 'dir' },
+    { path: '/docs/a.txt', type: 'file', size: 1, parts: [] },
+  ];
+  const calls = [];
+  runtime._cfg = { syncRootPath: 'C:\\\\SyncRoot' };
+  runtime._engine = {
+    index: {
+      get: (key) => nodes.find((node) => node.path === key),
+      allNodes: () => nodes,
+    },
+  };
+  runtime._contextPathLock = { run: async (relPath, operation) => { calls.push('lock:' + relPath); return operation(); } };
+  runtime._running = true;
+  runtime._manager = {};
+  runtime._journal = { list: () => [] };
+  runtime._reconciler = {
+    reconcile: async (entries) => { calls.push('reconcile:' + entries.length); },
+  };
+
+  const result = await runtime.deleteDriveItem('docs', async () => {
+    calls.push('remote-delete');
+    nodes = [];
+  });
+  assert.deepEqual(calls, ['lock:docs', 'remote-delete', 'reconcile:0']);
+  assert.equal(result.ok, true);
+  assert.equal(result.itemType, 'dir');
+  assert.equal(result.deletedCount, 2);
+  assert.equal(result.retainedLocalCount, 0);
+});
+
+test('CfApiRuntime deleteDriveItem reports local dirty placeholders preserved by reconciliation', async () => {
+  const runtime = Object.create(CfApiRuntime.prototype);
+  const nodes = [{ path: '/docs', type: 'dir' }, { path: '/docs/a.txt', type: 'file' }];
+  runtime._cfg = { syncRootPath: 'C:\\\\SyncRoot' };
+  runtime._engine = { index: { get: (key) => nodes.find((node) => node.path === key), allNodes: () => nodes } };
+  runtime._contextPathLock = { run: async (_path, operation) => operation() };
+  runtime._running = true;
+  runtime._manager = {};
+  runtime._journal = { list: () => [{ path: 'docs/a.txt', inSync: false }] };
+  runtime._reconciler = { reconcile: async () => {} };
+
+  const result = await runtime.deleteDriveItem('docs', async () => {});
+  assert.equal(result.ok, false);
+  assert.equal(result.retainedLocalCount, 1);
+});
+
+test('FilesView copia caminho completo e reporta falha da clipboard', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const copied = [];
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: {},
+    navigator: { clipboard: { writeText: async (value) => { copied.push(value); } } },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  const messages = [];
+  view._showFileToast = (message) => messages.push(message);
+
+  await view._copyText('C:\\\\SyncRoot\\\\docs\\\\a.txt');
+  assert.deepEqual(copied, ['C:\\\\SyncRoot\\\\docs\\\\a.txt']);
+  assert.ok(messages[0].includes('a.txt'));
+
+  context.navigator.clipboard.writeText = async () => { throw new Error('clipboard denied'); };
+  await view._copyText('C:\\\\SyncRoot\\\\docs');
+  assert.match(messages[1], /copiar o caminho/);
+});
+
+test('FilesView mostra a causa parcial retornada pela exclusao CFAPI', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const errors = [];
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: {
+      confirm: () => true,
+      televault: { fileContextAction: async () => ({
+        ok: false,
+        error: 'Item removido do cofre; 2 itens locais com alteracoes foram preservados para revisao.',
+      }) },
+    },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  view._toast = { show: (message, isError) => errors.push({ message, isError }) };
+  view._showFileToast = () => assert.fail('exclusao parcial nao pode ser exibida como sucesso');
+  view._ipc = { raw: {} };
+  view.load = async () => assert.fail('listagem nao deve recarregar apos falha parcial');
+
+  await view._executeContextAction({ path: '/docs', type: 'dir', name: 'Docs' }, 'deleteItem');
+  const failures = errors.filter((item) => item.isError);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0].message, /2 itens locais/);
+});
+
+test('FilesView bloqueia acoes concorrentes no mesmo caminho e mostra estado em andamento', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const actions = [];
+  const progress = [];
+  let release;
+  const hold = new Promise((resolve) => { release = resolve; });
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    window: { televault: { fileContextAction: async (payload) => { actions.push(payload.action); await hold; return { ok: true }; } } },
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  view._contextActionsInFlight = new Set();
+  view._toast = { show: (message) => progress.push(message) };
+  view._showFileToast = () => {};
+  view._ipc = { raw: {} };
+  const entry = { path: '/docs/a.txt', type: 'file', name: 'a.txt' };
+
+  const first = view._executeContextAction(entry, 'pin');
+  await new Promise((resolve) => setImmediate(resolve));
+  await view._executeContextAction(entry, 'dehydrate');
+  assert.deepEqual(actions, ['pin']);
+  assert.ok(progress.some((message) => /Executando pin/.test(message)));
+  release();
+  await first;
+  assert.equal(view._contextActionsInFlight.size, 0);
+});
+
+
+test('FilesView menu supports Home and End keyboard navigation', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/modules/files-view.js'), 'utf8');
+  const context = {
+    TeleVaultUI: { Formatters: { bytes: (value) => String(value) + ' B' } },
+    document: { activeElement: null },
+    window: {},
+    setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},
+    Map, Set, Date, console,
+  };
+  vm.runInNewContext(source, context, { filename: 'files-view.js' });
+  const view = Object.create(context.TeleVaultUI.FilesView.prototype);
+  const focused = [];
+  const items = [{ focus: () => focused.push(0) }, { focus: () => focused.push(1) }, { focus: () => focused.push(2) }];
+  view._dom = { byId: () => ({ querySelectorAll: () => items }) };
+
+  for (const key of ['Home', 'End']) {
+    let prevented = false;
+    view._onContextMenuKeyDown({ key, preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, true);
+  }
+  assert.deepEqual(focused, [0, 2]);
 });
 

@@ -554,13 +554,32 @@ pub fn dehydrate_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> 
 }
 
 #[cfg(windows)]
-fn collect_subtree(start: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String> {
+fn collect_subtree(start: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, usize), String> {
+    use std::os::windows::fs::MetadataExt;
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
     let mut dirs = Vec::new();
     let mut files = Vec::new();
+    let mut skipped_reparse_points = 0usize;
     let mut stack = vec![start.to_path_buf()];
+    let mut is_start = true;
     while let Some(current) = stack.pop() {
         let meta = std::fs::symlink_metadata(&current)
             .map_err(|e| format!("stat {}: {e}", current.display()))?;
+        let is_reparse_point = meta.file_type().is_symlink()
+            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        if is_reparse_point {
+            if is_start {
+                return Err(format!(
+                    "refusing to process reparse-point root {}",
+                    current.display()
+                ));
+            }
+            is_start = false;
+            skipped_reparse_points += 1;
+            continue;
+        }
+        is_start = false;
         if !meta.is_dir() {
             files.push(current);
             continue;
@@ -573,7 +592,7 @@ fn collect_subtree(start: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String>
             stack.push(entry.path());
         }
     }
-    Ok((dirs, files))
+    Ok((dirs, files, skipped_reparse_points))
 }
 
 /// Recursively pins and hydrates a file or folder tree.
@@ -582,7 +601,7 @@ pub fn hydrate_recursive(root: &Path, cmd: &Value) -> Result<Value, String> {
     use std::os::windows::io::AsRawHandle;
     let rel = cmd.get("path").and_then(Value::as_str).unwrap_or("");
     let (target, _) = resolve_item_path(root, rel, true)?;
-    let (dirs, files) = collect_subtree(&target)?;
+    let (dirs, files, skipped_reparse_points) = collect_subtree(&target)?;
 
     for dir in &dirs {
         let handle = open_metadata_handle(dir)?;
@@ -618,6 +637,7 @@ pub fn hydrate_recursive(root: &Path, cmd: &Value) -> Result<Value, String> {
         "hydratedRecursive": true,
         "path": rel,
         "hydratedCount": hydrated_count,
+        "skippedCount": skipped_reparse_points,
         "errors": errors,
     }))
 }
@@ -629,7 +649,7 @@ pub fn dehydrate_recursive(root: &Path, cmd: &Value) -> Result<Value, String> {
     const ERROR_CLOUD_FILE_NOT_IN_SYNC: i32 = 0x8007_0179u32 as i32;
     let rel = cmd.get("path").and_then(Value::as_str).unwrap_or("");
     let (target, _) = resolve_item_path(root, rel, true)?;
-    let (dirs, files) = collect_subtree(&target)?;
+    let (dirs, files, skipped_reparse_points) = collect_subtree(&target)?;
 
     for dir in &dirs {
         let handle = open_metadata_handle(dir)?;
@@ -640,7 +660,7 @@ pub fn dehydrate_recursive(root: &Path, cmd: &Value) -> Result<Value, String> {
     }
 
     let mut dehydrated_count = 0usize;
-    let mut skipped_count = 0usize;
+    let mut skipped_count = skipped_reparse_points;
     let mut errors = Vec::new();
     for file_path in files {
         let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(&file_path) else {
@@ -1118,7 +1138,7 @@ fn collect_file_allocation_stat(root: &Path, file_path: &Path) -> Result<(u64, O
 pub fn get_disk_allocation_stats(root: &Path, cmd: &Value) -> Result<Value, String> {
     let rel = cmd.get("path").and_then(Value::as_str).unwrap_or("");
     let (target, _) = resolve_item_path(root, rel, true)?;
-    let (_, files) = collect_subtree(&target)?;
+    let (_, files, skipped_reparse_points) = collect_subtree(&target)?;
 
     let mut total_allocated_bytes = 0u64;
     let mut hydrated_files = Vec::new();
@@ -1135,6 +1155,7 @@ pub fn get_disk_allocation_stats(root: &Path, cmd: &Value) -> Result<Value, Stri
     Ok(json!({
         "totalAllocatedBytes": total_allocated_bytes,
         "hydratedFiles": hydrated_files,
+        "skippedCount": skipped_reparse_points,
     }))
 }
 
@@ -1238,6 +1259,54 @@ mod tests {
             online_only_placeholder_attributes(true, NORMAL | OFFLINE, DIR, OFFLINE),
             NORMAL | DIR
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn collect_subtree_walks_nested_directories_without_following_reparse_points() {
+        use std::os::windows::fs::symlink_file;
+
+        let root = std::env::temp_dir().join(format!(
+            "televault_subtree_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let nested = root.join("level-one").join("level-two");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(root.join("root.txt"), b"root").unwrap();
+        std::fs::write(nested.join("nested.txt"), b"nested").unwrap();
+
+        let outside = root.with_extension("outside");
+        std::fs::write(&outside, b"outside").unwrap();
+        let link_path = nested.join("outside-link.txt");
+        symlink_file(&outside, &link_path).expect("create reparse-point fixture");
+
+        let (dirs, files, skipped_count) = collect_subtree(&root).expect("collect nested subtree");
+        assert_eq!(
+            dirs.len(),
+            3,
+            "root and both nested directories are collected"
+        );
+        assert!(files.contains(&root.join("root.txt")));
+        assert!(files.contains(&nested.join("nested.txt")));
+        assert!(
+            !files.contains(&link_path),
+            "reparse-point links must not be followed"
+        );
+        assert_eq!(
+            skipped_count, 1,
+            "reparse-point descendants must be reported"
+        );
+        assert!(
+            collect_subtree(&link_path).is_err(),
+            "a reparse-point root must be rejected"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&outside);
     }
 
     #[test]

@@ -162,7 +162,7 @@ test('ação de contexto syncFolder/verifyHash com IPC falhando não anuncia suc
   const okView = Object.create(context.TeleVaultUI.FilesView.prototype);
   okView._dom = domWithoutFileToast(new Map());
   okView._toast = toast;
-  okView._ipc = { call: async () => ({}), raw: {} };
+  okView._ipc = { call: async () => ({}), raw: { fileContextAction: true } };
   okView._toastTimer = null;
   await okView._executeContextAction(entry, 'syncFolder');
   assert.ok(toast.shown.some((t) => t.message.includes('Sincronização solicitada')), 'sucesso anunciado quando o IPC responde');

@@ -529,3 +529,49 @@ test('DriveTargetOpener resolve caminhos quando mountPath esta presente sem lett
   assert.equal(res.ok, true);
   assert.equal(shellCalls.openPath[0], path.win32.join(syncRoot, 'Notas/lista.txt'));
 });
+
+test('DriveTargetOpener abre pastas e revela arquivos sem abrir o conteudo', async () => {
+  const openerPath = path.join(ROOT, 'src/main/drive-target-opener.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-open-explorer-'));
+  const folder = path.join(root, 'Pasta');
+  fs.mkdirSync(folder);
+  const file = path.join(root, 'arquivo.txt');
+  fs.writeFileSync(file, 'conteudo');
+  const calls = { openPath: [], showItemInFolder: [] };
+  const mockElectron = {
+    shell: {
+      async openPath(target) { calls.openPath.push(target); return ''; },
+      showItemInFolder(target) { calls.showItemInFolder.push(target); },
+    },
+  };
+  const origLoad = Module._load;
+  delete require.cache[openerPath];
+  Module._load = function patchedLoad(request) {
+    if (request === 'electron') return mockElectron;
+    return origLoad.apply(this, arguments);
+  };
+  let DriveTargetOpener;
+  try {
+    ({ DriveTargetOpener } = require(openerPath));
+  } finally {
+    Module._load = origLoad;
+    delete require.cache[openerPath];
+  }
+
+  try {
+    const opener = new DriveTargetOpener({
+      state: () => ({ mounted: { letter: '', mode: 'cfapi', mountPath: root } }),
+      log() {},
+    });
+    const openedFolder = await opener.openDriveItemInExplorer('Pasta');
+    assert.deepEqual(openedFolder, { ok: true });
+    assert.equal(calls.openPath[0], path.win32.join(root, 'Pasta'));
+    const revealedFile = await opener.openDriveItemInExplorer('arquivo.txt');
+    assert.deepEqual(revealedFile, { ok: true });
+    assert.equal(calls.showItemInFolder[0], path.win32.join(root, 'arquivo.txt'));
+    assert.deepEqual(await opener.openDriveItemInExplorer('../fora.txt'), { ok: false, error: 'Caminho inválido.' });
+    assert.deepEqual(await opener.openDriveItemInExplorer('ausente.txt'), { ok: false, error: 'Item indisponível no Explorador.' });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
