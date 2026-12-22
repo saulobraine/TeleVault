@@ -121,9 +121,18 @@ export async function handleFileContextAction(
     return { ok: true, action, path: relPath };
   }
   const syncRoot = String(ctx.engine.config?.syncRootPath || '');
-  if (!syncRoot || !fs.existsSync(syncRoot)) {
+  if (!syncRoot || !(await pathExists(syncRoot))) {
     throw new Error('Pasta do Drive não encontrada.');
   }
   const full = path.resolve(syncRoot, relPath);
   return { ok: true, action, path: full };
+}
+
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await fs.promises.access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
 }
