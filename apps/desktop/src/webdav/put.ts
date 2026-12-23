@@ -314,7 +314,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
   // (ack/activity/queued) saiu na última janela, evitando duplicidade.
   const progressHeartbeat = new ProgressHeartbeat({
     intervalMs: resolveProgressHeartbeatMs(ctx.progressHeartbeatMs),
-    emit: (detail) => { writeProgressFrame(`: progress queued ${detail}\n`); },
+    emit: (detail) => writeProgressFrame(`: progress queued ${detail}\n`),
   });
   const setProgressStage = (detail: string): void => {
     if (!wantsContinue) return;
@@ -344,13 +344,12 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     return;
   }
 
-  await flushQueuedOrphanParts(ctx);
-
   const masterKey = ctx.getMasterKey()!;
   const startEpoch = ctx.getVaultEpoch();
   const fileId = crypto.randomUUID();
   const fileKey = cryptoMod.generateFileKey();
   const wrappedKey = cryptoMod.wrapFileKey(masterKey, fileKey, fileId);
+  let inReceiving = false;
   const state: PutState = {
     fileId,
     fileKey,
@@ -372,6 +371,9 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     progressAck: emitProgressAck,
     progressActivity: emitProgressActivity,
     progressStage: setProgressStage,
+    progressLocalWork: (active) => {
+      if (inReceiving) progressHeartbeat.setAllowed(active);
+    },
   };
   state.uploadTracker = state.recvAt;
   if (wantsContinue) emitProgressAck(-1, 0);
@@ -449,8 +451,10 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     releaseCrypto = null;
     held();
   };
-  startProgressHeartbeat('waiting-crypto');
+  startProgressHeartbeat('orphan-cleanup');
   try {
+    setProgressStage('orphan-cleanup');
+    await flushQueuedOrphanParts(ctx);
     // Crypto license first (2x transfers): visible as aguardando-cripto while
     // contended; cancellable so a queued cancel drops the waiter (no ghost).
     setProgressStage('waiting-crypto');
@@ -471,8 +475,17 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     state.uploadTracker = state.recvAt;
     cryptoWait.phase = 'recebendo';
     setProgressStage('receiving');
+    // Receiving só emite heartbeat durante trabalho local (backpressure/flush);
+    // cliente ocioso que não manda bytes não pode renovar o idle do bridge.
+    inReceiving = true;
+    progressHeartbeat.setAllowed(false);
     ctx.onActivity();
-    await receiveAndEncryptPut(ctx, req, state, isCancelled);
+    try {
+      await receiveAndEncryptPut(ctx, req, state, isCancelled);
+    } finally {
+      inReceiving = false;
+      progressHeartbeat.setAllowed(true);
+    }
     releaseCryptoOnce();
     // Send admission (P0 redesign): encrypt ran ahead under the 2x crypto
     // license; now admission against transfersSimultaneas. Below the live
@@ -588,7 +601,6 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
       res.end();
     }
   } catch (e) {
-    progressHeartbeat.stop();
     const errMsg = errorMessage(e);
     ctx.log(`[put] falha PUT path=${reqPath} uploadId=${state.recvAt.id} erro=${errMsg}`);
     if (indexCommitted) {
@@ -618,7 +630,9 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
       await handlePutFailure(ctx, reqPath, state, isCancelled, e);
     }
     // Stream de progresso aberto: _fail não consegue trocar o status —
-    // fecha com frame de erro p/ o bridge não tratar como sucesso.
+    // fecha com frame de erro p/ o bridge não tratar como sucesso. Heartbeat
+    // seguiu vivo durante o cleanup lento; para antes do end terminal.
+    progressHeartbeat.stop();
     if (progressStreamOpen && !res.writableEnded && !res.destroyed) {
       res.end(`: progress error ${e instanceof Error ? e.message : String(e)}\n`);
     }

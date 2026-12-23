@@ -14,17 +14,19 @@ export function resolveProgressHeartbeatMs(candidate: unknown): number {
 
 export interface ProgressHeartbeatOptions {
   intervalMs: number;
-  emit: (detail: string) => void;
+  /** Returns true only when a frame was actually written to the stream. */
+  emit: (detail: string) => boolean;
   now?: () => number;
 }
 
 export class ProgressHeartbeat {
   private readonly _intervalMs: number;
-  private readonly _emit: (detail: string) => void;
+  private readonly _emit: (detail: string) => boolean;
   private readonly _now: () => number;
   private _timer: ReturnType<typeof setInterval> | null = null;
   private _lastFrameAt: number;
   private _detail = 'uploading';
+  private _allowed = true;
 
   constructor(options: ProgressHeartbeatOptions) {
     this._intervalMs = options.intervalMs;
@@ -45,6 +47,10 @@ export class ProgressHeartbeat {
     this._detail = detail;
   }
 
+  setAllowed(allowed: boolean): void {
+    this._allowed = allowed;
+  }
+
   markFrame(): void {
     this._lastFrameAt = this._now();
   }
@@ -56,9 +62,10 @@ export class ProgressHeartbeat {
   }
 
   private _tick(): void {
+    if (!this._allowed) return;
     const now = this._now();
     if (now - this._lastFrameAt < this._intervalMs) return;
-    this._emit(this._detail);
+    if (!this._emit(this._detail)) return;
     this._lastFrameAt = now;
   }
 }

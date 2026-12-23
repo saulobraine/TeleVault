@@ -13,8 +13,10 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 
+const { Readable } = require('node:stream');
 const { IndexStore } = require('../src/index-store');
 const { DriveServer } = require('../src/webdav');
+const { OrphanDeleteJournal } = require('../src/webdav/orphan-journal');
 const { CfApiRemoteBridge } = require('../src/cfapi/upload-bridge');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -93,6 +95,33 @@ function captureFrames(t) {
   };
   t.after(() => { http.ClientRequest.prototype.emit = originalEmit; });
   return frames;
+}
+
+function quickStorage() {
+  let nextMsgId = 1;
+  return {
+    async uploadFile(_localPath, _name, _caption, onProgress) {
+      onProgress?.(1);
+      return { msgId: nextMsgId++, size: 1 };
+    },
+    async deleteMessages() {},
+  };
+}
+
+function smallChunkSource(data, chunkSize = 8192) {
+  let offset = 0;
+  return new Readable({
+    highWaterMark: chunkSize,
+    read() {
+      if (offset >= data.length) {
+        this.push(null);
+        return;
+      }
+      const next = Math.min(offset + chunkSize, data.length);
+      this.push(data.subarray(offset, next));
+      offset = next;
+    },
+  });
 }
 
 function delayedStorage(delayMs) {
@@ -395,4 +424,110 @@ test('cancelamento do cliente interrompe upload e libera slot', async (t) => {
   assert.equal(env.server.uploads.cryptoInFlight, 0, 'licença de cripto sem vazamento');
   assert.equal(env.server.active.size, 0, 'nenhum tracker vazado');
   assert.ok(deletedIds.includes(101), `política de cancelamento faz rollback da parte já confirmada: ${JSON.stringify(deletedIds)}`);
+});
+
+test('heartbeat segue vivo durante handlePutFailure lento e para antes do frame de erro terminal', async (t) => {
+  let uploadCalls = 0;
+  const storage = {
+    async uploadFile(_localPath, _name, _caption, onProgress) {
+      uploadCalls += 1;
+      if (uploadCalls === 1) {
+        onProgress?.(1);
+        return { msgId: 1, size: 1 };
+      }
+      throw Object.assign(new Error('falha-abort-cleanup'), { code: 'ECONNABORTED' });
+    },
+    async deleteMessages() {
+      await sleep(350);
+    },
+  };
+  const env = await makeServer(t, { storage, progressHeartbeatMs: 35 });
+  const root = await makeRoot(t, env.dir);
+  const file = path.join(root, 'cleanup.bin');
+  const body = crypto.randomBytes(1536 * 1024); // 2 partes lógicas de 1 MiB
+  await fsp.writeFile(file, body);
+  const frames = captureFrames(t);
+  const logs = [];
+  const bridge = new CfApiRemoteBridge({
+    syncRootPath: root,
+    baseUrl: `http://127.0.0.1:${env.port}`,
+    token: 'tok',
+    send: async () => ({ ok: true }),
+    log: (...args) => logs.push(args.join(' ')),
+    idleTimeoutMs: 140,
+    backstopMs: 8000,
+  });
+  await assert.rejects(
+    () => bridge.uploadFile(file, {
+      openStream: async () => ({ stream: smallChunkSource(body), size: body.length }),
+    }),
+    /falha-abort-cleanup/,
+  );
+  assert.equal(logs.some((line) => /idle-timeout/.test(line)), false,
+    'rollback lento em handlePutFailure não pode morrer no idle');
+  const list = frames.get('/cleanup.bin') || [];
+  assert.ok(list.some((line) => /^: progress queued uploading/.test(line)),
+    `heartbeat durante handlePutFailure esperado: ${JSON.stringify(list)}`);
+  assert.equal(list[list.length - 1], ': progress error falha-abort-cleanup',
+    'frame de erro terminal deve ser o último e o heartbeat não pode emitir depois dele');
+});
+
+test('heartbeat cobre flushQueuedOrphanParts antes de abrir o upload', async (t) => {
+  const env = await makeServer(t, { storage: quickStorage(), progressHeartbeatMs: 35 });
+  const root = await makeRoot(t, env.dir);
+  const file = path.join(root, 'flush.bin');
+  await fsp.writeFile(file, crypto.randomBytes(128 * 1024));
+  const fastBridge = (idleTimeoutMs) => new CfApiRemoteBridge({
+    syncRootPath: root,
+    baseUrl: `http://127.0.0.1:${env.port}`,
+    token: 'tok',
+    send: async () => ({ ok: true }),
+    log: () => {},
+    idleTimeoutMs,
+    backstopMs: 8000,
+  });
+  const originalRecord = OrphanDeleteJournal.prototype.record;
+  let recordCalls = 0;
+  OrphanDeleteJournal.prototype.record = async function patchedRecord(parts) {
+    recordCalls += 1;
+    if (recordCalls === 2 || recordCalls === 3) throw new Error('journal-indisponivel-teste');
+    if (recordCalls === 4) await sleep(350);
+    return originalRecord.call(this, parts);
+  };
+  t.after(() => { OrphanDeleteJournal.prototype.record = originalRecord; });
+
+  // 1º upload cria o arquivo; 2º substitui: pós-commit falha ao jornalizar as
+  // partes antigas (call 2) e o flush do finally também falha (call 3),
+  // mantendo a entrada na fila de órfãos em memória.
+  await fastBridge(3000).uploadFile(file);
+  await fastBridge(3000).uploadFile(file);
+  await sleep(50);
+  assert.equal(recordCalls, 3, 'journal pós-commit e flush do finally devem falhar e manter os órfãos enfileirados');
+
+  // 3º upload (outro path) dispara flushQueuedOrphanParts lento (350ms)
+  const thirdFile = path.join(root, 'flush-terceiro.bin');
+  const body = crypto.randomBytes(256 * 1024);
+  await fsp.writeFile(thirdFile, body);
+  const frames = captureFrames(t);
+  const logs = [];
+  const bridge = new CfApiRemoteBridge({
+    syncRootPath: root,
+    baseUrl: `http://127.0.0.1:${env.port}`,
+    token: 'tok',
+    send: async () => ({ ok: true }),
+    log: (...args) => logs.push(args.join(' ')),
+    idleTimeoutMs: 140,
+    backstopMs: 8000,
+  });
+  const result = await bridge.uploadFile(thirdFile, {
+    openStream: async () => ({ stream: smallChunkSource(body), size: body.length }),
+  });
+  assert.ok(result.fileId);
+  assert.equal(logs.some((line) => /idle-timeout/.test(line)), false,
+    `flush lento de órfãos não pode morrer no idle: ${logs.join('\n')}`);
+  assert.equal(recordCalls >= 4, true,
+    `journal flush lento deve ter tentado 4+ vezes: ${recordCalls}`);
+  const list = frames.get('/flush-terceiro.bin') || [];
+  assert.ok(list.some((line) => /^: progress queued orphan-cleanup/.test(line)),
+    `heartbeat durante flushQueuedOrphanParts esperado: ${JSON.stringify(list)}`);
 });

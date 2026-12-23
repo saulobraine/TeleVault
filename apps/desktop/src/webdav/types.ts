@@ -212,6 +212,9 @@ export interface PutState {
   progressActivity?: (partIndex: number, totalParts: number, fraction: number) => void;
   /** Estágio atual da espera interna para o heartbeat de progresso do PUT. */
   progressStage?: (detail: string) => void;
+  /** Trabalho local na recepção (backpressure/flush em disco) que mantém o
+   *  heartbeat permitido; ocioso aguardando bytes do cliente fica bloqueado. */
+  progressLocalWork?: (active: boolean) => void;
 }
 
 /** Parsed HTTP byte range. */
