@@ -183,6 +183,20 @@ test('wizard: canal existente com itens mostra aviso de conflito', () => {
   assert.equal(byId('btn-wizard-confirm').disabled, false);
 });
 
+test('wizard: os quatro radios de canal e modo atualizam a prévia ao mudar', () => {
+  const { view, byId } = loadFilesView();
+  view.load = async () => {};
+  view.bind();
+  let refreshes = 0;
+  view._refreshFolderWizard = () => { refreshes++; };
+  for (const id of ['wizard-channel-new-radio', 'wizard-channel-existing-radio', 'wizard-mode-placeholders-radio', 'wizard-mode-materialize-radio']) {
+    const listeners = byId(id).listeners.get('change') || [];
+    assert.equal(listeners.length, 1, `listener change registrado para ${id}`);
+    listeners[0]();
+  }
+  assert.equal(refreshes, 4, 'cada escolha recalcula a prévia do assistente');
+});
+
 test('wizard: arquivos escolhidos entram na fila do canal criado', async () => {
   const { view, byId } = loadFilesView();
   view._lastState = { sync: { pastas: [] } };

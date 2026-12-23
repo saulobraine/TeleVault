@@ -47,7 +47,9 @@ function httpGet(port, route) {
 
 async function makeServer(t, readRange) {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-p1dl-'));
-  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+  // Windows can briefly retain a child entry while the HTTP server drains
+  // its final filesystem work. Retry transient ENOTEMPTY during recursive cleanup.
+  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
   const idx = new IndexStore(path.join(dir, 'indice.json'));
   idx.load();
   // >8MiB so projectVisibleActivity exposes the download (smaller

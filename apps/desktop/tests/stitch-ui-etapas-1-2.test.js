@@ -373,6 +373,7 @@ function loadRendererRuntime(harness, apiOverrides = {}, windowOverrides = {}) {
     Error,
     TypeError,
     URL,
+    confirm: () => true,
   });
 
   for (const rel of scriptPaths) {
@@ -509,17 +510,17 @@ test('Etapa 1 Arquivos no Drive: estrutura Stitch, toggle Lista/Grade, cache NVM
   assert.equal(ctxMenu.classList.contains('hidden'), false, 'menu de contexto deve abrir ao clicar em more_vert');
   const folderMenuItems = ctxMenu.querySelectorAll('[role="menuitem"]').map((el) => el.textContent);
   assert.ok(folderMenuItems.some((t) => /Abrir pasta/i.test(t)), 'menu de pasta deve incluir Abrir pasta');
-  assert.ok(folderMenuItems.some((t) => /Sincronizar canal/i.test(t)), 'menu de pasta deve incluir Sincronizar canal');
+  assert.ok(folderMenuItems.some((t) => /Sincronizar pasta/i.test(t)), 'menu de pasta deve incluir Sincronizar pasta');
 
   const fileMenuBtn = menuBtns.find((b) => b.getAttribute('data-row-menu-btn') === 'Relatorio.pdf');
   assert.ok(fileMenuBtn, 'arquivo Relatorio.pdf deve ter [data-row-menu-btn]');
   fileMenuBtn.click();
   const fileMenuItems = ctxMenu.querySelectorAll('[role="menuitem"]');
   const fileLabels = fileMenuItems.map((el) => el.textContent);
-  assert.ok(fileLabels.some((t) => /Manter em cache offline/i.test(t)), 'menu de arquivo deve incluir Manter em cache offline');
+  assert.ok(fileLabels.some((t) => /Manter neste dispositivo/i.test(t)), 'menu de arquivo deve incluir Manter em cache offline');
   assert.ok(fileLabels.some((t) => /Liberar espa[cç]o/i.test(t)), 'menu de arquivo deve incluir Liberar espaco');
 
-  const pinItem = fileMenuItems.find((el) => /Manter em cache offline/i.test(el.textContent));
+  const pinItem = fileMenuItems.find((el) => /Manter neste dispositivo/i.test(el.textContent));
   pinItem.click();
   await new Promise((r) => setImmediate(r));
   assert.ok(contextCalls.length >= 1, 'acao do menu de contexto deve acionar window.televault.fileContextAction quando disponivel');

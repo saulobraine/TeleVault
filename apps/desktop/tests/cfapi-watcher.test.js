@@ -136,7 +136,625 @@ test('pairer: no rename candidate means the create is never held', () => {
   assert.equal(pairer.hasRenameCandidate('/root/dirB/a.txt'), false);
 });
 
+test('pairer: clearing pending halves prevents a rename from crossing watcher sessions', () => {
+  const source = '/root/dirA/a.txt';
+  const target = '/root/dirB/a.txt';
+
+  const heldArrival = new RenamePairer(250);
+  heldArrival.seed([source]);
+  heldArrival.classifyArrival(target, 100);
+  heldArrival.holdArrival(target, 100);
+  heldArrival.clearPending();
+  assert.equal(heldArrival.isArrivalHeld(target), false);
+  assert.equal(heldArrival.recordRemoval(source, 110), null, 'a removal after reset must not claim an old arrival');
+
+  const pendingRemoval = new RenamePairer(250);
+  pendingRemoval.seed([source]);
+  pendingRemoval.recordRemoval(source, 100);
+  pendingRemoval.clearPending();
+  assert.equal(pendingRemoval.isRemovalPending(source), false);
+  assert.equal(pendingRemoval.pairArrival(target, 110), null, 'an arrival after reset must not claim an old removal');
+});
+
 // ---- SyncRootWatcher: cross-directory rename ---------------------------
+
+test('watcher: async scan from a stopped session cannot attach watchers after restart', async (t) => {
+  const root = tmpRoot();
+  const nested = path.join(root, 'late-child');
+  fs.mkdirSync(nested);
+  const { events, onEvent } = collect();
+  let releaseFirstRead;
+  let readCount = 0;
+  const activeWatchers = new Set();
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent,
+    recursive: false,
+    isPlaceholder: async () => false,
+    fsOps: {
+      watch(dir) {
+        const normalized = dir.replace(/\\\\/g, '/');
+        activeWatchers.add(normalized);
+        return { close() { activeWatchers.delete(normalized); } };
+      },
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+      async readdir(dir, options) {
+        readCount++;
+        if (readCount === 1) {
+          return new Promise((resolve) => { releaseFirstRead = () => resolve(fs.readdirSync(dir, options)); });
+        }
+        return [];
+      },
+      stat: fs.promises.stat.bind(fs.promises),
+      lstat: fs.promises.lstat.bind(fs.promises),
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); });
+
+  watcher.start();
+  assert.equal(typeof releaseFirstRead, 'function', 'first session entered its asynchronous scan');
+  watcher.stop();
+  watcher.start();
+  await sleep(20);
+  assert.deepEqual([...activeWatchers], [root], 'only the restarted session root watcher should be active');
+
+  releaseFirstRead();
+  await sleep(40);
+  assert.deepEqual([...activeWatchers], [root], 'stale scan must not attach a child watcher');
+  assert.deepEqual(events, [], 'stale scan must not emit discoveries');
+});
+
+test('watcher: dynamically created junction is never watched or traversed', async (t) => {
+  const root = tmpRoot();
+  const outside = path.join(path.dirname(root), `${path.basename(root)}-junction-target`);
+  const junction = path.join(root, 'redirected');
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside payload');
+  const activeWatchers = new Set();
+  const { events, onEvent } = collect();
+  let linkError;
+  try {
+    fs.symlinkSync(outside, junction, process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    linkError = error;
+  }
+  if (linkError) {
+    rmrf(root);
+    rmrf(outside);
+    if (process.platform === 'win32' && ['EPERM', 'EACCES', 'ENOTSUP'].includes(linkError.code)) {
+      t.skip(`junction creation unavailable in this Windows environment: ${linkError.code}`);
+      return;
+    }
+    throw linkError;
+  }
+
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent,
+    recursive: false,
+    debounceMs: 10,
+    isPlaceholder: async () => false,
+    fsOps: {
+      watch(dir) {
+        const normalized = dir.replace(/\\\\/g, '/');
+        activeWatchers.add(normalized);
+        return { close() { activeWatchers.delete(normalized); } };
+      },
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); rmrf(outside); });
+
+  watcher.start();
+  await sleep(30);
+  assert.deepEqual([...activeWatchers], [root.replace(/\\\\/g, '/')], 'startup traversal must skip the junction');
+  fs.rmSync(junction, { recursive: true, force: true });
+  fs.symlinkSync(outside, junction, process.platform === 'win32' ? 'junction' : 'dir');
+  const rootCallback = [...activeWatchers][0];
+  // Trigger classification for a directory that appeared after startup.
+  watcher._onRaw(rootCallback, 'redirected');
+  await sleep(100);
+
+  assert.deepEqual([...activeWatchers], [root.replace(/\\\\/g, '/')], 'dynamic junction must not receive a watcher');
+  assert.deepEqual(events, [], 'files outside the SyncRoot must never be discovered');
+});
+
+test('watcher: recursive scan rejects a junction before reading its target', async (t) => {
+  const root = tmpRoot();
+  const outside = path.join(path.dirname(root), `${path.basename(root)}-recursive-junction-target`);
+  const junction = path.join(root, 'redirected');
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside payload');
+  try {
+    fs.symlinkSync(outside, junction, process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    rmrf(root);
+    rmrf(outside);
+    if (process.platform === 'win32' && ['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) {
+      t.skip(`junction creation unavailable in this Windows environment: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+
+  const { events, onEvent } = collect();
+  let reads = 0;
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent,
+    recursive: true,
+    fsOps: {
+      watch() { return { close() {} }; },
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+      async readdir(dir, options) {
+        reads++;
+        return fs.promises.readdir(dir, options);
+      },
+      stat: fs.promises.stat.bind(fs.promises),
+      lstat: fs.promises.lstat.bind(fs.promises),
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); rmrf(outside); });
+
+  watcher.start();
+  await watcher._scanNewDirectory(junction, 1, watcher._sessionId);
+
+  assert.equal(reads, 0, 'recursive scan must reject the junction before readdir');
+  assert.deepEqual(events, [], 'files outside the SyncRoot must never be discovered');
+});
+
+test('watcher: recursive discovery ignores nested junction entries instead of emitting them as files', async (t) => {
+  const root = tmpRoot();
+  const outside = path.join(path.dirname(root), `${path.basename(root)}-nested-junction-target`);
+  const added = path.join(root, 'added');
+  fs.mkdirSync(added);
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside payload');
+  try {
+    fs.symlinkSync(outside, path.join(added, 'redirected'), process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    rmrf(root);
+    rmrf(outside);
+    if (process.platform === 'win32' && ['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) {
+      t.skip(`junction creation unavailable in this Windows environment: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+
+  const { events, onEvent } = collect();
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent,
+    recursive: true,
+    isPlaceholder: async () => false,
+    fsOps: {
+      watch() { return { close() {} }; },
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+      readdir: fs.promises.readdir.bind(fs.promises),
+      stat: fs.promises.stat.bind(fs.promises),
+      lstat: fs.promises.lstat.bind(fs.promises),
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); rmrf(outside); });
+
+  watcher.start();
+  await watcher._scanNewDirectory(added, 1, watcher._sessionId);
+
+  assert.deepEqual(events, [], 'a junction entry must not be emitted as a file or traversed');
+});
+
+test('watcher: reparse probes are bounded and concurrent for large directories', async (t) => {
+  const root = tmpRoot();
+  const entries = Array.from({ length: 40 }, (_, index) => ({
+    name: `file-${String(index).padStart(3, '0')}.txt`,
+    isDirectory: () => false,
+    isFile: () => true,
+    isSymbolicLink: () => false,
+  }));
+  let active = 0;
+  let peak = 0;
+  let calls = 0;
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent() {},
+    recursive: false,
+    fsOps: {
+      watch() { return { close() {} }; },
+      async readdir() { return entries; },
+      async lstat() {
+        active++;
+        calls++;
+        peak = Math.max(peak, active);
+        await sleep(5);
+        active--;
+        return { isSymbolicLink: () => false, isDirectory: () => false };
+      },
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); });
+
+  watcher.start();
+  const deadline = Date.now() + 2000;
+  while (calls < entries.length && Date.now() < deadline) await sleep(5);
+
+  assert.equal(calls, entries.length, 'every regular Dirent must still receive a current-path lstat');
+  assert.ok(peak > 1, `probes should overlap; peak concurrency was ${peak}`);
+  assert.ok(peak <= 16, `probe concurrency must remain bounded at 16; peak was ${peak}`);
+});
+
+test('watcher: concurrent directory scans share one global reparse-probe limit', async (t) => {
+  const root = tmpRoot();
+  let active = 0;
+  let peak = 0;
+  let calls = 0;
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent() {},
+    recursive: true,
+    fsOps: {
+      watch() { return { close() {} }; },
+      async lstat() {
+        active++;
+        calls++;
+        peak = Math.max(peak, active);
+        await sleep(8);
+        active--;
+        return { isSymbolicLink: () => false };
+      },
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); });
+
+  watcher.start();
+  const sessionId = watcher._sessionId;
+  const makeEntries = (prefix) => Array.from({ length: 48 }, (_, index) => ({
+    name: `${prefix}-${index}.txt`,
+    isDirectory: () => false,
+    isSymbolicLink: () => false,
+  }));
+
+  await Promise.all([
+    watcher._probeReparsePoints(root, makeEntries('first'), sessionId),
+    watcher._probeReparsePoints(root, makeEntries('second'), sessionId),
+  ]);
+
+  assert.equal(calls, 96, 'both scans must finish every eligible probe');
+  assert.ok(peak > 1, 'independent scans should overlap');
+  assert.ok(peak <= 16, `global probe concurrency exceeded 16: ${peak}`);
+  assert.equal(watcher._activeReparseProbes, 0, 'all acquired slots must be released');
+});
+
+test('watcher: stopping a session wakes queued reparse probes without leaking slots', async (t) => {
+  const root = tmpRoot();
+  let active = 0;
+  let calls = 0;
+  let releaseProbes;
+  const probeGate = new Promise((resolve) => { releaseProbes = resolve; });
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent() {},
+    recursive: true,
+    fsOps: {
+      watch() { return { close() {} }; },
+      async lstat() {
+        active++;
+        calls++;
+        await probeGate;
+        active--;
+        return { isSymbolicLink: () => false };
+      },
+    },
+  });
+  t.after(() => { watcher.stop(); releaseProbes(); rmrf(root); });
+
+  watcher.start();
+  const entries = Array.from({ length: 40 }, (_, index) => ({
+    name: `queued-${index}.txt`,
+    isDirectory: () => false,
+    isSymbolicLink: () => false,
+  }));
+  const scan = watcher._probeReparsePoints(root, entries, watcher._sessionId);
+  const deadline = Date.now() + 2000;
+  while (calls < 16 && Date.now() < deadline) await sleep(2);
+  assert.equal(calls, 16, 'the first 16 probes should occupy all slots');
+
+  watcher.stop();
+  await sleep(5);
+  assert.equal(watcher._reparseProbeWaiters.length, 0, 'stop must wake and drain queued waiters');
+  assert.equal(calls, 16, 'stopped scans must not start additional filesystem probes');
+
+  releaseProbes();
+  await scan;
+  assert.equal(active, 0, 'in-flight filesystem probes must settle');
+  assert.equal(watcher._activeReparseProbes, 0, 'settled probes must release all slots');
+});
+
+test('watcher: restart transfers probe capacity from a canceled scan to three new concurrent scans', async (t) => {
+  const root = tmpRoot();
+  let oldActive = 0;
+  let newActive = 0;
+  let totalActive = 0;
+  let peak = 0;
+  let oldCalls = 0;
+  let newCalls = 0;
+  let releaseOld;
+  let releaseNew;
+  const oldGate = new Promise((resolve) => { releaseOld = resolve; });
+  const newGate = new Promise((resolve) => { releaseNew = resolve; });
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent() {},
+    recursive: true,
+    fsOps: {
+      watch() { return { close() {} }; },
+      async lstat(target) {
+        totalActive++;
+        peak = Math.max(peak, totalActive);
+        if (target.includes('old-')) {
+          oldActive++;
+          oldCalls++;
+          await oldGate;
+          oldActive--;
+        } else {
+          newActive++;
+          newCalls++;
+          await newGate;
+          newActive--;
+        }
+        totalActive--;
+        return { isSymbolicLink: () => false };
+      },
+    },
+  });
+  t.after(() => { watcher.stop(); releaseOld(); releaseNew(); rmrf(root); });
+
+  const makeEntries = (prefix) => Array.from({ length: 40 }, (_, index) => ({
+    name: `${prefix}-${index}.txt`,
+    isDirectory: () => false,
+    isSymbolicLink: () => false,
+  }));
+  const waitFor = async (predicate, message) => {
+    const deadline = Date.now() + 2000;
+    while (!predicate() && Date.now() < deadline) await sleep(2);
+    assert.ok(predicate(), message);
+  };
+
+  watcher.start();
+  const oldSession = watcher._sessionId;
+  const oldScan = watcher._probeReparsePoints(root, makeEntries('old'), oldSession);
+  await waitFor(() => oldCalls === 16, 'old session did not occupy all probe slots');
+
+  watcher.stop();
+  watcher.start();
+  const newSession = watcher._sessionId;
+  const newScans = ['new-a', 'new-b', 'new-c'].map((prefix) =>
+    watcher._probeReparsePoints(root, makeEntries(prefix), newSession));
+  await sleep(10);
+
+  assert.equal(oldCalls, 16, 'canceled waiters must not start old-session filesystem work');
+  assert.equal(newCalls, 0, 'new session must wait while old in-flight probes own all slots');
+  assert.equal(watcher._activeReparseProbes, 16, 'old in-flight reservations remain accounted during restart');
+
+  releaseOld();
+  await waitFor(() => newCalls === 16, 'new session did not receive released probe capacity');
+  assert.equal(peak, 16, 'slot handoff must not briefly exceed the global limit');
+
+  releaseNew();
+  await Promise.all([oldScan, ...newScans]);
+
+  assert.equal(oldCalls, 16, 'old scan must stop after its original in-flight probes settle');
+  assert.equal(newCalls, 120, 'all three new scans must complete every eligible probe');
+  assert.equal(totalActive, 0, 'all filesystem probes must settle');
+  assert.equal(oldActive, 0);
+  assert.equal(newActive, 0);
+  assert.equal(watcher._activeReparseProbes, 0, 'restart must not leak reservations');
+  assert.equal(watcher._reparseProbeWaiters.length, 0, 'restart must drain all waiters');
+});
+
+test('watcher: stop immediately after a probe-slot handoff returns the granted reservation', async (t) => {
+  const root = tmpRoot();
+  let calls = 0;
+  let active = 0;
+  let releaseProbes;
+  const probeGate = new Promise((resolve) => { releaseProbes = resolve; });
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent() {},
+    recursive: true,
+    fsOps: {
+      watch() { return { close() {} }; },
+      async lstat() {
+        calls++;
+        active++;
+        await probeGate;
+        active--;
+        return { isSymbolicLink: () => false };
+      },
+    },
+  });
+  t.after(() => { watcher.stop(); releaseProbes(); rmrf(root); });
+
+  watcher.start();
+  const sessionId = watcher._sessionId;
+  const inFlight = Array.from({ length: 16 }, (_, index) =>
+    watcher._isReparsePoint(path.join(root, `active-${index}.txt`), undefined, sessionId));
+  const deadline = Date.now() + 2000;
+  while (calls < 16 && Date.now() < deadline) await sleep(2);
+  assert.equal(calls, 16, 'all probe slots should be occupied');
+
+  const grantedBeforeStop = watcher._isReparsePoint(path.join(root, 'granted.txt'), undefined, sessionId);
+  assert.equal(watcher._reparseProbeWaiters.length, 1, 'the extra probe must wait for a slot');
+
+  const releaseSlot = watcher._releaseReparseProbeSlot.bind(watcher);
+  let stoppedOnHandoff = false;
+  watcher._releaseReparseProbeSlot = () => {
+    releaseSlot();
+    if (!stoppedOnHandoff) {
+      stoppedOnHandoff = true;
+      watcher.stop();
+    }
+  };
+
+  // The first release grants the queued waiter; stop() runs synchronously before
+  // that waiter's promise continuation can re-check its now-stale session.
+  releaseProbes();
+  await Promise.all([...inFlight, grantedBeforeStop]);
+
+  assert.equal(stoppedOnHandoff, true, 'test must stop in the grant/continuation interleaving');
+  assert.equal(calls, 16, 'a granted-but-canceled waiter must not start lstat');
+  assert.equal(active, 0, 'all already-started probes must settle');
+  assert.equal(watcher._activeReparseProbes, 0, 'the canceled granted reservation must be returned');
+  assert.equal(watcher._reparseProbeWaiters.length, 0, 'no queued waiters may survive stop');
+});
+
+test('watcher: reparse probe catches junctions even when Dirent reports neither directory nor symlink', async (t) => {
+  const root = tmpRoot();
+  const added = path.join(root, 'added');
+  fs.mkdirSync(added);
+  const events = [];
+  const lstatCalls = [];
+  const statCalls = [];
+  const watchCalls = [];
+  const normalize = (value) => value.split(path.sep).join('/');
+  const fakeJunction = (name) => ({
+    name,
+    isDirectory: () => false,
+    isFile: () => false,
+    isSymbolicLink: () => false,
+  });
+  const regularFile = { name: 'ordinary.txt', isDirectory: () => false, isFile: () => true, isSymbolicLink: () => false };
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent: (event) => events.push(event),
+    recursive: false,
+    isPlaceholder: async () => false,
+    fsOps: {
+      watch(dir) {
+        watchCalls.push(dir);
+        return { close() {} };
+      },
+      async readdir(dir) {
+        if (normalize(dir) === normalize(root)) return [fakeJunction('root-junction'), regularFile];
+        if (normalize(dir) === normalize(added)) return [fakeJunction('nested-junction')];
+        throw new Error(`unexpected traversal into ${dir}`);
+      },
+      async lstat(target) {
+        lstatCalls.push(target);
+        if (target.endsWith('junction')) return { isSymbolicLink: () => true };
+        return { isSymbolicLink: () => false };
+      },
+      async stat(target) {
+        statCalls.push(target);
+        throw new Error(`stat must not follow junction: ${target}`);
+      },
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); });
+
+  watcher.start();
+  assert.equal(await watcher._isReparsePoint(path.join(root, 'ordinary.txt'), regularFile, watcher._sessionId), false);
+  assert.ok(lstatCalls.some((target) => normalize(target) === normalize(path.join(root, 'ordinary.txt'))), 'a regular Dirent must still be revalidated against the current path');
+  const deadline = Date.now() + 1000;
+  while (!lstatCalls.some((target) => normalize(target) === normalize(path.join(root, 'ordinary.txt'))) && Date.now() < deadline) await sleep(5);
+  await watcher._scanNewDirectory(added, 1, watcher._sessionId);
+
+  assert.ok(lstatCalls.some((target) => normalize(target) === normalize(path.join(root, 'root-junction'))));
+  assert.ok(lstatCalls.some((target) => normalize(target) === normalize(path.join(added, 'nested-junction'))));
+  assert.deepEqual(statCalls, [], 'stat must never follow an entry whose lstat identifies a reparse point');
+  assert.deepEqual(watchCalls, [root], 'junctions must never receive their own watcher');
+  assert.deepEqual(events, [], 'junction targets must never be emitted as ordinary files');
+});
+
+test('watcher: file symlink is identified as a reparse point', async (t) => {
+  const root = tmpRoot();
+  const outside = path.join(path.dirname(root), `${path.basename(root)}-file-link-target.txt`);
+  const link = path.join(root, 'redirected.txt');
+  fs.writeFileSync(outside, 'outside payload');
+  const { events, onEvent } = collect();
+  let onRaw = null;
+  const lstatCalls = [];
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent,
+    recursive: false,
+    debounceMs: 1,
+    isPlaceholder: async () => false,
+    fsOps: {
+      watch(_dir, _options, listener) { onRaw = listener; return { close() {} }; },
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+      readdir: fs.promises.readdir.bind(fs.promises),
+      stat: fs.promises.stat.bind(fs.promises),
+      async lstat(target) {
+        lstatCalls.push(target);
+        return fs.promises.lstat(target);
+      },
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); rmrf(outside); });
+
+  watcher.start();
+  assert.equal(typeof onRaw, 'function', 'root watcher must be attached before injecting the notification');
+  try {
+    fs.symlinkSync(outside, link, 'file');
+  } catch (error) {
+    if (process.platform === 'win32' && ['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) {
+      t.skip(`file symlink creation unavailable in this Windows environment: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+  const staleRegularDirent = {
+    name: 'redirected.txt',
+    isDirectory: () => false,
+    isFile: () => true,
+    isSymbolicLink: () => false,
+  };
+  assert.equal(await watcher._isReparsePoint(link, staleRegularDirent, watcher._sessionId), true, 'lstat must reject a file replaced after readdir even when the stale Dirent says regular file');
+  assert.ok(lstatCalls.some((target) => target === link), 'the active-session assertion must actually execute lstat');
+  onRaw('rename', 'redirected.txt');
+  await sleep(30);
+  assert.deepEqual(events, [], 'a file symlink reported by fs.watch must never be emitted as an in-root file');
+});
+
+test('watcher: lstat failure fails closed and does not recurse into an unverified directory', async (t) => {
+  const root = tmpRoot();
+  const nested = path.join(root, 'possibly-redirected');
+  fs.mkdirSync(nested);
+  fs.writeFileSync(path.join(nested, 'must-not-be-discovered.txt'), 'payload');
+  const activeWatchers = new Set();
+  const { events, onEvent } = collect();
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    onEvent,
+    recursive: false,
+    isPlaceholder: async () => false,
+    fsOps: {
+      watch(dir) {
+        const normalized = dir.replace(/\\/g, '/');
+        activeWatchers.add(normalized);
+        return { close() { activeWatchers.delete(normalized); } };
+      },
+      readdirSync: fs.readdirSync.bind(fs),
+      statSync: fs.statSync.bind(fs),
+      readdir: fs.promises.readdir.bind(fs.promises),
+      stat: fs.promises.stat.bind(fs.promises),
+      async lstat() { throw Object.assign(new Error('probe denied'), { code: 'EACCES' }); },
+    },
+  });
+  t.after(() => { watcher.stop(); rmrf(root); });
+
+  watcher.start();
+  await sleep(40);
+
+  assert.deepEqual([...activeWatchers], [root], 'only the trusted SyncRoot itself may be watched');
+  assert.deepEqual(events, [], 'contents of an unverified directory must not be discovered');
+});
 
 test('watcher: cross-directory rename emits rename and no delete for the old path', async () => {
   const root = tmpRoot();
@@ -144,21 +762,25 @@ test('watcher: cross-directory rename emits rename and no delete for the old pat
   fs.mkdirSync(path.join(root, 'dirB'));
   fs.writeFileSync(path.join(root, 'dirA', 'a.txt'), 'payload');
   const { events, onEvent } = collect();
-  const watcher = new SyncRootWatcher({ syncRootPath: root, onEvent, debounceMs: 20, now: () => Date.now(), isPlaceholder: async () => false });
-  watcher.start();
+  const manual = createManualWatcher(root, onEvent);
+  manual.watcher.start();
   try {
-    fs.renameSync(path.join(root, 'dirA', 'a.txt'), path.join(root, 'dirB', 'a.txt'));
-    // QA5 hardening (P2 Bastion, irmao do :132 endurecido): esperar o EVENTO
-    // rename por condicao, nao sleep(700) fixo. O pareamento create/delete
-    // vence em _windowMs=250 do RenamePairer (watcher.ts:74,98): sob carga o
-    // classify da chegada atrasava alem da janela e saia create+delete.
-    // O poll nao alarga a janela do produto — observa ate o rename assentar
-    // ou o teto nomeado estourar com o estado cru no assert.
-    {
-      const deadline = Date.now() + 3000;
-      while (!events.some((e) => e.kind === 'rename') && Date.now() < deadline) await sleep(10);
-      await sleep(20);
-    }
+    const sourceDir = path.join(root, 'dirA');
+    const destinationDir = path.join(root, 'dirB');
+    const readyDeadline = Date.now() + 2000;
+    while ((!manual.callbacks.has(sourceDir.replace(/\\/g, '/'))
+      || !manual.callbacks.has(destinationDir.replace(/\\/g, '/'))) && Date.now() < readyDeadline) await sleep(5);
+    assert.equal(manual.callbacks.has(sourceDir.replace(/\\/g, '/')), true, 'source directory watcher attached');
+    assert.equal(manual.callbacks.has(destinationDir.replace(/\\/g, '/')), true, 'destination directory watcher attached');
+
+    fs.renameSync(path.join(sourceDir, 'a.txt'), path.join(destinationDir, 'a.txt'));
+    // Deterministically deliver arrival before removal, the ordering that
+    // previously emitted create+delete when the native watcher was delayed.
+    manual.notify(destinationDir, 'a.txt');
+    manual.notify(sourceDir, 'a.txt');
+    const deadline = Date.now() + 2000;
+    while (!events.some((event) => event.kind === 'rename') && Date.now() < deadline) await sleep(10);
+
     const renames = events.filter((e) => e.kind === 'rename');
     const deletes = events.filter((e) => e.kind === 'delete');
     assert.equal(renames.length, 1, `expected one rename, got ${JSON.stringify(events)}`);
@@ -166,12 +788,12 @@ test('watcher: cross-directory rename emits rename and no delete for the old pat
     assert.equal(renames[0].path.replace(/\\/g, '/'), `${root}/dirB/a.txt`);
     assert.deepEqual(deletes, [], `spurious delete: ${JSON.stringify(deletes)}`);
   } finally {
-    watcher.stop();
+    manual.watcher.stop();
     rmrf(root);
   }
 });
 
-test('watcher: cross-directory rename still pairs when the second notification is delayed beyond 250ms', async (t) => {
+test('watcher: cross-directory rename still pairs when the second notification is delayed beyond 1000ms', async (t) => {
   const root = tmpRoot();
   const sourceDir = path.join(root, 'dirA');
   const destinationDir = path.join(root, 'dirB');
@@ -193,14 +815,86 @@ test('watcher: cross-directory rename still pairs when the second notification i
 
   fs.renameSync(source, target);
   manual.notify(destinationDir, 'delayed.txt');
-  await sleep(350); // deliberately exceeds the former 250ms pairing window
+  await sleep(1100); // exceeds the previous 1000ms arrival-hold window
   manual.notify(sourceDir, 'delayed.txt');
 
-  const deadline = Date.now() + 1500;
+  const deadline = Date.now() + 3000;
   while (!events.some((event) => event.kind === 'rename') && Date.now() < deadline) await sleep(10);
   assert.deepEqual(events.map((event) => event.kind), ['rename']);
   assert.equal(events[0].fromPath.replace(/\\/g, '/'), source.replace(/\\/g, '/'));
   assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
+});
+
+test('watcher: stop/start resets file-event deduplication for the new session', async (t) => {
+  const root = tmpRoot();
+  const file = path.join(root, 'stable.txt');
+  fs.writeFileSync(file, 'same payload');
+  const { events, onEvent } = collect();
+  const manual = createManualWatcher(root, onEvent);
+  t.after(() => { manual.watcher.stop(); rmrf(root); });
+
+  const waitForRoot = async () => {
+    const deadline = Date.now() + 2000;
+    while (!manual.callbacks.has(root) && Date.now() < deadline) await sleep(5);
+    assert.equal(manual.callbacks.has(root), true, 'root watcher attached');
+  };
+  const waitForEvents = async (count) => {
+    const deadline = Date.now() + 2000;
+    while (events.length < count && Date.now() < deadline) await sleep(5);
+  };
+
+  manual.watcher.start();
+  await waitForRoot();
+  manual.notify(root, 'stable.txt');
+  await waitForEvents(1);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].kind, 'change');
+
+  manual.watcher.stop();
+  manual.watcher.start();
+  await waitForRoot();
+  manual.notify(root, 'stable.txt');
+  await waitForEvents(2);
+
+  assert.equal(events.length, 2, 'the new session must not inherit the previous session deduplication window');
+  assert.deepEqual(events.map((event) => event.kind), ['change', 'change']);
+});
+
+test('watcher: stop/start discards pending rename halves from the previous session', async (t) => {
+  const root = tmpRoot();
+  const sourceDir = path.join(root, 'dirA');
+  const destinationDir = path.join(root, 'dirB');
+  fs.mkdirSync(sourceDir);
+  fs.mkdirSync(destinationDir);
+  fs.writeFileSync(path.join(sourceDir, 'reused.txt'), 'old');
+  const { events, onEvent } = collect();
+  const manual = createManualWatcher(root, onEvent);
+  t.after(() => { manual.watcher.stop(); rmrf(root); });
+
+  const waitForDirectories = async () => {
+    const deadline = Date.now() + 2000;
+    while ((!manual.callbacks.has(sourceDir.replace(/\\/g, '/'))
+      || !manual.callbacks.has(destinationDir.replace(/\\/g, '/'))) && Date.now() < deadline) await sleep(5);
+    assert.equal(manual.callbacks.has(sourceDir.replace(/\\/g, '/')), true, 'source directory watcher attached');
+    assert.equal(manual.callbacks.has(destinationDir.replace(/\\/g, '/')), true, 'destination directory watcher attached');
+  };
+
+  manual.watcher.start();
+  await waitForDirectories();
+  fs.unlinkSync(path.join(sourceDir, 'reused.txt'));
+  manual.notify(sourceDir, 'reused.txt');
+  await sleep(80); // let the removal enter the pending-pair window
+  manual.watcher.stop();
+
+  manual.watcher.start();
+  await waitForDirectories();
+  fs.writeFileSync(path.join(destinationDir, 'reused.txt'), 'new');
+  manual.notify(destinationDir, 'reused.txt');
+
+  const deadline = Date.now() + 2000;
+  while (events.length === 0 && Date.now() < deadline) await sleep(10);
+  assert.deepEqual(events.map((event) => event.kind), ['create']);
+  assert.equal(events[0].path.replace(/\\/g, '/'), path.join(destinationDir, 'reused.txt').replace(/\\/g, '/'));
 });
 
 test('watcher: arquivo movido de fora para a raiz chega como create sem exigir rename pareado', async (t) => {
@@ -239,7 +933,9 @@ test('watcher: arquivo movido de fora para subpasta observada chega como create'
   const manual = createManualWatcher(root, onEvent);
   t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
   manual.watcher.start();
-  await sleep(20); // initial async traversal attaches the existing subfolder watcher
+  const readyDeadline = Date.now() + 2000;
+  while (!manual.callbacks.has(destinationDir.replace(/\\/g, '/')) && Date.now() < readyDeadline) await sleep(5);
+  assert.equal(manual.callbacks.has(destinationDir.replace(/\\/g, '/')), true, 'destination directory watcher attached');
 
   const target = path.join(destinationDir, 'subfolder.txt');
   fs.renameSync(source, target);
@@ -404,7 +1100,7 @@ test('watcher: a create then a delete emit one of each, no rename', async () => 
     fs.writeFileSync(p, 'x');
     await sleep(400);
     fs.unlinkSync(p);
-    const deadline = Date.now() + 2000;
+    const deadline = Date.now() + 4500;
     while ((!events.some((event) => event.kind === 'create')
       || !events.some((event) => event.kind === 'delete')) && Date.now() < deadline) await sleep(10);
     const kinds = events.map((e) => e.kind);
