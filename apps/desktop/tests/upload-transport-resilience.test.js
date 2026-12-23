@@ -42,6 +42,143 @@ function makePrimaryLease() {
   return { bot, lane: { index: 0 } };
 }
 
+test('_uploadParts: cancelamento durante waitIfPaused publica state.error e preserva checkpoint', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-a1-'));
+  const filePath = path.join(dir, 'a1.bin');
+  fs.writeFileSync(filePath, Buffer.alloc(64, 7));
+  const storage = makeStorage();
+  let finishCalls = 0;
+  let flushCalls = 0;
+  storage._partCheckpointStore = {
+    shouldTrack: () => true,
+    prepareResume: async () => new Set(),
+    createTracker: () => ({
+      markCompleted: async () => {},
+      flush: async () => { flushCalls++; },
+      finish: async () => { finishCalls++; },
+    }),
+    remove: async () => {},
+  };
+  storage._botPool = {
+    laneCount: 1,
+    acquire: async () => makePrimaryLease(),
+    senderFor: async () => ({ send: async () => true }),
+    reportSuccess: () => {},
+    reportFlood: () => {},
+    release: () => {},
+  };
+  const { isCancelled } = makeCancellation(15);
+  try {
+    await assert.rejects(
+      storage._uploadParts(filePath, 64, 'a1.bin', undefined, null, isCancelled, () => new Promise(() => {})),
+      (error) => error.code === 'ECONNABORTED',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  assert.equal(finishCalls, 0, 'cancelamento nao pode remover checkpoint (tracker.finish)');
+  assert.equal(flushCalls, 1, 'checkpoint deve ser preservado via flush');
+});
+
+test('BotPool.release devolve lane ao pool antigo mesmo apos recoverAfterTimeout trocar entry.pool', async () => {
+  const { BotPool } = require('../src/telegram/bot-pool');
+  const makePool = (label) => {
+    const lanes = [{ index: 0, inFlight: 0 }];
+    let inFlight = 0;
+    const releases = [];
+    return {
+      label,
+      laneCount: 1,
+      notifySuccess() {},
+      notifyFlood() {},
+      async acquire() {
+        inFlight += 1;
+        lanes[0].inFlight += 1;
+        return lanes[0];
+      },
+      release(lane) {
+        releases.push(lane.index);
+        inFlight = Math.max(0, inFlight - 1);
+        lanes[0].inFlight = Math.max(0, lanes[0].inFlight - 1);
+      },
+      async sender() { return { isConnected: () => true, send: async () => true }; },
+      isConnected() { return true; },
+      async invalidateSender() {},
+      stats() { return { totalInFlight: lanes.reduce((sum, lane) => sum + lane.inFlight, 0), releases: [...releases] }; },
+    };
+  };
+  const oldPool = makePool('old');
+  const newPool = makePool('new');
+  let created = 0;
+  const sessionManager = {
+    isBotDisabled: () => false,
+    disableBot() {},
+    async invalidateSession() {},
+    async getOrCreateSession() {
+      created++;
+      return { client: { tag: created }, pool: created === 1 ? oldPool : newPool };
+    },
+  };
+  const pool = new BotPool({
+    primaryPool: makePool('primary'),
+    primaryClient: {},
+    sessionManager,
+    bots: [{ id: 'bot-1', name: 'Bot', token: '111:AAA' }],
+    log: () => {},
+  });
+  const entry = await pool.acquireEntry('bot-1');
+  pool.releaseEntry(entry);
+  assert.equal(entry.pool, oldPool);
+  const leaseB = await pool.acquire();
+  assert.equal(leaseB.bot, entry);
+  assert.equal(oldPool.stats().totalInFlight, 1);
+  await pool.recoverAfterTimeout(entry);
+  assert.equal(entry.pool, newPool, 'recoverAfterTimeout deve trocar o pool do entry');
+  pool.release(leaseB);
+  assert.equal(oldPool.stats().totalInFlight, 0, 'release do lease antigo deve zerar o pool antigo');
+  assert.equal(newPool.stats().totalInFlight, 0, 'release nao pode mexer no pool novo');
+  assert.deepEqual(newPool.stats().releases, [], 'pool novo nao recebe release de lease antigo');
+});
+
+test('MediaDcConnectionPool.invalidateSender descarta resolucao antiga e devolve apenas sender valido', async () => {
+  let resolveFirst;
+  let calls = 0;
+  const senderA = { isConnected: () => true, send: async () => true, disconnect: async () => {} };
+  const senderB = { isConnected: () => true, send: async () => true };
+  const client = {
+    getSender: () => {
+      calls++;
+      if (calls === 1) return new Promise((resolve) => { resolveFirst = resolve; });
+      return Promise.resolve(senderB);
+    },
+  };
+  const pool = new MediaDcConnectionPool({
+    client,
+    dcId: 1,
+    mainDcId: 1,
+    lanes: 1,
+    minIntervalMs: 0,
+    startIntervalMs: 0,
+    maxIntervalMs: 10,
+    jitterMs: 0,
+    resolveTimeoutMs: 500,
+    log: () => {},
+  });
+  const pendingFirst = pool.sender();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await pool.invalidateSender();
+  const second = await pool.sender();
+  assert.equal(second, senderB);
+  resolveFirst(senderA);
+  const first = await pendingFirst;
+  assert.equal(first, senderB, 'resolucao antiga nao pode sobrescrever nem retornar sender descartado');
+  assert.equal(await pool.sender(), senderB);
+  assert.equal(pool.isConnected(), true);
+});
+
 test('_sendPartWithRetry cancela espera em waitIfPaused com ECONNABORTED sem adquirir lane', async () => {
   const storage = makeStorage();
   storage.tuning = { ...storage.tuning, partSendTimeoutMs: 2000 };

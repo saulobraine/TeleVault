@@ -121,7 +121,9 @@ export class MediaDcConnectionPool {
   private readonly _log: (...args: unknown[]) => void;
   private _sender: TgSender | null = null;
   private _isolated = false;
-  private _resolution: Promise<void> | null = null;
+  private _resolution: Promise<TgSender> | null = null;
+  private _generation = 0;
+  private _invalidation: Promise<void> | null = null;
 
   constructor(options: MediaDcPoolOptions) {
     this._options = options;
@@ -168,8 +170,7 @@ export class MediaDcConnectionPool {
 
   /** Resolves the upload sender once, logging whether DC isolation is available. */
   async sender(isCancelled?: CancellationCheck): Promise<TgSender> {
-    await this._ensureReady(isCancelled);
-    return this._sender as TgSender;
+    return this._ensureReady(isCancelled);
   }
 
   isConnected(): boolean {
@@ -211,25 +212,42 @@ export class MediaDcConnectionPool {
   /**
    * Discards the cached sender after a transport timeout so the next call
    * resolves/reconnects a fresh one instead of reusing a dead sender forever.
+   * Bumps the generation so a slow resolution started before the invalidation
+   * can never commit a stale sender, and bounds reconnect/disconnect.
    */
-  async invalidateSender(): Promise<void> {
+  async invalidateSender(isCancelled?: CancellationCheck, timeoutMs?: number): Promise<void> {
+    this._generation += 1;
     const oldSender = this._sender as (TgSender & { disconnect?: () => Promise<unknown> | unknown }) | null;
     this._sender = null;
     this._resolution = null;
+    const limit = timeoutMs ?? this._options.resolveTimeoutMs ?? 0;
+    if (!this._invalidation) {
+      const pending = this._disposeSender(oldSender, limit);
+      this._invalidation = pending;
+      void pending.finally(() => {
+        if (this._invalidation === pending) this._invalidation = null;
+      });
+    }
+    await raceCancel(this._invalidation, isCancelled);
+  }
+
+  private async _disposeSender(
+    oldSender: (TgSender & { disconnect?: () => Promise<unknown> | unknown }) | null,
+    timeoutMs: number,
+  ): Promise<void> {
     if (this._options.reconnect) {
       try {
-        await this._options.reconnect();
+        await raceTimeout(Promise.resolve().then(() => this._options.reconnect!()), timeoutMs, 'reconectar sender de upload');
       } catch (error) {
         this._log(`Upload: falha ao reconectar sender: ${error instanceof Error ? error.message : String(error)}`);
       }
       return;
     }
-    if (oldSender && typeof oldSender.disconnect === 'function') {
-      try {
-        await oldSender.disconnect();
-      } catch {
-        // Discarding a dead sender is best-effort.
-      }
+    if (!oldSender || typeof oldSender.disconnect !== 'function') return;
+    try {
+      await raceTimeout(Promise.resolve().then(() => oldSender.disconnect!()), timeoutMs, 'desconectar sender de upload');
+    } catch {
+      // Discarding a dead sender is best-effort.
     }
   }
 
@@ -283,7 +301,7 @@ export class MediaDcConnectionPool {
     return best;
   }
 
-  private _ensureReady(isCancelled?: CancellationCheck): Promise<void> {
+  private _ensureReady(isCancelled?: CancellationCheck): Promise<TgSender> {
     this._dropDisconnectedSender();
     if (!this._resolution) this._resolution = this._resolve();
     return raceCancel(this._resolution, isCancelled);
@@ -295,30 +313,50 @@ export class MediaDcConnectionPool {
     if (this._sender.isConnected()) return;
     this._sender = null;
     this._resolution = null;
+    this._generation += 1;
   }
 
-  private async _resolve(): Promise<void> {
+  private _resolve(): Promise<TgSender> {
+    const generation = this._generation;
     const dedicated = !!this._dcId && this._dcId !== this._mainDcId;
-    try {
-      this._isolated = dedicated;
-      const pending = dedicated
-        ? this._client.getSender(this._dcId as number)
-        : this._client.getSender();
-      const resolvable = Promise.resolve(pending);
-      const sender = await raceTimeout(resolvable, this._options.resolveTimeoutMs ?? 0, 'resolver sender de upload');
-      if (!sender) {
-        throw Object.assign(new Error('ETIMEDOUT: upload sender indisponivel (disconnected)'), {
-          code: 'ETIMEDOUT',
-          isTransportTimeout: true,
-        });
-      }
-      this._sender = sender;
-      this._log(dedicated
-        ? `Upload: sender dedicado no DC${this._dcId} (isolado de messages.sendMedia).`
-        : 'Upload: isolamento de DC indisponível (mesmo DC da sessão); usando o sender principal multiplexado.');
-    } catch (error) {
-      this._resolution = null;
-      throw error;
+    this._isolated = dedicated;
+    const pending = dedicated
+      ? this._client.getSender(this._dcId as number)
+      : this._client.getSender();
+    const bounded = raceTimeout(Promise.resolve(pending), this._options.resolveTimeoutMs ?? 0, 'resolver sender de upload');
+    return bounded
+      .then((sender) => this._commitResolution(generation, sender, dedicated))
+      .catch((error) => {
+        if (generation === this._generation) this._resolution = null;
+        throw error;
+      });
+  }
+
+  private async _commitResolution(
+    generation: number,
+    sender: TgSender | null | undefined,
+    dedicated: boolean,
+  ): Promise<TgSender> {
+    if (generation !== this._generation) {
+      this._discardStaleSender(sender);
+      return this._ensureReady();
     }
+    if (!sender) {
+      throw Object.assign(new Error('ETIMEDOUT: upload sender indisponivel (disconnected)'), {
+        code: 'ETIMEDOUT',
+        isTransportTimeout: true,
+      });
+    }
+    this._sender = sender;
+    this._log(dedicated
+      ? `Upload: sender dedicado no DC${this._dcId} (isolado de messages.sendMedia).`
+      : 'Upload: isolamento de DC indisponível (mesmo DC da sessão); usando o sender principal multiplexado.');
+    return sender;
+  }
+
+  private _discardStaleSender(sender: unknown): void {
+    const stale = sender as (TgSender & { disconnect?: () => Promise<unknown> | unknown }) | null;
+    if (!stale || typeof stale.disconnect !== 'function') return;
+    void Promise.resolve().then(() => stale.disconnect!()).catch(() => {});
   }
 }

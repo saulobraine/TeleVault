@@ -219,15 +219,19 @@ export class BotSessionManager {
    * Drops a cached bot session after a transport timeout and disposes its
    * client so the next getOrCreateSession reconnects with a fresh MTProto sender.
    */
-  async invalidateSession(token: string): Promise<void> {
+  async invalidateSession(token: string, isCancelled?: CancellationCheck, timeoutMs?: number): Promise<void> {
     const resolved = this._resolved.get(token);
     this._sessions.delete(token);
     this._resolved.delete(token);
     if (!resolved) return;
     try {
-      await resolved.client.disconnect();
-    } catch {
-      // Disposing a dead bot client is best-effort.
+      await raceCancel(
+        raceTimeout(Promise.resolve().then(() => resolved.client.disconnect()), timeoutMs ?? 0, 'desconectar sessao do bot'),
+        isCancelled,
+      );
+    } catch (err) {
+      // Disposing a dead bot client is best-effort; cancellation still propagates.
+      if (isAbortError(err)) throw err;
     }
   }
 

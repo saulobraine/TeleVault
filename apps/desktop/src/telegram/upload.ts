@@ -229,7 +229,7 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
         await sendPartWithTimeout(sender, partReq, timeoutMs, isCancelled);
         const sendMs = Date.now() - tSend;
         state.lastBotName = lease.bot.name;
-        botPool.reportSuccess(lease.bot.id);
+        botPool.reportSuccess(lease.bot.id, lease.pool);
         if (sendMs >= SLOW_PART_MS) this.log(`Parte ${partLabel(partReq)} lenta: ${sendMs}ms (${lease.bot.name} [${lease.bot.id}] lane ${lease.lane.index})`);
         if (retries > 0 || state.floods > 0) {
           this.log(`[upload] parte=${partLabel(partReq)} concluida apos ${retries + state.floods + 1} tentativas latencia=${sendMs}ms floods=${state.floods} retries=${state.retries}`);
@@ -287,7 +287,7 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
           const botName = lease ? lease.bot.name : 'Principal';
           const laneIdx = lease ? lease.lane.index : '?';
           this.log(`FLOOD na parte ${label} (${botName} [${botId}] lane ${laneIdx}): retry_after=${Math.max(1, err.seconds || 5)}s`);
-          botPool.reportFlood(botId, err.seconds || 0);
+          botPool.reportFlood(botId, err.seconds || 0, lease?.pool);
           if (state.floods >= 8) {
             this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${Math.max(1, err.seconds || 5)}s throw=teto-floods ${crus}`);
             logResumo();
@@ -298,7 +298,7 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
           await sleepCancelable(500, isCancelled);
           continue;
         }
-        const connected = lease ? lease.bot.pool.isConnected() : true;
+        const connected = lease ? (lease.pool ?? lease.bot.pool).isConnected() : true;
         const transportBroken = !connected || Boolean(err?.isTransportTimeout);
         const transient = transportBroken || TRANSIENT_NET_RE.test(errText);
         const classe = transient ? 'transiente' : 'outro';
@@ -329,19 +329,17 @@ TelegramStorage.prototype._runUploadWorker = async function (this: TelegramStora
   const prefetched = getPrefetchMap(ctx);
   const resumeState = PART_RESUME_STATE.get(ctx);
   while (!ctx.state.error) {
-    if (ctx.waitIfPaused) await waitPausedCancelable(ctx.waitIfPaused, ctx.isCancelled);
-    if (ctx.isCancelled && ctx.isCancelled()) {
-      ctx.state.error = abortUploadError();
-      return;
-    }
-    const partIdx = ctx.state.next++;
-    if (partIdx >= ctx.partCount) return;
-    if (resumeState && resumeState.completed.has(partIdx)) {
-      ctx.state.uploaded += Math.min(ctx.partSize, ctx.size - partIdx * ctx.partSize);
-      if (ctx.onProgress) ctx.onProgress(Math.min(1, ctx.state.uploaded / ctx.size));
-      continue;
-    }
+    let partIdx = ctx.state.next;
     try {
+      if (ctx.waitIfPaused) await waitPausedCancelable(ctx.waitIfPaused, ctx.isCancelled);
+      if (ctx.isCancelled && ctx.isCancelled()) throw abortUploadError();
+      partIdx = ctx.state.next++;
+      if (partIdx >= ctx.partCount) return;
+      if (resumeState && resumeState.completed.has(partIdx)) {
+        ctx.state.uploaded += Math.min(ctx.partSize, ctx.size - partIdx * ctx.partSize);
+        if (ctx.onProgress) ctx.onProgress(Math.min(1, ctx.state.uploaded / ctx.size));
+        continue;
+      }
       const currentRead = takeSlice(this, ctx, prefetched, partIdx);
       prefetchNextSlice(this, ctx, prefetched, partIdx + 1);
       const bytes = await currentRead;
@@ -447,6 +445,7 @@ TelegramStorage.prototype._uploadParts = async function (
       });
       throw state.error;
     }
+    if (isCancelled && isCancelled()) throw abortUploadError();
     if (tracker) await tracker.finish();
   } catch (error) {
     try {

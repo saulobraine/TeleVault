@@ -184,6 +184,65 @@ test('BotPool.recoverAfterTimeout invalida sender do principal e recria sessao/p
   assert.equal(primaryInvalidations, 1);
 });
 
+test('BotPool.recoverAfterTimeout e single-flight e recupera uma unica vez para 3 workers em timeout', async () => {
+  const { TelegramStorage } = require('../src/telegram');
+  let recoveries = 0;
+  let sendCalls = 0;
+  const sender = {
+    isConnected: () => true,
+    send: async () => {
+      sendCalls++;
+      if (sendCalls <= 3) return new Promise(() => {});
+      return true;
+    },
+  };
+  const primaryPool = {
+    ...makeFakePool(),
+    sender: async () => sender,
+    isConnected: () => true,
+    invalidateSender: async () => {
+      recoveries++;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    },
+  };
+  const pool = new BotPool({ primaryPool, primaryClient: {}, log: () => {} });
+  const storage = new TelegramStorage({ apiId: 1, apiHash: 'hash', log: () => {} });
+  storage.tuning = { ...storage.tuning, partSendTimeoutMs: 20 };
+  storage._botPool = pool;
+  const states = [0, 1, 2].map(() => ({ uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0, totalBytes: 100 }));
+  const reqs = [0, 1, 2].map((filePart) => ({ filePart, fileTotalParts: 3 }));
+  await Promise.all(reqs.map((req, index) => storage._sendPartWithRetry(req, states[index])));
+  assert.equal(recoveries, 1, '3 timeouts simultaneos devem disparar apenas 1 recuperacao');
+  assert.equal(sendCalls, 6, 'cada worker reenvia a mesma parte apos a recuperacao');
+  for (const state of states) {
+    assert.equal(state.retries, 1);
+    assert.equal(state.error, null);
+  }
+});
+
+test('MediaDcConnectionPool.invalidateSender limita reconnect pendente com timeout', { timeout: 2000 }, async () => {
+  let reconnectCalls = 0;
+  const pool = new MediaDcConnectionPool({
+    client: { getSender: async () => ({ isConnected: () => true, send: async () => true }) },
+    dcId: 1,
+    mainDcId: 1,
+    lanes: 1,
+    minIntervalMs: 0,
+    startIntervalMs: 0,
+    maxIntervalMs: 10,
+    jitterMs: 0,
+    reconnect: () => {
+      reconnectCalls++;
+      return new Promise(() => {});
+    },
+    log: () => {},
+  });
+  const started = Date.now();
+  await pool.invalidateSender(undefined, 25);
+  assert.equal(reconnectCalls, 1);
+  assert.ok(Date.now() - started < 1500, 'reconnect pendente nao pode travar invalidateSender');
+});
+
 test('MediaDcConnectionPool.sender limita getSender pendente e permete nova resolucao apos timeout', async () => {
   let getSenderCalls = 0;
   const senderB = { isConnected: () => true, send: async () => true };

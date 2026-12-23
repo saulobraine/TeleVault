@@ -115,8 +115,9 @@ export async function acquireOwnerLane(
   isCancelled?: CancellationCheck,
 ): Promise<import('./bot-pool').BotLease> {
   if (!owner) return raceCancel(botPool.acquire(bytes, isCancelled), isCancelled);
-  const lane = await raceCancel(owner.pool.acquire(bytes, isCancelled), isCancelled);
-  return { bot: owner, lane };
+  const pool = owner.pool;
+  const lane = await raceCancel(pool.acquire(bytes, isCancelled), isCancelled);
+  return { bot: owner, lane, pool };
 }
 
 export function releaseOwnerLane(
@@ -128,7 +129,8 @@ export function releaseOwnerLane(
     botPool.release(lease);
     return;
   }
-  lease.bot.pool.release(lease.lane);
+  const pool = lease.pool ?? lease.bot.pool;
+  pool.release(lease.lane);
 }
 
 export async function resolveOwnerPeer(
