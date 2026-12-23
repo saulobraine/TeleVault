@@ -32,6 +32,7 @@ class TeleVaultApp {
   private _ipc: TeleVaultUI.IpcClient;
   private _store: TeleVaultUI.StateStore;
   private _views: AppViews;
+  private _renderVersion = 0;
 
   constructor() {
     this._dom = new TeleVaultUI.DomHelper();
@@ -44,18 +45,24 @@ class TeleVaultApp {
   private _createViews(): AppViews {
     const deps: RendererViewDeps = { dom: this._dom, ipc: this._ipc, toast: this._toast, store: this._store };
     const vault = new TeleVaultUI.VaultView(deps);
+    const files = new TeleVaultUI.FilesView(deps);
+    const sync = new TeleVaultUI.SyncView(deps, (folder) => {
+      const nav = this._dom.query('.nav[data-tela="arquivos"]');
+      if (nav) this._navigateTo(nav);
+      files.openDriveSyncForPaths([folder.path]);
+    });
     return {
       brand: new TeleVaultUI.BrandView(this._dom),
       auth: new TeleVaultUI.AuthView(deps),
       vault,
       drive: new TeleVaultUI.DriveView(deps),
       transfers: new TeleVaultUI.TransfersView(deps),
-      sync: new TeleVaultUI.SyncView(deps),
+      sync,
       options: new TeleVaultUI.OptionsView({ ...deps, onLogout: () => vault.resetAll() }),
       updates: new TeleVaultUI.UpdatesView(deps),
       logs: new TeleVaultUI.LogsView(deps),
       audit: new TeleVaultUI.AuditView(deps),
-      files: new TeleVaultUI.FilesView(deps),
+      files,
     };
   }
 
@@ -65,6 +72,7 @@ class TeleVaultApp {
     this._bindNavigation();
     this._bindProfilePopover();
     this._bindKeyboardShortcuts();
+    this._store.subscribe((state) => this._renderState(state));
     this._ipc.raw.aoMudarEstado((state) => this.render(state));
     this._ipc.raw.aoAvisoPerfilAntigo((warning) => this._showLegacyProfileNotice(warning));
     this._ipc.raw.aoAbrirArquivoNoTeleVault((relPath) => { void this._navigateToDrivePath(relPath); });
@@ -103,18 +111,24 @@ class TeleVaultApp {
     if (result?.error) this._toast.show(result.error, true);
   }
 
-  render(state: RendererState): void {
+  render(state: RendererState, force = false): void {
+    const before = this._renderVersion;
     this._store.setState(state);
+    if (force && this._renderVersion === before) {
+      this._renderState(state);
+    }
+  }
+
+  private _renderState(state: RendererState): void {
+    this._renderVersion += 1;
     this._applyWindowChrome(state);
     this._views.brand.render(state);
     this._views.auth.render(state);
     this._renderAuthenticatedScreen(state);
     this._views.vault.render(state);
     this._views.drive.render(state);
-    this._views.options.render(state);
     this._views.updates.render(state);
     this._views.transfers.onStateChange(state);
-    this._views.logs.render(state.log || []);
   }
 
   /** Swaps the maximize/restore glyphs; the frame itself is drawn by the OS. */
@@ -128,7 +142,9 @@ class TeleVaultApp {
     if (!this._store.isLoggedIn(state)) return;
     const screenId = (SCREEN_MAP as Record<string, string>)[this._store.screen] || 'screenDrive';
     this._store.showScreen(screenId);
-    this._views.sync.render(state);
+    if (this._store.screen === 'sync') this._views.sync.render(state);
+    if (this._store.screen === 'opcoes') this._views.options.render(state);
+    if (this._store.screen === 'registro') this._views.logs.render(state.log || []);
     if (this._store.screen === 'auditoria') this._views.audit.renderTelemetry(state);
     if (this._store.screen === 'arquivos') this._views.files.render(state);
   }
@@ -191,7 +207,7 @@ class TeleVaultApp {
       this._store.setScreen('opcoes');
       this._onScreenActivated('opcoes');
       this._store.showScreen('screenOptions');
-      if (this._store.state) this.render(this._store.state);
+      if (this._store.state) this.render(this._store.state, true);
       return;
     }
     if (action === 'lock') {
@@ -199,6 +215,7 @@ class TeleVaultApp {
       return;
     }
     if (action === 'logout') {
+      if (!confirm('Sair da conta? A unidade será desmontada. Os arquivos continuam no canal do Telegram.')) return;
       await this._ipc.call(null, 'sair');
     }
   }
@@ -218,7 +235,7 @@ class TeleVaultApp {
     const screen = activeBtn.dataset.tela || '';
     this._store.setScreen(screen);
     this._onScreenActivated(screen);
-    if (this._store.state) this.render(this._store.state);
+    if (this._store.state) this.render(this._store.state, true);
   }
 
   private _onScreenActivated(screen: string): void {
