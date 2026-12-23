@@ -17,7 +17,11 @@ permissions:
 
 jobs:
   test:
-    name: Test
+    name: Test (Node ${{ matrix.node-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24]
     # TeleVault is Windows-only (Cloud Files API, WinFSP, drive letters). Running the
     # suite on ubuntu produced false reds: CFAPI probes, UNC-path validation and
     # Cloud Files profile selection cannot pass on Linux. Test where the product runs,
@@ -27,10 +31,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Setup Node.js 22.x
+      - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ matrix.node-version }}
           cache: 'npm'
 
       - name: Install Rust toolchain
@@ -65,7 +69,32 @@ jobs:
       # antes era só manual via npm run qa e nunca rodava no PR.
       - name: Run QA gate (static)
         working-directory: apps/desktop
-        run: node scripts/qa-gate.js
+        run: node scripts/qa-gate.js --static
 
       - name: Run test suite
         run: npm test
+
+  posix-upload-lock:
+    name: POSIX upload-lock recovery (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22.x
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compile TypeScript
+        run: npm run compile
+
+      # Exercise the flock-backed cross-process lock on a native Linux runner.
+      # Do not run the Windows-only CFAPI suite in this job.
+      - name: Test upload publication and crash recovery
+        working-directory: apps/desktop
+        run: node --test --test-force-exit tests/put-publication-intent.test.js tests/put-crash-process-e2e.test.js tests/send-media-random-id.test.js

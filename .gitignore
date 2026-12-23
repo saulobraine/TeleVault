@@ -37,6 +37,9 @@ prints/
 *.jar
 !apps/android/gradle/wrapper/gradle-wrapper.jar
 
+# Compiled TypeScript test harness (sources remain .ts)
+apps/desktop/.test-dist/
+
 # Local UI prototypes and Git worktrees are developer-only state.
 /apps/desktop/prototypes/
 /worktrees/
