@@ -320,6 +320,7 @@ async function runUploadWithSlot(
 ): Promise<{ id: string; started: number }> {
   slot.tracker = tracker;
   let releaseOperationLock: (() => Promise<void>) | null = null;
+  state.progressStage?.('preparing');
   try {
     if (isCancelled()) throw abortError();
     const masterKey = ctx.getMasterKey();
@@ -366,6 +367,7 @@ async function runUploadWithSlot(
     // envio real, nunca preparacao (inclusive retomada apos prep longo).
     delete tracker.phase;
     tracker.queued = false;
+    state.progressStage?.('uploading');
     ctx.onActivity();
     await sendPartsSequentially(ctx, reqPath, state, store, tracker, isCancelled, waitIfPaused, partRetryGate);
     return { id: tracker.id, started: tracker.started };
@@ -567,6 +569,7 @@ async function sendOnePartWithRetryPark(
 ): Promise<{ msgId: number; size: number }> {
   const partName = `${state.fileId}.p${pt.partIndex}.bin`;
   for (;;) {
+    state.progressStage?.('uploading');
     if (partEntry) {
       partEntry.status = 'uploading';
       partEntry.doneBytes = 0;
@@ -639,6 +642,7 @@ async function sendOnePartWithRetryPark(
         throw err;
       }
       ctx.log(`[put] parte=${pt.partIndex} uploadId=${tracker.id} retry-park entrada (aguarda clique/timeout/cancel) erro=${errMsg}`);
+      state.progressStage?.('retry-park');
       const outcome = await waitForPartRetry(ctx, pt.partIndex, isCancelled, gate);
       ctx.log(`[put] parte=${pt.partIndex} uploadId=${tracker.id} retry-park saida outcome=${outcome}`);
       if (outcome === 'cancelled') throw abortError();
@@ -668,7 +672,9 @@ async function sendPartsSequentially(
   for (let i = startIndex; i < state.partsMeta.length; i++) {
     const pt = state.partsMeta[i];
     const partEntry = partsState[i];
+    state.progressStage?.('paused');
     await waitIfPaused();
+    state.progressStage?.('uploading');
     if (isCancelled()) throw abortError();
     if (ctx.getVaultEpoch() !== state.startEpoch || !ctx.getMasterKey()) throw lockedError();
     if (pt.plainSize === 0 || pt.encSize === 0) continue;
