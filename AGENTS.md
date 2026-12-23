@@ -140,3 +140,11 @@ Pare no primeiro degrau que resolve: precisa existir? a stdlib faz? a
 plataforma faz? a dependência já instalada faz? cabe numa linha? Só então
 escreva o mínimo. Toda simplificação deliberada leva um comentário `ponytail:`
 com o teto e o caminho de upgrade.
+
+## 9. Git worktrees
+
+- Todo novo `git worktree` que **não** seja um andar (floor) do Maestri DEVE ser
+  criado dentro de `worktrees/` na raiz do repositório (ex.: `worktrees/<nome>`).
+- Não crie worktrees soltos em `G:/projetos/` ou em `Temp/`.
+- Floors do Maestri continuam gerenciados pelo próprio Maestri em
+  `G:/projetos/.maestri/floors/` e não devem ser movidos manualmente.
