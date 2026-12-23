@@ -219,8 +219,16 @@ export class BotPool {
   }
 
   /** Acquires a worker entry, increments inFlight, and ensures bot session is ready. */
-  async acquireEntry(): Promise<BotPoolEntry> {
-    const selected = this.selectBot();
+  async acquireEntry(preferredId?: string): Promise<BotPoolEntry> {
+    const selected = preferredId
+      ? this._entries.find((entry) => entry.id === preferredId)
+      : this.selectBot();
+    if (!selected) {
+      throw Object.assign(new Error(`Conta Telegram da publicação não está configurada: ${preferredId}`), { code: 'EUPLOADOWNERUNAVAILABLE' });
+    }
+    if (preferredId && selected.isDisabled) {
+      throw Object.assign(new Error(`Conta Telegram da publicação está desabilitada: ${preferredId}`), { code: 'EUPLOADOWNERUNAVAILABLE' });
+    }
     selected.inFlight += 1;
     if (selected.isPrimary || !selected.token || !this._sessionManager) return selected;
     try {
@@ -236,6 +244,7 @@ export class BotPool {
       selected.inFlight = Math.max(0, selected.inFlight - 1);
       const msg = err instanceof Error ? err.message : String(err);
       this.disableBot(selected.id, msg);
+      if (preferredId) throw err;
       this._primary.inFlight += 1;
       return this._primary;
     }

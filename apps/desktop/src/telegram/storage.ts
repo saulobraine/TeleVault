@@ -5,6 +5,7 @@
 // attach to the prototype from sibling modules.
 import { TelegramClient, Api } from 'telegram';
 import { computeCheck } from 'telegram/Password';
+import { sendFileWithRandomId } from './send-media';
 import { PreviewCache } from '../previews';
 import brand = require('../brand');
 import type { Tuning } from '../tuning';
@@ -38,7 +39,6 @@ import type {
 import { bigIntOf, CHANNEL_TITLE, CHANNEL_MARK, CHANNEL_MISSING_RE, FOLDER_CHANNEL_MARK, SESSION_REVOKED_RE } from './protocol';
 import { ensureNoAutoDelete } from './channel-ttl';
 import { UploadPartCheckpointStore } from './upload-part-checkpoint';
-import { UploadPublicationJournal } from './upload-publication-journal';
 
 async function getProfilePhotoDataUrl(client: TgClient): Promise<string | null> {
   if (typeof client.downloadProfilePhoto !== 'function') return null;
@@ -69,13 +69,12 @@ export class TelegramStorage {
   tuning: Tuning;
   onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
   _partCheckpointStore: UploadPartCheckpointStore | null;
-  _publicationJournal: UploadPublicationJournal | null;
   _botTokens?: string[];
   _bots?: Array<{ id: string; name: string; token: string }>;
   _botPool?: BotPool | null;
   _botSessionManager?: BotSessionManager | null;
 
-  constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, publicationJournalDir, onAutoDeleteWarning }: TelegramStorageOptions) {
+  constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, onAutoDeleteWarning }: TelegramStorageOptions) {
     this.apiId = Number(apiId);
     this.apiHash = String(apiHash);
     this.log = log || (() => {});
@@ -109,28 +108,11 @@ export class TelegramStorage {
     this.tuning = DEFAULT_TUNING;
     this.onAutoDeleteWarning = onAutoDeleteWarning;
     this._partCheckpointStore = partCheckpointDir ? new UploadPartCheckpointStore(partCheckpointDir) : null;
-    this._publicationJournal = publicationJournalDir ? new UploadPublicationJournal(publicationJournalDir) : null;
     this._instrumentRpc();
   }
 
   getDcId(): number | null {
     return this.client?.session?.dcId || null;
-  }
-
-  /** Lists confirmed publication IDs for conservative WebDAV checkpoint reconciliation. */
-  async listConfirmedPublications(): Promise<Array<{ operationId: string; msgId: number }>> {
-    const records = await this._publicationJournal?.listConfirmed() ?? [];
-    return records.flatMap((record) => record.msgId ? [{ operationId: record.operationId, msgId: record.msgId }] : []);
-  }
-
-  /** Reclaims abandoned atomic-write temp files without age-pruning recoverable records. */
-  async cleanupPersistenceArtifacts(): Promise<{ publicationTemps: number; partCheckpointTemps: number }> {
-    const [publicationTemps, partCheckpointTemps] = await Promise.all([
-      this._publicationJournal?.cleanupStaleTemporaryFiles() ?? 0,
-      this._partCheckpointStore?.cleanupStaleTemporaryFiles() ?? 0,
-    ]);
-    if (publicationTemps || partCheckpointTemps) this.log(`[storage:cleanup] temporários órfãos removidos publication=${publicationTemps} parts=${partCheckpointTemps}`);
-    return { publicationTemps, partCheckpointTemps };
   }
 
   /** Selectively invalidates a cached DC authKey in the active PersistentDcSession. */
@@ -206,11 +188,15 @@ export class TelegramStorage {
         raw.downloadProfilePhoto(entity, options) as Promise<Buffer | string | undefined>,
       checkAuthorization: () => raw.checkAuthorization(),
       sendCode: (api: { apiId: number; apiHash: string }, phone: string) => raw.sendCode(api, phone),
-      sendFile: async (peer: unknown, opts: Record<string, unknown>) =>
-        toTgMessage(await raw.sendFile(peer as never, opts as never)),
-      uploadFile: (opts: Record<string, unknown>) => raw.uploadFile(opts as never),
-      getResponseMessage: async (request: unknown, result: unknown, peer: unknown) =>
-        toTgMessage(await raw._getResponseMessage(request as never, result as never, peer as never) as Api.Message),
+      sendFile: async (peer: unknown, opts: Record<string, unknown>) => {
+        const randomId = opts.randomId;
+        if (typeof randomId === 'string') {
+          const sendOptions = { ...opts };
+          delete sendOptions.randomId;
+          return toTgMessage(await sendFileWithRandomId(raw, peer, sendOptions, randomId));
+        }
+        return toTgMessage(await raw.sendFile(peer as never, opts as never));
+      },
       getMessages: async (peer: unknown, opts: Record<string, unknown>) =>
         (await raw.getMessages(peer as never, opts as never)).map(toTgMessage),
       forwardMessages: async (peer: unknown, opts: Record<string, unknown>) =>

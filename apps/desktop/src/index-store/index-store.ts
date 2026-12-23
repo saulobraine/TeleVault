@@ -323,6 +323,16 @@ export class IndexStore {
     this._baseJson = cloneIndexJson(data);
   }
 
+  /**
+   * Restore an in-memory snapshot while rebasing the next save against the
+   * exact disk version observed before rollback. This prevents the normal
+   * three-way save pump from re-importing the rejected disk payload.
+   */
+  restoreFromJSON(data: IndexJson, diskBase: IndexJson): void {
+    applyIndexJson(this, data);
+    this._baseJson = cloneIndexJson(diskBase);
+  }
+
   toJSON(): IndexJson {
     return serializeIndex(this);
   }

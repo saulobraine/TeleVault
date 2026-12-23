@@ -74,10 +74,16 @@ async function safeDirSize(dir: string, maxEntries = 2000): Promise<number> {
   return total;
 }
 
-function readDiskStats(cacheDir: string, dataDir: string): { cacheFreeBytes: number | null; cacheTotalBytes: number | null } {
+async function readDiskStatsAsync(cacheDir: string, dataDir: string): Promise<{ cacheFreeBytes: number | null; cacheTotalBytes: number | null }> {
   try {
-    const target = fs.existsSync(cacheDir) ? cacheDir : dataDir;
-    const st = fs.statfsSync(target);
+    let target = dataDir;
+    try {
+      await fsp.access(cacheDir);
+      target = cacheDir;
+    } catch {
+      target = dataDir;
+    }
+    const st = await fsp.statfs(target);
     return {
       cacheFreeBytes: Number(st.bavail) * Number(st.bsize),
       cacheTotalBytes: Number(st.blocks) * Number(st.bsize),
@@ -261,6 +267,10 @@ export class TelemetryCollector {
   private _cacheDirBytes: number;
   private _cacheDirScanAt: number;
   private _cacheDirScanning: boolean;
+  private _cacheFreeBytes: number | null;
+  private _cacheTotalBytes: number | null;
+  private _diskStatsScanAt: number;
+  private _diskStatsScanning: boolean;
   private _pendingVfsCount: number;
   private _pendingVfsScanAt: number;
   private _pendingVfsScanning: boolean;
@@ -273,11 +283,29 @@ export class TelemetryCollector {
     this._cacheDirBytes = 0;
     this._cacheDirScanAt = 0;
     this._cacheDirScanning = false;
+    this._cacheFreeBytes = null;
+    this._cacheTotalBytes = null;
+    this._diskStatsScanAt = 0;
+    this._diskStatsScanning = false;
     this._pendingVfsCount = 0;
     this._pendingVfsScanAt = 0;
     this._pendingVfsScanning = false;
     this._lastDrainerCleaned = 0;
     this._pendingVfsRevalidatedAfterDrain = false;
+  }
+
+  private _refreshDiskStats(cacheDir: string, dataDir: string, isStopping: () => boolean): void {
+    const now = Date.now();
+    if (this._diskStatsScanning || isStopping() || now - this._diskStatsScanAt < 15000) return;
+    this._diskStatsScanning = true;
+    this._diskStatsScanAt = now;
+    readDiskStatsAsync(cacheDir, dataDir)
+      .then((stats) => {
+        this._cacheFreeBytes = stats.cacheFreeBytes;
+        this._cacheTotalBytes = stats.cacheTotalBytes;
+      })
+      .catch(() => {})
+      .finally(() => { this._diskStatsScanning = false; });
   }
 
   private _refreshCacheDirSize(cacheDir: string): void {
@@ -358,7 +386,9 @@ export class TelemetryCollector {
       vfsDrainingCleaned,
     } = options;
     const mem = process.memoryUsage();
-    const { cacheFreeBytes, cacheTotalBytes } = readDiskStats(cacheDir, dataDir);
+    this._refreshDiskStats(cacheDir, dataDir, isStopping);
+    const cacheFreeBytes = this._cacheFreeBytes;
+    const cacheTotalBytes = this._cacheTotalBytes;
     this._refreshCacheDirSize(cacheDir);
     this._refreshPendingSyncCount(cacheDir, isStopping, onChange, isVfsDraining, vfsDrainingCount, vfsDrainingCleaned);
 

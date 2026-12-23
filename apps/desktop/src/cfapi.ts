@@ -463,7 +463,11 @@ export class CfApiManager {
     let already = 0;
     const failures: string[] = [];
     for (let i = 0; i < placeholders.length; i++) {
-      if (i > 0 && i % 50 === 0) {
+      if (i > 0 && i % 25 === 0) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      if (this._fetchPlaceholdersInflight.size > 0) {
+        await Promise.allSettled([...this._fetchPlaceholdersInflight.values()]);
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
       const ph = placeholders[i];

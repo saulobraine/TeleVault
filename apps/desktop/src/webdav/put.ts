@@ -118,7 +118,16 @@ async function preJournalReplacedParts(ctx: DriveContext, reqPath: string): Prom
   const parts = existing && existing.type === 'file' ? (existing.parts || []) : [];
   if (!parts.length) return [];
   const journaled = await journalOrphanPartsBestEffort(ctx, parts, 'pre-commit');
-  return journaled ? parts : [];
+  if (!journaled) {
+    // Replacing the index without a durable witness can orphan the old remote
+    // parts permanently if the process crashes before post-commit cleanup.
+    // Keep the old index and the new upload checkpoint intact; retry after the
+    // journal storage is writable again.
+    throw Object.assign(new Error('Não foi possível persistir a intenção de limpeza das partes substituídas.'), {
+      code: 'EORPHANJOURNALUNAVAILABLE',
+    });
+  }
+  return parts;
 }
 
 // The commit did not land (CAS 412): pre-journaled parts are still the live
@@ -180,9 +189,12 @@ async function handlePutFailure(
   isCancelled: IsCancelledFn,
   err: unknown,
 ): Promise<void> {
-  // Logs2 A3/A5: falha não-cancel também deixa linha nomeada (antes muda).
-  if (!isCancellationFailure(err, isCancelled)) {
-    ctx.log(`[put] falha-nao-cancel path=${reqPath} uploadId=${state.recvAt.id} erro=${err instanceof Error ? err.message : String(err)}`);
+  // A cancelled SendMedia may already have been accepted by Telegram. Keep
+  // its pre-persisted randomId witness so a later retry is deduplicated.
+  const mediaCommitAmbiguous = Boolean((err as { isMediaCommitAmbiguous?: boolean } | null)?.isMediaCommitAmbiguous);
+  // Logs2 A3/A5: non-cancel failures and ambiguous media commits preserve the checkpoint.
+  if (!isCancellationFailure(err, isCancelled) || mediaCommitAmbiguous) {
+    ctx.log(`[put] falha-preservada path=${reqPath} uploadId=${state.recvAt.id} mediaCommitAmbiguous=${mediaCommitAmbiguous} erro=${err instanceof Error ? err.message : String(err)}`);
     return;
   }
   const store = createCheckpointStore(ctx);
