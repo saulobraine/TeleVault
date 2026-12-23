@@ -958,6 +958,88 @@ test('watcher: arquivo movido para a raiz durante o scan inicial ainda e create,
   assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
 });
 
+test('watcher: pre-existing nested file event in recursive mode is change, not create', async (t) => {
+  const root = tmpRoot();
+  fs.mkdirSync(path.join(root, 'nested'), { recursive: true });
+  const stable = path.join(root, 'nested', 'stable.txt');
+  fs.writeFileSync(stable, 'same payload');
+  const { events, onEvent } = collect();
+  const manual = createManualWatcher(root, onEvent, { recursive: true });
+  t.after(() => { manual.watcher.stop(); rmrf(root); });
+  manual.watcher.start();
+
+  const readyDeadline = Date.now() + 2000;
+  while (!manual.callbacks.has(root) && Date.now() < readyDeadline) await sleep(5);
+  assert.equal(manual.callbacks.has(root), true, 'recursive root watcher attached');
+
+  manual.notify(root, 'nested/stable.txt');
+  const deadline = Date.now() + 5000;
+  while (events.length === 0 && Date.now() < deadline) await sleep(10);
+  assert.deepEqual(events.map((event) => event.kind), ['change']);
+  assert.equal(events[0].path.replace(/\\/g, '/'), stable.replace(/\\/g, '/'));
+});
+
+test('watcher: pre-existing file in subfolder keeps change when raw event precedes the scan seed', async (t) => {
+  const root = tmpRoot();
+  const sub = path.join(root, 'sub');
+  fs.mkdirSync(sub);
+  fs.writeFileSync(path.join(sub, 'stable.txt'), 'same payload');
+  const { events, onEvent } = collect();
+  let releaseSubScan;
+  const subScanGate = new Promise((resolve) => { releaseSubScan = resolve; });
+  const readdir = async (dir, ...rest) => {
+    if (String(dir).replace(/\\/g, '/') === sub) await subScanGate;
+    return fs.promises.readdir(dir, ...rest);
+  };
+  const manual = createManualWatcher(root, onEvent, { debounceMs: 200, readdir });
+  t.after(() => { manual.watcher.stop(); rmrf(root); });
+  manual.watcher.start();
+
+  const readyDeadline = Date.now() + 2000;
+  while (!manual.callbacks.has(sub.replace(/\\/g, '/')) && Date.now() < readyDeadline) await sleep(5);
+  assert.equal(manual.callbacks.has(sub.replace(/\\/g, '/')), true, 'subfolder watcher attached');
+
+  manual.notify(sub, 'stable.txt');
+  releaseSubScan();
+  const deadline = Date.now() + 5000;
+  while (events.length === 0 && Date.now() < deadline) await sleep(10);
+  assert.deepEqual(events.map((event) => event.kind), ['change']);
+});
+
+test('watcher: file moved into subfolder after bootstrap is create even when raw event arrives late', async (t) => {
+  const root = tmpRoot();
+  const sub = path.join(root, 'sub');
+  fs.mkdirSync(sub);
+  const source = externalFile(root, 'late.txt');
+  const { events, onEvent } = collect();
+  let releaseSubScan;
+  const subScanGate = new Promise((resolve) => { releaseSubScan = resolve; });
+  const readdir = async (dir, ...rest) => {
+    if (String(dir).replace(/\\/g, '/') === sub) await subScanGate;
+    return fs.promises.readdir(dir, ...rest);
+  };
+  const manual = createManualWatcher(root, onEvent, { debounceMs: 40, readdir });
+  t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
+  manual.watcher.start();
+
+  const readyDeadline = Date.now() + 2000;
+  while (!manual.callbacks.has(sub.replace(/\\/g, '/')) && Date.now() < readyDeadline) await sleep(5);
+  assert.equal(manual.callbacks.has(sub.replace(/\\/g, '/')), true, 'subfolder watcher attached');
+
+  // The file arrives after the baseline snapshot but before the live scan of
+  // the subfolder lists it: the scan must not seed it as a known file.
+  const target = path.join(sub, 'late.txt');
+  fs.renameSync(source, target);
+  releaseSubScan();
+  await sleep(60);
+  manual.notify(sub, 'late.txt');
+
+  const deadline = Date.now() + 5000;
+  while (events.length === 0 && Date.now() < deadline) await sleep(10);
+  assert.deepEqual(events.map((event) => event.kind), ['create']);
+  assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
+});
+
 test('watcher: arquivo movido de fora para subpasta observada chega como create', async (t) => {
   const root = tmpRoot();
   const destinationDir = path.join(root, 'Documentos');
@@ -1391,7 +1473,9 @@ test('watcher win32: abre apenas 1 watch recursivo na raiz e faz zero readdirSyn
   assert.equal(watcher.watching, 1);
   assert.equal(watchCalls.length, 1);
   assert.equal(watchCalls[0].opts.recursive, true);
-  assert.equal(readdirCalls.length, 0);
+  // The one-time startup baseline snapshot reads only the root; placeholder
+  // subfolders must never be traversed synchronously.
+  assert.deepEqual(readdirCalls, [root]);
 });
 
 test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eventos dos filhos', async (t) => {
@@ -1425,6 +1509,9 @@ test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eve
   });
   t.after(() => { watcher.stop(); rmrf(root); rmrf(source); });
   watcher.start();
+  // The one-time startup baseline snapshot may read the root; recursive
+  // discovery itself must stay async.
+  syncReads = 0;
   fs.renameSync(source, path.join(root, 'Imported'));
   watchCallbacks.get(root.replace(/\\/g, '/'))('rename', 'Imported');
   // Poll for the scan to emit both creates instead of a fixed sleep: under a

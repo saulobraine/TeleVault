@@ -267,6 +267,7 @@ export class SyncRootWatcher {
   private readonly _placeholderRetryMs: number;
   private readonly _recentFileEvents = new Map<string, { at: number; mtimeMs: number; size: number }>();
   private readonly _scanRetryTimers = new Map<string, NodeJS.Timeout>();
+  private readonly _baselineSnapshot = new Set<string>();
   private _started = false;
   private _sessionId = 0;
   private _activeReparseProbes = 0;
@@ -297,27 +298,51 @@ export class SyncRootWatcher {
     this._started = true;
     const sessionId = ++this._sessionId;
     const root = norm(this._opts.syncRootPath);
+    // The initial tree is the placeholder mirror, not new local data: seed,
+    // never emit. The tree is snapshotted before any watcher/scan starts so an
+    // arrival racing the bootstrap cannot pose as a known file (change instead
+    // of create), including in recursive mode and in nested subfolders.
+    this._captureBaseline(root);
     if (this._recursive) {
       this._watchRootRecursive(root, sessionId);
       return;
     }
-    // The initial tree is the placeholder mirror, not new local data: seed,
-    // never emit. The root is snapshotted before the async walk so an arrival
-    // racing the bootstrap cannot pose as a known file (change instead of create).
-    this._seedBaselineRoot(root);
     void this._watchDir(root, 0, false, sessionId);
   }
 
-  private _seedBaselineRoot(root: string): void {
+  /**
+   * ponytail: sync tree walk at startup blocks on very large mirrors; upgrade
+   * path is an async snapshot plus a barrier before classification.
+   */
+  private _captureBaseline(root: string): void {
+    this._baselineSnapshot.clear();
+    this._captureBaselineDir(root, 0, this._opts.maxDepth ?? 32);
+  }
+
+  private _captureBaselineDir(dir: string, depth: number, maxDepth: number): void {
+    if (depth > maxDepth) return;
+    const read = this._fs.readdirSync;
+    if (typeof read !== 'function') return;
+    let entries: fs.Dirent[];
     try {
-      const entries = this._fs.readdirSync(root, { withFileTypes: true }) as fs.Dirent[];
-      for (const entry of entries) {
-        if (entry.isDirectory()) continue;
-        this._pairer.seed([path.posix.join(root, entry.name)]);
-      }
+      entries = read(dir, { withFileTypes: true }) as fs.Dirent[];
     } catch {
-      // An unreadable root keeps the previous async-scan behavior.
+      return;
     }
+    for (const entry of entries) this._captureBaselineEntry(dir, entry, depth, maxDepth);
+  }
+
+  private _captureBaselineEntry(dir: string, entry: fs.Dirent, depth: number, maxDepth: number): void {
+    const full = path.posix.join(dir, entry.name);
+    const rel = this._rel(full);
+    if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) return;
+    if (entry.isSymbolicLink?.()) return;
+    if (entry.isDirectory()) {
+      this._captureBaselineDir(full, depth + 1, maxDepth);
+      return;
+    }
+    this._baselineSnapshot.add(full);
+    this._pairer.seed([full]);
   }
 
   private _watchRootRecursive(root: string, sessionId: number): void {
@@ -345,6 +370,7 @@ export class SyncRootWatcher {
     for (const t of this._arrivalTimers.values()) clearTimeout(t);
     this._arrivalTimers.clear();
     this._pairer.clearPending();
+    this._baselineSnapshot.clear();
     this._recentFileEvents.clear();
     // Waiters have not reserved a slot yet; wake them so stopped scans can drain.
     for (const waiter of this._reparseProbeWaiters.splice(0)) waiter.resolve(false);
@@ -448,9 +474,9 @@ export class SyncRootWatcher {
         if (!this._isSessionActive(sessionId)) return;
         if (stat) await this._emitDiscoveredFile(full, stat, sessionId);
       }
-      // A pending raw event means this entry arrived after start: classify
-      // must see it as unknown so it becomes a create, not a change.
-      if (this._debounceTimers.has(full)) continue;
+      // Only entries present in the pre-start snapshot are baseline; anything
+      // newer (or with a pending raw event) must classify as create.
+      if (!this._baselineSnapshot.has(full) || this._debounceTimers.has(full)) continue;
       this._pairer.seed([full]);
     }
   }
