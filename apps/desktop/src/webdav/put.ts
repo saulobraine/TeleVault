@@ -8,6 +8,7 @@ import { indexNodeVersionToken } from '../index-store/version';
 import { validatePutTarget, receiveAndEncryptPut, cleanupPutParts } from './put-receive';
 import { uploadEncryptedParts, acquireUploadSlot, rollbackUploadedParts, createCheckpointStore } from './put-upload';
 import { checkpointPartsToIndexParts } from './upload-checkpoint';
+import { ProgressHeartbeat, resolveProgressHeartbeatMs } from './progress-heartbeat';
 import { deleteOrphanParts } from './orphans';
 import { OrphanDeleteJournal } from './orphan-journal';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -268,19 +269,26 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
       progressStreamOpen = true;
     } catch { /* socket morto: o fluxo principal trata o erro real */ }
   };
+  const writeProgressFrame = (frame: string): boolean => {
+    if (!wantsContinue) return false;
+    openProgressStream();
+    if (!progressStreamOpen || res.writableEnded || res.destroyed) return false;
+    try {
+      res.write(frame);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const emitProgressAck = (partIndex: number, totalParts: number): void => {
     if (!wantsContinue) return;
-    openProgressStream();
-    if (!progressStreamOpen || res.writableEnded || res.destroyed) return;
-    try {
-      // Índices negativos = fase 1 (parte cifrada): prefixo distinto no frame.
-      // Codificação: fase1 i viaja como partIndex=-(i+1)-1000 p/ não colidir
-      // com o -1 de entrada (ack = parte persistida usa >=0).
-      const frame = partIndex <= -1001
-        ? `: progress fase1 part:${-1001 - partIndex}/${totalParts}\n`
-        : `: progress part:${partIndex}/${totalParts}\n`;
-      res.write(frame);
-    } catch { /* socket morto: o fluxo principal trata o erro real */ }
+    // Índices negativos = fase 1 (parte cifrada): prefixo distinto no frame.
+    // Codificação: fase1 i viaja como partIndex=-(i+1)-1000 p/ não colidir
+    // com o -1 de entrada (ack = parte persistida usa >=0).
+    const frame = partIndex <= -1001
+      ? `: progress fase1 part:${-1001 - partIndex}/${totalParts}\n`
+      : `: progress part:${partIndex}/${totalParts}\n`;
+    if (writeProgressFrame(frame)) progressHeartbeat.markFrame();
   };
   // Atividade de envio é distinta do ACK de persistência: o Telegram pode
   // dividir uma parte lógica em centenas de subpartes MTProto. Cada callback
@@ -288,12 +296,10 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
   // que a parte lógica já foi confirmada ou gravada no checkpoint.
   const emitProgressActivity = (partIndex: number, totalParts: number, fraction: number): void => {
     if (!wantsContinue || !Number.isFinite(fraction)) return;
-    openProgressStream();
-    if (!progressStreamOpen || res.writableEnded || res.destroyed) return;
-    try {
-      const pct = Math.max(0, Math.min(100, Math.round(fraction * 100)));
-      res.write(`: progress sending part:${partIndex}/${totalParts} pct:${pct}\n`);
-    } catch { /* socket morto: o fluxo principal trata o erro real */ }
+    const pct = Math.max(0, Math.min(100, Math.round(fraction * 100)));
+    if (writeProgressFrame(`: progress sending part:${partIndex}/${totalParts} pct:${pct}\n`)) {
+      progressHeartbeat.markFrame();
+    }
   };
   // Ack de espera (dev.29): PUT vivo mas estacionado (fila de envio/fase 1
   // longa) emite frame periódico p/ o bridge não matar trabalho em fila.
@@ -301,23 +307,22 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
   // trabalhando'; quem quantifica a espera é o log [pool].
   const emitQueuedAck = (detail: string): void => {
     if (!wantsContinue) return;
-    openProgressStream();
-    if (!progressStreamOpen || res.writableEnded || res.destroyed) return;
-    try {
-      res.write(`: progress queued ${detail}\n`);
-    } catch { /* socket morto: o fluxo principal trata o erro real */ }
+    if (writeProgressFrame(`: progress queued ${detail}\n`)) progressHeartbeat.markFrame();
   };
-  let queuedHeartbeat: ReturnType<typeof setInterval> | null = null;
-  const startQueuedHeartbeat = (): void => {
-    if (queuedHeartbeat || !wantsContinue) return;
-    emitQueuedAck('waiting-slot');
-    queuedHeartbeat = setInterval(() => emitQueuedAck('waiting-slot'), 15_000);
-    if (typeof queuedHeartbeat.unref === 'function') queuedHeartbeat.unref();
+  // Heartbeat cobre toda a fase de envio (cripto, recepção, fila, preparo,
+  // upload lento e retry-park): só emite frame quando NENHUM frame real
+  // (ack/activity/queued) saiu na última janela, evitando duplicidade.
+  const progressHeartbeat = new ProgressHeartbeat({
+    intervalMs: resolveProgressHeartbeatMs(ctx.progressHeartbeatMs),
+    emit: (detail) => { writeProgressFrame(`: progress queued ${detail}\n`); },
+  });
+  const setProgressStage = (detail: string): void => {
+    if (!wantsContinue) return;
+    progressHeartbeat.setDetail(detail);
   };
-  const stopQueuedHeartbeat = (): void => {
-    if (!queuedHeartbeat) return;
-    clearInterval(queuedHeartbeat);
-    queuedHeartbeat = null;
+  const startProgressHeartbeat = (detail: string): void => {
+    if (!wantsContinue) return;
+    progressHeartbeat.start(detail);
   };
   const check = validatePutTarget(ctx, req, res, reqPath);
   if (!check.ok) return;
@@ -366,6 +371,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     uploadTracker: undefined,
     progressAck: emitProgressAck,
     progressActivity: emitProgressActivity,
+    progressStage: setProgressStage,
   };
   state.uploadTracker = state.recvAt;
   if (wantsContinue) emitProgressAck(-1, 0);
@@ -374,6 +380,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
   let indexCommitted = false;
   const abortListeners = new Set<() => void>();
   const triggerAbort = (destroySocket = false): void => {
+    progressHeartbeat.stop();
     if (!aborted) {
       aborted = true;
       for (const fn of abortListeners) fn();
@@ -386,6 +393,11 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
   };
   res.on('close', () => {
     if (!res.writableEnded) triggerAbort(false);
+  });
+  res.on('error', () => triggerAbort(false));
+  req.on('aborted', () => triggerAbort(false));
+  req.on('close', () => {
+    if (req.aborted) triggerAbort(false);
   });
   const isCancelled = (() => aborted || req.aborted || res.destroyed) as IsCancelledFn;
   isCancelled.onCancel = (fn) => {
@@ -437,9 +449,11 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     releaseCrypto = null;
     held();
   };
+  startProgressHeartbeat('waiting-crypto');
   try {
     // Crypto license first (2x transfers): visible as aguardando-cripto while
     // contended; cancellable so a queued cancel drops the waiter (no ghost).
+    setProgressStage('waiting-crypto');
     const cryptoWait = state.recvAt as unknown as Record<string, unknown>;
     cryptoWait.type = 'enviando';
     cryptoWait.phase = 'aguardando-cripto';
@@ -456,6 +470,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     }
     state.uploadTracker = state.recvAt;
     cryptoWait.phase = 'recebendo';
+    setProgressStage('receiving');
     ctx.onActivity();
     await receiveAndEncryptPut(ctx, req, state, isCancelled);
     releaseCryptoOnce();
@@ -469,16 +484,17 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     sendWait.paused = true;
     ctx.onActivity();
     // Ack na espera (dev.29): estacionado emite frame imediato + heartbeat
-    // 15s enquanto espera o slot; ao adquirir, frame de aquisição e para.
-    startQueuedHeartbeat();
+    // periódico enquanto espera o slot; ao adquirir, frame de aquisição e segue.
+    setProgressStage('waiting-slot');
+    emitQueuedAck('waiting-slot');
     // ponytail: symmetric guard to acquireCrypto above — legacy ctx fakes
     // expose only acquire(); fall back to it (cancellable) instead of
     // crashing on undefined. Real UploadPool always has acquireSendSlot.
     slot = typeof ctx.uploads?.acquireSendSlot === 'function'
       ? await ctx.uploads.acquireSendSlot(isCancelled)
       : await acquireUploadSlot(ctx, isCancelled);
-    stopQueuedHeartbeat();
     emitQueuedAck('slot-acquired');
+    setProgressStage('preparing');
     sendWait.queued = false;
     sendWait.paused = false;
     let transfer: Awaited<ReturnType<typeof uploadEncryptedParts>>;
@@ -527,6 +543,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
       }
       // Stream de progresso aberto: o 412 não pode mais sair como header —
       // o frame final carrega o conflito e o bridge cai no erro nomeado.
+      progressHeartbeat.stop();
       if (progressStreamOpen) {
         ctx.log(`[put] falha-resposta method=PUT path=${reqPath} http=412 classe=cas erro=A versão remota mudou durante o envio`);
         res.end(': progress conflict\n');
@@ -563,6 +580,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     // Stream de progresso aberto (Expect): o 200-provisório já saiu — fecha
     // o corpo em vez de writeHead(201) (headers já enviados; cliente do
     // bridge trata 200-provisório como sucesso e descarta os frames).
+    progressHeartbeat.stop();
     if (progressStreamOpen) {
       res.end();
     } else {
@@ -570,6 +588,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
       res.end();
     }
   } catch (e) {
+    progressHeartbeat.stop();
     const errMsg = errorMessage(e);
     ctx.log(`[put] falha PUT path=${reqPath} uploadId=${state.recvAt.id} erro=${errMsg}`);
     if (indexCommitted) {
@@ -605,7 +624,7 @@ export async function handlePut(ctx: DriveContext, req: IncomingMessage, res: Se
     }
     throw e;
   } finally {
-    stopQueuedHeartbeat();
+    progressHeartbeat.stop();
     releaseSlotOnce();
     releaseCryptoOnce();
     // Safety net for paths that never reach the upload phase (cancel/failure

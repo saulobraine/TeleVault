@@ -103,6 +103,8 @@ export interface DriveServerOptions {
   allowPartRetryPark?: boolean;
   /** How long a failed part may park before the PUT aborts with the original error. */
   partRetryParkMs?: number;
+  /** Periodic progress-stream heartbeat interval (ms) while a PUT is parked in an internal wait. Default 15000. */
+  progressHeartbeatMs?: number;
   /** Idle watchdog window for a silent download stall; defaults to 120s (download.ts). */
   downloadIdleTimeoutMs?: number;
   /** Total cap override for one download (ms); defaults to downloadBackstopTimeoutMs. */
@@ -208,6 +210,8 @@ export interface PutState {
   progressAck?: (partIndex: number, totalParts: number) => void;
   /** Progresso real do envio ao Telegram (não equivale a checkpoint persistido). */
   progressActivity?: (partIndex: number, totalParts: number, fraction: number) => void;
+  /** Estágio atual da espera interna para o heartbeat de progresso do PUT. */
+  progressStage?: (detail: string) => void;
 }
 
 /** Parsed HTTP byte range. */
@@ -236,6 +240,8 @@ export interface DriveContext {
   preserveReplacedParts?: boolean;
   allowPartRetryPark?: boolean;
   partRetryParkMs?: number;
+  /** Periodic progress-stream heartbeat interval (ms) while a PUT is parked in an internal wait. Default 15000. */
+  progressHeartbeatMs?: number;
   /** Idle watchdog window for a silent download stall; defaults to 120s (download.ts). */
   downloadIdleTimeoutMs?: number;
   /** Total cap override for one download (ms); defaults to downloadBackstopTimeoutMs. */
