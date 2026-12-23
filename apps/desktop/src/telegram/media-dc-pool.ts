@@ -14,6 +14,11 @@ import { ChunkRateLimiter } from '../chunk-rate-limiter';
 import { ByteTokenBucket } from '../byte-token-bucket';
 import type { TgSender } from './protocol';
 import {
+  raceCancel,
+  raceTimeout,
+  type CancellationCheck,
+} from '../cancel';
+import {
   UPLOAD_CONCURRENCY,
   UPLOAD_PART_SIZE,
   UPLOAD_MIN_INTERVAL_MS,
@@ -64,6 +69,10 @@ export interface MediaDcPoolOptions {
   sleep?: (ms: number) => Promise<void>;
   uploadLimitKibPerSec?: number;
   byteBucket?: ByteTokenBucket;
+  /** Bounds sender resolution (`getSender`) so a dead transport cannot hang pre-send waits. */
+  resolveTimeoutMs?: number;
+  /** Optional transport-level reconnect invoked when the sender is invalidated. */
+  reconnect?: () => Promise<unknown> | unknown;
 }
 
 /** Opaque handle returned by {@link MediaDcConnectionPool.acquire}. */
@@ -158,22 +167,24 @@ export class MediaDcConnectionPool {
   }
 
   /** Resolves the upload sender once, logging whether DC isolation is available. */
-  async sender(): Promise<TgSender> {
-    await this._ensureReady();
+  async sender(isCancelled?: CancellationCheck): Promise<TgSender> {
+    await this._ensureReady(isCancelled);
     return this._sender as TgSender;
   }
 
   isConnected(): boolean {
-    return this._sender ? this._sender.isConnected() : false;
+    if (!this._sender) return false;
+    if (typeof this._sender.isConnected !== 'function') return false;
+    return this._sender.isConnected();
   }
 
   /** Reserva a lane menos ocupada e espera a cadência/pausa global. */
-  async acquire(bytes?: number): Promise<PoolLane> {
-    await this._ensureReady();
+  async acquire(bytes?: number, isCancelled?: CancellationCheck): Promise<PoolLane> {
+    await this._ensureReady(isCancelled);
     const lane = this._pickLane();
     lane.inFlight += 1;
     try {
-      await this._gate.enter(bytes);
+      await this._gate.enter(bytes, isCancelled);
     } catch (error) {
       lane.inFlight -= 1;
       throw error;
@@ -193,8 +204,33 @@ export class MediaDcConnectionPool {
    * Não resolve o sender do upload: o gate é independente de conexão e
    * `sendFile` roda no client, não no sender.
    */
-  async run<T>(task: () => Promise<T>, bytes?: number): Promise<T> {
-    return this._gate.run(task, bytes);
+  async run<T>(task: () => Promise<T>, bytes?: number, isCancelled?: CancellationCheck): Promise<T> {
+    return this._gate.run(task, bytes, isCancelled);
+  }
+
+  /**
+   * Discards the cached sender after a transport timeout so the next call
+   * resolves/reconnects a fresh one instead of reusing a dead sender forever.
+   */
+  async invalidateSender(): Promise<void> {
+    const oldSender = this._sender as (TgSender & { disconnect?: () => Promise<unknown> | unknown }) | null;
+    this._sender = null;
+    this._resolution = null;
+    if (this._options.reconnect) {
+      try {
+        await this._options.reconnect();
+      } catch (error) {
+        this._log(`Upload: falha ao reconectar sender: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      return;
+    }
+    if (oldSender && typeof oldSender.disconnect === 'function') {
+      try {
+        await oldSender.disconnect();
+      } catch {
+        // Discarding a dead sender is best-effort.
+      }
+    }
   }
 
   /** Pausa o gate INTEIRO por `seconds` (o flood é por conta, não por lane). */
@@ -247,18 +283,36 @@ export class MediaDcConnectionPool {
     return best;
   }
 
-  private _ensureReady(): Promise<void> {
+  private _ensureReady(isCancelled?: CancellationCheck): Promise<void> {
+    this._dropDisconnectedSender();
     if (!this._resolution) this._resolution = this._resolve();
-    return this._resolution;
+    return raceCancel(this._resolution, isCancelled);
+  }
+
+  private _dropDisconnectedSender(): void {
+    if (!this._sender) return;
+    if (typeof this._sender.isConnected !== 'function') return;
+    if (this._sender.isConnected()) return;
+    this._sender = null;
+    this._resolution = null;
   }
 
   private async _resolve(): Promise<void> {
     const dedicated = !!this._dcId && this._dcId !== this._mainDcId;
     try {
       this._isolated = dedicated;
-      this._sender = dedicated
-        ? await this._client.getSender(this._dcId as number)
-        : await this._client.getSender();
+      const pending = dedicated
+        ? this._client.getSender(this._dcId as number)
+        : this._client.getSender();
+      const resolvable = Promise.resolve(pending);
+      const sender = await raceTimeout(resolvable, this._options.resolveTimeoutMs ?? 0, 'resolver sender de upload');
+      if (!sender) {
+        throw Object.assign(new Error('ETIMEDOUT: upload sender indisponivel (disconnected)'), {
+          code: 'ETIMEDOUT',
+          isTransportTimeout: true,
+        });
+      }
+      this._sender = sender;
       this._log(dedicated
         ? `Upload: sender dedicado no DC${this._dcId} (isolado de messages.sendMedia).`
         : 'Upload: isolamento de DC indisponível (mesmo DC da sessão); usando o sender principal multiplexado.');

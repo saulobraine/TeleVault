@@ -6,6 +6,7 @@ import { MediaDcConnectionPool } from './media-dc-pool';
 import type { PoolLane, SenderProvider } from './media-dc-pool';
 import type { TgClient, TgSender } from './protocol';
 import type { BotSessionManager, BotTgClient } from './bot-sessions';
+import { isRecoverableWaitError, type CancellationCheck } from '../cancel';
 
 export interface BotPoolEntry {
   readonly id: string;
@@ -43,6 +44,8 @@ export interface BotPoolOptions {
   lanesPerBot?: number;
   now?: () => number;
   log?: (...args: unknown[]) => void;
+  /** Bounds bot session creation / peer resolution waits (default 45s). */
+  waitTimeoutMs?: number;
 }
 
 function normalizeBotInputs(bots?: readonly BotPoolInputEntry[], tokens?: readonly string[]): Array<{ id: string; name: string; token: string }> {
@@ -109,12 +112,14 @@ export class BotPool {
   private readonly _now: () => number;
   private readonly _log: (...args: unknown[]) => void;
   private readonly _sessionManager?: BotSessionManager;
+  private readonly _waitTimeoutMs: number;
   private _rrCursor = 0;
 
   constructor(options: BotPoolOptions) {
     this._now = options.now ?? Date.now;
     this._log = options.log ?? (() => {});
     this._sessionManager = options.sessionManager;
+    this._waitTimeoutMs = Math.max(0, Math.floor(Number(options.waitTimeoutMs) || 45_000));
     this._primary = {
       id: 'primary',
       name: 'Principal',
@@ -202,7 +207,7 @@ export class BotPool {
   }
 
   /** Acquires a worker entry, increments inFlight, and ensures bot session is ready. */
-  async acquireEntry(preferredId?: string): Promise<BotPoolEntry> {
+  async acquireEntry(preferredId?: string, isCancelled?: CancellationCheck): Promise<BotPoolEntry> {
     const selected = preferredId
       ? this._entries.find((entry) => entry.id === preferredId)
       : this.selectBot();
@@ -219,12 +224,13 @@ export class BotPool {
         id: selected.id,
         name: selected.name,
         token: selected.token,
-      });
+      }, isCancelled, this._waitTimeoutMs);
       selected.client = session.client;
       selected.pool = session.pool;
       return selected;
     } catch (err) {
       selected.inFlight = Math.max(0, selected.inFlight - 1);
+      if (isRecoverableWaitError(err)) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       this.disableBot(selected.id, msg);
       if (preferredId) throw err;
@@ -244,11 +250,11 @@ export class BotPool {
     return this._primary;
   }
 
-  async acquire(bytes?: number): Promise<BotLease> {
+  async acquire(bytes?: number, isCancelled?: CancellationCheck): Promise<BotLease> {
     const bot = this.selectBot();
     bot.inFlight += 1;
     try {
-      const lane = await bot.pool.acquire(bytes);
+      const lane = await bot.pool.acquire(bytes, isCancelled);
       return { bot, lane };
     } catch (error) {
       bot.inFlight = Math.max(0, bot.inFlight - 1);
@@ -261,8 +267,38 @@ export class BotPool {
     lease.bot.pool.release(lease.lane);
   }
 
-  async senderFor(lease: BotLease): Promise<TgSender> {
-    return lease.bot.pool.sender();
+  async senderFor(lease: BotLease, isCancelled?: CancellationCheck): Promise<TgSender> {
+    return lease.bot.pool.sender(isCancelled);
+  }
+
+  /**
+   * Recovers the transport of the entry that just timed out: reconnects the
+   * primary client or drops and recreates the bot session so the next sender
+   * is fresh instead of the dead MTProto sender cached forever.
+   */
+  async recoverAfterTimeout(entry: BotPoolEntry, isCancelled?: CancellationCheck, timeoutMs?: number): Promise<void> {
+    if (entry.isPrimary) {
+      await entry.pool.invalidateSender();
+      return;
+    }
+    if (!this._sessionManager || !entry.token) {
+      await entry.pool.invalidateSender();
+      return;
+    }
+    const waitMs = timeoutMs ?? this._waitTimeoutMs;
+    await this._sessionManager.invalidateSession(entry.token);
+    try {
+      const session = await this._sessionManager.getOrCreateSession({
+        id: entry.id,
+        name: entry.name,
+        token: entry.token,
+      }, isCancelled, waitMs);
+      entry.client = session.client;
+      entry.pool = session.pool;
+    } catch (err) {
+      await entry.pool.invalidateSender().catch(() => {});
+      throw err;
+    }
   }
 
   reportSuccess(botId: string): void {
