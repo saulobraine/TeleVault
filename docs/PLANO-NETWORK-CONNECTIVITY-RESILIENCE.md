@@ -82,7 +82,7 @@ Evitar que oscilações de internet deixem transferências presas e impedir mens
 - [x] Preservar journals sem checkpoint/índice correspondente, com divergência de `msgId`, operação desconhecida ou evidência duplicada/ambígua.
 - [x] Reconciliação segura implementada no startup do DriveServer: enumera journals confirmados, checkpoints WebDAV válidos e índice atual; só executa ack com evidência única em cada fonte.
 - [x] Instrumentar auditoria de reconciliação para separar IDs de operação inválidos, evidência ambígua e ausência total de evidência durável; preservar todos esses journals sem limpeza automática.
-- [ ] Investigar operacionalmente os journals confirmados sem checkpoint nem índice correspondente em um perfil real (somente leitura), identificar se são operações abandonadas ou evidência ainda não indexada; não apagar sem prova durável.
+- [ ] Investigar operacionalmente os journals confirmados sem checkpoint nem índice correspondente em um perfil real (somente leitura), identificar se são operações abandonadas ou evidência ainda não indexada; não apagar sem prova durável. **Tentativa em 2026-12-21 bloqueada no gate G0** por processos ativos do TeleVault/Electron/CFAPI e processo Node/npm de testes; nenhum dado operacional foi lido. Relatorio: docs/audits/publication-journal-orphans-2026-12-21.md.
 - [ ] Fazer teste de integração controlado com Telegram real em ambiente de teste; não foi executado para evitar uploads reais sem autorização.
 
 ## Commits previstos
