@@ -201,7 +201,8 @@ function installFakeApi(state: AppState): void {
   // Anything the views call that we did not stub resolves to an empty success,
   // so a missing stub cannot crash a screen. Handlers ao* registram callback e
   // por contrato devolvem undefined (sincrono), nao Promise.
-  window.api = new Proxy(base, {
+  window.api = base;
+  window.api = new Proxy(window.api, {
     get(target: Record<string, any>, prop: string | symbol) {
       if (typeof prop === 'string' && prop in target) return target[prop];
       if (typeof prop === 'string' && /^ao[A-Z]/.test(prop)) return () => {};
