@@ -106,10 +106,10 @@ function cloneIndexDocument(document: IndexJson | null): IndexJson {
   return document ? JSON.parse(JSON.stringify(document)) as IndexJson : { nodes: [], meta: {} };
 }
 
-function replaceDocumentNode(document: IndexJson, node: IndexNode): void {
-  const nodeKey = keyOf(node.path);
+function replaceDocumentNode(document: IndexJson, conflictPath: string, node: IndexNode | null): void {
+  const nodeKey = keyOf(conflictPath);
   const nodes = (document.nodes || []).filter((entry) => keyOf(entry.path) !== nodeKey);
-  nodes.push(JSON.parse(JSON.stringify(node)) as IndexNode);
+  if (node) nodes.push(JSON.parse(JSON.stringify(node)) as IndexNode);
   document.nodes = nodes;
 }
 
@@ -478,11 +478,48 @@ export class IndexSyncCoordinator {
           : { status: 'not-found', reason: 'conflict-not-found' };
       }
 
-      const isSupported = (conflict: MergeConflict): boolean =>
-        (conflict.type === 'modify-modify' || conflict.type === 'create-create')
-        && !conflict.destination
-        && conflict.local?.type === 'file'
-        && conflict.remote?.type === 'file';
+      const isSupported = (conflict: MergeConflict): boolean => {
+        if ((conflict.type === 'modify-modify' || conflict.type === 'create-create')
+          && !conflict.destination
+          && conflict.local?.type === 'file'
+          && conflict.remote?.type === 'file') return true;
+        if (conflict.type === 'delete-modify' && !conflict.destination) {
+          const survivingNode = conflict.local || conflict.remote;
+          if (survivingNode?.type !== 'file') return false;
+          const baseNode = base?.nodes?.find((node) =>
+            node && typeof node.path === 'string' && keyOf(node.path) === keyOf(conflict.path));
+          return baseNode?.type === 'file'
+            && typeof baseNode.fileId === 'string'
+            && baseNode.fileId.trim().length > 0
+            && survivingNode.fileId === baseNode.fileId;
+        }
+        if (conflict.type === 'rename-collision') {
+          if (!conflict.source || !conflict.path || keyOf(conflict.source) === keyOf(conflict.path)
+            || conflict.local?.type !== 'file' || conflict.remote?.type !== 'file') return false;
+          const baseNode = base?.nodes?.find((node) =>
+            node && typeof node.path === 'string' && keyOf(node.path) === keyOf(conflict.source as string));
+          if (baseNode?.type !== 'file' || typeof baseNode.fileId !== 'string' || !baseNode.fileId.trim()) return false;
+          const localIsMove = conflict.local.fileId === baseNode.fileId;
+          const remoteIsMove = conflict.remote.fileId === baseNode.fileId;
+          const localOccupantHasIdentity = typeof conflict.local.fileId === 'string'
+            && conflict.local.fileId.trim().length > 0 && !localIsMove;
+          const remoteOccupantHasIdentity = typeof conflict.remote.fileId === 'string'
+            && conflict.remote.fileId.trim().length > 0 && !remoteIsMove;
+          return localIsMove !== remoteIsMove
+            && (localIsMove ? remoteOccupantHasIdentity : localOccupantHasIdentity);
+        }
+        if ((conflict.type !== 'move-modify' && conflict.type !== 'move-move')
+          || !conflict.source || !conflict.destination
+          || conflict.local?.type !== 'file' || conflict.remote?.type !== 'file') return false;
+        const baseNode = base?.nodes?.find((node) =>
+          node && typeof node.path === 'string' && keyOf(node.path) === keyOf(conflict.source as string));
+        if (baseNode?.type !== 'file' || typeof baseNode.fileId !== 'string' || !baseNode.fileId.trim()) return false;
+        const affectedKeys = new Set([conflict.source, conflict.path, conflict.destination].map((value) => keyOf(value)));
+        return conflict.local.fileId === baseNode.fileId
+          && conflict.remote.fileId === baseNode.fileId
+          && affectedKeys.has(keyOf(conflict.local.path))
+          && affectedKeys.has(keyOf(conflict.remote.path));
+      };
       if (!isSupported(requested)) {
         return { status: 'unsupported', reason: 'unsupported-conflict' };
       }
@@ -497,12 +534,27 @@ export class IndexSyncCoordinator {
           this._pendingMergeChoices.clear();
           return { status: 'stale', reason: 'local-changed' };
         }
+        if (conflict.type === 'rename-collision' || conflict.type === 'move-modify' || conflict.type === 'move-move') {
+          if (!conflict.source) return { status: 'unsupported', reason: 'unsupported-conflict' };
+          const selectedDocument = pending.choice === 'keep-local' ? localBefore : remote.data;
+          const affectedPaths = [conflict.source, conflict.path, conflict.destination]
+            .filter((value): value is string => typeof value === 'string')
+            .filter((value, index, values) =>
+              values.findIndex((candidate) => keyOf(candidate) === keyOf(value)) === index);
+          for (const affectedPath of affectedPaths) {
+            const selectedNode = (selectedDocument.nodes || []).find((node) =>
+              node && typeof node.path === 'string' && keyOf(node.path) === keyOf(affectedPath)) || null;
+            replaceDocumentNode(localWorking, affectedPath, selectedNode);
+            replaceDocumentNode(remoteWorking, affectedPath, selectedNode);
+          }
+          continue;
+        }
         const selected = pending.choice === 'keep-local' ? conflict.local : conflict.remote;
-        if (!selected) {
+        if (!selected && conflict.type !== 'delete-modify') {
           return { status: 'unsupported', reason: 'unsupported-conflict' };
         }
-        replaceDocumentNode(localWorking, selected);
-        replaceDocumentNode(remoteWorking, selected);
+        replaceDocumentNode(localWorking, conflict.path, selected);
+        replaceDocumentNode(remoteWorking, conflict.path, selected);
       }
 
       const recomputed = mergeIndex(base, localWorking, remoteWorking);
