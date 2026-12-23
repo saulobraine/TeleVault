@@ -6,6 +6,7 @@
 // this module cannot create a cycle with src/cfapi.ts.
 
 import fs = require('node:fs');
+import { StringDecoder } from 'node:string_decoder';
 import { pipeline, Transform, type Readable } from 'node:stream';
 import http = require('node:http');
 import crypto = require('node:crypto');
@@ -32,6 +33,8 @@ export interface CfApiRemoteBridgeConfig {
    * Defaults to 1 (single transfer) when not provided.
    */
   maxConcurrent?: number;
+  /** Injectable HTTP client; defaults to the native module. */
+  httpRequest?: typeof http.request;
   log?: (...args: unknown[]) => void;
 }
 
@@ -441,7 +444,8 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         if (typeof capTimer.unref === 'function') capTimer.unref();
       };
 
-      const req = http.request(
+      const requestFn = this._cfg.httpRequest ?? http.request;
+      const req = requestFn(
         url,
         {
           method,
@@ -459,6 +463,7 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
           // TCP não escapa; progresso só remarca com frame COMPLETO (\n) e o
           // end drena a cauda para erro/conflito sem '\n' final.
           let progressTail = '';
+          const progressDecoder = new StringDecoder('utf8');
           const applyProgressScan = (scan: ProgressScan): void => {
             progressTail = scan.tail;
             if (scan.error) fail(scan.error);
@@ -471,7 +476,7 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
             if (isProgressStream) {
               markProgress('ack-stream');
               if (idleTimer) armIdle();
-              applyProgressScan(scanProgressFrames(progressTail, chunk.toString('utf8'), false, { method, remotePath }));
+              applyProgressScan(scanProgressFrames(progressTail, progressDecoder.write(chunk), false, { method, remotePath }));
               return;
             }
             // Apos o corpo iniciar, resposta renova; nunca arma sozinha.
@@ -480,8 +485,11 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
             chunks.push(chunk);
           });
           res.on('end', () => {
-            if (isProgressStream && progressTail) {
-              applyProgressScan(scanProgressFrames('', progressTail, true, { method, remotePath }));
+            if (isProgressStream) {
+              const remainingTail = progressTail + progressDecoder.end();
+              if (remainingTail) {
+                applyProgressScan(scanProgressFrames('', remainingTail, true, { method, remotePath }));
+              }
             }
             finish(resolve, {
               status: res.statusCode ?? 0,
