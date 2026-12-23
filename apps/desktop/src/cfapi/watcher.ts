@@ -302,8 +302,22 @@ export class SyncRootWatcher {
       return;
     }
     // The initial tree is the placeholder mirror, not new local data: seed,
-    // never emit. Async traversal keeps large trees off the main-thread sync I/O path.
+    // never emit. The root is snapshotted before the async walk so an arrival
+    // racing the bootstrap cannot pose as a known file (change instead of create).
+    this._seedBaselineRoot(root);
     void this._watchDir(root, 0, false, sessionId);
+  }
+
+  private _seedBaselineRoot(root: string): void {
+    try {
+      const entries = this._fs.readdirSync(root, { withFileTypes: true }) as fs.Dirent[];
+      for (const entry of entries) {
+        if (entry.isDirectory()) continue;
+        this._pairer.seed([path.posix.join(root, entry.name)]);
+      }
+    } catch {
+      // An unreadable root keeps the previous async-scan behavior.
+    }
   }
 
   private _watchRootRecursive(root: string, sessionId: number): void {
@@ -434,6 +448,9 @@ export class SyncRootWatcher {
         if (!this._isSessionActive(sessionId)) return;
         if (stat) await this._emitDiscoveredFile(full, stat, sessionId);
       }
+      // A pending raw event means this entry arrived after start: classify
+      // must see it as unknown so it becomes a create, not a change.
+      if (this._debounceTimers.has(full)) continue;
       this._pairer.seed([full]);
     }
   }
