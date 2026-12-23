@@ -50,6 +50,7 @@ for (const [label, makeError] of [
 test('FLOOD_WAIT confirmado repete a requisição com o mesmo randomId', async () => {
   const { storage, requests, getRuns, getFloods } = makeStorage((_request, count) => {
     if (count === 1) {
+
       const err = new Error('FLOOD_WAIT_1');
       err.errorMessage = 'FLOOD_WAIT_1';
       err.seconds = 1;
@@ -63,6 +64,32 @@ test('FLOOD_WAIT confirmado repete a requisição com o mesmo randomId', async (
   assert.equal(requests[0].randomId.toString(), requests[1].randomId.toString());
   assert.equal(getRuns(), 2);
   assert.equal(getFloods(), 1);
+});
+test('cancelamento enquanto aguarda lane impede iniciar SendMedia', async () => {
+  let cancelled = false;
+  let startTask;
+  let sends = 0;
+  const { storage } = makeStorage(async () => { sends++; return { id: 1 }; });
+  storage._mediaPool.run = (task) => new Promise((resolve, reject) => {
+    startTask = () => Promise.resolve().then(task).then(resolve, reject);
+  });
+  const pending = storage._sendMedia('peer', 'handle', 'cap', 'file.bin', publication(), () => cancelled);
+  cancelled = true;
+  await startTask();
+  await assert.rejects(pending, (error) => error.code === 'ECONNABORTED');
+  assert.equal(sends, 0, 'a tarefa enfileirada deve verificar cancelamento antes do RPC');
+});
+
+test('cancelamento preserva a marca de resultado ambiguo do SendMedia', async () => {
+  let cancelled = false;
+  const { storage } = makeStorage(async () => {
+    cancelled = true;
+    throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+  });
+  await assert.rejects(
+    () => storage._sendMedia('peer', 'handle', 'cap', 'file.bin', publication(), () => cancelled),
+    (error) => error.code === 'ECONNABORTED' && error.isMediaCommitAmbiguous === true,
+  );
 });
 
 

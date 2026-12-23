@@ -6,6 +6,7 @@ import { MediaDcConnectionPool } from './media-dc-pool';
 import type { PoolLane, SenderProvider } from './media-dc-pool';
 import type { TgClient, TgSender } from './protocol';
 import type { BotSessionManager, BotTgClient } from './bot-sessions';
+import { isRecoverableWaitError, raceCancel, type CancellationCheck } from '../cancel';
 
 export interface BotPoolEntry {
   readonly id: string;
@@ -30,6 +31,8 @@ export interface BotPoolInputEntry {
 export interface BotLease {
   readonly bot: BotPoolEntry;
   readonly lane: PoolLane;
+  /** Pool captured at acquire time; release/sender must not follow a later entry.pool swap. */
+  readonly pool?: MediaDcConnectionPool;
 }
 
 export interface BotPoolOptions {
@@ -43,6 +46,8 @@ export interface BotPoolOptions {
   lanesPerBot?: number;
   now?: () => number;
   log?: (...args: unknown[]) => void;
+  /** Bounds bot session creation / peer resolution waits (default 45s). */
+  waitTimeoutMs?: number;
 }
 
 function normalizeBotInputs(bots?: readonly BotPoolInputEntry[], tokens?: readonly string[]): Array<{ id: string; name: string; token: string }> {
@@ -109,12 +114,15 @@ export class BotPool {
   private readonly _now: () => number;
   private readonly _log: (...args: unknown[]) => void;
   private readonly _sessionManager?: BotSessionManager;
+  private readonly _waitTimeoutMs: number;
+  private readonly _recoveries = new WeakMap<BotPoolEntry, Promise<void>>();
   private _rrCursor = 0;
 
   constructor(options: BotPoolOptions) {
     this._now = options.now ?? Date.now;
     this._log = options.log ?? (() => {});
     this._sessionManager = options.sessionManager;
+    this._waitTimeoutMs = Math.max(0, Math.floor(Number(options.waitTimeoutMs) || 45_000));
     this._primary = {
       id: 'primary',
       name: 'Principal',
@@ -219,7 +227,7 @@ export class BotPool {
   }
 
   /** Acquires a worker entry, increments inFlight, and ensures bot session is ready. */
-  async acquireEntry(preferredId?: string): Promise<BotPoolEntry> {
+  async acquireEntry(preferredId?: string, isCancelled?: CancellationCheck): Promise<BotPoolEntry> {
     const selected = preferredId
       ? this._entries.find((entry) => entry.id === preferredId)
       : this.selectBot();
@@ -236,12 +244,13 @@ export class BotPool {
         id: selected.id,
         name: selected.name,
         token: selected.token,
-      });
+      }, isCancelled, this._waitTimeoutMs);
       selected.client = session.client;
       selected.pool = session.pool;
       return selected;
     } catch (err) {
       selected.inFlight = Math.max(0, selected.inFlight - 1);
+      if (isRecoverableWaitError(err)) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       this.disableBot(selected.id, msg);
       if (preferredId) throw err;
@@ -261,12 +270,13 @@ export class BotPool {
     return this._primary;
   }
 
-  async acquire(bytes?: number): Promise<BotLease> {
+  async acquire(bytes?: number, isCancelled?: CancellationCheck): Promise<BotLease> {
     const bot = this.selectBot();
+    const pool = bot.pool;
     bot.inFlight += 1;
     try {
-      const lane = await bot.pool.acquire(bytes);
-      return { bot, lane };
+      const lane = await pool.acquire(bytes, isCancelled);
+      return { bot, lane, pool };
     } catch (error) {
       bot.inFlight = Math.max(0, bot.inFlight - 1);
       throw error;
@@ -275,26 +285,64 @@ export class BotPool {
 
   release(lease: BotLease): void {
     lease.bot.inFlight = Math.max(0, lease.bot.inFlight - 1);
-    lease.bot.pool.release(lease.lane);
+    (lease.pool ?? lease.bot.pool).release(lease.lane);
   }
 
-  async senderFor(lease: BotLease): Promise<TgSender> {
-    return lease.bot.pool.sender();
+  async senderFor(lease: BotLease, isCancelled?: CancellationCheck): Promise<TgSender> {
+    return (lease.pool ?? lease.bot.pool).sender(isCancelled);
   }
 
-  reportSuccess(botId: string): void {
+  /**
+   * Recovers the transport of the entry that just timed out: reconnects the
+   * primary client or drops and recreates the bot session so the next sender
+   * is fresh instead of the dead MTProto sender cached forever. Single-flight
+   * per entry: concurrent timed-out workers share one invalidation/reconnect.
+   */
+  recoverAfterTimeout(entry: BotPoolEntry, isCancelled?: CancellationCheck, timeoutMs?: number): Promise<void> {
+    const waitMs = timeoutMs ?? this._waitTimeoutMs;
+    if (!this._recoveries.has(entry)) {
+      const recovery = this._recoverEntry(entry, waitMs)
+        .finally(() => {
+          if (this._recoveries.get(entry) === recovery) this._recoveries.delete(entry);
+        });
+      this._recoveries.set(entry, recovery);
+    }
+    return raceCancel(this._recoveries.get(entry) as Promise<void>, isCancelled);
+  }
+
+  private async _recoverEntry(entry: BotPoolEntry, waitMs: number): Promise<void> {
+    if (entry.isPrimary || !this._sessionManager || !entry.token) {
+      await entry.pool.invalidateSender(undefined, waitMs);
+      return;
+    }
+    await this._sessionManager.invalidateSession(entry.token, undefined, waitMs);
+    try {
+      const session = await this._sessionManager.getOrCreateSession({
+        id: entry.id,
+        name: entry.name,
+        token: entry.token,
+      }, undefined, waitMs);
+      entry.client = session.client;
+      entry.pool = session.pool;
+    } catch (err) {
+      await entry.pool.invalidateSender(undefined, waitMs).catch(() => {});
+      throw err;
+    }
+  }
+
+  reportSuccess(botId: string, pool?: MediaDcConnectionPool): void {
     const entry = this._entries.find((item) => item.id === botId);
     if (!entry) return;
-    entry.pool.notifySuccess();
+    (pool ?? entry.pool).notifySuccess();
   }
 
-  reportFlood(botId: string, seconds = 0): void {
+  reportFlood(botId: string, seconds = 0, pool?: MediaDcConnectionPool): void {
     const entry = this._entries.find((item) => item.id === botId);
     if (!entry) return;
     const waitSeconds = Math.max(1, seconds || 5);
     entry.floods += 1;
     entry.rateLimitedUntil = this._now() + waitSeconds * 1000;
-    entry.pool.notifyFlood(seconds);
+    (pool ?? entry.pool).notifyFlood(seconds);
     this._log(`BotPool: ${entry.name} (${entry.id}) em FLOOD_WAIT (${waitSeconds}s), rotacionando para próximo worker livre.`);
   }
 }

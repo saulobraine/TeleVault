@@ -3,9 +3,17 @@
 import crypto = require('node:crypto');
 import { readBigIntFromBuffer } from 'telegram/Helpers';
 import type { UploadCtx } from './protocol';
+import {
+  abortUploadError,
+  isCancelledNow,
+  onCancelled,
+  raceCancel,
+  type CancellationCheck,
+} from '../cancel';
 
 export const SLOW_PART_MS = 1000;
 export const PART_SEND_TIMEOUT_MS = 45_000;
+export const PROGRESS_HEARTBEAT_MS = 15_000;
 
 export interface PartTimeoutError extends Error {
   code: string;
@@ -40,8 +48,16 @@ export function sendPartWithTimeout(
   sender: { send: (req: unknown) => Promise<unknown> },
   partReq: unknown,
   timeoutMs: number,
+  isCancelled?: CancellationCheck,
 ): Promise<unknown> {
+  if (isCancelledNow(isCancelled)) {
+    return Promise.reject(abortUploadError());
+  }
+  const sendPromise = sender.send(partReq);
+  // Ensure a late rejection from an abandoned RPC never surfaces unhandled.
+  const abandoned = sendPromise.then(() => undefined, () => undefined);
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let disposeCancel = (): void => {};
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       const err = new Error(`ETIMEDOUT: timeout ao enviar parte (${timeoutMs}ms)`) as PartTimeoutError;
@@ -50,19 +66,58 @@ export function sendPartWithTimeout(
       reject(err);
     }, timeoutMs);
   });
-  return Promise.race([sender.send(partReq), timeoutPromise]).finally(() => {
+  const racers: Array<Promise<unknown>> = [sendPromise, timeoutPromise];
+  if (typeof isCancelled === 'function') {
+    const cancelPromise = new Promise<never>((_resolve, reject) => {
+      disposeCancel = onCancelled(isCancelled, () => reject(abortUploadError()));
+    });
+    cancelPromise.catch(() => {});
+    racers.push(cancelPromise);
+  }
+  return Promise.race(racers).finally(() => {
     if (timer) clearTimeout(timer);
+    disposeCancel();
+    void abandoned;
   });
 }
 
+/** Awaits `waitIfPaused` but aborts promptly if cancellation flips mid-pause. */
+export async function waitPausedCancelable(
+  waitIfPaused?: () => Promise<void>,
+  isCancelled?: CancellationCheck,
+): Promise<void> {
+  if (!waitIfPaused) return;
+  await raceCancel(waitIfPaused(), isCancelled);
+}
+
+/**
+ * Periodic liveness signal for long internal waits. Emits the current progress
+ * fraction (never advances it) so idle watchdogs stay alive without confirming
+ * a part. Stops on success/error/cancel and never keeps the process alive.
+ */
+export function startProgressHeartbeat(
+  emit: (() => void) | null | undefined,
+  intervalMs: number = PROGRESS_HEARTBEAT_MS,
+): () => void {
+  if (!emit || !(intervalMs > 0)) return () => {};
+  const timer = setInterval(emit, intervalMs);
+  if (typeof timer.unref === 'function') timer.unref();
+  return () => clearInterval(timer);
+}
+
 export async function acquireOwnerLane(
-  botPool: { acquire(bytes?: number): Promise<import('./bot-pool').BotLease>; primaryEntry(): import('./bot-pool').BotPoolEntry },
+  botPool: {
+    acquire(bytes?: number, isCancelled?: CancellationCheck): Promise<import('./bot-pool').BotLease>;
+    primaryEntry(): import('./bot-pool').BotPoolEntry;
+  },
   owner?: import('./bot-pool').BotPoolEntry,
   bytes?: number,
+  isCancelled?: CancellationCheck,
 ): Promise<import('./bot-pool').BotLease> {
-  if (!owner) return botPool.acquire(bytes);
-  const lane = await owner.pool.acquire(bytes);
-  return { bot: owner, lane };
+  if (!owner) return raceCancel(botPool.acquire(bytes, isCancelled), isCancelled);
+  const pool = owner.pool;
+  const lane = await raceCancel(pool.acquire(bytes, isCancelled), isCancelled);
+  return { bot: owner, lane, pool };
 }
 
 export function releaseOwnerLane(
@@ -74,17 +129,24 @@ export function releaseOwnerLane(
     botPool.release(lease);
     return;
   }
-  lease.bot.pool.release(lease.lane);
+  const pool = lease.pool ?? lease.bot.pool;
+  pool.release(lease.lane);
 }
 
 export async function resolveOwnerPeer(
   entry: import('./bot-pool').BotPoolEntry,
   sessionManager: import('./bot-sessions').BotSessionManager,
   peer: unknown,
+  isCancelled?: CancellationCheck,
+  timeoutMs?: number,
 ): Promise<unknown> {
   if (entry.isPrimary || !entry.token) return peer;
-  const session = await sessionManager.getOrCreateSession({ id: entry.id, name: entry.name, token: entry.token });
-  return sessionManager.resolvePeerForBot(session, peer);
+  const session = await sessionManager.getOrCreateSession(
+    { id: entry.id, name: entry.name, token: entry.token },
+    isCancelled,
+    timeoutMs,
+  );
+  return sessionManager.resolvePeerForBot(session, peer, isCancelled, timeoutMs);
 }
 
 export interface TelegramErrorDiagnostics {

@@ -103,7 +103,11 @@ function handlePartBoundaryOrDrain(ctx: DriveContext, req: IncomingMessage, stat
       return;
     }
     req.pause();
-    cur.stream.once('drain', () => { if (!state.recvAt.manualPaused) req.resume(); });
+    state.progressLocalWork?.(true);
+    cur.stream.once('drain', () => {
+      state.progressLocalWork?.(false);
+      if (!state.recvAt.manualPaused) req.resume();
+    });
     return;
   }
   if (cur.plainSize >= partTargetBytes(ctx)) {
@@ -174,6 +178,7 @@ function receivePutBody(ctx: DriveContext, req: IncomingMessage, state: PutState
         state.cur = null;
         finalizePutPart(lastPart, state);
         state.contentSha256 = hash.digest('hex');
+        state.progressLocalWork?.(true);
         Promise.all(state.ends).then(() => {
           if (settled) return;
           settled = true;

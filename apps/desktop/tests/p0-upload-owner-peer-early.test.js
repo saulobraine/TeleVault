@@ -51,7 +51,7 @@ test('H3: resolve do bot lancando falha cedo (zero partes via bot) e conclui via
 
   const botEntry = {
     id: 'bot-1', name: 'Bot 1', token: 'token-bot', isPrimary: false,
-    pool: { laneCount: 4 },
+    pool: { laneCount: 4, run: (task) => task(), notifySuccess() {} },
     client: { sendFile: async () => { botSendFileCalls++; return { id: 9 }; } },
   };
   const primaryEntry = {

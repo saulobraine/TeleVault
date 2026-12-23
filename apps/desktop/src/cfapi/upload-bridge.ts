@@ -6,6 +6,7 @@
 // this module cannot create a cycle with src/cfapi.ts.
 
 import fs = require('node:fs');
+import { StringDecoder } from 'node:string_decoder';
 import { pipeline, Transform, type Readable } from 'node:stream';
 import http = require('node:http');
 import crypto = require('node:crypto');
@@ -32,6 +33,8 @@ export interface CfApiRemoteBridgeConfig {
    * Defaults to 1 (single transfer) when not provided.
    */
   maxConcurrent?: number;
+  /** Injectable HTTP client; defaults to the native module. */
+  httpRequest?: typeof http.request;
   log?: (...args: unknown[]) => void;
 }
 
@@ -90,6 +93,56 @@ function assertOk(status: number, method: string, remotePath: string): void {
 
 /** Floor used to size a per-request timeout: 2 MB/s. */
 export const MIN_TRANSFER_BPS = 2 * 1024 * 1024;
+
+const PROGRESS_ERROR_PREFIX = ': progress error';
+const PROGRESS_CONFLICT_PREFIX = ': progress conflict';
+
+interface ProgressFrameContext {
+  method: string;
+  remotePath: string;
+}
+
+interface ProgressScan {
+  tail: string;
+  error: Error | null;
+}
+
+/** Turns a server progress frame into a named error, or null for liveness frames. */
+function progressFrameError(line: string, context: ProgressFrameContext): Error | null {
+  const trimmed = line.trim();
+  if (trimmed.startsWith(PROGRESS_ERROR_PREFIX)) {
+    const detail = trimmed.slice(PROGRESS_ERROR_PREFIX.length).trim();
+    return new Error(`${context.method} ${context.remotePath}: ${detail || 'falha no envio (stream de progresso)'}`);
+  }
+  if (trimmed.startsWith(PROGRESS_CONFLICT_PREFIX)) {
+    return Object.assign(
+      new Error(`DriveServer recusou ${context.method} ${context.remotePath} (412): versão do índice mudou durante a operação.`),
+      { code: 'EINDEXVERSIONCONFLICT' },
+    );
+  }
+  return null;
+}
+
+/**
+ * Scans complete '\n'-terminated frames plus the leftover tail. On flush (end
+ * of response) the tail is parsed too, so a final frame without a trailing
+ * newline can never be mistaken for success.
+ */
+function scanProgressFrames(
+  tail: string,
+  chunk: string,
+  flush: boolean,
+  context: ProgressFrameContext,
+): ProgressScan {
+  const lines = (tail + chunk).split('\n');
+  const remainder = lines.pop() ?? '';
+  const candidates = flush ? [...lines, remainder] : lines;
+  for (const line of candidates) {
+    const error = progressFrameError(line, context);
+    if (error) return { tail: '', error };
+  }
+  return { tail: flush ? '' : remainder, error: null };
+}
 
 /**
  * A request timeout grows with the body so a large file is not cut mid-upload.
@@ -333,12 +386,22 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
       let lastProgressKind = 'inicio';
       let idleTimer: ReturnType<typeof setTimeout> | null = null;
       let capTimer: ReturnType<typeof setTimeout> | null = null;
+      let activeRequest: http.ClientRequest | null = null;
+      let activeResponse: http.IncomingMessage | null = null;
       const wantsProgressAck = Boolean(opts.stream) && method === 'PUT';
       const clearTimers = (): void => {
         if (idleTimer) clearTimeout(idleTimer);
         if (capTimer) clearTimeout(capTimer);
         idleTimer = null;
         capTimer = null;
+      };
+      const destroyTransfer = (): void => {
+        // Destroying the request closes the socket, so the server sees the
+        // abort promptly (res 'close' -> isCancelled.onCancel) and releases
+        // slot/crypto/heartbeat in its finally instead of staying a zombie.
+        if (opts.stream) opts.stream.destroy();
+        if (activeResponse && !activeResponse.destroyed) activeResponse.destroy();
+        if (activeRequest && !activeRequest.destroyed) activeRequest.destroy();
       };
       const finish = (fn: (v: HttpResult) => void, value: HttpResult): void => {
         if (settled) return;
@@ -351,23 +414,23 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         if (settled) return;
         settled = true;
         clearTimers();
-        // A destroyed request must also release the file handle behind the body.
-        if (opts.stream) opts.stream.destroy();
+        destroyTransfer();
         reject(err);
+      };
+      const onIdleTimeout = (): void => {
+        const waitMs = Date.now() - lastProgressAt;
+        const seconds = Math.round(waitMs / 1000);
+        this._cfg.log?.(`[put-bridge] idle-timeout path=${remotePath} waitMs=${waitMs} lastProgress=${lastProgressKind}`);
+        fail(new Error(
+          `${method} ${remotePath}: tempo esgotado — sem progresso há ${seconds}s (idle timeout)`,
+        ));
       };
       // Restarts the inactivity deadline; a request that is still moving resets it.
       // Logs2 item 1: progresso = byte OU ack do servidor (parte lógica
       // concluída). Sem nenhum dos dois por idleTimeoutMs, morte nomeada.
       const armIdle = (): void => {
         if (idleTimer) clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => {
-          const waitMs = Date.now() - lastProgressAt;
-          const seconds = Math.round(waitMs / 1000);
-          this._cfg.log?.(`[put-bridge] idle-timeout path=${remotePath} waitMs=${waitMs} lastProgress=${lastProgressKind}`);
-          req.destroy(new Error(
-            `${method} ${remotePath}: tempo esgotado — sem progresso há ${seconds}s (idle timeout)`,
-          ));
-        }, idleTimeoutMs);
+        idleTimer = setTimeout(onIdleTimeout, idleTimeoutMs);
         if (typeof idleTimer.unref === 'function') idleTimer.unref();
       };
       const markProgress = (kind: string): void => {
@@ -376,12 +439,13 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
       };
       const armCap = (): void => {
         capTimer = setTimeout(() => {
-          req.destroy(new Error(`${method} ${remotePath}: tempo esgotado (limite total de ${totalCapMs} ms)`));
+          fail(new Error(`${method} ${remotePath}: tempo esgotado (limite total de ${totalCapMs} ms)`));
         }, totalCapMs);
         if (typeof capTimer.unref === 'function') capTimer.unref();
       };
 
-      const req = http.request(
+      const requestFn = this._cfg.httpRequest ?? http.request;
+      const req = requestFn(
         url,
         {
           method,
@@ -392,42 +456,27 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
           },
         },
         (res) => {
+          activeResponse = res;
           const chunks: Buffer[] = [];
           const isProgressStream = wantsProgressAck && res.statusCode === 200;
           // Follow-up frame CAS: buffer de cauda — frame partido entre chunks
-          // TCP não escapa; progresso só remarcar com frame COMPLETO (\n).
+          // TCP não escapa; progresso só remarca com frame COMPLETO (\n) e o
+          // end drena a cauda para erro/conflito sem '\n' final.
           let progressTail = '';
+          const progressDecoder = new StringDecoder('utf8');
+          const applyProgressScan = (scan: ProgressScan): void => {
+            progressTail = scan.tail;
+            if (scan.error) fail(scan.error);
+          };
           res.on('data', (chunk: Buffer) => {
+            if (settled) return;
             // Stream de progresso (200 + comentários ': progress ...' do
-            // servidor): cada frame renova o idle; NÃO entra no body final.
-            // Frame ': progress error ...' = PUT falhou com o stream aberto
-            // (status final não pôde trocar) — rejeita nomeado, nunca sucesso.
-            // Frame ': progress conflict' = corrida CAS perdida no commit
-            // (servidor fechou 412 com o stream aberto): rejeita como
-            // EINDEXVERSIONCONFLICT — mesmo code do 412 real (assertOk), que
-            // sync-bridge/sync-headless tratam especificamente.
+            // servidor): cada chunk — mesmo frame parcial — prova que o
+            // servidor está vivo e renova o idle armado; NÃO entra no body.
             if (isProgressStream) {
-              progressTail += chunk.toString('utf8');
-              let nl = progressTail.indexOf('\n');
-              while (nl >= 0) {
-                const line = progressTail.slice(0, nl).trim();
-                progressTail = progressTail.slice(nl + 1);
-                if (line.startsWith(': progress error')) {
-                  const detail = line.slice(': progress error'.length).trim();
-                  fail(new Error(`${method} ${remotePath}: ${detail || 'falha no envio (stream de progresso)'}`));
-                  return;
-                }
-                if (line.startsWith(': progress conflict')) {
-                  fail(Object.assign(
-                    new Error(`DriveServer recusou ${method} ${remotePath} (412): versão do índice mudou durante a operação.`),
-                    { code: 'EINDEXVERSIONCONFLICT' },
-                  ));
-                  return;
-                }
-                markProgress('ack-stream');
-                if (idleTimer) armIdle();
-                nl = progressTail.indexOf('\n');
-              }
+              markProgress('ack-stream');
+              if (idleTimer) armIdle();
+              applyProgressScan(scanProgressFrames(progressTail, progressDecoder.write(chunk), false, { method, remotePath }));
               return;
             }
             // Apos o corpo iniciar, resposta renova; nunca arma sozinha.
@@ -435,14 +484,28 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
             if (opts.stream && bodyStarted && idleTimer) armIdle();
             chunks.push(chunk);
           });
-          res.on('end', () => finish(resolve, {
-            status: res.statusCode ?? 0,
-            body: Buffer.concat(chunks).toString('utf8'),
-            headers: res.headers,
-          }));
-          res.on('error', (e) => fail(e instanceof Error ? e : new Error(String(e))));
+          res.on('end', () => {
+            if (isProgressStream) {
+              const remainingTail = progressTail + progressDecoder.end();
+              if (remainingTail) {
+                applyProgressScan(scanProgressFrames('', remainingTail, true, { method, remotePath }));
+              }
+            }
+            finish(resolve, {
+              status: res.statusCode ?? 0,
+              body: Buffer.concat(chunks).toString('utf8'),
+              headers: res.headers,
+            });
+          });
+          res.on('error', (error) => fail(error instanceof Error ? error : new Error(String(error))));
+          res.on('aborted', () => fail(new Error(`${method} ${remotePath}: resposta interrompida antes do fim.`)));
+          res.on('close', () => {
+            if (settled || res.complete) return;
+            fail(new Error(`${method} ${remotePath}: conexão encerrada antes do fim da resposta.`));
+          });
         },
       );
+      activeRequest = req;
       req.on('error', (e) => fail(e instanceof Error ? e : new Error(String(e))));
       // Logs2 item 1: 100 Continue com header de progresso = ack do servidor
       // trabalhando (fila/envio). Renova o idle JÁ ARMADO mesmo sem byte do
