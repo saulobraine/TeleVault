@@ -113,6 +113,8 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "include": "build/installer.nsh",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "installerHeader": "build/installerHeader.bmp",
       "artifactName": "TeleVault-${version}.${ext}"
     },
     "portable": {
