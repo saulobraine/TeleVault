@@ -480,6 +480,7 @@ nav { display: flex; flex-direction: column; gap: 4px; }
 .user-info b { display: block; font-size: 11px; color: var(--texto); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .user-info span { display: block; font-size: 10px; color: var(--verde); margin-top: 2px; }
 .user-more { width: 16px; height: 16px; color: var(--suave); flex: none; }
+.user-more-btn.active .user-more { color: var(--ciano); }
 
 .footer-seal { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
 .footer-seal footer { font: 500 10px/12px "JetBrains Mono", Consolas, monospace; color: var(--suave); }
