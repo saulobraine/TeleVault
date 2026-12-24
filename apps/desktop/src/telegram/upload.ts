@@ -418,12 +418,17 @@ TelegramStorage.prototype._uploadParts = async function (
         throw new Error('Arquivo foi alterado durante o cálculo do hash; upload cancelado.');
       }
     }
-    fileId = trackParts
+    const randomFileId = (): UploadCtx['fileId'] => readBigIntFromBuffer(generateRandomBytes(8), true, true);
+    const deterministicFileId = trackParts
       ? deriveDeterministicFileId(contentSha256, name, size, partSize, ownerId, dcId)
-      : readBigIntFromBuffer(generateRandomBytes(8), true, true);
-    completed = trackParts
-      ? await cpStore!.prepareResume({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, contentSha256, ownerId, dcId })
-      : new Set<number>();
+      : randomFileId();
+    const resume = trackParts
+      ? await cpStore!.prepareResume({ fileId: deterministicFileId.toString(), totalParts: partCount, partBytes: partSize, contentSha256, ownerId, dcId })
+      : { completedParts: new Set<number>(), rejected: false };
+    // A rejected checkpoint must never share its server-side part set: the fresh
+    // upload uses a random fileId instead of the deterministic one.
+    fileId = resume.rejected ? randomFileId() : deterministicFileId;
+    completed = resume.completedParts;
     tracker = trackParts
       ? cpStore!.createTracker({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, contentSha256, ownerId, dcId, completedParts: completed })
       : null;
