@@ -49,6 +49,7 @@ function createManualWatcher(root, onEvent, options = {}) {
         return { close() { callbacks.delete(dir.replace(/\\/g, '/')); } };
       },
       readdirSync: fs.readdirSync.bind(fs),
+      readdir: options.readdir ?? fs.promises.readdir.bind(fs.promises),
       statSync: fs.statSync.bind(fs),
     },
     ...options,
@@ -922,6 +923,37 @@ test('watcher: arquivo movido de fora para a raiz chega como create sem exigir r
   assert.deepEqual(events.map((event) => event.kind), ['create']);
   assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
   assert.equal(events[0].fromPath, undefined, 'chegada externa não deve inventar origem dentro da SyncRoot');
+});
+
+test('watcher: arquivo movido para a raiz durante o scan inicial ainda e create, nao change', async (t) => {
+  const root = tmpRoot();
+  const source = externalFile(root, 'during-scan.txt');
+  const { events, onEvent } = collect();
+  let releaseRootScan;
+  const rootScanGate = new Promise((resolve) => { releaseRootScan = resolve; });
+  const readdir = async (dir, ...rest) => {
+    if (String(dir).replace(/\\/g, '/') === root) await rootScanGate;
+    return fs.promises.readdir(dir, ...rest);
+  };
+  // debounceMs 200 keeps the raw event pending while the initial scan seeds,
+  // reproducing the scan-win ordering deterministically.
+  const manual = createManualWatcher(root, onEvent, { debounceMs: 200, readdir });
+  t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
+  manual.watcher.start();
+
+  const readyDeadline = Date.now() + 2000;
+  while (!manual.callbacks.has(root) && Date.now() < readyDeadline) await sleep(5);
+  assert.equal(manual.callbacks.has(root), true, 'root watcher attached');
+
+  const target = path.join(root, 'during-scan.txt');
+  fs.renameSync(source, target);
+  manual.notify(root, 'during-scan.txt');
+  releaseRootScan();
+
+  const deadline = Date.now() + 5000;
+  while (events.length === 0 && Date.now() < deadline) await sleep(10);
+  assert.deepEqual(events.map((event) => event.kind), ['create']);
+  assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
 });
 
 test('watcher: arquivo movido de fora para subpasta observada chega como create', async (t) => {
