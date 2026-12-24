@@ -23,6 +23,8 @@ import {
 export type BotTgClient = Pick<TgClient, 'disconnect' | 'getSender' | 'sendFile' | 'invoke'> & {
   session?: { dcId?: number; save?: () => string };
   getInputEntity?: (entity: unknown) => Promise<unknown>;
+  uploadFile: (opts: Record<string, unknown>) => Promise<unknown>;
+  getResponseMessage: (request: unknown, result: unknown, peer: unknown) => Promise<TgMessage>;
 };
 
 export interface BotSessionClient {
@@ -106,6 +108,8 @@ function adaptBotClient(raw: TelegramClient): BotTgClient {
       return toTgMessage(await raw.sendFile(peer as never, opts as never));
     },
     getSender: (dcId?: number) => raw.getSender(dcId as number) as Promise<ReturnType<TgClient['getSender']> extends Promise<infer R> ? R : never>,
+    uploadFile: (opts: Record<string, unknown>) => raw.uploadFile(opts as never),
+    getResponseMessage: async (request: unknown, result: unknown, peer: unknown) => toTgMessage(await raw._getResponseMessage(request as never, result as never, peer as never) as Api.Message),
   };
 }
 

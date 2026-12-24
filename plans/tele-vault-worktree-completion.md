@@ -722,3 +722,39 @@ Decisão: a implementação e os contratos locais passaram nesta rodada, sem fin
 - [ ] Os 3 SKIP da suíte principal continuam incluindo E2E Cloud Files API condicionados a ambiente/SyncRoot isolado; não equivalem a aprovação de E2E nativo.
 
 Decisão: o gate local do item 1 está **verde quanto a falhas de teste** (0 FAIL nas duas suítes). Permanecem os skips E2E explícitos e a recomendação de repetição sem concorrência. Nenhuma correção de código foi necessária nesta rodada; esta atualização registra apenas evidências. Sem push/merge/PR.
+
+## Atualização — 21/12/2026 (CI hospedada do PR #215)
+
+- [x] Confirmado branch `fix/test-suite-concurrency-default`, HEAD local `e09809fca9a3cad160c0f4b7720bd3e4578340fa` e referência remota da branch no mesmo SHA.
+- [x] PR #215 tem base `develop`, head `e09809fca9a3cad160c0f4b7720bd3e4578340fa` e estado `MERGED`; GitHub registra `mergedAt=2026-12-21T21:21:45Z`, `mergedBy=saulobraine`. Nenhuma operação de merge/push foi feita por esta execução.
+- [x] CI hospedada: duas execuções Windows/Node 22 e duas execuções Linux POSIX terminaram `SUCCESS`.
+- [ ] CI hospedada: os dois jobs Windows/Node 24 continuam `in_progress` no passo `Run test suite` (run `50894571830`, job `157099172551`; run `50894561246`, job `157099136470`). Os passos anteriores — setup, checkout, Node 24, Rust, `npm ci`, builds nativos, smoke-test, `npm run check` e QA estático — estão `success` em ambos.
+- [ ] Os logs completos dos jobs Node 24 não estão disponíveis enquanto continuam em execução. Não classificar como PASS/FAIL, não cancelar e não disparar retry cego.
+
+Decisão: **CI hospedada parcialmente validada**; a etapa de conclusão Node 24 está bloqueada por jobs ainda ativos. PR mesclado não equivale a CI integralmente concluída. Os gates Telegram remoto, CFAPI E2E, benchmark, dependências dev/build, FreeBSD/Rust e release continuam independentes e pendentes.
+
+## Revalidação de plataforma — 22/12/2026 (HEAD 298df649)
+
+- [x] CI no commit `298df64902d1115ad7bbc77f587d5404f7a8605a`: run `51082994277` concluiu `success` com Linux POSIX, Windows Node 22 e Windows Node 24 aprovados. Linux: 13/13; Node 22: 1.851 PASS / 0 FAIL / 3 SKIP; Node 24: 1.851 PASS / 0 FAIL / 3 SKIP.
+- [x] Builds nativos Windows locked, `npm run check`, QA estático e smoke dos binários nativos passaram no run aprovado. QA: 14 PASS / 0 FAIL / 4 N/A. Smoke: safe-open, CFAPI read-only, Shell Extension, rclone e WinFSP.
+- [!] Run adicional `51083020487` no mesmo SHA teve falha isolada em Node 24: `upload-concurrency-p0.test.js`, asserção de pico esperado 2 versus observado 1 no lote após falhas simuladas. Node 22 e Linux passaram. O run `51082994277` passou no mesmo SHA. Não apagar a evidência; teste tem asserção de concorrência exata sem barreira explícita e merece revisão de determinismo.
+- [x] WSL Ubuntu / Node 22.22.1: `send-media-random-id.test.js` 6/6, `put-publication-intent.test.js` 6/6, `put-crash-process-e2e.test.js` 1/1; execução sequencial, 13/13 PASS.
+- [ ] `npm run check`/`compile` locais via WSL não concluídos por erro interno do executor; equivalentes passaram na CI hosted.
+- [ ] FreeBSD continua sem evidência; exige ambiente nativo/VM.
+- [ ] CFAPI E2E e benchmark end-to-end continuam bloqueados por ausência de VM isolada e SDK/WDK. Não tocar nos SyncRoots já registrados no host.
+- [ ] Telegram remoto `randomId` permanece bloqueado por falta de conta/canal descartáveis. Não declarar exactly-once.
+- [ ] Remediação de dependências dev/build continua pendente; warnings EBADENGINE para pacotes que exigem Node >=26.13 persistem nos runners Node 22.
+
+Conclusão: a matriz CI Linux/Windows Node 22/24 tem uma execução integral verde no HEAD atual, com uma falha intermitente preservada em outra execução. Gates remotos Telegram, CFAPI nativo, FreeBSD, benchmark real e remediação dev/build permanecem abertos. Nenhum código ou operação remota foi alterado nesta atualização documental.
+
+## Atualização — 22/12/2026 (HEAD de develop e prerelease dev)
+
+- [x] `origin/develop` confirmado em `e3c757d6ca26833e696868fc28f89151cffb3e53`, após PR #218 e PR #219.
+- [x] CI run `51091914075` no SHA de `develop`: Linux POSIX 13/13; Windows Node 22 e Node 24 cada um 1.943 PASS / 0 FAIL / 3 SKIP; três jobs SUCCESS. Builds nativos locked, smoke, syntax check, QA estático e suítes integrais concluíram com sucesso.
+- [!] `npm ci` continua registrando `EBADENGINE` para semantic-release e plugins com requisito Node >=26.13 nos runners Node 22/24. Sem falha de instalação, mas a incompatibilidade declarada requer remediação/decisão.
+- [x] PR #219 restaurou release automática por push em `develop`; o workflow disparado pelo merge publicou prerelease `v1.4.0-dev.68` (`isDraft=false`, `isPrerelease=true`) com instalador Windows e feeds. Link: https://github.com/saulobraine/TeleVault/releases/tag/v1.4.0-dev.68.
+- [!] A execução de release foi acionada pelo push do PR #219 integrado pelo proprietário; nenhuma ação de release foi executada nesta continuação.
+- [ ] Telegram remoto `randomId`, CFAPI E2E isolado, FreeBSD, benchmark end-to-end e remediação dev/build continuam pendentes.
+- [!] Falha intermitente Node 24 no run `51083020487` permanece documentada; execução verde subsequente não apaga o resultado original.
+
+Nenhuma alteração de código, commit, push, tag ou release foi realizada nesta atualização.

@@ -627,7 +627,15 @@ TelegramStorage.prototype.uploadFile = async function (
   preferredOwnerId?: string,
   onOwnerSelected?: (ownerId: string) => Promise<void>,
   onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>,
+  publicationId?: string,
 ): Promise<{ msgId: number; size: number }> {
+  // ponytail: WebdavStorage.uploadFile takes publicationId as its last optional
+  // argument, but this owner-pool fallback has no publication ledger to look
+  // the id up, so the value is accepted and ignored instead of shifting the
+  // earlier positional arguments. Ceiling: callers that need publish
+  // confirmation must go through the bot session sender. Upgrade: thread
+  // publicationId into uploadViaOwner once this path persists confirmations.
+  void publicationId;
   if (waitIfPaused) await waitPausedCancelable(waitIfPaused, isCancelled);
   if (isCancelled && isCancelled()) throw abortUploadError();
   const size = (await fs.promises.stat(localPath)).size;

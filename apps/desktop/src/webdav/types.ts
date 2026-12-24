@@ -49,8 +49,11 @@ export interface WebdavStorage {
     randomId?: string,
     preferredOwnerId?: string,
     onOwnerSelected?: (ownerId: string) => Promise<void>,
-    onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>
+    onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>,
+    publicationId?: string
   ): Promise<{ msgId: number; size: number }>;
+  completePublication?(publicationId: string): Promise<void>;
+  listConfirmedPublications?(): Promise<Array<{ operationId: string; msgId: number }>>;
   deleteMessages(ids: number[], ref?: ChatRef | null): Promise<void>;
   messagesExist?(ref: ChatRef | null, ids: number[]): Promise<boolean[]>;
 }
@@ -113,6 +116,10 @@ export interface DriveServerOptions {
   reclaimDebounceMs?: number;
   /** Bounded drain (ms) for in-flight transfers on close(). Default 5000. */
   closeDrainTimeoutMs?: number;
+  /** Waits for external connectivity before a new remote read or part send. */
+  waitForConnectivity?: (isCancelled?: IsCancelledFn) => Promise<void>;
+  /** Current reachability state, used only for transfer telemetry. */
+  isConnectivityAvailable?: () => boolean;
 }
 
 /** Options for {@link DriveServer.close}: per-call override of the drain bound. */
@@ -146,6 +153,8 @@ export interface TransferTracker {
   error?: string;
   paused?: boolean;
   manualPaused?: boolean;
+  /** The transfer is parked at a safe boundary while public connectivity is offline. */
+  connectivityPaused?: boolean;
   /** True while this upload waits for a pool slot (visible but not yet sending). */
   queued?: boolean;
   phase?: string;
@@ -249,6 +258,9 @@ export interface DriveContext {
   downloadIdleTimeoutMs?: number;
   /** Total cap override for one download (ms); defaults to downloadBackstopTimeoutMs. */
   downloadBackstopMs?: number;
+  /** Connectivity gate shared by all transfer directions. */
+  waitForConnectivity?: (isCancelled?: IsCancelledFn) => Promise<void>;
+  isConnectivityAvailable?: () => boolean;
   token: string | null;
   log: (...args: unknown[]) => void;
   onActivity: () => void;
