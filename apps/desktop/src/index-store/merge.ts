@@ -12,7 +12,7 @@
 // sides — or any divergent scalar/unknown key — fails closed as a blocked
 // meta conflict. Callers must not publish while `metaConflicts` is non-empty.
 
-import { keyOf } from './paths';
+import { keyOf, normalizePath, parentOf } from './paths';
 import { mergeMeta, metaEqual } from './merge-meta';
 import type { MetaConflict } from './merge-meta';
 import type { IndexJson, IndexMeta, IndexNode } from './types';
@@ -25,7 +25,16 @@ export type MergeConflictType =
   | 'delete-modify'
   | 'rename-collision'
   | 'move-modify'
-  | 'move-move';
+  | 'move-move'
+  | 'invalid-tree';
+
+export type IndexTreeIssueReason = 'duplicate-path' | 'duplicate-file-id' | 'file-parent' | 'invalid-path' | 'invalid-type';
+
+export interface IndexTreeIssue {
+  path: string;
+  reason: IndexTreeIssueReason;
+  node: IndexNode | null;
+}
 
 export interface MergeConflict {
   path: string;
@@ -34,6 +43,8 @@ export interface MergeConflict {
   remote: IndexNode | null;
   resolution: 'blocked';
   destination?: string;
+  reason?: IndexTreeIssueReason;
+  source?: 'base' | 'local' | 'remote';
 }
 
 export interface MergeReady {
@@ -270,6 +281,82 @@ function compareByKey(leftPath: string, rightPath: string): number {
   return leftKey < rightKey ? -1 : 1;
 }
 
+function hasFileAncestor(node: IndexNode, nodesByPath: ReadonlyMap<string, IndexNode>): boolean {
+  let parentPath = parentOf(node.path);
+  while (parentPath !== '/') {
+    const parent = nodesByPath.get(keyOf(parentPath));
+    if (parent?.type === 'file') return true;
+    const nextParent = parentOf(parentPath);
+    if (nextParent === parentPath) return false;
+    parentPath = nextParent;
+  }
+  return false;
+}
+
+/** Validate one complete index tree before it participates in a merge. */
+export function validateIndexTree(document: IndexJson | null | undefined): IndexTreeIssue[] {
+  const issues: IndexTreeIssue[] = [];
+  const nodesByPath = new Map<string, IndexNode>();
+  const paths = new Set<string>();
+  const fileIds = new Set<string>();
+  const nodes = Array.isArray(document?.nodes) ? document.nodes : [];
+  for (const candidate of nodes as unknown[]) {
+    if (!candidate || typeof candidate !== 'object') {
+      issues.push({ path: '/', reason: 'invalid-type', node: null });
+      continue;
+    }
+    const node = candidate as IndexNode;
+    const rawPath = node.path;
+    if (typeof rawPath !== 'string' || rawPath.length === 0 || rawPath[0] !== '/' || rawPath !== normalizePath(rawPath)
+      || /[\x00-\x1f\x7f]/.test(rawPath) || (rawPath === '/' && node.type !== 'dir')) {
+      issues.push({ path: typeof rawPath === 'string' && rawPath ? rawPath : '/', reason: 'invalid-path', node });
+      continue;
+    }
+    if (node.type !== 'file' && node.type !== 'dir') {
+      issues.push({ path: rawPath, reason: 'invalid-type', node });
+      continue;
+    }
+    const normalizedKey = keyOf(rawPath);
+    if (paths.has(normalizedKey)) {
+      issues.push({ path: rawPath, reason: 'duplicate-path', node });
+      continue;
+    }
+    paths.add(normalizedKey);
+    nodesByPath.set(normalizedKey, node);
+    if (node.type !== 'file' || typeof node.fileId !== 'string' || node.fileId.length === 0) continue;
+    if (fileIds.has(node.fileId)) issues.push({ path: rawPath, reason: 'duplicate-file-id', node });
+    fileIds.add(node.fileId);
+  }
+  for (const node of nodesByPath.values()) {
+    if (hasFileAncestor(node, nodesByPath)) issues.push({ path: node.path, reason: 'file-parent', node });
+  }
+  return issues;
+}
+
+function treeIssueConflicts(
+  base: IndexJson | null | undefined,
+  local: IndexJson | null | undefined,
+  remote: IndexJson | null | undefined,
+): MergeConflict[] {
+  const documents: Array<{ source: 'base' | 'local' | 'remote'; document: IndexJson | null | undefined }> = [
+    { source: 'base', document: base },
+    { source: 'local', document: local },
+    { source: 'remote', document: remote },
+  ];
+  const conflicts = documents.flatMap((entry) => validateIndexTree(entry.document).map((issue) => ({
+    path: issue.path,
+    type: 'invalid-tree' as const,
+    local: entry.source === 'local' ? issue.node : null,
+    remote: entry.source === 'remote' ? issue.node : null,
+    resolution: 'blocked' as const,
+    reason: issue.reason,
+    source: entry.source,
+  })));
+  return conflicts.sort((left, right) => compareByKey(left.path, right.path)
+    || (left.source || '').localeCompare(right.source || '')
+    || (left.reason || '').localeCompare(right.reason || ''));
+}
+
 /**
  * Deterministic, side-effect-free 3-way merge.
  *
@@ -286,6 +373,10 @@ export function mergeIndex(
   local: IndexJson | null | undefined,
   remote: IndexJson | null | undefined,
 ): MergeIndexOutcome {
+  const invalidTreeConflicts = treeIssueConflicts(base, local, remote);
+  if (invalidTreeConflicts.length > 0) {
+    return { status: 'blocked', conflicts: invalidTreeConflicts, metaConflicts: [] };
+  }
   const baseMap = toMap(base);
   const localMap = toMap(local);
   const remoteMap = toMap(remote);

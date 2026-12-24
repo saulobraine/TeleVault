@@ -19,8 +19,8 @@ export type MetaConflictType = 'create-create' | 'modify-modify' | 'delete-modif
 export interface MetaConflict {
   path: string;
   type: MetaConflictType;
-  local: unknown;
-  remote: unknown;
+  localPresent: boolean;
+  remotePresent: boolean;
   resolution: 'blocked';
 }
 
@@ -94,8 +94,8 @@ function pushMetaConflict(
   conflicts.push({
     path,
     type,
-    local: cloneValue(localValue) ?? null,
-    remote: cloneValue(remoteValue) ?? null,
+    localPresent: localValue !== undefined && localValue !== null,
+    remotePresent: remoteValue !== undefined && remoteValue !== null,
     resolution: 'blocked',
   });
 }

@@ -106,11 +106,16 @@ function cloneIndexDocument(document: IndexJson | null): IndexJson {
   return document ? JSON.parse(JSON.stringify(document)) as IndexJson : { nodes: [], meta: {} };
 }
 
-function replaceDocumentNode(document: IndexJson, node: IndexNode): void {
-  const nodeKey = keyOf(node.path);
+function replaceDocumentNode(document: IndexJson, conflictPath: string, node: IndexNode | null): void {
+  const nodeKey = keyOf(conflictPath);
   const nodes = (document.nodes || []).filter((entry) => keyOf(entry.path) !== nodeKey);
-  nodes.push(JSON.parse(JSON.stringify(node)) as IndexNode);
+  if (node) nodes.push(JSON.parse(JSON.stringify(node)) as IndexNode);
   document.nodes = nodes;
+}
+
+function nodeAtPath(document: IndexJson | null, nodePath: string): IndexNode | null {
+  if (!document) return null;
+  return document.nodes?.find((node) => keyOf(node.path) === keyOf(nodePath)) ?? null;
 }
 
 function readIndexDiskSnapshot(index: IndexStore): IndexJson | null {
@@ -478,11 +483,18 @@ export class IndexSyncCoordinator {
           : { status: 'not-found', reason: 'conflict-not-found' };
       }
 
-      const isSupported = (conflict: MergeConflict): boolean =>
-        (conflict.type === 'modify-modify' || conflict.type === 'create-create')
-        && !conflict.destination
-        && conflict.local?.type === 'file'
-        && conflict.remote?.type === 'file';
+      const isSupported = (conflict: MergeConflict): boolean => {
+        if ((conflict.type === 'modify-modify' || conflict.type === 'create-create')
+          && !conflict.destination && conflict.local?.type === 'file' && conflict.remote?.type === 'file') return true;
+        if (conflict.type !== 'delete-modify' || conflict.destination) return false;
+        const baseNode = nodeAtPath(base, conflict.path);
+        const survivingNode = conflict.local ?? conflict.remote;
+        return baseNode?.type === 'file'
+          && typeof baseNode.fileId === 'string'
+          && baseNode.fileId.length > 0
+          && survivingNode?.type === 'file'
+          && survivingNode.fileId === baseNode.fileId;
+      };
       if (!isSupported(requested)) {
         return { status: 'unsupported', reason: 'unsupported-conflict' };
       }
@@ -498,11 +510,11 @@ export class IndexSyncCoordinator {
           return { status: 'stale', reason: 'local-changed' };
         }
         const selected = pending.choice === 'keep-local' ? conflict.local : conflict.remote;
-        if (!selected) {
+        if (!selected && conflict.type !== 'delete-modify') {
           return { status: 'unsupported', reason: 'unsupported-conflict' };
         }
-        replaceDocumentNode(localWorking, selected);
-        replaceDocumentNode(remoteWorking, selected);
+        replaceDocumentNode(localWorking, conflict.path, selected);
+        replaceDocumentNode(remoteWorking, conflict.path, selected);
       }
 
       const recomputed = mergeIndex(base, localWorking, remoteWorking);
@@ -834,8 +846,8 @@ function buildMergeConflictReviewItems(
     path: conflict.path,
     kind: 'meta',
     type: conflict.type,
-    local: { present: conflict.local !== null && conflict.local !== undefined },
-    remote: { present: conflict.remote !== null && conflict.remote !== undefined },
+    local: { present: conflict.localPresent },
+    remote: { present: conflict.remotePresent },
   }));
   return [...nodeItems, ...metaItems].sort((left, right) => keyOf(left.path).localeCompare(keyOf(right.path)));
 }

@@ -4,7 +4,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mergeIndex } = require('../src/index-store/merge');
+const { mergeIndex, validateIndexTree } = require('../src/index-store/merge');
 const { indexDocumentFingerprint } = require('../src/index-store/version');
 
 function fileNode(path, overrides = {}) {
@@ -41,6 +41,67 @@ function blockedOutcome(outcome) {
   assert.equal('document' in outcome, false);
   return outcome;
 }
+
+test('mergeIndex bloqueia paths duplicados apos normalizacao', () => {
+  const invalid = doc([fileNode('/Docs/a.txt'), fileNode('/docs/a.txt', { fileId: 'file-2' })]);
+  const outcome = blockedOutcome(mergeIndex(doc([]), invalid, doc([])));
+  assert.ok(outcome.conflicts.some((conflict) => conflict.type === 'invalid-tree' && conflict.reason === 'duplicate-path'));
+});
+
+test('mergeIndex bloqueia fileId duplicado em paths diferentes', () => {
+  const invalid = doc([fileNode('/a.txt'), fileNode('/b.txt')]);
+  const outcome = blockedOutcome(mergeIndex(doc([]), invalid, doc([])));
+  assert.ok(outcome.conflicts.some((conflict) => conflict.type === 'invalid-tree' && conflict.reason === 'duplicate-file-id'));
+});
+
+test('mergeIndex bloqueia filho cujo pai materializado e arquivo', () => {
+  const invalid = doc([fileNode('/a'), fileNode('/a/b.txt', { fileId: 'file-2' })]);
+  const outcome = blockedOutcome(mergeIndex(doc([]), invalid, doc([])));
+  assert.ok(outcome.conflicts.some((conflict) => conflict.type === 'invalid-tree' && conflict.reason === 'file-parent'));
+});
+
+test('mergeIndex bloqueia paths nao canonicos e traversal', () => {
+  const invalid = doc([fileNode('/safe/../escape.txt')]);
+  const outcome = blockedOutcome(mergeIndex(doc([]), invalid, doc([])));
+  assert.ok(outcome.conflicts.some((conflict) => conflict.type === 'invalid-tree' && conflict.reason === 'invalid-path'));
+});
+
+test('validateIndexTree rejeita path vazio, relativo, raiz de arquivo e segmentos nao canonicos', () => {
+  const invalidPaths = ['', 'relative.txt', '/', '/a//b.txt', '/a/'];
+  for (const invalidPath of invalidPaths) {
+    const node = fileNode(invalidPath);
+    assert.ok(validateIndexTree(doc([node])).some((issue) => issue.reason === 'invalid-path'));
+  }
+});
+
+test('mergeIndex aceita diretórios pais implicitos e raiz sintetica', () => {
+  const valid = doc([dirNode('/'), fileNode('/a/b.txt')]);
+  const outcome = mergeIndex(doc([]), valid, valid);
+  assert.equal(outcome.status, 'ready');
+  assert.deepEqual(pathsOf(outcome.document), ['/a/b.txt']);
+});
+
+test('mergeIndex identifica qual snapshot contem a arvore invalida', () => {
+  const valid = doc([]);
+  const invalid = doc([fileNode('/safe/../escape.txt')]);
+  for (const [source, base, local, remote] of [
+    ['base', invalid, valid, valid],
+    ['local', valid, invalid, valid],
+    ['remote', valid, valid, invalid],
+  ]) {
+    const outcome = blockedOutcome(mergeIndex(base, local, remote));
+    assert.ok(outcome.conflicts.some((conflict) => conflict.type === 'invalid-tree' && conflict.source === source));
+  }
+});
+
+test('validateIndexTree e pura e reporta todos os problemas estruturais', () => {
+  const invalid = doc([fileNode('/a'), fileNode('/a/b.txt', { fileId: 'file-2' }), fileNode('/c.txt', { fileId: 'file-1' })]);
+  const before = JSON.stringify(invalid);
+  const issues = validateIndexTree(invalid);
+  assert.ok(issues.some((issue) => issue.reason === 'file-parent'));
+  assert.ok(issues.some((issue) => issue.reason === 'duplicate-file-id'));
+  assert.equal(JSON.stringify(invalid), before);
+});
 
 test('mergeIndex sem mudanças dos dois lados mantém o índice e não gera conflito', () => {
   const base = doc([dirNode('/docs'), fileNode('/docs/a.txt')]);
@@ -209,8 +270,12 @@ test('mergeIndex vault alterado dos dois lados bloqueia a união via metaConflit
   assert.equal(outcome.metaConflicts.length, 1);
   assert.equal(outcome.metaConflicts[0].path, '/meta/vault');
   assert.equal(outcome.metaConflicts[0].resolution, 'blocked');
-  assert.equal(outcome.metaConflicts[0].local.salt, 'sal-local');
-  assert.equal(outcome.metaConflicts[0].remote.salt, 'sal-remota');
+  assert.equal(outcome.metaConflicts[0].localPresent, true);
+  assert.equal(outcome.metaConflicts[0].remotePresent, true);
+  assert.equal('local' in outcome.metaConflicts[0], false);
+  assert.equal('remote' in outcome.metaConflicts[0], false);
+  assert.equal(JSON.stringify(outcome.metaConflicts).includes('sal-local'), false);
+  assert.equal(JSON.stringify(outcome.metaConflicts).includes('sal-remota'), false);
 });
 
 test('mergeIndex sync.chats une entradas dos dois lados e mantém o maior lastId', () => {

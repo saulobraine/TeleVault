@@ -326,6 +326,64 @@ test('validação remota da revisão busca o índice mais recente dentro da seç
   assert.equal(cfg.lastBackupMsgId, 41, 'validar não avança checkpoint');
 });
 
+test('delete-modify com identidade preservada aceita a versao remota quando o local deletou', async (t) => {
+  const base = { nodes: [node('/a.txt', { fileId: 'stable-1', size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [], rev: 2, meta: {} };
+  const remote = { nodes: [node('/a.txt', { fileId: 'stable-1', size: 30 })], rev: 3, meta: {} };
+  const { index, cfg, coordinator } = await setup(t, { base, local, flag: '1' });
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), false);
+  const review = coordinator.mergeReviewStatus();
+  coordinator.deps.getTg = () => ({ peer: { id: 1 }, findLatestIndex: async () => ({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }) });
+  assert.deepEqual(await coordinator.resolveLatestMergeConflict(review.id, '/a.txt', 'accept-remote'), { status: 'resolved', remaining: [] });
+  assert.equal(index.get('/a.txt').fileId, 'stable-1');
+  assert.equal(index.get('/a.txt').size, 30);
+  assert.equal(cfg.lastBackupMsgId, 42);
+});
+
+test('delete-modify com identidade preservada mantem a versao local quando o remoto deletou', async (t) => {
+  const base = { nodes: [node('/a.txt', { fileId: 'stable-1', size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [node('/a.txt', { fileId: 'stable-1', size: 20 })], rev: 2, meta: {} };
+  const remote = { nodes: [], rev: 3, meta: {} };
+  const { index, cfg, coordinator } = await setup(t, { base, local, flag: '1' });
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), false);
+  const review = coordinator.mergeReviewStatus();
+  coordinator.deps.getTg = () => ({ peer: { id: 1 }, findLatestIndex: async () => ({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }) });
+  assert.deepEqual(await coordinator.resolveLatestMergeConflict(review.id, '/a.txt', 'keep-local'), { status: 'resolved', remaining: [] });
+  assert.equal(index.get('/a.txt').fileId, 'stable-1');
+  assert.equal(index.get('/a.txt').size, 20);
+  assert.equal(cfg.lastBackupMsgId, 42);
+});
+
+test('repetir resolucao ja confirmada nao duplica mutacao nem checkpoint', async (t) => {
+  const base = { nodes: [node('/a.txt', { size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [node('/a.txt', { size: 20 })], rev: 2, meta: {} };
+  const remote = { nodes: [node('/a.txt', { size: 30 })], rev: 3, meta: {} };
+  const { index, cfg, saved, coordinator } = await setup(t, { base, local, flag: '1' });
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), false);
+  const review = coordinator.mergeReviewStatus();
+  coordinator.deps.getTg = () => ({ peer: { id: 1 }, findLatestIndex: async () => ({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }) });
+  assert.deepEqual(await coordinator.resolveLatestMergeConflict(review.id, '/a.txt', 'keep-local'), { status: 'resolved', remaining: [] });
+  const savedAfterCommit = saved.length;
+  const repeated = await coordinator.resolveLatestMergeConflict(review.id, '/a.txt', 'keep-local');
+  assert.deepEqual(repeated, { status: 'stale', reason: 'review-missing' });
+  assert.equal(index.get('/a.txt').size, 20);
+  assert.equal(cfg.lastBackupMsgId, 42);
+  assert.equal(saved.length, savedAfterCommit);
+});
+
+test('delete-modify sem fileId estavel permanece bloqueado sem mutacao', async (t) => {
+  const base = { nodes: [node('/a.txt', { size: 10 })], rev: 1, meta: {} };
+  const local = { nodes: [], rev: 2, meta: {} };
+  const remote = { nodes: [node('/a.txt', { size: 30 })], rev: 3, meta: {} };
+  const { index, cfg, coordinator } = await setup(t, { base, local, flag: '1' });
+  assert.equal(coordinator.applyRemote({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }), false);
+  const review = coordinator.mergeReviewStatus();
+  coordinator.deps.getTg = () => ({ peer: { id: 1 }, findLatestIndex: async () => ({ msgId: 42, data: doc(remote.nodes, remote.rev, remote.meta) }) });
+  assert.deepEqual(await coordinator.resolveLatestMergeConflict(review.id, '/a.txt', 'accept-remote'), { status: 'unsupported', reason: 'unsupported-conflict' });
+  assert.equal(index.get('/a.txt'), null);
+  assert.equal(cfg.lastBackupMsgId, 41);
+});
+
 test('resolução individual acumula escolhas, recalcula merge e só persiste quando não restam conflitos', async (t) => {
   const base = { nodes: [node('/a.txt', { size: 10 }), node('/b.txt', { size: 10 })], rev: 1, meta: {} };
   const local = { nodes: [node('/a.txt', { size: 20 }), node('/b.txt', { size: 20 })], rev: 2, meta: {} };
