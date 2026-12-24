@@ -28,6 +28,9 @@ apps/android/local.properties
 # buildSrc (N2): caches/classes do build de credenciais não entram no repo
 apps/android/buildSrc/.gradle/
 apps/android/buildSrc/build/
+# P2 do Verdict (Fase 1): caches do compilador Kotlin apareciam como não rastreados
+apps/android/.kotlin/
+apps/android/buildSrc/.kotlin/
 .asar_ref/
 
 # capturas de paridade visual (geradas por npm run visual)
