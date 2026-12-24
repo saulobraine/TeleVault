@@ -20,7 +20,7 @@
 - [x] Hardening do review (SafeName/path traversal, drawer, move/undo, a11y)
 - [x] Android CI (`.github/workflows/android.yml`) — PR #232 mergeado
 - [x] 121 testes unitários verdes, `assembleDebug` OK
-- [ ] **Em andamento:** Fase 1 (fluxo real TDLib + credenciais) pelo Android-Builder
+- [x] **Fase 1 (fluxo real TDLib + credenciais)** — itens 1.1–1.7 concluídos; 1.8 (aparelho com credenciais reais) depende do usuário
 
 Fontes de verdade:
 `docs/PLANO-APP-ANDROID-ATUALIZADO.md`, `docs/implementacao-ui-android.md`,
@@ -35,17 +35,17 @@ referência), `apps/android/app/src/main/java` (código atual).
 **Critério de saída:** login real por telefone/código/2FA (e QR) no aparelho,
 sessão persistida, logout funcional, modo demo intacto sem credenciais.
 
-- [ ] 1.1 Injeção de credenciais no Gradle: `local.properties` → fallback
+- [x] 1.1 Injeção de credenciais no Gradle: `local.properties` → fallback
       env/`-P` → `BuildConfig` (sem credenciais = 0/"" e modo demo)
-- [ ] 1.2 `local.properties.example` + `docs/android-telegram-credentials.md`
+- [x] 1.2 `local.properties.example` + `docs/android-telegram-credentials.md`
       documentando como configurar (sem commitar segredos)
-- [ ] 1.3 `TDLibTelegramPort` real: init do client, `setTdlibParameters`,
+- [x] 1.3 `TDLibTelegramPort` real: init do client, `setTdlibParameters`,
       carga do `.so` nativo, tratamento de erros
-- [ ] 1.4 Fluxo `sendCode` → `signIn` (código) → 2FA (`checkPassword`)
+- [x] 1.4 Fluxo `sendCode` → `signIn` (código) → 2FA (`checkPassword`)
       → `me` resolvido; estados TDLib mapeados na UI
-- [ ] 1.5 Login por QR real (TDLib `requestQrCodeAuthentication`)
-- [ ] 1.6 Sessão persistida entre aberturas + logout + troca de conta
-- [ ] 1.7 Testes unitários: seleção real/demo, escape de credenciais,
+- [x] 1.5 Login por QR real (TDLib `requestQrCodeAuthentication`)
+- [x] 1.6 Sessão persistida entre aberturas + logout + troca de conta
+- [x] 1.7 Testes unitários: seleção real/demo, escape de credenciais,
       mapeamento de estados de auth
 - [ ] 1.8 Validação em aparelho com credenciais reais (passo do usuário)
 
@@ -189,3 +189,18 @@ testes, release assinado opcional, documentação atualizada.
    marcados como bloqueados por passo do usuário — o restante segue em modo
    demo/fakes.
 5. Este plano é atualizado (checkbox) a cada ciclo do loop de 2 min.
+
+## Regra de qualidade — aprovação obrigatória de QA
+
+Nenhuma mudança é mergeada sem **aprovação explícita de QA** registrada no ciclo:
+
+1. **QA & Testes (Vektor):** valida build + suíte unitária (contagem, 0 falhas, lacunas).
+2. **QA E2E (Sentinel):** valida no emulador/aparelho quando houver UI, navegação,
+   permissões, SAF, sync ou qualquer comportamento observável (com prints/evidência).
+3. **QA Homologação (Verdict):** confere critérios de aceite (DoD) da fase/item e emite
+   o veredito final de homologação.
+
+Só depois do parecer favorável dos QAs aplicáveis o **GitHub Manager (GitOps)** faz
+merge. Falha de QA ou pendência bloqueante volta para o Android-Builder e repassa pelo
+mesmo gate. O loop de 2 min deve verificar se existe aprovação de QA antes de autorizar
+qualquer merge.

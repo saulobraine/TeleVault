@@ -2,6 +2,10 @@ package com.televault.ui.navigation
 
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.launch
+import com.televault.telegram.TelegramPortFactory
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -108,6 +112,9 @@ fun TeleVaultNavHost(
     startRoute: String = TeleVaultRoute.Login.route,
     navController: NavHostController = rememberNavController(),
 ) {
+    // M3: escopo do NavHost (não do destino) para o logout sobreviver à
+    // navegação de volta ao Login.
+    val hostScope = rememberCoroutineScope()
     NavHost(navController = navController, startDestination = startRoute) {
 
         composable(TeleVaultRoute.Login.route) {
@@ -193,12 +200,26 @@ fun TeleVaultNavHost(
         }
 
         composable(TeleVaultRoute.Settings.route) {
+            val context = LocalContext.current
             SettingsScreen(
                 onNavigate = { route -> navController.navigateTopLevel(route) },
                 onOpenLogs = { navController.navigate(TeleVaultRoute.Logs.route) },
                 onLockVault = {
                     navController.navigate(TeleVaultRoute.Vault.route) {
                         popUpTo(0) { inclusive = true }
+                    }
+                },
+                onLogout = {
+                    // Fase 1/B1/A3: logout real — fecha o client TDLib, invalida
+                    // o cache da factory (próximo login cria client novo), bloqueia
+                    // o cofre local e só então volta ao Login. Escopo do NavHost.
+                    hostScope.launch {
+                        runCatching { TelegramPortFactory.create(context)?.logOut() }
+                        TelegramPortFactory.invalidate()
+                        com.televault.vault.VaultSessionRegistry.lockAndClear()
+                        navController.navigate(TeleVaultRoute.Login.route) {
+                            popUpTo(0) { inclusive = true }
+                        }
                     }
                 },
             )

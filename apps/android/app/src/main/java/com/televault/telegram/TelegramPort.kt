@@ -347,6 +347,17 @@ data class UploadStats(
     val partsMs: Long = 0
 )
 
+/**
+ * Resultado do pedido de login por QR (TDLib `requestQrCodeAuthentication`).
+ * O link `tg://login?token=...` é renderizado como QR; a confirmação no
+ * outro aparelho leva o estado a `Ready` (ver `awaitQrAuthorization`).
+ */
+sealed interface QrLoginResult {
+    data class Pending(val link: String) : QrLoginResult
+    data object Unsupported : QrLoginResult
+    data class Error(val code: String, val message: String) : QrLoginResult
+}
+
 // ============================================================================
 // Main Interface — TelegramPort
 // ============================================================================
@@ -539,6 +550,43 @@ interface TelegramPort {
      * Gracefully closes the connection.
      */
     suspend fun disconnect()
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // QR login / logout (Fase 1 do plano)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Inicia o login por QR Code (TDLib `RequestQrCodeAuthentication`) e
+     * devolve o link a renderizar. Backends sem suporte (demo) devolvem
+     * [QrLoginResult.Unsupported].
+     */
+    suspend fun requestQrLogin(): QrLoginResult = QrLoginResult.Unsupported
+
+    /**
+     * Aguarda a confirmação do QR em outro aparelho (`AuthorizationStateReady`).
+     * @return true se autorizou dentro de [timeoutMs].
+     */
+    suspend fun awaitQrAuthorization(timeoutMs: Long = 180_000L): Boolean = false
+
+    /**
+     * A1: variante que também recebe cada link novo emitido pelo TDLib
+     * (~30s) para a UI re-renderizar o QR. Backends simples podem ignorar o
+     * callback — o default delega para [awaitQrAuthorization].
+     */
+    suspend fun awaitQrAuthorization(timeoutMs: Long, onLink: (String) -> Unit): Boolean =
+        awaitQrAuthorization(timeoutMs)
+
+    /**
+     * Encerra a sessão Telegram (TDLib `LogOut`): o cliente volta para
+     * `WaitPhoneNumber` e permite trocar de conta. No demo é no-op.
+     */
+    suspend fun logOut() {}
+
+    /**
+     * B1: false depois que o cliente foi fechado (logout) — a factory precisa
+     * descartar esta instância e criar outra no próximo login.
+     */
+    fun isAlive(): Boolean = true
 
     /**
      * Current connection state.

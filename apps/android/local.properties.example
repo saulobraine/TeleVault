@@ -1,0 +1,14 @@
+# Copie este arquivo para `apps/android/local.properties` (que é gitignored)
+# e preencha o caminho do SDK + credenciais do Telegram.
+#
+# ATENÇÃO: nunca commite `local.properties` — ele guarda o api_hash.
+sdk.dir=/caminho/para/Android/Sdk
+
+# Credenciais do Telegram (https://my.telegram.org → API development tools).
+# Sem estas duas linhas o app roda em MODO DEMO (nenhuma rede, nenhum TDLib).
+# Precedência na leitura pelo Gradle (app/build.gradle.kts):
+#   1) -PtelegramApiId=... -PtelegramApiHash=...
+#   2) variáveis de ambiente TELEGRAM_API_ID / TELEGRAM_API_HASH
+#   3) este arquivo (TELEGRAM_API_ID / TELEGRAM_API_HASH)
+TELEGRAM_API_ID=123456
+TELEGRAM_API_HASH=abcdef1234567890abcdef1234567890abcdef12

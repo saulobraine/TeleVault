@@ -36,10 +36,7 @@ class VaultViewModel(
         msg
     }.getOrElse { e -> _state.update { it.copy(busy = false, error = e.message) }; null }
 
-    private fun detachSession() {
-        VaultSessionRegistry.current?.lock()
-        VaultSessionRegistry.current = null
-    }
+    private fun detachSession() = VaultSessionRegistry.lockAndClear()
 
     enum class Status { NoVault, Locked, Unlocked }
 

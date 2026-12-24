@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -6,6 +8,36 @@ plugins {
     alias(libs.plugins.kotlin.kapt)
     alias(libs.plugins.hilt)
 }
+
+// ============================================================================
+// Credenciais Telegram (api_id/api_hash) — NUNCA commitadas
+//
+// Precedência: -P (linha de comando) > variável de ambiente > local.properties
+//   ./gradlew :app:assembleDebug -PtelegramApiId=123 -PtelegramApiHash=abc
+//   TELEGRAM_API_ID=123 TELEGRAM_API_HASH=abc ./gradlew :app:assembleDebug
+//   local.properties: TELEGRAM_API_ID=123 / TELEGRAM_API_HASH=abc
+//
+// Sem credenciais válidas os campos ficam 0 / "" e o app roda em modo demo
+// (TelegramPortFactory → null).
+// ============================================================================
+
+// O escape do literal e a validação do id vivem em buildSrc/TelegramCreds.kt,
+// com testes JVM próprios (buildSrc/src/test) — M4 do review.
+
+val localProps: Properties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { props -> load(props) }
+}
+
+fun telegramCredential(propertyKey: String, envKey: String): String = TelegramCreds.firstNonBlank(
+    providers.gradleProperty(propertyKey).orNull,
+    providers.environmentVariable(envKey).orNull,
+    localProps.getProperty(envKey),
+)
+
+val telegramApiId: Int = TelegramCreds.resolveApiId(telegramCredential("telegramApiId", "TELEGRAM_API_ID"))
+val telegramApiHash: String =
+    if (telegramApiId > 0) telegramCredential("telegramApiHash", "TELEGRAM_API_HASH") else ""
 
 android {
     namespace = "com.televault.app"
@@ -19,9 +51,14 @@ android {
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // BuildConfig fields for API credentials (set via local.properties or CI)
-        buildConfigField("int", "TELEGRAM_API_ID", "0")
-        buildConfigField("String", "TELEGRAM_API_HASH", "\"\"")
+        // Credenciais do Telegram injetadas do -P / ambiente / local.properties
+        // (ver bloco no topo). Sem credenciais → 0 / "" (modo demo).
+        buildConfigField("int", "TELEGRAM_API_ID", telegramApiId.toString())
+        buildConfigField(
+            "String",
+            "TELEGRAM_API_HASH",
+            "\"${TelegramCreds.escapeForBuildConfigLiteral(telegramApiHash)}\"",
+        )
 
         // Java 17 for Hilt
         javaCompileOptions {
