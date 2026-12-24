@@ -9,7 +9,6 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..');
 const RENDERER = path.join(ROOT, 'renderer');
@@ -100,7 +99,7 @@ function installFakeApi(state) {
       { name: 'backup.zip', path: '/backup.zip', type: 'file', size: 188_743_680, mtime: Date.now() },
     ],
   };
-  window.api = {
+  const base = {
     estado: async () => ({ ok: true, data: state }),
     opcoes: async () => ({
       ok: true,
@@ -124,19 +123,24 @@ function installFakeApi(state) {
     aoErro: () => {},
     aoIntegridade: () => {},
     aoAvisoPerfilAntigo: () => {},
+    aoAbrirArquivoNoTeleVault: () => {},
     rendererStartupReady: () => {},
   };
   // Anything the views call that we did not stub resolves to an empty success,
-  // so a missing stub cannot crash a screen.
-  return new Proxy(window.api, {
+  // so a missing stub cannot crash a screen. Handlers ao* registram callback e
+  // por contrato devolvem undefined (sincrono), nao Promise.
+  window.api = new Proxy(base, {
     get(target, prop) {
       if (prop in target) return target[prop];
+      if (typeof prop === 'string' && /^ao[A-Z]/.test(prop)) return () => {};
       return async () => ({ ok: true, data: null });
     },
   });
+  return window.api;
 }
 
 async function main() {
+  const { chromium } = require('playwright');
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const browser = await chromium.launch();
   // The Stitch designs are 2560px wide. Capturing at the same width is the only
@@ -212,7 +216,11 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('Falha na captura visual:', err);
-  process.exit(2);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('Falha na captura visual:', err);
+    process.exit(2);
+  });
+}
+
+module.exports = { installFakeApi };

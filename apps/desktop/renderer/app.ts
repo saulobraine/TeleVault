@@ -165,6 +165,8 @@ class TeleVaultApp {
     this._dom.byId('btnWinClose')!.onclick = () => this._ipc.raw.winClose();
   }
 
+  private _navBeforeProfilePopover: HTMLElement | null = null;
+
   private _bindProfilePopover(): void {
     const wrap = this._dom.query('[data-profile-wrap]');
     const trigger = this._dom.query('[data-profile-trigger]');
@@ -172,32 +174,71 @@ class TeleVaultApp {
     if (!wrap || !trigger || !popover) return;
     trigger.addEventListener('click', (event) => {
       event.stopPropagation();
-      const isOpen = popover.classList.toggle('hidden') === false;
-      trigger.setAttribute('aria-expanded', String(isOpen));
+      if (popover.classList.contains('hidden')) {
+        this._openProfilePopover(trigger, popover);
+        return;
+      }
+      this._closeProfilePopover(trigger, popover, true);
     });
     for (const item of this._dom.queryAll('[data-profile-action]', popover)) {
       item.addEventListener('click', () => {
-        popover.classList.add('hidden');
-        trigger.setAttribute('aria-expanded', 'false');
+        this._closeProfilePopover(trigger, popover, true);
         void this._runProfileAction(item.dataset.profileAction || '');
       });
     }
     document.addEventListener('click', (event) => {
-      if (!wrap.contains(event.target as Node)) {
-        popover.classList.add('hidden');
-        trigger.setAttribute('aria-expanded', 'false');
-      }
+      if (wrap.contains(event.target as Node)) return;
+      this._closeProfilePopover(trigger, popover, true);
     });
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
-      popover.classList.add('hidden');
-      trigger.setAttribute('aria-expanded', 'false');
+      this._closeProfilePopover(trigger, popover, true);
     });
+  }
+
+  // N1 (Iris): Opções não é item da sidebar, então o ativo sai da nav
+  // enquanto o popover está aberto e o realce vai para o gatilho do perfil.
+  private _openProfilePopover(trigger: HTMLElement, popover: HTMLElement): void {
+    this._navBeforeProfilePopover = this._activeNav();
+    this._clearNavActive();
+    trigger.classList.add('active');
+    this._setProfilePopoverOpen(trigger, popover, true);
+  }
+
+  private _closeProfilePopover(trigger: HTMLElement, popover: HTMLElement, restoreNav: boolean): void {
+    if (popover.classList.contains('hidden')) return;
+    trigger.classList.remove('active');
+    this._setProfilePopoverOpen(trigger, popover, false);
+    if (restoreNav) this._restoreNavActive();
+    this._navBeforeProfilePopover = null;
+  }
+
+  private _setProfilePopoverOpen(trigger: HTMLElement, popover: HTMLElement, open: boolean): void {
+    popover.classList.toggle('hidden', !open);
+    trigger.setAttribute('aria-expanded', String(open));
+  }
+
+  private _activeNav(): HTMLElement | null {
+    const active = this._dom.queryAll('.nav').filter((btn) => btn.classList.contains('active'));
+    return active[0] || null;
+  }
+
+  private _clearNavActive(): void {
+    for (const btn of this._dom.queryAll('.nav')) btn.classList.remove('active');
+  }
+
+  private _restoreNavActive(): void {
+    const previous = this._navBeforeProfilePopover;
+    if (!previous || this._activeNav()) return;
+    previous.classList.add('active');
   }
 
   private async _runProfileAction(action: string): Promise<void> {
     if (action === 'options') {
       // Opções saiu da sidebar: acesso somente pelas configurações do usuário.
+      // Nenhum item da sidebar fica ativo enquanto screenOptions está visível.
+      this._clearNavActive();
+      this._navBeforeProfilePopover = null;
       this._store.setScreen('opcoes');
       this._onScreenActivated('opcoes');
       this._store.showScreen('screenOptions');
