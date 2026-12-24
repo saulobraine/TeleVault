@@ -83,6 +83,20 @@ fun VaultScreen(
     var showRemoveDialog by rememberSaveable { mutableStateOf(false) }
     var showChangePassword by rememberSaveable { mutableStateOf(false) }
 
+    // DIVERGE-2 (Sentinel): o botão Importar precisa de um seletor de arquivo
+    // real (SAF/GetContent) — antes chamava importKey() sem argumento e caía
+    // sempre em "Selecione um arquivo TVKEY1".
+    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val text = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()
+        if (text.isNullOrBlank()) viewModel.importFailed("Não foi possível ler o arquivo selecionado")
+        else viewModel.importKey(text)
+    }
+
     LaunchedEffect(state.successMessage, state.error) {
         val msg = state.successMessage ?: state.error
         if (msg != null) {
@@ -130,7 +144,7 @@ fun VaultScreen(
                     onLock = viewModel::lock,
                     onChangePassword = { showChangePassword = true },
                     onExport = viewModel::exportKey,
-                    onImport = viewModel::importKey,
+                    onImport = { importLauncher.launch("*/*") },
                     onBiometric = viewModel::setBiometric,
                     onRemove = { showRemoveDialog = true },
                 )
@@ -302,7 +316,16 @@ private fun UnlockCard(viewModel: VaultViewModel, state: VaultViewModel.State) {
             if (state.biometricEnabled) {
                 TeleVaultButton(
                     text = "Usar biometria",
-                    onClick = { requestBiometric(context) { viewModel.unlockWithBiometric(keystoreSecretStore(context)) } },
+                    onClick = {
+                        // Sentinel/A1: sem biometria cadastrada, avisa em vez de no-op.
+                        val manager = androidx.biometric.BiometricManager.from(context)
+                        val can = manager.canAuthenticate(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                        if (can != androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS) {
+                            viewModel.importFailed("Biometria não cadastrada neste aparelho — use a senha")
+                        } else {
+                            requestBiometric(context) { viewModel.unlockWithBiometric(keystoreSecretStore(context)) }
+                        }
+                    },
                     variant = ButtonVariant.Outline,
                     fullWidth = true,
                     leadingIcon = Icons.Default.Fingerprint,

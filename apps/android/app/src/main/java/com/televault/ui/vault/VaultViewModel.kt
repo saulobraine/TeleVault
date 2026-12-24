@@ -44,7 +44,12 @@ class VaultViewModel(
         // Fase 2.5/2.7: com biometria ligada, lembra a chave no Android Keystore
         // (cifrada) para o atalho biométrico — a senha continua sendo a fonte.
         if (biometricRemember) {
-            runCatching { secretStoreProvider()?.let { store -> session.rememberMasterKey(store) } }
+            // DIVERGE-1: falha ao gravar o segredo NÃO pode ser engolida —
+            // sem o segredo o atalho biométrico fica mudo; avisa o usuário.
+            val stored = runCatching { secretStoreProvider()?.let { store -> session.rememberMasterKey(store) } }
+            if (stored.isFailure) {
+                _state.update { it.copy(error = "Cofre desbloqueado, mas não foi possível lembrar a chave para biometria") }
+            }
         }
         msg
     }.getOrElse { e -> _state.update { it.copy(busy = false, error = e.message) }; null }
@@ -325,6 +330,11 @@ class VaultViewModel(
                 _state.update { it.copy(error = "Chave lembrada não corresponde a este cofre") }
             }
         }
+    }
+
+    /** DIVERGE-2: arquivo escolhido no seletor não pôde ser lido. */
+    fun importFailed(message: String) {
+        _state.update { it.copy(error = message) }
     }
 
     fun consumeMessage() {

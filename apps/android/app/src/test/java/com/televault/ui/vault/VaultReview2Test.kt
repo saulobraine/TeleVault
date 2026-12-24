@@ -226,4 +226,56 @@ class VaultReview2Test {
         assertEquals("índice intacto após recusa", before, File(tmp.root, "destino/indice.json").readText())
         assertNotEquals(0, dest.index.stats().files)
     }
+
+    // ── DIVERGE-1/2 do Sentinel (E2E Fase 2) ────────────────────────────────
+
+    @Test
+    fun `DIVERGE1 falha ao lembrar a chave nao e engolida silenciosamente`() = runTest {
+        seedVault()
+        val failing = object : com.televault.vault.SecretStore {
+            override fun save(alias: String, value: ByteArray) = throw IllegalStateException("keystore negou o encrypt")
+            override fun load(alias: String): ByteArray? = null
+            override fun clear(alias: String) = Unit
+        }
+        val vm = VaultViewModel(filesDirProvider = { tmp.root }, secretStoreProvider = { failing })
+
+        vm.unlock("senha-mestra-forte")
+        settle { vm.state.value.status == VaultViewModel.Status.Unlocked }
+
+        assertEquals(VaultViewModel.Status.Unlocked, vm.state.value.status)
+        assertTrue(
+            "falha do segredo é avisada ao usuário",
+            vm.state.value.error.orEmpty().contains("biometria"),
+        )
+    }
+
+    @Test
+    fun `DIVERGE1 segredo lembrado no unlock por senha habilita a biometria em Locked`() = runTest {
+        seedVault()
+        val store = InMemorySecretStore()
+        val vm = VaultViewModel(filesDirProvider = { tmp.root }, secretStoreProvider = { store })
+
+        vm.unlock("senha-mestra-forte")
+        settle { vm.state.value.status == VaultViewModel.Status.Unlocked }
+        assertNotNull("segredo gravado no unlock por senha", store.load(VaultSession.REMEMBER_ALIAS))
+        assertNull("sem erro no caminho feliz", vm.state.value.error)
+
+        vm.lock()
+        vm.consumeMessage()
+        vm.unlockWithBiometric(store)
+        settle { vm.state.value.status == VaultViewModel.Status.Unlocked }
+
+        assertEquals("biometria desbloqueia em Locked", VaultViewModel.Status.Unlocked, vm.state.value.status)
+    }
+
+    @Test
+    fun `DIVERGE2 arquivo ilegivel do seletor avisa em vez de silencio`() {
+        val vm = VaultViewModel(filesDirProvider = { tmp.root }, secretStoreProvider = { null })
+        vm.importFailed("Não foi possível ler o arquivo selecionado")
+        assertEquals("Não foi possível ler o arquivo selecionado", vm.state.value.error)
+
+        vm.consumeMessage()
+        vm.importKey("") // sem conteúdo continua explicando o que fazer
+        assertTrue(vm.state.value.error.orEmpty().contains("Selecione um arquivo TVKEY1"))
+    }
 }

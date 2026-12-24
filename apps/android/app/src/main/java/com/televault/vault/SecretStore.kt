@@ -90,17 +90,18 @@ class AndroidKeystoreSecretStore(
     private fun keyOrCreate(): SecretKey {
         (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        // DIVERGE-1 (Sentinel, E2E Fase 2): com a chave ancorada em
+        // setUserAuthenticationRequired(true), o Cipher ENCRYPT lançava
+        // UserNotAuthenticatedException durante o unlock por senha e NADA era
+        // salvo — o atalho biométrico nunca funcionava ("Cofre bloqueado" de
+        // volta). A chave segue no AndroidKeyStore (não exportável, GCM), e o
+        // gate biométrico é aplicado pelo BiometricPrompt ANTES de load().
+        // ponytail: se o requisito virar "blob indecifrável sem biometria",
+        // migrar para chave auth-per-use com CryptoObject no BiometricPrompt.
         val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
-            .setUserAuthenticationRequired(true)
-            .setUserAuthenticationValidityDurationSeconds(AUTH_WINDOW_SECONDS)
-            .setInvalidatedByBiometricEnrollment(true)
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            // API 30+: restringe a autenticação a biometria forte.
-            spec.setUserAuthenticationParameters(AUTH_WINDOW_SECONDS, KeyProperties.AUTH_BIOMETRIC_STRONG)
-        }
         generator.init(spec.build())
         return generator.generateKey()
     }
@@ -109,7 +110,7 @@ class AndroidKeystoreSecretStore(
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
-        /** Janela após o BiometricPrompt em que a chave do Keystore pode ser usada. */
+        /** Validade da autenticação biométrica usada pela UI (documentação). */
         const val AUTH_WINDOW_SECONDS = 30
 
         /** Utilidade de teste: base64 de um blob (nunca do segredo em claro). */
