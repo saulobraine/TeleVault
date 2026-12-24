@@ -108,9 +108,13 @@ fun LoginScreen(
     // Sessão persistida do TDLib: se o cliente já está autorizado (restart),
     // entra direto no cofre. No modo demo (porta nula) é no-op.
     LaunchedEffect(loginViewModel) { loginViewModel.restoreSessionIfAuthorized() }
-    var phone by rememberSaveable { mutableStateOf("") }
-    var code by rememberSaveable { mutableStateOf("") }
-    var password2fa by rememberSaveable { mutableStateOf("") }
+    // M1 (gate Fase 1): credenciais de login nunca em rememberSaveable — o
+    // saved-instance-state vai para o Bundle e e gravado em disco em process
+    // death, persistindo a senha 2FA em texto claro. `remember` morre com o
+    // processo e o usuario redigita (o TDLib so pede 2FA de novo apos login).
+    var phone by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var password2fa by remember { mutableStateOf("") }
     var qrExpanded by rememberSaveable { mutableStateOf(false) }
     var countryDial by rememberSaveable { mutableStateOf("+55") }
     var countryName by rememberSaveable { mutableStateOf("Brasil") }
