@@ -101,10 +101,15 @@ agendamento automático via WorkManager conforme Ajustes.
 - [x] 3.7 Conflitos de sync (download sob demanda, cache LRU, reconexão)
       — `PartCache` LRU com teto em bytes, `MediaFetcher` (cache→port),
       reconexão `port.connect()` antes de escanear. Evidência: `PartCacheTest`.
-- [ ] 3.8 Testes unitários (engine com fakes + TDD) e validação em aparelho
-      — unitários verdes (`:app:testDebugUnitTest` 186 testes / 43 classes /
-      0 falhas; `:app:assembleDebug` OK). Validação em aparelho no modo demo
-      (sem credenciais reais) fica para o QA/Sentinel no emulador.
+- [x] 3.8 Testes unitários (engine com fakes + TDD) e validação em aparelho
+      — Vektor PASS: `:app:testDebugUnitTest` 215 testes / 47 classes / 0 falhas
+      e `:app:assembleDebug` OK no head `34e12da`; Sentinel E2E PASS no
+      emulador-5554 em modo demo (sync na UI, pausar/retomar/cancelar,
+      agendamento refletido nos Ajustes, canais de pasta, persistência da
+      última sync, Drive lendo o índice — sem crash). Gate completo: Watchtower
+      aprovado e Verdict **APROVADO COM RESSALVAS** (0 P0/P1). Ressalva: os
+      casos S5/S7 dependem de conta real do Telegram (credenciais do usuário).
+      Mergeado em `develop` via PR #239.
 
 ## Fase 4 — Transferências reais (upload/download)
 
