@@ -267,6 +267,7 @@ export class SyncRootWatcher {
   private readonly _placeholderRetryMs: number;
   private readonly _recentFileEvents = new Map<string, { at: number; mtimeMs: number; size: number }>();
   private readonly _scanRetryTimers = new Map<string, NodeJS.Timeout>();
+  private readonly _baselineSnapshot = new Set<string>();
   private _started = false;
   private _sessionId = 0;
   private _activeReparseProbes = 0;
@@ -302,7 +303,9 @@ export class SyncRootWatcher {
       return;
     }
     // The initial tree is the placeholder mirror, not new local data: seed,
-    // never emit. Async traversal keeps large trees off the main-thread sync I/O path.
+    // never emit. The traversal is async; per watched directory _watchDir does
+    // exactly one sync readdir right after the watch attaches to snapshot the
+    // baseline, so a file that arrives mid-scan is still classified as a create.
     void this._watchDir(root, 0, false, sessionId);
   }
 
@@ -331,6 +334,7 @@ export class SyncRootWatcher {
     for (const t of this._arrivalTimers.values()) clearTimeout(t);
     this._arrivalTimers.clear();
     this._pairer.clearPending();
+    this._baselineSnapshot.clear();
     this._recentFileEvents.clear();
     // Waiters have not reserved a slot yet; wake them so stopped scans can drain.
     for (const waiter of this._reparseProbeWaiters.splice(0)) waiter.resolve(false);
@@ -405,6 +409,7 @@ export class SyncRootWatcher {
     }
     this._watchers.set(dir, watcher);
     this._depth.set(dir, depth);
+    const baselined = !emitExisting && this._captureDirBaseline(dir);
     let entries: fs.Dirent[];
     try {
       entries = await this._readDir(dir);
@@ -434,8 +439,40 @@ export class SyncRootWatcher {
         if (!this._isSessionActive(sessionId)) return;
         if (stat) await this._emitDiscoveredFile(full, stat, sessionId);
       }
+      // Only entries present in the pre-watch snapshot are baseline. A file
+      // that arrived while the async scan was in flight must stay unknown so
+      // classification reports create instead of change.
+      if (baselined && !this._baselineSnapshot.has(full)) continue;
       this._pairer.seed([full]);
     }
+  }
+
+  /**
+   * Snapshots the directory synchronously right after its watch attaches. The
+   * baseline is captured in the same tick as the watch, before the async scan
+   * can observe a racing arrival, so pre-existing files stay known while new
+   * arrivals are not seeded as baseline. ponytail: one sync readdir per watched
+   * directory at startup; upgrade path is an async baseline with a barrier.
+   */
+  private _captureDirBaseline(dir: string): boolean {
+    const read = this._fs.readdirSync;
+    if (typeof read !== 'function') return false;
+    let entries: fs.Dirent[];
+    try {
+      entries = read(dir, { withFileTypes: true }) as fs.Dirent[];
+    } catch {
+      return false;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) continue;
+      if (entry.isSymbolicLink?.()) continue;
+      const full = path.posix.join(dir, entry.name);
+      const rel = this._rel(full);
+      if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) continue;
+      this._baselineSnapshot.add(full);
+      this._pairer.seed([full]);
+    }
+    return true;
   }
 
   private _readDir(dir: string): Promise<fs.Dirent[]> {
