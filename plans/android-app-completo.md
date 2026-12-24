@@ -20,7 +20,7 @@
 - [x] Hardening do review (SafeName/path traversal, drawer, move/undo, a11y)
 - [x] Android CI (`.github/workflows/android.yml`) — PR #232 mergeado
 - [x] 121 testes unitários verdes, `assembleDebug` OK
-- [x] **Fase 1 (fluxo real TDLib + credenciais)** — itens 1.1–1.7 concluídos; 1.8 (aparelho com credenciais reais) depende do usuário
+- [x] **Fase 1 (fluxo real TDLib + credenciais)** — itens 1.1–1.7 concluídos; 1.8 (aparelho com credenciais reais) depende do usuário. **PR #234 mergeado em `develop` (merge commit `1e230dc`, HEAD `676934b`)** com gate de QA completo: Vektor PASS (155 testes, 0 falhas, 35 classes), Sentinel E2E PASS no emulador, Watchtower OK após o M1, Verdict **APROVADO COM RESSALVAS** (0 P0/P1; ressalva 1.8 = credenciais do usuário; P2 = `.kotlin` no gitignore e `Channel BUFFERED`)
 
 Fontes de verdade:
 `docs/PLANO-APP-ANDROID-ATUALIZADO.md`, `docs/implementacao-ui-android.md`,
