@@ -327,7 +327,9 @@ test('UploadCheckpointStore retoma da ultima parte confirmada apos reiniciar o D
   assert.equal(Buffer.compare(downloaded.body, payload), 0);
 });
 
-test('UploadCheckpointStore faz rollback e remove checkpoint no cancelamento explicito (ECONNABORTED)', async (t) => {
+// Decisao do usuario (auditoria 2026-12): cancelamento NAO apaga partes ja
+// enviadas nem descarta o checkpoint — a retentativa retoma da proxima parte.
+test('UploadCheckpointStore preserva partes e checkpoint no cancelamento explicito (ECONNABORTED)', async (t) => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-cancel-'));
   t.after(async () => { await rmWithRetry(dir); });
 
@@ -399,12 +401,11 @@ test('UploadCheckpointStore faz rollback e remove checkpoint no cancelamento exp
     req.end(payload);
   });
 
+  const deletedIds = [];
   const origDelete = storage.deleteMessages.bind(storage);
-  let deletedResolve;
-  const deletedDone = new Promise((r) => { deletedResolve = r; });
   storage.deleteMessages = async (ids, ref) => {
-    await origDelete(ids, ref);
-    deletedResolve();
+    deletedIds.push(...ids);
+    return origDelete(ids, ref);
   };
 
   await part2Started;
@@ -412,11 +413,18 @@ test('UploadCheckpointStore faz rollback e remove checkpoint no cancelamento exp
   assert.ok(activeId);
   assert.equal(srv.cancelTransfer(activeId), true);
   part2GateResolve();
-  await Promise.all([reqPromise, deletedDone]);
+  await reqPromise;
+  // O cancelamento retorna depois de o handlePut drenar o checkpoint/fila.
+  for (let i = 0; i < 40 && srv.active.size > 0; i++) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
 
-  assert.equal(storage.messages.size, 0, 'partes ja enviadas devem sofrer rollback no cancelamento');
-  assert.equal(await checkpointStore.load(reqPath), null, 'checkpoint deve ser removido no cancelamento');
-  assert.equal(idx.get(reqPath), null);
+  assert.deepEqual(deletedIds, [], 'partes ja enviadas nao sao apagadas no cancelamento');
+  assert.equal(storage.messages.size, 2, 'as 2 partes ja aceitas pelo Telegram continuam la');
+  const kept = await checkpointStore.load(reqPath);
+  assert.ok(kept, 'checkpoint preservado no cancelamento');
+  assert.equal(kept.parts.length, 2, 'checkpoint mantem as 2 partes ja enviadas para retomar da 3a');
+  assert.equal(idx.get(reqPath), null, 'nada foi commitado');
 });
 
 test('UploadCheckpointStore invalida checkpoint e limpa partes antigas quando arquivo local muda', async (t) => {
@@ -660,8 +668,13 @@ test('perda da resposta apos commit preserva partes referenciadas e retry PUT co
 
   const retry = await httpRequest(port, 'PUT', reqPath, payload);
   assert.equal(retry.status, 204);
-  assert.equal(storage.messages.size, 3, 'retry deve substituir mensagens anteriores sem duplicá-las');
   assert.equal(idx.get(reqPath).parts.length, 3);
+  // ITEM 2 (Watchtower A2): as 3 partes da versão anterior continuam no
+  // Telegram até a publicação do índice; só então são apagadas.
+  assert.equal(storage.messages.size, 6, 'retry nao apaga as partes anteriores antes de o indice ser publicado');
+  const published = await srv.confirmIndexPublication();
+  assert.equal(published, 3, 'publicacao confirmada libera as 3 partes anteriores');
+  assert.equal(storage.messages.size, 3, 'apos a publicacao o retry so deixa as mensagens vigentes');
   assert.equal(await checkpointStore.load(reqPath), null);
   const downloaded = await httpRequest(port, 'GET', reqPath);
   assert.equal(downloaded.status, 200);

@@ -264,9 +264,11 @@ test('cancelamentos repetidos no preJournal: journal nao cresce sem teto entre s
     try { await env.handlePut(env.ctx, makeRequest(), response, '/doc.bin'); } catch { /* cancel path */ }
     const loaded = await journal.load();
     const ids = loaded.map((p) => p.msgId).sort((a, b) => a - b);
-    // Ceiling: the 2 live-part intents (deduped by tag across rounds) plus the
-    // one cancelled upload's part from the first round — bounded, never growing.
-    assert.deepEqual(ids, [1, 2, 99], `rodada ${round}: intent deduplicado por tag, sem crescimento (ids=${JSON.stringify(ids)})`);
+    // Ceiling: the 2 live-part intents (deduped by tag across rounds).
+    // Decisao do usuario (auditoria 2026-12): o cancelamento PRESERVA o
+    // progresso — a parte 99 enviada pelo upload cancelado fica no checkpoint
+    // para a retentativa (nao entra mais no journal de orfaos).
+    assert.deepEqual(ids, [1, 2], `rodada ${round}: intent deduplicado por tag, sem crescimento (ids=${JSON.stringify(ids)})`);
   }
   cancelAtCasPoint = false;
   cancelOnNextJournalWrite = false;

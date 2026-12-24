@@ -121,10 +121,14 @@ function buildCommitEnv(t) {
     registerTransferControl() {},
     _tmpInUse: new Set(),
   };
-  return { ctx, handlePut, logs, deletedMsgIds, journal: new OrphanDeleteJournal(checkpointDir) };
+  // ITEM 2 (Watchtower A2): as partes da versão anterior vão para o journal de
+  // PENDÊNCIA de publicação — a varredura de boot não o lê e a deleção só
+  // acontece em DriveServer.confirmIndexPublication().
+  const pendingJournal = new OrphanDeleteJournal(checkpointDir, null, { fileName: 'orphan-deletes-pending.json' });
+  return { ctx, handlePut, logs, deletedMsgIds, journal: new OrphanDeleteJournal(checkpointDir), pendingJournal };
 }
 
-test('commit com journal ENOSPC enfileira as oldParts em memória e o próximo PUT as jornaliza e apaga quando o disco volta', async (t) => {
+test('commit com journal ENOSPC enfileira as oldParts em memória e o próximo PUT as jornaliza na pendência de publicação', async (t) => {
   const env = buildCommitEnv(t);
   journalFull = true;
   const firstResponse = makeResponse();
@@ -135,8 +139,9 @@ test('commit com journal ENOSPC enfileira as oldParts em memória e o próximo P
   const secondResponse = makeResponse();
   await env.handlePut(env.ctx, makeRequest(), secondResponse, '/other.bin');
   assert.equal(secondResponse.status, 201);
-  assert.deepEqual(env.deletedMsgIds, [1], 'disco de volta: o próximo ciclo reaproveita a fila pendente e apaga as oldParts');
-  assert.deepEqual(await env.journal.load(), [], 'após apagar, as oldParts saem do journal');
+  assert.deepEqual(env.deletedMsgIds, [], 'partes antigas só saem do Telegram depois da publicação do índice');
+  assert.deepEqual((await env.pendingJournal.load()).map((part) => part.msgId), [1], 'disco de volta: o próximo ciclo reaproveita a fila pendente e jornaliza as oldParts');
+  assert.deepEqual(await env.journal.load(), [], 'o journal comum (varredura de boot) não recebe parte pendente de publicação');
 });
 
 test('retry após cleanupPutParts jornaliza e apaga as oldParts no mesmo PUT quando o cleanup libera o disco', async (t) => {
@@ -151,19 +156,20 @@ test('retry após cleanupPutParts jornaliza e apaga as oldParts no mesmo PUT qua
     flipOnCleanup = false;
     journalFull = false;
   }
-  assert.deepEqual(env.deletedMsgIds, [1], 'temporários liberados no finally abrem espaço para jornalizar e apagar ainda neste PUT');
-  assert.deepEqual(await env.journal.load(), []);
+  assert.deepEqual((await env.pendingJournal.load()).map((part) => part.msgId), [1], 'temporários liberados no finally abrem espaço para jornalizar a pendência ainda neste PUT');
+  assert.deepEqual(env.deletedMsgIds, [], 'a deleção espera a publicação do índice');
 });
 
-test('commit com journal saudável apaga as oldParts na hora e nada fica enfileirado para o próximo PUT', async (t) => {
+test('commit com journal saudável journaliza as oldParts na pendência e nada fica enfileirado para o próximo PUT', async (t) => {
   const env = buildCommitEnv(t);
   const firstResponse = makeResponse();
   await env.handlePut(env.ctx, makeRequest(), firstResponse, '/doc.bin');
   assert.equal(firstResponse.status, 201);
-  assert.deepEqual(env.deletedMsgIds, [1]);
+  assert.deepEqual(env.deletedMsgIds, [], 'partes antigas não são apagadas no commit');
+  assert.deepEqual((await env.pendingJournal.load()).map((part) => part.msgId), [1], 'pendência de publicação registrada');
   const secondResponse = makeResponse();
   await env.handlePut(env.ctx, makeRequest(), secondResponse, '/other.bin');
   assert.equal(secondResponse.status, 201);
-  assert.deepEqual(env.deletedMsgIds, [1], 'sem pendência, nenhum flush posterior repete o delete');
+  assert.deepEqual(await env.pendingJournal.load(), [{ msgId: 1, size: 7, chat: { type: 'channel', id: 7 }, dono: true }], 'sem pendência nova, o flush posterior não duplica nem apaga');
   assert.deepEqual(await env.journal.load(), []);
 });

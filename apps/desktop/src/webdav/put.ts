@@ -7,10 +7,9 @@ import type { ChatRef, IndexPart } from '../index-store';
 import { indexNodeVersionToken } from '../index-store/version';
 import { validatePutTarget, receiveAndEncryptPut, cleanupPutParts } from './put-receive';
 import { uploadEncryptedParts, acquireUploadSlot, rollbackUploadedParts, createCheckpointStore } from './put-upload';
-import { checkpointPartsToIndexParts } from './upload-checkpoint';
 import { ProgressHeartbeat, resolveProgressHeartbeatMs } from './progress-heartbeat';
-import { deleteOrphanParts } from './orphans';
 import { OrphanDeleteJournal } from './orphan-journal';
+import { journalPendingDeletes, PENDING_DELETE_JOURNAL_FILE } from './publication-deletes';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DriveContext, ErrorLike, IsCancelledFn, PutState, UploadSlot } from './types';
 
@@ -49,18 +48,10 @@ async function discardJournaledPartsBestEffort(ctx: DriveContext, parts: readonl
   }
 }
 
-async function deleteAndDiscardJournaledOrphansBestEffort(ctx: DriveContext, parts: readonly IndexPart[], origin: string): Promise<void> {
-  try {
-    const failedParts = (await deleteOrphanParts(ctx.storage!, ctx.index, ctx.log, [...parts])) ?? [];
-    await discardJournaledPartsBestEffort(ctx, parts, failedParts);
-  } catch (err) {
-    ctx.log(`Não consegui apagar partes órfãs (${origin}):`, errorMessage(err));
-  }
-}
-
 interface QueuedOrphanParts {
   readonly journalDir: string;
   readonly parts: IndexPart[];
+  /** true = headless: journal comum, apagado pelo sweep do chamador depois de publicar. */
   readonly preserve?: boolean;
 }
 
@@ -68,22 +59,17 @@ interface QueuedOrphanParts {
 // and are journaled and deleted on the next PUT cycle or after temp cleanup frees disk.
 const queuedOrphanParts: QueuedOrphanParts[] = [];
 
+// Nada é apagado aqui: partes substituídas ficam no journal até a publicação
+// do índice (pendência) ou até o sweep do chamador headless.
 async function flushQueuedOrphanEntry(ctx: DriveContext, entry: QueuedOrphanParts): Promise<void> {
-  const journal = new OrphanDeleteJournal(entry.journalDir, ctx.log);
+  const journal = entry.preserve
+    ? new OrphanDeleteJournal(entry.journalDir, ctx.log)
+    : new OrphanDeleteJournal(entry.journalDir, ctx.log, { fileName: PENDING_DELETE_JOURNAL_FILE });
   try {
     await journal.record(entry.parts);
   } catch (err) {
     ctx.log('Não consegui jornalizar partes pendentes do commit:', errorMessage(err));
     queuedOrphanParts.push(entry);
-    return;
-  }
-  if (entry.preserve) return;
-  try {
-    const failedParts = (await deleteOrphanParts(ctx.storage!, ctx.index, ctx.log, [...entry.parts])) ?? [];
-    const failedTags = new Set(failedParts.map((part) => partTag(part)));
-    await journal.discard(entry.parts.filter((part) => !failedTags.has(partTag(part))));
-  } catch (err) {
-    ctx.log('Não consegui apagar partes pendentes do commit:', errorMessage(err));
   }
 }
 
@@ -95,7 +81,16 @@ async function flushQueuedOrphanParts(ctx: DriveContext): Promise<void> {
   }
 }
 
+// ITEM 2 (Watchtower A2): as partes da versão anterior NÃO são apagadas aqui.
+// O backup do índice é por timer (engine-ops.runBackupNow): apagar no commit
+// deixaria o índice remoto apontando para mensagens já apagadas se o app cair
+// na janela entre o PUT e a publicação. Elas vão para o journal de pendência de
+// publicação (arquivo separado — a varredura de boot não o lê) e só são
+// apagadas por DriveServer.confirmIndexPublication(), depois de o índice novo
+// estar no canal. O caminho headless (preserveReplacedParts) mantém o journal
+// comum, que o sweep do chamador apaga contra o índice remoto fresco.
 async function handleCommittedOldParts(ctx: DriveContext, oldParts: IndexPart[]): Promise<void> {
+  if (!oldParts.length) return;
   if (ctx.preserveReplacedParts) {
     const preserved = await journalOrphanPartsBestEffort(ctx, oldParts, 'commit-preserved');
     if (!preserved) {
@@ -103,12 +98,14 @@ async function handleCommittedOldParts(ctx: DriveContext, oldParts: IndexPart[])
     }
     return;
   }
-  const journaled = await journalOrphanPartsBestEffort(ctx, oldParts, 'commit');
-  if (!journaled) {
+  const pending = await journalPendingDeletes(ctx, oldParts, 'commit');
+  if (!pending) {
     queuedOrphanParts.push({ journalDir: orphanJournalFor(ctx).journalDir, parts: [...oldParts] });
     return;
   }
-  await deleteAndDiscardJournaledOrphansBestEffort(ctx, oldParts, 'commit');
+  // A testemunha pré-commit (journal comum) cumpriu seu papel: as partes agora
+  // pertencem ao journal de pendência, que a varredura de boot não lê.
+  await discardJournaledPartsBestEffort(ctx, oldParts, []);
 }
 
 // Best-effort intent-to-delete for the parts this PUT is about to replace.
@@ -198,30 +195,14 @@ async function handlePutFailure(
     ctx.log(`[put] falha-preservada path=${reqPath} uploadId=${state.recvAt.id} mediaCommitAmbiguous=${mediaCommitAmbiguous} erro=${err instanceof Error ? err.message : String(err)}`);
     return;
   }
-  const store = createCheckpointStore(ctx);
-  if (state.uploadedParts.length > 0) {
-    const journaled = await journalOrphanPartsBestEffort(ctx, state.uploadedParts, 'cancel-rollback');
-    if (!journaled) {
-      ctx.log('Checkpoint retido após cancelamento: journal de órfãos indisponível (cancel-rollback).');
-      return;
-    }
-    await store.remove(reqPath);
-    await rollbackJournaledPartsBestEffort(ctx, state.uploadedParts, state.ref, 'cancel-rollback', journaled);
-    return;
-  }
-  const stale = await store.load(reqPath);
-  if (!stale || stale.parts.length === 0) {
-    await store.remove(reqPath);
-    return;
-  }
-  const staleParts = checkpointPartsToIndexParts(stale);
-  const journaled = await journalOrphanPartsBestEffort(ctx, staleParts, 'cancel-stale-checkpoint');
-  if (!journaled) {
-    ctx.log('Checkpoint stale retido: journal de órfãos indisponível (cancel-stale-checkpoint).');
-    return;
-  }
-  await store.remove(reqPath);
-  await deleteAndDiscardJournaledOrphansBestEffort(ctx, staleParts, 'cancel-stale-checkpoint');
+  // Decisao do usuario (auditoria 2026-12): partes ja enviadas NAO sao
+  // apagadas. O cancelamento descartava o checkpoint e deletava no Telegram
+  // tudo que ja tinha subido, entao a retentativa reenviava as 10 primeiras
+  // partes de 20. Agora o checkpoint fica intacto (com as partes ja aceitas e
+  // seu randomId) e a proxima tentativa retoma da primeira parte faltante
+  // (put-upload: startIndex = uploadedParts.length). Nada e apagado aqui:
+  // apagar so parte comprovadamente orfa (index.usedTags / varredura).
+  ctx.log(`[put] cancelamento-preserva-progresso path=${reqPath} uploadId=${state.recvAt.id} partes=${state.uploadedParts.length}`);
 }
 
 async function cleanupCasConflict(ctx: DriveContext, reqPath: string, state: PutState): Promise<void> {

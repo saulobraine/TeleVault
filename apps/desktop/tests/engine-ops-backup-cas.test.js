@@ -336,3 +336,47 @@ test('flatline2: mudanca durante o dispatch NAO tem timer novo limpo pelo settle
   engine._backupDeadlineTimer = null;
   engine._backupPendingSince = null;
 });
+
+// P3 (re-review Watchtower): a liberacao das partes antigas (ITEM 2) só pode
+// acontecer quando a publicacao do indice foi CONFIRMADA pela releitura remota.
+async function runBackupWithVerify(verifyResult) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-backup-confirm-'));
+  const calls = { confirm: 0, logs: [] };
+  const engine = {
+    _serial: (fn) => fn(),
+    _backupTimer: null,
+    _backingUp: false,
+    _vaultEpoch: 1,
+    _masterKey: Buffer.alloc(32, 3),
+    dataDir: dir,
+    config: { lastBackupMsgId: 100 },
+    index: { toJSON: () => ({ rev: 4, nodes: [], meta: {} }), revision: () => 4 },
+    tg: {
+      peer: {},
+      async backupIndex() { return 101; },
+      async findLatestIndex() { return verifyResult; },
+    },
+    server: { async confirmIndexPublication() { calls.confirm++; } },
+    async _syncBeforeBackup() { return true; },
+    saveConfig() {},
+    log: (...args) => calls.logs.push(args.join(' ')),
+    syncCoordinator: { writeBase() {}, applyRemote() {} },
+  };
+  try {
+    await runBackupNow(engine);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  return calls;
+}
+
+test('publicacao nao confirmada (verify null) mantem as partes antigas retidas: nao chama confirmIndexPublication', async () => {
+  const calls = await runBackupWithVerify(null);
+  assert.equal(calls.confirm, 0, 'sem releitura remota confirmando o indice, nada e apagado');
+  assert.ok(calls.logs.some((line) => line.includes('Publicação não confirmada')), 'motivo nomeado no log');
+});
+
+test('publicacao confirmada (verify same) libera confirmIndexPublication', async () => {
+  const calls = await runBackupWithVerify({ msgId: 101, same: true });
+  assert.equal(calls.confirm, 1, 'índice relido e confirmado no canal libera a deleção das partes antigas');
+});
