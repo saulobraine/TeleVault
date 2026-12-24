@@ -188,6 +188,9 @@ export class TelegramStorage {
         raw.downloadProfilePhoto(entity, options) as Promise<Buffer | string | undefined>,
       checkAuthorization: () => raw.checkAuthorization(),
       sendCode: (api: { apiId: number; apiHash: string }, phone: string) => raw.sendCode(api, phone),
+      uploadFile: (opts: Record<string, unknown>) => raw.uploadFile(opts as never),
+      getResponseMessage: async (request: unknown, result: unknown, peer: unknown) =>
+        toTgMessage(await raw._getResponseMessage(request as never, result as never, peer as never) as Api.Message),
       sendFile: async (peer: unknown, opts: Record<string, unknown>) => {
         const randomId = opts.randomId;
         if (typeof randomId === 'string') {

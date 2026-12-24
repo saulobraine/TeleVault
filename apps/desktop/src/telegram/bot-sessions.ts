@@ -15,6 +15,8 @@ import brand = require('../brand');
 export type BotTgClient = Pick<TgClient, 'disconnect' | 'getSender' | 'sendFile' | 'invoke'> & {
   session?: { dcId?: number; save?: () => string };
   getInputEntity?: (entity: unknown) => Promise<unknown>;
+  uploadFile: (opts: Record<string, unknown>) => Promise<unknown>;
+  getResponseMessage: (request: unknown, result: unknown, peer: unknown) => Promise<TgMessage>;
 };
 
 export interface BotSessionClient {
@@ -88,6 +90,8 @@ function adaptBotClient(raw: TelegramClient): BotTgClient {
     disconnect: () => raw.disconnect(),
     getInputEntity: (e: unknown) => raw.getInputEntity(e as never),
     invoke: (req: unknown) => raw.invoke(req as Parameters<TelegramClient['invoke']>[0]),
+    uploadFile: (opts: Record<string, unknown>) => raw.uploadFile(opts as never),
+    getResponseMessage: async (request: unknown, result: unknown, peer: unknown) => toTgMessage(await raw._getResponseMessage(request as never, result as never, peer as never) as Api.Message),
     sendFile: async (peer: unknown, opts: Record<string, unknown>) => {
       const randomId = opts.randomId;
       if (typeof randomId === 'string') {
@@ -198,10 +202,7 @@ export class BotSessionManager {
     const channelId = extractChannelId(primaryPeer);
     if (!channelId) return primaryPeer;
 
-    const client = session.client as TgClient & {
-      getInputEntity?: (entity: unknown) => Promise<unknown>;
-      invoke?: (req: unknown) => Promise<{ chats?: unknown[] }>;
-    };
+    const client: BotTgClient = session.client;
     if (typeof client.getInputEntity === 'function') {
       const targets: unknown[] = [`-100${channelId}`, new Api.PeerChannel({ channelId: bigInt(channelId) })];
       for (const target of targets) {

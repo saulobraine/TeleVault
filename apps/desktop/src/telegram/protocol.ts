@@ -170,6 +170,8 @@ export interface TgClient {
   getMessages(peer: unknown, opts: Record<string, unknown>): Promise<TgMessage[]>;
   forwardMessages(peer: unknown, opts: Record<string, unknown>): Promise<TgMessage[]>;
   downloadMedia(msg: unknown, opts: Record<string, unknown>): Promise<Buffer>;
+  uploadFile(opts: Record<string, unknown>): Promise<unknown>;
+  getResponseMessage(request: unknown, result: unknown, peer: unknown): Promise<TgMessage>;
   getSender(dcId?: number): Promise<TgSender>;
   iterDialogs(opts?: IterDialogsOptions): AsyncIterable<{ entity: unknown }>;
   iterMessages(peer: unknown, opts?: IterMessagesOptions): AsyncIterable<TgMessage>;
