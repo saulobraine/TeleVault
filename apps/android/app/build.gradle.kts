@@ -142,6 +142,9 @@ dependencies {
     // Serialization
     implementation(libs.kotlinx.serialization.json)
 
+    // QR real (spec 01: QR 280dp via ZXing)
+    implementation(libs.zxing.core)
+
     // Coroutines
     implementation(libs.kotlinx.coroutines.android)
 

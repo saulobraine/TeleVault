@@ -2,6 +2,7 @@ package com.televault.ui.navigation
 
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -38,7 +39,8 @@ sealed interface TeleVaultRoute {
     }
 
     data class DriveFolder(val path: String) : TeleVaultRoute {
-        override val route = "drive?path=${Uri.encode(path)}"
+        // Rota-alvo da spec (deltas §11): drive/folder/{path}.
+        override val route = "drive/folder/${encodeRouteSegment(path)}"
     }
 
     data object Sync : TeleVaultRoute {
@@ -64,18 +66,42 @@ sealed interface TeleVaultRoute {
     data class Preview(
         val msgId: Long,
         val name: String? = null,
-        val mime: String? = null,
         val part: Long = 0,
     ) : TeleVaultRoute {
-        override val route = "preview/$msgId?name=${Uri.encode(name ?: "")}&mime=${Uri.encode(mime ?: "")}&part=$part"
+        // Rota-alvo da spec (deltas §11): preview/{msgId}?part={part}&name={name}.
+        override val route = "preview/$msgId?part=$part&name=${encodeRouteSegment(name ?: "")}"
     }
+}
+
+/**
+ * Encoder de segmento de rota (RFC 3986 unreserved) — mesmo resultado de
+ * `Uri.encode`, mas sem depender de android.net.Uri (testável em JVM pura).
+ */
+internal fun encodeRouteSegment(raw: String): String {
+    val keep = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~"
+    val out = StringBuilder(raw.length)
+    for (byte in raw.toByteArray(Charsets.UTF_8)) {
+        val char = (byte.toInt() and 0xFF).toChar()
+        if (char in keep) {
+            out.append(char)
+            continue
+        }
+        out.append('%')
+        out.append("0123456789ABCDEF"[(byte.toInt() shr 4) and 0x0F])
+        out.append("0123456789ABCDEF"[byte.toInt() and 0x0F])
+    }
+    return out.toString()
 }
 
 /** Top-level destinations reachable from the bottom bar. */
 val TopLevelRoutes = setOf("drive", "sync", "transfers", "audit", "settings")
 
-private const val DRIVE_ROUTE = "drive?path={path}"
-private const val PREVIEW_ROUTE = "preview/{msgId}?name={name}&mime={mime}&part={part}"
+private const val DRIVE_ROUTE = "drive"
+// N4: `%2F` no path foi verificado em aparelho (23/12/2026, emulator-5554):
+// `televault://drive/folder/fotos%2F2026` abre o Drive em `fotos/2026`
+// (breadcrumb Início > fotos > 2026). Navigation 2.8.4 decodifica o arg.
+private const val DRIVE_FOLDER_ROUTE = "drive/folder/{path}"
+private const val PREVIEW_ROUTE = "preview/{msgId}?part={part}&name={name}"
 
 @Composable
 fun TeleVaultNavHost(
@@ -108,40 +134,45 @@ fun TeleVaultNavHost(
             )
         }
 
+        composable(route = DRIVE_ROUTE) {
+            DriveDestination(path = "", navController = navController)
+        }
+
         composable(
-            route = DRIVE_ROUTE,
+            route = DRIVE_FOLDER_ROUTE,
             arguments = listOf(
                 navArgument("path") { type = NavType.StringType; defaultValue = "" },
             ),
         ) { entry ->
             val path = entry.arguments?.getString("path").orEmpty()
-            DriveScreen(
-                initialPath = path,
-                onOpenFolder = { folderPath ->
-                    navController.navigate(TeleVaultRoute.DriveFolder(folderPath).route)
-                },
-                onOpenPreview = { msgId, name, mime ->
-                    navController.navigate(TeleVaultRoute.Preview(msgId, name, mime).route)
-                },
-                onNavigate = { route -> navController.navigateTopLevel(route) },
-            )
+            DriveDestination(path = path, navController = navController)
         }
 
         composable(
             route = PREVIEW_ROUTE,
             arguments = listOf(
                 navArgument("msgId") { type = NavType.LongType; defaultValue = 1L },
-                navArgument("name") { type = NavType.StringType; defaultValue = "" },
-                navArgument("mime") { type = NavType.StringType; defaultValue = "" },
                 navArgument("part") { type = NavType.LongType; defaultValue = 0L },
+                navArgument("name") { type = NavType.StringType; defaultValue = "" },
             ),
         ) { entry ->
+            val msgId = entry.arguments?.getLong("msgId") ?: 1L
+            // N1: take() consome no primeiro bind desta rota (remember por msgId).
+            val previewMime = remember(msgId) { PreviewTypeHandoff.take(msgId) }
             PreviewScreen(
-                msgId = entry.arguments?.getLong("msgId") ?: 1L,
+                msgId = msgId,
+                // N2: nome preservado como veio (título do arquivo, não caminho).
                 name = entry.arguments?.getString("name").orEmpty().ifBlank { null },
-                mime = entry.arguments?.getString("mime").orEmpty().ifBlank { null },
+                // M11: mime vem do handoff em memória, não da URL.
+                mime = previewMime,
                 part = entry.arguments?.getLong("part") ?: 0L,
                 onClose = { navController.popBackStack() },
+                onOpenDrive = {
+                    navController.navigate(TeleVaultRoute.Drive.route) {
+                        popUpTo(DRIVE_ROUTE) { inclusive = false }
+                        launchSingleTop = true
+                    }
+                },
             )
         }
 
@@ -178,18 +209,34 @@ fun TeleVaultNavHost(
 /** Bottom-bar navigation: mantém a raiz (drive) e evita empilhar telas. */
 fun NavHostController.navigateTopLevel(route: String) {
     if (TopLevelRoutes.contains(route)) {
-        val target = if (route == "drive") DRIVE_ROUTE_BASE else route
-        navigate(target) {
+        navigate(route) {
             popUpTo(DRIVE_ROUTE) { saveState = true; inclusive = false }
             launchSingleTop = true
             restoreState = true
         }
-    } else {
-        navigate(route)
+        return
     }
+    navigate(route)
 }
 
-private const val DRIVE_ROUTE_BASE = "drive?path="
+/** Destino do Drive (raiz e pasta) — mesma tela, path inicial diferente. */
+@Composable
+private fun DriveDestination(
+    path: String,
+    navController: NavHostController,
+) {
+    DriveScreen(
+        initialPath = path,
+        onOpenFolder = { folderPath ->
+            navController.navigate(TeleVaultRoute.DriveFolder(folderPath).route)
+        },
+        onOpenPreview = { msgId, name, mime ->
+            PreviewTypeHandoff.put(msgId, mime)
+            navController.navigate(TeleVaultRoute.Preview(msgId, name).route)
+        },
+        onNavigate = { route -> navController.navigateTopLevel(route) },
+    )
+}
 
 // ==========================================================================
 // Deep links
@@ -198,16 +245,29 @@ private const val DRIVE_ROUTE_BASE = "drive?path="
 object TeleVaultDeepLinks {
     const val SCHEME = "televault"
 
-    fun parse(uri: Uri): String? = when (uri.host) {
+    fun parse(uri: Uri): String? = parse(
+        host = uri.host,
+        segments = uri.pathSegments,
+        query = { key -> uri.getQueryParameter(key) },
+    )
+
+    /**
+     * Parser puro (host + segmentos + query) — testável em JVM sem [Uri].
+     * `televault://preview/8841203?part=2&name=a.jpg` → preview/8841203?part=2&name=a.jpg
+     * `televault://drive/folder/fotos%2F2026` → drive/folder/fotos%2F2026
+     */
+    fun parse(host: String?, segments: List<String>, query: (String) -> String?): String? = when (host) {
         "login" -> TeleVaultRoute.Login.route
         "vault" -> TeleVaultRoute.Vault.route
-        "drive" -> TeleVaultRoute.Drive.route
-        "preview" -> uri.pathSegments.firstOrNull()?.toLongOrNull()?.let {
+        "drive" -> parseDrive(segments)
+        "preview" -> segments.firstOrNull()?.toLongOrNull()?.let { msgId ->
             TeleVaultRoute.Preview(
-                msgId = it,
-                name = uri.getQueryParameter("name"),
-                mime = uri.getQueryParameter("mime"),
-                part = (uri.getQueryParameter("part")?.toLongOrNull() ?: 0L).coerceAtLeast(0L),
+                msgId = msgId,
+                // N2: o nome é EXIBIÇÃO — preserva &, +, :, #, ' e unicode. A
+                // fronteira de filesystem sanitiza em materializeDemoFile/
+                // writeDemoFile (SafeName), e a rota já vai URL-encoded.
+                name = query("name"),
+                part = (query("part")?.toLongOrNull() ?: 0L).coerceAtLeast(0L),
             ).route
         }
         "sync" -> TeleVaultRoute.Sync.route
@@ -217,4 +277,47 @@ object TeleVaultDeepLinks {
         "settings" -> TeleVaultRoute.Settings.route
         else -> null
     }
+
+    private fun parseDrive(segments: List<String>): String {
+        if (segments.firstOrNull() != "folder") return TeleVaultRoute.Drive.route
+        val path = segments.drop(1).joinToString("/")
+        if (path.isBlank()) return TeleVaultRoute.Drive.route
+        return TeleVaultRoute.DriveFolder(path).route
+    }
 }
+
+/**
+ * M11 (review): a rota da spec é `preview/{msgId}?part&name` e perdeu o
+ * `mime`. O tipo viaja em memória (handoff do Drive para o Preview) em vez
+ * de sujar a URL — o `msgId` é a chave estável do item aberto.
+ *
+ * N1 (review): LRU de 16 entradas (LinkedHashMap accessOrder) e acesso
+ * sincronizado; `take` consome no primeiro bind da rota para o mapa não
+ * crescer nem vazar mime entre aberturas.
+ */
+object PreviewTypeHandoff {
+
+    private const val MAX_ENTRIES = 16
+
+    private val mimeByMsgId = object : LinkedHashMap<Long, String>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, String>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    fun put(msgId: Long, mime: String?) {
+        if (mime.isNullOrBlank()) return
+        synchronized(mimeByMsgId) { mimeByMsgId[msgId] = mime }
+    }
+
+    /** Lê e remove a entrada (consumo no primeiro bind). */
+    fun take(msgId: Long): String? = synchronized(mimeByMsgId) { mimeByMsgId.remove(msgId) }
+
+    /** Só lê, sem consumir (debug/teste). */
+    fun peek(msgId: Long): String? = synchronized(mimeByMsgId) { mimeByMsgId[msgId] }
+
+    fun clear() = synchronized(mimeByMsgId) { mimeByMsgId.clear() }
+}
+
+/** Deep link do item para "Copiar link" (A4): nome sempre URL-encoded. */
+fun previewDeepLink(msgId: Long, name: String, part: Long = 0): String =
+    "${TeleVaultDeepLinks.SCHEME}://preview/$msgId?part=$part&name=${encodeRouteSegment(name)}"

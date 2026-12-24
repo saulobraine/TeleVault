@@ -39,6 +39,7 @@ import type {
 import { bigIntOf, CHANNEL_TITLE, CHANNEL_MARK, CHANNEL_MISSING_RE, FOLDER_CHANNEL_MARK, SESSION_REVOKED_RE } from './protocol';
 import { ensureNoAutoDelete } from './channel-ttl';
 import { UploadPartCheckpointStore } from './upload-part-checkpoint';
+import type { PartCheckpointKeyProvider } from './part-checkpoint-key';
 
 async function getProfilePhotoDataUrl(client: TgClient): Promise<string | null> {
   if (typeof client.downloadProfilePhoto !== 'function') return null;
@@ -69,12 +70,13 @@ export class TelegramStorage {
   tuning: Tuning;
   onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
   _partCheckpointStore: UploadPartCheckpointStore | null;
+  _partCheckpointKeyProvider: import('./part-checkpoint-key').PartCheckpointKeyProvider | null;
   _botTokens?: string[];
   _bots?: Array<{ id: string; name: string; token: string }>;
   _botPool?: BotPool | null;
   _botSessionManager?: BotSessionManager | null;
 
-  constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, onAutoDeleteWarning }: TelegramStorageOptions) {
+  constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, partCheckpointKeyProvider, onAutoDeleteWarning }: TelegramStorageOptions) {
     this.apiId = Number(apiId);
     this.apiHash = String(apiHash);
     this.log = log || (() => {});
@@ -107,7 +109,9 @@ export class TelegramStorage {
     this._mediaPool = null;
     this.tuning = DEFAULT_TUNING;
     this.onAutoDeleteWarning = onAutoDeleteWarning;
-    this._partCheckpointStore = partCheckpointDir ? new UploadPartCheckpointStore(partCheckpointDir) : null;
+    this._partCheckpointKeyProvider = null;
+    this._partCheckpointStore = null;
+    this.configurePartCheckpoint(partCheckpointDir ?? null, partCheckpointKeyProvider ?? null);
     this._instrumentRpc();
   }
 
@@ -150,9 +154,22 @@ export class TelegramStorage {
     void this._botSessionManager?.disposeAll();
   }
 
-  /** Configures the directory for intra-message upload part checkpoints (>= 10 MiB). */
-  setPartCheckpointDir(dir: string | null): void {
-    this._partCheckpointStore = dir ? new UploadPartCheckpointStore(dir) : null;
+  /**
+   * Configures the authenticated intra-message part checkpoint (>= 10 MiB).
+   * Directory and key provider always travel together: with either missing the
+   * feature is disabled, never half-wired.
+   */
+  configurePartCheckpoint(dir: string | null, keyProvider: PartCheckpointKeyProvider | null): void {
+    if (!dir || !keyProvider) {
+      this._partCheckpointKeyProvider = null;
+      this._partCheckpointStore = null;
+      return;
+    }
+    this._partCheckpointKeyProvider = keyProvider;
+    this._partCheckpointStore = new UploadPartCheckpointStore(dir, {
+      keyProvider,
+      log: (line) => this.log(line),
+    });
   }
 
   /** Instrumenta `client.invoke` (ver {@link instrumentRpc}). */

@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -47,6 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,9 +90,45 @@ fun LogsScreen(
         }
     }
 
+    // FAB "ir ao fim" aparece quando o auto-scroll está desligado ou a lista
+    // não está no fim (deltas §8).
+    val atEnd by remember { androidx.compose.runtime.derivedStateOf { !listState.canScrollForward } }
+    val showJumpToEnd = visible.isNotEmpty() && (!state.autoScroll || !atEnd)
+
     Scaffold(
         containerColor = TeleVaultColors.Background,
         snackbarHost = { SnackbarHost(snackbar) },
+        floatingActionButton = {
+            if (showJumpToEnd) {
+                // M1: círculo 36dp (visual do frame) dentro de alvo de toque 48dp.
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(TeleVaultShapes.Full)
+                        .clickable {
+                            scope.launch {
+                                if (visible.isNotEmpty()) listState.animateScrollToItem(visible.lastIndex)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(TeleVaultShapes.Full)
+                            .background(TeleVaultColors.Tonal3),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Default.ArrowDownward,
+                            contentDescription = "Ir ao fim dos logs",
+                            tint = TeleVaultColors.OnBackground,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        },
         topBar = {
             TeleVaultTopBar(
                 title = "Logs",
@@ -124,12 +163,32 @@ fun LogsScreen(
                 }
             }
 
-            Box(modifier = Modifier.fillMaxWidth().padding(TeleVaultSpacing.ScreenPadding)) {
-                ToggleRow(
-                    title = "Auto",
-                    subtitle = "Rolar para a última entrada",
+            // Linha do Auto-scroll: label 12sp + "Auto" mono 11sp ciano + Switch 44×26 (deltas §8).
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = TeleVaultSpacing.ScreenPadding, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Auto-scroll",
+                    style = TeleVaultTypography.BodySmall,
+                    color = TeleVaultColors.OnBackgroundSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+                Text("Auto", style = TeleVaultTypography.MonoSmall, color = TeleVaultColors.AccentCyan)
+                androidx.compose.material3.Switch(
                     checked = state.autoScroll,
                     onCheckedChange = viewModel::setAutoScroll,
+                    modifier = Modifier.semantics { contentDescription = "Auto-scroll" },
+                    colors = androidx.compose.material3.SwitchDefaults.colors(
+                        checkedThumbColor = TeleVaultColors.Tonal0,
+                        checkedTrackColor = TeleVaultColors.AccentCyan,
+                        uncheckedThumbColor = TeleVaultColors.OnBackgroundSecondary,
+                        uncheckedTrackColor = TeleVaultColors.Tonal4,
+                        uncheckedBorderColor = TeleVaultColors.Outline,
+                    ),
                 )
             }
 
@@ -158,11 +217,25 @@ fun LogsScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = 12.dp,
+                        bottom = 72.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(visible, key = { it.id }) { log ->
-                        LogLine(log)
+                        LogLine(
+                            log = log,
+                            // Uma linha expandida por vez (estado no ViewModel).
+                            expanded = state.selectedId == log.id,
+                            onToggle = { viewModel.select(log.id) },
+                            onCopyMessage = {
+                                clipboard.setText(AnnotatedString(log.message))
+                                scope.launch { snackbar.showSnackbar("Mensagem copiada") }
+                            },
+                        )
                     }
                 }
             }
@@ -171,14 +244,18 @@ fun LogsScreen(
 }
 
 @Composable
-private fun LogLine(log: LogEntry) {
-    var expanded by remember { mutableStateOf(false) }
+private fun LogLine(
+    log: LogEntry,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onCopyMessage: () -> Unit = {},
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(TeleVaultShapes.Small)
             .background(TeleVaultColors.Tonal1)
-            .clickable { expanded = !expanded }
+            .clickable(onClick = onToggle)
             // Alvo de toque 48dp (residual <48dp §30): linhas curtas de log
             // mediam ~26dp; altura minima sem mudar o layout visual aprovado.
             .heightIn(min = 48.dp)
@@ -222,14 +299,35 @@ private fun LogLine(log: LogEntry) {
             )
         }
         if (expanded) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "id " + log.id + " • " + log.tag + " • " + log.thread + " • " + formatTime(log.timestamp),
-                style = TeleVaultTypography.MonoSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            log.stackTrace?.let { stack ->
-                Text(stack, style = TeleVaultTypography.MonoSmall, color = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.height(8.dp))
+            // Bloco expandido: stack: + ctx: mono 11sp sobre #181C23 radius 8 (deltas §8).
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(TeleVaultShapes.Medium)
+                    .background(TeleVaultColors.Tonal1)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "stack: " + (log.stackTrace ?: "${log.tag}::${log.thread} → ${log.level.label()}"),
+                    style = TeleVaultTypography.MonoSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    "ctx: id=${log.id} tag=${log.tag} thread=${log.thread} ts=${formatTime(log.timestamp)}",
+                    style = TeleVaultTypography.MonoSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "Copiar mensagem",
+                    style = TeleVaultTypography.MonoSmall,
+                    color = TeleVaultColors.AccentCyan,
+                    modifier = Modifier
+                        .clickable(onClick = onCopyMessage)
+                        .heightIn(min = 48.dp)
+                        .padding(vertical = 14.dp),
+                )
             }
         }
     }

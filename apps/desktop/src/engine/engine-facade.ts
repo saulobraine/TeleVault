@@ -79,6 +79,7 @@ export class Engine {
   config: EngineConfig;
   saveConfig: (cfg: EngineConfig) => void;
   canRememberKey: boolean;
+  safeStorageProvider?: () => import('./part-checkpoint-wiring').CheckpointSafeStorage | null;
   appVersion: string;
   getWindowMaximized: () => boolean;
   onIntegrityEvent: ((result: IntegrityResult) => void) | null;
@@ -188,6 +189,7 @@ export class Engine {
     this.saveConfig = options.saveConfig || (() => {});
     this._ensureWebdavToken();
     this.canRememberKey = !!options.canRememberKey;
+    this.safeStorageProvider = options.safeStorageProvider;
     this.appVersion = options.appVersion || brand.appVersion;
     this.getWindowMaximized = typeof options.getWindowMaximized === 'function' ? options.getWindowMaximized : () => false;
     this.onIntegrityEvent = typeof options.onIntegrityEvent === 'function' ? options.onIntegrityEvent : null;

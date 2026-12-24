@@ -30,16 +30,17 @@ class AuditPeriodTest {
     private val day = 24 * hour
 
     @Test
-    fun `hoje mantem apenas eventos de hoje`() {
-        val midnight = startOfToday(System.currentTimeMillis())
-        val now = midnight + hour
+    fun `ultimas 24h e uma janela movel de 24 horas`() {
+        // M3 (review): o rótulo "Últimas 24h" agora filtra 24h reais a partir
+        // de `now` (não o dia do calendário).
+        val now = 1_700_000_000_000L
         val events = listOf(
-            event("agora", now),
-            event("meia-noite", midnight),
-            event("ontem", midnight - 1),
+            event("1h", now - hour),
+            event("23h", now - 23 * hour),
+            event("25h", now - 25 * hour),
         )
-        val result = filterEventsByPeriod(events, AuditPeriod.Today, now)
-        assertEquals(listOf("agora", "meia-noite"), result.map { it.id })
+        val result = filterEventsByPeriod(events, AuditPeriod.Last24Hours, now)
+        assertEquals(listOf("1h", "23h"), result.map { it.id })
     }
 
     @Test
@@ -56,6 +57,28 @@ class AuditPeriodTest {
             listOf("recente", "oito-dias"),
             filterEventsByPeriod(events, AuditPeriod.Last30Days, now).map { it.id },
         )
+    }
+
+    @Test
+    fun `ultima hora e janela de sessenta minutos`() {
+        val now = 1_700_000_000_000L
+        val events = listOf(
+            event("dentro", now - 30 * 60_000L),
+            event("fora", now - 90 * 60_000L),
+        )
+        assertEquals(
+            listOf("dentro"),
+            filterEventsByPeriod(events, AuditPeriod.LastHour, now).map { it.id },
+        )
+    }
+
+    @Test
+    fun `opcoes do dropdown de periodo seguem a spec`() {
+        assertEquals(
+            listOf(AuditPeriod.LastHour, AuditPeriod.Last24Hours, AuditPeriod.Last7Days, AuditPeriod.Last30Days),
+            AuditPeriodOptions,
+        )
+        assertEquals("Últimas 24h", AuditPeriod.Last24Hours.label)
     }
 
     @Test

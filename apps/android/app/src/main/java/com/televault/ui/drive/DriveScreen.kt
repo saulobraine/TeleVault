@@ -3,6 +3,7 @@ package com.televault.ui.drive
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Audiotrack
@@ -105,6 +108,16 @@ import com.televault.ui.theme.TeleVaultSpacing
 import com.televault.ui.theme.TeleVaultTypography
 
 /**
+ * A1: flag do drawer derivada do estado real. Fechado por gesto/scrim
+ * (`currentValue == Closed`) sempre zera o pedido de abertura.
+ */
+internal fun syncDrawerRequest(requested: Boolean, currentValue: androidx.compose.material3.DrawerValue): Boolean =
+    if (currentValue == androidx.compose.material3.DrawerValue.Closed) false else requested
+
+/** msgId estável derivado do id do item (mesmo cálculo do preview demo). */
+internal fun driveMsgIdFor(item: DriveItem): Long = (item.id.hashCode().toLong() and 0xffffff) + 1
+
+/**
  * 03 — DriveScreen. Spec: 03-DriveScreen Spec.
  * Árvore lateral, grid/lista, breadcrumbs, busca, seleção e menu contextual.
  */
@@ -120,9 +133,25 @@ fun DriveScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+    val compactLayout = screenWidth < TeleVaultSpacing.BreakpointCompact
     var showNewFolder by rememberSaveable { mutableStateOf(false) }
     var showSort by rememberSaveable { mutableStateOf(false) }
     var pendingDelete by rememberSaveable { mutableStateOf(false) }
+    // Drawer da árvore no compacto (<600dp): acessível pelo ícone de árvore da topbar.
+    var showTreeDrawer by rememberSaveable { mutableStateOf(false) }
+    val drawerState = androidx.compose.material3.rememberDrawerState(
+        androidx.compose.material3.DrawerValue.Closed,
+    )
+    // A1: o pedido de abrir o drawer e o estado real vivem sincronizados —
+    // fechar por gesto/scrim (currentValue == Closed) zera a flag.
+    LaunchedEffect(showTreeDrawer) {
+        if (showTreeDrawer) drawerState.open()
+    }
+    LaunchedEffect(drawerState.currentValue) {
+        showTreeDrawer = syncDrawerRequest(showTreeDrawer, drawerState.currentValue)
+    }
 
     LaunchedEffect(initialPath) {
         if (initialPath != state.path) viewModel.navigateTo(initialPath)
@@ -136,6 +165,47 @@ fun DriveScreen(
 
     val items = remember(state.items, state.query, state.sort) { viewModel.visibleItems() }
 
+    fun copyLink(item: DriveItem) {
+        val msgId = driveMsgIdFor(item)
+        clipboard.setText(
+            androidx.compose.ui.text.AnnotatedString(
+                // A4: name vai URL-encoded (encodeRouteSegment) — `&`, `?`, `#`,
+                // espaço e acento não quebram a query do deep link.
+                com.televault.ui.navigation.previewDeepLink(msgId, item.name),
+            ),
+        )
+        viewModel.showToast("Link copiado: ${item.name}")
+    }
+
+    /** Callbacks do menu contextual completo (8 ações, deltas §4). */
+    fun moveItem(item: DriveItem, targetPath: String) = viewModel.move(item, targetPath)
+    fun newSubfolder(item: DriveItem, name: String) = viewModel.createSubfolder(item, name)
+
+    androidx.compose.material3.ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = compactLayout,
+        drawerContent = {
+            if (compactLayout) {
+                androidx.compose.material3.ModalDrawerSheet(
+                    drawerContainerColor = TeleVaultColors.Tonal1,
+                    modifier = Modifier.width(240.dp),
+                ) {
+                    FolderTree(
+                        rootItems = com.televault.ui.model.DemoData.rootItems,
+                        currentPath = state.path,
+                        expanded = state.expandedFolders,
+                        onToggle = viewModel::toggleFolderExpanded,
+                        onSelect = { name ->
+                            viewModel.navigateTo(name)
+                            showTreeDrawer = false
+                        },
+                        width = 240.dp,
+                        compact = false,
+                    )
+                }
+            }
+        },
+    ) {
     TeleVaultAdaptiveScaffold(
         currentRoute = "drive",
         onNavigate = onNavigate,
@@ -154,6 +224,8 @@ fun DriveScreen(
                 onQuery = viewModel::setQuery,
                 onClearSelection = viewModel::clearSelection,
                 onDelete = { pendingDelete = true },
+                showTree = compactLayout,
+                onOpenTree = { showTreeDrawer = true },
             )
         },
         floatingActionButton = {
@@ -168,7 +240,6 @@ fun DriveScreen(
             }
         },
     ) { padding ->
-        val screenWidth = LocalConfiguration.current.screenWidthDp.dp
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             val expanded = screenWidth >= 840.dp
             val showRail = screenWidth >= 600.dp
@@ -180,7 +251,8 @@ fun DriveScreen(
                         expanded = state.expandedFolders,
                         onToggle = viewModel::toggleFolderExpanded,
                         onSelect = { name -> viewModel.navigateTo(name) },
-                        width = if (expanded) 280.dp else 88.dp,
+                        // Rail medium 72dp (deltas §4); expanded mantem 280dp.
+                        width = if (expanded) 280.dp else 72.dp,
                         compact = !expanded,
                     )
                     androidx.compose.material3.VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -266,6 +338,9 @@ fun DriveScreen(
                                 val file = DemoFileActions.writeDemoFile(context, item.name, item.mimeType)
                                 DemoFileActions.share(context, file, item.mimeType)
                             },
+                            onMoveItem = { item, target -> moveItem(item, target) },
+                            onCopyLinkItem = { item -> copyLink(item) },
+                            onNewSubfolderItem = { item, name -> newSubfolder(item, name) },
                             scrollResetKey = state.path + "|" + state.query + "|" + state.sort,
                         )
 
@@ -294,6 +369,9 @@ fun DriveScreen(
                                 val file = DemoFileActions.writeDemoFile(context, item.name, item.mimeType)
                                 DemoFileActions.share(context, file, item.mimeType)
                             },
+                            onMoveItem = { item, target -> moveItem(item, target) },
+                            onCopyLinkItem = { item -> copyLink(item) },
+                            onNewSubfolderItem = { item, name -> newSubfolder(item, name) },
                             scrollResetKey = state.path + "|" + state.query + "|" + state.sort,
                         )
                     }
@@ -301,6 +379,7 @@ fun DriveScreen(
                 }
             }
         }
+    }
     }
 
     if (showNewFolder) {
@@ -363,6 +442,8 @@ private fun DriveTopBar(
     onQuery: (String) -> Unit,
     onClearSelection: () -> Unit,
     onDelete: () -> Unit,
+    showTree: Boolean,
+    onOpenTree: () -> Unit,
 ) {
     if (state.inSelection) {
         TeleVaultTopBar(
@@ -381,6 +462,12 @@ private fun DriveTopBar(
         subtitle = if (state.isRoot) "Cofre criptografado" else state.path,
         onBack = if (state.isRoot) null else onBack,
         actions = {
+            // Compacto: árvore no drawer (deltas §4 — ícone de árvore na topbar).
+            if (showTree) {
+                IconButton(onClick = onOpenTree) {
+                    Icon(Icons.Default.AccountTree, contentDescription = "Árvore de pastas")
+                }
+            }
             IconButton(onClick = onSearch) { Icon(Icons.Default.Search, contentDescription = "Buscar") }
             IconButton(onClick = onToggleView) {
                 Icon(
@@ -490,34 +577,54 @@ private fun TreeRow(
     onClick: () -> Unit,
     badge: Int? = null,
 ) {
+    val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val labelColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    val background = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent
+    if (compact) {
+        // Rail 72dp: ícone 22dp + label mono abaixo (deltas §4).
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+                .clip(TeleVaultShapes.Small)
+                .background(background)
+                .combinedClickable(onClick = onClick, onLongClick = {})
+                .padding(vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+            Text(
+                text = label,
+                style = TeleVaultTypography.MonoSmall,
+                color = labelColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        return
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(TeleVaultShapes.Small)
-            .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent)
+            .background(background)
             .combinedClickable(onClick = onClick, onLongClick = {})
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Text(
+            text = label,
+            style = TeleVaultTypography.BodyMedium,
+            color = labelColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
-        if (!compact) {
-            Text(
-                text = label,
-                style = TeleVaultTypography.BodyMedium,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (badge != null) {
-                Text(badge.toString(), style = TeleVaultTypography.MonoSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+        if (badge != null) {
+            Text(badge.toString(), style = TeleVaultTypography.MonoSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -537,6 +644,9 @@ private fun DriveGrid(
     onOpenItem: (DriveItem) -> Unit,
     onDownloadItem: (DriveItem) -> Unit,
     onShareItem: (DriveItem) -> Unit,
+    onMoveItem: (DriveItem, String) -> Unit,
+    onCopyLinkItem: (DriveItem) -> Unit,
+    onNewSubfolderItem: (DriveItem, String) -> Unit,
     scrollResetKey: String,
 ) {
     val gridState = rememberLazyGridState()
@@ -570,6 +680,9 @@ private fun DriveGrid(
                 onOpenItem = onOpenItem,
                 onDownloadItem = onDownloadItem,
                 onShareItem = onShareItem,
+                onMoveItem = onMoveItem,
+                onCopyLinkItem = onCopyLinkItem,
+                onNewSubfolderItem = onNewSubfolderItem,
             )
         }
     }
@@ -588,9 +701,14 @@ private fun GridCard(
     onOpenItem: (DriveItem) -> Unit,
     onDownloadItem: (DriveItem) -> Unit,
     onShareItem: (DriveItem) -> Unit,
+    onMoveItem: (DriveItem, String) -> Unit,
+    onCopyLinkItem: (DriveItem) -> Unit,
+    onNewSubfolderItem: (DriveItem, String) -> Unit,
 ) {
     var renameOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
+    var moveOpen by remember { mutableStateOf(false) }
+    var newSubfolderOpen by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .clip(TeleVaultShapes.Medium)
@@ -631,6 +749,9 @@ private fun GridCard(
                     onDownload = { onDownloadItem(item) },
                     onShare = { onShareItem(item) },
                     onRename = { renameOpen = true },
+                    onMove = { moveOpen = true },
+                    onCopyLink = { onCopyLinkItem(item) },
+                    onNewSubfolder = { newSubfolderOpen = true },
                     onInfo = { infoOpen = true },
                     onDelete = { onDelete(item) },
                 )
@@ -656,6 +777,19 @@ private fun GridCard(
     if (infoOpen) {
         ItemInfoDialog(item = item, onDismiss = { infoOpen = false })
     }
+    if (moveOpen) {
+        MoveDialog(item = item, onDismiss = { moveOpen = false }, onMove = { target -> moveOpen = false; onMoveItem(item, target) })
+    }
+    if (newSubfolderOpen) {
+        TextPromptDialog(
+            title = "Nova subpasta",
+            label = "Nome da pasta",
+            initial = "",
+            confirmLabel = "Criar",
+            onDismiss = { newSubfolderOpen = false },
+            onConfirm = { name -> newSubfolderOpen = false; onNewSubfolderItem(item, name) },
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -672,6 +806,9 @@ private fun DriveList(
     onOpenItem: (DriveItem) -> Unit,
     onDownloadItem: (DriveItem) -> Unit,
     onShareItem: (DriveItem) -> Unit,
+    onMoveItem: (DriveItem, String) -> Unit,
+    onCopyLinkItem: (DriveItem) -> Unit,
+    onNewSubfolderItem: (DriveItem, String) -> Unit,
     scrollResetKey: String,
 ) {
     val listState = rememberLazyListState()
@@ -700,6 +837,9 @@ private fun DriveList(
                 onOpenItem = onOpenItem,
                 onDownloadItem = onDownloadItem,
                 onShareItem = onShareItem,
+                onMoveItem = onMoveItem,
+                onCopyLinkItem = onCopyLinkItem,
+                onNewSubfolderItem = onNewSubfolderItem,
             )
         }
     }
@@ -717,9 +857,14 @@ private fun ListRow(
     onOpenItem: (DriveItem) -> Unit,
     onDownloadItem: (DriveItem) -> Unit,
     onShareItem: (DriveItem) -> Unit,
+    onMoveItem: (DriveItem, String) -> Unit,
+    onCopyLinkItem: (DriveItem) -> Unit,
+    onNewSubfolderItem: (DriveItem, String) -> Unit,
 ) {
     var renameOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
+    var moveOpen by remember { mutableStateOf(false) }
+    var newSubfolderOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -746,6 +891,9 @@ private fun ListRow(
             onDownload = { onDownloadItem(item) },
             onShare = { onShareItem(item) },
             onRename = { renameOpen = true },
+            onMove = { moveOpen = true },
+            onCopyLink = { onCopyLinkItem(item) },
+            onNewSubfolder = { newSubfolderOpen = true },
             onInfo = { infoOpen = true },
             onDelete = { onDelete(item) },
         )
@@ -763,8 +911,25 @@ private fun ListRow(
     if (infoOpen) {
         ItemInfoDialog(item = item, onDismiss = { infoOpen = false })
     }
+    if (moveOpen) {
+        MoveDialog(item = item, onDismiss = { moveOpen = false }, onMove = { target -> moveOpen = false; onMoveItem(item, target) })
+    }
+    if (newSubfolderOpen) {
+        TextPromptDialog(
+            title = "Nova subpasta",
+            label = "Nome da pasta",
+            initial = "",
+            confirmLabel = "Criar",
+            onDismiss = { newSubfolderOpen = false },
+            onConfirm = { name -> newSubfolderOpen = false; onNewSubfolderItem(item, name) },
+        )
+    }
 }
 
+/**
+ * Menu contextual completo (deltas §4): Abrir, Renomear, Mover, Compartilhar,
+ * Baixar, Copiar link, Nova subpasta, Apagar (destrutivo #FFB4AB).
+ */
 @Composable
 private fun ItemActionMenu(
     item: DriveItem,
@@ -772,26 +937,84 @@ private fun ItemActionMenu(
     onDownload: () -> Unit,
     onShare: () -> Unit,
     onRename: () -> Unit,
+    onMove: () -> Unit,
+    onCopyLink: () -> Unit,
+    onNewSubfolder: () -> Unit,
     onInfo: () -> Unit,
     onDelete: () -> Unit,
     buttonModifier: Modifier = Modifier,
 ) {
     var open by remember { mutableStateOf(false) }
+    val isFolder = item.kind == DriveKind.Folder
     Box {
         IconButton(onClick = { open = true }, modifier = buttonModifier) {
             Icon(Icons.Default.MoreVert, contentDescription = "Mais opções")
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("Abrir") }, onClick = { open = false; onOpen() })
-            if (item.kind != DriveKind.Folder) {
-                DropdownMenuItem(text = { Text("Baixar") }, onClick = { open = false; onDownload() })
-                DropdownMenuItem(text = { Text("Compartilhar") }, onClick = { open = false; onShare() })
-            }
-            DropdownMenuItem(text = { Text("Renomear") }, onClick = { open = false; onRename() })
-            DropdownMenuItem(text = { Text("Informações") }, onClick = { open = false; onInfo() })
-            DropdownMenuItem(text = { Text("Apagar", color = TeleVaultColors.Error) }, onClick = { open = false; onDelete() })
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            containerColor = TeleVaultColors.Surface,
+            shape = TeleVaultShapes.Medium,
+        ) {
+            MenuItem("Abrir") { open = false; onOpen() }
+            MenuItem("Renomear") { open = false; onRename() }
+            MenuItem("Mover") { open = false; onMove() }
+            if (!isFolder) MenuItem("Compartilhar") { open = false; onShare() }
+            if (!isFolder) MenuItem("Baixar") { open = false; onDownload() }
+            MenuItem("Copiar link") { open = false; onCopyLink() }
+            if (isFolder) MenuItem("Nova subpasta") { open = false; onNewSubfolder() }
+            MenuItem("Apagar", danger = true) { open = false; onDelete() }
         }
     }
+}
+
+@Composable
+private fun MenuItem(label: String, danger: Boolean = false, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = {
+            Text(
+                text = label,
+                style = TeleVaultTypography.BodyMedium,
+                color = if (danger) TeleVaultColors.Error else TeleVaultColors.OnBackground,
+            )
+        },
+        onClick = onClick,
+        modifier = Modifier.heightIn(min = 48.dp),
+    )
+}
+
+/** Dialog de Mover: escolhe a pasta destino entre as pastas raiz do Drive. */
+@Composable
+private fun MoveDialog(item: DriveItem, onDismiss: () -> Unit, onMove: (String) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Mover \"${item.name}\"") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                listOf("" to "Início").plus(
+                    com.televault.ui.model.DemoData.rootItems
+                        .filter { it.kind == DriveKind.Folder }
+                        .map { it.name to it.name },
+                ).forEach { (path, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable { onMove(path) }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Default.Folder, contentDescription = null, tint = TeleVaultColors.AccentCyan, modifier = Modifier.size(20.dp))
+                        Text(label, style = TeleVaultTypography.BodyMedium, color = TeleVaultColors.OnBackground)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        containerColor = TeleVaultColors.Surface,
+        shape = TeleVaultShapes.Medium,
+    )
 }
 
 @Composable
