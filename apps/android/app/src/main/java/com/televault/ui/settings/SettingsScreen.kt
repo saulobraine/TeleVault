@@ -33,6 +33,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +68,25 @@ import kotlin.math.roundToInt
  * 7 seções da spec, na ordem do frame: ARMAZENAMENTO · TRANSFERÊNCIAS ·
  * MINIATURAS · SINCRONIZAÇÃO · PASTAS · SEGURANÇA · SOBRE.
  */
+/**
+ * ViewModel default com o scheduler de sync ligado (Fase 3.4): qualquer
+ * mudança nas opções de sincronização (auto-sync/intervalo/só Wi-Fi/segundo
+ * plano) reagenda o WorkManager na hora.
+ */
+@Composable
+private fun defaultSettingsViewModel(): SettingsViewModel {
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    return viewModel(
+        factory = object : androidx.lifecycle.ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                SettingsViewModel(
+                    onSyncPrefsChanged = { prefs -> com.televault.sync.SyncScheduler.apply(appContext, prefs) },
+                ) as T
+        },
+    )
+}
+
 @Composable
 fun SettingsScreen(
     onNavigate: (String) -> Unit,
@@ -74,13 +94,37 @@ fun SettingsScreen(
     onLockVault: () -> Unit,
     // L1: obrigatório — não herda silenciosamente o "bloquear cofre".
     onLogout: () -> Unit,
-    viewModel: SettingsViewModel = viewModel(),
+    viewModel: SettingsViewModel = defaultSettingsViewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var info by remember { mutableStateOf<Pair<String, String>?>(null) }
     var confirmLogout by remember { mutableStateOf(false) }
+
+    // S8/P2 (Sentinel): POST_NOTIFICATIONS é runtime no Android 13+. Pede ao
+    // ligar Auto-sync/Segundo plano; negada, o sync continua rodando (o SO só
+    // suprime a notificação do foreground service).
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var notificationDenied by remember { mutableStateOf(false) }
+    val notificationLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted -> notificationDenied = !granted }
+    LaunchedEffect(notificationDenied) {
+        if (notificationDenied) {
+            notificationDenied = false
+            snackbar.showSnackbar("Notificações desativadas: o sync roda, mas sem aviso na barra")
+        }
+    }
+    val requestNotificationPermission = request@{
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.POST_NOTIFICATIONS,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (NotificationPermission.shouldRequest(android.os.Build.VERSION.SDK_INT, granted)) {
+            notificationLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     TeleVaultAdaptiveScaffold(
         currentRoute = "settings",
@@ -192,7 +236,10 @@ fun SettingsScreen(
                     ToggleRow(
                         title = "Auto-sync",
                         checked = settings.autoSync,
-                        onCheckedChange = { viewModel.setAutoSync(it) },
+                        onCheckedChange = { enabled ->
+                            viewModel.setAutoSync(enabled)
+                            if (enabled) requestNotificationPermission()
+                        },
                     )
                     PresetDropdownRow(
                         label = "Intervalo",
@@ -210,7 +257,10 @@ fun SettingsScreen(
                         title = "Segundo plano",
                         subtitle = "Bateria otimizada",
                         checked = settings.syncInBackground,
-                        onCheckedChange = { viewModel.setSyncInBackground(it) },
+                        onCheckedChange = { enabled ->
+                            viewModel.setSyncInBackground(enabled)
+                            if (enabled) requestNotificationPermission()
+                        },
                     )
                 }
             }

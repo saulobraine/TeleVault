@@ -73,18 +73,43 @@ chave mestra só em memória; export/import TVKEY1 compatível.
 mídias faltantes, baixa/decifra e atualiza o índice; progresso real 0–100%;
 agendamento automático via WorkManager conforme Ajustes.
 
-- [ ] 3.1 Sync engine real: canais monitorados, listagem remota via
-      `TelegramPort`, detecção de mídias faltantes, gravação no índice TVLT1
-- [ ] 3.2 Progresso real do job (anel 0–100%, eventos/erros), pausar/retomar/cancelar
-- [ ] 3.3 `FolderChannelManager` + `FolderCycleWorker`: canal automático ao
-      criar pasta, pastas vinculadas listadas
-- [ ] 3.4 `WorkManager`: sync automático, intervalo (mín. 15 min), só Wi-Fi,
-      segundo plano com foreground service/notificação e isenção de bateria
-- [ ] 3.5 Persistir última sincronização / espaço remoto e refletir na UI
-- [ ] 3.6 Índice real como fonte única (Drive/SAF/Preview/Transfers/Audit)
-      — remover `DemoData` do caminho real, mantendo demo como opção explícita
-- [ ] 3.7 Conflitos de sync (download sob demanda, cache LRU, reconexão)
-- [ ] 3.8 Testes unitários (engine com fakes + TDD) e validação em aparelho
+- [x] 3.1 Sync engine real: canais monitorados, listagem remota via
+      `TelegramPort` (`scanMedia` no TDLib via `getChatHistory`), detecção de
+      mídias faltantes pelo `partTag`, gravação no índice TVLT1 com rollback em
+      falha. Evidência: `com.televault.sync.SyncEngineTest` (4 testes).
+- [x] 3.2 Progresso real do job (anel 0–100%, eventos/erros), pausar/retomar/cancelar
+      — `SyncEngine` emite 0..100 monotônico; `SyncRunControl` +
+      `SyncViewModel.pauseOrResume/cancelSync`; UI com botão Cancelar.
+      Evidência: `SyncRunControlTest`, `SyncViewModelRealTest`.
+- [x] 3.3 `FolderChannelManager` + `FolderCycleWorker`: canal automático ao
+      criar pasta, pastas vinculadas listadas (`FolderChannelManager.ensureChannel`
+      chamado pelo `DriveViewModel.createFolder`; ciclo de faltantes por pasta).
+      Evidência: `FolderChannelManagerTest`, `DriveFolderChannelTest`.
+- [x] 3.4 `WorkManager`: sync automático, intervalo (mín. 15 min), só Wi-Fi,
+      segundo plano com foreground service/notificação e config refletida dos
+      Ajustes (`SyncScheduler`/`SyncWorker`/`FolderCycleWorker`, `SyncPrefs`
+      clamp 15 min, `UNMETERED` quando só Wi-Fi, `ForegroundInfo`).
+      Evidência: `SyncWorkSpecTest`. (isenção de bateria: passo do usuário)
+- [x] 3.5 Persistir última sincronização / espaço remoto e refletir na UI
+      — `SyncStateStore` (`sync-state.json`) + `SyncViewModel.refreshFromIndex`.
+      Evidência: `SyncStateStoreTest`, `SyncViewModelRealTest`.
+- [x] 3.6 Índice real como fonte única (Drive/SAF/Preview/Transfers/Audit)
+      — `DemoData` fora do caminho real: Drive (árvore/mover leem `rootFolders`
+      do índice), Preview (nó real do índice; `DemoData` só sem sessão),
+      Transfers (fila real começa vazia), Audit já lia do índice.
+      Evidência: suíte 186 testes + `assembleDebug`.
+- [x] 3.7 Conflitos de sync (download sob demanda, cache LRU, reconexão)
+      — `PartCache` LRU com teto em bytes, `MediaFetcher` (cache→port),
+      reconexão `port.connect()` antes de escanear. Evidência: `PartCacheTest`.
+- [x] 3.8 Testes unitários (engine com fakes + TDD) e validação em aparelho
+      — Vektor PASS: `:app:testDebugUnitTest` 215 testes / 47 classes / 0 falhas
+      e `:app:assembleDebug` OK no head `34e12da`; Sentinel E2E PASS no
+      emulador-5554 em modo demo (sync na UI, pausar/retomar/cancelar,
+      agendamento refletido nos Ajustes, canais de pasta, persistência da
+      última sync, Drive lendo o índice — sem crash). Gate completo: Watchtower
+      aprovado e Verdict **APROVADO COM RESSALVAS** (0 P0/P1). Ressalva: os
+      casos S5/S7 dependem de conta real do Telegram (credenciais do usuário).
+      Mergeado em `develop` via PR #239.
 
 ## Fase 4 — Transferências reais (upload/download)
 
