@@ -94,6 +94,79 @@ fn journal_ignores_incomplete_tail_and_recovers_last_durable_snapshot() {
 }
 
 #[test]
+fn journal_recovers_and_truncates_each_kind_of_incomplete_final_frame() {
+    for case in ["header", "payload", "checksum"] {
+        let path = temp_path();
+        let store = TransferCheckpointStore::open(&path).unwrap();
+        let mut original = TransferQueue::new(2);
+        original
+            .enqueue("upload", TransferDirection::Upload, 100)
+            .unwrap();
+        store.save(&original).unwrap();
+        drop(store);
+
+        let complete_frame = fs::read(&path).unwrap();
+        let payload_len = u32::from_le_bytes(complete_frame[4..8].try_into().unwrap()) as usize;
+        let frame_header = 8usize;
+        let torn = match case {
+            "header" => complete_frame[..2].to_vec(),
+            "payload" => complete_frame[..frame_header + payload_len / 2].to_vec(),
+            "checksum" => complete_frame[..complete_frame.len() - 1].to_vec(),
+            _ => unreachable!(),
+        };
+        assert!(torn.len() < complete_frame.len());
+
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(&torn).unwrap();
+        file.sync_all().unwrap();
+        drop(file);
+
+        let store = TransferCheckpointStore::open(&path).unwrap();
+        assert_eq!(
+            store
+                .load()
+                .unwrap()
+                .unwrap()
+                .get("upload")
+                .unwrap()
+                .transferred_bytes,
+            0,
+            "the last complete snapshot must survive a torn {case}"
+        );
+
+        let mut updated = original;
+        updated.start("upload").unwrap();
+        updated.update_progress("upload", 50).unwrap();
+        store.save(&updated).unwrap();
+        assert_eq!(
+            store
+                .load()
+                .unwrap()
+                .unwrap()
+                .get("upload")
+                .unwrap()
+                .transferred_bytes,
+            50,
+            "the next save must truncate the torn {case} before appending"
+        );
+
+        store.compact().unwrap();
+        assert_eq!(
+            store
+                .load()
+                .unwrap()
+                .unwrap()
+                .get("upload")
+                .unwrap()
+                .transferred_bytes,
+            50
+        );
+        drop(store);
+        cleanup(&path);
+    }
+}
+
+#[test]
 fn journal_rejects_corruption_in_a_complete_record() {
     let path = temp_path();
     let store = TransferCheckpointStore::open(&path).unwrap();

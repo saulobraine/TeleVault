@@ -54,7 +54,7 @@ Este diretório é a fonte operacional do plano. Cada etapa possui especificaç�
 ## Estado de execução
 
 Última referência documental: `docs/architecture/rust-core-foundation.md`.
-Último commit confirmado: `93715b5` (despacho do TransferExecutor real pela N-API).
+Último HEAD confirmado nesta atualização: `fdee9a2a247189e1b186bfbd50665dfc525be4b9` (`feat(telegram): integrate opt-in Rust transfer executor`). A referência `93715b5` abaixo é histórica e não representa o HEAD atual.
 
 ## Atualização de execução — 2026-12-19
 
@@ -134,3 +134,147 @@ Este diretório é a fonte operacional do plano. Cada etapa possui especificaç�
 - [!] `npm test` foi iniciado, executou grande parte da suíte, mas excedeu o timeout de 240s sem resumo final; resultado global inconclusivo, não marcar como aprovado.
 - [!] `npm run rust:build:native` repetido em 20/12 falhou novamente por ausência de `cl.exe`/MSVC no `zstd-sys`; smoke N-API real não executado.
 - [ ] Ainda falta Telegram de teste, falhas reais de DC/FloodWait/sessão/cancelamento, recuperação do journal no startup, reconciliação de `sendMedia` ambíguo e soak. Não habilitar em produção.
+
+## Plano detalhado de conclusão — execução incremental
+
+Este roteiro coordena as etapas 10–15. Os checklists específicos continuam sendo a fonte de detalhe técnico; este roteiro define ordem, dependências e evidências para encerrar o worktree. Não marcar itens por intenção ou pela mera existência de código: somente após executar e registrar evidência.
+
+### Fase A — Baseline e integridade do worktree
+
+- [x] Identificar worktree `worktrees/rust-core-refactor`.
+- [x] Confirmar branch `feat/rust-core-foundation`.
+- [x] Confirmar worktree limpa antes desta atualização documental (`git status --short --branch`).
+- [x] Confirmar HEAD `fdee9a2a247189e1b186bfbd50665dfc525be4b9`.
+- [x] Ler `AGENTS.md` e planos 09–15 antes de atualizar o roteiro.
+- [x] `npm run check` no estado-base aprovado (exit code 0; job `3a958910ec23`).
+- [!] `npm test` primeira execução terminou com exit code 1 (job `dd877012e8c7`, 240,74s): 1.814 testes, 1.807 passaram, 1 falhou, 6 ignorados. Falha: `tests/cfapi-watcher.test.js:141` — rename entre diretórios foi observado como `create` + `delete`, sem evento `rename`.
+- [x] Reexecução isolada do teste falho: 5/5 execuções aprovadas (job `345cb65ada76`, exit code 0). Isso sugere flakiness/interferência de execução concorrente, mas não elimina a falha da suíte completa.
+- [x] Segunda execução integral de `npm test` aprovada (job `4624fcaddeae`, exit code 0, 265,13s): 1.814 testes, 1.808 passaram, 0 falharam, 6 ignorados. A primeira execução teve uma falha isolada de watcher que passou em 5/5 execuções isoladas e não se repetiu na suíte completa; manter observação de flakiness.
+- [x] `cargo fmt --all -- --check` aprovado (exit code 0; job `baf5148fe4bf`).
+- [x] `cargo check --workspace --locked` aprovado (exit code 0; job `67e689fb10b0`).
+- [x] `cargo test --workspace --locked` aprovado: todos os testes dos crates core/node passaram (exit code 0; job `b30e51e5a7bc`).
+- [x] `cargo clippy --workspace --all-targets --locked -- -D warnings` aprovado (exit code 0; job `80ff6c072856`).
+- [x] Ambiente registrado: Windows 11 Pro; rustc 1.99.1 / Cargo 1.99.1; host `x86_64-pc-windows-gnu`; Node v24.22.3; npm 11.19.1; targets GNU e MSVC instalados.
+- [!] `where.exe cl` não encontrou `cl.exe`; Visual Studio Build Tools/MSVC ausentes. O target MSVC instalado não substitui o linker/toolchain.
+- [x] Nenhuma mudança de lógica iniciada antes do fechamento do baseline.
+
+### Fase B — Durabilidade e recuperação local (etapas 10 e 11)
+
+**B1. Fechar o contrato de persistência (etapa 10)**
+- [x] Identificar os módulos centrais do journal Rust, checkpoint esparso Rust, tracker do executor e fronteira N-API.
+- [x] Identificar o store TypeScript compatível e os pontos de instanciação em `storage.ts`/`upload.ts`.
+- [x] Registrar a diferença de durabilidade: Rust usa `sync_all` e lock interprocessos; TypeScript usa temp+rename sem sync explícito nem lock próprio.
+- [x] Registrar a limitação Windows: sync do diretório pai é no-op nos dois stores Rust.
+- [x] Fechar matriz de call sites: N-API cria os dois stores; `TransferExecutor` é o writer operacional; TS `storage.ts` instancia o store legado e `upload.ts` escolhe tracker TS ou confirmação N-API conforme ownership. Testes existentes cobrem que Rust-owned não cria tracker TS concorrente.
+- [ ] Documentar/validar condição exata de ativação, fallback pré-RPC e proibição de fallback TS após callback Rust iniciado; fechar lifecycle de abertura/limpeza do journal agregado.
+- [x] Documentar invariantes atuais do journal e do checkpoint esparso, incluindo frame TVCP, checksum SHA-256, limites, lock lateral, ordem de sync e diferenças POSIX/Windows; lacunas e política desejada seguem explicitadas no plano 10.
+- [x] Adicionar teste de regressão para caudas incompletas em cabeçalho, payload e checksum; `cargo fmt --all -- --check` e `cargo test -p televault-core --test transfer_checkpoint_store --locked` aprovados (12/12; job `326f71d55485`).
+- [x] Revalidar workspace após a alteração: `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings` e `cargo fmt --all -- --check` aprovados (job `ec86743de048`, exit code 0).
+- [x] Cobrir recuperação/truncamento de cauda interrompida em header, payload e checksum, preservando snapshot anterior e permitindo próxima gravação.
+- [ ] Escrever testes de falha/crash injetadas para cada janela: antes do frame, durante payload, após checksum, após sync, durante compactação e durante replace.
+- [ ] Demonstrar recuperação do último frame íntegro e rejeição de corrupção em frame completo.
+- [ ] Validar substituição atômica, locks, flush e persistência de metadados em NTFS/Windows x64.
+- [ ] Definir rotação por idade somente se requisito operacional justificar; documentar retenção/limites e testar concorrência com rotação.
+- [ ] Documentar explicitamente filesystem suportado e comportamento não garantido em rede/removível.
+
+**B2. Implementar recuperação e reconciliação autoritativa (etapa 11)**
+- [ ] Definir estados recuperáveis e transições para Queued, Running, Paused, Failed, Cancelled e Completed.
+- [ ] Definir contratos de reconciliação por direção e protocolo; para Telegram upload, a fonte remota deve ser uma resposta autoritativa do protocolo, nunca o journal local.
+- [ ] Criar interface injetável de `RecoveryCoordinator` e adaptador remoto, mantendo core sem dependência de GramJS.
+- [ ] Enumerar journals/checkpoints elegíveis e validar schema, versão, identidade completa, owner, DC, fileId, part size, totalParts e hash de prefixo.
+- [ ] Consultar estado remoto com timeout, retry limitado e classificação de falhas; falha de consulta deve bloquear retomada automática, nunca assumir sucesso.
+- [ ] Calcular conjunto seguro de partes confirmadas a partir de evidência remota autoritativa; tratar ausência de informação como não confirmado.
+- [ ] Aplicar rollback de progresso local quando remoto confirmar menos; nunca promover parte apenas por existir no checkpoint.
+- [ ] Persistir o estado reconciliado e confirmar durabilidade antes de liberar qualquer worker.
+- [ ] Tornar a operação idempotente em reexecução, inclusive após crash entre consulta, reconciliação e persistência.
+- [ ] Implementar lease/lock de recuperação por identidade para impedir dois processos de recuperar e enviar a mesma transferência.
+- [ ] Definir comportamento para objeto remoto ausente/expirado, sessão revogada, DC indisponível, FloodWait, credenciais inválidas e identidade incompatível.
+- [ ] Expor estados e motivos sanitizados: discovered, validating, reconciling, ready, deferred, failed; nunca registrar chaves, conteúdo, tokens ou dados sensíveis.
+- [ ] Testar crash após confirmação remota antes do checkpoint, após checkpoint antes da próxima parte, durante persistência reconciliada e após lease adquirida.
+
+**B3. Critérios de saída da fase B**
+- [ ] Repetir startup N vezes sem duplicar transferência nem perder confirmação.
+- [ ] Provar divergência local/remota com rollback e sem avanço indevido.
+- [ ] Provar que falha de consulta remota não inicia worker nem marca Completed.
+- [ ] Provar recuperação concorrente multiprocesso com um único owner.
+- [ ] Todos os testes de persistência e recuperação passam em ambiente suportado.
+
+### Fase C — Adaptador Telegram/GramJS (etapas 12 e 15)
+
+- [ ] Auditar o caminho de upload opt-in e contratos entre `TelegramStorage`, plano imutável, N-API e core.
+- [ ] Confirmar que GramJS continua único responsável por MTProto; Rust não reimplementa RPC/protocolo.
+- [ ] Integrar `RecoveryCoordinator` ao ciclo de vida de `uploadFile` antes de reivindicar/enfileirar partes.
+- [ ] Confirmar ownership único do checkpoint em todos os caminhos (Rust-owned ou TypeScript-owned, nunca ambos).
+- [ ] Confirmar que `reportPartConfirmed` só ocorre depois de resposta bem-sucedida de `SaveFilePart`/`SaveBigFilePart`.
+- [ ] Resolver a semântica de envio final ambíguo: timeout após Telegram aceitar mídia, mas antes de resposta local; não repetir cegamente nem marcar Completed sem prova.
+- [ ] Definir associação estável entre contexto de protocolo e ID da transferência; não depender de contexto posicional em fila global/multiplexação.
+- [ ] Definir e testar limite de concorrência, backpressure, fairness e ausência de starvation em múltiplas transferências.
+- [ ] Validar pause/resume/cancel durante I/O em andamento, incluindo não confirmar parte não aceita.
+- [ ] Validar FloodWait, retry de parte, timeout, troca/falha de DC, sessão revogada, reconexão e fallback de bot.
+- [ ] Validar preservação de BotPool, DC pool, rate-limit e fallback `sendFile` sem fallback após erro de journal/nativo.
+- [ ] Executar smoke N-API real e integração Telegram de teste em Windows x64/MSVC.
+- [ ] Comparar saída, erros, partes, mensagem final e telemetria com o caminho TypeScript para os mesmos cenários.
+
+### Fase D — Windows x64/MSVC e pacote Electron (etapa 13)
+
+- [ ] Executar validação em runner Windows x64 com Visual Studio Build Tools e Windows SDK documentados.
+- [ ] Registrar `rustc -Vv`, `cargo -V`, target MSVC, linker, Node, npm e ABI/N-API.
+- [ ] Executar todos os gates Rust do workspace com `--locked` e `-D warnings` no runner.
+- [ ] Executar `npm run rust:build:native` e confirmar artefato recém-gerado.
+- [ ] Executar `npm run rust:test:native` contra esse artefato, sem reutilizar binário antigo.
+- [ ] Registrar hash, arquitetura, dependências e localização do binário N-API.
+- [ ] Executar `npm run check`, `npm test` e `npm run qa`; preservar relatórios completos.
+- [ ] Construir `pack` e `dist`, inspecionar `extraResources/vendor` e dependências nativas.
+- [ ] Instalar em máquina limpa e testar loader, execução, ausência/incompatibilidade de binário e fallback seguro.
+- [ ] Validar persistência, locks, replace e recuperação em NTFS sob encerramento forçado/reboot controlado.
+
+### Fase E — Stress, soak e paridade
+
+- [ ] Definir matriz de tamanhos (pequeno, fronteira de parte, grande, limite de partes) e condições de rede.
+- [ ] Definir cenários de concorrência (mesma identidade, identidades distintas, múltiplos processos).
+- [ ] Executar stress de journal/checkpoint, backpressure, cancelamento, retries e recuperação.
+- [ ] Executar soak com duração, volume, taxa de erro e critérios de parada definidos antes do teste.
+- [ ] Comparar Rust opt-in com TypeScript baseline: integridade, throughput, latência, CPU, memória, disco e erros.
+- [ ] Investigar toda divergência e adicionar teste de regressão antes de repetir a matriz.
+- [ ] Validar logs/telemetria sanitizados e correlação por ID não sensível.
+
+### Fase F — Cutover, rollback e encerramento (etapa 14)
+
+- [ ] Aprovar formalmente etapas 01–13 ou documentar exceção, risco, mitigação e responsável.
+- [ ] Manter todas as flags Rust desligadas por padrão até aprovação.
+- [ ] Definir grupo piloto, elegibilidade, janela, métricas, limites e critério de interrupção.
+- [ ] Executar piloto com fallback TypeScript disponível e rollback exercitado.
+- [ ] Confirmar integridade após rollback e ausência de migração destrutiva.
+- [ ] Ampliar somente após janela de soak sem regressões e aprovação registrada.
+- [ ] Não remover fallback TypeScript no mesmo release da promoção.
+- [ ] Atualizar documentação de operação, troubleshooting, suporte e matriz de compatibilidade.
+- [ ] Rodar gates finais, revisar `git diff`, `git diff --check` e status.
+- [ ] Criar commit Conventional Commit com motivação e evidências.
+- [ ] Criar/atualizar PR com base obrigatória `DEVELOP`; não usar `main`.
+- [ ] Registrar link/ID do PR, commit, CI e decisão de merge; não remover worktree até autorização explícita.
+
+### Auditoria de persistência — 2026-12-24
+
+- [x] Worktree/branch/status revalidados; as sete alterações documentais anteriores continuam presentes.
+- [x] Lidos integralmente os módulos centrais `checkpoint_store.rs` e `upload_part_checkpoint.rs`, testes `transfer_checkpoint_store.rs`, store TS `upload-part-checkpoint.ts` e regras `AGENTS.md`.
+- [x] Confirmada a cadeia de confirmação Rust: executor configura flush por parte; N-API aguarda ack persistido; confirmação só retorna após checkpoint esparso e journal agregado.
+- [x] Identificada lacuna de durabilidade Windows: sync do diretório pai é no-op; `cl.exe` ausente impede validação local MSVC/NTFS.
+- [x] Registrada diferença do store TS: temp+rename sem sync explícito e sem lock interprocessos próprio; parser de load converte erro em `null`.
+- [ ] Fechar call sites restantes e ownership completo antes de desenhar mudanças funcionais.
+- [ ] Não houve alteração funcional nesta auditoria; nenhuma garantia nova foi declarada.
+
+### Estado desta atualização — 2026-12-23
+
+- [x] Plano mestre atualizado com sequência, dependências, critérios de saída e evidências exigidas.
+- [x] Etapa 10 ampliada com inventário, invariantes, falhas de gravação e matriz Windows/NTFS.
+- [x] Etapa 11 ampliada com contrato do coordinator, lease, reconciliação, idempotência e cenários de crash.
+- [x] Etapa 12 ampliada com matriz de falhas GramJS/Telegram, recuperação e validação real.
+- [x] Etapa 13 ampliada com preparação do runner, gates Rust/N-API, empacotamento Electron e durabilidade NTFS.
+- [x] Etapa 14 ampliada com aprovação, piloto, rollback, ampliação e pós-release.
+- [x] Etapa 15 ampliada com lifecycle N-API, backpressure, concorrência e crash recovery.
+- [x] HEAD/branch conferidos antes da atualização documental; as alterações permanecem apenas nos planos.
+- [x] Baseline TypeScript/Rust executado: `npm run check`, `cargo fmt`, `cargo check`, `cargo test` e `cargo clippy` aprovados; `npm test` aprovado na segunda execução integral (1.808/1.814, 6 ignorados). Primeira execução revelou uma falha intermitente no watcher CFAPI, reexecutada isoladamente 5/5 e não reproduzida na suíte seguinte.
+- [x] Nenhuma implementação funcional foi alterada nesta atualização.
+- [x] Revisar diff documental completo; `git diff --check` aprovado (exit code 0).
+- [x] Confirmar status Git: somente os 7 arquivos de planos estão modificados; nenhuma alteração funcional.
+- [!] Fase A ainda não fecha o gate Windows/MSVC: `cl.exe` ausente. Fase B pode iniciar em seguida, mantendo NTFS/MSVC como validação externa obrigatória.

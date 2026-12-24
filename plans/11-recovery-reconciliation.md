@@ -47,3 +47,41 @@
 - A reconciliação é específica do protocolo e baseada em resposta autoritativa.
 - Falhas de consulta remota não provocam conclusão nem avanço indevido.
 - Estado reconciliado é persistido antes do reenvio.
+## Roteiro operacional detalhado
+
+### 1. Diagnóstico e contrato
+- [ ] Mapear leitura/escrita de journal, checkpoints esparsos, N-API e upload GramJS.
+- [ ] Definir identidade canônica da transferência e campos que invalidam retomada.
+- [ ] Definir a autoridade remota disponível no Telegram para cada fato: parte aceita, mídia enviada e mensagem final.
+- [ ] Documentar o que não pode ser inferido quando a API remota não fornece consulta autoritativa.
+- [ ] Definir timeout, retry limitado, FloodWait, falha de sessão/DC e política de deferimento.
+
+### 2. Orquestrador de recuperação
+- [ ] Criar coordinator independente do GramJS, com interfaces injetáveis para journal, lock, clock e adaptador remoto.
+- [ ] Descobrir registros interrompidos sem alterar o estado persistido.
+- [ ] Validar schema, identidade, limites, owner/DC e compatibilidade do checkpoint.
+- [ ] Adquirir lease exclusiva por identidade antes de reconciliar.
+- [ ] Consultar estado remoto com resposta autoritativa e normalizar em conjunto explícito de partes confirmadas.
+- [ ] Calcular estado seguro sem avançar por suposição; aceitar rollback.
+- [ ] Persistir resultado reconciliado antes de disponibilizar a tarefa ao executor.
+- [ ] Liberar lease em todos os caminhos, inclusive erro, cancelamento e panic.
+- [ ] Tornar repetição da recuperação idempotente.
+
+### 3. Falhas e testes de recuperação
+- [ ] Testar confirmação remota seguida de crash antes do checkpoint local.
+- [ ] Testar checkpoint local presente, mas parte ausente no remoto.
+- [ ] Testar parte remota presente, mas ausente no checkpoint local.
+- [ ] Testar objeto/mensagem remota removida ou expirada.
+- [ ] Testar sessão revogada, DC indisponível, timeout e FloodWait.
+- [ ] Testar erro de persistência antes de liberar worker.
+- [ ] Testar dois processos recuperando a mesma identidade.
+- [ ] Testar N reinicializações seguidas e provar ausência de duplicação/falsa conclusão.
+- [ ] Testar que falha de reconciliação mantém transferência deferred/failed sem enviar.
+
+### 4. Integração e aceite
+- [ ] Integrar coordinator ao upload antes de iniciar qualquer parte.
+- [ ] Tratar separadamente confirmação de partes e confirmação de envio final.
+- [ ] Resolver resultado ambíguo de _sendMedia sem repetir cegamente.
+- [ ] Executar matriz com N-API real e Telegram de teste.
+- [ ] Executar regressão TypeScript, stress e soak.
+- [ ] Atualizar README e índice somente com evidências reproduzíveis.

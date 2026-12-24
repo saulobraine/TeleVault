@@ -53,3 +53,32 @@ Promover uma capacidade por vez. Cada promoção deve ter feature flag, critéri
 ## Tauri
 
 A substituição do Electron por Tauri não faz parte deste cutover. Só deve ser avaliada após estabilização do core Rust, paridade funcional, gates Windows e operação prolongada em produção.
+
+## Plano detalhado de promoção e encerramento
+
+### A. Aprovação de prontidão
+- [ ] Conferir evidência de cada etapa 01–13; nenhum status herdado substitui execução atual.
+- [ ] Revisar riscos abertos e registrar exceções com impacto, mitigação e aceite explícito.
+- [ ] Confirmar que flags permanecem desligadas por padrão e fallback TypeScript íntegro.
+- [ ] Definir métricas de integridade, falhas, latência, throughput, CPU, memória e espaço em disco.
+
+### B. Piloto
+- [ ] Definir grupo interno e critérios de elegibilidade/reversão.
+- [ ] Definir volume, janela de observação, limites de erro e gatilhos de parada.
+- [ ] Habilitar somente a capacidade aprovada, sem promover todas as capacidades de uma vez.
+- [ ] Verificar telemetria e integridade de cada transferência do piloto.
+- [ ] Executar rollback deliberado e confirmar continuidade pelo caminho TypeScript.
+- [ ] Verificar checkpoints/journals após rollback sem apagar ou migrar dados destrutivamente.
+
+### C. Ampliação
+- [ ] Revisar relatório do piloto e aprovar formalmente a próxima coorte.
+- [ ] Ampliar em etapas pequenas, com janela e critérios iguais ou mais rigorosos.
+- [ ] Interromper ampliação diante de divergência, perda, corrupção, falsa conclusão ou regressão operacional.
+- [ ] Manter fallback TypeScript durante todo o período de estabilização.
+
+### D. Release e pós-release
+- [ ] Atualizar documentação de operação, suporte, diagnóstico e rollback.
+- [ ] Registrar flags, defaults, versões, métricas, commits e aprovação.
+- [ ] Criar release/PR somente após CI verde; PR deve ter base DEVELOP.
+- [ ] Manter plano de rollback e procedimento de suporte disponíveis.
+- [ ] Remoção futura de fallback exige plano separado, dados de estabilidade e aprovação explícita.

@@ -36,10 +36,10 @@
 - [x] Testar concorrência entre instâncias.
 - [x] Testar concorrência entre processos independentes.
 - [x] Validar que frames não se intercalam nem se perdem.
-- [x] Testar cauda final incompleta.
+- [x] Testar cauda final incompleta no cabeçalho (teste existente).
+- [x] Testar cauda interrompida no payload e no checksum; a reabertura recupera o último snapshot íntegro e a próxima gravação trunca a cauda antes de anexar (`transfer_checkpoint_store::journal_recovers_and_truncates_each_kind_of_incomplete_final_frame`).
 - [x] Rejeitar corrupção de frame completo.
 - [x] Testar compactação e rotação por tamanho.
-- [ ] Testar queda de processo em cada janela crítica de gravação.
 - [ ] Testar queda de energia/recuperação em Windows.
 - [ ] Validar atomic replace no filesystem suportado (NTFS e cenários relevantes).
 - [ ] Validar persistência da entrada do diretório no Windows.
@@ -58,3 +58,71 @@
 
 - [!] A biblioteca padrão não oferece directory fsync equivalente no Windows; a garantia real de durabilidade precisa ser caracterizada e testada.
 - [!] Não declarar durabilidade de produção com base apenas em testes POSIX.
+
+## Plano detalhado de fechamento
+
+### A. Inventário e invariantes
+- [x] Inventariar writers/readers do journal e do store de partes nos caminhos TS, core Rust e N-API; call sites de produção registrados na auditoria de 2026-12-24.
+- [~] Confirmar protocolo de ownership/lock por modo: journal Rust usa lock lateral advisory; store esparso Rust usa lock por identidade; store TS legacy não possui lock interprocessos. Os testes cobrem que Rust-owned não cria tracker TS concorrente, mas lifecycle multiprocesso e exclusão por modo ainda precisam de prova adicional.
+- [x] Documentar a ordem atual observada: Rust append = lock exclusivo → scan/validação → truncar cauda inválida incompleta → append frame → `sync_all` → sync do diretório em Unix → unlock; replace = lock exclusivo → temp no mesmo diretório → write → `sync_all` → persist/replace → sync do diretório em Unix → unlock. Windows omite sync do diretório.
+- [ ] Definir política final de corrupção: cauda incompleta recuperável; frame completo inválido é erro explícito e preserva evidência/quarentena.
+- [ ] Definir política de limite, compactação, retenção e espaço em disco insuficiente.
+
+### B. Testes de interrupção
+- [x] Cobrir cauda incompleta em header, payload e checksum, recuperação do último frame íntegro e truncamento antes do próximo append.
+- [ ] Injetar falha após criação de arquivo temporário.
+- [ ] Injetar falha durante escrita parcial.
+- [ ] Injetar falha após payload antes do checksum.
+- [ ] Injetar falha após frame completo antes de sync.
+- [ ] Injetar falha após sync antes de publicar novo estado.
+- [ ] Injetar falha durante compactação e substituição.
+- [ ] Verificar que reabertura nunca combina snapshots nem descarta frame completo corrompido.
+
+### C. Windows/NTFS
+- [ ] Executar testes em Windows x64/NTFS com build MSVC.
+- [ ] Validar ReplaceFile/rename e comportamento quando destino existe/está aberto.
+- [ ] Validar locks entre dois processos, encerramento forçado e reabertura.
+- [ ] Medir e documentar garantias reais de flush de arquivo e metadados do diretório.
+- [ ] Testar disco cheio, permissão negada, antivírus/handle aberto e caminho longo.
+- [ ] Definir explicitamente suporte ou rejeição a volumes de rede/removíveis.
+
+### D. Operação e aceite
+- [ ] Definir se rotação por idade é requisito; se sim, implementar com lock e testes; se não, registrar justificativa.
+- [ ] Documentar limites, recuperação manual e diagnóstico sem expor dados sensíveis.
+- [ ] Anexar comandos, runner, logs e resultados ao plano/CI.
+- [ ] Só marcar etapa 10 concluída após gates POSIX e Windows aplicáveis aprovados.
+
+## Auditoria inicial do código — 2026-12-24
+
+### Inventário confirmado até aqui
+
+- [x] Journal agregado Rust: `crates/core/src/checkpoint_store.rs` (`TransferCheckpointStore::{open, save, load, compact, scan, replace_journal}`).
+- [x] Checkpoint esparso Telegram Rust: `crates/core/src/upload_part_checkpoint.rs` (`UploadPartCheckpointStore::{save, load, remove}` e `UploadPartCheckpointTracker::{mark_completed, flush, finish}`).
+- [x] Orquestração Rust: `crates/core/src/transfer_executor.rs`; a confirmação de parte configura `flush_part_interval = 1` e aguarda persistência do checkpoint esparso e do journal agregado.
+- [x] Fronteira N-API: `crates/node/src/lib.rs`; `reportPartConfirmed` aguarda `report_part_confirmed_async` antes de resolver para JavaScript.
+- [x] Compatibilidade TypeScript: `apps/desktop/src/telegram/upload-part-checkpoint.ts`; `storage.ts` instancia o store e `upload.ts` cria o tracker do caminho TypeScript.
+- [x] Matriz de call sites fechada por `git grep`: `TransferCheckpointStore` é construído na fronteira N-API (`crates/node/src/lib.rs`) e consumido pelo `TransferExecutor`; testes cobrem abertura, save/load/compact/rotação e concorrência. `UploadPartCheckpointStore` é injetado pelo mesmo construtor N-API e consumido pelo executor; no adaptador TS, `storage.ts` instancia o store e `upload.ts` seleciona `prepareResume`/tracker legacy ou `reportPartConfirmed` no modo Rust. Nenhum outro writer de produção foi encontrado para o journal Rust.
+
+### Achados que alteram o plano de validação
+
+- [x] O journal Rust chama `write_all` + `sync_all` para append e `sync_all` do temporário antes do replace; em Unix também sincroniza o diretório pai.
+- [x] `sync_parent_directory` no Windows é atualmente no-op. Portanto, `sync_all` do arquivo não prova, por si só, que a entrada de diretório/rename sobreviverá a perda de energia.
+- [x] O store esparso Rust também sincroniza o arquivo temporário e faz replace, mas sua sincronização do diretório é Unix-only.
+- [x] O store TypeScript usa arquivo temporário + `rename`, porém não chama `FileHandle.sync()`/`fsync` e não possui lock interprocessos próprio. O caminho TypeScript não pode ser tratado como equivalente em durabilidade ao store Rust.
+- [x] O store TypeScript converte erro de leitura/JSON inválido em `null`; a política fail-closed versus descarte de checkpoint inválido precisa ser explicitamente reconciliada com a política Rust, que retorna erro para corrupção inválida.
+- [x] O executor Rust instancia o tracker com intervalo de flush de uma parte; `reportPartConfirmed` aguarda a gravação, logo o batching temporal não deve ser presumido como janela de confirmação nesse caminho.
+- [x] Confirmar os call sites de produção e a separação dos caminhos: `upload.ts` cria tracker TypeScript para o modo legacy e usa `executor.reportPartConfirmed` para o modo Rust; testes de integração existentes verificam que o modo Rust não cria tracker TypeScript concorrente.
+- [ ] Registrar a condição exata de ativação/fallback e validar em teste de integração que nenhuma falha depois do início do callback Rust volta ao writer TS.
+- [ ] Caracterizar comportamento de `NamedTempFile::persist` quando o destino existe e está aberto no Windows/NTFS, incluindo antivírus e handles concorrentes.
+- [ ] Decidir se o store TypeScript será explicitamente classificado como legacy/fallback não durável, ou se precisa receber melhorias separadas antes de qualquer uso como caminho recuperável.
+- [ ] Definir contrato de erro para corrupção: preservar arquivo/quarentena e sinalizar intervenção; não transformar silenciosamente corrupção em ausência de checkpoint.
+
+### Próxima sequência executável (B1)
+
+1. Fechar mapa de call sites do journal agregado e do checkpoint esparso; registrar o dono exclusivo por modo.
+2. Extrair pequenas interfaces de filesystem/replace/flush somente se necessárias para injetar falhas, sem introduzir abstração especulativa.
+3. Criar testes determinísticos para falha antes/depois de `write_all`, `sync_all`, `persist` e sync do diretório; cada teste deve provar o estado recuperável após reabertura.
+4. Separar testes portáveis do core de testes Windows reais. Não simular NTFS com filesystem temporário POSIX.
+5. Implementar apenas correções demonstradas por testes vermelhos; manter o formato TVCP e o wire shape `UploadPartCheckpoint v1` compatíveis.
+6. Rodar gates Rust focados e completos, `npm run check` e `npm test`; registrar duração e resultado.
+7. Atualizar este arquivo e `plans/README.md` após cada subetapa, sem marcar garantias Windows antes do runner MSVC/NTFS.

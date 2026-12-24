@@ -22,7 +22,7 @@
 - [ ] Executar `cargo test -p televault-core --locked`.
 - [ ] Executar `cargo fmt --all -- --check`.
 - [ ] Executar `cargo clippy -p televault-core --all-targets --locked -- -D warnings`.
-- [~] Build N-API incluído como gate obrigatório do CI e da release; execução local segue bloqueada porque `cl.exe`/Visual Studio Build Tools não estão instalados.
+- [~] Build N-API incluído como gate obrigatório do CI e da release; execução local segue bloqueada porque `cl.exe`/Visual Studio Build Tools não estão instalados. Rechecagem em 2026-12-23: Windows 11 Pro, `rustc 1.99.1` host `x86_64-pc-windows-gnu`, targets GNU e MSVC instalados, mas `where.exe cl` não encontrou o linker. O host GNU e o target MSVC instalado não constituem evidência de build MSVC.
 - [ ] Executar `npm run rust:build:native`.
 - [ ] Executar `npm run rust:test:native` contra o artefato recém-compilado.
 - [ ] Registrar hashes e metadados do binário gerado.
@@ -54,3 +54,37 @@
 - Testes de persistência Windows aprovados.
 - Logs e artefatos do CI permitem reproduzir a validação.
 - Toolchain GNU local nunca é usado como substituto desta evidência.
+
+## Plano detalhado de execução
+
+### A. Preparar runner
+- [ ] Identificar runner Windows x64 e versão/edição do Windows.
+- [ ] Registrar versão do Visual Studio Build Tools, Windows SDK e linker.
+- [ ] Registrar rustc -Vv, cargo -V, target instalado e where.exe cl.
+- [ ] Registrar Node, npm, Electron e versão N-API esperada.
+- [ ] Confirmar cache limpo ou invalidar artefato nativo anterior para evitar falso positivo.
+
+### B. Gates Rust e addon
+- [ ] cargo fmt --all -- --check.
+- [ ] cargo check --workspace --locked.
+- [ ] cargo test --workspace --locked.
+- [ ] cargo clippy --workspace --all-targets --locked -- -D warnings.
+- [ ] npm run rust:build:native com MSVC ativo.
+- [ ] Confirmar arquitetura/ABI/hash do addon recém-gerado.
+- [ ] npm run rust:test:native apontando explicitamente para o addon recém-gerado.
+- [ ] Executar teste de callback Promise, rejeição, backpressure, confirmação de parte, close e reopen.
+
+### C. Electron e distribuição
+- [ ] npm run check, npm test e npm run qa.
+- [ ] Gerar pacote pack e distribuição dist nos scripts suportados.
+- [ ] Inspecionar arquivos nativos incluídos e regras extraResources.
+- [ ] Instalar em VM/máquina limpa e executar fluxo de upload opt-in.
+- [ ] Testar addon ausente, arquitetura incorreta, ABI incompatível e falha de load.
+- [ ] Confirmar fallback seguro e ausência de crash do processo.
+
+### D. NTFS e recuperação
+- [ ] Executar matriz de locks, replace, flush e crash em NTFS.
+- [ ] Testar dois processos usando mesma identidade e identidades distintas.
+- [ ] Simular encerramento forçado em cada janela crítica de journal/checkpoint.
+- [ ] Reabrir e validar recuperação sem perda, duplicação ou falsa conclusão.
+- [ ] Arquivar logs, hashes, artefatos e relatório do runner.

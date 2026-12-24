@@ -108,3 +108,38 @@ A integração opt-in evita a ambiguidade do contexto posicional usando uma inst
 - Rust não assume responsabilidade por MTProto.
 - Upload e envio final são equivalentes ao fluxo TypeScript.
 - Rollback para TypeScript pode ser acionado sem alterar dados persistidos.
+
+## Plano detalhado de validação e fechamento
+
+### A. Contratos e fronteiras
+- [ ] Verificar a cadeia uploadFile → plano imutável → executor N-API → callback GramJS → RPC de parte → acknowledgment Rust → envio final de mídia.
+- [ ] Verificar identidade completa e estabilidade do ID da transferência em restart.
+- [ ] Verificar que contexto Telegram não pode ser associado acidentalmente a outro registro/fila.
+- [ ] Verificar um único owner de checkpoint em cada modo e transição explícita entre modos.
+- [ ] Verificar que erros nativos/journal não são mascarados como falhas GramJS recuperáveis.
+
+### B. Matriz de falhas Telegram
+- [ ] FloodWait antes da primeira parte, entre partes e no envio final.
+- [ ] Timeout/retry em SaveFilePart e SaveBigFilePart, distinguindo resultado não aceito de resultado ambíguo.
+- [ ] DC indisponível, troca de DC e reconexão.
+- [ ] Sessão revogada/expirada e reautenticação.
+- [ ] Cancelamento antes do RPC, durante RPC e após resposta remota antes do checkpoint.
+- [ ] Pause antes e durante upload; garantir cooperação do worker e retomada sem duplicação.
+- [ ] Falha do journal antes/depois de resposta do Telegram.
+- [ ] Envio final rejeitado, timeout ambíguo e confirmação final positiva.
+- [ ] Fallback BotPool e sendFile somente nos casos permitidos pela política existente.
+
+### C. Recuperação e evidência remota
+- [ ] Recuperar upload interrompido antes de enviar qualquer nova parte.
+- [ ] Reconciliar partes locais/remotas com regra conservadora e persistir antes do worker.
+- [ ] Definir tratamento do envio final ambíguo sem afirmar que existe consulta remota se a API não fornecer prova suficiente.
+- [ ] Testar objeto remoto ausente/expirado e identidade incompatível.
+- [ ] Repetir restart e provar idempotência.
+
+### D. Integração real e regressão
+- [ ] Executar com binário N-API compilado no Windows x64/MSVC.
+- [ ] Executar em Telegram de teste com conta/canal dedicados e dados descartáveis.
+- [ ] Comparar resultados e erros com TypeScript para os mesmos cenários.
+- [ ] Capturar telemetria sanitizada, sem tokens, chaves, conteúdo ou IDs sensíveis.
+- [ ] Executar stress/soak e validar integridade dos arquivos enviados.
+- [ ] Manter flag TELEVAULT_RUST_CORE_TRANSFER_EXECUTOR desligada por padrão até aprovação formal.

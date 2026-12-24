@@ -82,3 +82,33 @@ Conectar o `TransferExecutor` real do `televault-core` a um adaptador JavaScript
 - Pause durante callback só segura a confirmação de conclusão na fronteira; o adaptador GramJS deve cooperar internamente para pausar o envio de partes.
 - A lease evita múltiplos executores no mesmo processo para o mesmo journal; coordenação de ownership entre processos e executores concorrentes ainda requer validação específica.
 - A antiga fachada N-API de fila foi removida para não manter duas máquinas de estado públicas divergentes.
+
+## Plano detalhado de fechamento N-API
+
+### A. Contrato e lifecycle
+- [ ] Auditar exports N-API e loader TS contra a versão real do addon.
+- [ ] Validar construção, enqueue durável, runNext, snapshot, pause, resume, cancel e close.
+- [ ] Validar comportamento de close durante callback ativo e liberação de lease em todos os caminhos.
+- [ ] Definir escopo de controle por transferência versus lote e documentar limitação atual.
+- [ ] Definir associação persistente entre TransferRecord e contexto de protocolo sem dependência posicional.
+
+### B. Backpressure e concorrência
+- [ ] Executar smoke real com fila cheia, produtor lento e callback lento.
+- [ ] Provar acknowledgment somente após persistência durável.
+- [ ] Provar ausência de perda/reordenação indevida de confirmações.
+- [ ] Testar múltiplas identidades em paralelo e mesma identidade serializada.
+- [ ] Testar starvation/fairness e limites de memória sob carga.
+- [ ] Testar cancelamento/close enquanto aguardando backpressure.
+
+### C. Crash e recuperação
+- [ ] Injetar falha antes/depois do callback, antes/depois do acknowledgment e durante persistência.
+- [ ] Reabrir journal com addon real e validar lease/estado.
+- [ ] Integrar o coordinator da etapa 11 antes de retomar transferências.
+- [ ] Testar confirmação remota com crash antes do checkpoint e envio final ambíguo.
+
+### D. Gate de aceite
+- [ ] Executar npm run rust:build:native em Windows x64/MSVC.
+- [ ] Executar npm run rust:test:native no artefato gerado.
+- [ ] Executar matriz Telegram de teste com addon real.
+- [ ] Executar stress/soak e comparar com TypeScript.
+- [ ] Manter flag desligada por padrão até aprovação da etapa 14.
