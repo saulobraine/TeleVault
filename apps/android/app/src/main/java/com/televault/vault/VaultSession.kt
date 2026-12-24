@@ -142,6 +142,9 @@ class VaultSession(private val filesDir: File) {
      * do arquivo. Arquivo inválido não altera nada (lança antes de gravar).
      */
     fun importKeyPayload(raw: String, exportPassword: String? = null): String {
+        if (index.stats().files > 0) {
+            throw IllegalStateException("Cofre local não está vazio — remova o cofre antes de importar outra chave")
+        }
         val imported = com.televault.crypto.VaultKeyExporter.importPayload(raw, exportPassword)
         val vault = imported.vault
         masterKey?.fill(0)
@@ -225,13 +228,36 @@ object VaultSessionRegistry {
     @Volatile
     var current: VaultSession? = null
 
+    /** Fase 2.5: observável para a UI refletir o lock global do auto-lock. */
+    val unlocked = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    private val lockListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    /** Registra um callback síncrono disparado quando o cofre é bloqueado. */
+    fun addLockListener(listener: () -> Unit) {
+        lockListeners.add(listener)
+    }
+
+    fun removeLockListener(listener: () -> Unit) {
+        lockListeners.remove(listener)
+    }
+
+    /** Publica a sessão desbloqueada (única forma de registrar current). */
+    fun publish(session: VaultSession) {
+        current = session
+        unlocked.value = session.isUnlocked
+    }
+
     /**
      * A3 (review): bloqueia a sessão ativa (zera a chave mestra em memória) e
-     * limpa o registro. Usado no "Bloquear cofre" e no logout do Telegram —
-     * depois de sair da conta o próximo usuário não pode herdar o cofre aberto.
+     * limpa o registro. Usado no "Bloquear cofre", no auto-lock (Fase 2.5) e
+     * no logout do Telegram — depois de sair da conta o próximo usuário não
+     * pode herdar o cofre aberto.
      */
     fun lockAndClear() {
         current?.lock()
         current = null
+        unlocked.value = false
+        lockListeners.forEach { runCatching { it() } }
     }
 }

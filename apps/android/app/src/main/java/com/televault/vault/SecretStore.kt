@@ -52,7 +52,9 @@ class AndroidKeystoreSecretStore(
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key)
         val sealed = cipher.doFinal(value)
-        val blob = cipher.iv + sealed
+        val iv = cipher.iv
+        // B3: comprimento do IV explícito (não assumir 12 bytes no load).
+        val blob = byteArrayOf(iv.size.toByte()) + iv + sealed
         fileFor(alias).apply { parentFile?.mkdirs() }.writeBytes(blob)
     }
 
@@ -61,8 +63,10 @@ class AndroidKeystoreSecretStore(
         if (!file.exists()) return null
         return runCatching {
             val blob = file.readBytes()
-            val iv = blob.copyOfRange(0, 12)
-            val ct = blob.copyOfRange(12, blob.size)
+            require(blob.isNotEmpty()) { "blob vazio" }
+            val ivLength = blob[0].toInt() and 0xFF
+            val iv = blob.copyOfRange(1, 1 + ivLength)
+            val ct = blob.copyOfRange(1 + ivLength, blob.size)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, keyOrCreate(), GCMParameterSpec(128, iv))
             cipher.doFinal(ct)
@@ -76,22 +80,37 @@ class AndroidKeystoreSecretStore(
 
     private fun fileFor(alias: String): File = File(dir, "$alias.bin")
 
+    /**
+     * M2 (segurança): a chave do Keystore fica ANCORADA ao hardware com
+     * `setUserAuthenticationRequired(true)`: o blob em `filesDir/keystore`
+     * não pode ser decifrado sem uma autenticação biométrica recente (janela
+     * de [AUTH_WINDOW_SECONDS]); `setInvalidatedByBiometricEnrollment(true)`
+     * invalida a chave se novas biometrias forem cadastradas.
+     */
     private fun keyOrCreate(): SecretKey {
         (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        generator.init(
-            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build(),
-        )
+        val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setUserAuthenticationRequired(true)
+            .setUserAuthenticationValidityDurationSeconds(AUTH_WINDOW_SECONDS)
+            .setInvalidatedByBiometricEnrollment(true)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            // API 30+: restringe a autenticação a biometria forte.
+            spec.setUserAuthenticationParameters(AUTH_WINDOW_SECONDS, KeyProperties.AUTH_BIOMETRIC_STRONG)
+        }
+        generator.init(spec.build())
         return generator.generateKey()
     }
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
+
+        /** Janela após o BiometricPrompt em que a chave do Keystore pode ser usada. */
+        const val AUTH_WINDOW_SECONDS = 30
 
         /** Utilidade de teste: base64 de um blob (nunca do segredo em claro). */
         fun encode(value: ByteArray): String = Base64.getEncoder().encodeToString(value)

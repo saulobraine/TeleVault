@@ -154,6 +154,9 @@ object VaultKeyExporter {
     }
 
     private fun parseInner(plain: ByteArray): InnerKey {
+        // ponytail: o JSON interno passa por String (heap) porque org.json não
+        // lê bytes direto; o buffer é zerado no finally abaixo. Caminho de
+        // upgrade: parser binário sobre ByteBuffer se o heap virar requisito.
         val text = String(plain, Charsets.UTF_8)
         plain.fill(0)
         val inner = try {
@@ -176,11 +179,35 @@ object VaultKeyExporter {
         }
     }
 
-    /** Remove qualquer material secreto antes de exportar (mesmo shape do desktop). */
+    /**
+     * B1: canonicaliza o vaultMeta exportado no MESMO shape que o desktop
+     * valida (`assertVaultMeta`): só `v`, `salt`, `scryptParams{N,r,p}`,
+     * `keyCheck{v,iv,tag,ct}` e `updatedAt`. Campo extra faz o desktop
+     * rejeitar o arquivo; campo secreto (masterKey) nunca sai.
+     */
     fun sanitizeVaultMeta(vaultMeta: JSONObject?): JSONObject? {
         if (vaultMeta == null) return null
-        val copy = JSONObject(vaultMeta.toString())
-        copy.remove("masterKey")
-        return copy
+        val source = vaultMeta
+        val params = source.optJSONObject("scryptParams")
+        val keyCheck = source.optJSONObject("keyCheck") ?: return null
+        return JSONObject()
+            .put("v", source.optInt("v", 1))
+            .put("salt", source.optString("salt"))
+            .put(
+                "scryptParams",
+                JSONObject()
+                    .put("N", params?.optInt("N") ?: CryptoConstants.DEFAULT_SCRYPT_N)
+                    .put("r", params?.optInt("r") ?: CryptoConstants.DEFAULT_SCRYPT_R)
+                    .put("p", params?.optInt("p") ?: CryptoConstants.DEFAULT_SCRYPT_P),
+            )
+            .put(
+                "keyCheck",
+                JSONObject()
+                    .put("v", keyCheck.optInt("v", 1))
+                    .put("iv", keyCheck.optString("iv"))
+                    .put("tag", keyCheck.optString("tag"))
+                    .put("ct", keyCheck.optString("ct")),
+            )
+            .put("updatedAt", source.optLong("updatedAt"))
     }
 }

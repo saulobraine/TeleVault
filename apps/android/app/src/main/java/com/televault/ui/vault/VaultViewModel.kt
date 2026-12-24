@@ -21,6 +21,9 @@ class VaultViewModel(
     // Contexto do app p/ filesDir — setado pela Application (mesmo padrao da
     // factory de transferencias).
     private val filesDirProvider: () -> File? = { appContextRef?.filesDir },
+    private val secretStoreProvider: () -> SecretStore? = {
+        appContextRef?.let { ctx -> com.televault.vault.AndroidKeystoreSecretStore(File(ctx.filesDir, "keystore")) }
+    },
 ) : ViewModel() {
 
     /** Fase 2.5/2.7: quando true, guarda a chave no Keystore para biometria. */
@@ -37,14 +40,11 @@ class VaultViewModel(
         val session = VaultSessionRegistry.current ?: VaultSession(vaultDir)
         val msg = session.unlockOrCreate(password)
         // Publica SO sessao desbloqueada (nenhuma corrida com o unlock).
-        VaultSessionRegistry.current = session
+        VaultSessionRegistry.publish(session)
         // Fase 2.5/2.7: com biometria ligada, lembra a chave no Android Keystore
         // (cifrada) para o atalho biométrico — a senha continua sendo a fonte.
         if (biometricRemember) {
-            val ctx = appContextRef
-            if (ctx != null) runCatching {
-                session.rememberMasterKey(com.televault.vault.AndroidKeystoreSecretStore(java.io.File(ctx.filesDir, "keystore")))
-            }
+            runCatching { secretStoreProvider()?.let { store -> session.rememberMasterKey(store) } }
         }
         msg
     }.getOrElse { e -> _state.update { it.copy(busy = false, error = e.message) }; null }
@@ -79,6 +79,23 @@ class VaultViewModel(
 
     private val _state = MutableStateFlow(initialState())
     val state: StateFlow<State> = _state.asStateFlow()
+
+    // Fase 2.5 (A2): o auto-lock global trava o registry em qualquer tela; o
+    // VM acompanha por callback síncrono (sem coroutine/Main) para refletir
+    // Locked sem recriar a tela.
+    private val lockListener: () -> Unit = {
+        if (_state.value.status == Status.Unlocked) {
+            _state.update { it.copy(status = Status.Locked, successMessage = null) }
+        }
+    }
+
+    init {
+        VaultSessionRegistry.addLockListener(lockListener)
+    }
+
+    override fun onCleared() {
+        VaultSessionRegistry.removeLockListener(lockListener)
+    }
 
     fun createVault(password: String, confirm: String) {
         val problem = validate(password, confirm)
@@ -177,7 +194,7 @@ class VaultViewModel(
                     val vaultDir = File(dir ?: error("filesDir indisponível"), "vault").apply { mkdirs() }
                     val session = VaultSessionRegistry.current ?: VaultSession(vaultDir)
                     val message = session.importKeyPayload(raw, exportPassword)
-                    VaultSessionRegistry.current = session
+                    VaultSessionRegistry.publish(session)
                     message
                 }
             }
@@ -194,8 +211,17 @@ class VaultViewModel(
 
     /** Fase 2.6: remove o cofre LOCAL (índice + partes). Remoto intacto. */
     fun removeVault() {
-        val session = VaultSessionRegistry.current
-        if (session != null) runCatching { session.removeLocalVault() }
+        // M3: apaga os arquivos mesmo em Locked (current == null) — senão o
+        // cofre "reaparece" no próximo arranque.
+        runCatching {
+            val dir = filesDirProvider()
+            if (dir != null) {
+                val session = VaultSessionRegistry.current ?: VaultSession(File(dir, "vault"))
+                session.removeLocalVault()
+            }
+        }
+        // B4: o segredo lembrado no Keystore também vai embora.
+        runCatching { secretStoreProvider()?.clear(VaultSession.REMEMBER_ALIAS) }
         VaultSessionRegistry.lockAndClear()
         _state.value = State(status = Status.NoVault, biometricEnabled = false, lastUnlockAt = null)
     }
@@ -266,8 +292,15 @@ class VaultViewModel(
      * ou com cofre vazio, pede a senha — biometria nunca substitui a senha.
      */
     fun unlockWithBiometric(secretStore: SecretStore?) {
-        val session = VaultSessionRegistry.current
-        if (session == null) {
+        val dir = runCatching { filesDirProvider() }.getOrNull()
+        if (dir == null) {
+            _state.update { it.copy(error = "Armazenamento indisponível") }
+            return
+        }
+        val vaultDir = File(dir, "vault")
+        val hasVault = File(vaultDir, "indice.json").exists() ||
+            VaultSessionRegistry.current?.isUnlocked == true
+        if (!hasVault) {
             _state.update { it.copy(error = "Crie o cofre com senha antes de usar biometria") }
             return
         }
@@ -277,7 +310,15 @@ class VaultViewModel(
             return
         }
         viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) { session.adoptRememberedKey(key) }
+            val ok = withContext(Dispatchers.IO) {
+                // A1: partindo de Locked/restart o registry está vazio — a
+                // sessão é recriada do disco (sem senha) e a chave lembrada é
+                // validada contra o keyCheck antes de desbloquear.
+                val session = VaultSessionRegistry.current ?: VaultSession(vaultDir).also { it.index.load() }
+                val adopted = session.adoptRememberedKey(key)
+                if (adopted) VaultSessionRegistry.publish(session)
+                adopted
+            }
             if (ok) {
                 _state.update { it.copy(status = Status.Unlocked, error = null, lastUnlockAt = System.currentTimeMillis()) }
             } else {

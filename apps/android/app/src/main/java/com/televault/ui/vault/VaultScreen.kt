@@ -43,7 +43,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -92,16 +91,8 @@ fun VaultScreen(
         }
     }
 
-    // Fase 2.5: auto-lock por inatividade (tempo dos Ajustes; default 5 min).
-    // A tela renova a atividade a cada toque/gesto e o timer trava o cofre.
-    val autoLockSettings = remember { com.televault.ui.model.AppSettings() }
-    LaunchedEffect(state.status) {
-        if (state.status != VaultViewModel.Status.Unlocked) return@LaunchedEffect
-        while (true) {
-            kotlinx.coroutines.delay(15_000)
-            viewModel.checkAutoLock(autoLockSettings.autoLock, autoLockSettings.autoLockMinutes)
-        }
-    }
+    // Fase 2.5 (A2): o monitor de auto-lock vive na Activity (global), não
+    // nesta tela — o cofre também trava em Drive/Transfers/Ajustes.
 
     Scaffold(
         containerColor = TeleVaultColors.Background,
@@ -120,14 +111,7 @@ fun VaultScreen(
     ) { padding ->
         Column(
             modifier = Modifier
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            awaitPointerEvent()
-                            viewModel.onUserActivity()
-                        }
-                    }
-                }
+
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
