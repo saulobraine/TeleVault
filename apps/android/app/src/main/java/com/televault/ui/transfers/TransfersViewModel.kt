@@ -7,7 +7,6 @@ import com.televault.transfers.TransferExecutor
 import com.televault.transfers.TransferJob
 import com.televault.transfers.TransferPhase
 import com.televault.transfers.TransferQueuePolicy
-import com.televault.ui.model.DemoData
 import com.televault.ui.model.TransferDirection
 import com.televault.ui.model.TransferItem
 import com.televault.ui.model.TransferPhaseUi
@@ -54,7 +53,8 @@ class TransfersViewModel(
 
     data class State(
         val tab: Int = 0,
-        val transfers: List<TransferItem> = DemoData.transfers,
+        // Fase 3.6: a fila real começa vazia (sem DemoData no caminho real).
+        val transfers: List<TransferItem> = emptyList(),
         val expandedId: String? = null,
         val toast: String? = null,
         /** Último item removido por swipe — habilita o "Desfeito" (5s). */

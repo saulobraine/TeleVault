@@ -656,6 +656,31 @@ class TDLibTelegramPort(
 
     private fun chatTypePrivate(type: TdApi.ChatTypeSupergroup): Boolean = true // canal/grupo: privado por padrão no seletor
 
+    /**
+     * Fase 3.1: página o histórico do canal monitorado e devolve só as mídias
+     * (documento/foto) com id maior que [sinceId]. A paginação usa
+     * `fromMessageId` como cursor (0 = começa do fim) e o próprio TDLib já
+     * devolve as mensagens da mais nova para a mais antiga.
+     */
+    override suspend fun scanMedia(chat: ChatRef, sinceId: Long): List<TgMessage> {
+        val chatId = chat.id?.toLongOrNull() ?: return emptyList()
+        val media = mutableListOf<TgMessage>()
+        var fromMessageId = 0L
+        repeat(SCAN_MAX_PAGES) {
+            val page = send(TdApi.GetChatHistory(chatId, fromMessageId, 0, SCAN_PAGE_SIZE, false)).messages
+            if (page.isEmpty()) return media
+            for (msg in page) {
+                if (msg.id <= sinceId) return media
+                if (msg.id == fromMessageId) continue
+                val mapped = toTgMessage(msg)
+                if (mapped.media != null) media.add(mapped)
+            }
+            fromMessageId = page.last().id
+            if (page.size < SCAN_PAGE_SIZE) return media
+        }
+        return media
+    }
+
     // ========================================================================
     // Ciclo de vida
     // ========================================================================
@@ -839,6 +864,8 @@ class TDLibTelegramPort(
         private const val CHANNEL_SEARCH_LIMIT = 100
         private const val INDEX_SEARCH_LIMIT = 20
         private const val DIALOG_LIMIT = 2000
+        private const val SCAN_PAGE_SIZE = 100
+        private const val SCAN_MAX_PAGES = 20
         private const val AUTH_STATE_TIMEOUT_MS = 90_000L
         private const val CLOSE_TIMEOUT_MS = 10_000L
         private const val CHANNEL_SEARCH_PAGES = 5

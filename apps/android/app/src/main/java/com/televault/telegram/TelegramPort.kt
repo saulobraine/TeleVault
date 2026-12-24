@@ -536,6 +536,16 @@ interface TelegramPort {
      */
     suspend fun listDialogs(): List<DialogEntry>
 
+    /**
+     * Fase 3.1 (sync real): lista as mídias de um canal monitorado a partir de
+     * `sinceId` (exclusivo), da mais nova para a mais antiga. Devolve apenas
+     * mensagens com documento/foto.
+     *
+     * O default vazio mantém compatibilidade com fakes/backends antigos; o
+     * backend TDLib pagina `getChatHistory`.
+     */
+    suspend fun scanMedia(chat: ChatRef, sinceId: Long = 0L): List<TgMessage> = emptyList()
+
     // ─────────────────────────────────────────────────────────────────────────
     // Connection Lifecycle
     // ─────────────────────────────────────────────────────────────────────────

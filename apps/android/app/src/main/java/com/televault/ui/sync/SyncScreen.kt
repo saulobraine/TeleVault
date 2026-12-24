@@ -311,20 +311,30 @@ private fun SyncHero(state: SyncViewModel.State, viewModel: SyncViewModel) {
                 if (state.verifying) StatusChip("Verificando", Tone.Info)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val running = state.status == SyncStatus.Syncing || state.status == SyncStatus.Paused
                 TeleVaultButton(
-                    text = if (state.status == SyncStatus.Syncing) "Pausar" else "Sincronizar agora",
-                    onClick = if (state.status == SyncStatus.Syncing) viewModel::pauseOrResume else viewModel::syncNow,
+                    text = when (state.status) {
+                        SyncStatus.Syncing -> "Pausar"
+                        SyncStatus.Paused -> "Retomar"
+                        else -> "Sincronizar agora"
+                    },
+                    onClick = if (running) viewModel::pauseOrResume else viewModel::syncNow,
                     leadingIcon = if (state.status == SyncStatus.Syncing) Icons.Default.Pause else Icons.Default.PlayArrow,
                     modifier = Modifier.weight(1f),
                 )
-                if (state.status == SyncStatus.Paused) {
+                if (running) {
                     TeleVaultButton(
-                        text = "Retomar",
-                        onClick = viewModel::pauseOrResume,
+                        text = "Cancelar",
+                        onClick = viewModel::cancelSync,
                         variant = ButtonVariant.Outline,
-                        leadingIcon = Icons.Default.PlayArrow,
                         modifier = Modifier.weight(1f),
                     )
+                }
+            }
+            state.error?.let { message ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = TeleVaultColors.Error, modifier = Modifier.size(16.dp))
+                    Text(message, style = TeleVaultTypography.BodySmall, color = TeleVaultColors.Error)
                 }
             }
             TeleVaultDivider()

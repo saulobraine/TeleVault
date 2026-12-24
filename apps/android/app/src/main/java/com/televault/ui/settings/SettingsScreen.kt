@@ -67,6 +67,25 @@ import kotlin.math.roundToInt
  * 7 seções da spec, na ordem do frame: ARMAZENAMENTO · TRANSFERÊNCIAS ·
  * MINIATURAS · SINCRONIZAÇÃO · PASTAS · SEGURANÇA · SOBRE.
  */
+/**
+ * ViewModel default com o scheduler de sync ligado (Fase 3.4): qualquer
+ * mudança nas opções de sincronização (auto-sync/intervalo/só Wi-Fi/segundo
+ * plano) reagenda o WorkManager na hora.
+ */
+@Composable
+private fun defaultSettingsViewModel(): SettingsViewModel {
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    return viewModel(
+        factory = object : androidx.lifecycle.ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                SettingsViewModel(
+                    onSyncPrefsChanged = { prefs -> com.televault.sync.SyncScheduler.apply(appContext, prefs) },
+                ) as T
+        },
+    )
+}
+
 @Composable
 fun SettingsScreen(
     onNavigate: (String) -> Unit,
@@ -74,7 +93,7 @@ fun SettingsScreen(
     onLockVault: () -> Unit,
     // L1: obrigatório — não herda silenciosamente o "bloquear cofre".
     onLogout: () -> Unit,
-    viewModel: SettingsViewModel = viewModel(),
+    viewModel: SettingsViewModel = defaultSettingsViewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }

@@ -11,8 +11,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** PreviewViewModel — carregamento e controles de visualização. */
-class PreviewViewModel : ViewModel() {
+/**
+ * PreviewViewModel — carregamento e controles de visualização.
+ *
+ * Fase 3.6: com cofre desbloqueado, o item vem do índice TVLT1 real (o nó cujas
+ * partes contêm o `msgId`); `DemoData` só responde quando não há sessão (modo
+ * demo explícito).
+ */
+class PreviewViewModel(
+    private val sessionProvider: () -> com.televault.vault.VaultSession? =
+        { com.televault.vault.VaultSessionRegistry.current },
+) : ViewModel() {
 
     data class State(
         val item: PreviewItem? = null,
@@ -44,8 +53,41 @@ class PreviewViewModel : ViewModel() {
         _state.update { it.copy(loading = true, error = null, partIndex = part, panX = 0f, panY = 0f, zoom = 1f, rotation = 0) }
         viewModelScope.launch {
             delay(650)
-            _state.update { it.copy(item = DemoData.previewFor(msgId, name, mime), loading = false) }
+            val real = realItemFor(msgId, name, mime, part)
+            _state.update { it.copy(item = real ?: DemoData.previewFor(msgId, name, mime), loading = false) }
         }
+    }
+
+    /** Item real do índice quando a sessão está desbloqueada; null = demo. */
+    private fun realItemFor(msgId: Long, name: String?, mime: String?, part: Long): PreviewItem? {
+        val session = runCatching { sessionProvider() }.getOrNull() ?: return null
+        if (!session.isUnlocked) return null
+        val node = session.index.nodes.values.firstOrNull { candidate ->
+            candidate.optString("type") == "file" &&
+                candidate.optJSONArray("parts")?.let { parts ->
+                    (0 until parts.length()).any { parts.getJSONObject(it).optLong("msgId") == msgId }
+                } == true
+        } ?: return null
+        val size = node.optLong("size")
+        return PreviewItem(
+            msgId = msgId,
+            name = name ?: node.optString("path").substringAfterLast('/'),
+            kind = kindOf(mime),
+            mimeType = mime.orEmpty(),
+            sizeBytes = size,
+            chatTitle = "TeleVault",
+            date = node.optLong("mtime").takeIf { it > 0L } ?: System.currentTimeMillis(),
+            partIndex = part.toInt(),
+        )
+    }
+
+    private fun kindOf(mime: String?): com.televault.ui.model.PreviewKind = when {
+        mime == null -> com.televault.ui.model.PreviewKind.Other
+        mime.startsWith("image/") -> com.televault.ui.model.PreviewKind.Image
+        mime.startsWith("video/") -> com.televault.ui.model.PreviewKind.Video
+        mime.startsWith("audio/") -> com.televault.ui.model.PreviewKind.Audio
+        mime == "application/pdf" -> com.televault.ui.model.PreviewKind.Pdf
+        else -> com.televault.ui.model.PreviewKind.Other
     }
 
     fun retry() {
