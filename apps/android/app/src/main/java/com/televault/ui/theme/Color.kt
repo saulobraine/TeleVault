@@ -55,32 +55,34 @@ object TeleVaultColors {
     /** Surface variant (sub-cards, containers aninhados) */
     val SurfaceVariant = Tonal2
 
-    /** Outline / divider sutil */
-    val Outline = Tonal3.copy(alpha = 0.6f)
+    /** Outline / borda de chip, field e dialog (#3B494C — deltas §0.1) */
+    val Outline = Color(0xFF3B494C)
 
-    /** Outline variant (mais sutil) */
-    val OutlineVariant = Tonal3.copy(alpha = 0.3f)
+    /** Outline variant (mesma família, alpha reduzido para divisores/bordas de card) */
+    val OutlineVariant = Outline.copy(alpha = 0.35f)
 
     // ========================================================================
     // Conteúdo (On-colors)
     // ========================================================================
 
-    /** Texto primário sobre Background/Surface */
-    val OnBackground = Color.White.copy(alpha = 0.92f)
+    /** Texto primário sobre Background/Surface (#DFE2ED — branco 92% sobre T0) */
+    val OnBackground = Color(0xFFDFE2ED)
 
-    /** Texto secundário / hint */
-    val OnBackgroundSecondary = Color.White.copy(alpha = 0.60f)
+    /** Texto secundário / hint (#BAC9CD — deltas §0.1) */
+    val OnBackgroundSecondary = Color(0xFFBAC9CD)
 
     /**
-     * Texto terciário / hints fracos. ponytail: 0.38f media 3.54:1 sobre T0 (FAIL AA
-     * texto normal); 0.60f media ~7.25:1 — mesmo alpha do secundario, hierarquia
-     * preservada pelo tamanho/peso tipografico, nao por contraste sub-AA.
-     * Upgrade path: token de cor dedicado so se o DS exigir valor distinto AA-safe.
+     * Texto terciário / hints fracos. L1 (review): o comentário antigo citava
+     * alpha 0.60f de um valor que não existe mais — hoje é o mesmo hex do
+     * secundário (#BAC9CD, deltas §0.1) de propósito: o contraste AA é ~7:1
+     * sobre T0 e a hierarquia vem do tamanho/peso tipográfico (LabelSmall/
+     * BodySmall), não de um alpha sub-AA. Token separado para o dia em que o
+     * DS definir um valor próprio.
      */
-    val OnBackgroundTertiary = Color.White.copy(alpha = 0.60f)
+    val OnBackgroundTertiary = Color(0xFFBAC9CD)
 
-    /** Texto sobre AccentCyan (preto para contraste) */
-    val OnAccentCyan = Color.Black
+    /** Texto sobre AccentCyan (#001F25 — deltas §0.1 on-primary) */
+    val OnAccentCyan = Color(0xFF001F25)
 
     /** Texto sobre AccentMint (preto para contraste) */
     val OnAccentMint = Color.Black
@@ -92,14 +94,21 @@ object TeleVaultColors {
     // Estados
     // ========================================================================
 
-    /** Error — vermelho suave para dark theme */
-    val Error = Color(0xFFCF6679)
-    // Branco sobre Error media 3.60:1 (FAIL AA); preto media ~5.8:1. Token sem uso
-    // como fundo solido hoje (erro e usado como texto/icone sobre fundo escuro).
+    /** Error (texto/ícone) — #FFB4AB nos frames (deltas §0.1) */
+    val Error = Color(0xFFFFB4AB)
+    // Error é cor de TEXTO/ÍCONE (#FFB4AB) sobre fundo escuro — não é usado
+    // como container sólido. Para preenchimento destrutivo existe ErrorContainer
+    // (#93000A) com OnErrorContainer. OnError fica como fallback do scheme.
     val OnError = Color.Black
 
-    /** Warning — âmbar */
-    val Warning = Color(0xFFF2C94C)
+    /** Error container — fundo do botão destrutivo preenchido (#93000A) */
+    val ErrorContainer = Color(0xFF93000A)
+
+    /** Texto sobre ErrorContainer (#FFB4AB) */
+    val OnErrorContainer = Color(0xFFFFB4AB)
+
+    /** Warning — âmbar (#FFD34D nos frames, deltas §0.1) */
+    val Warning = Color(0xFFFFD34D)
     val OnWarning = Color.Black
 
     /** Success — usa AccentMint */

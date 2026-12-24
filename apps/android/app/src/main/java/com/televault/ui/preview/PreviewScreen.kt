@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import com.google.android.exoplayer2.MediaItem
 import com.google.android.exoplayer2.Player
 import com.google.android.exoplayer2.ExoPlayer
@@ -34,6 +35,8 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -82,8 +85,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.televault.ui.components.ButtonVariant
 import com.televault.ui.components.DemoFileActions
 import com.televault.ui.components.ErrorState
+import com.televault.ui.components.SafeName
+import com.televault.ui.components.TeleVaultButton
 import com.televault.ui.components.InfoRow
 import com.televault.ui.components.StatusChip
 import com.televault.ui.components.SubCard
@@ -106,6 +112,8 @@ fun PreviewScreen(
     mime: String?,
     part: Long = 0,
     onClose: () -> Unit,
+    // N3: parâmetro obrigatório — o default `= onClose` escondia um no-op.
+    onOpenDrive: () -> Unit,
     viewModel: PreviewViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -168,10 +176,12 @@ fun PreviewScreen(
                     toggleChrome = viewModel::toggleChrome,
                     seek = viewModel::seek,
                     onPinch = { dx, dy, factor -> viewModel.panBy(dx, dy); viewModel.pinchZoom(factor) },
+                    onDoubleTap = viewModel::toggleDoubleTapZoom,
                     onShare = { shareItem(previewItem) },
                     onDownload = { downloadItem(previewItem) },
                     onCopyMsgId = { copyMsgId(previewItem) },
                     onClose = onClose,
+                    onOpenDrive = onOpenDrive,
                 )
             }
         }
@@ -192,21 +202,23 @@ private fun PreviewChrome(
     toggleChrome: () -> Unit,
     seek: (Float) -> Unit,
     onPinch: (Float, Float, Float) -> Unit,
+    onDoubleTap: () -> Unit,
     onShare: () -> Unit,
     onDownload: () -> Unit,
     onCopyMsgId: () -> Unit,
     onClose: () -> Unit,
+    onOpenDrive: () -> Unit,
 ) {
     var showInfo by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize()) {
         if (state.showChrome) {
-            PreviewTopBar(item, onClose, onInfo = { showInfo = !showInfo }, onShare = onShare, onDownload = onDownload)
-        }
-
-        if (showInfo) {
-            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = TeleVaultSpacing.ScreenPadding, vertical = 8.dp)) {
-                PreviewInfoCard(item, state, onCopyMsgId)
-            }
+            PreviewTopBar(
+                item = item,
+                onClose = onClose,
+                onInfo = { showInfo = true },
+                onShare = onShare,
+                onDownload = onDownload,
+            )
         }
 
         Box(
@@ -214,7 +226,11 @@ private fun PreviewChrome(
                 .weight(1f)
                 .fillMaxWidth()
                 .pointerInput(Unit) {
-                    detectTapGestures { toggleChrome() }
+                    detectTapGestures(
+                        onTap = { toggleChrome() },
+                        // Duplo toque: 2× / reset (deltas §10).
+                        onDoubleTap = { onDoubleTap() },
+                    )
                 }
                 .pointerInput(Unit) {
                     detectTransformGestures { _, pan, zoomChange, _ ->
@@ -224,6 +240,31 @@ private fun PreviewChrome(
             contentAlignment = Alignment.Center,
         ) {
             PreviewCanvas(item = item, state = state, onClick = toggleChrome)
+        }
+
+        if (showInfo) {
+            // Dialog "Informações" (deltas §10) — MsgId mono ciano copiável.
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showInfo = false },
+                title = { Text("Informações", style = TeleVaultTypography.TitleMedium) },
+                text = { PreviewInfoCard(item, state, onCopyMsgId) },
+                confirmButton = {
+                    TeleVaultButton(
+                        text = "Abrir no Drive",
+                        // M7: fecha o dialog e navega ao Drive de verdade.
+                        onClick = { showInfo = false; onOpenDrive() },
+                    )
+                },
+                dismissButton = {
+                    TeleVaultButton(
+                        text = "Copiar MsgId",
+                        onClick = onCopyMsgId,
+                        variant = ButtonVariant.Outline,
+                    )
+                },
+                containerColor = TeleVaultColors.Surface,
+                shape = TeleVaultShapes.Medium,
+            )
         }
 
         if (state.showChrome) {
@@ -243,6 +284,31 @@ private fun PreviewChrome(
     }
 }
 
+/** Botão circular 36dp do chrome (topbar/toolbar), alvo de toque 48dp. */
+@Composable
+private fun ChromeIcon(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(TeleVaultShapes.Full)
+                .background(TeleVaultColors.Tonal3),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = description, tint = TeleVaultColors.OnBackground, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/**
+ * Topbar overlay (deltas §10): bg #31353D α85%, altura 40dp, close ✕,
+ * título 13–14sp ellipsis, share ⤴, download ↓, mais ⋮ (Info).
+ */
 @Composable
 private fun PreviewTopBar(
     item: PreviewItem,
@@ -251,27 +317,41 @@ private fun PreviewTopBar(
     onShare: () -> Unit,
     onDownload: () -> Unit,
 ) {
+    var moreOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(TeleVaultColors.PreviewBarBackground)
+            .background(TeleVaultColors.Tonal4.copy(alpha = 0.85f))
             .systemBarsPadding()
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        IconButton(onClick = onClose) { Icon(Icons.Default.ArrowBack, contentDescription = "Fechar", tint = TeleVaultColors.OnBackground) }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(item.name, style = TeleVaultTypography.TitleSmall, color = TeleVaultColors.OnBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                "${formatBytes(item.sizeBytes)} • ${formatDate(item.date)}",
-                style = TeleVaultTypography.BodySmall,
-                color = TeleVaultColors.OnBackgroundSecondary,
-            )
+        ChromeIcon(Icons.Default.Close, "Fechar", onClose)
+        Text(
+            item.name,
+            style = TeleVaultTypography.BodyMedium,
+            color = TeleVaultColors.OnBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        ChromeIcon(Icons.Default.Share, "Compartilhar", onShare)
+        ChromeIcon(Icons.Default.Download, "Baixar", onDownload)
+        Box {
+            ChromeIcon(Icons.Default.MoreVert, "Mais opções", { moreOpen = true })
+            androidx.compose.material3.DropdownMenu(
+                expanded = moreOpen,
+                onDismissRequest = { moreOpen = false },
+                containerColor = TeleVaultColors.Surface,
+                shape = TeleVaultShapes.Medium,
+            ) {
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text("Informações", style = TeleVaultTypography.BodyMedium) },
+                    onClick = { moreOpen = false; onInfo() },
+                )
+            }
         }
-        IconButton(onClick = onInfo) { Icon(Icons.Default.Info, contentDescription = "Informações do arquivo", tint = TeleVaultColors.OnBackground) }
-        IconButton(onClick = onShare) { Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = TeleVaultColors.OnBackground) }
-        IconButton(onClick = onDownload) { Icon(Icons.Default.Download, contentDescription = "Baixar", tint = TeleVaultColors.OnBackground) }
     }
 }
 
@@ -290,16 +370,7 @@ private fun PreviewCanvas(item: PreviewItem, state: PreviewViewModel.State, onCl
         contentAlignment = Alignment.Center,
     ) {
         when (item.kind) {
-            PreviewKind.Image -> Box(
-                modifier = Modifier.fillMaxSize().clip(TeleVaultShapes.Small).background(TeleVaultColors.Tonal1),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Default.Image, contentDescription = null, tint = TeleVaultColors.AccentCyan, modifier = Modifier.size(96.dp))
-                    Text("${item.width}×${item.height}", style = TeleVaultTypography.MonoSmall, color = TeleVaultColors.OnBackgroundSecondary)
-                    Text("Prévia decifrada localmente", style = TeleVaultTypography.BodySmall, color = TeleVaultColors.OnBackgroundTertiary)
-                }
-            }
+            PreviewKind.Image -> ImageSurface(item)
             PreviewKind.Video -> VideoSurface(item, playing = state.playing, seekRequest = state.progress)
             PreviewKind.Pdf -> PdfSurface(item, page = state.page)
             PreviewKind.Audio -> AudioSurface(item, playing = state.playing, seekRequest = state.progress)
@@ -310,6 +381,67 @@ private fun PreviewCanvas(item: PreviewItem, state: PreviewViewModel.State, onCl
                 Icon(Icons.Default.InsertDriveFile, contentDescription = null, tint = TeleVaultColors.OnBackgroundSecondary, modifier = Modifier.size(96.dp))
                 Text("Sem prévia disponível", style = TeleVaultTypography.TitleSmall, color = TeleVaultColors.OnBackground)
             }
+        }
+    }
+}
+
+private const val MAX_PREVIEW_SIDE = 2048
+
+/**
+ * Decode em duas passadas com `inSampleSize` (M10): nunca carrega um bitmap
+ * maior que [maxSide] no maior eixo — o preview cabe na tela, não na memória.
+ */
+private fun decodeSampledAsset(context: Context, asset: String, maxSide: Int): android.graphics.Bitmap? {
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.assets.open(asset).use { stream ->
+        android.graphics.BitmapFactory.decodeStream(stream, null, bounds)
+    }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
+    val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+    return context.assets.open(asset).use { stream ->
+        android.graphics.BitmapFactory.decodeStream(stream, null, options)
+    }
+}
+
+/**
+ * Superfície de imagem real (deltas §10): bitmap decifrado localmente
+ * (asset demo.png no modo demo), fundo preto radius 8dp.
+ */
+@Composable
+private fun ImageSurface(item: PreviewItem) {
+    val context = LocalContext.current
+    var bitmap by remember(item.msgId) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(item.msgId) {
+        bitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                // M10: decode com inSampleSize limitado a 2048px (nunca full-size).
+                decodeSampledAsset(context, "demo.png", MAX_PREVIEW_SIDE)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(TeleVaultShapes.Medium)
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        val loaded = bitmap
+        if (loaded != null) {
+            Image(
+                bitmap = loaded,
+                contentDescription = "Imagem decifrada localmente: ${item.name}",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+            )
+            return@Box
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(Icons.Default.Image, contentDescription = null, tint = TeleVaultColors.AccentCyan, modifier = Modifier.size(96.dp))
+            Text("${item.width}×${item.height}", style = TeleVaultTypography.MonoSmall, color = TeleVaultColors.OnBackgroundSecondary)
+            Text("Prévia decifrada localmente", style = TeleVaultTypography.BodySmall, color = TeleVaultColors.OnBackgroundTertiary)
         }
     }
 }
@@ -500,14 +632,32 @@ private fun PreviewControls(
             else -> {}
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            IconButton(onClick = zoomOut) { Icon(Icons.Default.ZoomOut, contentDescription = "Menos zoom", tint = TeleVaultColors.OnBackground) }
-            Text("${(state.zoom * 100).toInt()}%", style = TeleVaultTypography.MonoSmall, color = TeleVaultColors.OnBackgroundSecondary)
-            IconButton(onClick = zoomIn) { Icon(Icons.Default.ZoomIn, contentDescription = "Mais zoom", tint = TeleVaultColors.OnBackground) }
-            IconButton(onClick = rotate) { Icon(Icons.Default.RotateRight, contentDescription = "Girar", tint = TeleVaultColors.OnBackground) }
-            Spacer(Modifier.weight(1f))
-            StatusChip(item.kind.label(), kindTone(item.kind))
-            IconButton(onClick = resetZoom) { Text("100%", style = TeleVaultTypography.LabelSmall, color = TeleVaultColors.AccentCyan) }
+        // Toolbar inferior em pill (deltas §10): −, 100%, +, ⟳ (36dp, % mono ciano).
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(TeleVaultShapes.Full)
+                    .background(TeleVaultColors.Tonal4.copy(alpha = 0.85f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ChromeIcon(Icons.Default.ZoomOut, "Menos zoom", zoomOut)
+                Text("${(state.zoom * 100).toInt()}%", style = TeleVaultTypography.MonoSmall, color = TeleVaultColors.AccentCyan)
+                ChromeIcon(Icons.Default.ZoomIn, "Mais zoom", zoomIn)
+                ChromeIcon(Icons.Default.RotateRight, "Girar", rotate)
+                Box(
+                    modifier = Modifier.size(48.dp).clickable(onClick = resetZoom),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("1:1", style = TeleVaultTypography.MonoSmall, color = TeleVaultColors.AccentCyan)
+                }
+                StatusChip(item.kind.label(), kindTone(item.kind))
+            }
         }
     }
 }
@@ -530,22 +680,20 @@ private fun kindTone(kind: PreviewKind): Tone = when (kind) {
 
 @Composable
 private fun PreviewInfoCard(item: PreviewItem, state: PreviewViewModel.State, onCopyMsgId: () -> Unit) {
-    SubCard(containerColor = TeleVaultColors.Surface) {
-        Column {
-            InfoRow("Nome", item.name)
-            InfoRow("Tipo", item.mimeType.ifBlank { item.kind.label() })
-            InfoRow("Tamanho", formatBytes(item.sizeBytes))
-            when (item.kind) {
-                PreviewKind.Image, PreviewKind.Video -> InfoRow("Dimensões", item.width.toString() + "×" + item.height)
-                PreviewKind.Pdf -> InfoRow("Páginas", item.pages.toString())
-                PreviewKind.Audio -> if (item.durationSeconds > 0) InfoRow("Duração", formatDuration(item.durationSeconds))
-                PreviewKind.Other -> Unit
-            }
-            InfoRow("Parte", state.partIndex.toString())
-            InfoRow("MsgId", item.msgId.toString(), mono = true, onCopy = onCopyMsgId)
-            InfoRow("Canal", item.chatTitle)
-            InfoRow("Data", formatDate(item.date))
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        InfoRow("Nome", item.name)
+        InfoRow("Tipo", item.mimeType.ifBlank { item.kind.label() })
+        InfoRow("Tamanho", formatBytes(item.sizeBytes))
+        when (item.kind) {
+            PreviewKind.Image, PreviewKind.Video -> InfoRow("Dimensões", item.width.toString() + "×" + item.height)
+            PreviewKind.Pdf -> InfoRow("Páginas", item.pages.toString())
+            PreviewKind.Audio -> if (item.durationSeconds > 0) InfoRow("Duração", formatDuration(item.durationSeconds))
+            PreviewKind.Other -> Unit
         }
+        InfoRow("Parte", state.partIndex.toString())
+        InfoRow("MsgId", item.msgId.toString(), mono = true, onCopy = onCopyMsgId)
+        InfoRow("Canal", item.chatTitle)
+        InfoRow("Data", formatDate(item.date))
     }
 }
 
@@ -554,11 +702,14 @@ private fun materializeDemoFile(context: Context, item: PreviewItem): File {
         PreviewKind.Video -> "demo.mp4"
         PreviewKind.Pdf -> "demo.pdf"
         PreviewKind.Audio -> "demo.mp3"
+        // Imagem: bitmap real decifrado localmente (mesmo asset do preview).
+        PreviewKind.Image -> "demo.png"
         else -> null
     }
     if (asset == null) return DemoFileActions.writeDemoFile(context, item.name, item.mimeType)
     val dir = File(context.cacheDir, "demo-files").apply { mkdirs() }
-    val target = File(dir, item.name)
+    // B1: só basename sanitizado — `?name=../../../x` não pode virar caminho.
+    val target = File(dir, SafeName.sanitize(item.name))
     if (!target.exists()) {
         context.assets.open(asset).use { input -> target.outputStream().use { input.copyTo(it) } }
     }

@@ -1,6 +1,7 @@
 package com.televault.ui.transfers
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,8 +10,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -43,6 +46,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,8 +90,29 @@ fun TransfersScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
 
-    LaunchedEffect(state.toast) {
-        state.toast?.let { snackbar.showSnackbar(it); viewModel.consumeToast() }
+    // A5: um único canal de snackbar (undo > toast) — dois LaunchedEffect
+    // disputando o mesmo SnackbarHostState cancelavam a mensagem um do outro.
+    LaunchedEffect(state.removed?.id, state.toast) {
+        val pendingUndo = state.removed
+        if (pendingUndo != null) {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = snackbar.showSnackbar(
+                message = "${pendingUndo.name} removido",
+                actionLabel = "Desfeito",
+                duration = androidx.compose.material3.SnackbarDuration.Long,
+            )
+            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                viewModel.undoRemove()
+            } else {
+                viewModel.consumeUndo()
+            }
+            return@LaunchedEffect
+        }
+        state.toast?.let {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(it)
+            viewModel.consumeToast()
+        }
     }
 
     val tabs = listOf(
@@ -121,19 +147,14 @@ fun TransfersScreen(
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            TabRow(
-                selectedTabIndex = state.tab,
-                containerColor = TeleVaultColors.Background,
-                contentColor = TeleVaultColors.AccentCyan,
-            ) {
-                tabs.forEachIndexed { index, (label, list) ->
-                    Tab(
-                        selected = state.tab == index,
-                        onClick = { viewModel.selectTab(index) },
-                        text = { Text("$label (${list.size})", style = TeleVaultTypography.LabelMedium) },
-                    )
-                }
-            }
+            // Abas com contagem em badge pill (deltas §6) — layout próprio em
+            // 4 colunas iguais: o rótulo nunca trunca ("Concluídos" inteiro) e
+            // o badge fica ao lado com o dígito sempre visível (P2 Sentinel).
+            TransferTabs(
+                tabs = tabs,
+                selectedIndex = state.tab,
+                onSelect = viewModel::selectTab,
+            )
             val list = tabs.getOrNull(state.tab)?.second.orEmpty()
             if (list.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -198,6 +219,7 @@ private fun TransferCard(
     SubCard(onClick = onToggle) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                // Anel circular 48dp com % no centro (deltas §6).
                 Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(
                         progress = { transfer.progress },
@@ -211,11 +233,11 @@ private fun TransferCard(
                         },
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     )
-                    Icon(
-                        if (transfer.direction == TransferDirection.Upload) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
-                        contentDescription = null,
-                        tint = if (transfer.direction == TransferDirection.Upload) TeleVaultColors.AccentCyan else TeleVaultColors.AccentMint,
-                        modifier = Modifier.size(18.dp),
+                    Text(
+                        "${(transfer.progress * 100).toInt()}%",
+                        style = TeleVaultTypography.MonoSmall,
+                        color = TeleVaultColors.OnBackground,
+                        maxLines = 1,
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
@@ -225,13 +247,14 @@ private fun TransferCard(
                         style = TeleVaultTypography.BodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (transfer.status == TransferStatus.Active) {
-                        Text(
-                            formatSpeed(transfer.speedBytesPerSecond) + " • restam " + formatDuration(transfer.etaSeconds),
-                            style = TeleVaultTypography.MonoSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                    // Linha de métricas mono 11sp: velocidade · ETA · % (deltas §6).
+                    Text(
+                        transferMetrics(transfer),
+                        style = TeleVaultTypography.MonoSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 StatusChip(
                     text = when {
@@ -306,6 +329,94 @@ private fun TransferCard(
             }
         }
     }
+}
+
+private const val TAB_UNDERLINE_DP = 3
+
+/**
+ * Barra de abas do frame 05: 4 colunas iguais, label LabelSmall 11sp (sem
+ * ellipsis), badge pill #31353D com o dígito em mono, underline 3dp ciano na
+ * aba ativa. Substitui o TabRow do M3, cujo padding interno de 16dp por aba
+ * espremia "Concluídos" + badge em telas de 412dp.
+ */
+@Composable
+private fun TransferTabs(
+    tabs: List<Pair<String, List<TransferItem>>>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.fillMaxWidth()) {
+            tabs.forEachIndexed { index, (label, list) ->
+                val selected = index == selectedIndex
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = { onSelect(index) },
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            style = TeleVaultTypography.LabelSmall,
+                            color = if (selected) TeleVaultColors.AccentCyan else TeleVaultColors.OnBackgroundSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        if (list.isNotEmpty()) {
+                            TabCountBadge(count = list.size)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(TAB_UNDERLINE_DP.dp)
+                            .background(if (selected) TeleVaultColors.AccentCyan else Color.Transparent),
+                    )
+                }
+            }
+        }
+        TeleVaultDivider()
+    }
+}
+
+@Composable
+private fun TabCountBadge(count: Int) {
+    Box(
+        modifier = Modifier
+            .clip(TeleVaultShapes.Full)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = count.toString(),
+            style = TeleVaultTypography.MonoSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+/**
+ * Linha de métricas do card (deltas §6): mono 11sp
+ * "2,4 MB/s · 3 min 12s · 66%". Item inativo/pausado usa "-- · -- · N%".
+ */
+internal fun transferMetrics(transfer: TransferItem): String {
+    val percent = "${(transfer.progress * 100).toInt()}%"
+    if (transfer.status != TransferStatus.Active) return "-- · -- · $percent"
+    return "${formatSpeed(transfer.speedBytesPerSecond)} · ${formatDuration(transfer.etaSeconds)} · $percent"
 }
 
 @Composable

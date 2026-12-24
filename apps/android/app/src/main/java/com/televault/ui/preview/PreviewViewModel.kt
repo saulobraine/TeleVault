@@ -64,5 +64,13 @@ class PreviewViewModel : ViewModel() {
     fun toggleChrome() = _state.update { it.copy(showChrome = !it.showChrome) }
     fun seek(progress: Float) = _state.update { it.copy(progress = progress.coerceIn(0f, 1f)) }
     fun pinchZoom(factor: Float) = _state.update { it.copy(zoom = (it.zoom * factor).coerceIn(0.5f, 5f)) }
+
+    /**
+     * Duplo toque (deltas §10): 2× quando em 1×, senão volta a 1× (reset).
+     * O reset limpa o pan para a imagem voltar ao centro.
+     */
+    fun toggleDoubleTapZoom() = _state.update {
+        if (it.zoom > 1f) it.copy(zoom = 1f, panX = 0f, panY = 0f) else it.copy(zoom = 2f)
+    }
     fun panBy(dx: Float, dy: Float) = _state.update { it.copy(panX = it.panX + dx, panY = it.panY + dy) }
 }
