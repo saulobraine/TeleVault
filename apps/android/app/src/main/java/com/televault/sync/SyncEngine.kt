@@ -219,9 +219,23 @@ class SyncEngine(
  * (foreground) compartilham o mesmo `IndexStore`; sem serializar, o rollback
  * de um ciclo apagaria a escrita do outro. `IndexStore` usa identidade
  * (Object.equals), então o mapa por instância é o escopo certo.
+ *
+ * N2: chaves FRACAS — `VaultSession` cria um `IndexStore` novo a cada unlock;
+ * um mapa forte (ConcurrentHashMap) reteria índice + Mutex para sempre. O
+ * `lock()` do cofre também chama [release] para soltar na hora.
  */
 object SyncLocks {
-    private val locks = java.util.concurrent.ConcurrentHashMap<IndexStore, Mutex>()
+    private val locks = java.util.WeakHashMap<IndexStore, Mutex>()
 
-    fun forIndex(index: IndexStore): Mutex = locks.computeIfAbsent(index) { Mutex() }
+    fun forIndex(index: IndexStore): Mutex = synchronized(locks) {
+        locks.getOrPut(index) { Mutex() }
+    }
+
+    /** Solta o lock do índice (chamado no lock do cofre e nos testes). */
+    fun release(index: IndexStore) {
+        synchronized(locks) { locks.remove(index) }
+    }
+
+    /** Entradas vivas agora (expurga chaves coletadas pelo GC). */
+    fun size(): Int = synchronized(locks) { locks.size }
 }

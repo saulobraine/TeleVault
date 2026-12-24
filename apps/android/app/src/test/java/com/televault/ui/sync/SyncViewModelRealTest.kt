@@ -237,4 +237,51 @@ class SyncViewModelRealTest {
         assertTrue("logs reais do ciclo presentes", state.recentLogs.any { it.tag == "sync" })
         assertTrue("log de conclusão com contagem real", state.recentLogs.any { it.message.contains("1 novas") })
     }
+
+    // ── Regressão N1 (Watchtower): dois canais com o mesmo msgId ────────────
+
+    @Test
+    fun `N1 dois canais com o mesmo msgId geram linhas distintas e download no chat certo`() {
+        val index = IndexStore(tmp.newFile("indice-n1-${System.nanoTime()}.json"))
+        val chats = JSONObject()
+        for ((key, id) in listOf("c1" to "111", "c2" to "222")) {
+            chats.put(
+                key,
+                JSONObject()
+                    .put("key", key)
+                    .put("title", "Canal $id")
+                    .put("kind", "canal")
+                    .put("ref", JSONObject().put("type", "channel").put("id", id))
+                    .put("on", true)
+                    .put("lastId", 0L),
+            )
+        }
+        index.meta = JSONObject().put("sync", JSONObject().put("chats", chats))
+        val port = object : FakeTelegramPort() {
+            override suspend fun scanMedia(chat: ChatRef, sinceId: Long): List<TgMessage> =
+                listOf(FakeTelegramPort.media(43, "mesmo-id.jpg"))
+
+            override suspend fun downloadMediaFile(chat: ChatRef, msgId: Long, offset: Long, limit: Int): ByteArray {
+                downloadChatIds.add(chat.id.orEmpty())
+                return ByteArray(4) { 1 }
+            }
+        }
+        val vm = SyncViewModel(indexProvider = { index }, portProvider = { port }, stateStoreProvider = { null })
+
+        vm.syncNow()
+        awaitIdle(vm)
+
+        val missing = vm.state.value.missing
+        assertEquals("as duas mídias do mesmo msgId aparecem", 2, missing.size)
+        assertEquals("chaves distintas no LazyColumn", 2, missing.map { it.key }.toSet().size)
+
+        // Baixar a mídia do canal 222 precisa usar o chat 222 (não o 111).
+        val doCanal222 = missing.first { it.chatId == "222" }
+        vm.retryMedia(doCanal222)
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (port.downloadChatIds.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+
+        assertEquals("download foi para o chat de origem", listOf("222"), port.downloadChatIds)
+        assertEquals("a outra mídia continua faltante", listOf("111"), vm.state.value.missing.map { it.chatId })
+    }
 }

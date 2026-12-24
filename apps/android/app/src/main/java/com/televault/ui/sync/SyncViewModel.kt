@@ -87,8 +87,9 @@ class SyncViewModel(
     // 3.7: cache LRU (64 MiB) das partes cifradas lidas sob demanda.
     private val partCache = PartCache(64L * 1024 * 1024)
 
-    // A1: identidade completa da mídia faltante (msgId não é único entre chats).
-    private val missingChats = mutableMapOf<Long, ChatRef>()
+    // A1/N1: identidade completa da mídia faltante — a chave é
+    // (chatType, chatId, msgId); msgId sozinho colide entre canais.
+    private val missingChats = mutableMapOf<String, ChatRef>()
 
     init {
         refreshFromIndex()
@@ -194,7 +195,7 @@ class SyncViewModel(
                 }
                 missingChats.clear()
                 val missing = engine.lastMissing
-                missing.forEach { item -> missingChats[item.msgId] = item.chat() }
+                missing.forEach { item -> missingChats[missingKey(item.chatType, item.chatId, item.msgId)] = item.chat() }
                 _state.update {
                     it.copy(
                         missing = missing.map { item ->
@@ -204,6 +205,8 @@ class SyncViewModel(
                                 chatTitle = item.chatTitle,
                                 sizeBytes = item.sizeBytes,
                                 status = SyncStatus.Pending,
+                                chatType = item.chatType,
+                                chatId = item.chatId,
                             )
                         },
                     )
@@ -307,20 +310,21 @@ class SyncViewModel(
     /**
      * A1/3.7: baixa sob demanda a mídia faltante pelo chat de origem dela.
      */
-    fun retryMedia(id: Long) {
+    fun retryMedia(media: MissingMedia) {
+        val id = media.id
         val port = runCatching { portProvider() }.getOrNull()
         if (port == null) {
             _state.update { it.copy(toast = "Sem sessão Telegram para baixar") }
             return
         }
-        val chat = missingChats[id]
+        val chat = missingChats[missingKey(media.chatType, media.chatId, media.id)]
         if (chat == null) {
             _state.update { it.copy(toast = "Mídia sem canal de origem — rode a sincronização de novo") }
             return
         }
         _state.update { state ->
             state.copy(missing = state.missing.map { item ->
-                if (item.id == id) item.copy(status = SyncStatus.Downloading) else item
+                if (item.key == media.key) item.copy(status = SyncStatus.Downloading) else item
             })
         }
         viewModelScope.launch {
@@ -330,21 +334,21 @@ class SyncViewModel(
             if (result.isFailure) {
                 _state.update {
                     it.copy(
-                        missing = it.missing.map { item -> if (item.id == id) item.copy(status = SyncStatus.Error) else item },
+                        missing = it.missing.map { item -> if (item.key == media.key) item.copy(status = SyncStatus.Error) else item },
                         toast = "Falha ao baixar: ${result.exceptionOrNull()?.message}",
                     )
                 }
                 return@launch
             }
-            _state.update { it.copy(missing = it.missing.filterNot { item -> item.id == id }, toast = "Mídia baixada") }
+            _state.update { it.copy(missing = it.missing.filterNot { item -> item.key == media.key }, toast = "Mídia baixada") }
         }
     }
 
     /** Baixa todas as mídias faltantes (uma a uma; o cache evita rebaixar). */
     fun retryAll() {
         if (_state.value.verifying) return // M4: sem reentrância
-        val ids = _state.value.missing.map { it.id }
-        if (ids.isEmpty()) return
+        val pending = _state.value.missing.map { it.key to it.id }
+        if (pending.isEmpty()) return
         _state.update { it.copy(verifying = true) }
         viewModelScope.launch {
             try {
@@ -354,13 +358,13 @@ class SyncViewModel(
                     return@launch
                 }
                 val fetcher = MediaFetcher(port, partCache)
-                for (id in ids) {
-                    val chat = missingChats[id] ?: continue
+                for ((key, id) in pending) {
+                    val chat = missingChats[key] ?: continue
                     val result = runCatching {
                         withContext(Dispatchers.IO) { fetcher.fetch(chat, id, 0L, DOWNLOAD_CHUNK) }
                     }
                     if (result.isSuccess) {
-                        _state.update { it.copy(missing = it.missing.filterNot { item -> item.id == id }) }
+                        _state.update { it.copy(missing = it.missing.filterNot { item -> item.key == key }) }
                     }
                 }
                 _state.update { it.copy(toast = "Mídias faltantes baixadas") }
@@ -369,6 +373,9 @@ class SyncViewModel(
             }
         }
     }
+
+    private fun missingKey(chatType: String, chatId: String?, msgId: Long): String =
+        "$chatType:${chatId.orEmpty()}:$msgId"
 
     fun toggleChat(id: Long) {
         _state.update { it.copy(expandedChatId = if (it.expandedChatId == id) null else id) }

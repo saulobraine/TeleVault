@@ -33,6 +33,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -100,6 +101,30 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     var info by remember { mutableStateOf<Pair<String, String>?>(null) }
     var confirmLogout by remember { mutableStateOf(false) }
+
+    // S8/P2 (Sentinel): POST_NOTIFICATIONS é runtime no Android 13+. Pede ao
+    // ligar Auto-sync/Segundo plano; negada, o sync continua rodando (o SO só
+    // suprime a notificação do foreground service).
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var notificationDenied by remember { mutableStateOf(false) }
+    val notificationLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted -> notificationDenied = !granted }
+    LaunchedEffect(notificationDenied) {
+        if (notificationDenied) {
+            notificationDenied = false
+            snackbar.showSnackbar("Notificações desativadas: o sync roda, mas sem aviso na barra")
+        }
+    }
+    val requestNotificationPermission = request@{
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.POST_NOTIFICATIONS,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (NotificationPermission.shouldRequest(android.os.Build.VERSION.SDK_INT, granted)) {
+            notificationLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     TeleVaultAdaptiveScaffold(
         currentRoute = "settings",
@@ -211,7 +236,10 @@ fun SettingsScreen(
                     ToggleRow(
                         title = "Auto-sync",
                         checked = settings.autoSync,
-                        onCheckedChange = { viewModel.setAutoSync(it) },
+                        onCheckedChange = { enabled ->
+                            viewModel.setAutoSync(enabled)
+                            if (enabled) requestNotificationPermission()
+                        },
                     )
                     PresetDropdownRow(
                         label = "Intervalo",
@@ -229,7 +257,10 @@ fun SettingsScreen(
                         title = "Segundo plano",
                         subtitle = "Bateria otimizada",
                         checked = settings.syncInBackground,
-                        onCheckedChange = { viewModel.setSyncInBackground(it) },
+                        onCheckedChange = { enabled ->
+                            viewModel.setSyncInBackground(enabled)
+                            if (enabled) requestNotificationPermission()
+                        },
                     )
                 }
             }

@@ -42,6 +42,8 @@ class VaultSession(filesDir: File) {
     fun lock() {
         masterKey?.fill(0)
         masterKey = null
+        // N2: o próximo unlock cria outro IndexStore — solta o Mutex do antigo.
+        com.televault.sync.SyncLocks.release(index)
     }
 
     fun listRootFiles(): List<Pair<String, Long>> = children("/")

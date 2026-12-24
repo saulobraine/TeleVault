@@ -154,8 +154,8 @@ fun SyncScreen(
                     }
                 }
             } else {
-                items(state.missing, key = { it.id }) { media ->
-                    MediaRow(media = media, onRetry = { viewModel.retryMedia(media.id) })
+                items(state.missing, key = { it.key }) { media ->
+                    MediaRow(media = media, onRetry = { viewModel.retryMedia(media) })
                 }
             }
 
