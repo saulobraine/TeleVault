@@ -428,10 +428,13 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
       // Restarts the inactivity deadline; a request that is still moving resets it.
       // Logs2 item 1: progresso = byte OU ack do servidor (parte lógica
       // concluída). Sem nenhum dos dois por idleTimeoutMs, morte nomeada.
+      // O timer do caminho de erro mantém o loop vivo até o settle rejeitar
+      // nomeado: sem isso um transporte em memória (sem socket) deixa o loop
+      // drenar e o node:test cancela a promise pendente (ver #151 /
+      // tests/cli-hunt-vega-unref-settle.test.js). clearTimers() limpa no settle.
       const armIdle = (): void => {
         if (idleTimer) clearTimeout(idleTimer);
         idleTimer = setTimeout(onIdleTimeout, idleTimeoutMs);
-        if (typeof idleTimer.unref === 'function') idleTimer.unref();
       };
       const markProgress = (kind: string): void => {
         lastProgressAt = Date.now();
@@ -441,7 +444,6 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         capTimer = setTimeout(() => {
           fail(new Error(`${method} ${remotePath}: tempo esgotado (limite total de ${totalCapMs} ms)`));
         }, totalCapMs);
-        if (typeof capTimer.unref === 'function') capTimer.unref();
       };
 
       const requestFn = this._cfg.httpRequest ?? http.request;
