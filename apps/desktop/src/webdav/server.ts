@@ -10,6 +10,7 @@ import { clampMaxUploads, UploadPool } from './upload-pool';
 import { cleanupTempFiles as cleanupOrphanTempFiles } from './temp-files';
 import { deleteOrphanParts } from './orphans';
 import { OrphanDeleteJournal } from './orphan-journal';
+import { confirmPublishedIndexDeletes, pendingDeleteJournal, pendingPublicationTags } from './publication-deletes';
 import { createTracker } from './tracker';
 import { dispatchMethod } from './router';
 
@@ -206,18 +207,43 @@ export class DriveServer implements DriveContext {
     await this._discardJournaledOrphans(parts, failedParts);
   }
 
+  /**
+   * Releases the old parts of committed PUTs that were waiting for the index to
+   * be published. Called by the engine right after a confirmed publication; a
+   * failed or unconfirmed publication leaves them journaled (never deleted).
+   */
+  async confirmIndexPublication(): Promise<number> {
+    try {
+      return await confirmPublishedIndexDeletes(this, 'publicacao');
+    } catch (err) {
+      this.log('Não consegui liberar as partes antigas após a publicação:', (err as ErrorLike).message);
+      return 0;
+    }
+  }
+
   /** Replays journaled orphan deletions against the current index; failures stay journaled for the next sweep. */
   async sweepOrphanDeletes(): Promise<void> {
     try {
       await new OrphanDeleteJournal(this.checkpointDir, this.log).sweepOrphanTmpFiles();
+      await pendingDeleteJournal(this).sweepOrphanTmpFiles();
       const journaledParts = await new OrphanDeleteJournal(this.checkpointDir, this.log).load();
       if (!journaledParts.length) return;
-      if (!this.storage) {
-        this.log(`Varredura de órfãos adiada (storage indisponível); ${journaledParts.length} parte(s) retidas no journal.`);
+      // Partes que esperam a publicação do índice não são órfãs ainda: apagá-las
+      // antes deixaria o índice remoto apontando para mensagens inexistentes.
+      // Fail-closed: pendência ilegível = não apaga nada nesta varredura.
+      const pendingTags = await pendingPublicationTags(this);
+      if (pendingTags === null) {
+        this.log(`Varredura de órfãos adiada (journal de pendência de publicação ilegível); ${journaledParts.length} parte(s) retidas.`);
         return;
       }
-      const failedParts = await deleteOrphanParts(this.storage, this.index, this.log, journaledParts);
-      await this._discardJournaledOrphans(journaledParts, failedParts);
+      const sweepableParts = journaledParts.filter((part) => !pendingTags.has(partTag(part)));
+      if (!sweepableParts.length) return;
+      if (!this.storage) {
+        this.log(`Varredura de órfãos adiada (storage indisponível); ${sweepableParts.length} parte(s) retidas no journal.`);
+        return;
+      }
+      const failedParts = await deleteOrphanParts(this.storage, this.index, this.log, sweepableParts);
+      await this._discardJournaledOrphans(sweepableParts, failedParts);
       if (failedParts.length > 0) {
         this.log(`Varredura de órfãos: ${failedParts.length} parte(s) seguem retidas para a próxima varredura.`);
       }

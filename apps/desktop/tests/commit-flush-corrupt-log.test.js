@@ -75,7 +75,8 @@ test('flush da fila pós-commit com journal corrompido nomeia a corrupção no l
   t.after(() => { journalFull = false; fs.rmSync(dir, { recursive: true, force: true }); });
   const checkpointDir = path.join(dir, 'checkpoints');
   fs.mkdirSync(checkpointDir, { recursive: true });
-  const journalFile = path.join(checkpointDir, 'orphan-deletes.json');
+  // ITEM 2: o flush pós-commit escreve no journal de PENDÊNCIA de publicação.
+  const journalFile = path.join(checkpointDir, 'orphan-deletes-pending.json');
   const logs = [];
   const deletedMsgIds = [];
   const realStore = new UploadCheckpointStore(checkpointDir);
@@ -138,6 +139,7 @@ test('flush da fila pós-commit com journal corrompido nomeia a corrupção no l
     logs.some((line) => line.includes('Não consegui ler o journal de órfãos (arquivo corrompido)')),
     'o flush precisa nomear a corrupção no log em vez de tratá-la como journal vazio silencioso',
   );
-  assert.deepEqual(deletedMsgIds, [1], 'comportamento de dados inalterado: o flush journaliza sobre o vazio fail-closed e apaga as oldParts');
-  assert.deepEqual(await new OrphanDeleteJournal(checkpointDir).load(), [], 'journal final legível e vazio após o flush');
+  assert.deepEqual(deletedMsgIds, [], 'comportamento de dados inalterado: nada é apagado antes da publicação do índice');
+  const pendingAfterFlush = await new OrphanDeleteJournal(checkpointDir, null, { fileName: 'orphan-deletes-pending.json' }).load();
+  assert.deepEqual(pendingAfterFlush.map((part) => part.msgId), [1], 'journal de pendência final legível com as oldParts enfileiradas para depois da publicação');
 });

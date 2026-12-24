@@ -413,9 +413,8 @@ test('cancelamento do cliente interrompe upload e libera slot', async (t) => {
   req.destroy(); // cliente cancela o PUT
   await waitFor(
     () => env.server.active.size === 0
-      && env.server.uploads._slots.length === 0
-      && deletedIds.includes(101),
-    'upload cancelado, slot liberado e rollback concluído',
+      && env.server.uploads._slots.length === 0,
+    'upload cancelado e slot liberado',
   );
 
   assert.ok(cancelledListenerCalls >= 1, 'isCancelled.onCancel deve acordar o upload em andamento');
@@ -423,11 +422,13 @@ test('cancelamento do cliente interrompe upload e libera slot', async (t) => {
   assert.equal(env.server.uploads._slots.length, 0, 'slot liberado no finally');
   assert.equal(env.server.uploads.cryptoInFlight, 0, 'licença de cripto sem vazamento');
   assert.equal(env.server.active.size, 0, 'nenhum tracker vazado');
-  assert.ok(deletedIds.includes(101), `política de cancelamento faz rollback da parte já confirmada: ${JSON.stringify(deletedIds)}`);
+  assert.equal(deletedIds.includes(101), false,
+    `política de preservação: cancelamento não apaga a parte já confirmada: ${JSON.stringify(deletedIds)}`);
 });
 
-test('heartbeat segue vivo durante handlePutFailure lento e para antes do frame de erro terminal', async (t) => {
+test('cancelamento preserva as partes e o heartbeat para antes do frame de erro terminal', async (t) => {
   let uploadCalls = 0;
+  let deletedCalls = 0;
   const storage = {
     async uploadFile(_localPath, _name, _caption, onProgress) {
       uploadCalls += 1;
@@ -438,6 +439,7 @@ test('heartbeat segue vivo durante handlePutFailure lento e para antes do frame 
       throw Object.assign(new Error('falha-abort-cleanup'), { code: 'ECONNABORTED' });
     },
     async deleteMessages() {
+      deletedCalls += 1;
       await sleep(350);
     },
   };
@@ -466,8 +468,8 @@ test('heartbeat segue vivo durante handlePutFailure lento e para antes do frame 
   assert.equal(logs.some((line) => /idle-timeout/.test(line)), false,
     'rollback lento em handlePutFailure não pode morrer no idle');
   const list = frames.get('/cleanup.bin') || [];
-  assert.ok(list.some((line) => /^: progress queued uploading/.test(line)),
-    `heartbeat durante handlePutFailure esperado: ${JSON.stringify(list)}`);
+  assert.equal(deletedCalls, 0,
+    'política de preservação: a falha não apaga as partes já enviadas');
   assert.equal(list[list.length - 1], ': progress error falha-abort-cleanup',
     'frame de erro terminal deve ser o último e o heartbeat não pode emitir depois dele');
 });
