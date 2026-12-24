@@ -7,6 +7,7 @@ import { IndexSyncCoordinator } from './index-sync-coordinator';
 import type { CoordinatorFolders, CoordinatorServer } from './index-sync-coordinator';
 import { IntegrityChecker } from './integrity-checker';
 import { OptionsManager } from './options-manager';
+import { syncPartCheckpointWiring } from './part-checkpoint-wiring';
 
 /** Builds the vault lifecycle manager bound to an Engine. */
 export function createVaultManager(engine: Engine): VaultManager {
@@ -36,6 +37,7 @@ export function createVaultManager(engine: Engine): VaultManager {
       };
     },
     onPostUnlock: async () => {
+      syncPartCheckpointWiring(engine);
       if (engine.status === 'conectado' && engine.onLoggedIn) { await engine.onLoggedIn(); return; }
       await engine._triggerAutoMount();
     },
@@ -43,6 +45,7 @@ export function createVaultManager(engine: Engine): VaultManager {
       if (engine.status === 'conectado' && engine.onLoggedIn) engine.onLoggedIn();
     },
     onLockUnmount: async () => {
+      syncPartCheckpointWiring(engine);
       if (engine._isNativeMounted() || engine._isNativeStarting()) {
         await engine._nativeMount?.stop().catch(() => {});
         engine._resetMountedStatus();

@@ -4,6 +4,7 @@ import type { IndexNode } from '../index-store';
 import { DriveServer } from '../webdav';
 import type { Mounter } from '../mount';
 import { freeLetters, driveExists, chooseFreeLetter } from '../mount';
+import { disablePartCheckpoint, syncPartCheckpointWiring } from './part-checkpoint-wiring';
 import { clampTransfers, clampLogicalPartMib } from '../tuning';
 import type { Engine } from './engine-facade';
 
@@ -160,6 +161,7 @@ export async function mountDriveImpl(engine: Engine, letter?: string): Promise<u
   if (engine.vaultStatus() !== 'desbloqueado') {
     throw new Error(engine.vaultStatus() === 'sem-cofre' ? 'Crie a senha mestra do cofre antes de montar a unidade.' : 'Desbloqueie o cofre antes de montar a unidade.');
   }
+  syncPartCheckpointWiring(engine);
   if (engine.mounter.letter || engine._isNativeMounted()) return engine.state();
 
   const statusBefore = engine.status;
@@ -220,6 +222,7 @@ export async function unmountDrive(engine: Engine): Promise<void> {
     await engine.mounter.unmount();
   }
   engine._resetMountedStatus();
+  disablePartCheckpoint(engine);
   engine.log('Unidade desmontada.');
   engine._emit();
 }
@@ -245,4 +248,5 @@ export async function shutdownEngine(engine: Engine): Promise<void> {
   if (engine.server) { await engine.server.close(); engine.server = null; }
   if (engine.status === 'montado') engine.status = 'conectado';
   engine.vaultManager.clearKeys();
+  syncPartCheckpointWiring(engine);
 }

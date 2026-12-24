@@ -123,6 +123,7 @@ export interface EngineOptions {
   log?: (line: string) => void;
   onState?: (state: unknown) => void;
   canRememberKey?: boolean;
+  safeStorageProvider?: () => import('./part-checkpoint-wiring').CheckpointSafeStorage | null;
   getWindowMaximized?: () => boolean;
   onIntegrityEvent?: ((result: IntegrityResult) => void) | null;
   appVersion?: string;
