@@ -125,7 +125,7 @@
 - [x] Gates Rust: `cargo fmt --all -- --check`, `cargo test --workspace --locked` e `cargo clippy --workspace --all-targets --locked -- -D warnings` — todos aprovados; workspace integral concluído com exit code 0.
 - [x] `npm run check` — aprovado (exit code 0).
 - [x] `npm --workspace=apps/desktop run qa` — aprovado: 18 critérios estáticos, 14 PASS, 4 N/A visuais/paridade, 0 FAIL.
-- [~] `npm test` foi iniciado e executou grande parte da suíte, mas o job ficou `unknown_after_restart` durante reinicialização do executor de jobs; sem exit code final, não contar como gate aprovado. Reexecutar integralmente.
+- [x] `npm test` reexecutado integralmente em 2026-12-24 via job silencioso: exit code 0; 1.814 testes, 1.808 PASS, 0 FAIL, 6 SKIP; runner reportou 207,45 s. A tentativa histórica `unknown_after_restart` permanece sem valor de aprovação, mas foi substituída por esta execução completa.
 - [x] `git diff --check` — aprovado após as alterações atuais.
 - [x] Evidência: o comportamento fail-closed já existia; o teste amplia a cobertura de um frame isolado para corrupção após um snapshot válido. Não foi necessária mudança em código de produção.
 - [ ] Fault injection nas fronteiras de escrita, sync e publicação ainda não foi implementada; exige uma seam de IO pequena e testável, sem simular falha via permissões ou ambiente.
@@ -139,3 +139,16 @@
 5. Implementar apenas correções demonstradas por testes vermelhos; manter o formato TVCP e o wire shape `UploadPartCheckpoint v1` compatíveis.
 6. Rodar gates Rust focados e completos, `npm run check` e `npm test`; registrar duração e resultado.
 7. Atualizar este arquivo e `plans/README.md` após cada subetapa, sem marcar garantias Windows antes do runner MSVC/NTFS.
+
+### Revalidação sequencial — 2026-12-24
+
+- [x] `cargo fmt --all -- --check` — PASS, exit 0.
+- [x] `cargo test -p televault-core --test transfer_checkpoint_store save_and_compact_preserve_a_complete_corrupt_tail_for_diagnosis --locked` — PASS, 1 teste, 0 falhas.
+- [x] `cargo test --workspace --locked` — PASS, exit 0; os 13 testes do target `transfer_checkpoint_store` passaram, assim como os demais alvos do workspace.
+- [x] `cargo clippy --workspace --all-targets --locked -- -D warnings` — PASS, exit 0.
+- [x] `npm run check` — PASS, exit 0.
+- [x] `npm test` — PASS, exit 0; 1.814 testes, 1.808 PASS, 0 FAIL, 6 SKIP.
+- [x] `npm --workspace=apps/desktop run qa` — PASS estático, 14 PASS, 4 N/A, 0 FAIL.
+- [x] `git diff --check` — PASS, exit 0 após atualizar os planos.
+- [ ] Fault injection nas fronteiras de escrita/sync/replace não foi executada nem implementada nesta rodada.
+- [ ] Windows/MSVC/NTFS, ReplaceFile, durabilidade de metadados de diretório e cenários de disco cheio continuam pendentes.

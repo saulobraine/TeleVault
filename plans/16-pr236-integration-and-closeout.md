@@ -5,7 +5,7 @@
 **Branch:** `feat/rust-core-foundation`
 **PR:** https://github.com/saulobraine/TeleVault/pull/236
 **Base existente:** `develop` (não há ref remota `DEVELOP` na verificação).
-**Última fotografia:** 2026-12-24; HEAD `19e198198e1825426de13ea3566f7f566c950814`.
+**Última fotografia:** 2026-12-24; HEAD `a12b033194bdaf40bfdfa43c293a8892917ffb1b` (após validação sequencial desta execução).
 
 Este plano complementa `plans/README.md` e as etapas 01–15. Os planos 10–15 continuam sendo a especificação técnica detalhada; este documento organiza a conclusão. Não autoriza merge, rebase, resolução de conflitos, ativação de flags, release ou remoção do fallback TypeScript.
 
@@ -16,8 +16,8 @@ Este plano complementa `plans/README.md` e as etapas 01–15. Os planos 10–15 
 - [x] Ler `AGENTS.md` integralmente.
 - [x] Revisar os diffs locais dos três arquivos modificados.
 - [ ] Antes de alterar lógica, ler integralmente arquivo-alvo e testes; seguir TDD vermelho → verde → refatorar.
-- [ ] Executar testes em sequência, um por vez, registrando comando, exit code e resumo.
-- [ ] Distinguir PASS, FAIL, BLOCKED, SKIP e N/A. Timeout/erro do executor não é PASS nem FAIL do teste.
+- [x] Executar testes em sequência, um por vez, registrando comando, exit code e resumo.
+- [x] Distinguir PASS, FAIL, BLOCKED, SKIP e N/A. Timeout/erro do executor não é PASS nem FAIL do teste.
 - [ ] Não marcar item por intenção, código existente, teste preparado ou resultado histórico.
 - [ ] Atualizar este plano e o plano do domínio após cada subetapa.
 - [ ] Fazer stage somente de paths explicitamente revisados; nunca usar `git add .` ou `git add -A`.
@@ -28,7 +28,7 @@ Este plano complementa `plans/README.md` e as etapas 01–15. Os planos 10–15 
 ### Git e PR
 - [x] Worktree: `worktrees/rust-core-refactor`.
 - [x] Branch: `feat/rust-core-foundation`.
-- [x] HEAD: `19e198198e1825426de13ea3566f7f566c950814`.
+- [x] HEAD validado: `a12b033194bdaf40bfdfa43c293a8892917ffb1b`.
 - [x] `origin/develop`: `bf1f7c2c7a417439dbb221d4ab44804f96d93dc5`.
 - [x] Merge-base: `47afecc23963db8aa5135ed38fe69ff017d0176b`.
 - [x] Divergência: 185 commits exclusivos de `develop`, 60 exclusivos da branch.
@@ -38,25 +38,26 @@ Este plano complementa `plans/README.md` e as etapas 01–15. Os planos 10–15 
 - [ ] Revisar semanticamente todos os overlaps com mudanças recentes de `develop`, inclusive sem conflito textual.
 
 ### Alterações locais preservadas
-- [x] Identificadas alterações não commitadas em `crates/core/tests/transfer_checkpoint_store.rs`, `plans/10-durable-checkpoints.md` e `plans/README.md`.
-- [x] Diffs revisados: teste de corrupção de frame completo após snapshot válido; atualização da matriz de fault injection; atualização do roteiro.
-- [ ] Revalidar os três diffs antes de commit ou integração.
+- [x] As alterações iniciais em `crates/core/tests/transfer_checkpoint_store.rs`, `plans/10-durable-checkpoints.md` e `plans/README.md` foram preservadas e estão no commit `a12b033`.
+- [x] `git status --porcelain=v1` foi verificado após os testes; a única alteração local remanescente é este plano 16, editado para registrar a execução atual.
+- [ ] Revalidar o diff deste plano antes de commit ou integração.
 - [ ] Confirmar ownership/intenção antes de mover ou incluir alterações em commit.
-- [ ] Não presumir que alterações locais fazem parte do PR: ainda não estão commitadas.
+- [ ] Não presumir que a atualização local deste plano faz parte do PR: permanece não commitada.
 
 ### Evidência de testes já disponível
-- [x] `cargo fmt --all -- --check` aprovado em execução anterior documentada.
-- [x] `cargo test --workspace --locked` aprovado em execução anterior documentada após teste de corrupção.
-- [x] `cargo clippy --workspace --all-targets --locked -- -D warnings` aprovado em execução anterior documentada.
-- [x] `npm run check` aprovado em execução anterior documentada.
-- [x] `npm --workspace=apps/desktop run qa` aprovado: 14 PASS, 4 N/A, 0 FAIL.
-- [x] Teste direcionado `transfer_checkpoint_store`: 12 PASS, 0 FAIL em execução anterior.
-- [x] Oito testes unitários individuais passaram nesta linha de trabalho; uma tentativa posterior ficou BLOCKED por falha interna do executor MCP.
-- [!] `npm test` teve tentativa sem exit code final; não considerar aprovada por essa tentativa.
+- [x] `cargo fmt --all -- --check` aprovado nesta execução: exit code 0.
+- [x] `cargo test --workspace --locked` aprovado nesta execução: exit code 0; todos os alvos do workspace concluídos sem falhas.
+- [x] `cargo clippy --workspace --all-targets --locked -- -D warnings` aprovado nesta execução: exit code 0.
+- [x] `npm run check` aprovado nesta execução: exit code 0.
+- [x] `npm --workspace=apps/desktop run qa` aprovado nesta execução: 14 PASS, 4 N/A, 0 FAIL.
+- [x] Teste direcionado `save_and_compact_preserve_a_complete_corrupt_tail_for_diagnosis`: 1 PASS, 0 FAIL nesta execução; o target `transfer_checkpoint_store` completo também passou com 13 testes no workspace.
+- [~] Oito testes unitários individuais haviam passado em execução histórica; não foram repetidos individualmente nesta rodada. O workspace integral foi executado com sucesso.
+- [x] `npm test` reexecutado integralmente nesta execução: exit code 0; 1.814 testes, 1.808 PASS, 0 FAIL, 6 SKIP; duração reportada pelo runner de 207,45 s. A tentativa histórica sem exit code continua sem valor de aprovação.
 - [!] Build/smoke N-API real permanece bloqueado pela ausência de `cl.exe`/Visual Studio Build Tools no ambiente previamente verificado.
-- [ ] Reexecutar gates na revisão final e obter logs/exit codes reproduzíveis.
-- [ ] Fechar individualmente testes unitários não executados, doctests e testes do crate N-API anteriormente BLOCKED.
-- [ ] Não usar resultados de commits anteriores como substitutos da validação do HEAD final.
+- [ ] Reexecutar gates na revisão final e obter logs/exit codes reproduzíveis após qualquer mudança funcional ou integração.
+- [x] Executar os testes do crate `televault-node` e doctests do core dentro de `cargo test --workspace --locked` (9 testes N-API + 0 doctests; ambos sem falhas).
+- [ ] Executar testes do addon N-API real; permanecem condicionados ao build Windows/MSVC.
+- [x] Não usar resultados de commits anteriores como substitutos da validação do HEAD final.
 
 ---
 
@@ -73,8 +74,8 @@ Este plano complementa `plans/README.md` e as etapas 01–15. Os planos 10–15 
 - [ ] Registrar hashes/status das worktrees que compartilham arquivos, sem alterá-las.
 - [ ] Confirmar ausência de outros agentes/processos escrevendo nos arquivos-alvo.
 - [ ] Criar inventário atualizado de arquivos exclusivos, overlaps e conflitos.
-- [ ] Executar `git diff --check` e registrar exit code após consolidar o plano.
-- [ ] Estabelecer baseline de testes do HEAD atual antes de mudanças funcionais.
+- [x] Executar `git diff --check` e registrar exit code após consolidar o plano (exit code 0).
+- [x] Estabelecer baseline de testes do HEAD atual antes de mudanças funcionais (nenhum código de produção alterado nesta rodada).
 
 **Saída:** inventário rastreável, ownership claro e nenhuma alteração local perdida/incluída por acidente.
 
@@ -269,21 +270,21 @@ Este plano complementa `plans/README.md` e as etapas 01–15. Os planos 10–15 
 
 - [ ] Executar individualmente todos os unit tests listados no binário `televault-core`.
 - [ ] Executar individualmente testes de integração de `televault-core`.
-- [ ] Executar doctests de `televault-core`.
-- [ ] Executar testes de `televault-node`.
+- [x] Executar doctests de `televault-core` (0 doctests definidos; harness concluiu com sucesso).
+- [x] Executar testes de `televault-node` (9 PASS, 0 FAIL).
 - [ ] Executar testes do addon N-API.
 - [ ] Executar testes TS focados em crypto, upload Telegram, checkpoints, WebDAV e fallback.
 - [ ] Reexecutar isoladamente qualquer teste intermitente.
-- [ ] Executar `cargo fmt --all -- --check`.
+- [x] Executar `cargo fmt --all -- --check` (exit code 0).
 - [ ] Executar `cargo check --workspace --locked`.
-- [ ] Executar `cargo test --workspace --locked`.
-- [ ] Executar `cargo clippy --workspace --all-targets --locked -- -D warnings`.
-- [ ] Executar `npm run check`.
-- [ ] Executar `npm test` integralmente com exit code final.
-- [ ] Executar QA estático.
+- [x] Executar `cargo test --workspace --locked` (exit code 0; todos os alvos concluídos sem falhas).
+- [x] Executar `cargo clippy --workspace --all-targets --locked -- -D warnings` (exit code 0).
+- [x] Executar `npm run check` (exit code 0).
+- [x] Executar `npm test` integralmente com exit code final (1.814 testes; 1.808 PASS, 0 FAIL, 6 SKIP; exit code 0).
+- [x] Executar QA estático (14 PASS, 4 N/A, 0 FAIL; exit code 0).
 - [ ] Executar pack e smoke nativo.
 - [ ] Executar stress/soak.
-- [ ] Registrar totais por suíte, skips, bloqueios e duração.
+- [x] Registrar totais por suíte, skips, bloqueios e duração no registro abaixo.
 - [ ] Corrigir cada falha com teste de regressão, sem enfraquecer expectativas válidas.
 - [ ] Reexecutar conjunto afetado após cada correção.
 - [ ] Reexecutar gates completos após a última alteração.
@@ -364,13 +365,32 @@ Testes independentes só podem ser paralelizados quando não compartilham arquiv
 - [x] Conflitos conhecidos em CI/release registrados, sem tentativa de resolução.
 - [x] Nenhum código de produção alterado nesta atualização.
 - [x] Nenhum commit, push, merge ou rebase executado nesta atualização.
-- [ ] Próximo passo: revisar ownership/baseline e autorizar a etapa operacional seguinte.
+- [x] Baseline de testes concluído sequencialmente, sem abrir janela local; fault injection e integração continuam pendentes.
 
 
-## Atualização de validação e publicação — 2026-12-24
+## Atualização de validação e publicação — 2026-12-24 (histórico anterior)
 
 - [x] `npm test` reexecutado integralmente em segundo plano, sem janela local: exit code 0; 1.814 testes, 1.808 PASS, 0 FAIL, 6 SKIP; duração aproximada de 252 s.
 - [x] O resultado acima substitui a tentativa anterior sem exit code; a suíte completa está agora aprovada neste HEAD com as alterações locais.
 - [x] `git diff --check` aprovado após remover o BOM acidental de `plans/README.md`.
 - [!] O remoto `origin` possui `develop`, mas não possui `DEVELOP` (verificação `git ls-remote --heads origin DEVELOP develop`). O PR #236 existente está aberto como draft e aponta para `develop`.
 - [ ] Publicação do commit e atualização do PR dependem da resolução da divergência de nome da branch-base; não criar alias `DEVELOP` sem confirmar que esse é o branch oficial pretendido.
+
+## Execução sequencial silenciosa de testes — 2026-12-24
+
+Os comandos abaixo foram iniciados via jobs em segundo plano do executor TeleVault; nenhum CMD/PowerShell foi aberto no desktop. A primeira tentativa de `npm run check` não foi considerada parte da sequência porque seu término ainda não estava confirmado quando a suíte seguinte foi iniciada; por isso, o check foi repetido isoladamente ao final. A sequência abaixo contém somente execuções com conclusão confirmada antes da próxima.
+
+| Ordem | Comando | Resultado | Duração reportada |
+|---:|---|---|---:|
+| 1 | `npm test` | PASS — exit 0; 1.814 testes, 1.808 PASS, 0 FAIL, 6 SKIP | 216,83 s (runner: 207,45 s) |
+| 2 | `cargo fmt --all -- --check` | PASS — exit 0 | 14,10 s |
+| 3 | `cargo test -p televault-core --test transfer_checkpoint_store save_and_compact_preserve_a_complete_corrupt_tail_for_diagnosis --locked` | PASS — 1 PASS, 0 FAIL | 17,66 s |
+| 4 | `cargo test --workspace --locked` | PASS — exit 0; todos os alvos, incluindo `televault-node` (9 PASS) e doctests (0 definidos) | 50,59 s |
+| 5 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | PASS — exit 0 | 5,70 s |
+| 6 | `npm --workspace=apps/desktop run qa` | PASS — 14 PASS, 4 N/A, 0 FAIL | 2,58 s |
+| 7 | `npm run check` (reexecução isolada) | PASS — exit 0 | 23,28 s |
+| 8 | `git diff --check` | PASS — exit 0 | — |
+
+**Classificação dos skips:** 6 testes da suíte JS foram SKIP conforme motivos informados pelo runner. Não foram convertidos em PASS. O build/smoke do addon N-API real e os testes Windows/MSVC continuam pendentes.
+
+**Escopo:** nenhuma alteração de código de produção nesta rodada. O baseline valida o HEAD `a12b033`; a edição deste registro é a única alteração local planejada após os testes. `cargo check --workspace --locked`, fault injection, integração com `develop` e demais gates do plano seguem pendentes.
