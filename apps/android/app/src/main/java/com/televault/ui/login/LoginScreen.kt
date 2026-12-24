@@ -105,6 +105,9 @@ fun LoginScreen(
     )
     val loginViewModel = if (realViewModel.effectivePort != null) realViewModel else viewModel
     val state by loginViewModel.uiState.collectAsStateWithLifecycle()
+    // Sessão persistida do TDLib: se o cliente já está autorizado (restart),
+    // entra direto no cofre. No modo demo (porta nula) é no-op.
+    LaunchedEffect(loginViewModel) { loginViewModel.restoreSessionIfAuthorized() }
     var phone by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
     var password2fa by rememberSaveable { mutableStateOf("") }
@@ -301,15 +304,29 @@ private fun LoginCard(
                             enabled = phone.filter { it.isDigit() }.length >= 9,
                         )
                         OrDivider()
+                        val realPort = viewModel.effectivePort != null
+                        val qrState = state
+                        val qrVisible = qrExpanded ||
+                            qrState is LoginViewModel.UiState.QrWaiting ||
+                            qrState is LoginViewModel.UiState.RequestingQr
+                        // Com credenciais: QR real do TDLib (link tg://login?token=...).
+                        // Sem credenciais (demo): QR demonstrativo local.
                         TeleVaultButton(
-                            text = if (qrExpanded) "Ocultar QR Code" else "Entrar via QR Code",
-                            onClick = onToggleQr,
+                            text = if (qrVisible) "Ocultar QR Code" else "Entrar via QR Code",
+                            onClick = {
+                                if (!realPort) return@TeleVaultButton onToggleQr()
+                                if (qrState is LoginViewModel.UiState.QrWaiting) viewModel.cancelQr()
+                                else viewModel.startQrLogin()
+                            },
                             variant = ButtonVariant.Outline,
                             fullWidth = true,
                             leadingIcon = Icons.Default.QrCode2,
                         )
-                        AnimatedVisibility(visible = qrExpanded) {
-                            QrPanel()
+                        AnimatedVisibility(visible = qrVisible) {
+                            QrPanel(
+                                link = (qrState as? LoginViewModel.UiState.QrWaiting)?.link,
+                                requesting = qrState is LoginViewModel.UiState.RequestingQr,
+                            )
                         }
                     }
 
@@ -390,6 +407,18 @@ private fun LoginCard(
                         }
                     }
 
+                    is LoginViewModel.UiState.RequestingQr,
+                    is LoginViewModel.UiState.QrWaiting -> {
+                        // QR real do TDLib: o painel abaixo mostra o link
+                        // tg://login?token=... e aguarda a confirmação.
+                        Text("Entrar com QR Code", style = TeleVaultTypography.TitleMedium)
+                        Text(
+                            "Abra o Telegram no outro aparelho e confirme o login.",
+                            style = TeleVaultTypography.BodySmall,
+                            color = TeleVaultColors.OnBackgroundSecondary,
+                        )
+                    }
+
                     is LoginViewModel.UiState.Error -> {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -446,10 +475,14 @@ private fun LoginCard(
     }
 }
 
+/**
+ * QR de login. [link] != null → QR REAL do TDLib (`tg://login?token=...`,
+ * RequestQrCodeAuthentication); null → QR demonstrativo local (modo demo).
+ */
 @Composable
-private fun QrPanel() {
+private fun QrPanel(link: String? = null, requesting: Boolean = false) {
     var nonce by rememberSaveable { mutableIntStateOf(0) }
-    val payload = "televault://login?d=demo2026-$nonce"
+    val payload = link ?: "televault://login?d=demo2026-$nonce"
     val matrix = remember(payload) { ZxingQr.encode(payload) }
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -465,14 +498,28 @@ private fun QrPanel() {
                 .padding(35.dp),
             contentAlignment = Alignment.Center,
         ) {
-            QrMatrixView(matrix, modifier = Modifier.size(210.dp))
+            if (requesting) {
+                CircularProgressIndicator(color = TeleVaultColors.AccentCyan)
+            } else {
+                QrMatrixView(matrix, modifier = Modifier.size(210.dp))
+            }
         }
         Text(
-            "Telegram → Configurações → Dispositivos → Conectar dispositivo",
+            if (requesting) "Gerando código QR..."
+            else "Telegram → Configurações → Dispositivos → Conectar dispositivo",
             style = TeleVaultTypography.BodySmall,
             color = TeleVaultColors.OnBackgroundSecondary,
             textAlign = TextAlign.Center,
         )
+        if (link != null) {
+            Text(
+                "Aguardando confirmação no outro aparelho...",
+                style = TeleVaultTypography.MonoSmall,
+                color = TeleVaultColors.Success,
+                textAlign = TextAlign.Center,
+            )
+            return@Column
+        }
         Text(
             payload,
             style = TeleVaultTypography.MonoSmall,

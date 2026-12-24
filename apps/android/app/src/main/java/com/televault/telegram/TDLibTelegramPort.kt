@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import org.json.JSONObject
@@ -226,12 +227,20 @@ class TDLibTelegramPort(
             Client.ExceptionHandler { err -> Log.w(TAG, "sendFireAndForget falhou", err) })
     }
 
-    private suspend fun waitForAuthState(predicate: (TdApi.AuthorizationState) -> Boolean): TdApi.AuthorizationState {
-        while (true) {
-            val state = authStateChannel.receive()
-            if (predicate(state)) return state
-        }
-    }
+    /**
+     * Aguarda o próximo estado de autorização que satisfaça [predicate].
+     * Timeout de [AUTH_STATE_TIMEOUT_MS]: sem ele um update perdido deixava o
+     * login pendurado para sempre (o caller ficava em SendingCode/SigningIn).
+     */
+    private suspend fun waitForAuthState(predicate: (TdApi.AuthorizationState) -> Boolean): TdApi.AuthorizationState =
+        withTimeoutOrNull(AUTH_STATE_TIMEOUT_MS) {
+            while (true) {
+                val state = authStateChannel.receive()
+                if (predicate(state)) return@withTimeoutOrNull state
+            }
+            @Suppress("UNREACHABLE_CODE")
+            null
+        } ?: throw TDLibException(-1, "Tempo esgotado aguardando estado do TDLib")
 
     // ========================================================================
     // Autenticação
@@ -336,24 +345,20 @@ class TDLibTelegramPort(
     }
 
     private suspend fun findExistingDriveChannel(): EnsuredChannel? {
-        // GetChats do TDLib pagina internamente pela main list; o loop só
-        // avança enquanto vier página cheia (sem offset manual como no MTProto).
-        var chatList: TdApi.ChatList = TdApi.ChatListMain()
-        while (true) {
-            val chats = send(TdApi.GetChats(chatList, CHANNEL_SEARCH_LIMIT))
-            if (chats.chatIds.isEmpty()) return null
-            for (chatId in chats.chatIds) {
-                val chat = try { send(TdApi.GetChat(chatId)) } catch (_: Exception) { continue }
-                if (chat.title != CHANNEL_TITLE) continue
-                if (isDriveChannel(chat)) {
-                    driveChatId = chatId
-                    savedChannelId = chatId
-                    return EnsuredChannel(chatId.toString(), "", chat.title, created = false)
-                }
+        // Uma passada só: GetChats(main, limit) devolve a lista do servidor e
+        // repetir a mesma chamada não pagina (loop infinito na versão antiga).
+        val chats = send(TdApi.GetChats(TdApi.ChatListMain(), CHANNEL_SEARCH_LIMIT))
+        if (chats.chatIds.isEmpty()) return null
+        for (chatId in chats.chatIds) {
+            val chat = try { send(TdApi.GetChat(chatId)) } catch (_: Exception) { continue }
+            if (chat.title != CHANNEL_TITLE) continue
+            if (isDriveChannel(chat)) {
+                driveChatId = chatId
+                savedChannelId = chatId
+                return EnsuredChannel(chatId.toString(), "", chat.title, created = false)
             }
-            if (chats.chatIds.size < CHANNEL_SEARCH_LIMIT) return null
-            chatList = TdApi.ChatListMain() // TDLib mantém o cursor na main list
         }
+        return null
     }
 
     private suspend fun createDriveChannel(): EnsuredChannel {
@@ -432,7 +437,9 @@ class TDLibTelegramPort(
 
     override suspend fun sendMedia(peer: ChatRef, fileHandle: Any, caption: String): TgMessage {
         val chatId = when (peer.type) {
-            ChatRef.TYPE_SELF -> 0L
+            // TDLib não aceita chatId 0: "Mensagens Salvas" é o chat do próprio
+            // usuário (id == GetMe().id).
+            ChatRef.TYPE_SELF -> send(TdApi.GetMe()).id
             else -> peer.id?.toLongOrNull() ?: driveChatId
                 ?: throw IllegalStateException("peer sem id e canal não garantido")
         }
@@ -636,6 +643,44 @@ class TDLibTelegramPort(
         }
     }
 
+    // ========================================================================
+    // QR login / logout (Fase 1)
+    // ========================================================================
+
+    override suspend fun requestQrLogin(): QrLoginResult = try {
+        send(TdApi.RequestQrCodeAuthentication())
+        val state = waitForAuthState { it is TdApi.AuthorizationStateWaitOtherDeviceConfirmation }
+        QrLoginResult.Pending((state as TdApi.AuthorizationStateWaitOtherDeviceConfirmation).link)
+    } catch (e: TDLibException) {
+        QrLoginResult.Error(e.code.toString(), e.tdMessage)
+    } catch (e: Exception) {
+        QrLoginResult.Error("ERROR", e.message ?: "erro desconhecido")
+    }
+
+    override suspend fun awaitQrAuthorization(timeoutMs: Long): Boolean = try {
+        val state = withTimeoutOrNull(timeoutMs) {
+            while (true) {
+                val current = authStateChannel.receive()
+                if (current is TdApi.AuthorizationStateReady) return@withTimeoutOrNull current
+            }
+            @Suppress("UNREACHABLE_CODE")
+            null
+        }
+        state is TdApi.AuthorizationStateReady
+    } catch (e: Exception) {
+        false
+    }
+
+    override suspend fun logOut() {
+        runCatching { send(TdApi.LogOut()) }
+        isAuthorizedRef.set(false)
+        isConnectedRef.set(false)
+        savedChannelId = null
+        driveChatId = null
+        authPhone = null
+        authPhoneCodeHash = null
+    }
+
     override val isConnected: Boolean get() = isConnectedRef.get() && isAuthorizedRef.get()
 
     override val dcId: Int? get() = dcIdRef.get()
@@ -710,6 +755,7 @@ class TDLibTelegramPort(
         private const val CHANNEL_SEARCH_LIMIT = 100
         private const val INDEX_SEARCH_LIMIT = 20
         private const val DIALOG_LIMIT = 2000
+        private const val AUTH_STATE_TIMEOUT_MS = 90_000L
 
         // Espelho literal de apps/desktop/src/brand.ts (congelado cross-plataforma).
         const val CHANNEL_TITLE = "TeleVault Storage"

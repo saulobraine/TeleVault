@@ -2,6 +2,10 @@ package com.televault.ui.navigation
 
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.launch
+import com.televault.telegram.TelegramPortFactory
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -193,12 +197,23 @@ fun TeleVaultNavHost(
         }
 
         composable(TeleVaultRoute.Settings.route) {
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
             SettingsScreen(
                 onNavigate = { route -> navController.navigateTopLevel(route) },
                 onOpenLogs = { navController.navigate(TeleVaultRoute.Logs.route) },
                 onLockVault = {
                     navController.navigate(TeleVaultRoute.Vault.route) {
                         popUpTo(0) { inclusive = true }
+                    }
+                },
+                onLogout = {
+                    // Fase 1: LogOut do TDLib (encerra sessão) e volta ao login.
+                    scope.launch {
+                        runCatching { TelegramPortFactory.create(context)?.logOut() }
+                        navController.navigate(TeleVaultRoute.Login.route) {
+                            popUpTo(0) { inclusive = true }
+                        }
                     }
                 },
             )

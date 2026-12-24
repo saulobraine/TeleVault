@@ -72,6 +72,8 @@ fun SettingsScreen(
     onNavigate: (String) -> Unit,
     onOpenLogs: () -> Unit,
     onLockVault: () -> Unit,
+    // Fase 1: encerra a sessão Telegram (TDLib LogOut) e volta ao login.
+    onLogout: () -> Unit = onLockVault,
     viewModel: SettingsViewModel = viewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -256,6 +258,14 @@ fun SettingsScreen(
                         onClick = onLockVault,
                         variant = ButtonVariant.Outline,
                         leadingIcon = Icons.Default.LockOpen,
+                        fullWidth = true,
+                    )
+                    // Fase 1: logout real do Telegram (troca de conta). No modo
+                    // demo não há sessão TDLib — cai de volta no login.
+                    TeleVaultButton(
+                        text = "Sair da conta Telegram",
+                        onClick = onLogout,
+                        variant = ButtonVariant.OutlineDanger,
                         fullWidth = true,
                     )
                 }
