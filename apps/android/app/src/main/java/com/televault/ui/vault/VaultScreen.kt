@@ -166,34 +166,21 @@ private fun StatusCard(state: VaultViewModel.State) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(88.dp)
-                    .clip(TeleVaultShapes.Full)
-                    .background(
-                        when {
-                            noVault -> TeleVaultColors.AccentCyan.copy(alpha = 0.12f)
-                            unlocked -> TeleVaultColors.Success.copy(alpha = 0.12f)
-                            else -> TeleVaultColors.Error.copy(alpha = 0.12f)
-                        },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = when {
-                        noVault -> Icons.Default.Lock
-                        unlocked -> Icons.Default.LockOpen
-                        else -> Icons.Default.Lock
-                    },
-                    contentDescription = null,
-                    tint = when {
-                        noVault -> TeleVaultColors.AccentCyan
-                        unlocked -> TeleVaultColors.Success
-                        else -> TeleVaultColors.Error
-                    },
-                    modifier = Modifier.size(64.dp),
-                )
-            }
+            // Ícone de status 64dp sem tile (deltas §3: stroke 1.8, mint quando desbloqueado).
+            Icon(
+                imageVector = when {
+                    noVault -> Icons.Default.Lock
+                    unlocked -> Icons.Default.LockOpen
+                    else -> Icons.Default.Lock
+                },
+                contentDescription = null,
+                tint = when {
+                    noVault -> TeleVaultColors.AccentCyan
+                    unlocked -> TeleVaultColors.Success
+                    else -> TeleVaultColors.Error
+                },
+                modifier = Modifier.size(64.dp),
+            )
             Text(
                 text = when {
                     noVault -> "Criar cofre"
@@ -400,11 +387,13 @@ private fun UnlockedActions(
 
         SubCard(containerColor = TeleVaultColors.Error.copy(alpha = 0.08f)) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Zona de risco", style = TeleVaultTypography.TitleSmall, color = TeleVaultColors.Error)
+                // Seção caps mono 10sp/600 ciano (deltas §3).
+                Text("ZONA DE RISCO", style = TeleVaultTypography.SectionTitle, color = MaterialTheme.colorScheme.primary)
+                // Gatilho destrutivo outlined danger (bg #1C2027, texto #FFB4AB).
                 TeleVaultButton(
                     text = "Remover cofre",
                     onClick = onRemove,
-                    variant = ButtonVariant.Danger,
+                    variant = ButtonVariant.OutlineDanger,
                     fullWidth = true,
                     leadingIcon = Icons.Default.DeleteForever,
                 )
@@ -455,16 +444,33 @@ private fun RemoveVaultDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
                     value = confirmText,
                     onValueChange = { confirmText = it },
                     label = "Digite REMOVER para confirmar",
-                    isError = confirmText.isNotEmpty() && confirmText != "REMOVER",
+                    isError = confirmText.isNotEmpty() && !canConfirmVaultRemoval(confirmText),
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = onConfirm, enabled = confirmText == "REMOVER") {
-                Text("Remover", color = TeleVaultColors.Error)
+            // Destrutivo preenchido: #93000A + texto #FFB4AB 13sp/600, 48dp, radius 8dp.
+            androidx.compose.material3.Button(
+                onClick = onConfirm,
+                enabled = canConfirmVaultRemoval(confirmText),
+                shape = TeleVaultShapes.Medium,
+                modifier = Modifier.height(48.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = TeleVaultColors.ErrorContainer,
+                    contentColor = TeleVaultColors.OnErrorContainer,
+                    disabledContainerColor = TeleVaultColors.ErrorContainer.copy(alpha = 0.35f),
+                    disabledContentColor = TeleVaultColors.OnErrorContainer.copy(alpha = 0.6f),
+                ),
+            ) {
+                Text("Remover", style = TeleVaultTypography.LabelLarge)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar", style = TeleVaultTypography.LabelMedium, color = MaterialTheme.colorScheme.primary)
+            }
+        },
         containerColor = TeleVaultColors.Surface,
         shape = TeleVaultShapes.Medium,
     )

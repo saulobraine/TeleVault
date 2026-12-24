@@ -60,6 +60,10 @@ val TeleVaultDarkScheme = darkColorScheme(
 
     error = TeleVaultColors.Error,
     onError = TeleVaultColors.OnError,
+    // L4 (review): o scheme devolve o errorContainer translúcido (estado de
+    // erro de componentes M3 — texto/ícone #FFB4AB). O sólido #93000A continua
+    // disponível no token TeleVaultColors.ErrorContainer, consumido apenas
+    // pelo botão destrutivo preenchido (Confirmar de "Remover cofre"/Danger).
     errorContainer = TeleVaultColors.Error.copy(alpha = 0.15f),
     onErrorContainer = TeleVaultColors.Error,
 

@@ -147,3 +147,10 @@ class VaultViewModel(
         else -> null
     }
 }
+
+/**
+ * Zona de risco (deltas §3): a remoção do cofre só é liberada com o texto
+ * exato `REMOVER` — sem variação de caixa e sem espaço sobrando. Predicado
+ * puro para a regra não vazar para dentro do composable.
+ */
+internal fun canConfirmVaultRemoval(text: String): Boolean = text == "REMOVER"

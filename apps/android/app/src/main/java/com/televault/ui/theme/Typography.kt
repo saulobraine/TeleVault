@@ -173,6 +173,18 @@ object TeleVaultTypography {
         lineHeight = 16.sp,
     )
 
+    /**
+     * Título de seção em caps (deltas §0.2): JetBrains Mono 10sp / 12sp / 600,
+     * letter-spacing 0.06em, ciano. Usado por SectionHeader e pela "ZONA DE RISCO".
+     */
+    val SectionTitle = TextStyle(
+        fontFamily = FontFamilyMono,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 10.sp,
+        letterSpacing = 0.6.sp,
+        lineHeight = 12.sp,
+    )
+
     val Material3TypeScale = Typography(
         displayLarge = DisplayLarge,
         displayMedium = DisplayMedium,
