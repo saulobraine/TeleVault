@@ -30,6 +30,14 @@ class LoginViewModel(
 
     val effectivePort: TelegramPort? get() = telegramPort
 
+    /**
+     * N5: `apiHash` é credencial — qualquer dump/toString/log do VM não pode
+     * imprimi-la. O apiId (público) e o formato aparecem; o hash sai como ***.
+     */
+    override fun toString(): String =
+        "LoginViewModel(hasPort=${telegramPort != null}, apiId=$apiId, apiHash=${if (apiHash.isBlank()) "" else "***"})"
+
+
     companion object {
         // M2: o cliente TDLib pode levar ~15s para emitir Ready num cold start.
         private const val RESTORE_ATTEMPTS = 6
@@ -121,7 +129,7 @@ class LoginViewModel(
                 when (val result = port.signIn(phone, hash, code)) {
                     is SignInResult.Success -> {
                         if (result.needPassword) _uiState.value = UiState.NeedPassword
-                        else finishLogin()
+                        else finishLogin { it is UiState.SigningIn }
                     }
                     is SignInResult.NeedPassword -> _uiState.value = UiState.NeedPassword
                     is SignInResult.SignUpRequired ->
@@ -148,7 +156,7 @@ class LoginViewModel(
                 return@launch
             }
             try {
-                if (port.checkPassword(password)) finishLogin()
+                if (port.checkPassword(password)) finishLogin { it is UiState.CheckingPassword }
                 else _uiState.value = UiState.Error("Senha de dois fatores incorreta")
             } catch (e: Exception) {
                 _uiState.value = UiState.Error("Erro ao verificar senha: ${e.message}")
@@ -186,7 +194,7 @@ class LoginViewModel(
                     )
                     // A2: se o usuário cancelou (ou o estado mudou), não escreve nada.
                     if (_uiState.value !is UiState.QrWaiting) return@launch
-                    if (authorized) finishLogin()
+                    if (authorized) finishLogin { it is UiState.QrWaiting }
                     else _uiState.value = UiState.Error("QR expirou — gere um novo código")
                 }
                 QrLoginResult.Unsupported ->
@@ -252,13 +260,19 @@ class LoginViewModel(
         pendingPhoneCodeHash = null
     }
 
-    private fun finishLogin() {
+    /**
+     * Conclui o login publicando `Success(user)`. N3: o [guard] é reavaliado
+     * DEPOIS do `me()` (que é assíncrono) — se o usuário cancelou/fechou o QR
+     * nesse meio-tempo, o estado não é sobrescrito.
+     */
+    private fun finishLogin(guard: (UiState) -> Boolean = { true }) {
         viewModelScope.launch {
             val user = try {
                 telegramPort?.me()
             } catch (e: Exception) {
                 null
             }
+            if (!guard(_uiState.value)) return@launch
             _uiState.value = UiState.Success(user)
         }
     }

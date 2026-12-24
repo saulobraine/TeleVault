@@ -368,19 +368,19 @@ class TDLibTelegramPort(
             .getOrNull()?.chatIds ?: LongArray(0)
         matchDriveChannel(byTitle)?.let { return it }
 
-        var loaded = 0
-        var previousPage: LongArray = LongArray(0)
-        while (loaded < CHANNEL_SEARCH_PAGES) {
+        // N4: GetChats não tem cursor — cada LoadChats amplia a lista local,
+        // então pedimos um limite crescente (100, 200, ... 500) e paramos quando
+        // a lista vier menor que o pedido (fim dos chats) ou estourar o teto.
+        var page = 1
+        while (page <= CHANNEL_SEARCH_PAGES) {
             runCatching { send(TdApi.LoadChats(TdApi.ChatListMain(), CHANNEL_SEARCH_LIMIT)) }
-            val page = runCatching { send(TdApi.GetChats(TdApi.ChatListMain(), CHANNEL_SEARCH_LIMIT)) }
+            val limit = CHANNEL_SEARCH_LIMIT * page
+            val chats = runCatching { send(TdApi.GetChats(TdApi.ChatListMain(), limit)) }
                 .getOrNull()?.chatIds ?: LongArray(0)
-            if (page.isEmpty()) return null
-            matchDriveChannel(page)?.let { return it }
-            if (page.size < CHANNEL_SEARCH_LIMIT) return null
-            // Sem cursor explícito no TDLib: se a página não mudou, não insiste.
-            if (loaded > 0 && page.contentEquals(previousPage)) return null
-            previousPage = page
-            loaded++
+            if (chats.isEmpty()) return null
+            matchDriveChannel(chats)?.let { return it }
+            if (chats.size < limit) return null
+            page++
         }
         return null
     }
@@ -737,18 +737,29 @@ class TDLibTelegramPort(
         currentUserId = null
         pendingUploads.values.forEach { (file, _) -> runCatching { file.delete() } }
         pendingUploads.clear()
-        runCatching { send(TdApi.Close()) }
-        // espera o estado terminal (bounded) para a factory poder recriar o Client
-        runCatching {
-            withTimeoutOrNull(CLOSE_TIMEOUT_MS) {
-                while (!closedRef.get()) {
-                    val current = authStateChannel.receive()
-                    if (current is TdApi.AuthorizationStateClosed) return@withTimeoutOrNull current
-                }
-                null
-            }
+        // N1: o LogOut do TDLib é assíncrono (LoggingOut -> Closing -> Closed) e
+        // já fecha o client. Espera o Closed; Close() só como fallback se estourar
+        // — chamar Close no mesmo tick cortava a sequência e deixava sessão/banco vivos.
+        if (!awaitClosed(CLOSE_TIMEOUT_MS)) {
+            runCatching { send(TdApi.Close()) }
+            awaitClosed(CLOSE_TIMEOUT_MS)
         }
         scope.cancel()
+    }
+
+    /** Aguarda AuthorizationStateClosed (ou o flag já marcado) até [timeoutMs]. */
+    private suspend fun awaitClosed(timeoutMs: Long): Boolean {
+        if (closedRef.get()) return true
+        return runCatching {
+            withTimeoutOrNull(timeoutMs) {
+                while (true) {
+                    val current = authStateChannel.receive()
+                    if (current is TdApi.AuthorizationStateClosed) return@withTimeoutOrNull true
+                }
+                @Suppress("UNREACHABLE_CODE")
+                false
+            } ?: false
+        }.getOrDefault(false)
     }
 
     /** B1: false depois do logout — este port não serve mais para login. */
