@@ -186,6 +186,7 @@ export interface TelegramStorageOptions {
   log?: (...args: unknown[]) => void;
   cacheDir?: string | null;
   partCheckpointDir?: string | null;
+  partCheckpointKeyProvider?: import('./part-checkpoint-key').PartCheckpointKeyProvider | null;
   onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
 }
 
