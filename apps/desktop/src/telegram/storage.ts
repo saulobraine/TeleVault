@@ -41,6 +41,17 @@ import { ensureNoAutoDelete } from './channel-ttl';
 import { UploadPartCheckpointStore } from './upload-part-checkpoint';
 import type { PartCheckpointKeyProvider } from './part-checkpoint-key';
 
+function mediaPresenceById(messages: readonly unknown[] | null | undefined): Map<string, boolean> {
+  const present = new Map<string, boolean>();
+  for (const message of messages || []) present.set(String((message as { id?: unknown })?.id), messageHasLiveMedia(message));
+  return present;
+}
+
+function messageHasLiveMedia(message: unknown): boolean {
+  const entry = message as { media?: unknown } | null | undefined;
+  return Boolean(entry?.media) && !(message instanceof Api.MessageEmpty);
+}
+
 async function getProfilePhotoDataUrl(client: TgClient): Promise<string | null> {
   if (typeof client.downloadProfilePhoto !== 'function') return null;
   try {
@@ -521,9 +532,16 @@ async forwardMessages(fromRef: ChatRef | null, ids: number[], toRef: ChatRef): P
   return ids.map((_, i) => (res[i] && res[i].id) || null);
 }
 
+// A3: the response is keyed by message id, never by array position. A
+// reordered or truncated answer used to flip live files to "deleted", and the
+// next folder sweep deleted the real Telegram messages.
 async messagesExist(ref: ChatRef, ids: number[]): Promise<boolean[]> {
-  const msgs = await this.client.getMessages(this._peerFor(ref), { ids });
-  return ids.map((_, i) => !!(msgs[i] && msgs[i].media && !(msgs[i] instanceof Api.MessageEmpty)));
+  const messages = await this.client.getMessages(this._peerFor(ref), { ids });
+  const existsById = mediaPresenceById(messages);
+  // An id absent from the answer is unknown, not deleted: false negatives
+  // (a truly deleted message read as alive) cost nothing; a false positive
+  // here wipes a user file.
+  return ids.map((id) => existsById.get(String(id)) !== false);
 }
 
 async channelExists(ref: ChatRef): Promise<boolean> {

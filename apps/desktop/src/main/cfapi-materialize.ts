@@ -68,6 +68,18 @@ export function spawnDiskScanWorker(syncRootPath: string, signal?: AbortSignal):
   });
 }
 
+/**
+ * Whole milliseconds, the granularity the index already uses: the uploader
+ * sends `Math.trunc(stat.mtimeMs)` in X-TeleVault-Source-Mtime-Ms and the
+ * journal baseline stores it. NTFS reports sub-millisecond fractions
+ * (e.g. 1798133791570.8435), so normalizing at this one boundary keeps
+ * discovery, the periodic scan and the sync planner from seeing every
+ * uploaded file as edited on each boot.
+ */
+function toWholeMilliseconds(mtimeMs: number): number {
+  return Number.isFinite(mtimeMs) ? Math.trunc(mtimeMs) : 0;
+}
+
 async function queryFilePlaceholderEntry(raw: RawDiskEntry, send: SidecarSender, signal?: AbortSignal): Promise<DiskEntry> {
   const pendingInfo = send({ action: 'getPlaceholderInfo', path: raw.path }).catch(() => null);
   const info = await abortable(pendingInfo, signal) as {
@@ -83,7 +95,7 @@ async function queryFilePlaceholderEntry(raw: RawDiskEntry, send: SidecarSender,
     path: raw.path,
     type: 'file',
     size: raw.size,
-    mtimeMs: raw.mtimeMs,
+    mtimeMs: toWholeMilliseconds(raw.mtimeMs),
     localFileId: info?.fileId ?? info?.localFileId ?? null,
     pinState: info?.pinState ?? 'unspecified',
     hydrated: info?.hydrated ?? true,

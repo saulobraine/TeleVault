@@ -309,7 +309,7 @@ export class IndexStore {
     startedAt = process.hrtime.bigint();
     timing('index-reconstruction', 'start', 0);
     try {
-      this.fromJSON(data);
+      this._applyDiskDocument(data);
       timing('index-reconstruction', 'end', Number(process.hrtime.bigint() - startedAt) / 1_000_000);
       return true;
     } catch {
@@ -318,7 +318,18 @@ export class IndexStore {
     }
   }
 
+  // A1: fromJSON replaces the in-memory tree with an externally produced
+  // document (remote index, merge result, vault import). It must NOT
+  // redefine the 3-way merge base: _baseJson means "the state last known to
+  // be on disk" (see _reloadAndMergeDiskState). Pointing the base at the
+  // applied doc made merge(base, memory=base, disk) collapse back to disk,
+  // silently discarding every applied node on the next save.
   fromJSON(data: IndexJson): void {
+    applyIndexJson(this, data);
+  }
+
+  /** Loading the file IS the disk state: it becomes the 3-way merge base. */
+  private _applyDiskDocument(data: IndexJson): void {
     applyIndexJson(this, data);
     this._baseJson = cloneIndexJson(data);
   }
@@ -615,6 +626,9 @@ export class IndexStore {
     // The in-memory payload (incl. in-place P1-1 mutations) is untouched,
     // so the pump still persists it via _payloadSnapshotMerged below.
     if (this._signature(diskJson) === this._signature(this._baseJson)) return;
+    // The merge result becomes memory; _baseJson only advances to it in
+    // _writePayload once the write actually lands on disk (a failed write
+    // must not make us believe the disk already carries the merge).
     this.fromJSON(mergeIndexJsons(this._baseJson, this.toJSON(), diskJson));
   }
 
