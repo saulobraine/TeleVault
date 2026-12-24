@@ -429,10 +429,50 @@ pub fn create_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
     Ok(json!({ "created": true, "path": rel, "processed": processed }))
 }
 
+/// Outcome of a `convertFileToPlaceholder` request against a path on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceholderConversion {
+    /// The path was an ordinary loose file and has just become a placeholder.
+    Converted,
+    /// The path already is a placeholder: nothing is rewritten.
+    AlreadyPlaceholder,
+}
+
+impl PlaceholderConversion {
+    /// Decides from the on-disk CFAPI placeholder state whether a conversion is
+    /// needed. Reporting the existing state (instead of reconverting) is what
+    /// keeps "já em nuvem" truthful across restarts.
+    pub fn for_existing_path(is_placeholder: bool) -> Self {
+        if is_placeholder {
+            return Self::AlreadyPlaceholder;
+        }
+        Self::Converted
+    }
+
+    pub fn to_json(self, rel: &str) -> Value {
+        match self {
+            Self::Converted => json!({
+                "converted": true,
+                "alreadyPlaceholder": false,
+                "path": rel,
+            }),
+            Self::AlreadyPlaceholder => json!({
+                "converted": false,
+                "alreadyPlaceholder": true,
+                "path": rel,
+            }),
+        }
+    }
+}
+
 /// Converts an existing ordinary file into a CFAPI placeholder, keeping its
 /// bytes. Used when a file was written locally before a placeholder could be
 /// created: without the conversion it never becomes a cloud file and its
 /// Explorer status icon can never be correct.
+///
+/// A path that already is a placeholder is reported back untouched: rewriting
+/// it with MARK_IN_SYNC on every boot re-declared old files as freshly synced
+/// and drove a full re-upload of the same 848 files each session.
 #[cfg(windows)]
 pub fn convert_file_to_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
     let rel = field_string(cmd, "path")?;
@@ -443,6 +483,10 @@ pub fn convert_file_to_placeholder(root: &Path, cmd: &Value) -> Result<Value, St
     let is_dir = std::fs::metadata(&full).map(|m| m.is_dir()).unwrap_or(false);
     if is_dir {
         return Err("convertFileToPlaceholder refuses a directory".into());
+    }
+    let conversion = PlaceholderConversion::for_existing_path(is_cfapi_placeholder(&full)?);
+    if conversion == PlaceholderConversion::AlreadyPlaceholder {
+        return Ok(conversion.to_json(&rel));
     }
     let identity_bytes = identity.as_bytes();
     let handle = open_metadata_handle(&full)?;
@@ -459,7 +503,7 @@ pub fn convert_file_to_placeholder(root: &Path, cmd: &Value) -> Result<Value, St
         )
         .map_err(|e| format!("CfConvertToPlaceholder {}: {e}", full.display()))?;
     }
-    Ok(json!({ "converted": true, "path": rel }))
+    Ok(PlaceholderConversion::Converted.to_json(&rel))
 }
 
 #[cfg(windows)]
@@ -1162,6 +1206,52 @@ pub fn get_disk_allocation_stats(root: &Path, cmd: &Value) -> Result<Value, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn convert_reports_already_placeholder_instead_of_reconverting_on_boot() {
+        let already = PlaceholderConversion::for_existing_path(true);
+        assert_eq!(already, PlaceholderConversion::AlreadyPlaceholder);
+        assert_eq!(
+            already.to_json("fotos/a.jpg"),
+            json!({
+                "converted": false,
+                "alreadyPlaceholder": true,
+                "path": "fotos/a.jpg",
+            })
+        );
+
+        let converted = PlaceholderConversion::for_existing_path(false);
+        assert_eq!(converted, PlaceholderConversion::Converted);
+        assert_eq!(
+            converted.to_json("fotos/a.jpg"),
+            json!({
+                "converted": true,
+                "alreadyPlaceholder": false,
+                "path": "fotos/a.jpg",
+            })
+        );
+    }
+
+    #[test]
+    fn convert_file_to_placeholder_checks_placeholder_state_before_rewriting() {
+        // CfConvertToPlaceholder digs into the CFAPI driver, which cannot be
+        // exercised off Windows; the guard only has to run before the call.
+        let source = include_str!("placeholders.rs");
+        let body_start = source
+            .find("pub fn convert_file_to_placeholder")
+            .expect("convert_file_to_placeholder must exist");
+        let body = &source[body_start..];
+        let guard = body
+            .find("is_cfapi_placeholder(&full)")
+            .expect("the converter must read the on-disk placeholder state");
+        let convert = body
+            .find("CfConvertToPlaceholder(")
+            .expect("the converter must still convert loose files");
+        assert!(
+            guard < convert,
+            "the placeholder guard must run before CfConvertToPlaceholder"
+        );
+    }
 
     #[test]
     fn fetch_placeholders_matches_standard_windows_wildcards_case_insensitively() {

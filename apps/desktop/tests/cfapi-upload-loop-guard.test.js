@@ -94,11 +94,18 @@ test('arquivo solto convertido em placeholder nao dispara create/upload', async 
       suppressedPaths,
       log: () => {},
     });
-    manager.sendCommand = async (command) => { commands.push(command); return {}; };
+    manager.sendCommand = async (command) => {
+      commands.push(command);
+      if (command.action === 'getPlaceholderInfo') return { exists: true, isDir: false, isPlaceholder: false };
+      return {};
+    };
 
     await manager.createPlaceholdersFromIndex();
 
-    assert.equal(commands[0].action, 'convertFileToPlaceholder', 'o arquivo solto precisa ser convertido');
+    assert.ok(
+      commands.some((command) => command.action === 'convertFileToPlaceholder'),
+      'o arquivo solto precisa ser convertido',
+    );
     assert.equal(suppressedPaths.isSuppressed('foto.jpg'), true,
       'a conversao precisa silenciar o caminho no watcher (senao vira create -> PUT)');
     assert.equal(suppressedPaths.isSuppressed('/foto.jpg'), true, 'a supressao normaliza a barra inicial');
