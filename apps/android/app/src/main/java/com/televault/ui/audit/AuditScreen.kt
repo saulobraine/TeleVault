@@ -2,19 +2,22 @@ package com.televault.ui.audit
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
@@ -25,17 +28,24 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +53,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,6 +86,7 @@ import com.televault.ui.theme.TeleVaultSpacing
 import kotlinx.coroutines.launch
 
 /** 06 — AuditScreen. Spec: 06-AuditScreen Spec. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuditScreen(
     onNavigate: (String) -> Unit,
@@ -124,40 +140,32 @@ fun AuditScreen(
                 }
             }
 
-            LazyRow(
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = TeleVaultSpacing.ScreenPadding, vertical = 8.dp),
+            // Chips de categoria + chip de período com WRAP (deltas §7: "gap 8dp, wrap").
+            // Antes era LazyRow horizontal: o chip de período ficava fora da tela.
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = TeleVaultSpacing.ScreenPadding, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                item {
-                    TeleVaultFilterChip(
-                        label = "Todos",
-                        selected = state.categories.isEmpty(),
-                        onClick = viewModel::clearFilters,
-                    )
-                }
-                items(AuditCategory.values().toList()) { category ->
+                TeleVaultFilterChip(
+                    label = "Todos",
+                    selected = state.categories.isEmpty(),
+                    onClick = viewModel::clearFilters,
+                )
+                AuditCategory.values().forEach { category ->
                     TeleVaultFilterChip(
                         label = category.label(),
                         selected = category in state.categories,
                         onClick = { viewModel.toggleCategory(category) },
                     )
                 }
-                item {
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 4.dp)
-                            .width(1.dp)
-                            .height(24.dp)
-                            .background(MaterialTheme.colorScheme.outlineVariant),
-                    )
-                }
-                items(AuditPeriod.entries) { period ->
-                    TeleVaultFilterChip(
-                        label = period.label,
-                        selected = state.period == period,
-                        onClick = { viewModel.setPeriod(period) },
-                    )
-                }
+                // Chip de período: pill "Últimas 24h ▾" com dropdown.
+                PeriodChip(
+                    current = state.period,
+                    onSelect = viewModel::setPeriod,
+                )
             }
 
             if (filtered.isEmpty()) {
@@ -189,6 +197,8 @@ fun AuditScreen(
 
 @Composable
 private fun VerifyBanner(state: AuditViewModel.State, onVerify: () -> Unit) {
+    // M4: estado hoistado para o topo do composable (fora do ramo condicional).
+    var confirmOpen by remember { mutableStateOf(false) }
     SubCard(containerColor = TeleVaultColors.Surface) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -196,7 +206,7 @@ private fun VerifyBanner(state: AuditViewModel.State, onVerify: () -> Unit) {
                     if (state.verified) Icons.Default.VerifiedUser else Icons.Default.Shield,
                     contentDescription = null,
                     tint = if (state.verified) TeleVaultColors.Success else TeleVaultColors.AccentCyan,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(36.dp),
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Cadeia de auditoria", style = TeleVaultTypography.TitleSmall)
@@ -218,9 +228,89 @@ private fun VerifyBanner(state: AuditViewModel.State, onVerify: () -> Unit) {
             } else {
                 TeleVaultButton(
                     text = if (state.verified) "Verificar novamente" else "Verificar cadeia",
-                    onClick = onVerify,
-                    variant = ButtonVariant.Outline,
+                    onClick = { confirmOpen = true },
+                    variant = ButtonVariant.Primary,
                     fullWidth = true,
+                )
+                // Confirmação antes de rodar "Verificar tudo" (deltas §7).
+                if (confirmOpen) {
+                    AlertDialog(
+                        onDismissRequest = { confirmOpen = false },
+                        title = { Text("Verificar tudo?") },
+                        text = {
+                            Text(
+                                "Recalcula o HMAC e a Merkle root de todos os blocos da cadeia. Pode levar alguns segundos.",
+                                style = TeleVaultTypography.BodySmall,
+                                color = TeleVaultColors.OnBackgroundSecondary,
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { confirmOpen = false; onVerify() }) {
+                                Text("Confirmar", style = TeleVaultTypography.LabelMedium, color = TeleVaultColors.AccentCyan)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmOpen = false }) {
+                                Text("Cancelar", style = TeleVaultTypography.LabelMedium, color = TeleVaultColors.AccentCyan)
+                            }
+                        },
+                        containerColor = TeleVaultColors.Surface,
+                        shape = TeleVaultShapes.Medium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Chip de período com dropdown (Última hora · 24h · 7 dias · 30 dias). */
+@Composable
+private fun PeriodChip(current: AuditPeriod, onSelect: (AuditPeriod) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box(contentAlignment = Alignment.Center) {
+        // P1: mesma pílula slim do TeleVaultFilterChip (4×10dp) — o alvo de
+        // toque 48dp vem do minimumInteractiveComponentSize, fora da pintura.
+        Row(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(TeleVaultShapes.Full)
+                .background(TeleVaultColors.AccentCyan.copy(alpha = 0.15f))
+                .border(1.dp, TeleVaultColors.AccentCyan.copy(alpha = 0.5f), TeleVaultShapes.Full)
+                .clickable { open = true }
+                // L3: chip é botão de verdade na árvore de acessibilidade, com
+                // estado (período atual) anunciado.
+                .semantics {
+                    role = Role.Button
+                    stateDescription = "Período: ${current.label}"
+                    contentDescription = "Filtrar por período, atual ${current.label}"
+                }
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = current.label + " ▾",
+                style = TeleVaultTypography.LabelSmall,
+                color = TeleVaultColors.AccentCyan,
+                maxLines = 1,
+            )
+        }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            containerColor = TeleVaultColors.Surface,
+            shape = TeleVaultShapes.Medium,
+        ) {
+            AuditPeriodOptions.forEach { period ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            period.label,
+                            style = TeleVaultTypography.BodyMedium,
+                            color = if (period == current) TeleVaultColors.AccentCyan else TeleVaultColors.OnBackground,
+                        )
+                    },
+                    onClick = { open = false; onSelect(period) },
                 )
             }
         }
