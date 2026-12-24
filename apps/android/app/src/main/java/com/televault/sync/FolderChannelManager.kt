@@ -4,6 +4,10 @@ import com.televault.index.IndexPaths
 import com.televault.index.IndexStore
 import com.televault.telegram.ChatRef
 import com.televault.telegram.TelegramPort
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
 /**
@@ -69,44 +73,58 @@ class FolderChannelManager(
 
     /**
      * Ciclo de verificação das pastas vinculadas: para cada canal, conta as
-     * mídias remotas ausentes do índice. Erro de um canal não interrompe os
-     * outros — volta em `errors` para a UI mostrar.
+     * mídias remotas ausentes do índice, partindo do último `lastId` do canal
+     * (B2) e sem reescrever o índice em caso de erro. Erro de um canal não
+     * interrompe os outros — volta em `errors`. Cancelamento de coroutine é
+     * propagado (A2); ciclos concorrentes são serializados (M1).
      */
-    suspend fun cycle(): CycleReport {
+    suspend fun cycle(): CycleReport = SyncLocks.forIndex(index).withLock {
         val folders = linkedFolders()
-        if (folders.isEmpty()) return CycleReport(0, 0, emptyList())
-        val port = portProvider() ?: return CycleReport(folders.size, 0, listOf("Sem sessão Telegram"))
-        var missing = 0
+        if (folders.isEmpty()) return@withLock CycleReport(0, 0, emptyList())
+        val port = portProvider() ?: return@withLock CycleReport(folders.size, 0, listOf("Sem sessão Telegram"))
+        val results = mutableListOf<FolderScan>()
         val errors = mutableListOf<String>()
         for (folder in folders) {
-            val result = runCatching { scanFolder(port, folder) }
-            missing += result.getOrDefault(0)
-            result.exceptionOrNull()?.let { errors.add("${folder.path}: ${it.message ?: "falha"}") }
+            if (!currentCoroutineContext().isActive) throw CancellationException("ciclo de pastas cancelado")
+            try {
+                results.add(scanFolder(port, folder))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                errors.add("${folder.path}: ${error.message ?: "falha"}")
+            }
         }
-        stampFolders(folders, missing)
-        index.saveNow()
-        return CycleReport(folders.size, missing, errors)
+        applyFolderScans(results)
+        CycleReport(folders.size, results.sumOf { it.missing }, errors)
     }
 
-    private suspend fun scanFolder(port: TelegramPort, folder: LinkedFolder): Int {
+    private data class FolderScan(val path: String, val missing: Int, val lastId: Long)
+
+    private suspend fun scanFolder(port: TelegramPort, folder: LinkedFolder): FolderScan {
         val chat = ChatRef.channel(folder.channelId, "")
         val known = index.usedTags()
-        val remote = port.scanMedia(chat, 0L)
+        val sinceId = foldersMeta().optJSONObject(IndexPaths.keyOf(folder.path))?.optLong("lastId") ?: 0L
+        val remote = port.scanMedia(chat, sinceId)
         val missing = remote.count { SyncParts.tag(chat, it.id) !in known }
-        setFolderField(folder.path, "missing", missing)
-        return missing
+        val maxId = remote.maxOfOrNull { it.id } ?: sinceId
+        return FolderScan(folder.path, missing, maxOf(sinceId, maxId))
     }
 
-    private fun stampFolders(folders: List<LinkedFolder>, missing: Int) {
-        for (folder in folders) setFolderField(folder.path, "lastCycleAt", now())
-        index.meta.optJSONObject("pastas")?.put("lastCycleMissing", missing)
-    }
-
-    private fun setFolderField(path: String, field: String, value: Any) {
+    /** Persiste os resultados só no fim (ciclo sem escrita parcial), em chave própria. */
+    private fun applyFolderScans(scans: List<FolderScan>) {
         val meta = foldersMeta()
-        val entry = meta.optJSONObject(IndexPaths.keyOf(path)) ?: return
-        entry.put(field, value)
-        meta.put(IndexPaths.keyOf(path), entry)
+        for (scan in scans) {
+            val entry = meta.optJSONObject(IndexPaths.keyOf(scan.path)) ?: continue
+            entry.put("missing", scan.missing)
+            entry.put("lastId", scan.lastId)
+            entry.put("lastCycleAt", now())
+            meta.put(IndexPaths.keyOf(scan.path), entry)
+        }
+        index.meta.put("pastas", meta)
+        val cycleMeta = index.meta.optJSONObject("sync") ?: JSONObject().also { index.meta.put("sync", it) }
+        cycleMeta.put("foldersCycleAt", now())
+        cycleMeta.put("foldersCycleMissing", scans.sumOf { it.missing })
+        index.saveNow()
     }
 
     private fun fromMeta(entry: JSONObject): LinkedFolder {

@@ -89,7 +89,7 @@ class FolderChannelManagerTest {
         assertTrue(report.errors.any { it.contains("901") || it.contains("/Docs") })
         assertEquals("canal bom ainda contou a faltante", 1, report.missing)
         assertTrue("relatório mínimo do ciclo registrado", index.meta.optJSONObject("pastas") != null)
-        assertEquals(1, index.meta.getJSONObject("pastas").optInt("lastCycleMissing"))
+        assertEquals(1, index.meta.getJSONObject("sync").optInt("foldersCycleMissing"))
     }
 
     @Test

@@ -417,6 +417,17 @@ class TDLibTelegramPort(
 
     override suspend fun downloadFile(msgId: Long, offset: Long, limit: Int): ByteArray {
         val chatId = driveChatId ?: throw IllegalStateException("Canal não garantido — chame ensureChannel() antes")
+        return downloadFrom(chatId, msgId, offset, limit)
+    }
+
+    /** A1: mídia de canal monitorado — resolve a mensagem no chat certo. */
+    override suspend fun downloadMediaFile(chat: ChatRef, msgId: Long, offset: Long, limit: Int): ByteArray {
+        val chatId = chat.id?.toLongOrNull()
+            ?: throw IllegalStateException("Chat sem id numérico para download (tipo=${chat.type})")
+        return downloadFrom(chatId, msgId, offset, limit)
+    }
+
+    private suspend fun downloadFrom(chatId: Long, msgId: Long, offset: Long, limit: Int): ByteArray {
         val message = send(TdApi.GetMessage(chatId, msgId))
         val fileId = fileIdOf(message)
             ?: throw IllegalStateException("Mensagem $msgId sem documento/foto baixável")
@@ -662,7 +673,13 @@ class TDLibTelegramPort(
      * `fromMessageId` como cursor (0 = começa do fim) e o próprio TDLib já
      * devolve as mensagens da mais nova para a mais antiga.
      */
+    @Volatile
+    private var scanTruncated = false
+
+    override val lastScanTruncated: Boolean get() = scanTruncated
+
     override suspend fun scanMedia(chat: ChatRef, sinceId: Long): List<TgMessage> {
+        scanTruncated = false
         val chatId = chat.id?.toLongOrNull() ?: return emptyList()
         val media = mutableListOf<TgMessage>()
         var fromMessageId = 0L
@@ -678,6 +695,9 @@ class TDLibTelegramPort(
             fromMessageId = page.last().id
             if (page.size < SCAN_PAGE_SIZE) return media
         }
+        // Esgotou o teto de páginas com mais histórico pendente: sinaliza para
+        // a UI em vez de truncar em silêncio (M2).
+        scanTruncated = true
         return media
     }
 

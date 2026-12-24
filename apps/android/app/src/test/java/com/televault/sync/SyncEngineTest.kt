@@ -15,7 +15,10 @@ import com.televault.telegram.TgMedia
 import com.televault.telegram.TgMessage
 import com.televault.telegram.TgUser
 import com.televault.telegram.TelegramPort
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -92,12 +95,16 @@ class SyncEngineTest {
         private val failOnChatId: String? = null,
     ) : TelegramPort {
         val scannedChatIds = mutableListOf<String>()
+        var truncated: Boolean = false
+
+        override val lastScanTruncated: Boolean get() = truncated
 
         override suspend fun scanMedia(chat: ChatRef, sinceId: Long): List<TgMessage> {
             val id = chat.id.orEmpty()
             scannedChatIds.add(id)
             if (id == failOnChatId) throw IllegalStateException("offline: falha ao listar canal $id")
-            return mediaByChat[id].orEmpty()
+            // Contrato: pagina a partir de sinceId (exclusivo), como o TDLib.
+            return mediaByChat[id].orEmpty().filter { it.id > sinceId }
         }
 
         override suspend fun sendCode(apiId: Int, apiHash: String, phone: String) = SendCodeResult.Sent("h", true)
@@ -226,5 +233,146 @@ class SyncEngineTest {
         assertEquals("termina em 100", 100, seen.last())
         assertTrue("sempre dentro de 0..100", seen.all { it in 0..100 })
         assertTrue("monotônico não-decrescente", seen.zipWithNext().all { (a, b) -> b >= a })
+    }
+
+    // ── Regressões do review (A1/A2/M1/M2/M3/B1) ───────────────────────────
+
+    @Test
+    fun `B1 sem porta com canais monitorados nao vira erro no modo demo`() = runTest {
+        val index = store()
+        seedSyncChats(index, chatEntry("c1", "111", "Canal Fotos", on = true))
+        val engine = SyncEngine(null, index)
+
+        val report = engine.sync()
+
+        assertFalse("modo demo não é falha", report.failed)
+        assertTrue("report demarca ausência de sessão", report.noSession)
+        assertEquals(0, report.added)
+        assertTrue(engine.state.value is SyncState.Done)
+        assertEquals("índice intocado sem sessão", 0, index.stats().files)
+    }
+
+    @Test
+    fun `M2 persiste lastId e o proximo ciclo nao revasculha o ja visto`() = runTest {
+        val index = store()
+        seedSyncChats(index, chatEntry("c1", "111", "Canal Fotos", on = true))
+        val port = FakePort(
+            mediaByChat = mapOf("111" to listOf(media(43, "a.jpg"), media(44, "b.jpg"))),
+        )
+
+        val first = SyncEngine(port, index).sync()
+        val persistedLastId = index.meta.getJSONObject("sync").getJSONObject("chats").getJSONObject("c1").optLong("lastId")
+        assertEquals("último msgId do canal persistido", 44L, persistedLastId)
+        assertEquals(2, first.added)
+
+        val second = SyncEngine(port, index).sync()
+
+        assertEquals("segundo ciclo não revê o que já passou", 0, second.scanned)
+        assertEquals(0, second.added)
+    }
+
+    @Test
+    fun `M2 truncamento do backend chega no report e no indice`() = runTest {
+        val index = store()
+        seedSyncChats(index, chatEntry("c1", "111", "Canal Fotos", on = true))
+        val port = FakePort(mediaByChat = mapOf("111" to listOf(media(43, "a.jpg")))).apply { truncated = true }
+
+        val report = SyncEngine(port, index).sync()
+
+        assertTrue("report sinaliza truncamento", report.truncated)
+        assertTrue("índice registra truncamento", index.meta.getJSONObject("sync").getBoolean("truncated"))
+    }
+
+    @Test
+    fun `M3 parte grava tamanho em claro e cifrado a partir de um bloco real`() = runTest {
+        val index = store()
+        seedSyncChats(index, chatEntry("c1", "111", "Canal Fotos", on = true))
+        val block = 1_048_576L // ENC_BLOCK_SIZE
+        val encSize = block + 100L
+        val port = FakePort(mediaByChat = mapOf("111" to listOf(media(43, "grande.bin", size = encSize))))
+
+        SyncEngine(port, index).sync()
+
+        val node = index.nodes.values.first { it.optString("type") == "file" }
+        val part = node.getJSONArray("parts").getJSONObject(0)
+        assertEquals("encSize real do documento", encSize, part.getLong("encSize"))
+        assertEquals("plain do bloco cheio + cauda-28", 1_048_548L + (100L - 28L), part.getLong("size"))
+        assertEquals("size do nó = soma em claro", part.getLong("size"), node.getLong("size"))
+    }
+
+    @Test
+    fun `M3 foto sem nome de documento ganha nome deterministico e tamanho real`() = runTest {
+        val index = store()
+        seedSyncChats(index, chatEntry("c1", "111", "Canal Fotos", on = true))
+        val photo = TgMessage(
+            id = 55,
+            date = 1_700_000_000L,
+            media = TgMedia(
+                photo = com.televault.telegram.TgPhoto(
+                    sizes = listOf(
+                        com.televault.telegram.TgPhotoSize(type = "s", size = 1_000),
+                        com.televault.telegram.TgPhotoSize(type = "x", size = 9_000),
+                    ),
+                    id = "ph-55",
+                    accessHash = "",
+                    fileReference = ByteArray(0),
+                ),
+            ),
+        )
+        val port = FakePort(mediaByChat = mapOf("111" to listOf(photo)))
+
+        val report = SyncEngine(port, index).sync()
+
+        assertEquals(1, report.added)
+        val node = index.nodes.values.first { it.optString("type") == "file" }
+        assertTrue("nome determinístico da foto", node.getString("path").endsWith("/foto-55.jpg"))
+        assertEquals("tamanho real (maior variante)", 9_000L, node.getJSONArray("parts").getJSONObject(0).getLong("encSize"))
+    }
+
+    @Test
+    fun `M1 ciclos concorrentes no mesmo indice sao serializados`() = runTest {
+        val index = store()
+        seedSyncChats(index, chatEntry("c1", "111", "Canal Fotos", on = true))
+        var active = 0
+        var maxActive = 0
+        val port = object : FakeTelegramPort(mediaByChat = mapOf("111" to listOf(media(60, "x.jpg")))) {
+            override suspend fun scanMedia(chat: ChatRef, sinceId: Long): List<TgMessage> {
+                active++
+                if (active > maxActive) maxActive = active
+                kotlinx.coroutines.delay(20)
+                active--
+                return super.scanMedia(chat, sinceId)
+            }
+        }
+
+        val a = async { SyncEngine(port, index).sync() }
+        val b = async { SyncEngine(port, index).sync() }
+        a.await()
+        b.await()
+
+        assertEquals("nunca dois ciclos no mesmo índice ao mesmo tempo", 1, maxActive)
+    }
+
+    @Test
+    fun `A2 cancelamento de coroutine propaga depois do rollback e nao vira Failed`() = runTest {
+        val index = store()
+        seedSyncChats(index, chatEntry("c1", "111", "Canal Fotos", on = true))
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val port = object : FakeTelegramPort() {
+            override suspend fun scanMedia(chat: ChatRef, sinceId: Long): List<TgMessage> {
+                gate.await()
+                return listOf(media(43, "a.jpg"))
+            }
+        }
+        val engine = SyncEngine(port, index)
+
+        val running = async { engine.sync() }
+        kotlinx.coroutines.yield()
+        running.cancel()
+
+        val outcome = runCatching { running.await() }
+        assertTrue("cancelamento propaga CancellationException", outcome.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertFalse("estado não fica Failed", engine.state.value is SyncState.Failed)
+        assertEquals("sem escrita parcial", 0, index.stats().files)
     }
 }

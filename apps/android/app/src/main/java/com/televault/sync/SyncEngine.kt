@@ -4,9 +4,12 @@ import com.televault.index.IndexStore
 import com.televault.telegram.ChatRef
 import com.televault.telegram.TelegramPort
 import com.televault.telegram.TgMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -21,13 +24,14 @@ import org.json.JSONObject
  *
  * Garantias:
  *  - sem canais monitorados: zero chamadas remotas e índice intocado;
+ *  - sem porta (modo demo): sucesso vazio, nunca erro (B1);
  *  - falha do port: rollback do índice (snapshot antes do ciclo) → nenhuma
  *    escrita parcial, estado `Failed`;
+ *  - cancelamento de coroutine (`CancellationException`) é SEMPRE propagado
+ *    depois do rollback (A2) — nunca vira `Failed` com mensagem de cancelada;
+ *  - ciclos concorrentes no mesmo índice são serializados por [SyncLocks] (M1);
  *  - progresso 0..100 monotônico reportado a cada canal;
- *  - `control` permite pausar/retomar/cancelar entre canais.
- *
- * O transporte é injetado — os testes usam um fake, o app usa o
- * [TelegramPort] real (TDLib) ou nenhum (modo demo).
+ *  - `lastId` por canal e `truncated` persistidos em `meta.sync` (M2).
  */
 class SyncEngine(
     private val port: TelegramPort?,
@@ -43,13 +47,21 @@ class SyncEngine(
     var lastMissing: List<MissingMedia> = emptyList()
         private set
 
-    suspend fun sync(onProgress: (Int) -> Unit = {}): SyncReport {
+    suspend fun sync(onProgress: (Int) -> Unit = {}): SyncReport = SyncLocks.forIndex(index).withLock {
+        runCycle(onProgress)
+    }
+
+    private suspend fun runCycle(onProgress: (Int) -> Unit): SyncReport {
         val monitored = monitoredChats()
+        val activePort = port
+        if (activePort == null) {
+            _state.value = SyncState.Done(0, 0)
+            return SyncReport.demo()
+        }
         if (monitored.isEmpty()) {
             _state.value = SyncState.Done(0, 0)
             return SyncReport.ok(0, 0)
         }
-        val activePort = port ?: return fail("Sem sessão Telegram (modo demo)")
         if (!activePort.isConnected && !activePort.connect()) {
             return fail("Sem conexão com o Telegram")
         }
@@ -59,7 +71,11 @@ class SyncEngine(
         _state.value = SyncState.Running(0)
         return try {
             scanAll(activePort, monitored, onProgress)
-        } catch (cancelled: SyncCancelled) {
+        } catch (cancelled: CancellationException) {
+            rollback(snapshot)
+            _state.value = SyncState.Idle
+            throw cancelled
+        } catch (controlStop: SyncCancelled) {
             rollback(snapshot)
             _state.value = SyncState.Idle
             SyncReport(0, 0, failed = false, error = "Sincronização cancelada")
@@ -76,33 +92,38 @@ class SyncEngine(
     ): SyncReport {
         var added = 0
         var scanned = 0
+        var truncated = false
+        val lastIds = mutableMapOf<String, Long>()
         val missing = mutableListOf<MissingMedia>()
         for ((position, entry) in monitored.withIndex()) {
             control.awaitResume()
             if (control.cancelled) throw SyncCancelled()
             val chat = chatOf(entry)
-            val media = activePort.scanMedia(chat, entry.optLong("lastId"))
+            val sinceId = entry.optLong("lastId")
+            val media = activePort.scanMedia(chat, sinceId)
+            truncated = truncated || activePort.lastScanTruncated
             scanned += media.size
-            val result = importMedia(entry, media)
+            val result = importMedia(entry, chat, media)
             added += result.added
             missing += result.missing
+            val maxId = media.maxOfOrNull { it.id } ?: 0L
+            if (maxId > sinceId) lastIds[entry.getString("key")] = maxId
             val percent = ((position + 1) * 100) / monitored.size
             onProgress(percent)
             _state.value = SyncState.Running(percent)
         }
         lastMissing = missing
-        stampSync(monitored)
+        stampSync(monitored, lastIds, truncated)
         index.saveNow()
         onProgress(100)
         _state.value = SyncState.Done(added, scanned)
-        return SyncReport.ok(added, scanned)
+        return SyncReport.ok(added, scanned, truncated = truncated)
     }
 
     private data class Imported(val added: Int, val missing: List<MissingMedia>)
 
-    private fun importMedia(entry: JSONObject, media: List<TgMessage>): Imported {
+    private fun importMedia(entry: JSONObject, chat: ChatRef, media: List<TgMessage>): Imported {
         val known = index.usedTags()
-        val chat = chatOf(entry)
         val chatTitle = entry.optString("title").ifEmpty { "Canal" }
         val folder = "/" + safeSegment(chatTitle)
         var added = 0
@@ -110,17 +131,26 @@ class SyncEngine(
         for (message in media) {
             val tag = SyncParts.tag(chat, message.id)
             if (known.contains(tag)) continue
-            val name = safeSegment(message.fileName ?: "midia-${message.id}")
+            val name = safeSegment(SyncParts.fileNameOf(message))
             val path = uniquePath(folder, name, message.id)
             index.mkdirp(folder)
             index.putFile(
                 path,
-                size = message.fileSize ?: 0L,
+                size = SyncParts.plainSizeOf(message),
                 parts = JSONArray().put(SyncParts.partJson(chat, message)),
                 mtime = (message.date ?: 0L) * 1000L,
             )
             added++
-            missing.add(MissingMedia(message.id, name, chatTitle, message.fileSize ?: 0L))
+            missing.add(
+                MissingMedia(
+                    msgId = message.id,
+                    name = name,
+                    chatTitle = chatTitle,
+                    sizeBytes = message.fileSize ?: 0L,
+                    chatType = chat.type,
+                    chatId = chat.id,
+                ),
+            )
         }
         return Imported(added, missing)
     }
@@ -133,14 +163,19 @@ class SyncEngine(
         return "$folder/$stem-($msgId)$extension"
     }
 
-    private fun stampSync(monitored: List<JSONObject>) {
+    /** M2: persiste o cursor por canal (não revasculha do zero) e o truncamento. */
+    private fun stampSync(monitored: List<JSONObject>, lastIds: Map<String, Long>, truncated: Boolean) {
         val sync = index.meta.optJSONObject("sync") ?: JSONObject().also { index.meta.put("sync", it) }
         val chats = sync.optJSONObject("chats") ?: JSONObject().also { sync.put("chats", it) }
         val at = now()
         for (entry in monitored) {
-            chats.put(entry.getString("key"), entry.put("lastSyncAt", at))
+            val key = entry.getString("key")
+            entry.put("lastSyncAt", at)
+            lastIds[key]?.let { entry.put("lastId", it) }
+            chats.put(key, entry)
         }
         sync.put("lastSyncAt", at)
+        sync.put("truncated", truncated)
     }
 
     private fun rollback(snapshot: JSONObject) {
@@ -177,4 +212,16 @@ class SyncEngine(
     }
 
     private class SyncCancelled : RuntimeException("cancelada")
+}
+
+/**
+ * M1: um Mutex por índice. `SyncWorker` (background) e `SyncViewModel`
+ * (foreground) compartilham o mesmo `IndexStore`; sem serializar, o rollback
+ * de um ciclo apagaria a escrita do outro. `IndexStore` usa identidade
+ * (Object.equals), então o mapa por instância é o escopo certo.
+ */
+object SyncLocks {
+    private val locks = java.util.concurrent.ConcurrentHashMap<IndexStore, Mutex>()
+
+    fun forIndex(index: IndexStore): Mutex = locks.computeIfAbsent(index) { Mutex() }
 }

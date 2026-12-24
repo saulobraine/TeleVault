@@ -138,4 +138,103 @@ class SyncViewModelRealTest {
         assertEquals("Canal Fotos", chats.first().title)
         assertEquals(111L, chats.first().id)
     }
+
+    // ── Regressões do review (A2/B1/B5/M4) ──────────────────────────────────
+
+    @Test
+    fun `A2 cancelar no meio do ciclo nao vira erro e nao grava indice parcial`() {
+        val index = indexWithChannel()
+        val gate = CompletableDeferred<Unit>()
+        val port = object : FakeTelegramPort() {
+            override suspend fun scanMedia(chat: ChatRef, sinceId: Long): List<TgMessage> {
+                gate.await()
+                return listOf(FakeTelegramPort.media(50, "gated.jpg"))
+            }
+        }
+        val vm = SyncViewModel(indexProvider = { index }, portProvider = { port }, stateStoreProvider = { null })
+
+        vm.syncNow()
+        assertEquals(SyncStatus.Syncing, vm.state.value.status)
+        vm.cancelSync()
+        gate.complete(Unit)
+        Thread.sleep(150)
+
+        val state = vm.state.value
+        assertEquals("cancelar volta para Pending", SyncStatus.Pending, state.status)
+        assertEquals("sem erro após cancelar", null, state.error)
+        assertEquals("sem toast de falha", "Sincronização cancelada", state.toast)
+        assertEquals("índice sem escrita parcial", 0, index.stats().files)
+    }
+
+    @Test
+    fun `B1 modo demo sem porta nao vira erro`() {
+        val index = indexWithChannel()
+        val vm = SyncViewModel(indexProvider = { index }, portProvider = { null }, stateStoreProvider = { null })
+
+        vm.syncNow()
+        awaitIdle(vm)
+
+        val state = vm.state.value
+        assertEquals("demo termina Done", SyncStatus.Done, state.status)
+        assertEquals("sem erro no demo", null, state.error)
+        assertTrue("toast explica o modo demo", state.toast.orEmpty().contains("Modo demo"))
+    }
+
+    @Test
+    fun `B5 canal monitorado nunca sincronizado aparece pendente e nao concluido`() {
+        val index = indexWithChannel()
+        val vm = SyncViewModel(indexProvider = { index }, portProvider = { FakeTelegramPort() }, stateStoreProvider = { null })
+
+        val chat = vm.state.value.chats.single()
+
+        assertEquals(SyncStatus.Pending, chat.status)
+        assertEquals(0f, chat.progress)
+        assertEquals("nada medido ainda", 0, chat.mediaDone)
+    }
+
+    @Test
+    fun `M4 retryAll nao reentra enquanto a rodada anterior esta em curso`() {
+        val index = indexWithChannel()
+        val gate = CompletableDeferred<Unit>()
+        val port = object : FakeTelegramPort() {
+            override suspend fun scanMedia(chat: ChatRef, sinceId: Long): List<TgMessage> =
+                listOf(FakeTelegramPort.media(70, "faltante.jpg"))
+
+            override suspend fun downloadMediaFile(chat: ChatRef, msgId: Long, offset: Long, limit: Int): ByteArray {
+                gate.await()
+                downloadCalls++
+                return ByteArray(4) { 1 }
+            }
+        }
+        val vm = SyncViewModel(indexProvider = { index }, portProvider = { port }, stateStoreProvider = { null })
+        vm.syncNow()
+        awaitIdle(vm)
+        assertEquals("uma faltante após o ciclo", 1, vm.state.value.missing.size)
+
+        vm.retryAll()
+        assertTrue("rodada marcada como em curso", vm.state.value.verifying)
+        vm.retryAll() // guarda de reentrância: não dispara segunda rodada
+
+        gate.complete(Unit)
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (vm.state.value.verifying && System.currentTimeMillis() < deadline) Thread.sleep(10)
+
+        assertEquals("uma única rodada de download", 1, port.downloadCalls)
+        assertFalse("rodada encerrada", vm.state.value.verifying)
+    }
+
+    @Test
+    fun `M5 com sessao real a tela recebe logs reais do ciclo e nao DemoData`() {
+        val index = indexWithChannel()
+        val port = FakeTelegramPort(mediaByChat = mapOf("111" to listOf(FakeTelegramPort.media(43, "a.jpg"))))
+        val vm = SyncViewModel(indexProvider = { index }, portProvider = { port }, stateStoreProvider = { null })
+
+        vm.syncNow()
+        awaitIdle(vm)
+
+        val state = vm.state.value
+        assertTrue("há sessão real", state.hasSession)
+        assertTrue("logs reais do ciclo presentes", state.recentLogs.any { it.tag == "sync" })
+        assertTrue("log de conclusão com contagem real", state.recentLogs.any { it.message.contains("1 novas") })
+    }
 }

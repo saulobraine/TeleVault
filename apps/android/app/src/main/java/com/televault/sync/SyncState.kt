@@ -13,34 +13,51 @@ sealed interface SyncState {
     data class Failed(val message: String) : SyncState
 }
 
-/** Resultado de um ciclo de sync. `failed` resume o estado em um booleano. */
+/**
+ * Resultado de um ciclo de sync.
+ *
+ * - `failed` resume o estado em um booleano;
+ * - `noSession` = modo demo (sem porta): nada foi para a rede e não é erro;
+ * - `truncated` = o backend parou no teto de páginas (M2) — a UI avisa.
+ */
 data class SyncReport(
     val added: Int,
     val scanned: Int,
     val failed: Boolean = false,
     val error: String? = null,
+    val noSession: Boolean = false,
+    val truncated: Boolean = false,
 ) {
     companion object {
-        fun ok(added: Int, scanned: Int): SyncReport = SyncReport(added, scanned)
+        fun ok(added: Int, scanned: Int, truncated: Boolean = false): SyncReport =
+            SyncReport(added, scanned, truncated = truncated)
+
         fun failure(message: String): SyncReport = SyncReport(0, 0, failed = true, error = message)
+
+        fun demo(): SyncReport = SyncReport(0, 0, noSession = true)
     }
 }
 
 /**
- * Mídia remota que ainda não está no índice local: a UI de "mídia faltante"
- * mostra estes itens reais (Fase 3.2).
+ * Mídia remota que ainda não está no índice local (UI de "mídia faltante").
+ * A1: o `chat` viaja junto — (chatId, msgId) é a identidade real da mídia.
  */
 data class MissingMedia(
     val msgId: Long,
     val name: String,
     val chatTitle: String,
     val sizeBytes: Long,
-)
+    val chatType: String = "channel",
+    val chatId: String? = null,
+) {
+    fun chat(): com.televault.telegram.ChatRef =
+        com.televault.telegram.ChatRef(type = chatType, id = chatId)
+}
 
 /**
  * Controle de pausa/cancelamento cooperativo (Fase 3.2). O engine consulta
- * entre canais e blocos: pausar não perde progresso e cancelar encerra sem
- * gravar índice parcial.
+ * entre canais: pausar não perde progresso e cancelar encerra sem gravar
+ * índice parcial.
  */
 interface SyncControl {
     val paused: Boolean

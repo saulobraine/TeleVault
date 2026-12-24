@@ -53,30 +53,61 @@ class PreviewViewModel(
         _state.update { it.copy(loading = true, error = null, partIndex = part, panX = 0f, panY = 0f, zoom = 1f, rotation = 0) }
         viewModelScope.launch {
             delay(650)
+            val session = runCatching { sessionProvider() }.getOrNull()
+            val unlocked = session?.isUnlocked == true
+            if (!unlocked) {
+                // Modo demo explícito: sem sessão desbloqueada, o protótipo responde.
+                _state.update { it.copy(item = DemoData.previewFor(msgId, name, mime), loading = false, error = null) }
+                return@launch
+            }
             val real = realItemFor(msgId, name, mime, part)
-            _state.update { it.copy(item = real ?: DemoData.previewFor(msgId, name, mime), loading = false) }
+            _state.update {
+                it.copy(
+                    item = real,
+                    loading = false,
+                    // M5: com cofre desbloqueado, msgId fora do índice é erro honesto — nunca DemoData.
+                    error = if (real == null) "Mídia não encontrada no índice local" else null,
+                )
+            }
         }
     }
 
-    /** Item real do índice quando a sessão está desbloqueada; null = demo. */
+    // B4: índice msgId→nó montado uma vez por rev do índice (não O(n) por load)
+    // e tolerante a JSON malformado (nó/part com campo faltando é ignorado).
+    private var mediaIndex: Map<Long, org.json.JSONObject> = emptyMap()
+    private var mediaIndexRev: Int = -1
+
+    private fun mediaIndexOf(session: com.televault.vault.VaultSession): Map<Long, org.json.JSONObject> {
+        val rev = session.index.rev
+        if (mediaIndexRev == rev && mediaIndex.isNotEmpty()) return mediaIndex
+        val map = HashMap<Long, org.json.JSONObject>()
+        for (node in session.index.nodes.values) {
+            if (runCatching { node.optString("type") == "file" }.getOrDefault(false).not()) continue
+            val parts = runCatching { node.optJSONArray("parts") }.getOrNull() ?: continue
+            for (i in 0 until parts.length()) {
+                val msgId = runCatching { parts.getJSONObject(i).optLong("msgId") }.getOrDefault(0L)
+                if (msgId > 0L) map.putIfAbsent(msgId, node)
+            }
+        }
+        mediaIndex = map
+        mediaIndexRev = rev
+        return map
+    }
+
+    /** Item real do índice quando a sessão está desbloqueada; null = não está no índice. */
     private fun realItemFor(msgId: Long, name: String?, mime: String?, part: Long): PreviewItem? {
         val session = runCatching { sessionProvider() }.getOrNull() ?: return null
-        if (!session.isUnlocked) return null
-        val node = session.index.nodes.values.firstOrNull { candidate ->
-            candidate.optString("type") == "file" &&
-                candidate.optJSONArray("parts")?.let { parts ->
-                    (0 until parts.length()).any { parts.getJSONObject(it).optLong("msgId") == msgId }
-                } == true
-        } ?: return null
-        val size = node.optLong("size")
+        val node = runCatching { mediaIndexOf(session)[msgId] }.getOrNull() ?: return null
+        val size = runCatching { node.optLong("size") }.getOrDefault(0L)
+        val path = runCatching { node.optString("path") }.getOrDefault("")
         return PreviewItem(
             msgId = msgId,
-            name = name ?: node.optString("path").substringAfterLast('/'),
+            name = name ?: path.substringAfterLast('/'),
             kind = kindOf(mime),
             mimeType = mime.orEmpty(),
             sizeBytes = size,
             chatTitle = "TeleVault",
-            date = node.optLong("mtime").takeIf { it > 0L } ?: System.currentTimeMillis(),
+            date = runCatching { node.optLong("mtime") }.getOrDefault(0L).takeIf { it > 0L } ?: System.currentTimeMillis(),
             partIndex = part.toInt(),
         )
     }

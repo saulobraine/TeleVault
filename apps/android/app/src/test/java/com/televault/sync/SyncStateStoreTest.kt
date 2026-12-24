@@ -51,4 +51,16 @@ class SyncStateStoreTest {
         assertNull(loaded.lastSyncAt)
         assertFalse(loaded.ok)
     }
+
+    @Test
+    fun `B6 gravacao atomica nao deixa arquivo temporario para tras`() {
+        val file = java.io.File(tmp.root, "atomic.json")
+        val store = SyncStateStore(file)
+        store.save(SyncStateStore.Snapshot(lastSyncAt = 10L, remoteBytes = 20L, ok = true))
+        store.save(SyncStateStore.Snapshot(lastSyncAt = 30L, remoteBytes = 40L, ok = true))
+
+        assertTrue("arquivo final existe", file.exists())
+        assertFalse("temp removido pelo rename", java.io.File(tmp.root, "atomic.json.tmp").exists())
+        assertEquals(30L, SyncStateStore(file).load().lastSyncAt)
+    }
 }

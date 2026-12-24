@@ -84,6 +84,18 @@
             </intent-filter>
         </provider>
 
+        <!--
+            WorkManager foreground (Fase 3.4 / S8): o SyncWorker chama
+            setForeground() e o targetSdk 35 exige o TIPO declarado no service
+            do WorkManager — sem foregroundServiceType=dataSync o SO derruba o
+            app com InvalidForegroundServiceTypeException. tools:node="merge"
+            sobrescreve a declaração sem tipo que vem da biblioteca.
+        -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+
         <!-- WorkManager boot receiver -->
         <receiver
             android:name="androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver"

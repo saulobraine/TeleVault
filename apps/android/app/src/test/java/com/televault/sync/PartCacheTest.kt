@@ -48,8 +48,9 @@ class PartCacheTest {
         val cache = PartCache(64)
         val fetcher = MediaFetcher(port, cache)
 
-        val first = fetcher.fetch(77L, 0L, 8)
-        val second = fetcher.fetch(77L, 0L, 8)
+        val chat = com.televault.telegram.ChatRef.channel("111", "")
+        val first = fetcher.fetch(chat, 77L, 0L, 8)
+        val second = fetcher.fetch(chat, 77L, 0L, 8)
 
         assertArrayEquals(first, second)
         assertEquals("segunda leitura veio do cache", 1, port.downloadCalls)
@@ -61,12 +62,12 @@ class PartCacheTest {
         val fetcher = MediaFetcher(null, PartCache(64))
         var message: String? = null
         try {
-            fetcher.fetch(1L, 0L, 8)
+            fetcher.fetch(com.televault.telegram.ChatRef.channel("111", ""), 1L, 0L, 8)
         } catch (e: IllegalStateException) {
             message = e.message
         }
         assertTrue(message.orEmpty().contains("Sem sessão"))
-        assertNull(fetcher.let { runCatching { it.fetch(1L, 0L, 8) }.getOrNull() })
+        assertNull(fetcher.let { runCatching { it.fetch(com.televault.telegram.ChatRef.channel("111", ""), 1L, 0L, 8) }.getOrNull() })
     }
 
     @Test
@@ -124,5 +125,55 @@ class PartCacheTest {
         val file = java.io.File.createTempFile("indice-sync-recon", ".json")
         file.delete()
         return file
+    }
+
+    // ── Regressões do review (A1/M4) ────────────────────────────────────────
+
+    @Test
+    fun `A1 mesmo msgId em canais diferentes nao colide no cache`() = runTest {
+        val port = object : FakeTelegramPort(downloadBytes = ByteArray(4) { 1 }) {
+            override suspend fun downloadMediaFile(chat: com.televault.telegram.ChatRef, msgId: Long, offset: Long, limit: Int): ByteArray {
+                downloadChatIds.add(chat.id.orEmpty())
+                return ByteArray(4) { if (chat.id == "111") 1 else 2 }
+            }
+        }
+        val cache = PartCache(64)
+        val fetcher = MediaFetcher(port, cache)
+        val canalA = com.televault.telegram.ChatRef.channel("111", "")
+        val canalB = com.televault.telegram.ChatRef.channel("222", "")
+
+        val a = fetcher.fetch(canalA, 77L, 0L, 4)
+        val b = fetcher.fetch(canalB, 77L, 0L, 4)
+
+        assertEquals("conteúdo do canal A", 1.toByte(), a[0])
+        assertEquals("mesma msgId no canal B não pode devolver A", 2.toByte(), b[0])
+        assertEquals("duas entradas distintas", 2, cache.size)
+    }
+
+    @Test
+    fun `A1 o download sob demanda usa o chat de origem no port`() = runTest {
+        val port = FakeTelegramPort()
+        val fetcher = MediaFetcher(port, PartCache(64))
+        fetcher.fetch(com.televault.telegram.ChatRef.channel("111", ""), 77L, 0L, 8)
+        assertEquals(listOf("111"), port.downloadChatIds)
+    }
+
+    @Test
+    fun `M4 acessos concorrentes mantem cache integro e sem estouro de teto`() {
+        val cache = PartCache(64)
+        val threads = (1..8).map { t ->
+            Thread {
+                repeat(200) { i ->
+                    cache.put("k-$t-$i", ByteArray(8))
+                    cache.get("k-$t-$i")
+                    if (i % 5 == 0) cache.contains("k-$t-0")
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+
+        assertTrue("teto respeitado: ${cache.totalBytes}", cache.totalBytes <= 64L)
+        assertTrue("cache não perdeu consistência: ${cache.totalBytes}", cache.totalBytes >= 0L)
     }
 }

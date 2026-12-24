@@ -37,11 +37,27 @@ class SyncWorker(
 
     override suspend fun doWork(): Result {
         val prefs = SyncRuntime.prefsProvider()
-        if (prefs.background) runCatching { setForeground(buildForegroundInfo()) }
+        if (prefs.background) applyForeground()
         val engine = SyncRuntime.engineFactory() ?: return Result.success()
         val report = engine.sync()
         if (report.failed) return Result.retry()
         return Result.success()
+    }
+
+    /**
+     * B3: sobe o foreground service com tipo `dataSync` (API 29+). Em API 31+
+     * o SO pode negar o start (ForegroundServiceStartNotAllowedException) —
+     * nesse caso o sync segue sem notificação em vez de falhar inteiro, e o
+     * cancelamento de coroutine continua propagado.
+     */
+    private suspend fun applyForeground() {
+        try {
+            setForeground(buildForegroundInfo())
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // sem foreground permitido: segue em background normal
+        }
     }
 
     private fun buildForegroundInfo(): ForegroundInfo {
@@ -52,7 +68,11 @@ class SyncWorker(
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)
             .build()
-        return ForegroundInfo(NOTIFICATION_ID, notification)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(NOTIFICATION_ID, notification)
+        }
     }
 
     private fun ensureChannel(context: Context) {

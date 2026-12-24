@@ -159,7 +159,13 @@ fun SyncScreen(
                 }
             }
 
-            item { RecentLogsCard(onOpenLogs = { onNavigate("logs") }) }
+            item {
+                RecentLogsCard(
+                    logs = state.recentLogs,
+                    hasSession = state.hasSession,
+                    onOpenLogs = { onNavigate("logs") },
+                )
+            }
 
             item { Spacer(Modifier.height(8.dp)) }
         }
@@ -172,8 +178,12 @@ fun SyncScreen(
  * linhas em mono 11sp com timestamp, chip de nível e mensagem.
  */
 @Composable
-private fun RecentLogsCard(onOpenLogs: () -> Unit) {
-    val all = remember { DemoData.initialLogs().reversed() }
+private fun RecentLogsCard(logs: List<LogEntry>, hasSession: Boolean, onOpenLogs: () -> Unit) {
+    // M5: com sessão real a lista é só dos eventos reais do ciclo; DemoData
+    // fica restrito ao modo demo (sem sessão), nunca fingindo log de produção.
+    val all = remember(logs, hasSession) {
+        if (hasSession) logs.reversed() else DemoData.initialLogs().reversed()
+    }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val visible = visibleRecentLogs(all, expanded)
     SubCard {
@@ -309,6 +319,7 @@ private fun SyncHero(state: SyncViewModel.State, viewModel: SyncViewModel) {
                     else -> StatusChip("Aguardando", Tone.Neutral)
                 }
                 if (state.verifying) StatusChip("Verificando", Tone.Info)
+                if (state.truncated) StatusChip("Parcial", Tone.Warning)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 val running = state.status == SyncStatus.Syncing || state.status == SyncStatus.Paused

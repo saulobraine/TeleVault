@@ -454,6 +454,17 @@ interface TelegramPort {
      */
     suspend fun downloadFile(msgId: Long, offset: Long, limit: Int): ByteArray
 
+    /**
+     * Fase 3.7/A1: baixa um range de um arquivo de mídia de um chat
+     * específico. `msgId` só é único dentro do chat — o canal monitorado
+     * precisa entrar na identidade tanto do download quanto do cache.
+     *
+     * O default delega para [downloadFile] (implementações antigas/fakes
+     * seguem válidas); o backend TDLib resolve `GetMessage(chatId, msgId)`.
+     */
+    suspend fun downloadMediaFile(chat: ChatRef, msgId: Long, offset: Long, limit: Int): ByteArray =
+        downloadFile(msgId, offset, limit)
+
     // ─────────────────────────────────────────────────────────────────────────
     // Upload
     // ─────────────────────────────────────────────────────────────────────────
@@ -545,6 +556,13 @@ interface TelegramPort {
      * backend TDLib pagina `getChatHistory`.
      */
     suspend fun scanMedia(chat: ChatRef, sinceId: Long = 0L): List<TgMessage> = emptyList()
+
+    /**
+     * M2: true quando o último [scanMedia] parou no teto de páginas do backend
+     * (histórico truncado em silêncio). A UI avisa em vez de fingir cobertura
+     * total; backends sem paginação deixam false.
+     */
+    val lastScanTruncated: Boolean get() = false
 
     // ─────────────────────────────────────────────────────────────────────────
     // Connection Lifecycle

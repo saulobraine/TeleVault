@@ -29,7 +29,11 @@ open class FakeTelegramPort(
 
     val scannedChatIds = mutableListOf<String>()
     val createdChannelNames = mutableListOf<String>()
+    val downloadChatIds = mutableListOf<String>()
     var downloadCalls = 0
+    var truncated: Boolean = false
+
+    override val lastScanTruncated: Boolean get() = truncated
 
     override suspend fun scanMedia(chat: ChatRef, sinceId: Long): List<TgMessage> {
         val id = chat.id.orEmpty()
@@ -41,6 +45,11 @@ open class FakeTelegramPort(
     override suspend fun downloadFile(msgId: Long, offset: Long, limit: Int): ByteArray {
         downloadCalls++
         return downloadBytes
+    }
+
+    override suspend fun downloadMediaFile(chat: ChatRef, msgId: Long, offset: Long, limit: Int): ByteArray {
+        downloadChatIds.add(chat.id.orEmpty())
+        return downloadFile(msgId, offset, limit)
     }
 
     override suspend fun createFolderChannel(name: String): FolderChannelResult {

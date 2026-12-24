@@ -45,11 +45,24 @@ object SyncScheduler {
         )
     }
 
-    /** Dispara uma sincronização imediata em background (ação "Sincronizar agora"). */
+    /**
+     * Dispara uma sincronização imediata em background (ação "Sincronizar
+     * agora"). B3: aplica as MESMAS constraints do periódico — um disparo
+     * manual não pode furar o "só Wi-Fi" dos Ajustes.
+     */
     fun syncNow(context: Context, prefs: SyncPrefs) {
         val workManager = WorkManager.getInstance(context)
-        workManager.enqueue(OneTimeWorkRequest.Builder(SyncWorker::class.java).build())
+        val spec = syncWorkSpecFor(prefs)
+        workManager.enqueue(
+            OneTimeWorkRequest.Builder(SyncWorker::class.java)
+                .setConstraints(constraintsFor(spec))
+                .build(),
+        )
     }
+
+    private fun constraintsFor(spec: SyncWorkSpec): Constraints = Constraints.Builder()
+        .setRequiredNetworkType(if (spec.requiresUnmetered) NetworkType.UNMETERED else NetworkType.CONNECTED)
+        .build()
 
     private fun periodicRequest(
         workerClass: Class<out androidx.work.ListenableWorker>,
@@ -58,9 +71,5 @@ object SyncScheduler {
         workerClass,
         spec.intervalMinutes.coerceAtLeast(SyncPrefs.MIN_INTERVAL_MINUTES).toLong(),
         TimeUnit.MINUTES,
-    ).setConstraints(
-        Constraints.Builder()
-            .setRequiredNetworkType(if (spec.requiresUnmetered) NetworkType.UNMETERED else NetworkType.CONNECTED)
-            .build(),
-    ).build()
+    ).setConstraints(constraintsFor(spec)).build()
 }
