@@ -8,6 +8,22 @@ import type { SyncState, SyncStateTracker } from './sync-state';
 import { toCfInSyncState, decideDuringUpload, conflictCopyPath } from './sync-state';
 import { isExcludedPath } from './sync-exclude';
 
+/** Read-only index lookup: what fingerprint the index already holds for a path. */
+export interface LocalIndexLookup {
+  /** Size and mtime recorded in the index for `indexPath` ('/dir/file'), or null. */
+  fingerprintOf(indexPath: string): { readonly size?: number; readonly mtimeMs?: number } | null;
+}
+
+/** Baseline of a successful upload, so the next boot finds the previous row. */
+export interface UploadBaselineSink {
+  recordUpload(upload: {
+    readonly path: string;
+    readonly fileId: string;
+    readonly size: number;
+    readonly mtimeMs: number;
+  }): Promise<void> | void;
+}
+
 /** Minimal filesystem surface the watcher needs (injectable for tests). */
 export interface WatchFs {
   stat(path: string): { isDirectory(): boolean; mtimeMs: number; size: number };
@@ -63,6 +79,23 @@ export interface SyncBridgeConfig {
   toCfInSyncState(state: SyncState): number;
   log: (...args: unknown[]) => void;
   now?: () => number;
+  /** Present in production: stops a file already in the index from being re-sent. */
+  localIndex?: LocalIndexLookup;
+  /** Present in production: persists the uploaded baseline into the sync journal. */
+  uploadBaseline?: UploadBaselineSink;
+}
+
+/**
+ * SyncRoot-relative path ('dir/file') for an absolute path, or null when the
+ * path is outside the root. The leading slash is not part of the result: both
+ * the index ('/' + rel) and the journal (rel) start from it.
+ */
+export function syncRelativePath(syncRootPath: string, absPath: string): string | null {
+  const root = syncRootPath.replace(/[\\/]+$/, '').replace(/\\/g, '/');
+  const full = absPath.replace(/\\/g, '/');
+  if (full.length <= root.length + 1) return null;
+  if (!full.toLowerCase().startsWith(`${root.toLowerCase()}/`)) return null;
+  return full.slice(root.length + 1);
 }
 
 /** Absolute path of `rel` under the SyncRoot, normalized to forward slashes. */
@@ -154,12 +187,64 @@ export class CfApiSyncBridge {
       if (action === 'conflict-copy') {
         return this._writeConflictCopy(event.path, at);
       }
+      const local = this._diskFingerprint(event.path);
+      // Re-upload loop guard: the index already holds this exact version, so
+      // there is nothing to send. Re-sending would delete the previous parts.
+      if (local && this._isIndexedWithSameFingerprint(event.path, local)) {
+        // Loud on purpose: without this line a wrong "in-sync" looks like a
+        // silent upload drop. Same size+mtime as the index means no new version.
+        this._cfg.log('CfApi sync: já no índice com mesma impressão digital, sem reenvio:', event.path);
+        return event.path;
+      }
       const conditions = event.expectedIndexVersion === undefined
         ? undefined
         : { expectedIndexVersion: event.expectedIndexVersion };
-      await this._cfg.uploads.uploadFile(event.path, conditions);
+      const uploaded = await this._cfg.uploads.uploadFile(event.path, conditions);
+      await this._recordUploadBaseline(event.path, uploaded?.fileId ?? '', local);
       return event.path;
     });
+  }
+
+  /** Local size+mtime of a file; null when it is gone, a directory or unreadable. */
+  private _diskFingerprint(absPath: string): { size: number; mtimeMs: number } | null {
+    try {
+      if (!this._cfg.fs.exists(absPath)) return null;
+      const stat = this._cfg.fs.stat(absPath);
+      if (stat.isDirectory()) return null;
+      if (!Number.isFinite(stat.size) || !Number.isFinite(stat.mtimeMs)) return null;
+      return { size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Same rule the planner uses: equal size+mtime means the file did not change. */
+  private _isIndexedWithSameFingerprint(absPath: string, local: { size: number; mtimeMs: number }): boolean {
+    const localIndex = this._cfg.localIndex;
+    if (!localIndex) return false;
+    const relPath = syncRelativePath(this._cfg.syncRootPath, absPath);
+    if (!relPath) return false;
+    const node = localIndex.fingerprintOf(`/${relPath}`);
+    if (!node || typeof node.size !== 'number' || typeof node.mtimeMs !== 'number') return false;
+    return node.size === local.size && Math.trunc(node.mtimeMs) === local.mtimeMs;
+  }
+
+  /** Persists the just-uploaded baseline so the next boot sees a known file. */
+  private async _recordUploadBaseline(
+    absPath: string,
+    fileId: string,
+    local: { size: number; mtimeMs: number } | null,
+  ): Promise<void> {
+    const sink = this._cfg.uploadBaseline;
+    if (!sink || !local) return;
+    const relPath = syncRelativePath(this._cfg.syncRootPath, absPath);
+    if (!relPath) return;
+    try {
+      await sink.recordUpload({ path: relPath, fileId, size: local.size, mtimeMs: local.mtimeMs });
+    } catch (error) {
+      // A failed baseline write must not fail an upload that already landed.
+      this._cfg.log('CfApi sync: falha ao gravar a linha de base do journal:', relPath, (error as Error).message);
+    }
   }
 
   /**

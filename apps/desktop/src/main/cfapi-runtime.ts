@@ -284,11 +284,15 @@ export class CfApiRuntime {
     const tg = this._engine.tg;
     if (!tg) return false;
     fs.mkdirSync(this._cfg.syncRootPath, { recursive: true });
+    // Shared with the watcher: a placeholder conversion must not echo back as
+    // a local create, or every boot re-uploads the whole index.
+    const suppressedPaths = new SuppressedPaths(3000);
     const manager = new CfApiManager({
       syncRootPath: this._cfg.syncRootPath,
       driveServer: server,
       telegramStorage: tg,
       indexStore: this._engine.index,
+      suppressedPaths,
       log: this._cfg.log,
       onFileClosed: (event) => this._forwardLifecycleEvent(event),
       onDeleteCompleted: (event) => this._forwardLifecycleEvent(event),
@@ -311,7 +315,6 @@ export class CfApiRuntime {
     const journalPath = resolveSyncJournalPath(this._engine.dataDir, this._cfg.syncRootPath);
     fs.mkdirSync(path.dirname(journalPath), { recursive: true });
     const journal = new SyncJournalStore(journalPath);
-    const suppressedPaths = new SuppressedPaths(3000);
     const folderStatus = new FolderStatusAggregator(createFolderStatusCallbacks(send, this._cfg.log));
     const cacheSizeGB = Number((this._engine as { config?: { cacheSizeGB?: number } }).config?.cacheSizeGB ?? 10);
     const cacheEvictor = new CacheQuotaEvictor({
@@ -360,6 +363,33 @@ export class CfApiRuntime {
         return this.isPlaceholder(relPath);
       },
       suppressed: suppressedPaths,
+      localIndex: {
+        fingerprintOf: (indexPath) => {
+          const node = this._engine.index.get(indexPath);
+          if (!node || node.type !== 'file') return null;
+          return { size: node.size, mtimeMs: node.mtime };
+        },
+      },
+      uploadBaseline: {
+        recordUpload: async (upload) => {
+          journal.upsert({
+            path: upload.path,
+            type: 'file',
+            remoteFileId: upload.fileId || null,
+            size: upload.size,
+            remoteMtimeMs: upload.mtimeMs,
+            localFileId: null,
+            lastUsn: journal.lastUsn,
+            localMtimeMs: upload.mtimeMs,
+            pinState: 'unspecified',
+            hydrated: true,
+            inSync: true,
+            lastError: null,
+            conflictOrigin: null,
+          });
+          await journal.save();
+        },
+      },
       log: this._cfg.log,
     });
     this._running = true;

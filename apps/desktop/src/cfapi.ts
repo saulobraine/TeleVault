@@ -477,6 +477,11 @@ export class CfApiManager {
       if (!ph.isDir) {
         const onDisk = await existsAsync(ph.path);
         if (onDisk) {
+          // Suppress BEFORE the command: the conversion rewrites attributes on
+          // a path the index already owns, and the watcher may report it as a
+          // local create the moment the sidecar touches it. Suppressing after
+          // the await left that window open.
+          this.config.suppressedPaths?.suppress(ph.path);
           try {
             await this.sendCommand(toConvertPlaceholderCommand(ph));
             converted++;
