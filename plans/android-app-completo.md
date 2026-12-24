@@ -54,50 +54,55 @@ sessão persistida, logout funcional, modo demo intacto sem credenciais.
 **Critério de saída:** cofre local real com os mesmos vetores do desktop;
 chave mestra só em memória; export/import TVKEY1 compatível.
 
-> **Nota de gate:** evidência verde local (236 testes / 51 classes / 0 falhas +
-> `assembleDebug` OK), itens deixados `[ ]` até o parecer de QA
-> (Vektor + Sentinel + Verdict) — só então marcar `[x]`.
+> **Gate de QA fechado no head `0452185`:** Vektor PASS (248 testes / 52
+> classes / 0 falhas), Sentinel E2E PASS no emulador-5554 (prints em
+> `apps/android/prints/fase2/`, os 2 P1 de biometria e import TVKEY1
+> corrigidos), Watchtower aprovado e Verdict **APROVADO COM RESSALVAS**
+> (0 P0/P1). Mergeado em `develop` via PR #240.
 
-- [ ] 2.1 Unlock real (scrypt N=32768 + AES-GCM) contra índice `TVLT1`
+- [x] 2.1 Unlock real (scrypt N=32768 + AES-GCM) contra índice `TVLT1`
       (chave errada rejeita; certa abre sessão só em memória) — `Vault.unlock`
       confere keyCheck; `VaultSession` mantém a master key só em RAM;
       `VaultViewModel.initialState()` = Locked quando há vault no disco.
       Evidência: `VaultPhase2Test` (2.1×2), `VaultViewModelRealTest` (2.1).
-- [ ] 2.2 Exportar/importar chave mestra `TVKEY1` compatível com o desktop
+- [x] 2.2 Exportar/importar chave mestra `TVKEY1` compatível com o desktop
       (arquivo gerado no Windows importa no Android e vice-versa) —
       `VaultKeyExporter` (port de `src/crypto/key-exporter.ts`: envelope
       plain/cifrado, AAD `televault:keyexport:v1`, kdf scrypt); sessão
       exporta/importa e adota o vault. Evidência: `VaultKeyExporterTest` (6),
       `VaultPhase2Test` (2.2), `VaultViewModelRealTest` (2.2).
-- [ ] 2.3 Trocar senha real (atual/nova/confirmar + força) —
+- [x] 2.3 Trocar senha real (atual/nova/confirmar + força) —
       `VaultSession.changePassword`: confere senha atual, deriva nova chave
       com salt novo, re-embrulha todas as fileKeys, grava novo vaultMeta com
       rollback; VM valida força/confirmação. Evidência: `VaultPhase2Test` (2.3×2),
       `VaultViewModelRealTest` (2.3), `VaultChangePasswordTest` (demo intacto).
-- [ ] 2.4 Bloquear cofre / sessão (trava chaves; acesso exige desbloqueio) —
+- [x] 2.4 Bloquear cofre / sessão (trava chaves; acesso exige desbloqueio) —
       `VaultViewModel.lock()` → `VaultSessionRegistry.lockAndClear()` (zera
       chave em RAM + solta SyncLocks); estado inicial volta a Locked e exige
       senha. Evidência: `VaultViewModelRealTest` (2.4).
-- [ ] 2.5 Biometria (`BiometricPrompt`) como gate local, nunca substituindo
+- [x] 2.5 Biometria (`BiometricPrompt`) como gate local, nunca substituindo
       a senha; auto-lock por inatividade (tempo configurável) — prompt na
       `VaultScreen` (MainActivity → FragmentActivity) desbloqueia via chave
       lembrada validada contra keyCheck; `AutoLockPolicy` + timer na tela
       usando `autoLock/autoLockMinutes` dos Ajustes; `onUserActivity()` no
-      toque. Evidência: `AutoLockPolicyTest`, `VaultPhase2Test` (2.5).
-      (Prompt biométrico em si só é exercitável em aparelho — QA/Sentinel.)
-- [ ] 2.6 Remover cofre: apaga índice local + sessão com confirmação
+      toque. Evidência: `AutoLockPolicyTest`, `VaultPhase2Test` (2.5),
+      `VaultReview2Test` (auto-lock entre telas e revalidação do desbloqueio)
+      e Sentinel E2E PASS no emulador (chave lembrada gravada no unlock por
+      senha, em chave não ancorada em auth, e falha visível na UI).
+- [x] 2.6 Remover cofre: apaga índice local + sessão com confirmação
       (remoto intacto até sync) — `VaultSession.removeLocalVault()` apaga
       `indice.json` + `parts/` e zera a chave; VM volta a NoVault.
       Evidência: `VaultPhase2Test` (2.6), `VaultViewModelRealTest` (2.6).
-- [ ] 2.7 Segredos sensíveis em Android Keystore (sem plaintext em disco) —
+- [x] 2.7 Segredos sensíveis em Android Keystore (sem plaintext em disco) —
       `AndroidKeystoreSecretStore` (AES-256-GCM, chave não exportável no
       AndroidKeyStore, blob cifrado iv||ct||tag); índice e export nunca
       contêm a master key. Evidência: `VaultPhase2Test` (2.7).
-- [ ] 2.8 Testes de regressão de cripto/índice (vetores do desktop) —
+- [x] 2.8 Testes de regressão de cripto/índice (vetores do desktop) —
       `InteropTest` (vetores desktop: scrypt, blocos, envelopes) +
       `VaultKeyExporterTest` (envelope TVKEY1 no shape do desktop) +
-      `VaultPhase2Test`; suíte completa `:app:testDebugUnitTest` 236 testes /
-      51 classes / 0 falhas; `:app:assembleDebug` OK.
+      `VaultPhase2Test`; suíte completa `:app:testDebugUnitTest` 248 testes /
+      52 classes / 0 falhas; `:app:assembleDebug` OK; `VaultReview2Test`
+      cobre auto-lock entre telas, revalidação biométrica e import por seletor.
 
 ## Fase 3 — Sincronização real (REQUISITO CRUCIAL)
 
