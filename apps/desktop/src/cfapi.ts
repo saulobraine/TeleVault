@@ -6,6 +6,7 @@ import path = require('path');
 import { spawn, ChildProcess } from 'child_process';
 import {
   buildPlaceholdersFromIndex,
+  classifyDiskPlaceholder,
   matchesWildcardPattern,
   normalizeIndexDir,
   parseSidecarEvent,
@@ -41,6 +42,13 @@ const SYNC_ROOT_DISPLAY = 'TeleVault';
 /** Manages Cloud Files API synchronization root and placeholders. */
 /** TTL do cache de listagem do fetchPlaceholders: casa com o watchdog do sidecar. */
 export const FETCH_LISTING_CACHE_TTL_MS = 2000;
+
+/** What actually happened to each index entry during placeholder boot. */
+interface PlaceholderBootCounts {
+  created: number;
+  converted: number;
+  already: number;
+}
 
 export class CfApiManager {
   private _fetchPlaceholdersInflight = new Map<string, Promise<{ entries: unknown[]; error?: string }>>();
@@ -449,69 +457,114 @@ export class CfApiManager {
    */
   async createPlaceholdersFromIndex(): Promise<void> {
     const placeholders = buildPlaceholdersFromIndex(this.config.indexStore);
-    const rootPath = this.config.syncRootPath;
-    const existsAsync = async (relPath: string): Promise<boolean> => {
-      try {
-        await fs.promises.access(path.join(rootPath, relPath));
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    let created = 0;
-    let converted = 0;
-    let already = 0;
+    const counts: PlaceholderBootCounts = { created: 0, converted: 0, already: 0 };
     const failures: string[] = [];
     for (let i = 0; i < placeholders.length; i++) {
-      if (i > 0 && i % 25 === 0) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
-      if (this._fetchPlaceholdersInflight.size > 0) {
-        await Promise.allSettled([...this._fetchPlaceholdersInflight.values()]);
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
-      const ph = placeholders[i];
-      // A directory always needs its placeholder chain; a file may already exist
-      // on disk as a plain file, in which case it is CONVERTED (bytes kept) so
-      // Windows can track and icon its state.
-      if (!ph.isDir) {
-        const onDisk = await existsAsync(ph.path);
-        if (onDisk) {
-          // Suppress BEFORE the command: the conversion rewrites attributes on
-          // a path the index already owns, and the watcher may report it as a
-          // local create the moment the sidecar touches it. Suppressing after
-          // the await left that window open.
-          this.config.suppressedPaths?.suppress(ph.path);
-          try {
-            await this.sendCommand(toConvertPlaceholderCommand(ph));
-            converted++;
-            continue;
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            // 0x80070178 means it is already a cloud file: not a failure.
-            if (/80070178|not a cloud file|não é um arquivo em nuvem/i.test(msg)) {
-              already++;
-              continue;
-            }
-            if (failures.length < 5) failures.push(`${ph.path}: ${msg}`);
-            continue;
-          }
-        }
-      }
-      try {
-        await this.createPlaceholder(ph);
-        created++;
-      } catch (err) {
-        // Keep the first few messages; a thousand identical lines help nobody.
-        if (failures.length < 5) failures.push(`${ph.path}: ${err instanceof Error ? err.message : String(err)}`);
-      }
+      await this.yieldForInflightRpc(i);
+      await this.placeSingleIndexedEntry(placeholders[i], counts, failures);
     }
-    const failed = placeholders.length - created - converted - already;
+    const failed = placeholders.length - counts.created - counts.converted - counts.already;
     this.config.log(
-      `Placeholders: ${created} criado(s), ${converted} convertido(s) de arquivo solto, ${already} já em nuvem`
+      `Placeholders: ${counts.created} criado(s), ${counts.converted} convertido(s) de arquivo solto, ${counts.already} já em nuvem`
       + `${failed ? `, ${failed} falharam` : ''} (total ${placeholders.length}).`,
     );
     if (failures.length) this.config.log(`Falhas: ${failures.join(' | ')}`);
+  }
+
+  /** Yields the event loop so a 14k-entry loop never starves the sidecar watchdog. */
+  private async yieldForInflightRpc(index: number): Promise<void> {
+    if (index > 0 && index % 25 === 0) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    if (this._fetchPlaceholdersInflight.size === 0) return;
+    await Promise.allSettled([...this._fetchPlaceholdersInflight.values()]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+
+  /** A directory always needs its placeholder chain; a file may already exist on
+   *  disk either as an existing cloud placeholder (nothing to do) or as a plain
+   *  loose file, which is CONVERTED (bytes kept) so Windows can track its state. */
+  private async placeSingleIndexedEntry(
+    ph: PlaceholderInfo,
+    counts: PlaceholderBootCounts,
+    failures: string[],
+  ): Promise<void> {
+    const onDisk = ph.isDir ? false : await this.existsInSyncRoot(ph.path);
+    if (!onDisk) {
+      await this.createIndexedPlaceholder(ph, counts, failures);
+      return;
+    }
+    if (await this.isAlreadyCloudPlaceholder(ph)) {
+      counts.already++;
+      return;
+    }
+    await this.convertIndexedLooseFile(ph, counts, failures);
+  }
+
+  private async existsInSyncRoot(relPath: string): Promise<boolean> {
+    try {
+      await fs.promises.access(path.join(this.config.syncRootPath, relPath));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Asks the sidecar for the CFAPI state instead of guessing from fs.access:
+   *  an existing entry may already be a placeholder, and converting it again
+   *  every boot is what kept "já em nuvem" at 0 and refilled Telegram. */
+  private async isAlreadyCloudPlaceholder(ph: PlaceholderInfo): Promise<boolean> {
+    const info = await this.sendCommand({ action: 'getPlaceholderInfo', path: ph.path })
+      .catch(() => null) as { isPlaceholder?: boolean } | null;
+    const state = classifyDiskPlaceholder(ph, () => true, () => info?.isPlaceholder === true);
+    return state === 'placeholder';
+  }
+
+  private async createIndexedPlaceholder(
+    ph: PlaceholderInfo,
+    counts: PlaceholderBootCounts,
+    failures: string[],
+  ): Promise<void> {
+    try {
+      await this.createPlaceholder(ph);
+      counts.created++;
+    } catch (err) {
+      this.recordPlaceholderFailure(failures, ph.path, err);
+    }
+  }
+
+  private async convertIndexedLooseFile(
+    ph: PlaceholderInfo,
+    counts: PlaceholderBootCounts,
+    failures: string[],
+  ): Promise<void> {
+    // Suppress BEFORE the command: the conversion rewrites attributes on a
+    // path the index already owns, and the watcher may report it as a local
+    // create the moment the sidecar touches it. Suppressing after the await
+    // left that window open.
+    this.config.suppressedPaths?.suppress(ph.path);
+    try {
+      const reply = await this.sendCommand(toConvertPlaceholderCommand(ph)) as { alreadyPlaceholder?: boolean } | null;
+      if (reply?.alreadyPlaceholder === true) {
+        counts.already++;
+        return;
+      }
+      counts.converted++;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      // 0x80070178 means it is already a cloud file: not a failure.
+      if (/80070178|not a cloud file|não é um arquivo em nuvem/i.test(msg)) {
+        counts.already++;
+        return;
+      }
+      this.recordPlaceholderFailure(failures, ph.path, msg);
+    }
+  }
+
+  /** Keep the first few messages; a thousand identical lines help nobody. */
+  private recordPlaceholderFailure(failures: string[], relPath: string, error: unknown): void {
+    if (failures.length >= 5) return;
+    failures.push(`${relPath}: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   private async createPlaceholder(ph: PlaceholderInfo): Promise<void> {
