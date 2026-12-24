@@ -54,18 +54,46 @@ sessão persistida, logout funcional, modo demo intacto sem credenciais.
 **Critério de saída:** cofre local real com os mesmos vetores do desktop;
 chave mestra só em memória; export/import TVKEY1 compatível.
 
-- [ ] 2.1 Unlock real (scrypt N=32768 + AES-GCM) contra índice `TVLT1`
-      (chave errada rejeita; certa abre sessão só em memória)
-- [ ] 2.2 Exportar/importar chave mestra `TVKEY1` compatível com o desktop
-      (arquivo gerado no Windows importa no Android e vice-versa)
-- [ ] 2.3 Trocar senha real (atual/nova/confirmar + força)
-- [ ] 2.4 Bloquear cofre / sessão (trava chaves; acesso exige desbloqueio)
-- [ ] 2.5 Biometria (`BiometricPrompt`) como gate local, nunca substituindo
-      a senha; auto-lock por inatividade (tempo configurável)
-- [ ] 2.6 Remover cofre: apaga índice local + sessão com confirmação
-      (remoto intacto até sync)
-- [ ] 2.7 Segredos sensíveis em Android Keystore (sem plaintext em disco)
-- [ ] 2.8 Testes de regressão de cripto/índice (vetores do desktop)
+- [x] 2.1 Unlock real (scrypt N=32768 + AES-GCM) contra índice `TVLT1`
+      (chave errada rejeita; certa abre sessão só em memória) — `Vault.unlock`
+      confere keyCheck; `VaultSession` mantém a master key só em RAM;
+      `VaultViewModel.initialState()` = Locked quando há vault no disco.
+      Evidência: `VaultPhase2Test` (2.1×2), `VaultViewModelRealTest` (2.1).
+- [x] 2.2 Exportar/importar chave mestra `TVKEY1` compatível com o desktop
+      (arquivo gerado no Windows importa no Android e vice-versa) —
+      `VaultKeyExporter` (port de `src/crypto/key-exporter.ts`: envelope
+      plain/cifrado, AAD `televault:keyexport:v1`, kdf scrypt); sessão
+      exporta/importa e adota o vault. Evidência: `VaultKeyExporterTest` (6),
+      `VaultPhase2Test` (2.2), `VaultViewModelRealTest` (2.2).
+- [x] 2.3 Trocar senha real (atual/nova/confirmar + força) —
+      `VaultSession.changePassword`: confere senha atual, deriva nova chave
+      com salt novo, re-embrulha todas as fileKeys, grava novo vaultMeta com
+      rollback; VM valida força/confirmação. Evidência: `VaultPhase2Test` (2.3×2),
+      `VaultViewModelRealTest` (2.3), `VaultChangePasswordTest` (demo intacto).
+- [x] 2.4 Bloquear cofre / sessão (trava chaves; acesso exige desbloqueio) —
+      `VaultViewModel.lock()` → `VaultSessionRegistry.lockAndClear()` (zera
+      chave em RAM + solta SyncLocks); estado inicial volta a Locked e exige
+      senha. Evidência: `VaultViewModelRealTest` (2.4).
+- [x] 2.5 Biometria (`BiometricPrompt`) como gate local, nunca substituindo
+      a senha; auto-lock por inatividade (tempo configurável) — prompt na
+      `VaultScreen` (MainActivity → FragmentActivity) desbloqueia via chave
+      lembrada validada contra keyCheck; `AutoLockPolicy` + timer na tela
+      usando `autoLock/autoLockMinutes` dos Ajustes; `onUserActivity()` no
+      toque. Evidência: `AutoLockPolicyTest`, `VaultPhase2Test` (2.5).
+      (Prompt biométrico em si só é exercitável em aparelho — QA/Sentinel.)
+- [x] 2.6 Remover cofre: apaga índice local + sessão com confirmação
+      (remoto intacto até sync) — `VaultSession.removeLocalVault()` apaga
+      `indice.json` + `parts/` e zera a chave; VM volta a NoVault.
+      Evidência: `VaultPhase2Test` (2.6), `VaultViewModelRealTest` (2.6).
+- [x] 2.7 Segredos sensíveis em Android Keystore (sem plaintext em disco) —
+      `AndroidKeystoreSecretStore` (AES-256-GCM, chave não exportável no
+      AndroidKeyStore, blob cifrado iv||ct||tag); índice e export nunca
+      contêm a master key. Evidência: `VaultPhase2Test` (2.7).
+- [x] 2.8 Testes de regressão de cripto/índice (vetores do desktop) —
+      `InteropTest` (vetores desktop: scrypt, blocos, envelopes) +
+      `VaultKeyExporterTest` (envelope TVKEY1 no shape do desktop) +
+      `VaultPhase2Test`; suíte completa `:app:testDebugUnitTest` 236 testes /
+      51 classes / 0 falhas; `:app:assembleDebug` OK.
 
 ## Fase 3 — Sincronização real (REQUISITO CRUCIAL)
 

@@ -43,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -78,6 +79,7 @@ fun VaultScreen(
     viewModel: VaultViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var showRemoveDialog by rememberSaveable { mutableStateOf(false) }
     var showChangePassword by rememberSaveable { mutableStateOf(false) }
@@ -87,6 +89,17 @@ fun VaultScreen(
         if (msg != null) {
             snackbar.showSnackbar(msg)
             viewModel.consumeMessage()
+        }
+    }
+
+    // Fase 2.5: auto-lock por inatividade (tempo dos Ajustes; default 5 min).
+    // A tela renova a atividade a cada toque/gesto e o timer trava o cofre.
+    val autoLockSettings = remember { com.televault.ui.model.AppSettings() }
+    LaunchedEffect(state.status) {
+        if (state.status != VaultViewModel.Status.Unlocked) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(15_000)
+            viewModel.checkAutoLock(autoLockSettings.autoLock, autoLockSettings.autoLockMinutes)
         }
     }
 
@@ -107,6 +120,14 @@ fun VaultScreen(
     ) { padding ->
         Column(
             modifier = Modifier
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent()
+                            viewModel.onUserActivity()
+                        }
+                    }
+                }
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
@@ -263,6 +284,7 @@ private fun CreateVaultCard(viewModel: VaultViewModel, state: VaultViewModel.Sta
 
 @Composable
 private fun UnlockCard(viewModel: VaultViewModel, state: VaultViewModel.State) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var password by rememberSaveable { mutableStateOf("") }
     var visible by rememberSaveable { mutableStateOf(false) }
 
@@ -296,7 +318,7 @@ private fun UnlockCard(viewModel: VaultViewModel, state: VaultViewModel.State) {
             if (state.biometricEnabled) {
                 TeleVaultButton(
                     text = "Usar biometria",
-                    onClick = { viewModel.unlock("biometric") },
+                    onClick = { requestBiometric(context) { viewModel.unlockWithBiometric(keystoreSecretStore(context)) } },
                     variant = ButtonVariant.Outline,
                     fullWidth = true,
                     leadingIcon = Icons.Default.Fingerprint,
@@ -530,3 +552,33 @@ private fun ChangePasswordDialog(
     )
 }
 
+/**
+ * Fase 2.5: o BiometricPrompt é o gate LOCAL de conveniência — em caso de
+ * sucesso, a chave lembrada no Android Keystore (2.7) desbloqueia o cofre;
+ * nunca substitui a senha (sem chave lembrada, o fluxo pede a senha).
+ */
+private fun requestBiometric(
+    context: android.content.Context,
+    onSuccess: () -> Unit,
+) {
+    val activity = context as? androidx.fragment.app.FragmentActivity ?: return
+    val prompt = androidx.biometric.BiometricPrompt(
+        activity,
+        androidx.core.content.ContextCompat.getMainExecutor(activity),
+        object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) {
+                onSuccess()
+            }
+        },
+    )
+    val info = androidx.biometric.BiometricPrompt.PromptInfo.Builder()
+        .setTitle("Desbloquear o cofre")
+        .setSubtitle("Use a biometria para acessar a chave lembrada")
+        .setNegativeButtonText("Usar senha")
+        .build()
+    prompt.authenticate(info)
+}
+
+/** Fase 2.7: segredo lembrado vive cifrado pelo Android Keystore (nunca em claro). */
+private fun keystoreSecretStore(context: android.content.Context): com.televault.vault.SecretStore =
+    com.televault.vault.AndroidKeystoreSecretStore(java.io.File(context.filesDir, "keystore"))

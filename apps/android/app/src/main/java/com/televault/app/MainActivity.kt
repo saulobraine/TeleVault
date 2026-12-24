@@ -2,7 +2,7 @@ package com.televault.app
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
@@ -22,7 +22,7 @@ import com.televault.ui.theme.TeleVaultTheme
  * Deep links `televault://` (C6): o intent inicial navega após a composição
  * (mantendo Login como raiz); intents seguintes chegam por [onNewIntent].
  */
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private var activeNavController: NavHostController? = null
 
