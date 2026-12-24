@@ -968,8 +968,11 @@ test('watcher: mover uma árvore externa descobre arquivos aninhados como create
   manual.notify(root, 'Imported');
   // Poll until both nested files have been discovered instead of a fixed 80ms:
   // a parallel suite can delay the watcher's recursive walk past that budget.
+  // ponytail: 2000ms estourou no CI (2044ms) em runner lento; 5000ms cobrem a
+  // janela sem mascarar perda de evento — a asserção continua exigindo os 2
+  // creates. Upgrade: aguardar o sinal de fim do walk em vez de poll.
   {
-    const deadline = Date.now() + 2000;
+    const deadline = Date.now() + 5000;
     const found = () => events.filter((event) => event.kind === 'create').length >= 2;
     while (!found() && Date.now() < deadline) await sleep(10);
     await sleep(20);
@@ -1389,8 +1392,11 @@ test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eve
   watchCallbacks.get(root.replace(/\\/g, '/'))('rename', 'Imported');
   // Poll for the scan to emit both creates instead of a fixed sleep: under a
   // loaded parallel suite the recursive async walk can outlast 100ms.
+  // ponytail: 2000ms estourou no CI em runner lento; 5000ms cobrem a janela
+  // sem mascarar perda de evento (a asserção continua exigindo 2 creates e
+  // asyncReads >= 3). Upgrade: aguardar o fim do walk em vez de poll.
   {
-    const deadline = Date.now() + 2000;
+    const deadline = Date.now() + 5000;
     const found = () => events.filter((event) => event.kind === 'create').length >= 2;
     while (!found() && Date.now() < deadline) await sleep(10);
   }
