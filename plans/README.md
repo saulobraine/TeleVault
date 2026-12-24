@@ -171,8 +171,11 @@ Este roteiro coordena as etapas 10–15. Os checklists específicos continuam se
 - [x] Adicionar teste de regressão para caudas incompletas em cabeçalho, payload e checksum; `cargo fmt --all -- --check` e `cargo test -p televault-core --test transfer_checkpoint_store --locked` aprovados (12/12; job `326f71d55485`).
 - [x] Revalidar workspace após a alteração: `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings` e `cargo fmt --all -- --check` aprovados (job `ec86743de048`, exit code 0).
 - [x] Cobrir recuperação/truncamento de cauda interrompida em header, payload e checksum, preservando snapshot anterior e permitindo próxima gravação.
-- [ ] Escrever testes de falha/crash injetadas para cada janela: antes do frame, durante payload, após checksum, após sync, durante compactação e durante replace.
-- [ ] Demonstrar recuperação do último frame íntegro e rejeição de corrupção em frame completo.
+- [~] Iniciada a matriz de falhas: teste direcionado comprova que `save` e `compact` preservam frame completo corrompido após snapshot válido; fault injection real das janelas de IO continua pendente.
+- [x] Demonstrar rejeição e preservação de corrupção completa em journal com snapshot anterior (`save_and_compact_preserve_a_complete_corrupt_tail_for_diagnosis`; 1/1 aprovado).
+- [x] Gates pós-alteração: `cargo fmt --all -- --check`, `cargo test --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `npm run check` e `git diff --check` aprovados.
+- [~] `npm test` executou a maior parte da suíte, mas o job perdeu o estado após reinicialização do executor antes de registrar exit code; repetir antes de declarar gate aprovado.
+- [ ] Demonstrar recuperação do último frame íntegro em cada ponto de falha injetado.
 - [ ] Validar substituição atômica, locks, flush e persistência de metadados em NTFS/Windows x64.
 - [ ] Definir rotação por idade somente se requisito operacional justificar; documentar retenção/limites e testar concorrência com rotação.
 - [ ] Documentar explicitamente filesystem suportado e comportamento não garantido em rede/removível.
@@ -278,3 +281,23 @@ Este roteiro coordena as etapas 10–15. Os checklists específicos continuam se
 - [x] Revisar diff documental completo; `git diff --check` aprovado (exit code 0).
 - [x] Confirmar status Git: somente os 7 arquivos de planos estão modificados; nenhuma alteração funcional.
 - [!] Fase A ainda não fecha o gate Windows/MSVC: `cl.exe` ausente. Fase B pode iniciar em seguida, mantendo NTFS/MSVC como validação externa obrigatória.
+
+### Continuação da Fase B — 2026-12-24
+
+- [x] Novo teste de regressão cobre corrupção de frame completo após snapshot íntegro; `save` e `compact` recusam a operação e preservam o journal para diagnóstico.
+- [x] `cargo fmt --all -- --check`, `cargo test --workspace --locked` e `cargo clippy --workspace --all-targets --locked -- -D warnings` aprovados após o teste novo.
+- [x] `npm run check` e `npm --workspace=apps/desktop run qa` aprovados; QA estático: 14 PASS, 4 N/A visuais/paridade, 0 FAIL. `git diff --check` aprovado.
+- [~] `npm test` executou a maior parte da suíte, inclusive cenários de upload pesado e recuperação, mas o job perdeu o estado no executor antes do exit code final; reexecução necessária.
+- [ ] Fault injection determinística nas operações de append/sync/replace continua como próxima implementação. Não foi criada abstração de IO prematura nem alterado código de produção.
+- [!] Validação MSVC/NTFS permanece bloqueada pela ausência de `cl.exe` neste ambiente.
+- [ ] Sem commit ou PR nesta atualização.
+
+
+## Plano de integração e conclusão do PR #236
+
+- [x] Criado o roteiro detalhado em [16-pr236-integration-and-closeout.md](16-pr236-integration-and-closeout.md), com etapas 0–10, checklists, critérios de saída, dependências, fotografia Git/PR e evidências conhecidas.
+- [x] Preservadas as alterações locais em `crates/core/tests/transfer_checkpoint_store.rs`, `plans/10-durable-checkpoints.md` e neste arquivo.
+- [x] Registrado que o PR #236 permanece draft/OPEN e DIRTY, base `develop`; divergência verificada: 185 commits exclusivos de develop e 60 exclusivos da branch.
+- [x] Registrados conflitos conhecidos em CI/release e a necessidade de revisão semântica dos overlaps.
+- [x] Nenhuma integração Git, alteração de produção, commit ou push executado nesta atualização.
+- [ ] Próximo passo: revisar ownership/baseline e preparar plano autorizado de reconciliação com `develop`.

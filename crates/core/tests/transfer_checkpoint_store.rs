@@ -358,3 +358,37 @@ fn independent_store_instances_serialize_concurrent_writers() {
     drop(second);
     cleanup(&path);
 }
+
+#[test]
+fn save_and_compact_preserve_a_complete_corrupt_tail_for_diagnosis() {
+    let path = temp_path();
+    let store = TransferCheckpointStore::open(&path).unwrap();
+    let mut original = TransferQueue::new(2);
+    original
+        .enqueue("stable", TransferDirection::Upload, 100)
+        .unwrap();
+    store.save(&original).unwrap();
+
+    original.start("stable").unwrap();
+    original.update_progress("stable", 40).unwrap();
+    store.save(&original).unwrap();
+    drop(store);
+
+    let mut bytes = fs::read(&path).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0x20;
+    fs::write(&path, &bytes).unwrap();
+    let corrupted = fs::read(&path).unwrap();
+
+    let store = TransferCheckpointStore::open(&path).unwrap();
+    let mut newer = original;
+    newer.update_progress("stable", 80).unwrap();
+    assert!(store.save(&newer).is_err());
+    assert_eq!(fs::read(&path).unwrap(), corrupted);
+
+    assert!(store.compact().is_err());
+    assert_eq!(fs::read(&path).unwrap(), corrupted);
+
+    drop(store);
+    cleanup(&path);
+}

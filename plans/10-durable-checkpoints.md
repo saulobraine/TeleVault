@@ -76,7 +76,8 @@
 - [ ] Injetar falha após frame completo antes de sync.
 - [ ] Injetar falha após sync antes de publicar novo estado.
 - [ ] Injetar falha durante compactação e substituição.
-- [ ] Verificar que reabertura nunca combina snapshots nem descarta frame completo corrompido.
+- [x] Verificar que `save` e `compact` recusam journal com frame completo corrompido após snapshot válido e preservam os bytes originais (`save_and_compact_preserve_a_complete_corrupt_tail_for_diagnosis`; teste direcionado aprovado em 2026-12-24).
+- [ ] Verificar que reabertura nunca combina snapshots nem descarta frame completo corrompido em todos os pontos de falha injetados.
 
 ### C. Windows/NTFS
 - [ ] Executar testes em Windows x64/NTFS com build MSVC.
@@ -116,6 +117,18 @@
 - [ ] Caracterizar comportamento de `NamedTempFile::persist` quando o destino existe e está aberto no Windows/NTFS, incluindo antivírus e handles concorrentes.
 - [ ] Decidir se o store TypeScript será explicitamente classificado como legacy/fallback não durável, ou se precisa receber melhorias separadas antes de qualquer uso como caminho recuperável.
 - [ ] Definir contrato de erro para corrupção: preservar arquivo/quarentena e sinalizar intervenção; não transformar silenciosamente corrupção em ausência de checkpoint.
+
+### Execução de testes de corrupção — 2026-12-24
+
+- [x] Adicionado `save_and_compact_preserve_a_complete_corrupt_tail_for_diagnosis`: cria dois snapshots, corrompe o checksum do segundo frame completo e comprova que `save` e `compact` falham sem modificar/remover o conteúdo corrompido.
+- [x] Teste direcionado: `cargo test -p televault-core --test transfer_checkpoint_store save_and_compact_preserve_a_complete_corrupt_tail_for_diagnosis --locked` — 1 aprovado, 0 falhas.
+- [x] Gates Rust: `cargo fmt --all -- --check`, `cargo test --workspace --locked` e `cargo clippy --workspace --all-targets --locked -- -D warnings` — todos aprovados; workspace integral concluído com exit code 0.
+- [x] `npm run check` — aprovado (exit code 0).
+- [x] `npm --workspace=apps/desktop run qa` — aprovado: 18 critérios estáticos, 14 PASS, 4 N/A visuais/paridade, 0 FAIL.
+- [~] `npm test` foi iniciado e executou grande parte da suíte, mas o job ficou `unknown_after_restart` durante reinicialização do executor de jobs; sem exit code final, não contar como gate aprovado. Reexecutar integralmente.
+- [x] `git diff --check` — aprovado após as alterações atuais.
+- [x] Evidência: o comportamento fail-closed já existia; o teste amplia a cobertura de um frame isolado para corrupção após um snapshot válido. Não foi necessária mudança em código de produção.
+- [ ] Fault injection nas fronteiras de escrita, sync e publicação ainda não foi implementada; exige uma seam de IO pequena e testável, sem simular falha via permissões ou ambiente.
 
 ### Próxima sequência executável (B1)
 
