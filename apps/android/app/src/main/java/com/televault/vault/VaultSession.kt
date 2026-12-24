@@ -77,4 +77,14 @@ class VaultSession(filesDir: File) {
 object VaultSessionRegistry {
     @Volatile
     var current: VaultSession? = null
+
+    /**
+     * A3 (review): bloqueia a sessão ativa (zera a chave mestra em memória) e
+     * limpa o registro. Usado no "Bloquear cofre" e no logout do Telegram —
+     * depois de sair da conta o próximo usuário não pode herdar o cofre aberto.
+     */
+    fun lockAndClear() {
+        current?.lock()
+        current = null
+    }
 }

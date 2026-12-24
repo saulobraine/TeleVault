@@ -72,14 +72,15 @@ fun SettingsScreen(
     onNavigate: (String) -> Unit,
     onOpenLogs: () -> Unit,
     onLockVault: () -> Unit,
-    // Fase 1: encerra a sessão Telegram (TDLib LogOut) e volta ao login.
-    onLogout: () -> Unit = onLockVault,
+    // L1: obrigatório — não herda silenciosamente o "bloquear cofre".
+    onLogout: () -> Unit,
     viewModel: SettingsViewModel = viewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var info by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var confirmLogout by remember { mutableStateOf(false) }
 
     TeleVaultAdaptiveScaffold(
         currentRoute = "settings",
@@ -260,11 +261,11 @@ fun SettingsScreen(
                         leadingIcon = Icons.Default.LockOpen,
                         fullWidth = true,
                     )
-                    // Fase 1: logout real do Telegram (troca de conta). No modo
-                    // demo não há sessão TDLib — cai de volta no login.
+                    // Fase 1: logout real do Telegram (troca de conta). M3: pede
+                    // confirmação antes — a ação fecha o client e bloqueia o cofre.
                     TeleVaultButton(
                         text = "Sair da conta Telegram",
-                        onClick = onLogout,
+                        onClick = { confirmLogout = true },
                         variant = ButtonVariant.OutlineDanger,
                         fullWidth = true,
                     )
@@ -309,6 +310,32 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text("Sair da conta Telegram?", style = TeleVaultTypography.TitleMedium) },
+            text = {
+                Text(
+                    "A sessão do Telegram será encerrada, o cofre local será bloqueado e será preciso entrar de novo com telefone, código ou QR.",
+                    style = TeleVaultTypography.BodySmall,
+                    color = TeleVaultColors.OnBackgroundSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmLogout = false; onLogout() }) {
+                    Text("Sair", style = TeleVaultTypography.LabelMedium, color = TeleVaultColors.Error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLogout = false }) {
+                    Text("Cancelar", style = TeleVaultTypography.LabelMedium, color = TeleVaultColors.AccentCyan)
+                }
+            },
+            containerColor = TeleVaultColors.Surface,
+            shape = TeleVaultShapes.Medium,
+        )
     }
 
     info?.let { (title, body) ->

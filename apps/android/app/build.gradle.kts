@@ -21,35 +21,23 @@ plugins {
 // (TelegramPortFactory → null).
 // ============================================================================
 
-/** Escapa um valor para virar literal de string Java/Kotlin (aspas, barra, controle). */
-fun escapeForBuildConfigLiteral(raw: String): String = buildString {
-    for (ch in raw) {
-        when (ch) {
-            '\\' -> append("\\\\")
-            '"' -> append("\\\"")
-            '\n' -> append("\\n")
-            '\r' -> append("\\r")
-            '\t' -> append("\\t")
-            else -> if (ch.code < 0x20) append(String.format("\\u%04x", ch.code)) else append(ch)
-        }
-    }
-}
+// O escape do literal e a validação do id vivem em buildSrc/TelegramCreds.kt,
+// com testes JVM próprios (buildSrc/src/test) — M4 do review.
 
 val localProps: Properties = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { props -> load(props) }
 }
 
-fun telegramCredential(propertyKey: String, envKey: String): String {
-    providers.gradleProperty(propertyKey).orNull?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-    providers.environmentVariable(envKey).orNull?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-    return localProps.getProperty(envKey)?.trim().orEmpty()
-}
+fun telegramCredential(propertyKey: String, envKey: String): String = TelegramCreds.firstNonBlank(
+    providers.gradleProperty(propertyKey).orNull,
+    providers.environmentVariable(envKey).orNull,
+    localProps.getProperty(envKey),
+)
 
-val telegramApiIdRaw = telegramCredential("telegramApiId", "TELEGRAM_API_ID")
-val telegramApiHashRaw = telegramCredential("telegramApiHash", "TELEGRAM_API_HASH")
-val telegramApiId: Int = telegramApiIdRaw.toIntOrNull()?.takeIf { it > 0 } ?: 0
-val telegramApiHash: String = if (telegramApiId > 0) telegramApiHashRaw else ""
+val telegramApiId: Int = TelegramCreds.resolveApiId(telegramCredential("telegramApiId", "TELEGRAM_API_ID"))
+val telegramApiHash: String =
+    if (telegramApiId > 0) telegramCredential("telegramApiHash", "TELEGRAM_API_HASH") else ""
 
 android {
     namespace = "com.televault.app"
@@ -69,7 +57,7 @@ android {
         buildConfigField(
             "String",
             "TELEGRAM_API_HASH",
-            "\"${escapeForBuildConfigLiteral(telegramApiHash)}\"",
+            "\"${TelegramCreds.escapeForBuildConfigLiteral(telegramApiHash)}\"",
         )
 
         // Java 17 for Hilt

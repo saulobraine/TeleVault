@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
@@ -95,6 +96,13 @@ class TDLibTelegramPort(
     private var savedChannelId: Long? = savedDriveChatId
     private var driveChatId: Long? = savedDriveChatId
 
+    /** B1: o Client TDLib foi fechado (AuthorizationStateClosed) — não usar mais. */
+    private val closedRef = AtomicBoolean(false)
+
+    /** L2: id do usuário atual (GetMe) cacheado para sendMedia(TYPE_SELF). */
+    @Volatile
+    private var currentUserId: Long? = null
+
     /** Arquivo temporário pendente criado por [uploadPart], consumido por [sendMedia].
      *  Teto/TTL de sessao: entrada mais velha que 30min e expurgada (arquivo
      *  apagado) no proximo uploadPart — upload abandonado nao vaza disco/RAM. */
@@ -177,6 +185,9 @@ class TDLibTelegramPort(
             is TdApi.AuthorizationStateClosing, is TdApi.AuthorizationStateClosed -> {
                 isAuthorizedRef.set(false)
                 isConnectedRef.set(false)
+                // B1: marca o client como morto — a factory precisa recriar o
+                // Client antes do próximo login.
+                if (state is TdApi.AuthorizationStateClosed) closedRef.set(true)
             }
             else -> Unit // WaitRegistration/WaitEmail*/WaitOtherDeviceConfirmation: fora do fluxo do app
         }
@@ -261,6 +272,8 @@ class TDLibTelegramPort(
             authPhoneCodeHash = phone
             val viaApp = waitCode.codeInfo?.type is TdApi.AuthenticationCodeTypeTelegramMessage
             SendCodeResult.Sent(phoneCodeHash = phone, viaApp = viaApp)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: TDLibException) {
             SendCodeResult.Error(e.code.toString(), e.tdMessage)
         } catch (e: Exception) {
@@ -281,6 +294,8 @@ class TDLibTelegramPort(
                 is TdApi.AuthorizationStateReady -> SignInResult.Success(needPassword = false)
                 else -> SignInResult.NeedPassword
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: TDLibException) {
             if (e.code == 400 && e.tdMessage.contains("PASSWORD", ignoreCase = true)) SignInResult.NeedPassword
             else SignInResult.Error(e.code.toString(), e.tdMessage)
@@ -305,6 +320,7 @@ class TDLibTelegramPort(
 
     override suspend fun me(): TgUser {
         val user = send(TdApi.GetMe())
+        currentUserId = user.id
         return TgUser(
             id = user.id.toString(),
             firstName = user.firstName.takeIf { it.isNotBlank() },
@@ -345,11 +361,32 @@ class TDLibTelegramPort(
     }
 
     private suspend fun findExistingDriveChannel(): EnsuredChannel? {
-        // Uma passada só: GetChats(main, limit) devolve a lista do servidor e
-        // repetir a mesma chamada não pagina (loop infinito na versão antiga).
-        val chats = send(TdApi.GetChats(TdApi.ChatListMain(), CHANNEL_SEARCH_LIMIT))
-        if (chats.chatIds.isEmpty()) return null
-        for (chatId in chats.chatIds) {
+        // M1: conta com >100 chats não cabe numa página de GetChats. Primeiro
+        // busca pelo título no servidor (SearchChatsOnServer); se não achar,
+        // carrega a lista (LoadChats) e varre com teto de páginas.
+        val byTitle = runCatching { send(TdApi.SearchChatsOnServer(CHANNEL_TITLE, CHANNEL_SEARCH_LIMIT)) }
+            .getOrNull()?.chatIds ?: LongArray(0)
+        matchDriveChannel(byTitle)?.let { return it }
+
+        var loaded = 0
+        var previousPage: LongArray = LongArray(0)
+        while (loaded < CHANNEL_SEARCH_PAGES) {
+            runCatching { send(TdApi.LoadChats(TdApi.ChatListMain(), CHANNEL_SEARCH_LIMIT)) }
+            val page = runCatching { send(TdApi.GetChats(TdApi.ChatListMain(), CHANNEL_SEARCH_LIMIT)) }
+                .getOrNull()?.chatIds ?: LongArray(0)
+            if (page.isEmpty()) return null
+            matchDriveChannel(page)?.let { return it }
+            if (page.size < CHANNEL_SEARCH_LIMIT) return null
+            // Sem cursor explícito no TDLib: se a página não mudou, não insiste.
+            if (loaded > 0 && page.contentEquals(previousPage)) return null
+            previousPage = page
+            loaded++
+        }
+        return null
+    }
+
+    private suspend fun matchDriveChannel(chatIds: LongArray): EnsuredChannel? {
+        for (chatId in chatIds) {
             val chat = try { send(TdApi.GetChat(chatId)) } catch (_: Exception) { continue }
             if (chat.title != CHANNEL_TITLE) continue
             if (isDriveChannel(chat)) {
@@ -438,8 +475,8 @@ class TDLibTelegramPort(
     override suspend fun sendMedia(peer: ChatRef, fileHandle: Any, caption: String): TgMessage {
         val chatId = when (peer.type) {
             // TDLib não aceita chatId 0: "Mensagens Salvas" é o chat do próprio
-            // usuário (id == GetMe().id).
-            ChatRef.TYPE_SELF -> send(TdApi.GetMe()).id
+            // usuário (id == GetMe().id). L2: id cacheado após o primeiro me().
+            ChatRef.TYPE_SELF -> currentUserId ?: send(TdApi.GetMe()).id.also { currentUserId = it }
             else -> peer.id?.toLongOrNull() ?: driveChatId
                 ?: throw IllegalStateException("peer sem id e canal não garantido")
         }
@@ -651,26 +688,44 @@ class TDLibTelegramPort(
         send(TdApi.RequestQrCodeAuthentication())
         val state = waitForAuthState { it is TdApi.AuthorizationStateWaitOtherDeviceConfirmation }
         QrLoginResult.Pending((state as TdApi.AuthorizationStateWaitOtherDeviceConfirmation).link)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
     } catch (e: TDLibException) {
         QrLoginResult.Error(e.code.toString(), e.tdMessage)
     } catch (e: Exception) {
         QrLoginResult.Error("ERROR", e.message ?: "erro desconhecido")
     }
 
-    override suspend fun awaitQrAuthorization(timeoutMs: Long): Boolean = try {
+    override suspend fun awaitQrAuthorization(timeoutMs: Long): Boolean =
+        awaitQrAuthorization(timeoutMs) { }
+
+    override suspend fun awaitQrAuthorization(timeoutMs: Long, onLink: (String) -> Unit): Boolean = try {
         val state = withTimeoutOrNull(timeoutMs) {
             while (true) {
                 val current = authStateChannel.receive()
-                if (current is TdApi.AuthorizationStateReady) return@withTimeoutOrNull current
+                when (current) {
+                    // A1: o TDLib reemite WaitOtherDeviceConfirmation com link
+                    // novo (~30s) — repassa para a UI re-renderizar o QR.
+                    is TdApi.AuthorizationStateWaitOtherDeviceConfirmation -> onLink(current.link)
+                    is TdApi.AuthorizationStateReady -> return@withTimeoutOrNull current
+                    else -> Unit
+                }
             }
             @Suppress("UNREACHABLE_CODE")
             null
         }
         state is TdApi.AuthorizationStateReady
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
     } catch (e: Exception) {
         false
     }
 
+    /**
+     * B1/L4: encerra a sessão de verdade — LogOut, limpa pendências de upload
+     * e fecha o Client (Close) aguardando AuthorizationStateClosed. O client
+     * fechado não serve mais: a factory invalida o cache no logout.
+     */
     override suspend fun logOut() {
         runCatching { send(TdApi.LogOut()) }
         isAuthorizedRef.set(false)
@@ -679,7 +734,25 @@ class TDLibTelegramPort(
         driveChatId = null
         authPhone = null
         authPhoneCodeHash = null
+        currentUserId = null
+        pendingUploads.values.forEach { (file, _) -> runCatching { file.delete() } }
+        pendingUploads.clear()
+        runCatching { send(TdApi.Close()) }
+        // espera o estado terminal (bounded) para a factory poder recriar o Client
+        runCatching {
+            withTimeoutOrNull(CLOSE_TIMEOUT_MS) {
+                while (!closedRef.get()) {
+                    val current = authStateChannel.receive()
+                    if (current is TdApi.AuthorizationStateClosed) return@withTimeoutOrNull current
+                }
+                null
+            }
+        }
+        scope.cancel()
     }
+
+    /** B1: false depois do logout — este port não serve mais para login. */
+    override fun isAlive(): Boolean = !closedRef.get()
 
     override val isConnected: Boolean get() = isConnectedRef.get() && isAuthorizedRef.get()
 
@@ -756,6 +829,8 @@ class TDLibTelegramPort(
         private const val INDEX_SEARCH_LIMIT = 20
         private const val DIALOG_LIMIT = 2000
         private const val AUTH_STATE_TIMEOUT_MS = 90_000L
+        private const val CLOSE_TIMEOUT_MS = 10_000L
+        private const val CHANNEL_SEARCH_PAGES = 5
 
         // Espelho literal de apps/desktop/src/brand.ts (congelado cross-plataforma).
         const val CHANNEL_TITLE = "TeleVault Storage"

@@ -61,4 +61,13 @@ class TelegramCredentialsTest {
             state.mode,
         )
     }
+
+    @Test
+    fun `toString redige o api hash para nao vazar em log`() {
+        val state = TelegramCredentials.resolve(123456, "abcdef0123456789")
+        val text = state.toString()
+        assertTrue("apiId público pode aparecer: $text", text.contains("123456"))
+        assertTrue("hash precisa estar redigido: $text", text.contains("***"))
+        assertTrue("hash cru não pode vazar: $text", !text.contains("abcdef0123456789"))
+    }
 }

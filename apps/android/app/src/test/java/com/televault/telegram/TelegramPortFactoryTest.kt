@@ -40,4 +40,35 @@ class TelegramPortFactoryTest {
             assertNull(TelegramPortFactory.create(ContextWrapper(null)))
         }
     }
+
+    @Test
+    fun `B1 invalidate descarta a porta em cache apos o logout`() {
+        TelegramPortFactory.resetForTest()
+        var alive = true
+        val fake = object : com.televault.telegram.TelegramPort {
+            override suspend fun sendCode(apiId: Int, apiHash: String, phone: String) = com.televault.telegram.SendCodeResult.Sent("h", true)
+            override suspend fun signIn(phone: String, phoneCodeHash: String, code: String) = com.televault.telegram.SignInResult.Success()
+            override suspend fun checkPassword(password: String) = true
+            override suspend fun me() = com.televault.telegram.TgUser(id = "1")
+            override suspend fun ensureChannel() = com.televault.telegram.EnsuredChannel("1", "", "c", false)
+            override suspend fun downloadFile(msgId: Long, offset: Long, limit: Int) = ByteArray(0)
+            override suspend fun uploadPart(msgId: Long, partIndex: Int, bytes: ByteArray) = true
+            override suspend fun sendMedia(peer: com.televault.telegram.ChatRef, fileHandle: Any, caption: String) = com.televault.telegram.TgMessage(1)
+            override suspend fun findLatestIndex(knownMsgId: Long?, masterKeyBytes: ByteArray?) = com.televault.telegram.FindIndexResult(0, same = true)
+            override suspend fun backupIndex(indexBytes: ByteArray, kdfCaption: String) = 0L
+            override suspend fun createFolderChannel(name: String) = com.televault.telegram.FolderChannelResult("channel", "2", "", name)
+            override suspend fun listDialogs() = emptyList<com.televault.telegram.DialogEntry>()
+            override suspend fun connect() = true
+            override suspend fun disconnect() {}
+            override val isConnected: Boolean get() = alive
+            override val dcId: Int? = 2
+            override fun isAlive(): Boolean = alive
+        }
+        TelegramPortFactory.setCachedForTest(fake)
+        assertEquals(fake, TelegramPortFactory.cachedForTest())
+        alive = false
+        TelegramPortFactory.invalidate()
+        assertNull("cache precisa ser limpo no logout", TelegramPortFactory.cachedForTest())
+        TelegramPortFactory.resetForTest()
+    }
 }

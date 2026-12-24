@@ -45,7 +45,9 @@ object TelegramPortFactory {
      * credenciais válidas devolve `null` (modo demo) sem tocar em TDLib.
      */
     internal fun create(context: Context, apiId: Int, apiHash: String?): TelegramPort? {
-        cached?.let { return it }
+        // B1: porta fechada (logout/Close) nunca é reaproveitada.
+        cached?.takeIf { it.isAlive() }?.let { return it }
+        if (cached != null) cached = null
         val credentials = TelegramCredentials.resolve(apiId, apiHash)
         if (!credentials.isReal) {
             Log.i(TAG, "Credenciais Telegram ausentes (API_ID=0 ou hash vazio) — modo demo")
@@ -75,8 +77,25 @@ object TelegramPortFactory {
         }
     }
 
+    /**
+     * B1 (review): o logout fecha o Client TDLib — uma instância em cache
+     * apontaria para o cliente morto e o próximo login falharia com erro 500
+     * até reiniciar o app. Invalida o cache (e descarta a porta, se viva).
+     */
+    fun invalidate() {
+        synchronized(this) { cached = null }
+    }
+
     /** Só para testes determinísticos do wiring (não usar em produção). */
     internal fun resetForTest() {
         synchronized(this) { cached = null }
     }
+
+    /** Hook de teste: injeta uma porta no cache (B1 — invalidate). */
+    internal fun setCachedForTest(port: TelegramPort?) {
+        synchronized(this) { cached = port }
+    }
+
+    /** Hook de teste: lê o cache atual. */
+    internal fun cachedForTest(): TelegramPort? = cached
 }

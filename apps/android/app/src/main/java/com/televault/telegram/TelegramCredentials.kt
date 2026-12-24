@@ -15,6 +15,13 @@ data class TelegramCredentialState(
     val apiId: Int,
     val apiHash: String,
 ) {
+    /**
+     * Redige o hash (Vektor): um toString() logado em crash/logcat não pode
+     * vazar a credencial. Só o api_id (público) e o formato aparecem.
+     */
+    override fun toString(): String =
+        "TelegramCredentialState(apiId=$apiId, apiHash=${if (apiHash.isBlank()) "" else "***"})"
+
     /** Credenciais utilizáveis: id inteiro positivo e hash não vazio. */
     val isValid: Boolean get() = apiId > 0 && apiHash.isNotBlank()
 

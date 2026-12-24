@@ -112,6 +112,9 @@ fun TeleVaultNavHost(
     startRoute: String = TeleVaultRoute.Login.route,
     navController: NavHostController = rememberNavController(),
 ) {
+    // M3: escopo do NavHost (não do destino) para o logout sobreviver à
+    // navegação de volta ao Login.
+    val hostScope = rememberCoroutineScope()
     NavHost(navController = navController, startDestination = startRoute) {
 
         composable(TeleVaultRoute.Login.route) {
@@ -198,7 +201,6 @@ fun TeleVaultNavHost(
 
         composable(TeleVaultRoute.Settings.route) {
             val context = LocalContext.current
-            val scope = rememberCoroutineScope()
             SettingsScreen(
                 onNavigate = { route -> navController.navigateTopLevel(route) },
                 onOpenLogs = { navController.navigate(TeleVaultRoute.Logs.route) },
@@ -208,9 +210,13 @@ fun TeleVaultNavHost(
                     }
                 },
                 onLogout = {
-                    // Fase 1: LogOut do TDLib (encerra sessão) e volta ao login.
-                    scope.launch {
+                    // Fase 1/B1/A3: logout real — fecha o client TDLib, invalida
+                    // o cache da factory (próximo login cria client novo), bloqueia
+                    // o cofre local e só então volta ao Login. Escopo do NavHost.
+                    hostScope.launch {
                         runCatching { TelegramPortFactory.create(context)?.logOut() }
+                        TelegramPortFactory.invalidate()
+                        com.televault.vault.VaultSessionRegistry.lockAndClear()
                         navController.navigate(TeleVaultRoute.Login.route) {
                             popUpTo(0) { inclusive = true }
                         }

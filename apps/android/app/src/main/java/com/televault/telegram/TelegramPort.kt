@@ -566,13 +566,27 @@ interface TelegramPort {
      * Aguarda a confirmação do QR em outro aparelho (`AuthorizationStateReady`).
      * @return true se autorizou dentro de [timeoutMs].
      */
-    suspend fun awaitQrAuthorization(timeoutMs: Long = 120_000L): Boolean = false
+    suspend fun awaitQrAuthorization(timeoutMs: Long = 180_000L): Boolean = false
+
+    /**
+     * A1: variante que também recebe cada link novo emitido pelo TDLib
+     * (~30s) para a UI re-renderizar o QR. Backends simples podem ignorar o
+     * callback — o default delega para [awaitQrAuthorization].
+     */
+    suspend fun awaitQrAuthorization(timeoutMs: Long, onLink: (String) -> Unit): Boolean =
+        awaitQrAuthorization(timeoutMs)
 
     /**
      * Encerra a sessão Telegram (TDLib `LogOut`): o cliente volta para
      * `WaitPhoneNumber` e permite trocar de conta. No demo é no-op.
      */
     suspend fun logOut() {}
+
+    /**
+     * B1: false depois que o cliente foi fechado (logout) — a factory precisa
+     * descartar esta instância e criar outra no próximo login.
+     */
+    fun isAlive(): Boolean = true
 
     /**
      * Current connection state.

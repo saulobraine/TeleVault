@@ -23,13 +23,19 @@ O valor do hash é escapado antes de virar literal Java
 (`escapeForBuildConfigLiteral` em `apps/android/app/build.gradle.kts`), então
 aspas, barras e caracteres de controle não quebram o `BuildConfig`.
 
-### Conferir o que foi injetado
+### Conferir o que foi injetado (sem imprimir o segredo)
+
+Confira apenas o **api_id** e se o **hash está preenchido** — nunca imprima o
+valor do hash:
 
 ```bash
-grep TELEGRAM_API app/build/generated/source/buildConfig/debug/com/televault/app/BuildConfig.java
+BC=app/build/generated/source/buildConfig/debug/com/televault/app/BuildConfig.java
+grep -o 'TELEGRAM_API_ID = [0-9]*' "$BC"        # api_id (público)
+grep -q 'TELEGRAM_API_HASH = ""' "$BC" && echo "hash VAZIO (demo)" || echo "hash preenchido"
 ```
 
-`TELEGRAM_API_ID=0` e `TELEGRAM_API_HASH=""` significam modo demo.
+`TELEGRAM_API_ID = 0` (e hash vazio) significa modo demo. Não cole a linha
+completa do hash em terminal compartilhado, issue ou log de CI.
 
 ## Fluxo real (com credenciais)
 
@@ -68,6 +74,13 @@ demonstração` continua abrindo o cofre, e o logcat mostra
 ## Segurança
 
 - `apps/android/local.properties` está no `.gitignore` — nunca commite.
-- O hash fica no `BuildConfig` (string do APK). Para produção, migrar para
-  Keystore/armazenamento seguro; o TDLib persiste a sessão em
-  `files/tdlib/database` (banco local do app).
+- O hash fica no `BuildConfig` (string do APK). **Atenção:** em clientes
+  Telegram o `api_hash` embarcado NÃO é segredo forte — qualquer APK pode ser
+  inspecionado e extraído; ele serve para identificar a aplicação, não para
+  autenticar o usuário (a autenticação é a sessão/2FA da conta). Ainda assim,
+  mantenha-o fora do Git para evitar abuso do seu `api_id` e para permitir
+  revogação; para produção, migrar para Keystore/armazenamento seguro e
+  considerar o `api_id` publicado como público.
+- O TDLib persiste a sessão em `files/tdlib/database` (banco local do app);
+  o logout (`Sair da conta Telegram`) encerra a sessão, fecha o cliente e
+  bloqueia o cofre local (`VaultSessionRegistry.lockAndClear()`).

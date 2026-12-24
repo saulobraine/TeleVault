@@ -9,6 +9,7 @@ import com.televault.telegram.SendCodeResult
 import com.televault.telegram.SignInResult
 import com.televault.telegram.TelegramPort
 import com.televault.telegram.TgUser
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,8 +31,12 @@ class LoginViewModel(
     val effectivePort: TelegramPort? get() = telegramPort
 
     companion object {
-        private const val RESTORE_ATTEMPTS = 4
-        private const val RESTORE_RETRY_MS = 1_500L
+        // M2: o cliente TDLib pode levar ~15s para emitir Ready num cold start.
+        private const val RESTORE_ATTEMPTS = 6
+        private const val RESTORE_RETRY_MS = 3_000L
+
+        // A1: o TDLib renova o link do QR a cada ~30s; teto de 3 min.
+        private const val QR_AUTH_TIMEOUT_MS = 180_000L
 
         fun factory(
             portProvider: () -> TelegramPort? = { null },
@@ -156,31 +161,51 @@ class LoginViewModel(
      * `tg://login?...` para a UI renderizar e aguarda a confirmação no outro
      * aparelho. Sem porta real (demo) responde erro — a UI usa o QR demo.
      */
+    /** A2: job do login por QR — cancelado em cancelQr() para não vazar 120s. */
+    private var qrJob: Job? = null
+
     fun startQrLogin() {
         val port = telegramPort
         if (port == null) {
             _uiState.value = UiState.Error("Login por QR requer credenciais do Telegram configuradas")
             return
         }
+        qrJob?.cancel()
         _uiState.value = UiState.RequestingQr
-        viewModelScope.launch {
+        qrJob = viewModelScope.launch {
             when (val result = port.requestQrLogin()) {
                 is QrLoginResult.Pending -> {
+                    if (_uiState.value !is UiState.RequestingQr) return@launch
                     _uiState.value = UiState.QrWaiting(result.link)
-                    val authorized = port.awaitQrAuthorization()
+                    // A1: cada link novo reemite o estado e a UI redesenha o QR.
+                    val authorized = port.awaitQrAuthorization(
+                        timeoutMs = QR_AUTH_TIMEOUT_MS,
+                        onLink = { link ->
+                            if (_uiState.value is UiState.QrWaiting) _uiState.value = UiState.QrWaiting(link)
+                        },
+                    )
+                    // A2: se o usuário cancelou (ou o estado mudou), não escreve nada.
+                    if (_uiState.value !is UiState.QrWaiting) return@launch
                     if (authorized) finishLogin()
                     else _uiState.value = UiState.Error("QR expirou — gere um novo código")
                 }
                 QrLoginResult.Unsupported ->
-                    _uiState.value = UiState.Error("Este backend não suporta login por QR")
-                is QrLoginResult.Error -> _uiState.value = UiState.Error(result.message)
+                    if (_uiState.value is UiState.RequestingQr) {
+                        _uiState.value = UiState.Error("Este backend não suporta login por QR")
+                    }
+                is QrLoginResult.Error ->
+                    if (_uiState.value is UiState.RequestingQr) {
+                        _uiState.value = UiState.Error(result.message)
+                    }
             }
         }
     }
 
-    /** Cancela a espera do QR (volta para a tela de telefone). */
+    /** Cancela a espera do QR: cancela o job e volta para a tela de telefone. */
     fun cancelQr() {
         if (_uiState.value is UiState.QrWaiting || _uiState.value is UiState.RequestingQr) {
+            qrJob?.cancel()
+            qrJob = null
             _uiState.value = UiState.Idle
         }
     }

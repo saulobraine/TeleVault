@@ -189,3 +189,18 @@ testes, release assinado opcional, documentação atualizada.
    marcados como bloqueados por passo do usuário — o restante segue em modo
    demo/fakes.
 5. Este plano é atualizado (checkbox) a cada ciclo do loop de 2 min.
+
+## Regra de qualidade — aprovação obrigatória de QA
+
+Nenhuma mudança é mergeada sem **aprovação explícita de QA** registrada no ciclo:
+
+1. **QA & Testes (Vektor):** valida build + suíte unitária (contagem, 0 falhas, lacunas).
+2. **QA E2E (Sentinel):** valida no emulador/aparelho quando houver UI, navegação,
+   permissões, SAF, sync ou qualquer comportamento observável (com prints/evidência).
+3. **QA Homologação (Verdict):** confere critérios de aceite (DoD) da fase/item e emite
+   o veredito final de homologação.
+
+Só depois do parecer favorável dos QAs aplicáveis o **GitHub Manager (GitOps)** faz
+merge. Falha de QA ou pendência bloqueante volta para o Android-Builder e repassa pelo
+mesmo gate. O loop de 2 min deve verificar se existe aprovação de QA antes de autorizar
+qualquer merge.
