@@ -236,6 +236,7 @@ test('P0 leak: cancel do waiter enfileirado nao vaza tracker recvAt em server.ac
 
 test('P0 Vektor (i): falha intercalada de storage libera slot; retry adquire slot novo sem double-release', async (t) => {
   let calls = 0; let peak = 0; let current = 0; let failNextForOdd = true;
+  let batch2Gate = null;
   const dir = await mkdtemp(path.join(tmpdir(), 'tv-p0fail-'));
   t.after(async () => { await rm(dir, { recursive: true, force: true }); });
   const idx = new IndexStore(path.join(dir, 'indice.json')); idx.load();
@@ -244,8 +245,15 @@ test('P0 Vektor (i): falha intercalada de storage libera slot; retry adquire slo
     async uploadFile() {
       const n = ++calls;
       current++; if (current > peak) peak = current;
-      await new Promise((r) => setTimeout(r, 10));
-      current--;
+      try {
+        if (batch2Gate) {
+          await batch2Gate;
+        } else {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      } finally {
+        current--;
+      }
       if (failNextForOdd && n % 2 === 1) throw new Error(`falha simulada ${n}`);
       return { msgId: ++msg, size: 4 };
     },
@@ -267,8 +275,17 @@ test('P0 Vektor (i): falha intercalada de storage libera slot; retry adquire slo
   assert.equal(srv.active.size, 0, 'trackers limpos apos falhas');
   // Lote novo apos drenar: slot estava livre de verdade (sem vazamento).
   failNextForOdd = false; peak = 0;
-  const codes2 = await Promise.all([0, 1, 2, 3].map((i) =>
+  let releaseBatch2;
+  batch2Gate = new Promise((r) => { releaseBatch2 = r; });
+  const batch2Promise = Promise.all([0, 1, 2, 3].map((i) =>
     putRequest(port, 'tok', `/retry-${i}.bin`, Buffer.from(`r${i}`))));
+  try {
+    await waitFor(() => current === 2, 'lote novo satura os 2 slots');
+    assert.equal(peak, 2, 'lote novo satura o limite sem exceder');
+  } finally {
+    releaseBatch2();
+  }
+  const codes2 = await batch2Promise;
   assert.ok(codes2.every((c) => c >= 200 && c < 300), 'retry/lote novo completa apos falhas');
   assert.equal(peak, 2, 'lote novo satura o limite sem exceder');
   const slot = await srv.uploads.acquire();

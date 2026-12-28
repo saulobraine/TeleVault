@@ -198,21 +198,29 @@ test('receiving com trabalho local lento (backpressure em disco) mantém heartbe
 });
 
 test('frames reais frequentes com intervalo curto não geram heartbeat entre eles', async (t) => {
-  // Frames de activity a cada 10 ms (muito mais rápido que o heartbeat de 50 ms):
-  // a janela de 50 ms nunca expira entre dois frames reais, então não há
-  // espaço para um heartbeat periódico durante o envio ativo.
+  // Windows timer granularity (~15.6 ms) and CI load can stretch a 10 ms sleep
+  // past a 50 ms window. Using 20 ms activity frames over 500 ms against a
+  // 200 ms heartbeat spans >2 full heartbeat intervals (non-vacuous) while
+  // keeping ~180 ms of scheduling headroom between real frames.
+  const HEARTBEAT_MS = 200;
+  const FRAME_INTERVAL_MS = 20;
+  const ACTIVE_SEND_MS = 500;
   const storage = {
     async uploadFile(_localPath, _name, _caption, onProgress) {
+      const startedAt = Date.now();
+      let step = 0;
       onProgress?.(0.05);
-      for (let i = 1; i <= 10; i++) {
-        await sleep(10);
-        onProgress?.(i / 10);
+      while (Date.now() - startedAt < ACTIVE_SEND_MS) {
+        await sleep(FRAME_INTERVAL_MS);
+        step += 1;
+        onProgress?.(Math.min(0.95, 0.05 + step * 0.02));
       }
+      onProgress?.(1);
       return { msgId: 1, size: 1 };
     },
     async deleteMessages() {},
   };
-  const env = await makeServer(t, { storage, progressHeartbeatMs: 50 });
+  const env = await makeServer(t, { storage, progressHeartbeatMs: HEARTBEAT_MS });
   const frames = captureFrames(t);
   const bridge = new CfApiRemoteBridge({
     syncRootPath: env.root,
@@ -220,7 +228,7 @@ test('frames reais frequentes com intervalo curto não geram heartbeat entre ele
     token: 'tok',
     send: async () => ({ ok: true }),
     log: () => {},
-    idleTimeoutMs: 500,
+    idleTimeoutMs: 1000,
     backstopMs: 8000,
   });
   const file = path.join(env.root, 'frequente.bin');
@@ -231,5 +239,5 @@ test('frames reais frequentes com intervalo curto não geram heartbeat entre ele
     `frames reais de activity esperados: ${JSON.stringify(frames)}`);
   const queuedDuringUpload = frames.filter((line) => /^: progress queued uploading$/.test(line));
   assert.deepEqual(queuedDuringUpload, [],
-    `frames reais a cada 10 ms cobrem a janela de 50 ms — sem heartbeat duplicado: ${JSON.stringify(frames)}`);
+    `frames reais a cada ${FRAME_INTERVAL_MS} ms cobrem a janela de ${HEARTBEAT_MS} ms — sem heartbeat duplicado: ${JSON.stringify(frames)}`);
 });
