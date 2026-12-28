@@ -485,7 +485,7 @@ export class ApplicationBootstrap {
     if (!engine) return;
     if (engine.config.autoMount === false || engine.vaultStatus() !== 'desbloqueado') return;
     // Never run twice: CfApi and the letter mount are alternatives.
-    if (this._cfapi?.running || engine.mounter.letter) return;
+    if (this._cfapi?.running || engine.mounter.letter || engine._mountPromise || engine._isNativeStarting?.()) return;
 
     const mountPromise = observeStartupPromise('engine-mount', (line) => this._log(line), engine.mount(), 30_000);
     mountPromise.then(() => {

@@ -147,9 +147,12 @@ export async function afterLoginFlow(engine: Engine): Promise<void> {
 }
 
 export async function loadInitialIndex(engine: Engine, fresh: boolean): Promise<void> {
-  const hasLocal = engine.index.load((stage, event, elapsedMs) => {
-    engine.log(`[startup] stage=${stage} event=${event} elapsedMs=${elapsedMs.toFixed(1)}`);
-  });
+  const alreadyLoaded = typeof engine.index.isLoaded === 'function' && engine.index.isLoaded();
+  const hasLocal = alreadyLoaded
+    ? true
+    : engine.index.load((stage, event, elapsedMs) => {
+      engine.log(`[startup] stage=${stage} event=${event} elapsedMs=${elapsedMs.toFixed(1)}`);
+    });
   if (fresh) {
     if (!hasLocal) { engine.index.saveNow(); await engine.index.flushSave(); } // P1-2: persiste antes de seguir
     return;
