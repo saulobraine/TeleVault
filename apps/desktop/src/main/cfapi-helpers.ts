@@ -125,16 +125,45 @@ function normalizePinState(label: string | undefined, fallback: PinState | undef
   return 'pinned';
 }
 
+const DISK_STATS_ERROR_LOG_COOLDOWN_MS = 60_000;
+const diskStatsErrorState = new Map<string, { lastLoggedAt: number; suppressed: number; lastMessage: string }>();
+
+function logDiskStatsErrorRateLimited(
+  syncRootPath: string,
+  message: string,
+  log?: (...args: unknown[]) => void,
+): void {
+  if (!log) return;
+  const now = Date.now();
+  const key = syncRootPath.toLowerCase();
+  const state = diskStatsErrorState.get(key);
+  if (state && state.lastMessage === message && now - state.lastLoggedAt < DISK_STATS_ERROR_LOG_COOLDOWN_MS) {
+    state.suppressed++;
+    return;
+  }
+  const suppressedSuffix = state && state.suppressed > 0 ? ` (${state.suppressed} ocorrência(s) suprimida(s))` : '';
+  diskStatsErrorState.set(key, { lastLoggedAt: now, suppressed: 0, lastMessage: message });
+  log(`[cache] getDiskAllocationStats falhou; cota desabilitada e nada será evictado: ${message}${suppressedSuffix}`);
+}
+
+/** Resets rate-limit state for deterministic unit tests. */
+export function resetDiskStatsErrorLogState(): void {
+  diskStatsErrorState.clear();
+}
+
 export async function collectEvictableEntries(
   syncRootPath: string,
   journal: SyncJournalStore,
   send: SidecarSender,
   log?: (...args: unknown[]) => void,
 ): Promise<EvictableEntry[]> {
-  const res = await send({ action: 'getDiskAllocationStats', path: syncRootPath }).catch((err: unknown) => {
-    // This silence is why nothing was ever evicted: a failed RPC produced an
-    // empty candidate list with no trace anywhere in the log.
-    log?.('[cache] getDiskAllocationStats falhou; nada será evictado:', (err as Error)?.message ?? String(err));
+  let failedWithError = false;
+  // Query the SyncRoot itself with relative path '' (sidecar dispatch_disk_allocation_stats
+  // resolves '' against the registered root without passing the absolute reparse-point root).
+  const res = await send({ action: 'getDiskAllocationStats', path: '' }).catch((err: unknown) => {
+    failedWithError = true;
+    const message = (err as Error)?.message ?? String(err);
+    logDiskStatsErrorRateLimited(syncRootPath, message, log);
     return null;
   }) as {
     totalAllocatedBytes?: number;
@@ -147,8 +176,11 @@ export async function collectEvictableEntries(
     && Number.isSafeInteger(rawSkippedCount)
     && rawSkippedCount >= 0;
   const skippedCount = hasValidSkippedCount ? rawSkippedCount : 0;
-  if (!res) log?.('[cache] sem resposta de getDiskAllocationStats; cota não avaliada.');
-  else if (!hasValidSkippedCount) log?.(`[cache] completude do inventário desconhecida: skippedCount ausente ou inválido; ${stats.length} arquivo(s) hidratado(s) reportado(s).`);
+  if (!res) {
+    if (!failedWithError) {
+      logDiskStatsErrorRateLimited(syncRootPath, 'sem resposta de getDiskAllocationStats; cota desabilitada.', log);
+    }
+  } else if (!hasValidSkippedCount) log?.(`[cache] completude do inventário desconhecida: skippedCount ausente ou inválido; ${stats.length} arquivo(s) hidratado(s) reportado(s).`);
   else if (skippedCount > 0) log?.(`[cache] inventário parcial: ${skippedCount} reparse point(s) ignorado(s); ${stats.length} arquivo(s) hidratado(s) reportado(s).`);
   else log?.(`[cache] ${stats.length} arquivo(s) hidratado(s) reportado(s) pelo sidecar.`);
   return stats.map((stat) => {
@@ -327,7 +359,7 @@ export async function getSidecarCacheStats(
   if (!send) {
     return { mode: 'cfapi', totalAllocatedBytes: 0, maxCacheBytes, hydratedCount: 0, hydratedFiles: [], skippedCount: 0, statsComplete: false };
   }
-  const res = await send({ action: 'getDiskAllocationStats', path: syncRootPath }).catch(() => null) as {
+  const res = await send({ action: 'getDiskAllocationStats', path: '' }).catch(() => null) as {
     totalAllocatedBytes?: number;
     hydratedFiles?: Array<{ path: string; allocatedBytes: number; lastAccessMs: number; pinState: string; inSync: boolean }>;
     skippedCount?: number;
