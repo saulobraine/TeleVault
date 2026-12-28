@@ -91,6 +91,31 @@ test('recuperacao: falha permanente surface EUPLOADLOCKUNAVAILABLE tipado so no 
   assert.equal(fs.existsSync(lockPath), true, 'lock preservado por seguranca');
 });
 
+test('recuperacao: erro tipado sobrevive quando iteracao posterior devolve EUPLOADINPROGRESS', async (t) => {
+  const dir = makeLockDir(t);
+  const lockPath = path.join(dir, 'file.lock');
+  writeOwnerToken(lockPath, { pid: 900003, timestamp: staleTimestamp() });
+  let recoveryCalls = 0;
+  const deps = {
+    processIsAlive: () => false,
+    acquisitionTimeoutMs: 120,
+    retryEveryMs: 20,
+    acquireRecoveryMutex: async () => {
+      recoveryCalls += 1;
+      if (recoveryCalls === 1) {
+        throw Object.assign(new Error('falha real de recuperacao'), { code: 'EUPLOADLOCKUNAVAILABLE' });
+      }
+      throw Object.assign(new Error('mutex ocupado'), { code: 'EUPLOADINPROGRESS' });
+    },
+  };
+
+  await assert.rejects(
+    acquireUploadOperationLock(lockPath, '/preserve.bin', deps),
+    (error) => error && error.code === 'EUPLOADLOCKUNAVAILABLE',
+  );
+  assert.ok(recoveryCalls >= 2, `deve ter iterado apos a falha real; chamadas=${recoveryCalls}`);
+});
+
 test('recuperacao: dono vivo nunca e roubado, mesmo com timestamp obsoleto', async (t) => {
   const dir = makeLockDir(t);
   const lockPath = path.join(dir, 'file.lock');

@@ -178,7 +178,6 @@ test('disk walk + sidecar metadata finds new root/subfolder files and lifecycle 
         readdirSync: (dir, opts) => fs.readdirSync(dir, opts),
         statSync: (targetPath) => fs.statSync(targetPath),
         isCloudFilesDir: () => false,
-        isReparseDir: (_targetPath, item) => typeof item.isSymbolicLink === 'function' && item.isSymbolicLink(),
       });
     }, signal),
     getIndexNode: () => null,

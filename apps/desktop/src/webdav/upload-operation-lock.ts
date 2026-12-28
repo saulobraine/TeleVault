@@ -137,7 +137,7 @@ async function acquireRecoveryMutex(lockPath: string, key: string, reqPath: stri
   throw unavailable(`plataforma ${process.platform} sem primitiva de recuperação implementada`);
 }
 
-/** Injetável (SOLID D): permite testar a recuperação sem spawn real de kernel mutex. */
+/** Injectable seam (SOLID D): lets tests exercise recovery without spawning a real kernel mutex. */
 export interface UploadOperationLockDeps {
   acquireRecoveryMutex?: (lockPath: string, key: string, reqPath: string) => Promise<() => Promise<void>>;
   processIsAlive?: (pid: number) => boolean;
@@ -145,7 +145,11 @@ export interface UploadOperationLockDeps {
   retryEveryMs?: number;
 }
 
-/** Erro tipado a surface no deadline: preserva a falha de recuperação transitória/permanente. */
+/**
+ * Typed error to surface at the deadline. Preserves the last real recovery
+ * failure (e.g. EUPLOADLOCKUNAVAILABLE) instead of masking it with the generic
+ * EUPLOADINPROGRESS; falls back to EUPLOADINPROGRESS when only lock-busy was seen.
+ */
 function deadlineError(reclaimFailure: (NodeJS.ErrnoException & { code?: string }) | null, reqPath: string): Error {
   if (reclaimFailure && reclaimFailure.code !== 'EUPLOADINPROGRESS') return reclaimFailure;
   return Object.assign(
@@ -211,6 +215,9 @@ export async function acquireUploadOperationLock(
     await fs.promises.mkdir(path.dirname(lockPath), { recursive: true });
     const key = crypto.createHash('sha256').update(localKey).digest('hex');
     const deadline = Date.now() + timeoutMs;
+    // Hoisted: the last real recovery failure must survive across retry
+    // iterations so a later generic EUPLOADINPROGRESS cannot hide it at the deadline.
+    let lastReclaimFailure: (NodeJS.ErrnoException & { code?: string }) | null = null;
     for (;;) {
       const token = `${process.pid}:${crypto.randomUUID()}:${Date.now()}`;
       const candidate = `${lockPath}.${process.pid}.${crypto.randomUUID()}.candidate`;
@@ -259,19 +266,22 @@ export async function acquireUploadOperationLock(
         }
         const owner = parseOwner(observedToken);
         if (owner && isProcessAlive(owner.pid)) throw inProgress(reqPath);
-        let reclaimFailure: (NodeJS.ErrnoException & { code?: string }) | null = null;
         if (owner && Date.now() - owner.timestamp > staleAfterMs) {
           try {
             if (await reclaimDeadLock(lockPath, key, reqPath, observedToken, deps)) continue;
           } catch (reclaimError) {
-            // Familia lock-busy (index-store): falha transitoria da recuperacao
-            // (ex.: mutex do kernel lento/ocupado sob CI) nao pode abortar o
-            // contendente na primeira tentativa. Segue no poll ate o deadline e
-            // so entao surface o erro final tipado (EUPLOADINPROGRESS/EUPLOADLOCKUNAVAILABLE).
-            reclaimFailure = reclaimError as NodeJS.ErrnoException;
+            // Lock-busy family (index-store): a transient recovery failure
+            // (e.g. kernel mutex slow/busy under CI) must not abort the contender
+            // on the first attempt. Keep polling until the deadline, then surface
+            // the last real typed error (EUPLOADLOCKUNAVAILABLE); a later generic
+            // EUPLOADINPROGRESS (mutex busy) must not erase an earlier typed failure.
+            const typed = reclaimError as NodeJS.ErrnoException & { code?: string };
+            if (typed.code !== 'EUPLOADINPROGRESS' || lastReclaimFailure === null) {
+              lastReclaimFailure = typed;
+            }
           }
         }
-        if (Date.now() >= deadline) throw deadlineError(reclaimFailure, reqPath);
+        if (Date.now() >= deadline) throw deadlineError(lastReclaimFailure, reqPath);
         await sleep(retryMs);
       }
     }
