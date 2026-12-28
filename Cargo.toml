@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
 members = ["crates/core", "crates/node"]
+exclude = [
+  "apps/desktop/vendor/televault-cfapi",
+  "apps/desktop/vendor/televault-safe-open",
+  "apps/desktop/vendor/televault-shellext",
+]
 default-members = ["crates/core"]
 
 [workspace.package]
