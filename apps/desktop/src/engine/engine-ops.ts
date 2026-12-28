@@ -133,70 +133,90 @@ export async function syncBeforeBackup(engine: Engine, key: Buffer): Promise<boo
   }
 }
 
-export function runBackupNow(engine: Engine): Promise<void> {
-  return engine._serial(async () => {
-    if (engine._backupTimer) clearTimeout(engine._backupTimer);
-    engine._backupTimer = null;
-    // Every exit names its outcome in the daily log — a scheduled backup
-    // must never vanish silently (ceiling diagnostic 04:08-04:14: ceiling
-    // fired, no 'Índice salvo', no abort line, pending forgotten).
-    if (!engine.tg?.peer || !engine._masterKey) {
-      engine.log('Backup pulado: peer/masterKey ausentes (sem conexão ou cofre bloqueado); pendência mantida para nova tentativa.');
+async function executeBackupPass(engine: Engine): Promise<void> {
+  if (engine._backupTimer) clearTimeout(engine._backupTimer);
+  engine._backupTimer = null;
+  // Every exit names its outcome in the daily log — a scheduled backup
+  // must never vanish silently (ceiling diagnostic 04:08-04:14: ceiling
+  // fired, no 'Índice salvo', no abort line, pending forgotten).
+  if (!engine.tg?.peer || !engine._masterKey) {
+    engine.log('Backup pulado: peer/masterKey ausentes (sem conexão ou cofre bloqueado); pendência mantida para nova tentativa.');
+    return;
+  }
+  engine._backingUp = true;
+  try {
+    const epoch = engine._vaultEpoch;
+    const key = engine._masterKey;
+    if (!(await engine._syncBeforeBackup(key))) {
+      engine.log('Backup pulado: syncBeforeBackup recusou (remoto bloqueado ou conflito de merge); pendência mantida.');
       return;
     }
-    engine._backingUp = true;
-    try {
-      const epoch = engine._vaultEpoch;
-      const key = engine._masterKey;
-      if (!(await engine._syncBeforeBackup(key))) {
-        engine.log('Backup pulado: syncBeforeBackup recusou (remoto bloqueado ou conflito de merge); pendência mantida.');
-        return;
-      }
-      if (epoch !== engine._vaultEpoch || engine._masterKey !== key || !engine._masterKey) {
-        engine.log('Backup abortado: estado do cofre mudou durante a operação.');
-        return;
-      }
-      const oldMsgId = engine.config.lastBackupMsgId;
-      const json = engine.index.toJSON();
-      // backupIndex deletes the previous index message after pinning the new one.
-      const newMsgId = await engine.tg!.backupIndex(json, path.join(engine.dataDir, 'temp'), key, oldMsgId);
-      // CAS otimista: reler o remoto apos publicar. Se outro escritor entrou
-      // depois do nosso upload, mesclar o indice dele agora (proximo backup
-      // publica o resultado) em vez de aceitar a sobrescrita silenciosa.
-      // Single-writer continua sendo o modelo suportado: isto apenas expoe
-      // a corrida e converge pelo merge, nao finge exclusividade.
-      const verify = await engine.tg!.findLatestIndex(newMsgId, key).catch(() => null);
-      if (verify && !verify.same && verify.data) {
-        engine.log('Conflito de publicação: outro escritor publicou um índice mais novo; mesclando em vez de sobrescrever.');
-        engine.syncCoordinator.applyRemote(verify);
-        return;
-      }
-      if (verify && !verify.same && verify.locked) {
-        engine.log('Conflito de publicação: índice mais novo está bloqueado e não pôde ser mesclado; backup local não registrado como remoto.');
-        return;
-      }
-      engine.config.lastBackupMsgId = newMsgId;
-      engine.saveConfig(engine.config);
-      engine.syncCoordinator.writeBase(json);
-      engine.log('Índice salvo no Telegram (rev', `${engine.index.revision()}).`);
-      // A2 (Watchtower): só agora — índice publicado e confirmado — as partes
-      // da versão anterior de cada arquivo podem ser apagadas no Telegram.
-      // Publicação sem confirmação (verify null: releitura remota falhou ou não
-      // devolveu o índice) NÃO libera a deleção; as partes seguem no journal de
-      // pendência até uma publicação confirmada.
-      if (!verify) {
-        engine.log('Publicação não confirmada (índice não relido no canal): partes antigas seguem retidas no journal.');
-        return;
-      }
-      try {
-        await engine.server?.confirmIndexPublication?.();
-      } catch (e) {
-        engine.log('Não consegui liberar as partes antigas do índice publicado:', (e as Error).message);
-      }
-    } finally {
-      engine._backingUp = false;
+    if (epoch !== engine._vaultEpoch || engine._masterKey !== key || !engine._masterKey) {
+      engine.log('Backup abortado: estado do cofre mudou durante a operação.');
+      return;
     }
-  });
+    const oldMsgId = engine.config.lastBackupMsgId;
+    const json = engine.index.toJSON();
+    // backupIndex deletes the previous index message after pinning the new one.
+    const newMsgId = await engine.tg!.backupIndex(json, path.join(engine.dataDir, 'temp'), key, oldMsgId);
+    // CAS otimista: reler o remoto apos publicar. Se outro escritor entrou
+    // depois do nosso upload, mesclar o indice dele agora (proximo backup
+    // publica o resultado) em vez de aceitar a sobrescrita silenciosa.
+    // Single-writer continua sendo o modelo suportado: isto apenas expoe
+    // a corrida e converge pelo merge, nao finge exclusividade.
+    const verify = await engine.tg!.findLatestIndex(newMsgId, key).catch(() => null);
+    if (verify && !verify.same && verify.data) {
+      engine.log('Conflito de publicação: outro escritor publicou um índice mais novo; mesclando em vez de sobrescrever.');
+      engine.syncCoordinator.applyRemote(verify);
+      return;
+    }
+    if (verify && !verify.same && verify.locked) {
+      engine.log('Conflito de publicação: índice mais novo está bloqueado e não pôde ser mesclado; backup local não registrado como remoto.');
+      return;
+    }
+    engine.config.lastBackupMsgId = newMsgId;
+    engine.saveConfig(engine.config);
+    engine.syncCoordinator.writeBase(json);
+    engine.log('Índice salvo no Telegram (rev', `${engine.index.revision()}).`);
+    // A2 (Watchtower): só agora — índice publicado e confirmado — as partes
+    // da versão anterior de cada arquivo podem ser apagadas no Telegram.
+    // Publicação sem confirmação (verify null: releitura remota falhou ou não
+    // devolveu o índice) NÃO libera a deleção; as partes seguem no journal de
+    // pendência até uma publicação confirmada.
+    if (!verify) {
+      engine.log('Publicação não confirmada (índice não relido no canal): partes antigas seguem retidas no journal.');
+      return;
+    }
+    try {
+      await engine.server?.confirmIndexPublication?.();
+    } catch (e) {
+      engine.log('Não consegui liberar as partes antigas do índice publicado:', (e as Error).message);
+    }
+  } finally {
+    engine._backingUp = false;
+  }
+}
+
+export function runBackupNow(engine: Engine): Promise<void> {
+  // Decoupled from engine._serial (_fila) so index backups never sit behind
+  // long sync jobs. Concurrent callers coalesce via _backupDirty into at most
+  // one follow-up pass after the current flight completes.
+  if (engine._backupQueuePromise) {
+    engine._backupDirty = true;
+    return engine._backupQueuePromise;
+  }
+  const run = (async (): Promise<void> => {
+    try {
+      do {
+        engine._backupDirty = false;
+        await executeBackupPass(engine);
+      } while (engine._backupDirty);
+    } finally {
+      engine._backupQueuePromise = null;
+    }
+  })();
+  engine._backupQueuePromise = run;
+  return run;
 }
 
 export function collectEngineTelemetry(engine: Engine): TelemetrySnapshot {

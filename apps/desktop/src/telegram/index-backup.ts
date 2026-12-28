@@ -22,6 +22,17 @@ declare module './storage' {
   }
 }
 
+const LAST_UPLOADED_SOURCE_HASH = new WeakMap<TelegramStorage, Map<string, { hash: string; msgId: number }>>();
+
+function getUploadedHashMap(storage: TelegramStorage): Map<string, { hash: string; msgId: number }> {
+  let map = LAST_UPLOADED_SOURCE_HASH.get(storage);
+  if (!map) {
+    map = new Map();
+    LAST_UPLOADED_SOURCE_HASH.set(storage, map);
+  }
+  return map;
+}
+
 async function hashPublicationPayload(filePath: string): Promise<string> {
   const hash = createHash('sha256');
   for await (const chunk of fs.createReadStream(filePath)) hash.update(chunk);
@@ -37,7 +48,7 @@ TelegramStorage.prototype._uploadAndPinIndex = async function (this: TelegramSto
     const stableOperationId = operationId ?? `index-backup:v1:${peerId}:${oldMsgId ?? 'none'}:${fileName}:${caption}:${await hashPublicationPayload(filePath)}`;
     const randomId = deriveSendMediaRandomId(stableOperationId, 0);
     const { msgId } = await this.uploadFile(
-      filePath, fileName, caption, undefined, undefined, undefined, undefined, randomId, 'primary', undefined, undefined, stableOperationId,
+      filePath, fileName, caption, undefined, undefined, undefined, undefined, randomId, 'primary', undefined, undefined, stableOperationId, 'high',
     );
     try {
       await this.client.invoke(new Api.messages.UpdatePinnedMessage({ peer: this.peer!, id: msgId, silent: true }));
@@ -67,7 +78,14 @@ TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, j
   const stableJson: IndexJson = { ...json };
   delete stableJson.savedAt; // serializeIndex stamps Date.now() on every retry.
   const sourceHash = createHash('sha256').update(JSON.stringify(stableJson), 'utf8').digest('hex');
+  const uploadedHashes = getUploadedHashMap(this);
+  const previous = uploadedHashes.get(peerId);
+  if (oldMsgId && previous && previous.hash === sourceHash && previous.msgId === oldMsgId) {
+    this.log(`[index-backup] skip coalesced rev=${json.rev} msgId=${oldMsgId} hash=${sourceHash.slice(0, 12)}`);
+    return oldMsgId;
+  }
   const operationId = `index-backup:v1:${peerId}:${oldMsgId ?? 'none'}:${sourceHash}`;
+  let msgId: number;
   if (masterKey) {
     const filePath = path.join(tmpDir, ENC_INDEX_FILE_NAME);
     const encrypted = await cryptoMod.encryptIndexPayloadAsync(masterKey, json);
@@ -77,12 +95,15 @@ TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, j
       const kdfTag = Buffer.from(JSON.stringify({ s: json.meta.vault.salt, p: json.meta.vault.scryptParams })).toString('base64url');
       caption += ` kdf:${kdfTag}`;
     }
-    return this._uploadAndPinIndex(filePath, ENC_INDEX_FILE_NAME, caption, oldMsgId, operationId);
+    msgId = await this._uploadAndPinIndex(filePath, ENC_INDEX_FILE_NAME, caption, oldMsgId, operationId);
+  } else {
+    const filePath = path.join(tmpDir, INDEX_FILE_NAME);
+    const payload = Buffer.from(JSON.stringify(json), 'utf8');
+    await fs.promises.writeFile(filePath, payload);
+    msgId = await this._uploadAndPinIndex(filePath, INDEX_FILE_NAME, `${CHANNEL_MARK} índice rev ${json.rev}`, oldMsgId, operationId);
   }
-  const filePath = path.join(tmpDir, INDEX_FILE_NAME);
-  const payload = Buffer.from(JSON.stringify(json), 'utf8');
-  await fs.promises.writeFile(filePath, payload);
-  return this._uploadAndPinIndex(filePath, INDEX_FILE_NAME, `${CHANNEL_MARK} índice rev ${json.rev}`, oldMsgId, operationId);
+  uploadedHashes.set(peerId, { hash: sourceHash, msgId });
+  return msgId;
 };
 
 TelegramStorage.prototype._findLatestIndexMessage = async function (this: TelegramStorage): Promise<TgMessage | null> {
