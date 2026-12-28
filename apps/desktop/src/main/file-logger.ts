@@ -12,6 +12,8 @@ import path = require('node:path');
 // 15 daily files = today plus the 14 previous days. One file per day, so a
 // fortnight of history survives a weekend of unattended runs.
 const DEFAULT_RETENTION_DAYS = 15;
+const DEFAULT_MAX_FILE_BYTES = 20 * 1024 * 1024;
+const DEFAULT_MAX_DIAGNOSTIC_FILES = 10;
 
 export interface FileLoggerOptions {
   /** Directory that holds `*.log` files. */
@@ -20,6 +22,10 @@ export interface FileLoggerOptions {
   prefix?: string;
   /** How many daily files to keep. Default 15. */
   retentionDays?: number;
+  /** Max size per log file before rotating to sequential suffix (`.1.log`, `.2.log`). Default 20 MiB. */
+  maxFileBytes?: number;
+  /** Max number of archived startup-lock/startup-diagnostics files to retain. Default 10. */
+  maxDiagnosticFiles?: number;
   /** Injected clock so tests can cross day boundaries. */
   now?: () => Date;
   /** Flush when the buffered bytes reach this size. Default 64 KiB. */
@@ -57,6 +63,8 @@ export class FileLogger {
   private readonly _dir: string;
   private readonly _prefix: string;
   private readonly _retentionDays: number;
+  private readonly _maxFileBytes: number;
+  private readonly _maxDiagnosticFiles: number;
   private readonly _now: () => Date;
   private readonly _flushBytes: number;
   private readonly _flushIntervalMs: number;
@@ -66,6 +74,8 @@ export class FileLogger {
   private readonly _clearTimer: (handle: ReturnType<typeof setTimeout>) => void;
   private _file: string;
   private _stamp: string;
+  private _partIndex = 0;
+  private _currentBytes = 0;
   private _buffer = '';
   private _timer: ReturnType<typeof setTimeout> | null = null;
   private _pending: string[] = [];
@@ -74,6 +84,8 @@ export class FileLogger {
     this._dir = options.logDir;
     this._prefix = options.prefix ?? 'main';
     this._retentionDays = Math.max(1, options.retentionDays ?? DEFAULT_RETENTION_DAYS);
+    this._maxFileBytes = Math.max(1024, options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES);
+    this._maxDiagnosticFiles = Math.max(1, Math.floor(options.maxDiagnosticFiles ?? DEFAULT_MAX_DIAGNOSTIC_FILES));
     this._now = options.now ?? (() => new Date());
     this._flushBytes = Math.max(1, options.flushBytes ?? DEFAULT_FLUSH_BYTES);
     this._flushIntervalMs = Math.max(1, options.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS);
@@ -85,7 +97,10 @@ export class FileLogger {
     this._clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle));
     fs.mkdirSync(this._dir, { recursive: true });
     this._stamp = dayStamp(this._now());
-    this._file = this._pathFor(this._stamp);
+    const initial = this._resolveInitialFile(this._stamp);
+    this._partIndex = initial.partIndex;
+    this._file = initial.file;
+    this._currentBytes = initial.size;
     this.prune();
   }
 
@@ -101,10 +116,18 @@ export class FileLogger {
     if (stamp !== this._stamp) {
       this._drainNow();
       this._stamp = stamp;
-      this._file = this._pathFor(stamp);
+      this._partIndex = 0;
+      this._currentBytes = 0;
+      this._file = this._pathFor(stamp, 0);
       this.prune();
     }
-    this._buffer += `${isoTime(now)} ${line}\n`;
+    const entry = `${isoTime(now)} ${line}\n`;
+    const entryBytes = Buffer.byteLength(entry, 'utf8');
+    if (this._currentBytes > 0 && this._currentBytes + entryBytes > this._maxFileBytes) {
+      this._rotateForSize();
+    }
+    this._buffer += entry;
+    this._currentBytes += entryBytes;
     if (this._buffer.length >= this._flushBytes) this._drainNow();
     else this._armTimer();
   }
@@ -165,7 +188,29 @@ export class FileLogger {
     }
   }
 
-  /** Deletes daily files older than the retention window. */
+  private _rotateForSize(): void {
+    // Flush current buffer to the full file before advancing the sequence suffix
+    // so rotated parts stay ordered and never mix lines across files.
+    this.flush();
+    this._partIndex += 1;
+    this._currentBytes = 0;
+    this._file = this._pathFor(this._stamp, this._partIndex);
+  }
+
+  private _resolveInitialFile(stamp: string): { file: string; partIndex: number; size: number } {
+    for (let partIndex = 0; partIndex < 1000; partIndex += 1) {
+      const candidate = this._pathFor(stamp, partIndex);
+      try {
+        const size = fs.statSync(candidate).size;
+        if (size < this._maxFileBytes) return { file: candidate, partIndex, size };
+      } catch {
+        return { file: candidate, partIndex, size: 0 };
+      }
+    }
+    return { file: this._pathFor(stamp, 1000), partIndex: 1000, size: 0 };
+  }
+
+  /** Deletes daily files older than the retention window and caps archived diagnostics count. */
   prune(): void {
     try {
       // Day-granular cutoff: exactly `retentionDays` daily files survive (today
@@ -178,6 +223,7 @@ export class FileLogger {
       for (const name of fs.readdirSync(this._dir)) {
         this._pruneOne(name, cutoff);
       }
+      this._pruneDiagnosticCount();
     } catch {
       // Pruning is best-effort.
     }
@@ -187,7 +233,7 @@ export class FileLogger {
     try {
       if (!name.endsWith('.log')) return;
       if (name.startsWith(`${this._prefix}-`)) {
-        const stamp = name.slice(this._prefix.length + 1, -4);
+        const stamp = name.slice(this._prefix.length + 1, -4).replace(/\.\d+$/, '');
         const when = Date.parse(`${stamp}T00:00:00`);
         if (Number.isNaN(when) || when >= cutoff) return;
         fs.rmSync(path.join(this._dir, name), { force: true });
@@ -200,6 +246,27 @@ export class FileLogger {
     }
   }
 
+  private _pruneDiagnosticCount(): void {
+    const entries: Array<{ name: string; mtimeMs: number }> = [];
+    for (const name of fs.readdirSync(this._dir)) {
+      if (!name.endsWith('.log') || !isArchivedDiagnosticName(name)) continue;
+      try {
+        entries.push({ name, mtimeMs: fs.statSync(path.join(this._dir, name)).mtimeMs });
+      } catch {
+        // Ignore unreadable entries.
+      }
+    }
+    if (entries.length <= this._maxDiagnosticFiles) return;
+    entries.sort((left, right) => right.mtimeMs - left.mtimeMs);
+    for (const stale of entries.slice(this._maxDiagnosticFiles)) {
+      try {
+        fs.rmSync(path.join(this._dir, stale.name), { force: true });
+      } catch {
+        // One locked entry must not strand the remaining count deletes.
+      }
+    }
+  }
+
   private _isStaleArchivedDiagnostic(name: string, cutoff: number): boolean {
     if (!isArchivedDiagnosticName(name)) return false;
     try {
@@ -209,8 +276,9 @@ export class FileLogger {
     }
   }
 
-  private _pathFor(stamp: string): string {
-    return path.join(this._dir, `${this._prefix}-${stamp}.log`);
+  private _pathFor(stamp: string, partIndex = 0): string {
+    const suffix = partIndex > 0 ? `.${partIndex}` : '';
+    return path.join(this._dir, `${this._prefix}-${stamp}${suffix}.log`);
   }
 }
 
