@@ -40,6 +40,7 @@ import { bigIntOf, CHANNEL_TITLE, CHANNEL_MARK, CHANNEL_MISSING_RE, FOLDER_CHANN
 import { ensureNoAutoDelete } from './channel-ttl';
 import { UploadPartCheckpointStore } from './upload-part-checkpoint';
 import type { PartCheckpointKeyProvider } from './part-checkpoint-key';
+import { UploadPublicationJournal } from './upload-publication-journal';
 
 function mediaPresenceById(messages: readonly unknown[] | null | undefined): Map<string, boolean> {
   const present = new Map<string, boolean>();
@@ -82,12 +83,13 @@ export class TelegramStorage {
   onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
   _partCheckpointStore: UploadPartCheckpointStore | null;
   _partCheckpointKeyProvider: import('./part-checkpoint-key').PartCheckpointKeyProvider | null;
+  _publicationJournal: UploadPublicationJournal | null;
   _botTokens?: string[];
   _bots?: Array<{ id: string; name: string; token: string }>;
   _botPool?: BotPool | null;
   _botSessionManager?: BotSessionManager | null;
 
-  constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, partCheckpointKeyProvider, onAutoDeleteWarning }: TelegramStorageOptions) {
+  constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, partCheckpointKeyProvider, publicationJournalDir, onAutoDeleteWarning }: TelegramStorageOptions) {
     this.apiId = Number(apiId);
     this.apiHash = String(apiHash);
     this.log = log || (() => {});
@@ -123,11 +125,30 @@ export class TelegramStorage {
     this._partCheckpointKeyProvider = null;
     this._partCheckpointStore = null;
     this.configurePartCheckpoint(partCheckpointDir ?? null, partCheckpointKeyProvider ?? null);
+    this._publicationJournal = publicationJournalDir ? new UploadPublicationJournal(publicationJournalDir) : null;
     this._instrumentRpc();
   }
 
   getDcId(): number | null {
     return this.client?.session?.dcId || null;
+  }
+
+  /** Lists confirmed publication IDs for conservative WebDAV checkpoint reconciliation. */
+  async listConfirmedPublications(): Promise<Array<{ operationId: string; msgId: number }>> {
+    const records = await this._publicationJournal?.listConfirmed() ?? [];
+    return records.flatMap((record) => record.msgId ? [{ operationId: record.operationId, msgId: record.msgId }] : []);
+  }
+
+  /** Reclaims abandoned atomic-write temp files without age-pruning recoverable records. */
+  async cleanupPersistenceArtifacts(): Promise<{ publicationTemps: number; partCheckpointTemps: number }> {
+    const [publicationTemps, partCheckpointTemps] = await Promise.all([
+      this._publicationJournal?.cleanupStaleTemporaryFiles() ?? 0,
+      this._partCheckpointStore?.cleanupStaleTemporaryFiles() ?? 0,
+    ]);
+    if (publicationTemps || partCheckpointTemps) {
+      this.log(`[storage:cleanup] temporários órfãos removidos publication=${publicationTemps} parts=${partCheckpointTemps}`);
+    }
+    return { publicationTemps, partCheckpointTemps };
   }
 
   /** Selectively invalidates a cached DC authKey in the active PersistentDcSession. */
