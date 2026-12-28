@@ -1660,56 +1660,85 @@ function readUploadMarker(workdir) {
   }
 }
 
+function spawnAndWait(cmd, args, options = {}) {
+  const { timeoutMs = 20000, onStdoutLine, pollIntervalMs = 5, shouldKill } = options;
+  const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let buffer = '';
+    let killSent = false;
+    let pollTimer = null;
+    let guardTimer = null;
+    let postKillTimer = null;
+    const clearTimers = () => {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      if (guardTimer) { clearTimeout(guardTimer); guardTimer = null; }
+      if (postKillTimer) { clearTimeout(postKillTimer); postKillTimer = null; }
+    };
+    const finishResolve = (code, signal) => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      resolve({ code, signal });
+    };
+    const finishReject = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      reject(err);
+    };
+    child.stdout?.on('data', (chunk) => {
+      if (!onStdoutLine) return;
+      buffer += chunk.toString('utf8');
+      const parts = buffer.split('\n');
+      buffer = parts.pop() || '';
+      for (const line of parts) onStdoutLine(line);
+    });
+    child.stderr?.resume();
+    if (typeof shouldKill === 'function') {
+      pollTimer = setInterval(() => {
+        if (settled || killSent) return;
+        if (!shouldKill()) return;
+        killSent = true;
+        try { child.kill('SIGKILL'); } catch { /* already gone */ }
+      }, pollIntervalMs);
+    }
+    guardTimer = setTimeout(() => {
+      if (settled) return;
+      killSent = true;
+      try { child.kill('SIGKILL'); } catch { /* already gone */ }
+      postKillTimer = setTimeout(() => {
+        finishReject(new Error(`spawnAndWait timeout apos ${timeoutMs}ms: ${cmd} ${args.join(' ')}`));
+      }, 2000);
+    }, timeoutMs);
+    child.once('error', finishReject);
+    child.once('close', (code, signal) => {
+      if (onStdoutLine && buffer.length > 0) {
+        onStdoutLine(buffer);
+        buffer = '';
+      }
+      finishResolve(code, signal);
+    });
+  });
+}
+
 async function runChildUpload(workdir, corePath, killAfterTarget, pauseEnabled = true) {
   const scriptPath = path.join(workdir, 'child-upload.js');
   fs.writeFileSync(scriptPath, buildChildScript());
   fs.rmSync(path.join(workdir, 'child-marker.txt'), { force: true });
-  const child = spawn(
+  let doneSeen = 0;
+  const outcome = await spawnAndWait(
     process.execPath,
     [scriptPath, corePath, workdir, '40', '3', String(killAfterTarget), pauseEnabled ? '1' : '0'],
-    { stdio: ['ignore', 'pipe', 'pipe'] },
+    {
+      timeoutMs: 20000,
+      onStdoutLine: (line) => { if (line.startsWith('DONE ')) doneSeen += 1; },
+      shouldKill: killAfterTarget > 0 && pauseEnabled
+        ? () => /^paused part=\d+$/.test(readUploadMarker(workdir))
+        : undefined,
+    },
   );
-  let doneSeen = 0;
-  let buffer = '';
-  let killSent = false;
-  let markerPoll = null;
-  const exitPromise = new Promise((resolve) => {
-    child.stdout.on('data', (chunk) => {
-      buffer += chunk.toString('utf8');
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-      for (const line of lines) {
-        if (line.startsWith('DONE ')) doneSeen += 1;
-      }
-    });
-    if (killAfterTarget > 0 && pauseEnabled) {
-      // pause family: kill ONLY at the child's paused syncpoint (written
-      // synchronously when the pause arms, after exactly killAfterTarget
-      // parts are DONE+appended). Marker poll reads events, not counts.
-      markerPoll = setInterval(() => {
-        if (killSent) return;
-        if (/^paused part=\d+$/.test(readUploadMarker(workdir))) {
-          killSent = true;
-          child.kill('SIGKILL');
-        }
-      }, 5);
-    }
-    // mid-consume family (pauseEnabled=false): the child self-kills at its
-    // appended syncpoint (exit 98) — parent needs no kill at all.
-    child.on('exit', (code, signal) => {
-      if (markerPoll) clearInterval(markerPoll);
-      resolve({ code, signal, doneSeen });
-    });
-  });
-  const guard = setTimeout(() => {
-    if (!killSent) {
-      killSent = true;
-      child.kill('SIGKILL');
-    }
-  }, 20000);
-  const outcome = await exitPromise;
-  clearTimeout(guard);
-  return outcome;
+  return { ...outcome, doneSeen };
 }
 
 async function readTrialState(workdir) {
@@ -1781,14 +1810,7 @@ for (const killAfter of [5, 12, 20, 28, 35]) {
 }
 async function runChildSweep(workdir) {
   const scriptPath = path.join(workdir, 'child-upload.js');
-  const child = spawn(process.execPath, [scriptPath, 'sweep', workdir], { stdio: ['ignore', 'pipe', 'pipe'] });
-  return new Promise((resolve) => {
-    const guard = setTimeout(() => child.kill('SIGKILL'), 10000);
-    child.on('exit', (code, signal) => {
-      clearTimeout(guard);
-      resolve({ code, signal });
-    });
-  });
+  return spawnAndWait(process.execPath, [scriptPath, 'sweep', workdir], { timeoutMs: 10000 });
 }
 
 for (const killAfter of [8, 24]) {
@@ -2005,74 +2027,35 @@ async function runJobChild(workdir, mode, killAfterTarget) {
   fs.rmSync(path.join(workdir, 'child-marker.txt'), { force: true });
   const jobsLib = path.join(__dirname, '..', 'src', 'cfapi', 'sync-jobs.js');
   const journalLib = path.join(__dirname, '..', 'src', 'cfapi', 'sync-journal.js');
-  const child = spawn(
+  const lines = [];
+  const outcome = await spawnAndWait(
     process.execPath,
     [scriptPath, jobsLib, journalLib, workdir, '20', String(killAfterTarget), mode],
-    { stdio: ['ignore', 'pipe', 'pipe'] },
+    {
+      timeoutMs: 20000,
+      onStdoutLine: (line) => { if (line.length > 0) lines.push(line); },
+      shouldKill: killAfterTarget > 0
+        ? () => {
+          const marker = readChildMarker(workdir);
+          if (mode === 'pause') return /^paused \S+$/.test(marker);
+          const appended = markerCount(marker, 'appended');
+          return appended !== null && appended >= killAfterTarget + 2;
+        }
+        : undefined,
+    },
   );
-  const lines = [];
-  let buffer = '';
-  let killSent = false;
-  const poll = setInterval(() => {
-    if (killAfterTarget <= 0 || killSent) return;
-    const marker = readChildMarker(workdir);
-    let reached = false;
-    if (mode === 'pause') {
-      // 'paused' is written synchronously at the top of the paused item,
-      // after exactly killAfterTarget items are appended AND saved.
-      reached = /^paused \S+$/.test(marker);
-    } else {
-      // miditem: child self-kills at its own appended syncpoint (see
-      // uploadLocal: appended count==target+1 -> process.kill(SIGKILL)).
-      // Parent poll kept only as backstop if the child somehow runs past
-      // target+2 without dying.
-      const appended = markerCount(marker, 'appended');
-      reached = appended !== null && appended >= killAfterTarget + 2;
-    }
-    if (reached) {
-      killSent = true;
-      child.kill('SIGKILL');
-    }
-  }, 5);
-  const exitPromise = new Promise((resolve) => {
-    child.stdout.on('data', (chunk) => {
-      buffer += chunk.toString('utf8');
-      const parts = buffer.split('\n');
-      buffer = parts.pop() || '';
-      for (const line of parts) {
-        if (line.length > 0) lines.push(line);
-      }
-    });
-    child.on('exit', (code, signal) => resolve({ code, signal, lines }));
-  });
-  const guard = setTimeout(() => {
-    if (!killSent) {
-      killSent = true;
-      child.kill('SIGKILL');
-    }
-  }, 20000);
-  const outcome = await exitPromise;
-  clearTimeout(guard);
-  clearInterval(poll);
-  return outcome;
+  return { ...outcome, lines };
 }
 
 async function runJobSweep(workdir) {
   const scriptPath = path.join(workdir, 'child-jobs.js');
   const jobsLib = path.join(__dirname, '..', 'src', 'cfapi', 'sync-jobs.js');
   const journalLib = path.join(__dirname, '..', 'src', 'cfapi', 'sync-journal.js');
-  const child = spawn(
+  return spawnAndWait(
     process.execPath,
     [scriptPath, jobsLib, journalLib, workdir, '0', '0', 'sweep'],
-    { stdio: ['ignore', 'pipe', 'pipe'] },
+    { timeoutMs: 10000 },
   );
-  return new Promise((resolve) => {
-    const guard = setTimeout(() => child.kill('SIGKILL'), 10000);
-    child.on('exit', (code, signal) => {
-      clearTimeout(guard);
-      resolve({ code, signal });
-    });
-  });
 }
 test('syncjobs: filho morto na pausa nao deixa job fantasma nem residuo e rerun conclui sem duplicar', { timeout: 30000 }, async () => {
   await withWorkdir(async (workdir) => {

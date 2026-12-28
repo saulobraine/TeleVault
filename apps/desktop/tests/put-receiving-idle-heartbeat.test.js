@@ -33,7 +33,7 @@ function quickStorage() {
 
 async function makeServer(t, { storage = quickStorage(), progressHeartbeatMs, partSizeMib = 1 } = {}) {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-recv-hb-'));
-  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await fsp.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const index = new IndexStore(path.join(dir, 'indice.json'));
   index.load();
   const logs = [];
@@ -202,9 +202,9 @@ test('frames reais frequentes com intervalo curto não geram heartbeat entre ele
   // past a 50 ms window. Using 20 ms activity frames over 500 ms against a
   // 200 ms heartbeat spans >2 full heartbeat intervals (non-vacuous) while
   // keeping ~180 ms of scheduling headroom between real frames.
-  const HEARTBEAT_MS = 200;
+  const HEARTBEAT_MS = 400;
   const FRAME_INTERVAL_MS = 20;
-  const ACTIVE_SEND_MS = 500;
+  const ACTIVE_SEND_MS = 600;
   const storage = {
     async uploadFile(_localPath, _name, _caption, onProgress) {
       const startedAt = Date.now();

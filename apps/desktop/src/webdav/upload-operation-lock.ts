@@ -169,6 +169,7 @@ export interface UploadOperationLockDeps {
   retryEveryMs?: number;
   maxRecoveryAttempts?: number;
   sleep?: (durationMs: number) => Promise<void>;
+  now?: () => number;
 }
 
 /**
@@ -234,6 +235,7 @@ export async function acquireUploadOperationLock(
   const retryMs = deps?.retryEveryMs ?? retryEveryMs;
   const attemptCap = Math.max(1, deps?.maxRecoveryAttempts ?? maxRecoveryAttempts);
   const wait = deps?.sleep ?? sleep;
+  const now = deps?.now ?? Date.now;
   const normalizedPath = path.resolve(lockPath);
   const localKey = process.platform === 'win32' ? normalizedPath.toLowerCase() : normalizedPath;
   if (activeLocks.has(localKey)) throw inProgress(reqPath);
@@ -242,13 +244,13 @@ export async function acquireUploadOperationLock(
   try {
     await fs.promises.mkdir(path.dirname(lockPath), { recursive: true });
     const key = crypto.createHash('sha256').update(localKey).digest('hex');
-    const deadline = Date.now() + timeoutMs;
+    const deadline = now() + timeoutMs;
     // Hoisted: the last real recovery failure must survive across retry
     // iterations so a later generic EUPLOADINPROGRESS cannot hide it at the deadline.
     let lastReclaimFailure: (NodeJS.ErrnoException & { code?: string }) | null = null;
     let recoveryAttempts = 0;
     for (;;) {
-      const token = `${process.pid}:${crypto.randomUUID()}:${Date.now()}`;
+      const token = `${process.pid}:${crypto.randomUUID()}:${now()}`;
       const candidate = `${lockPath}.${process.pid}.${crypto.randomUUID()}.candidate`;
       let handle: fs.promises.FileHandle | null = null;
       try {
@@ -296,7 +298,7 @@ export async function acquireUploadOperationLock(
         const owner = parseOwner(observedToken);
         if (owner && isProcessAlive(owner.pid)) throw inProgress(reqPath);
         let recoveryFailed = false;
-        if (owner && Date.now() - owner.timestamp > staleAfterMs) {
+        if (owner && now() - owner.timestamp > staleAfterMs) {
           try {
             if (await reclaimDeadLock(lockPath, key, reqPath, observedToken, deps)) continue;
           } catch (reclaimError) {
@@ -313,7 +315,7 @@ export async function acquireUploadOperationLock(
         }
         if (!recoveryFailed) recoveryAttempts = 0;
         if (recoveryAttempts >= attemptCap) throw deadlineError(lastReclaimFailure, reqPath);
-        if (Date.now() >= deadline) throw deadlineError(lastReclaimFailure, reqPath);
+        if (now() >= deadline) throw deadlineError(lastReclaimFailure, reqPath);
         await wait(recoveryDelay(retryMs, recoveryAttempts));
       }
     }
