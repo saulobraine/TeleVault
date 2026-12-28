@@ -55,6 +55,20 @@ function createTempDir(t) {
   return dir;
 }
 
+async function awaitWithKeepAlive(promise, timeoutMs, message) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 test('upload PUT parks at the send boundary while offline and continues from the same part after recovery', async (t) => {
   const dir = createTempDir(t);
   let release;
@@ -142,11 +156,12 @@ test('manual resume does not clear tracker.paused while connectivityPaused is ac
   pool.release(slot);
 });
 
-test('download cancel and capTimer release parked ConnectivityMonitor waiters', async () => {
+test('download cancel and capTimer release parked ConnectivityMonitor waiters', async (t) => {
   const { EventEmitter } = require('node:events');
   const { ConnectivityMonitor } = require('../src/network/connectivity-monitor');
   const { handleGet } = require('../src/webdav/download');
   const monitor = new ConnectivityMonitor({ probe: async () => ({ google: false, cloudflare: false }), failureThreshold: 1 });
+  t.after(() => monitor.stop());
   await monitor.checkNow();
   const active = new Map();
   const controls = new Map();
@@ -210,9 +225,9 @@ test('download cancel and capTimer release parked ConnectivityMonitor waiters', 
   const capPromise = handleGet(ctx, req, res2, '/video.bin');
   const capDeadline = Date.now() + 2000;
   while (monitor.pendingWaiters < 1 && Date.now() < capDeadline) await new Promise((resolve) => setTimeout(resolve, 5));
-  await capPromise;
+  // download.ts intentionally calls capTimer.unref(); keep a bounded reffed timer so Node 22 stays alive until it fires.
+  await awaitWithKeepAlive(capPromise, 2000, 'capTimer did not release connectivity waiter within 2000ms');
   assert.equal(monitor.pendingWaiters, 0, 'capTimer must release connectivity waiter');
-  monitor.stop();
 });
 
 test('offline failure park resets partEntry status to pending and signals paused stage', async (t) => {
