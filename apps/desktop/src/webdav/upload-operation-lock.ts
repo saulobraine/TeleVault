@@ -137,13 +137,37 @@ async function acquireRecoveryMutex(lockPath: string, key: string, reqPath: stri
   throw unavailable(`plataforma ${process.platform} sem primitiva de recuperação implementada`);
 }
 
+/** Injectable seam (SOLID D): lets tests exercise recovery without spawning a real kernel mutex. */
+export interface UploadOperationLockDeps {
+  acquireRecoveryMutex?: (lockPath: string, key: string, reqPath: string) => Promise<() => Promise<void>>;
+  processIsAlive?: (pid: number) => boolean;
+  acquisitionTimeoutMs?: number;
+  retryEveryMs?: number;
+}
+
+/**
+ * Typed error to surface at the deadline. Preserves the last real recovery
+ * failure (e.g. EUPLOADLOCKUNAVAILABLE) instead of masking it with the generic
+ * EUPLOADINPROGRESS; falls back to EUPLOADINPROGRESS when only lock-busy was seen.
+ */
+function deadlineError(reclaimFailure: (NodeJS.ErrnoException & { code?: string }) | null, reqPath: string): Error {
+  if (reclaimFailure && reclaimFailure.code !== 'EUPLOADINPROGRESS') return reclaimFailure;
+  return Object.assign(
+    new Error(`Já existe uma publicação ativa para ${reqPath}; lock preservado por segurança.`),
+    { code: 'EUPLOADINPROGRESS' },
+  );
+}
+
 async function reclaimDeadLock(
   lockPath: string,
   key: string,
   reqPath: string,
   observedToken: string,
+  deps?: UploadOperationLockDeps,
 ): Promise<boolean> {
-  const releaseRecovery = await acquireRecoveryMutex(`${lockPath}.recovery`, key, reqPath);
+  const acquireMutex = deps?.acquireRecoveryMutex ?? acquireRecoveryMutex;
+  const isProcessAlive = deps?.processIsAlive ?? processIsAlive;
+  const releaseRecovery = await acquireMutex(`${lockPath}.recovery`, key, reqPath);
   try {
     let currentToken: string;
     try {
@@ -153,7 +177,7 @@ async function reclaimDeadLock(
     }
     if (currentToken !== observedToken) return false;
     const owner = parseOwner(currentToken);
-    if (!owner || Date.now() - owner.timestamp <= staleAfterMs || processIsAlive(owner.pid)) return false;
+    if (!owner || Date.now() - owner.timestamp <= staleAfterMs || isProcessAlive(owner.pid)) return false;
 
     // The recovery mutex serializes reclaimers. After this one rename, this
     // process never touches the canonical path again before releasing it.
@@ -177,7 +201,11 @@ async function reclaimDeadLock(
 export async function acquireUploadOperationLock(
   lockPath: string,
   reqPath: string,
+  deps?: UploadOperationLockDeps,
 ): Promise<() => Promise<void>> {
+  const isProcessAlive = deps?.processIsAlive ?? processIsAlive;
+  const timeoutMs = deps?.acquisitionTimeoutMs ?? acquisitionTimeoutMs;
+  const retryMs = deps?.retryEveryMs ?? retryEveryMs;
   const normalizedPath = path.resolve(lockPath);
   const localKey = process.platform === 'win32' ? normalizedPath.toLowerCase() : normalizedPath;
   if (activeLocks.has(localKey)) throw inProgress(reqPath);
@@ -186,7 +214,10 @@ export async function acquireUploadOperationLock(
   try {
     await fs.promises.mkdir(path.dirname(lockPath), { recursive: true });
     const key = crypto.createHash('sha256').update(localKey).digest('hex');
-    const deadline = Date.now() + acquisitionTimeoutMs;
+    const deadline = Date.now() + timeoutMs;
+    // Hoisted: the last real recovery failure must survive across retry
+    // iterations so a later generic EUPLOADINPROGRESS cannot hide it at the deadline.
+    let lastReclaimFailure: (NodeJS.ErrnoException & { code?: string }) | null = null;
     for (;;) {
       const token = `${process.pid}:${crypto.randomUUID()}:${Date.now()}`;
       const candidate = `${lockPath}.${process.pid}.${crypto.randomUUID()}.candidate`;
@@ -234,21 +265,24 @@ export async function acquireUploadOperationLock(
           throw unavailable((readError as Error).message || String(readError));
         }
         const owner = parseOwner(observedToken);
-        if (owner && processIsAlive(owner.pid)) throw inProgress(reqPath);
+        if (owner && isProcessAlive(owner.pid)) throw inProgress(reqPath);
         if (owner && Date.now() - owner.timestamp > staleAfterMs) {
           try {
-            if (await reclaimDeadLock(lockPath, key, reqPath, observedToken)) continue;
+            if (await reclaimDeadLock(lockPath, key, reqPath, observedToken, deps)) continue;
           } catch (reclaimError) {
-            if ((reclaimError as NodeJS.ErrnoException).code !== 'EUPLOADINPROGRESS') throw reclaimError;
+            // Lock-busy family (index-store): a transient recovery failure
+            // (e.g. kernel mutex slow/busy under CI) must not abort the contender
+            // on the first attempt. Keep polling until the deadline, then surface
+            // the last real typed error (EUPLOADLOCKUNAVAILABLE); a later generic
+            // EUPLOADINPROGRESS (mutex busy) must not erase an earlier typed failure.
+            const typed = reclaimError as NodeJS.ErrnoException & { code?: string };
+            if (typed.code !== 'EUPLOADINPROGRESS' || lastReclaimFailure === null) {
+              lastReclaimFailure = typed;
+            }
           }
         }
-        if (Date.now() >= deadline) {
-          throw Object.assign(
-            new Error(`Já existe uma publicação ativa para ${reqPath}; lock preservado por segurança.`),
-            { code: 'EUPLOADINPROGRESS' },
-          );
-        }
-        await sleep(retryEveryMs);
+        if (Date.now() >= deadline) throw deadlineError(lastReclaimFailure, reqPath);
+        await sleep(retryMs);
       }
     }
   } catch (error) {
