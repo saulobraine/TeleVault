@@ -61,7 +61,11 @@ test('PUT: progresso real do envio Telegram renova o idle antes do checkpoint fi
     token: 'token-teste',
     send: async () => ({ ok: true }),
     log: (...args) => bridgeLogs.push(args.join(' ')),
-    idleTimeoutMs: 140,
+    // ponytail: 400ms de idle com frames a cada 90ms (450ms no total) ainda
+    // falha se os frames sumirem. 140ms estourava porque o servidor gasta ~85ms
+    // em setup/cifra antes de chamar storage.uploadFile e o primeiro sleep de
+    // 90ms ainda nao resolveu. Upgrades: ack de atividade no inicio da parte.
+    idleTimeoutMs: 400,
     backstopMs: 5000,
   });
 

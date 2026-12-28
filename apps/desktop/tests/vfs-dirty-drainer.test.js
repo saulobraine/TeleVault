@@ -117,6 +117,7 @@ test('VfsDirtyDrainer envia via MKCOL+PUT para DriveServer loopback, marca Dirty
     maxConcurrent: 2,
     log: () => {},
   });
+  t.after(() => drainer.stop());
 
   // Idempotent double trigger while draining
   const p1 = drainer.trigger();
@@ -246,6 +247,7 @@ test('VfsDirtyDrainer escaneia via worker_threads sem bloquear timer de 10ms na 
     maxConcurrent: 4,
     log: () => {},
   });
+  t.after(() => drainer.stop());
 
   await drainer.trigger();
   assert.equal(uploaded.length, 60);
