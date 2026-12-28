@@ -8,7 +8,7 @@ const path = require('node:path');
 const { PeriodicLocalScanner } = require('../src/cfapi/periodic-scan');
 const { CfApiLifecycle } = require('../src/cfapi/lifecycle');
 const { toCfInSyncState } = require('../src/cfapi/sync-state');
-const { scanDiskEntries, spawnDiskScanWorker } = require('../src/main/cfapi-materialize');
+const { scanDiskEntries } = require('../src/main/cfapi-materialize');
 const { walkDiskRawEntries } = require('../src/main/cfapi-disk-scan-worker');
 const { runBootDiscovery } = require('../src/cfapi/discovery');
 const { SyncJournalStore } = require('../src/cfapi/sync-journal');
@@ -130,7 +130,7 @@ test('periodic scan: candidato usa lifecycle/bridge normal e chega ao upload fak
   await instance.stop();
 });
 
-test('scan worker + sidecar metadata finds new root/subfolder files and lifecycle routes creates to upload queue', async (t) => {
+test('disk walk + sidecar metadata finds new root/subfolder files and lifecycle routes creates to upload queue', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-periodic-worker-')).replace(/\\/g, '/');
   fs.mkdirSync(path.join(root, 'FreshFolder', 'Nested'), { recursive: true });
   fs.writeFileSync(path.join(root, 'root-new.txt'), 'root payload');
@@ -172,12 +172,15 @@ test('scan worker + sidecar metadata finds new root/subfolder files and lifecycl
     scan: async (signal) => scanDiskEntries(root, async (command) => {
       sidecarCommands.push(command);
       return { exists: true, isPlaceholder: false, isDir: false, hydrated: true };
-    }, async () => walkDiskRawEntries(root, {
-      readdirSync: (dir, opts) => fs.readdirSync(dir, opts),
-      statSync: (targetPath) => fs.statSync(targetPath),
-      isCloudFilesDir: () => false,
-      isReparseDir: (_targetPath, item) => typeof item.isSymbolicLink === 'function' && item.isSymbolicLink(),
-    }), signal),
+    }, async (scanRoot, scanSignal) => {
+      if (scanSignal?.aborted) throw new Error('Disk scan aborted');
+      return walkDiskRawEntries(scanRoot, {
+        readdirSync: (dir, opts) => fs.readdirSync(dir, opts),
+        statSync: (targetPath) => fs.statSync(targetPath),
+        isCloudFilesDir: () => false,
+        isReparseDir: (_targetPath, item) => typeof item.isSymbolicLink === 'function' && item.isSymbolicLink(),
+      });
+    }, signal),
     getIndexNode: () => null,
     dispatch: (event) => lifecycle.handlePeriodicEvent(event),
   });
