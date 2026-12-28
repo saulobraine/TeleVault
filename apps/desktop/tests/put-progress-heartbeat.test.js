@@ -30,10 +30,14 @@ async function waitFor(predicate, label, timeoutMs = 5000) {
   throw new Error(`timeout waiting for ${label}`);
 }
 
+async function rmDirWithRetry(dir) {
+  await fsp.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
+
 function makeServer(t, { storage, maxUploads = 1, progressHeartbeatMs, ...extraOptions } = {}) {
   return (async () => {
     const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-put-hb-'));
-    t.after(async () => { await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+    t.after(async () => { await rmDirWithRetry(dir); });
     const index = new IndexStore(path.join(dir, 'indice.json'));
     index.load();
     const logs = [];
@@ -52,16 +56,19 @@ function makeServer(t, { storage, maxUploads = 1, progressHeartbeatMs, ...extraO
     if (progressHeartbeatMs !== undefined) options.progressHeartbeatMs = progressHeartbeatMs;
     const server = new DriveServer(options);
     const port = await server.start(0);
-    t.after(async () => { await server.close().catch(() => {}); });
+    t.after(async () => {
+      try { server._server?.closeAllConnections?.(); } catch {}
+      await server.close().catch(() => {});
+      await waitFor(() => server.active.size === 0, 'server active drain', 2000).catch(() => {});
+    });
     return { server, port, dir, logs };
   })();
 }
 
-function makeRoot(t, dir) {
+function makeRoot(_t, dir) {
   return (async () => {
     const root = path.join(dir, 'root');
     await fsp.mkdir(root, { recursive: true });
-    t.after(async () => { await fsp.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {}); });
     return root;
   })();
 }

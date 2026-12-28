@@ -226,9 +226,13 @@ async function variantCancelBetweenItems() {
     // Mesmo hardening do T2 (ciclo 10:06): se c.txt ja entrou em voo quando o
     // cancel via onUpdate dispara, o cancel cooperativo deixa o item concluir
     // 'done' — liberar o gate ou o job fica preso em 'cancelling' ate 3s.
-    const cStartedV3 = await waitFor(() => harness.started.includes('c.txt'), 500);
-    if (cStartedV3 && harness.gates.has('c.txt')) harness.gates.get('c.txt').resolve();
-    const cInFlightV3 = cStartedV3 && harness.started.includes('c.txt');
+    const cStartedV3 = await waitFor(
+      () => harness.started.includes('c.txt')
+        || TERMINAL_JOB_STATES.has(harness.service.getStatus(jobId)?.state),
+      500,
+    );
+    const cInFlightV3 = harness.started.includes('c.txt');
+    if (cStartedV3 && cInFlightV3 && harness.gates.has('c.txt')) harness.gates.get('c.txt').resolve();
     const snap = await assertCoherent(harness.service, jobId, harness.journal, 'V3');
     assert.ok(cancelSent, 'V3: cancelamento entre itens nunca disparou');
     const byPath = new Map(snap.items.map((item) => [item.path, item.state]));
