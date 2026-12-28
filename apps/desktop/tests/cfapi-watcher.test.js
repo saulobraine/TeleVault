@@ -892,7 +892,9 @@ test('watcher: stop/start discards pending rename halves from the previous sessi
   fs.writeFileSync(path.join(destinationDir, 'reused.txt'), 'new');
   manual.notify(destinationDir, 'reused.txt');
 
-  const deadline = Date.now() + 2000;
+  // A loaded parallel suite can starve the debounce/scan timers past 2s;
+  // the exact ['create'] assertion below is the contract, the ceiling is not.
+  const deadline = Date.now() + 5000;
   while (events.length === 0 && Date.now() < deadline) await sleep(10);
   assert.deepEqual(events.map((event) => event.kind), ['create']);
   assert.equal(events[0].path.replace(/\\/g, '/'), path.join(destinationDir, 'reused.txt').replace(/\\/g, '/'));
@@ -949,6 +951,67 @@ test('watcher: arquivo movido para a raiz durante o scan inicial ainda e create,
   fs.renameSync(source, target);
   manual.notify(root, 'during-scan.txt');
   releaseRootScan();
+
+  const deadline = Date.now() + 5000;
+  while (events.length === 0 && Date.now() < deadline) await sleep(10);
+  assert.deepEqual(events.map((event) => event.kind), ['create']);
+  assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
+});
+
+test('watcher: pre-existing file in subfolder keeps change when raw event precedes the scan seed', async (t) => {
+  const root = tmpRoot();
+  const sub = path.join(root, 'sub');
+  fs.mkdirSync(sub);
+  fs.writeFileSync(path.join(sub, 'stable.txt'), 'same payload');
+  const { events, onEvent } = collect();
+  let releaseSubScan;
+  const subScanGate = new Promise((resolve) => { releaseSubScan = resolve; });
+  const readdir = async (dir, ...rest) => {
+    if (String(dir).replace(/\\/g, '/') === sub) await subScanGate;
+    return fs.promises.readdir(dir, ...rest);
+  };
+  const manual = createManualWatcher(root, onEvent, { debounceMs: 200, readdir });
+  t.after(() => { manual.watcher.stop(); rmrf(root); });
+  manual.watcher.start();
+
+  const readyDeadline = Date.now() + 2000;
+  while (!manual.callbacks.has(sub.replace(/\\/g, '/')) && Date.now() < readyDeadline) await sleep(5);
+  assert.equal(manual.callbacks.has(sub.replace(/\\/g, '/')), true, 'subfolder watcher attached');
+
+  manual.notify(sub, 'stable.txt');
+  releaseSubScan();
+  const deadline = Date.now() + 5000;
+  while (events.length === 0 && Date.now() < deadline) await sleep(10);
+  assert.deepEqual(events.map((event) => event.kind), ['change']);
+});
+
+test('watcher: file moved into subfolder after bootstrap is create even when raw event arrives late', async (t) => {
+  const root = tmpRoot();
+  const sub = path.join(root, 'sub');
+  fs.mkdirSync(sub);
+  const source = externalFile(root, 'late.txt');
+  const { events, onEvent } = collect();
+  let releaseSubScan;
+  const subScanGate = new Promise((resolve) => { releaseSubScan = resolve; });
+  const readdir = async (dir, ...rest) => {
+    if (String(dir).replace(/\\/g, '/') === sub) await subScanGate;
+    return fs.promises.readdir(dir, ...rest);
+  };
+  const manual = createManualWatcher(root, onEvent, { debounceMs: 40, readdir });
+  t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
+  manual.watcher.start();
+
+  const readyDeadline = Date.now() + 2000;
+  while (!manual.callbacks.has(sub.replace(/\\/g, '/')) && Date.now() < readyDeadline) await sleep(5);
+  assert.equal(manual.callbacks.has(sub.replace(/\\/g, '/')), true, 'subfolder watcher attached');
+
+  // The file arrives after the baseline snapshot but before the live scan of
+  // the subfolder lists it: the scan must not seed it as a known file.
+  const target = path.join(sub, 'late.txt');
+  fs.renameSync(source, target);
+  releaseSubScan();
+  await sleep(60);
+  manual.notify(sub, 'late.txt');
 
   const deadline = Date.now() + 5000;
   while (events.length === 0 && Date.now() < deadline) await sleep(10);
@@ -1063,7 +1126,13 @@ test('integração: create do watcher encaminhado à bridge dispara upload do ca
   const target = path.join(root, 'uploaded.txt');
   fs.renameSync(source, target);
   manual.notify(root, 'uploaded.txt');
-  await sleep(60); // wait for the watcher's debounce to emit and dispatch the event
+  // Poll for the dispatched event instead of a fixed 60ms: under load the
+  // debounce + async classify chain outlasts that budget and the bridge is
+  // never invoked before the assertion reads the upload list.
+  // ponytail: 5s ceiling is a generous bound, not a contract; upgrade path is
+  // to inject fake timers/clock if the suite ever gets slower than this.
+  const handledDeadline = Date.now() + 5000;
+  while (handled.length === 0 && Date.now() < handledDeadline) await sleep(10);
   await Promise.all(handled);
 
   assert.deepEqual(uploaded, [target.replace(/\\/g, '/')]);

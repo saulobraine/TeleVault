@@ -267,7 +267,6 @@ export class SyncRootWatcher {
   private readonly _placeholderRetryMs: number;
   private readonly _recentFileEvents = new Map<string, { at: number; mtimeMs: number; size: number }>();
   private readonly _scanRetryTimers = new Map<string, NodeJS.Timeout>();
-  private readonly _baselineSnapshot = new Set<string>();
   private _started = false;
   private _sessionId = 0;
   private _activeReparseProbes = 0;
@@ -334,7 +333,6 @@ export class SyncRootWatcher {
     for (const t of this._arrivalTimers.values()) clearTimeout(t);
     this._arrivalTimers.clear();
     this._pairer.clearPending();
-    this._baselineSnapshot.clear();
     this._recentFileEvents.clear();
     // Waiters have not reserved a slot yet; wake them so stopped scans can drain.
     for (const waiter of this._reparseProbeWaiters.splice(0)) waiter.resolve(false);
@@ -439,10 +437,10 @@ export class SyncRootWatcher {
         if (!this._isSessionActive(sessionId)) return;
         if (stat) await this._emitDiscoveredFile(full, stat, sessionId);
       }
-      // Only entries present in the pre-watch snapshot are baseline. A file
-      // that arrived while the async scan was in flight must stay unknown so
-      // classification reports create instead of change.
-      if (baselined && !this._baselineSnapshot.has(full)) continue;
+      // The pre-watch baseline already seeded every entry that existed when the
+      // watch attached. Skip seeding here so mid-scan arrivals stay unknown and
+      // entries removed or forgotten during the scan are not resurrected.
+      if (baselined) continue;
       this._pairer.seed([full]);
     }
   }
@@ -469,7 +467,6 @@ export class SyncRootWatcher {
       const full = path.posix.join(dir, entry.name);
       const rel = this._rel(full);
       if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) continue;
-      this._baselineSnapshot.add(full);
       this._pairer.seed([full]);
     }
     return true;
