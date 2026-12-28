@@ -128,11 +128,14 @@ test('recuperacao: sequencia transitoria EUPLOADINPROGRESS acima do teto ainda c
   const lockPath = path.join(dir, 'file.lock');
   writeOwnerToken(lockPath, { pid: 900005, timestamp: staleTimestamp() });
   let recoveryCalls = 0;
+  let fakeNow = Date.now();
   const deps = {
     processIsAlive: () => false,
     acquisitionTimeoutMs: 2000,
     retryEveryMs: 5,
     maxRecoveryAttempts: 5,
+    now: () => fakeNow,
+    sleep: async (ms) => { fakeNow += ms; },
     acquireRecoveryMutex: async () => {
       recoveryCalls += 1;
       if (recoveryCalls <= 12) {
