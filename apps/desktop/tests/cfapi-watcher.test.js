@@ -36,6 +36,23 @@ function rmrf(p) {
 /** Deterministic fs.watch substitute; disk operations remain real. */
 function createManualWatcher(root, onEvent, options = {}) {
   const callbacks = new Map();
+  let resolveRootScan = null;
+  let rootScanDone = false;
+  const rootNorm = root.replace(/\\/g, '/');
+  const markRootScanned = (dir) => {
+    if (dir.replace(/\\/g, '/') !== rootNorm) return;
+    rootScanDone = true;
+    const resolve = resolveRootScan;
+    resolveRootScan = null;
+    if (resolve) setImmediate(resolve);
+  };
+  const wrappedReaddir = async (dir, opts) => {
+    try {
+      return await fs.promises.readdir(dir, opts);
+    } finally {
+      markRootScanned(dir);
+    }
+  };
   const watcher = new SyncRootWatcher({
     syncRootPath: root,
     onEvent,
@@ -51,6 +68,7 @@ function createManualWatcher(root, onEvent, options = {}) {
       readdirSync: fs.readdirSync.bind(fs),
       readdir: options.readdir ?? fs.promises.readdir.bind(fs.promises),
       statSync: fs.statSync.bind(fs),
+      readdir: wrappedReaddir,
     },
     ...options,
   });
@@ -60,6 +78,19 @@ function createManualWatcher(root, onEvent, options = {}) {
       const callback = callbacks.get(dir.replace(/\\/g, '/'));
       assert.ok(callback, `no watcher attached to ${dir}`);
       callback(eventType, name);
+    },
+    async waitForRootScan(timeoutMs = 2000) {
+      if (rootScanDone) return;
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          resolveRootScan = null;
+          reject(new Error(`timeout waiting for initial scan of ${root}`));
+        }, timeoutMs);
+        resolveRootScan = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
     },
     callbacks,
   };
@@ -907,6 +938,7 @@ test('watcher: arquivo movido de fora para a raiz chega como create sem exigir r
   const manual = createManualWatcher(root, onEvent);
   t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
   manual.watcher.start();
+  await manual.waitForRootScan();
 
   const target = path.join(root, 'root.txt');
   fs.renameSync(source, target);
@@ -1057,6 +1089,7 @@ test('watcher: mover uma árvore externa descobre arquivos aninhados como create
   const manual = createManualWatcher(root, onEvent);
   t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(sourceDir); });
   manual.watcher.start();
+  await manual.waitForRootScan();
 
   const targetDir = path.join(root, 'Imported');
   fs.renameSync(sourceDir, targetDir);
@@ -1087,6 +1120,7 @@ test('watcher: notificações repetidas e anteriores à conclusão do move ainda
   const manual = createManualWatcher(root, onEvent);
   t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
   manual.watcher.start();
+  await manual.waitForRootScan();
 
   // Simula notification-before-rename seguida por outra notificação (com tipo
   // diferente) depois que o arquivo já está visível no destino.

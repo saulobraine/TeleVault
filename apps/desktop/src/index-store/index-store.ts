@@ -74,7 +74,10 @@ export class IndexLockBusyError extends Error {
   }
 }
 
-const DEFAULT_LOCK_TIMEOUT_MS = 100;
+// 100ms caused direct saveNow() callers (CLI / multi-process writers) to hit
+// index-lock-busy under Windows NTFS/AV contention; sleepAsync keeps the loop
+// alive during the wait while staying well below DEFAULT_LOCK_STALE_MS (30s).
+const DEFAULT_LOCK_TIMEOUT_MS = 2000;
 const DEFAULT_LOCK_RETRY_INTERVAL_MS = 25;
 const DEFAULT_LOCK_STALE_MS = 30000;
 /** P2(2): timer-driven lock-busy reschedules stop after this many attempts;
