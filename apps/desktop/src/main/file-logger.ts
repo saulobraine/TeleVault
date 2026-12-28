@@ -249,7 +249,9 @@ export class FileLogger {
   private _pruneDiagnosticCount(): void {
     const entries: Array<{ name: string; mtimeMs: number }> = [];
     for (const name of fs.readdirSync(this._dir)) {
-      if (!name.endsWith('.log') || !isArchivedDiagnosticName(name)) continue;
+      // Keep televault-startup-diagnostics-* governed by retentionDays only so
+      // startup sweep tests/contracts up to -100 suffixes are never truncated.
+      if (!name.endsWith('.log') || !isCountCappedDiagnosticName(name)) continue;
       try {
         entries.push({ name, mtimeMs: fs.statSync(path.join(this._dir, name)).mtimeMs });
       } catch {
@@ -284,4 +286,8 @@ export class FileLogger {
 
 function isArchivedDiagnosticName(name: string): boolean {
   return name.startsWith('startup-lock-') || name.startsWith('startup-diagnostics-') || name.startsWith('televault-startup-diagnostics-');
+}
+
+function isCountCappedDiagnosticName(name: string): boolean {
+  return name.startsWith('startup-lock-') || name.startsWith('startup-diagnostics-');
 }

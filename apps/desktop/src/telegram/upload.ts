@@ -434,8 +434,9 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
           }
           const activePool = lease?.pool ?? lease?.bot?.pool ?? owner?.pool;
           const gatePausedMs = typeof activePool?.pausedRemainingMs === 'function' ? activePool.pausedRemainingMs() : 0;
-          const retrySleepMs = Math.max(500, Math.min(gatePausedMs, 60_000));
-          this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${Math.max(1, err.seconds || 5)}s decisao=retry backoff ${Math.round(retrySleepMs)}ms ${crus}`);
+          const canRotateImmediately = !owner && typeof botPool.selectBot === 'function' && botPool.selectBot().id !== botId;
+          const retrySleepMs = canRotateImmediately ? 500 : Math.max(500, Math.min(gatePausedMs, 60_000));
+          this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${Math.max(1, err.seconds || 5)}s decisao=retry${canRotateImmediately ? '-rotate' : ''} backoff ${Math.round(retrySleepMs)}ms ${crus}`);
           releaseCurrentLease();
           await sleepCancelable(retrySleepMs, isCancelled);
           continue;
