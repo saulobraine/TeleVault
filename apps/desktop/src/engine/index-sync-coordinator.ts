@@ -886,8 +886,8 @@ function buildMergeConflictReviewItems(
     path: conflict.path,
     kind: 'meta',
     type: conflict.type,
-    local: { present: conflict.local !== null && conflict.local !== undefined },
-    remote: { present: conflict.remote !== null && conflict.remote !== undefined },
+    local: { present: conflict.localPresent },
+    remote: { present: conflict.remotePresent },
   }));
   return [...nodeItems, ...metaItems].sort((left, right) => keyOf(left.path).localeCompare(keyOf(right.path)));
 }
