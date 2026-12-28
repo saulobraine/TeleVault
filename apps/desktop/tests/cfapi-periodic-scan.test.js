@@ -9,6 +9,7 @@ const { PeriodicLocalScanner } = require('../src/cfapi/periodic-scan');
 const { CfApiLifecycle } = require('../src/cfapi/lifecycle');
 const { toCfInSyncState } = require('../src/cfapi/sync-state');
 const { scanDiskEntries, spawnDiskScanWorker } = require('../src/main/cfapi-materialize');
+const { walkDiskRawEntries } = require('../src/main/cfapi-disk-scan-worker');
 const { runBootDiscovery } = require('../src/cfapi/discovery');
 const { SyncJournalStore } = require('../src/cfapi/sync-journal');
 
@@ -163,10 +164,20 @@ test('scan worker + sidecar metadata finds new root/subfolder files and lifecycl
   lifecycle.start();
   const { instance } = scanner({
     syncRootPath: root,
+    // Flake CI (familia 77dc8e0): o worker real consulta fsutil por diretorio
+    // (hasCloudFilesReparsePoint, timeout 1000ms) e em timeout fail-closa como
+    // reparse point, pulando a recursao em FreshFolder -> nested-new.txt some.
+    // Aqui o walker real roda na thread atual com fsOps deterministico (sem
+    // fsutil), preservando o disco real e as assercoes de descoberta.
     scan: async (signal) => scanDiskEntries(root, async (command) => {
       sidecarCommands.push(command);
       return { exists: true, isPlaceholder: false, isDir: false, hydrated: true };
-    }, spawnDiskScanWorker, signal),
+    }, async () => walkDiskRawEntries(root, {
+      readdirSync: (dir, opts) => fs.readdirSync(dir, opts),
+      statSync: (targetPath) => fs.statSync(targetPath),
+      isCloudFilesDir: () => false,
+      isReparseDir: (_targetPath, item) => typeof item.isSymbolicLink === 'function' && item.isSymbolicLink(),
+    }), signal),
     getIndexNode: () => null,
     dispatch: (event) => lifecycle.handlePeriodicEvent(event),
   });
