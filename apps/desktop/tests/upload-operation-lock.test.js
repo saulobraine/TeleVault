@@ -91,6 +91,35 @@ test('recuperacao: falha permanente surface EUPLOADLOCKUNAVAILABLE tipado so no 
   assert.equal(fs.existsSync(lockPath), true, 'lock preservado por seguranca');
 });
 
+test('recuperacao: falha permanente aplica backoff progressivo e teto de tentativas', async (t) => {
+  const dir = makeLockDir(t);
+  const lockPath = path.join(dir, 'file.lock');
+  writeOwnerToken(lockPath, { pid: 900004, timestamp: staleTimestamp() });
+  let recoveryCalls = 0;
+  const waits = [];
+  const deps = {
+    processIsAlive: () => false,
+    acquisitionTimeoutMs: 300,
+    retryEveryMs: 10,
+    maxRecoveryAttempts: 5,
+    sleep: async (durationMs) => {
+      waits.push(durationMs);
+      await new Promise((resolve) => setTimeout(resolve, durationMs));
+    },
+    acquireRecoveryMutex: async () => {
+      recoveryCalls += 1;
+      throw Object.assign(new Error('falha permanente de recuperacao'), { code: 'EUPLOADLOCKUNAVAILABLE' });
+    },
+  };
+
+  await assert.rejects(
+    acquireUploadOperationLock(lockPath, '/backoff.bin', deps),
+    (error) => error && error.code === 'EUPLOADLOCKUNAVAILABLE',
+  );
+  assert.equal(recoveryCalls, 5, `teto de tentativas deve parar em 5; chamadas=${recoveryCalls}`);
+  assert.deepEqual(waits, [10, 20, 40, 80], `backoff progressivo esperado; esperas=${JSON.stringify(waits)}`);
+});
+
 test('recuperacao: erro tipado sobrevive quando iteracao posterior devolve EUPLOADINPROGRESS', async (t) => {
   const dir = makeLockDir(t);
   const lockPath = path.join(dir, 'file.lock');

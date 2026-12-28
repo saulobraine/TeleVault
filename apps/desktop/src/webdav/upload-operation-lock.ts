@@ -7,9 +7,18 @@ const activeLocks = new Set<string>();
 const staleAfterMs = 1000;
 const retryEveryMs = 25;
 const acquisitionTimeoutMs = 5000;
+const maxRecoveryAttempts = 8;
+const retryBackoffFactor = 2;
 
 function sleep(durationMs: number): Promise<void> {
   return new Promise((resolve) => { setTimeout(resolve, durationMs); });
+}
+
+/** Progressive backoff for consecutive recovery failures (attempt 1 => base). */
+function recoveryDelay(baseMs: number, attempts: number): number {
+  if (attempts <= 0) return baseMs;
+  const scaled = baseMs * Math.pow(retryBackoffFactor, attempts - 1);
+  return Math.max(baseMs, Math.floor(scaled));
 }
 
 function inProgress(reqPath: string): Error {
@@ -143,6 +152,8 @@ export interface UploadOperationLockDeps {
   processIsAlive?: (pid: number) => boolean;
   acquisitionTimeoutMs?: number;
   retryEveryMs?: number;
+  maxRecoveryAttempts?: number;
+  sleep?: (durationMs: number) => Promise<void>;
 }
 
 /**
@@ -206,6 +217,8 @@ export async function acquireUploadOperationLock(
   const isProcessAlive = deps?.processIsAlive ?? processIsAlive;
   const timeoutMs = deps?.acquisitionTimeoutMs ?? acquisitionTimeoutMs;
   const retryMs = deps?.retryEveryMs ?? retryEveryMs;
+  const attemptCap = deps?.maxRecoveryAttempts ?? maxRecoveryAttempts;
+  const wait = deps?.sleep ?? sleep;
   const normalizedPath = path.resolve(lockPath);
   const localKey = process.platform === 'win32' ? normalizedPath.toLowerCase() : normalizedPath;
   if (activeLocks.has(localKey)) throw inProgress(reqPath);
@@ -218,6 +231,7 @@ export async function acquireUploadOperationLock(
     // Hoisted: the last real recovery failure must survive across retry
     // iterations so a later generic EUPLOADINPROGRESS cannot hide it at the deadline.
     let lastReclaimFailure: (NodeJS.ErrnoException & { code?: string }) | null = null;
+    let recoveryAttempts = 0;
     for (;;) {
       const token = `${process.pid}:${crypto.randomUUID()}:${Date.now()}`;
       const candidate = `${lockPath}.${process.pid}.${crypto.randomUUID()}.candidate`;
@@ -272,17 +286,20 @@ export async function acquireUploadOperationLock(
           } catch (reclaimError) {
             // Lock-busy family (index-store): a transient recovery failure
             // (e.g. kernel mutex slow/busy under CI) must not abort the contender
-            // on the first attempt. Keep polling until the deadline, then surface
-            // the last real typed error (EUPLOADLOCKUNAVAILABLE); a later generic
-            // EUPLOADINPROGRESS (mutex busy) must not erase an earlier typed failure.
+            // on the first attempt. Retry with progressive backoff up to the
+            // attempt cap / deadline, then surface the last real typed error
+            // (EUPLOADLOCKUNAVAILABLE); a later generic EUPLOADINPROGRESS (mutex
+            // busy) must not erase an earlier typed failure.
+            recoveryAttempts += 1;
             const typed = reclaimError as NodeJS.ErrnoException & { code?: string };
             if (typed.code !== 'EUPLOADINPROGRESS' || lastReclaimFailure === null) {
               lastReclaimFailure = typed;
             }
           }
         }
+        if (recoveryAttempts >= attemptCap) throw deadlineError(lastReclaimFailure, reqPath);
         if (Date.now() >= deadline) throw deadlineError(lastReclaimFailure, reqPath);
-        await sleep(retryMs);
+        await wait(recoveryDelay(retryMs, recoveryAttempts));
       }
     }
   } catch (error) {
