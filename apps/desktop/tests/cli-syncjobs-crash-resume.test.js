@@ -194,12 +194,30 @@ function loadJournalPaths(workdir) {
   return store.list().map((entryInfo) => entryInfo.path).sort();
 }
 
+// ponytail: no Windows o rm recursivo falha com ENOTEMPTY/EPERM/EBUSY enquanto a
+// instancia abandonada ainda escreve no diretorio. 5 tentativas com backoff
+// curto cobrem a janela de encerramento sem mascarar outro erro.
+// Caminho de upgrade: aguardar a quiescencia da instancia abandonada antes do rm.
+function isTransientRemoveError(error) {
+  return Boolean(error) && ['ENOTEMPTY', 'EPERM', 'EBUSY'].includes(error.code);
+}
+
+async function removeWorkdir(dir, attempt) {
+  try {
+    await fs.promises.rm(dir, { recursive: true, force: true });
+  } catch (error) {
+    if (attempt >= 5 || !isTransientRemoveError(error)) throw error;
+    await delay(25 * attempt);
+    await removeWorkdir(dir, attempt + 1);
+  }
+}
+
 async function withCrashWorkdir(fn) {
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'tv-crash-resume-'));
   try {
     return await fn(dir);
   } finally {
-    await fs.promises.rm(dir, { recursive: true, force: true });
+    await removeWorkdir(dir, 1);
   }
 }
 for (const crashAfterDone of [0, 5, 11]) {
