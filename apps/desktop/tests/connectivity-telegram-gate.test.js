@@ -74,3 +74,28 @@ test('Telegram reader applies bounded network backoff and then waits for the con
   release();
   await pending;
 });
+
+test('TelegramStorage propagates isCancelled into the connectivity gate for uploadFile, _getChunk and _handleChunkError', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-tg-conn-cancel-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const filePath = path.join(dir, 'item.bin');
+  fs.writeFileSync(filePath, Buffer.from('abc'));
+  const tg = new TelegramStorage({ apiId: 1, apiHash: 'test', log() {} });
+  const received = [];
+  const cancelToken = Object.assign(() => false, { onCancel: () => () => {} });
+  tg.setConnectivityGate(async (isCancelled) => { received.push(isCancelled); });
+  const owner = { id: 'primary', name: 'Principal', isPrimary: true, client: {}, pool: { laneCount: 1 } };
+  tg._botPoolFor = () => ({ acquireEntry: async () => owner, releaseEntry() {}, acquirePrimaryEntry: () => owner });
+  tg._tryParallelUpload = async () => ({ id: 'h', size: 3 });
+  tg._sendMedia = async () => ({ id: 9 });
+  tg._getMessage = async () => ({});
+  tg._fileLocation = () => ({ dcId: 2, loc: {} });
+  tg._downloadLimiterFor = () => ({ run: (fn) => fn(), byteBucket: { consume: async () => {} }, notifySuccess() {}, notifyFlood() {} });
+  tg.client = { getSender: async () => ({}), invokeWithSender: async () => ({ bytes: Buffer.from('ok') }) };
+
+  await tg.uploadFile(filePath, 'item.bin', '', undefined, undefined, cancelToken);
+  await tg._getChunk({ msgId: 1 }, 0, { dcId: 2 }, cancelToken);
+  await tg._handleChunkError(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }), 0, {}, cancelToken);
+  assert.ok(received.length >= 4);
+  for (const token of received) assert.equal(token, cancelToken);
+});

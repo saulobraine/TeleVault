@@ -133,3 +133,30 @@ test('Engine.state exposes connectivity diagnostics for the renderer and support
   assert.equal(engine.state().connectivity.endpoints, null);
   engine.stopConnectivityMonitor();
 });
+
+test('shutdownEngine stops connectivity monitor only after backupNow finishes and logs backup errors', async () => {
+  const { shutdownEngine } = require('../src/engine/engine-mount');
+  const events = [];
+  const logs = [];
+  const engine = {
+    vfsDrainer: { stop: () => events.push('vfs-stop') },
+    _pararTimers: () => events.push('timers-stop'),
+    miniaturas: { parar: () => events.push('thumbs-stop') },
+    _mountPromise: null,
+    _nativeMount: null,
+    mounter: { unmount: async () => events.push('unmount') },
+    index: { revision: () => 3, saveNow: () => events.push('save'), flushSave: async () => events.push('flush') },
+    _backupTimer: setTimeout(() => {}, 60_000),
+    _backupDeadlineTimer: null,
+    _backupPendingSince: Date.now(),
+    backupNow: async () => { events.push('backup-now'); throw new Error('backup-boom'); },
+    stopConnectivityMonitor: () => events.push('monitor-stop'),
+    server: null,
+    status: 'conectado',
+    vaultManager: { clearKeys: () => events.push('clear-keys') },
+    log: (...args) => logs.push(args.join(' ')),
+  };
+  await shutdownEngine(engine);
+  assert.ok(events.indexOf('backup-now') < events.indexOf('monitor-stop'), 'backupNow must run before monitor stops');
+  assert.ok(logs.some((line) => line.includes('backup-boom')), 'shutdown backup error must be logged');
+});

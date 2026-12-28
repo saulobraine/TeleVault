@@ -230,24 +230,37 @@ export async function unmountDrive(engine: Engine): Promise<void> {
 }
 
 export async function shutdownEngine(engine: Engine): Promise<void> {
-  engine.stopConnectivityMonitor();
   engine.vfsDrainer.stop();
   engine._pararTimers();
   engine.miniaturas.parar();
-  if (engine._mountPromise) await engine._mountPromise.catch(() => {});
-  await engine._nativeMount?.stop().catch(() => {});
-  await engine.mounter.unmount().catch(() => {});
-  if (engine.index.revision() && engine._backupTimer) {
-    clearTimeout(engine._backupTimer);
-    engine._backupTimer = null;
-    if (engine._backupDeadlineTimer) {
-      clearTimeout(engine._backupDeadlineTimer);
-      engine._backupDeadlineTimer = null;
+  if (engine._mountPromise) await engine._mountPromise.catch((err) => {
+    engine.log('Aguardando montagem no shutdown falhou:', err instanceof Error ? err.message : String(err));
+  });
+  await engine._nativeMount?.stop().catch((err) => {
+    engine.log('Parada do mount nativo no shutdown falhou:', err instanceof Error ? err.message : String(err));
+  });
+  await engine.mounter.unmount().catch((err) => {
+    engine.log('Desmontagem no shutdown falhou:', err instanceof Error ? err.message : String(err));
+  });
+  try {
+    if (engine.index.revision() && engine._backupTimer) {
+      clearTimeout(engine._backupTimer);
+      engine._backupTimer = null;
+      if (engine._backupDeadlineTimer) {
+        clearTimeout(engine._backupDeadlineTimer);
+        engine._backupDeadlineTimer = null;
+      }
+      engine._backupPendingSince = null;
+      await engine.backupNow().catch((err) => {
+        engine.log('Backup final no shutdown falhou:', err instanceof Error ? err.message : String(err));
+      });
     }
-    engine._backupPendingSince = null;
-    await engine.backupNow().catch(() => {});
+  } finally {
+    engine.stopConnectivityMonitor();
   }
-  try { engine.index.saveNow(); await engine.index.flushSave(); } catch {}
+  try { engine.index.saveNow(); await engine.index.flushSave(); } catch (err) {
+    engine.log('Flush do índice no shutdown falhou:', err instanceof Error ? err.message : String(err));
+  }
   if (engine.server) { await engine.server.close(); engine.server = null; }
   if (engine.status === 'montado') engine.status = 'conectado';
   engine.vaultManager.clearKeys();

@@ -268,3 +268,111 @@ test('reconciliação também usa o índice durável quando checkpoint WebDAV j�
   assert.deepEqual(result, { inspected: 1, acknowledged: 1, unmatched: 0, failed: 0, invalidOperation: 0, ambiguousEvidence: 0, missingEvidence: 0 });
   assert.deepEqual(removed, ['file-indexed:part:2']);
 });
+
+test('journal rejects invalid randomIds, non-finite updatedAt, and conflicting msgId reconfirmation', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-publication-validation-'));
+  try {
+    const journal = new UploadPublicationJournal(dir);
+    for (const badId of ['0', '-5', 'abc', (1n << 63n).toString()]) {
+      await assert.rejects(() => journal.prepare(`bad-${badId}`, 'primary', badId), /randomId/);
+    }
+    const key = crypto.createHash('sha256').update('bad-updated-at', 'utf8').digest('hex');
+    await fs.writeFile(path.join(dir, `${key}.publication.json`), JSON.stringify({
+      v: 1, operationId: 'bad-updated-at', randomId: '42', ownerId: 'primary',
+      ownerFingerprint: 'a'.repeat(64), peerFingerprint: 'b'.repeat(64), state: 'pending', updatedAt: null,
+    }));
+    await assert.rejects(() => journal.load('bad-updated-at'), /inválido/);
+
+    const pending = await journal.prepare('reconfirm-op', 'primary', '77');
+    const confirmed = await journal.confirm(pending, 101);
+    const same = await journal.confirm(confirmed, 101);
+    assert.equal(same.msgId, 101);
+    await assert.rejects(() => journal.confirm(pending, 202), /msgId diferente/);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('uploadFile generates positive 63-bit randomId, tolerates ::dckeys rotation, rejects mismatched randomId, and updates partCheckpoint on bot fallback', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-publication-fallback-'));
+  try {
+    const filePath = path.join(dir, 'big.bin');
+    await fs.writeFile(filePath, Buffer.alloc(16, 1));
+    const journalDir = path.join(dir, 'journal');
+    const journal = new UploadPublicationJournal(journalDir);
+    const { TelegramStorage } = require('../src/telegram');
+    const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {}, publicationJournalDir: journalDir });
+    storage.client = { session: { dcId: 2, save: () => 'primary-base::dckeys:rotated-1' } };
+    const peerFingerprint = crypto.createHash('sha256').update('className=|channelId=|chatId=|userId=|accessHash=', 'utf8').digest('hex');
+    const ownerFingerprint = crypto.createHash('sha256').update('primary:primary:primary-base', 'utf8').digest('hex');
+    await journal.prepare('dckeys-op', 'primary', '555', ownerFingerprint, peerFingerprint);
+    const primaryOwner = { id: 'primary', name: 'Principal', isPrimary: true, client: { session: { dcId: 2 } }, pool: { laneCount: 1 } };
+    storage._botPoolFor = () => ({
+      acquireEntry: async () => primaryOwner,
+      releaseEntry: () => {},
+      primaryEntry: () => primaryOwner,
+      acquirePrimaryEntry: () => primaryOwner,
+      disableBot: () => {},
+    });
+    storage._tryParallelUpload = async () => ({ id: 'primary-file-id', size: 16 });
+    storage._sendMedia = async () => ({ id: 888 });
+    await assert.rejects(
+      () => storage.uploadFile(filePath, 'big.bin', '', undefined, undefined, undefined, undefined, '999', undefined, undefined, undefined, 'dckeys-op'),
+      /randomId explícito diverge/,
+    );
+    const dckeysRes = await storage.uploadFile(filePath, 'big.bin', '', undefined, undefined, undefined, undefined, '555', undefined, undefined, undefined, 'dckeys-op');
+    assert.deepEqual(dckeysRes, { msgId: 888, size: 16 });
+
+    const removedCheckpoints = [];
+    storage._partCheckpointStore = {
+      shouldTrack: () => true,
+      remove: async (fileId, ownerId, dcId) => { removedCheckpoints.push({ fileId, ownerId, dcId }); },
+    };
+    const botOwner = { id: 'bot-1', name: 'Bot 1', token: 'tok', isPrimary: false, client: { session: { dcId: 4 } }, pool: { laneCount: 1 } };
+    storage._botSessionManagerFor = () => ({ getOrCreateSession: async () => ({}), resolvePeerForBot: async () => ({}) });
+    storage._botPoolFor = () => ({
+      acquireEntry: async () => botOwner,
+      releaseEntry: () => {},
+      primaryEntry: () => primaryOwner,
+      acquirePrimaryEntry: () => primaryOwner,
+      disableBot: () => {},
+    });
+    let parallelCalls = 0;
+    storage._tryParallelUpload = async (_lp, _sz, _n, _op, _st, _ic, _wip, owner) => {
+      parallelCalls += 1;
+      return { id: owner.isPrimary ? 'primary-handle' : 'bot-handle', size: 16 };
+    };
+    let sendCalls = 0;
+    let recordedRandomId = null;
+    storage._sendMedia = async (_peer, _handle, _cap, _ic, _wip, owner, _op, randomId) => {
+      sendCalls += 1;
+      recordedRandomId = randomId;
+      if (!owner.isPrimary) throw Object.assign(new Error('CHAT_ADMIN_REQUIRED'), { errorMessage: 'CHAT_ADMIN_REQUIRED' });
+      return { id: 901 };
+    };
+    const fallbackRes = await storage.uploadFile(filePath, 'big.bin', '', undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'fallback-op');
+    assert.equal(fallbackRes.msgId, 901);
+    assert.equal(parallelCalls, 2);
+    assert.equal(sendCalls, 2);
+    assert.match(recordedRandomId, /^[1-9][0-9]*$/);
+    assert.ok(BigInt(recordedRandomId) < (1n << 63n));
+    assert.deepEqual(removedCheckpoints, [{ fileId: 'bot-handle', ownerId: 'bot-1', dcId: 4 }]);
+    const stored = await journal.load('fallback-op');
+    assert.equal(stored.ownerId, 'primary');
+    assert.deepEqual(stored.partCheckpoint, { fileId: 'primary-handle', ownerId: 'primary', dcId: 2 });
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('reconciliação usa partIndex explícito quando array de partes não é denso', async () => {
+  const removed = [];
+  const result = await reconcileConfirmedPublications({
+    listConfirmedPublications: async () => [{ operationId: 'file-sparse:part:3', msgId: 404 }],
+    completePublication: async (id) => { removed.push(id); },
+  }, [], [
+    { type: 'file', fileId: 'file-sparse', parts: [{ partIndex: 3, msgId: 404 }] },
+  ]);
+  assert.equal(result.acknowledged, 1);
+  assert.deepEqual(removed, ['file-sparse:part:3']);
+});

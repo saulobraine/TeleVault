@@ -9,15 +9,16 @@ import * as cryptoMod from '../crypto';
 import type { IndexJson } from '../index-store';
 import { TelegramStorage } from './storage';
 import type { TgMessage, FindIndexResult } from './protocol';
+import type { IsCancelledFn } from '../webdav/types';
 import { ENC_INDEX_FILE_NAME, INDEX_FILE_NAME, CHANNEL_MARK, parseKdfTag } from './protocol';
 
 declare module './storage' {
   interface TelegramStorage {
-    _waitForConnectivity?: () => Promise<void>;
+    _waitForConnectivity?: (isCancelled?: IsCancelledFn) => Promise<void>;
     _uploadAndPinIndex(filePath: string, fileName: string, caption: string, oldMsgId?: number | null, operationId?: string): Promise<number>;
     backupIndex(json: IndexJson, tmpDir: string, masterKey?: Buffer | null, oldMsgId?: number | null): Promise<number>;
     _findLatestIndexMessage(): Promise<TgMessage | null>;
-    findLatestIndex(knownMsgId?: number | null, masterKey?: Buffer | null): Promise<FindIndexResult | null>;
+    findLatestIndex(knownMsgId?: number | null, masterKey?: Buffer | null, isCancelled?: IsCancelledFn): Promise<FindIndexResult | null>;
   }
 }
 
@@ -45,7 +46,9 @@ TelegramStorage.prototype._uploadAndPinIndex = async function (this: TelegramSto
     // one only after the new index is uploaded and pinned.
     if (oldMsgId && oldMsgId !== msgId) await this.deleteMessages([oldMsgId]).catch(() => {});
     if (this._publicationJournal && typeof this.completePublication === 'function') {
-      await this.completePublication(stableOperationId).catch(() => {});
+      await this.completePublication(stableOperationId).catch((error: unknown) => {
+        this.log(`[index-backup] completePublication pendente operationId=${stableOperationId} erro=${error instanceof Error ? error.message : String(error)}`);
+      });
     }
     return msgId;
   } finally {
@@ -96,7 +99,7 @@ TelegramStorage.prototype._findLatestIndexMessage = async function (this: Telegr
   return best;
 };
 
-TelegramStorage.prototype.findLatestIndex = async function (this: TelegramStorage, knownMsgId?: number | null, masterKey?: Buffer | null): Promise<FindIndexResult | null> {
+TelegramStorage.prototype.findLatestIndex = async function (this: TelegramStorage, knownMsgId?: number | null, masterKey?: Buffer | null, isCancelled?: IsCancelledFn): Promise<FindIndexResult | null> {
   const best = await this._findLatestIndexMessage();
   if (!best) return null;
   if (knownMsgId && best.id === knownMsgId) return { msgId: best.id, same: true };
@@ -105,7 +108,7 @@ TelegramStorage.prototype.findLatestIndex = async function (this: TelegramStorag
   // once; if the payload is still unreadable, return null so callers degrade
   // gracefully (ambiguous / false) instead of throwing every sync cycle.
   for (let attempt = 0; attempt < 2; attempt++) {
-    await this._waitForConnectivity?.();
+    await this._waitForConnectivity?.(isCancelled);
     const buf = Buffer.from(await this.client.downloadMedia(best, {}));
     if (cryptoMod.isEncryptedIndexPayload(buf)) {
       if (!masterKey) return { msgId: best.id, locked: true, rawBuf: buf, kdf };

@@ -15,7 +15,7 @@ export interface PublicationReconciliationStorage {
   completePublication(publicationId: string): Promise<void>;
 }
 
-type IndexNodeEvidence = { fileId?: string; parts?: ReadonlyArray<{ msgId: number }> };
+type IndexNodeEvidence = { fileId?: string; parts?: ReadonlyArray<{ msgId: number; partIndex?: number }> };
 
 function parsePartOperationId(operationId: string): { fileId: string; partIndex: number } | null {
   const match = /^(.*):part:(\d+)$/.exec(operationId);
@@ -75,9 +75,10 @@ async function reconcileOnePublication(
     checkpoint.fileId === fileId
     && checkpoint.parts.some((part) => part.partIndex === partIndex && part.msgId === publication.msgId),
   );
-  const indexMatches = indexNodes.filter((node) =>
-    node.fileId === fileId && node.parts?.[partIndex]?.msgId === publication.msgId,
-  );
+  const indexMatches = indexNodes.filter((node) => {
+    if (node.fileId !== fileId || !Array.isArray(node.parts)) return false;
+    return node.parts.some((part, index) => (part.partIndex ?? index) === partIndex && part.msgId === publication.msgId);
+  });
   if (checkpointMatches.length > 1 || indexMatches.length > 1) {
     result.unmatched++;
     result.ambiguousEvidence++;

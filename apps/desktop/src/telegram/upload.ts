@@ -16,6 +16,7 @@ import { computeFileHandleSha256 } from './upload-part-checkpoint';
 import type { PartCheckpointTracker } from './upload-part-checkpoint';
 import type { PublicationRecord, UploadPublicationJournal } from './upload-publication-journal';
 import type { TgMessage, UploadStats, UploadState, UploadCtx, ChatRef } from './protocol';
+import type { IsCancelledFn } from '../webdav/types';
 import {
   UPLOAD_PART_SIZE,
   UPLOAD_MAX_PARTS,
@@ -64,19 +65,44 @@ function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
+function generatePositiveRandomId(): string {
+  const bytes = Buffer.from(generateRandomBytes(8));
+  bytes[0] &= 0x7f;
+  const value = BigInt(`0x${bytes.toString('hex')}`);
+  return (value === 0n ? 1n : value).toString();
+}
+
+function primarySessionIdentity(rawSession: string): string {
+  // PersistentDcSession appends `::dckeys:...` as secondary media DC keys are negotiated;
+  // strip it so same-account media DC caching does not look like an account swap.
+  const marker = rawSession.indexOf('::dckeys:');
+  return marker >= 0 ? rawSession.slice(0, marker) : rawSession;
+}
+
 function publicationOwnerFingerprint(storage: TelegramStorage, owner: BotPoolEntry): string {
+  const rawSession = storage.client.session?.save?.() ?? 'session-unavailable';
   const identity = owner.token
     ? `bot:${owner.id}:${owner.token}`
-    : `primary:${owner.id}:${storage.client.session?.save?.() ?? 'session-unavailable'}`;
+    : `primary:${owner.id}:${primarySessionIdentity(String(rawSession))}`;
   return sha256Hex(identity);
 }
 
 function publicationPeerFingerprint(peer: unknown): string {
   const value = peer && typeof peer === 'object' ? peer as Record<string, unknown> : {};
   const identity = ['className', 'channelId', 'chatId', 'userId', 'accessHash']
-    .map((key) => `${key}=${value[key] === undefined ? '' : String(value[key])}`)
+    .map((key) => `${key}=${value[key] === undefined || value[key] === null ? '' : String(value[key]).trim()}`)
     .join('|');
   return sha256Hex(identity);
+}
+
+function samePartCheckpointRef(
+  current: PublicationRecord['partCheckpoint'],
+  next: NonNullable<PublicationRecord['partCheckpoint']>,
+): boolean {
+  return Boolean(current)
+    && current!.fileId === next.fileId
+    && current!.ownerId === next.ownerId
+    && current!.dcId === next.dcId;
 }
 
 async function resolveUploadOwnerAndPublication(
@@ -93,6 +119,9 @@ async function resolveUploadOwnerAndPublication(
   if (existing && existing.peerFingerprint !== peerFingerprint) {
     throw new Error(`Destino Telegram mudou desde a publicação anterior; recuperação bloqueada: ${publicationId}`);
   }
+  if (existing && randomId !== undefined && randomId !== existing.randomId) {
+    throw new Error(`randomId explícito diverge do journal de publicação (${randomId} !== ${existing.randomId}): ${publicationId}`);
+  }
   if (existing?.state === 'confirmed' && existing.msgId) {
     return { confirmedMsgId: existing.msgId };
   }
@@ -106,7 +135,7 @@ async function resolveUploadOwnerAndPublication(
     }
     return { botPool, owner, publication: existing };
   }
-  const initialRandomId = randomId ?? readBigIntFromBuffer(generateRandomBytes(8), true, true).toString();
+  const initialRandomId = randomId ?? generatePositiveRandomId();
   try {
     const publication = await journal.prepare(
       publicationId,
@@ -115,6 +144,10 @@ async function resolveUploadOwnerAndPublication(
       publicationOwnerFingerprint(storage, owner),
       peerFingerprint,
     );
+    if (randomId !== undefined && publication.randomId !== randomId) {
+      botPool.releaseEntry(owner);
+      throw new Error(`randomId explícito diverge do journal de publicação (${randomId} !== ${publication.randomId}): ${publicationId}`);
+    }
     if (publication.ownerId !== owner.id) {
       botPool.releaseEntry(owner);
       owner = await raceCancel(botPool.acquireEntry(publication.ownerId, isCancelled), isCancelled);
@@ -147,8 +180,8 @@ declare module './storage' {
     _mediaPoolFor(): MediaDcConnectionPool;
     _botSessionManagerFor(): BotSessionManager;
     _botPoolFor(): BotPool;
-    _waitForConnectivity?: () => Promise<void>;
-    setConnectivityGate(wait: (() => Promise<void>) | null): void;
+    _waitForConnectivity?: (isCancelled?: IsCancelledFn) => Promise<void>;
+    setConnectivityGate(wait: ((isCancelled?: IsCancelledFn) => Promise<void>) | null): void;
     completePublication(publicationId: string): Promise<void>;
     _readFileSlice(fh: fs.promises.FileHandle, localPath: string, begin: number, len: number): Promise<Buffer>;
     _recoverPartTransport(botPool: BotPool, entry: BotPoolEntry | undefined, isCancelled?: () => boolean, timeoutMs?: number, label?: string): Promise<void>;
@@ -236,7 +269,7 @@ TelegramStorage.prototype._botPoolFor = function (this: TelegramStorage): BotPoo
   return this._botPool;
 };
 
-TelegramStorage.prototype.setConnectivityGate = function (this: TelegramStorage, wait: (() => Promise<void>) | null): void {
+TelegramStorage.prototype.setConnectivityGate = function (this: TelegramStorage, wait: ((isCancelled?: IsCancelledFn) => Promise<void>) | null): void {
   this._waitForConnectivity = wait ?? undefined;
 };
 
@@ -726,7 +759,7 @@ TelegramStorage.prototype.uploadFile = async function (
   onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>,
   publicationId?: string,
 ): Promise<{ msgId: number; size: number }> {
-  const waitForTransfer = waitIfPaused ?? this._waitForConnectivity;
+  const waitForTransfer = waitIfPaused ?? (this._waitForConnectivity ? () => this._waitForConnectivity!(isCancelled) : undefined);
   if (waitForTransfer) await waitPausedCancelable(waitForTransfer, isCancelled);
   if (isCancelled && isCancelled()) throw abortUploadError();
   const size = (await fs.promises.stat(localPath)).size;
@@ -777,11 +810,14 @@ TelegramStorage.prototype.uploadFile = async function (
       throw Object.assign(new Error('CHANNEL_PRIVATE: peer do canal nao resolvido na sessao do bot'), { errorMessage: 'CHANNEL_PRIVATE' });
     }
     const handle = await this._tryParallelUpload(localPath, size, name, onProgress, stats, isCancelled, waitForTransfer, entry, Boolean(journal));
-    if (handle && journal && publication && this._partCheckpointStore?.shouldTrack(size) && !publication.partCheckpoint) {
+    if (handle && journal && publication && this._partCheckpointStore?.shouldTrack(size)) {
       const uploadedFileId = (handle as { id?: { toString(): string } }).id;
       if (uploadedFileId) {
         const dcId = Number((entry.client as { session?: { dcId?: number } } | undefined)?.session?.dcId ?? this.getDcId() ?? 0) || 0;
-        publication = await journal.attachPartCheckpoint(publication, { fileId: uploadedFileId.toString(), ownerId: entry.id, dcId });
+        const nextCheckpoint = { fileId: uploadedFileId.toString(), ownerId: entry.id, dcId };
+        if (!samePartCheckpointRef(publication.partCheckpoint, nextCheckpoint)) {
+          publication = await journal.attachPartCheckpoint(publication, nextCheckpoint);
+        }
       }
     }
     if (waitForTransfer) await waitPausedCancelable(waitForTransfer, isCancelled);
@@ -807,7 +843,13 @@ TelegramStorage.prototype.uploadFile = async function (
     const errText = extractTelegramErrorText(err);
     if (owner.isPrimary || (err as { isMediaCommitAmbiguous?: boolean })?.isMediaCommitAmbiguous || !BOT_ADMIN_ERR_RE.test(errText)) throw err;
     if (journal && publication) {
+      const previousCheckpoint = publication.partCheckpoint;
       publication = await journal.changeOwner(publication, 'primary', publicationOwnerFingerprint(this, botPool.primaryEntry()));
+      if (previousCheckpoint) {
+        await this._partCheckpointStore?.remove(previousCheckpoint.fileId, previousCheckpoint.ownerId, previousCheckpoint.dcId).catch((rmError) => {
+          this.log(`[upload] limpeza do checkpoint órfão do bot falhou: ${rmError instanceof Error ? rmError.message : String(rmError)}`);
+        });
+      }
     }
     botPool.disableBot(owner.id, errText);
     const primary = botPool.acquirePrimaryEntry();

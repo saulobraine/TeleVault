@@ -132,7 +132,7 @@ async function streamPartSlice(
   part: IndexPart,
   partIndex: number,
   slice: { s: number; e: number },
-  state: { aborted: boolean; fileKey: Buffer | null; startEpoch: number; tracker: TransferTracker; waitIfPaused: () => Promise<void> }
+  state: { aborted: boolean; fileKey: Buffer | null; startEpoch: number; tracker: TransferTracker; waitIfPaused: () => Promise<void>; connectivityCancelled?: import('./types').IsCancelledFn }
 ): Promise<void> {
   const cryptoCtx: ReadCryptoContext | null = state.fileKey
     ? { fileKey: state.fileKey, fileId: node.fileId as string, partIndex }
@@ -144,7 +144,7 @@ async function streamPartSlice(
   const idleMs = ctx.downloadIdleTimeoutMs && ctx.downloadIdleTimeoutMs > 0
     ? ctx.downloadIdleTimeoutMs
     : DOWNLOAD_IDLE_TIMEOUT_MS;
-  const iterator = ctx.storage!.readRange(part, slice.s, slice.e, cryptoCtx)[Symbol.asyncIterator]();
+  const iterator = ctx.storage!.readRange(part, slice.s, slice.e, cryptoCtx, state.connectivityCancelled)[Symbol.asyncIterator]();
   for (;;) {
     await state.waitIfPaused();
     if (state.aborted) break;
@@ -192,9 +192,13 @@ async function streamDownload(
     end - start + 1,
     ctx.downloadIdleTimeoutMs && ctx.downloadIdleTimeoutMs > 0 ? ctx.downloadIdleTimeoutMs : DOWNLOAD_IDLE_TIMEOUT_MS,
   );
+  const cancelConnectivityWaiters = (): void => {
+    for (const cancel of [...connectivityCancelListeners]) cancel();
+  };
   const capTimer = setTimeout(() => {
     state.aborted = true;
     wake();
+    cancelConnectivityWaiters();
     // Name the kill in the tracker + log BEFORE destroying the socket:
     // res.destroy(err) alone aborts the client silently (no server-side
     // record), unlike the idle path which throws through the catch below.
@@ -222,6 +226,7 @@ async function streamDownload(
     fileKey,
     startEpoch,
     tracker,
+    connectivityCancelled,
     waitIfPaused: async (): Promise<void> => {
       const connectivityPaused = ctx.isConnectivityAvailable?.() === false;
       if (connectivityPaused) {
@@ -247,7 +252,7 @@ async function streamDownload(
   res.on('close', () => {
     state.aborted = true;
     wake();
-    for (const cancel of [...connectivityCancelListeners]) cancel();
+    cancelConnectivityWaiters();
   });
   ctx.registerTransferControl(tracker.id, {
     pause: () => {
@@ -262,8 +267,8 @@ async function streamDownload(
     resume: () => {
       if (!paused) return true;
       paused = false;
-      tracker.paused = false;
       tracker.manualPaused = false;
+      tracker.paused = tracker.connectivityPaused === true;
       wake();
       ctx.onActivity();
       return true;
@@ -271,6 +276,7 @@ async function streamDownload(
     cancel: () => {
       state.aborted = true;
       wake();
+      cancelConnectivityWaiters();
       if (!res.destroyed && !res.writableEnded) res.destroy();
     },
   });

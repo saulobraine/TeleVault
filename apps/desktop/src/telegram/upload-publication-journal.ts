@@ -23,8 +23,15 @@ export interface PublicationRecord {
   updatedAt: number;
 }
 
+const MAX_SIGNED_64 = 1n << 63n;
+
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function isValidRandomId(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^[1-9][0-9]*$/.test(value)) return false;
+  return BigInt(value) < MAX_SIGNED_64;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -47,11 +54,12 @@ function parsePartCheckpointRef(value: unknown): PublicationPartCheckpointRef | 
 function parseRecord(value: unknown): PublicationRecord | null {
   if (!isRecord(value) || value.v !== 1) return null;
   if (typeof value.operationId !== 'string' || !value.operationId) return null;
-  if (typeof value.randomId !== 'string' || !/^-?\d+$/.test(value.randomId)) return null;
+  if (!isValidRandomId(value.randomId)) return null;
   if (typeof value.ownerId !== 'string' || !value.ownerId) return null;
   if (!isSha256Hex(value.ownerFingerprint) || !isSha256Hex(value.peerFingerprint)) return null;
   if (value.state !== 'pending' && value.state !== 'confirmed') return null;
   if (value.state === 'confirmed' && (!Number.isSafeInteger(value.msgId) || (value.msgId as number) < 1)) return null;
+  if (value.updatedAt !== undefined && (typeof value.updatedAt !== 'number' || !Number.isFinite(value.updatedAt))) return null;
   const partCheckpoint = parsePartCheckpointRef(value.partCheckpoint);
   if (partCheckpoint === null) return null;
   return {
@@ -101,6 +109,9 @@ export class UploadPublicationJournal {
   ): Promise<PublicationRecord> {
     const active = this.preparing.get(operationId);
     if (active) return active;
+    if (!isValidRandomId(randomId)) {
+      throw new Error(`randomId de publicação inválido: ${operationId}`);
+    }
     const pending = this._loadOrCreate(operationId, ownerId, randomId, ownerFingerprint, peerFingerprint);
     this.preparing.set(operationId, pending);
     try {
@@ -140,6 +151,7 @@ export class UploadPublicationJournal {
   ): Promise<PublicationRecord> {
     if (record.state !== 'pending') throw new Error('Não é permitido trocar o owner de uma publicação confirmada.');
     const updated: PublicationRecord = { ...record, ownerId, ownerFingerprint, updatedAt: this.now() };
+    delete updated.partCheckpoint;
     await this.save(updated);
     return updated;
   }
@@ -152,6 +164,17 @@ export class UploadPublicationJournal {
   }
 
   async confirm(record: PublicationRecord, msgId: number): Promise<PublicationRecord> {
+    if (!Number.isSafeInteger(msgId) || msgId < 1) {
+      throw new Error(`msgId inválido ao confirmar publicação: ${record.operationId}`);
+    }
+    if (record.state === 'confirmed' && record.msgId !== msgId) {
+      throw new Error(`Publicação já confirmada com msgId diferente (${record.msgId} !== ${msgId}): ${record.operationId}`);
+    }
+    const current = await this.load(record.operationId);
+    if (current?.state === 'confirmed' && current.msgId !== msgId) {
+      throw new Error(`Publicação já confirmada com msgId diferente (${current.msgId} !== ${msgId}): ${record.operationId}`);
+    }
+    if (current?.state === 'confirmed' && current.msgId === msgId) return current;
     const updated: PublicationRecord = { ...record, state: 'confirmed', msgId, updatedAt: this.now() };
     await this.save(updated);
     return updated;

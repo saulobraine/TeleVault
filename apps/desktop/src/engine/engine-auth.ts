@@ -117,7 +117,7 @@ export function createTelegramClient(engine: Engine, session?: string): void {
   void engine.tg.cleanupPersistenceArtifacts().catch((error) => {
     engine.log('[storage:cleanup] varredura adiada:', error instanceof Error ? error.message : String(error));
   });
-  engine.tg.setConnectivityGate(() => engine.connectivityMonitor.waitUntilAvailable());
+  engine.tg.setConnectivityGate((isCancelled) => engine.connectivityMonitor.waitUntilAvailable(isCancelled));
   // Resolve through OptionsManager so legacy upload-recovery defaults are migrated and persisted before the first MTProto upload.
   engine.tg.tuning = engine.optionsManager._resolveConfigTuning(engine.config);
   engine.tg._botTokens = Array.isArray(engine.config.botTokens) ? [...engine.config.botTokens] : [];

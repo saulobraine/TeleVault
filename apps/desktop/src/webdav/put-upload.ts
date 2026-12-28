@@ -673,6 +673,11 @@ async function sendOnePartWithRetryPark(
       }
       if (ctx.isConnectivityAvailable?.() === false && isRetryableConnectivityFailure(err) && ctx.waitForConnectivity) {
         ctx.log(`[put] parte=${pt.partIndex} uploadId=${tracker.id} conectividade=offline decisao=aguardar-reconexao-e-retomar`);
+        state.progressStage?.('paused');
+        if (partEntry) {
+          partEntry.status = 'pending';
+          delete partEntry.error;
+        }
         tracker.connectivityPaused = true;
         tracker.paused = true;
         tracker.manualPaused = slot.manualPaused;
