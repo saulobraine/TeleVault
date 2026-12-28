@@ -85,6 +85,11 @@ export class CfApiManager {
     this.config.log('CfApi manager started, SyncRoot registered');
   }
 
+  private _nowMs(): number {
+    // Support Object.create(CfApiManager.prototype) fixtures that bypass the constructor.
+    return typeof this._now === 'function' ? this._now() : Date.now();
+  }
+
   /** Pre-warm root placeholder listing in memory before SyncRoot registration. */
   warmPlaceholderCache(): void {
     try {
@@ -94,7 +99,7 @@ export class CfApiManager {
         .map(toFetchPlaceholderEntry)
         .filter((entry) => entry.name.length > 0) as unknown[];
       if (startRev !== null && this._readIndexRevision() !== startRev) return;
-      const now = this._now();
+      const now = this._nowMs();
       for (const key of ['|', '|*', '/|', '/|*']) {
         this._setCachedListing(key, entries, now);
       }
@@ -124,7 +129,7 @@ export class CfApiManager {
   private _syncCacheWithIndexRevision(): void {
     const currentRev = this._readIndexRevision();
     if (currentRev === null) return;
-    if (this._lastIndexRevision !== null && this._lastIndexRevision !== currentRev) {
+    if (this._lastIndexRevision != null && this._lastIndexRevision !== currentRev) {
       this._fetchPlaceholdersCache.clear();
     }
     this._lastIndexRevision = currentRev;
@@ -134,7 +139,7 @@ export class CfApiManager {
     this._syncCacheWithIndexRevision();
     const cached = this._fetchPlaceholdersCache.get(key);
     if (!cached) return null;
-    if (this._now() - cached.at >= FETCH_LISTING_CACHE_TTL_MS) {
+    if (this._nowMs() - cached.at >= FETCH_LISTING_CACHE_TTL_MS) {
       this._fetchPlaceholdersCache.delete(key);
       return null;
     }
@@ -144,7 +149,7 @@ export class CfApiManager {
     return cached;
   }
 
-  private _setCachedListing(key: string, entries: unknown[], at = this._now()): void {
+  private _setCachedListing(key: string, entries: unknown[], at = this._nowMs()): void {
     this._syncCacheWithIndexRevision();
     this._fetchPlaceholdersCache.delete(key);
     this._fetchPlaceholdersCache.set(key, { at, entries });
@@ -359,9 +364,9 @@ export class CfApiManager {
    */
   private async _handleFetchPlaceholdersRpcDebounced(msg: Record<string, unknown>): Promise<void> {
     const reqId = msg.reqId;
-    const startedAt = this._now();
+    const startedAt = this._nowMs();
     const reply = (payload: Record<string, unknown>, source: string): void => {
-      const elapsedMs = this._now() - startedAt;
+      const elapsedMs = this._nowMs() - startedAt;
       if (elapsedMs >= FETCH_RPC_DEADLINE_MS) {
         this.config.log('[cfapi] fetchPlaceholders deadline excedido elapsedMs=' + elapsedMs + ' reqId=' + String(reqId) + ' source=' + source + '; reply descartado');
         return;
@@ -415,7 +420,7 @@ export class CfApiManager {
           this._fetchPlaceholdersInflight.delete(key);
         }
         if (!error && (startRev === null || this._readIndexRevision() === startRev)) {
-          this._setCachedListing(key, entries, this._now());
+          this._setCachedListing(key, entries, this._nowMs());
         }
       });
     }
