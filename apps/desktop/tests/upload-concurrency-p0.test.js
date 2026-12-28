@@ -44,7 +44,7 @@ async function waitFor(predicate, label, ms = 5000) {
 function makeServer(t, maxUploads, gate) {
   return (async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'tv-p0cap-'));
-    t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+    t.after(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
     const idx = new IndexStore(path.join(dir, 'indice.json'));
     idx.load();
     let current = 0; let peak = 0; let nextMsgId = 1;
