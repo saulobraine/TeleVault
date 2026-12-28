@@ -319,6 +319,15 @@ TelegramStorage.prototype._recoverPartTransport = async function (
   }
 };
 
+/** Checks whether an enabled, non-rate-limited alternate bot exists without mutating round-robin state. */
+function hasAlternateHealthyBot(botPool: BotPool, currentBotId: string): boolean {
+  if (typeof botPool.entries !== 'function') return false;
+  const now = Date.now();
+  return botPool.entries().some(
+    (entry) => !entry.isDisabled && entry.id !== currentBotId && entry.rateLimitedUntil <= now,
+  );
+}
+
 TelegramStorage.prototype._sendPartWithRetry = async function (
   this: TelegramStorage,
   partReq: unknown,
@@ -331,6 +340,7 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
 ): Promise<void> {
   const botPool = this._botPoolFor();
   let retries = 0;
+  let rotateFromPrimary = false;
   const stopHeartbeat = startProgressHeartbeat(onProgress && state.totalBytes
     ? () => onProgress(Math.min(1, state.uploaded / (state.totalBytes as number)), state.lastBotName)
     : null, this._progressHeartbeatMsFor());
@@ -352,7 +362,7 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
         if (priority === 'high' && owner) {
           releaseDirectPool = true;
           lease = { bot: owner, lane: await owner.pool.acquire(partBytes, isCancelled, 'high'), pool: owner.pool };
-        } else if (priority === 'high' && typeof botPool.primaryEntry === 'function') {
+        } else if (priority === 'high' && !rotateFromPrimary && typeof botPool.primaryEntry === 'function') {
           const primary = botPool.primaryEntry();
           releaseDirectPool = true;
           lease = { bot: primary, lane: await primary.pool.acquire(partBytes, isCancelled, 'high'), pool: primary.pool };
@@ -434,7 +444,8 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
           }
           const activePool = lease?.pool ?? lease?.bot?.pool ?? owner?.pool;
           const gatePausedMs = typeof activePool?.pausedRemainingMs === 'function' ? activePool.pausedRemainingMs() : 0;
-          const canRotateImmediately = !owner && typeof botPool.selectBot === 'function' && botPool.selectBot().id !== botId;
+          const canRotateImmediately = !owner && hasAlternateHealthyBot(botPool, botId);
+          if (canRotateImmediately && priority === 'high') rotateFromPrimary = true;
           const retrySleepMs = canRotateImmediately ? 500 : Math.max(500, Math.min(gatePausedMs, 60_000));
           this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${Math.max(1, err.seconds || 5)}s decisao=retry${canRotateImmediately ? '-rotate' : ''} backoff ${Math.round(retrySleepMs)}ms ${crus}`);
           releaseCurrentLease();

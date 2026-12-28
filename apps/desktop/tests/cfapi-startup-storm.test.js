@@ -73,27 +73,145 @@ describe('Frente 2 — CFAPI fetchPlaceholders cache, LRU, invalidation and dead
     const logs = [];
     const written = [];
     const store = makeFakeIndexStore({ '/': [] });
+    let tick = 0;
     const manager = new CfApiManager({
       syncRootPath: 'C:\\SyncRoot',
       driveServer: { port: 1234 },
       indexStore: store,
       log: (...args) => logs.push(args.join(' ')),
+      now: () => {
+        tick++;
+        // Call 1 = startedAt, subsequent calls >= deadline
+        return tick === 1 ? 1000 : 1000 + FETCH_RPC_DEADLINE_MS + 50;
+      },
     });
     manager.writeSidecarMessage = (payload) => written.push(payload);
-    const origNow = Date.now;
-    let tick = 0;
-    Date.now = () => {
-      tick++;
-      // Call 1 = startedAt, subsequent calls >= deadline
-      return tick === 1 ? 1000 : 1000 + FETCH_RPC_DEADLINE_MS + 50;
-    };
-    try {
-      await manager._handleFetchPlaceholdersRpcDebounced({ rpc: 'fetchPlaceholders', reqId: 99, dir: '/', pattern: '*' });
-    } finally {
-      Date.now = origNow;
-    }
+    await manager._handleFetchPlaceholdersRpcDebounced({ rpc: 'fetchPlaceholders', reqId: 99, dir: '/', pattern: '*' });
     assert.equal(written.length, 0);
     assert.ok(logs.some((line) => line.includes('reply descartado') && line.includes('reqId=99')));
+  });
+
+  it('invalidates cached directories on sidecar mutating events via _invalidateCacheForEvent', () => {
+    const store = makeFakeIndexStore({});
+    const now = 10_000;
+    const manager = new CfApiManager({
+      syncRootPath: 'C:\\SyncRoot',
+      driveServer: { port: 1234 },
+      indexStore: store,
+      log: () => {},
+      now: () => now,
+    });
+
+    manager._setCachedListing('/a|*', [{ name: 'one.txt' }], now);
+    manager._setCachedListing('/b|*', [{ name: 'two.txt' }], now);
+    manager._setCachedListing('/c|*', [{ name: 'three.txt' }], now);
+    manager._setCachedListing('/keep|*', [{ name: 'keep.txt' }], now);
+
+    // Non-mutating event does not invalidate cache.
+    manager._invalidateCacheForEvent({ event: 'hydrationProgress', path: 'keep/keep.txt', bytesDone: 1, bytesTotal: 2 });
+    assert.ok(manager._getCachedListing('/keep|*'));
+
+    // fileClosed invalidates its parent directory.
+    manager._invalidateCacheForEvent({ event: 'fileClosed', path: 'a\\one.txt', modified: true });
+    assert.equal(manager._getCachedListing('/a|*'), null);
+
+    // renameCompleted invalidates both source (fromPath/oldPath) and destination (path).
+    manager._invalidateCacheForEvent({ event: 'renameCompleted', fromPath: 'b/two.txt', path: 'c/renamed.txt' });
+    assert.equal(manager._getCachedListing('/b|*'), null);
+    assert.equal(manager._getCachedListing('/c|*'), null);
+
+    // Unrelated directory remains cached.
+    assert.ok(manager._getCachedListing('/keep|*'));
+
+    // deleteCompleted invalidates parent directory.
+    manager._invalidateCacheForEvent({ event: 'deleteCompleted', path: 'keep/keep.txt' });
+    assert.equal(manager._getCachedListing('/keep|*'), null);
+  });
+
+  it('invalidates 20s listing cache when IndexStore revision changes (remote/index mutations)', () => {
+    let rev = 1;
+    const store = {
+      list() { return []; },
+      walk() { return []; },
+      revision() { return rev; },
+    };
+    const manager = new CfApiManager({
+      syncRootPath: 'C:\\SyncRoot',
+      driveServer: { port: 1234 },
+      indexStore: store,
+      log: () => {},
+      now: () => 50_000,
+    });
+
+    manager._setCachedListing('/|*', [{ name: 'a.txt' }], 50_000);
+    assert.ok(manager._getCachedListing('/|*'));
+
+    // Simulate remote/IndexStore mutation bumping revision.
+    rev = 2;
+    assert.equal(manager._getCachedListing('/|*'), null);
+  });
+
+  it('yields cooperatively in chunks of 2000 items during fetchPlaceholders listing', async () => {
+    const nodes = Array.from({ length: 2500 }, (_, i) => ({
+      path: `/file-${i}.txt`,
+      type: 'file',
+      size: 1,
+      mtime: 1,
+    }));
+    const written = [];
+    const manager = new CfApiManager({
+      syncRootPath: 'C:\\SyncRoot',
+      driveServer: { port: 1234 },
+      indexStore: makeFakeIndexStore({ '/': nodes }),
+      log: () => {},
+      now: () => 1000,
+    });
+    manager.writeSidecarMessage = (payload) => written.push(payload);
+
+    let immediateRan = false;
+    setImmediate(() => { immediateRan = true; });
+    await manager._handleFetchPlaceholdersRpcDebounced({ rpc: 'fetchPlaceholders', reqId: 7, dir: '/', pattern: '*' });
+
+    assert.equal(immediateRan, true);
+    assert.equal(written.length, 1);
+    assert.equal(written[0].entries.length, 2500);
+  });
+
+  it('existsInSyncRoot reuses dirSnapshotCache across files in the same directory', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'televault-cfapi-snap-'));
+    try {
+      const subDir = path.join(root, 'folder');
+      fs.mkdirSync(subDir, { recursive: true });
+      fs.writeFileSync(path.join(subDir, 'Alpha.txt'), 'a', 'utf8');
+
+      let readdirCalls = 0;
+      const origReaddir = fs.promises.readdir;
+      fs.promises.readdir = async (...args) => {
+        readdirCalls++;
+        return origReaddir.apply(fs.promises, args);
+      };
+      try {
+        const manager = new CfApiManager({
+          syncRootPath: root,
+          driveServer: { port: 1234 },
+          indexStore: makeFakeIndexStore({}),
+          log: () => {},
+        });
+        const cache = new Map();
+        const existsA = await manager.existsInSyncRoot(path.join('folder', 'Alpha.txt'), cache);
+        const existsB = await manager.existsInSyncRoot(path.join('folder', 'Missing.txt'), cache);
+        const existsMissingDir = await manager.existsInSyncRoot(path.join('nope', 'x.txt'), cache);
+
+        assert.equal(existsA, true);
+        assert.equal(existsB, false);
+        assert.equal(existsMissingDir, false);
+        assert.equal(readdirCalls, 2); // once for 'folder', once for 'nope'
+      } finally {
+        fs.promises.readdir = origReaddir;
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
@@ -145,6 +263,8 @@ describe('Frente 2 — IndexStore isLoaded guard and tmp hygiene', () => {
         fs: {
           mkdirSync: (p, opts) => fs.mkdirSync(p, opts),
           readFileSync: (p, enc) => { readCalls++; return fs.readFileSync(p, enc); },
+          readdirSync: (p) => fs.readdirSync(p),
+          statSync: (p) => fs.statSync(p),
           writeFileSync: (p, data) => fs.writeFileSync(p, data),
           writeFileExclusiveSync: (p, data) => fs.writeFileSync(p, data, { flag: 'wx' }),
           renameSync: (from, to) => fs.renameSync(from, to),

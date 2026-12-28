@@ -32,6 +32,8 @@ export interface IndexStoreFs {
   writeFileExclusiveSync(filePath: string, data: string): void;
   renameSync(fromPath: string, toPath: string): void;
   unlinkSync(filePath: string): void;
+  readdirSync?: (dirPath: string) => string[];
+  statSync?: (filePath: string) => { readonly mtimeMs: number };
   mkdir?: (dirPath: string, options?: { readonly recursive?: boolean }) => Promise<void>;
   readFile?: (filePath: string, encoding: 'utf8') => Promise<string>;
   writeFile?: (filePath: string, data: string) => Promise<void>;
@@ -91,6 +93,8 @@ const nodeIndexStoreFs: IndexStoreFs = {
   writeFileExclusiveSync: (filePath, data) => { fs.writeFileSync(filePath, data, { flag: 'wx' }); },
   renameSync: (fromPath, toPath) => { fs.renameSync(fromPath, toPath); },
   unlinkSync: (filePath) => { fs.unlinkSync(filePath); },
+  readdirSync: (dirPath) => fs.readdirSync(dirPath),
+  statSync: (filePath) => fs.statSync(filePath),
   mkdir: async (dirPath, options) => { await fs.promises.mkdir(dirPath, options); },
   readFile: (filePath, encoding) => fs.promises.readFile(filePath, encoding),
   writeFile: (filePath, data) => fs.promises.writeFile(filePath, data),
@@ -302,11 +306,12 @@ export class IndexStore {
 
   /** Removes stale `<index>.tmp-<pid>-*` files whose PID is dead or mtime > 10 min. */
   sweepOrphanTmpFiles(maxAgeMs = 10 * 60_000): number {
+    if (!this._fs.readdirSync) return 0;
     const dir = path.dirname(this._file);
     const prefix = `${path.basename(this._file)}.tmp-`;
     let entries: string[];
     try {
-      entries = fs.readdirSync(dir);
+      entries = this._fs.readdirSync(dir);
     } catch {
       return 0;
     }
@@ -327,8 +332,9 @@ export class IndexStore {
   }
 
   private _isOrphanTmpFile(fullPath: string, suffix: string, now: number, maxAgeMs: number): boolean {
+    if (!this._fs.statSync) return false;
     try {
-      const stat = fs.statSync(fullPath);
+      const stat = this._fs.statSync(fullPath);
       if (now - stat.mtimeMs > maxAgeMs) return true;
     } catch {
       return false;

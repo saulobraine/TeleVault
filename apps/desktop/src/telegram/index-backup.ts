@@ -79,15 +79,16 @@ TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, j
   const stableJson: IndexJson = { ...json };
   delete stableJson.savedAt; // serializeIndex stamps Date.now() on every retry.
   const sourceHash = createHash('sha256').update(JSON.stringify(stableJson), 'utf8').digest('hex');
-  const modeTag = masterKey
-    ? `enc:${createHash('sha256').update(masterKey).digest('hex').slice(0, 12)}`
-    : 'plain';
-  const coalesceHash = `${sourceHash}:${modeTag}`;
+  const keyFingerprint = masterKey
+    ? createHash('sha256').update(masterKey).digest('hex').slice(0, 12)
+    : null;
+  const modeLabel = masterKey ? 'enc' : 'plain';
+  const coalesceHash = `${sourceHash}:${keyFingerprint ? `enc:${keyFingerprint}` : 'plain'}`;
   const uploadedHashes = getUploadedHashMap(this);
   const previous = uploadedHashes.get(peerId);
   if (oldMsgId && previous && previous.hash === coalesceHash && previous.msgId === oldMsgId) {
     this._lastIndexBackupCoalesced = true;
-    this.log(`[index-backup] skip coalesced rev=${json.rev} msgId=${oldMsgId} hash=${sourceHash.slice(0, 12)} mode=${modeTag}`);
+    this.log(`[index-backup] skip coalesced rev=${json.rev} msgId=${oldMsgId} hash=${sourceHash.slice(0, 12)} mode=${modeLabel}`);
     return oldMsgId;
   }
   this._lastIndexBackupCoalesced = false;

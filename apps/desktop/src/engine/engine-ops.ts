@@ -136,6 +136,7 @@ export async function syncBeforeBackup(engine: Engine, key: Buffer): Promise<boo
 async function executeBackupPass(engine: Engine): Promise<void> {
   if (engine._backupTimer) clearTimeout(engine._backupTimer);
   engine._backupTimer = null;
+  if (engine.tg) (engine.tg as { _lastIndexBackupCoalesced?: boolean })._lastIndexBackupCoalesced = false;
   // Every exit names its outcome in the daily log — a scheduled backup
   // must never vanish silently (ceiling diagnostic 04:08-04:14: ceiling
   // fired, no 'Índice salvo', no abort line, pending forgotten).

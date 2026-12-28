@@ -57,6 +57,8 @@ interface PlaceholderBootCounts {
 export class CfApiManager {
   private _fetchPlaceholdersInflight = new Map<string, Promise<{ entries: unknown[]; error?: string }>>();
   private _fetchPlaceholdersCache = new Map<string, { at: number; entries: unknown[] }>();
+  private _lastIndexRevision: number | null = null;
+  private readonly _now: () => number;
   private readonly config: CfApiConfig;
   private sidecar: ChildProcess | null = null;
   private readonly pendingRequests = new Map<number, {
@@ -68,8 +70,9 @@ export class CfApiManager {
   private isReady = false;
   private stdoutBuffer = '';
 
-  constructor(config: CfApiConfig) {
+  constructor(config: CfApiConfig & { now?: () => number }) {
     this.config = config;
+    this._now = config.now ?? Date.now;
   }
 
   /** Start sidecar and register SyncRoot. */
@@ -85,11 +88,13 @@ export class CfApiManager {
   /** Pre-warm root placeholder listing in memory before SyncRoot registration. */
   warmPlaceholderCache(): void {
     try {
+      const startRev = this._readIndexRevision();
       const nodes = this.config.indexStore.list('/');
       const entries = nodes
         .map(toFetchPlaceholderEntry)
         .filter((entry) => entry.name.length > 0) as unknown[];
-      const now = Date.now();
+      if (startRev !== null && this._readIndexRevision() !== startRev) return;
+      const now = this._now();
       for (const key of ['|', '|*', '/|', '/|*']) {
         this._setCachedListing(key, entries, now);
       }
@@ -110,10 +115,26 @@ export class CfApiManager {
     }
   }
 
+  private _readIndexRevision(): number | null {
+    const store = this.config.indexStore as { revision?: () => number };
+    return typeof store.revision === 'function' ? store.revision() : null;
+  }
+
+  /** Clears stale 20s cache entries whenever IndexStore mutates (local or remote). */
+  private _syncCacheWithIndexRevision(): void {
+    const currentRev = this._readIndexRevision();
+    if (currentRev === null) return;
+    if (this._lastIndexRevision !== null && this._lastIndexRevision !== currentRev) {
+      this._fetchPlaceholdersCache.clear();
+    }
+    this._lastIndexRevision = currentRev;
+  }
+
   private _getCachedListing(key: string): { at: number; entries: unknown[] } | null {
+    this._syncCacheWithIndexRevision();
     const cached = this._fetchPlaceholdersCache.get(key);
     if (!cached) return null;
-    if (Date.now() - cached.at >= FETCH_LISTING_CACHE_TTL_MS) {
+    if (this._now() - cached.at >= FETCH_LISTING_CACHE_TTL_MS) {
       this._fetchPlaceholdersCache.delete(key);
       return null;
     }
@@ -123,7 +144,8 @@ export class CfApiManager {
     return cached;
   }
 
-  private _setCachedListing(key: string, entries: unknown[], at = Date.now()): void {
+  private _setCachedListing(key: string, entries: unknown[], at = this._now()): void {
+    this._syncCacheWithIndexRevision();
     this._fetchPlaceholdersCache.delete(key);
     this._fetchPlaceholdersCache.set(key, { at, entries });
     while (this._fetchPlaceholdersCache.size > FETCH_LISTING_CACHE_MAX_ENTRIES) {
@@ -337,9 +359,9 @@ export class CfApiManager {
    */
   private async _handleFetchPlaceholdersRpcDebounced(msg: Record<string, unknown>): Promise<void> {
     const reqId = msg.reqId;
-    const startedAt = Date.now();
+    const startedAt = this._now();
     const reply = (payload: Record<string, unknown>, source: string): void => {
-      const elapsedMs = Date.now() - startedAt;
+      const elapsedMs = this._now() - startedAt;
       if (elapsedMs >= FETCH_RPC_DEADLINE_MS) {
         this.config.log('[cfapi] fetchPlaceholders deadline excedido elapsedMs=' + elapsedMs + ' reqId=' + String(reqId) + ' source=' + source + '; reply descartado');
         return;
@@ -356,7 +378,7 @@ export class CfApiManager {
     const normalizedPattern = typeof msg.pattern === 'string' ? msg.pattern.trim().toLocaleLowerCase('en-US') : '';
     const key = normalizedDir + '|' + normalizedPattern;
     // Cache LRU com TTL longo: rajadas de dirs distintos reutilizam a listagem
-    // em vez de re-listar sob contenção. Invalidado em mutações por dir.
+    // em vez de re-listar sob contenção. Invalidado em mutações por dir e via revision() do IndexStore.
     const cached = this._getCachedListing(key);
     if (cached) {
       reply({ rpcReply: reqId, ok: true, entries: cached.entries }, 'cache');
@@ -364,14 +386,22 @@ export class CfApiManager {
     }
     let inflight = this._fetchPlaceholdersInflight.get(key);
     if (!inflight) {
+      const startRev = this._readIndexRevision();
       inflight = (async () => {
         const targetDir = normalizeIndexDir(msg.dir);
         const nodes = this.config.indexStore.list(targetDir);
         const entries: unknown[] = [];
-        for (let i = 0; i < nodes.length; i++) {
-          const entry = toFetchPlaceholderEntry(nodes[i]);
-          if (entry.name.length > 0 && matchesWildcardPattern(entry.name, msg.pattern)) {
-            entries.push(entry);
+        const chunkSize = 2000;
+        for (let i = 0; i < nodes.length; i += chunkSize) {
+          const end = Math.min(i + chunkSize, nodes.length);
+          for (let j = i; j < end; j++) {
+            const entry = toFetchPlaceholderEntry(nodes[j]);
+            if (entry.name.length > 0 && matchesWildcardPattern(entry.name, msg.pattern)) {
+              entries.push(entry);
+            }
+          }
+          if (end < nodes.length) {
+            await new Promise<void>((resolve) => setImmediate(resolve));
           }
         }
         return { entries };
@@ -384,7 +414,9 @@ export class CfApiManager {
         if (this._fetchPlaceholdersInflight.get(key) === inflight) {
           this._fetchPlaceholdersInflight.delete(key);
         }
-        if (!error) this._setCachedListing(key, entries, Date.now());
+        if (!error && (startRev === null || this._readIndexRevision() === startRev)) {
+          this._setCachedListing(key, entries, this._now());
+        }
       });
     }
     const { entries, error } = await inflight;

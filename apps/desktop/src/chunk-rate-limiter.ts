@@ -176,7 +176,7 @@ export class ChunkRateLimiter {
     if (fresh) {
       this._recoveryMode = true;
       this._recoverySuccesses = 0;
-      const floodFloor = Math.max(500, this._floodIntervalMs, this._intervalMs * this._increaseFactor);
+      const floodFloor = Math.max(this._floodIntervalMs, this._intervalMs * this._increaseFactor);
       this._intervalMs = Math.min(this._maxIntervalMs, floodFloor);
     }
     this._penaltyUntil = Math.max(this._penaltyUntil, now + Math.max(this._cooldownMs, waitMs + this._floodMarginMs));

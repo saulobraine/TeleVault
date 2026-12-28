@@ -199,9 +199,9 @@ test('receiving com trabalho local lento (backpressure em disco) mantém heartbe
 
 test('frames reais frequentes com intervalo curto não geram heartbeat entre eles', async (t) => {
   // Windows timer granularity (~15.6 ms) and CI load can stretch a 10 ms sleep
-  // past a 50 ms window. Using 20 ms activity frames over 500 ms against a
-  // 200 ms heartbeat spans >2 full heartbeat intervals (non-vacuous) while
-  // keeping ~180 ms of scheduling headroom between real frames.
+  // past a 50 ms window. Using 20 ms activity frames over 600 ms against a
+  // 400 ms heartbeat spans 1.5 full heartbeat intervals (non-vacuous) while
+  // keeping ~380 ms of scheduling headroom between real frames.
   const HEARTBEAT_MS = 400;
   const FRAME_INTERVAL_MS = 20;
   const ACTIVE_SEND_MS = 600;
