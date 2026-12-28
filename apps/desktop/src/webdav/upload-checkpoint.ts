@@ -313,6 +313,37 @@ export class UploadCheckpointStore {
     await fs.promises.rm(this.filePathFor(reqPath), { force: true });
   }
 
+  /** Enumerates valid persisted checkpoints without modifying malformed or unknown files. */
+  async listAll(): Promise<UploadCheckpoint[]> {
+    let entries: import('node:fs').Dirent[];
+    try {
+      entries = await fs.promises.readdir(this.checkpointDir, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return [];
+      throw error;
+    }
+    const checkpoints: UploadCheckpoint[] = [];
+    for (const entry of entries) {
+      const checkpoint = await this._readListedCheckpoint(entry);
+      if (checkpoint) checkpoints.push(checkpoint);
+    }
+    return checkpoints;
+  }
+
+  private async _readListedCheckpoint(entry: import('node:fs').Dirent): Promise<UploadCheckpoint | null> {
+    if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) return null;
+    try {
+      const filePath = path.join(this.checkpointDir, entry.name);
+      const raw = JSON.parse(await fs.promises.readFile(filePath, 'utf8')) as unknown;
+      const checkpoint = parseCheckpoint(raw);
+      if (!checkpoint || this.filePathFor(checkpoint.reqPath) !== filePath) return null;
+      return checkpoint;
+    } catch {
+      // Invalid checkpoints are intentionally left untouched for diagnosis.
+      return null;
+    }
+  }
+
   validateMatch(checkpoint: UploadCheckpoint, target: CheckpointMatchTarget): Buffer | null {
     if (checkpoint.reqPath !== target.reqPath) return null;
     if (checkpoint.totalPlain !== target.totalPlain) return null;
