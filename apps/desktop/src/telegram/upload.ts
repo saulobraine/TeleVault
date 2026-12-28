@@ -341,16 +341,25 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
       if (state.error) throw state.error;
       if (isCancelled && isCancelled()) throw abortUploadError();
       let lease: BotLease | undefined;
+      let releaseDirectPool = Boolean(owner);
       const releaseCurrentLease = (): void => {
         if (!lease) return;
-        releaseOwnerLane(botPool, lease, Boolean(owner));
+        releaseOwnerLane(botPool, lease, releaseDirectPool);
         lease = undefined;
       };
       try {
         const partBytes = (partReq as { bytes?: { length?: number } } | null)?.bytes?.length;
-        lease = owner && priority === 'high'
-          ? { bot: owner, lane: await owner.pool.acquire(partBytes, isCancelled, 'high'), pool: owner.pool }
-          : await acquireOwnerLane(botPool, owner, partBytes, isCancelled);
+        if (priority === 'high' && owner) {
+          releaseDirectPool = true;
+          lease = { bot: owner, lane: await owner.pool.acquire(partBytes, isCancelled, 'high'), pool: owner.pool };
+        } else if (priority === 'high' && typeof botPool.primaryEntry === 'function') {
+          const primary = botPool.primaryEntry();
+          releaseDirectPool = true;
+          lease = { bot: primary, lane: await primary.pool.acquire(partBytes, isCancelled, 'high'), pool: primary.pool };
+        } else {
+          releaseDirectPool = Boolean(owner);
+          lease = await acquireOwnerLane(botPool, owner, partBytes, isCancelled);
+        }
         if (state.error) throw state.error;
         if (isCancelled && isCancelled()) throw abortUploadError();
         const sender = await raceCancel(botPool.senderFor(lease, isCancelled), isCancelled);

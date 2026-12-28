@@ -159,12 +159,20 @@ async function executeBackupPass(engine: Engine): Promise<void> {
     const json = engine.index.toJSON();
     // backupIndex deletes the previous index message after pinning the new one.
     const newMsgId = await engine.tg!.backupIndex(json, path.join(engine.dataDir, 'temp'), key, oldMsgId);
+    if (epoch !== engine._vaultEpoch || engine._masterKey !== key || !engine._masterKey) {
+      engine.log('Backup abortado após upload: estado do cofre mudou durante a publicação.');
+      return;
+    }
     // CAS otimista: reler o remoto apos publicar. Se outro escritor entrou
     // depois do nosso upload, mesclar o indice dele agora (proximo backup
     // publica o resultado) em vez de aceitar a sobrescrita silenciosa.
     // Single-writer continua sendo o modelo suportado: isto apenas expoe
     // a corrida e converge pelo merge, nao finge exclusividade.
     const verify = await engine.tg!.findLatestIndex(newMsgId, key).catch(() => null);
+    if (epoch !== engine._vaultEpoch || engine._masterKey !== key || !engine._masterKey) {
+      engine.log('Backup abortado após verificação: estado do cofre mudou durante a publicação.');
+      return;
+    }
     if (verify && !verify.same && verify.data) {
       engine.log('Conflito de publicação: outro escritor publicou um índice mais novo; mesclando em vez de sobrescrever.');
       engine.syncCoordinator.applyRemote(verify);
@@ -206,11 +214,23 @@ export function runBackupNow(engine: Engine): Promise<void> {
     return engine._backupQueuePromise;
   }
   const run = (async (): Promise<void> => {
+    let lastError: unknown = null;
+    let hasError = false;
     try {
       do {
         engine._backupDirty = false;
-        await executeBackupPass(engine);
+        try {
+          await executeBackupPass(engine);
+          hasError = false;
+          lastError = null;
+        } catch (error) {
+          hasError = true;
+          lastError = error;
+          if (!engine._backupDirty) throw error;
+          engine.log('Backup falhou com alteração pendente (_backupDirty=true); executando passada de acompanhamento.');
+        }
       } while (engine._backupDirty);
+      if (hasError) throw lastError;
     } finally {
       engine._backupQueuePromise = null;
     }

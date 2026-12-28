@@ -618,8 +618,9 @@ export class Engine {
       () => {
         const afterMsgId = (this.config as { lastBackupMsgId?: unknown }).lastBackupMsgId;
         const persisted = afterMsgId !== beforeMsgId;
-        this.log(`[backup] scheduled cause=${cause} persisted=${persisted} rev=${pendingRev}`);
-        if (persisted && this.index.revision() === pendingRev) {
+        const coalesced = Boolean((this.tg as { _lastIndexBackupCoalesced?: boolean } | null)?._lastIndexBackupCoalesced);
+        this.log(`[backup] scheduled cause=${cause} persisted=${persisted} coalesced=${coalesced} rev=${pendingRev}`);
+        if ((persisted || coalesced) && this.index.revision() === pendingRev) {
           this._backupPendingSince = null;
           this._backupWatchdogFired = false;
           this._backupBackoffStep = 0;

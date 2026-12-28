@@ -15,6 +15,7 @@ import { ENC_INDEX_FILE_NAME, INDEX_FILE_NAME, CHANNEL_MARK, parseKdfTag } from 
 declare module './storage' {
   interface TelegramStorage {
     _waitForConnectivity?: (isCancelled?: IsCancelledFn) => Promise<void>;
+    _lastIndexBackupCoalesced?: boolean;
     _uploadAndPinIndex(filePath: string, fileName: string, caption: string, oldMsgId?: number | null, operationId?: string): Promise<number>;
     backupIndex(json: IndexJson, tmpDir: string, masterKey?: Buffer | null, oldMsgId?: number | null): Promise<number>;
     _findLatestIndexMessage(): Promise<TgMessage | null>;
@@ -78,12 +79,18 @@ TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, j
   const stableJson: IndexJson = { ...json };
   delete stableJson.savedAt; // serializeIndex stamps Date.now() on every retry.
   const sourceHash = createHash('sha256').update(JSON.stringify(stableJson), 'utf8').digest('hex');
+  const modeTag = masterKey
+    ? `enc:${createHash('sha256').update(masterKey).digest('hex').slice(0, 12)}`
+    : 'plain';
+  const coalesceHash = `${sourceHash}:${modeTag}`;
   const uploadedHashes = getUploadedHashMap(this);
   const previous = uploadedHashes.get(peerId);
-  if (oldMsgId && previous && previous.hash === sourceHash && previous.msgId === oldMsgId) {
-    this.log(`[index-backup] skip coalesced rev=${json.rev} msgId=${oldMsgId} hash=${sourceHash.slice(0, 12)}`);
+  if (oldMsgId && previous && previous.hash === coalesceHash && previous.msgId === oldMsgId) {
+    this._lastIndexBackupCoalesced = true;
+    this.log(`[index-backup] skip coalesced rev=${json.rev} msgId=${oldMsgId} hash=${sourceHash.slice(0, 12)} mode=${modeTag}`);
     return oldMsgId;
   }
+  this._lastIndexBackupCoalesced = false;
   const operationId = `index-backup:v1:${peerId}:${oldMsgId ?? 'none'}:${sourceHash}`;
   let msgId: number;
   if (masterKey) {
@@ -102,7 +109,7 @@ TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, j
     await fs.promises.writeFile(filePath, payload);
     msgId = await this._uploadAndPinIndex(filePath, INDEX_FILE_NAME, `${CHANNEL_MARK} índice rev ${json.rev}`, oldMsgId, operationId);
   }
-  uploadedHashes.set(peerId, { hash: sourceHash, msgId });
+  uploadedHashes.set(peerId, { hash: coalesceHash, msgId });
   return msgId;
 };
 
