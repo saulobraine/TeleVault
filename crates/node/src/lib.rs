@@ -126,7 +126,7 @@ impl Default for NativeTransferControl {
 /// The callback must resolve to a validated transport result JSON envelope.
 #[napi]
 pub struct NativeTransportBridge {
-    callback: ThreadsafeFunction<String, Promise<String>, (String,), napi::Status, false, false, 1>,
+    callback: ThreadsafeFunction<String, Promise<String>, (String,), napi::Status, false, true, 1>,
     gate: tokio::sync::Mutex<()>,
 }
 
@@ -136,6 +136,7 @@ impl NativeTransportBridge {
     pub fn new(callback: Function<'_, (String,), Promise<String>>) -> napi::Result<Self> {
         let callback = callback
             .build_threadsafe_function::<String>()
+            .weak::<true>()
             .max_queue_size::<1>()
             .build_callback::<(String,), _>(|context| Ok((context.value,)))?;
         Ok(Self {
@@ -161,14 +162,39 @@ impl NativeTransportBridge {
 }
 
 type JsTransportCallback =
-    ThreadsafeFunction<String, Promise<String>, (String,), napi::Status, false, false, 1>;
+    ThreadsafeFunction<String, Promise<String>, (String,), napi::Status, false, true, 1>;
 
 /// JavaScript transport adapter used by the real core TransferExecutor.
 /// Callback calls are serialized and each request is tied to one queue record.
 struct JsTransferTransport {
-    callback: JsTransportCallback,
+    callback: Mutex<Option<Arc<JsTransportCallback>>>,
     gate: tokio::sync::Mutex<()>,
     active_progress: Arc<Mutex<HashMap<String, TransferProgress>>>,
+}
+
+impl JsTransferTransport {
+    fn release_callback(&self) -> napi::Result<()> {
+        let _callback = self.callback.lock().map_err(native_error)?.take();
+        Ok(())
+    }
+
+    fn current_callback(&self) -> Result<Arc<JsTransportCallback>, TransferFailure> {
+        self.callback
+            .lock()
+            .map_err(|error| {
+                TransferFailure::permanent(CoreError::new(
+                    CoreErrorCode::Internal,
+                    format!("JavaScript transport callback lock failed: {error}"),
+                ))
+            })?
+            .clone()
+            .ok_or_else(|| {
+                TransferFailure::permanent(CoreError::new(
+                    CoreErrorCode::InvalidTransferState,
+                    "NativeTransferExecutor is closed",
+                ))
+            })
+    }
 }
 
 struct ActiveProgressGuard {
@@ -251,8 +277,8 @@ impl TransferTransport for JsTransferTransport {
             })?;
 
             let _guard = self.gate.lock().await;
-            let promise = self
-                .callback
+            let callback = self.current_callback()?;
+            let promise = callback
                 .call_async_catch(request_json)
                 .await
                 .map_err(|error| {
@@ -409,6 +435,7 @@ impl NativeTransferExecutor {
         .map_err(native_error)?;
         let callback = callback
             .build_threadsafe_function::<String>()
+            .weak::<true>()
             .max_queue_size::<1>()
             .build_callback::<(String,), _>(|context| Ok((context.value,)))?;
         let active_progress = Arc::new(Mutex::new(HashMap::new()));
@@ -425,7 +452,7 @@ impl NativeTransferExecutor {
         Ok(Self {
             executor: Arc::new(executor),
             transport: JsTransferTransport {
-                callback,
+                callback: Mutex::new(Some(Arc::new(callback))),
                 gate: tokio::sync::Mutex::new(()),
                 active_progress: Arc::clone(&active_progress),
             },
@@ -461,8 +488,16 @@ impl NativeTransferExecutor {
                 "Cannot close NativeTransferExecutor while an operation is active",
             ));
         }
-        self.journal_lease.lock().map_err(native_error)?.take();
-        Ok(())
+        let callback_result = self.transport.release_callback();
+        let lease_result = self
+            .journal_lease
+            .lock()
+            .map_err(native_error)
+            .map(|mut lease| {
+                lease.take();
+            });
+        callback_result?;
+        lease_result
     }
 
     #[napi]
