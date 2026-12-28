@@ -11,6 +11,7 @@
 // MTProto already multiplexes over one TCP connection and opening N sockets to
 // the same DC risks AUTH_KEY_DUPLICATED, so there is exactly one sender.
 import { ChunkRateLimiter } from '../chunk-rate-limiter';
+import type { RateLimitPriority } from '../chunk-rate-limiter';
 import { ByteTokenBucket } from '../byte-token-bucket';
 import type { TgSender } from './protocol';
 import {
@@ -179,13 +180,18 @@ export class MediaDcConnectionPool {
     return this._sender.isConnected();
   }
 
+  /** Remaining global flood pause in milliseconds. */
+  pausedRemainingMs(): number {
+    return this._gate.pausedRemainingMs();
+  }
+
   /** Reserva a lane menos ocupada e espera a cadência/pausa global. */
-  async acquire(bytes?: number, isCancelled?: CancellationCheck): Promise<PoolLane> {
+  async acquire(bytes?: number, isCancelled?: CancellationCheck, priority: RateLimitPriority = 'normal'): Promise<PoolLane> {
     await this._ensureReady(isCancelled);
     const lane = this._pickLane();
     lane.inFlight += 1;
     try {
-      await this._gate.enter(bytes, isCancelled);
+      await this._gate.enter(bytes, isCancelled, priority);
     } catch (error) {
       lane.inFlight -= 1;
       throw error;
@@ -205,8 +211,13 @@ export class MediaDcConnectionPool {
    * Não resolve o sender do upload: o gate é independente de conexão e
    * `sendFile` roda no client, não no sender.
    */
-  async run<T>(task: () => Promise<T>, bytes?: number, isCancelled?: CancellationCheck): Promise<T> {
-    return this._gate.run(task, bytes, isCancelled);
+  async run<T>(
+    task: () => Promise<T>,
+    bytes?: number,
+    isCancelled?: CancellationCheck,
+    priority: RateLimitPriority = 'normal',
+  ): Promise<T> {
+    return this._gate.run(task, bytes, isCancelled, priority);
   }
 
   /**

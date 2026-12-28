@@ -38,10 +38,13 @@ test('ConnectivityMonitor only declares offline after consecutive failures and r
   monitor.stop();
 });
 
-test('ConnectivityMonitor exposes partial endpoint failure as unstable without pausing connectivity', async () => {
+test('ConnectivityMonitor exposes partial endpoint failure as unstable after unstableThreshold without pausing connectivity', async () => {
   const monitor = new ConnectivityMonitor({
     probe: async () => ({ google: true, cloudflare: false }),
+    unstableThreshold: 2,
   });
+  await monitor.checkNow();
+  assert.equal(monitor.snapshot.state, 'online');
   await monitor.checkNow();
   assert.equal(monitor.snapshot.state, 'unstable');
   assert.equal(monitor.isAvailable, true);

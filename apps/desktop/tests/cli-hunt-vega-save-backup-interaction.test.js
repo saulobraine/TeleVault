@@ -51,13 +51,15 @@ function makeEngine() {
   return { dir, engine, calls };
 }
 
+const yieldLoop = () => new Promise((resolve) => setImmediate(resolve));
+
 test('changed() continuo cruzando teto 5min: watchdog dispara backup e persiste sob regime', { timeout: 60000 }, async () => {
   const { dir, engine, calls } = makeEngine();
   const realNow = Date.now;
   let virtualNow = realNow();
-  // Virtual clock over Date.now(): regime real (400ms/conclusão) cruzando o
-  // teto de 5min em ~16s de relógio real. Timers reais (30s quiet / 5min
-  // deadline) nunca vencem; o watchdog age no primeiro changed() pós-teto.
+  // Virtual clock over Date.now(): avanca 1s virtual por volta de event loop
+  // cruzando BACKUP_MAX_DEFER_MS (5min) em <0.3s reais. Timers reais (30s
+  // quiet / 5min deadline) nunca vencem; o watchdog age no changed() pós-teto.
   Date.now = () => virtualNow;
   try {
     let i = 0;
@@ -66,11 +68,11 @@ test('changed() continuo cruzando teto 5min: watchdog dispara backup e persiste 
       engine.index.putFile(`/part-${i}.bin`, { size: 10, parts: [], mtime: 100 + i });
       i++;
       virtualNow += 1000; // 1s virtual por conclusão (regime contínuo)
-      await sleep(50);
+      await yieldLoop();
       if (calls.backup >= 1) break;
     }
-    // backupNow resolve via _serial; dá uma volta ao loop para o settle handler.
-    for (let k = 0; k < 20 && calls.backup < 1; k++) await sleep(50);
+    // backupNow resolve via _serial; dá voltas ao loop para o settle handler.
+    for (let k = 0; k < 50 && calls.backup < 1; k++) await yieldLoop();
     assert.ok(calls.backup >= 1,
       `backup remoto deve disparar ao cruzar o teto sob regime continuo; backups=${calls.backup} apos ${i} conclusoes`);
     assert.ok(calls.log.some((line) => line.includes('Índice salvo')),

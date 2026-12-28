@@ -274,7 +274,12 @@ test('VfsDirtyDrainer respeita getMaxConcurrent > 4 (ex.: 8) e escala dinamicame
   let limit = 1;
   let inFlight = 0;
   let peakInFlight = 0;
+  let draining = false;
   const gates = [];
+  let waitFirstStarted = null;
+  let waitScaledToEight = null;
+  const firstStarted = new Promise((resolve) => { waitFirstStarted = resolve; });
+  const scaledToEight = new Promise((resolve) => { waitScaledToEight = resolve; });
 
   const drainer = new VfsDirtyDrainer({
     getCacheDir: () => cacheDir,
@@ -283,10 +288,17 @@ test('VfsDirtyDrainer respeita getMaxConcurrent > 4 (ex.: 8) e escala dinamicame
     uploadFile: () => new Promise((resolve) => {
       inFlight++;
       if (inFlight > peakInFlight) peakInFlight = inFlight;
-      gates.push(() => {
+      if (inFlight >= 1 && waitFirstStarted) { waitFirstStarted(); waitFirstStarted = null; }
+      if (inFlight >= 8 && waitScaledToEight) { waitScaledToEight(); waitScaledToEight = null; }
+      const release = () => {
         inFlight--;
         resolve();
-      });
+      };
+      if (draining) {
+        release();
+        return;
+      }
+      gates.push(release);
     }),
     log: () => {},
   });
@@ -295,28 +307,27 @@ test('VfsDirtyDrainer respeita getMaxConcurrent > 4 (ex.: 8) e escala dinamicame
   t.after(() => drainer.stop());
 
   const drainPromise = drainer.trigger();
-  // Poll until the condition settles instead of fixed sleeps: under suite load
-  // a fixed 25ms window may elapse before the scan starts the first upload.
-  // The explicit ceiling keeps a stalled drainer visible as a failure.
+  const withTimeout = (promise, ms, label) => Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(new Error(`timeout aguardando ${label} (${ms}ms)`)), ms);
+      timer.unref?.();
+    }),
+  ]);
   const settleCeilingMs = 5000;
-  const settleStartedAt = Date.now();
-  while (inFlight < 1 && Date.now() - settleStartedAt < settleCeilingMs) await new Promise((r) => setTimeout(r, 5));
+  await withTimeout(firstStarted, settleCeilingMs, 'primeiro upload');
   assert.equal(inFlight, 1, 'primeiro upload deve iniciar dentro do teto de espera');
 
   limit = 8;
   drainer.notifyConcurrencyChange();
-  const scaledAt = Date.now();
-  while (inFlight < 8 && Date.now() - scaledAt < settleCeilingMs) await new Promise((r) => setTimeout(r, 5));
+  await withTimeout(scaledToEight, settleCeilingMs, 'escala para 8');
   assert.equal(inFlight, 8, 'notifyConcurrencyChange deve escalar dentro do teto de espera');
   assert.equal(peakInFlight, 8);
 
-  const drainDeadline = Date.now() + settleCeilingMs;
-  while ((gates.length > 0 || inFlight > 0) && Date.now() < drainDeadline) {
-    while (gates.length > 0) gates.shift()();
-    await new Promise((r) => setTimeout(r, 10));
-  }
+  draining = true;
+  while (gates.length > 0) gates.shift()();
+  await withTimeout(drainPromise, settleCeilingMs, 'drainPromise');
   assert.equal(inFlight, 0, 'uploads gated devem terminar dentro do teto de espera');
-  await drainPromise;
   for (const item of items) {
     assert.equal(JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty, false);
   }
@@ -327,6 +338,7 @@ test('falha na reposicao (refill) agenda retry e nao abandona itens restantes', 
   t.after(() => rmrfRetry(cacheDir));
   const items = [];
   for (let i = 0; i < 4; i++) items.push(createVfsFixture(cacheDir, ['：webdav{60LBI}', `f${i}.bin`], 'x', { Dirty: true }));
+  const dirtyState = new Map(items.map((item) => [item.metaPath, true]));
   let scanCalls = 0;
   const drainer = new VfsDirtyDrainer({
     getCacheDir: () => cacheDir,
@@ -337,17 +349,27 @@ test('falha na reposicao (refill) agenda retry e nao abandona itens restantes', 
       scanCalls++;
       if (scanCalls === 2) throw new Error('worker-spawn-failed');
       return items
-        .filter((item) => JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty)
+        .filter((item) => dirtyState.get(item.metaPath))
         .slice(0, 2)
         .map((item, idx) => ({ metaPath: item.metaPath, dataPath: item.dataPath, remotePath: `/f${idx}.bin` }));
     },
-    uploadFile: async () => {},
+    uploadFile: async (entry) => {
+      dirtyState.set(entry.metaPath, false);
+    },
     log: () => {},
   });
-  t.after(() => drainer.stop());
+  let stopped = false;
+  t.after(() => { if (!stopped) { stopped = true; drainer.stop(); } });
   await drainer.trigger();
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
+    if (items.every((item) => !dirtyState.get(item.metaPath))) break;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  stopped = true;
+  drainer.stop();
+  const cleanDeadline = Date.now() + 5000;
+  while (Date.now() < cleanDeadline) {
     if (items.every((item) => JSON.parse(fs.readFileSync(item.metaPath, 'utf8')).Dirty === false)) break;
     await new Promise((r) => setTimeout(r, 10));
   }

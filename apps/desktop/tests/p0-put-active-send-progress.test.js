@@ -27,8 +27,10 @@ test('PUT: progresso real do envio Telegram renova o idle antes do checkpoint fi
     async uploadFile(localPath, _name, _caption, onProgress) {
       // Simula uma mensagem grande dividida em várias partes MTProto:
       // cada callback representa uma parte efetivamente enviada ao Telegram.
-      for (const fraction of [0.2, 0.4, 0.6, 0.8, 1]) {
-        await sleep(90);
+      // 8 frames x 150ms = 1200ms de envio ativo (> 2.4x idleTimeoutMs=500ms),
+      // provando que sem renovação o idle dispara e com renovação passa.
+      for (const fraction of [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1]) {
+        await sleep(150);
         onProgress?.(fraction, 'bot-teste');
       }
       const data = await fsp.readFile(localPath);
@@ -61,12 +63,11 @@ test('PUT: progresso real do envio Telegram renova o idle antes do checkpoint fi
     token: 'token-teste',
     send: async () => ({ ok: true }),
     log: (...args) => bridgeLogs.push(args.join(' ')),
-    // ponytail: 400ms de idle com frames a cada 90ms (450ms no total) ainda
-    // falha se os frames sumirem. 140ms estourava porque o servidor gasta ~85ms
-    // em setup/cifra antes de chamar storage.uploadFile e o primeiro sleep de
-    // 90ms ainda nao resolveu. Upgrades: ack de atividade no inicio da parte.
-    idleTimeoutMs: 400,
-    backstopMs: 5000,
+    // Folga generosa contra jitter de timer no Windows (~15.6ms) e carga da
+    // suite: frames a cada 150ms renovam o idle de 500ms com margem >3x,
+    // enquanto a duração ativa total (1200ms) ultrapassa 2.4x o idle.
+    idleTimeoutMs: 500,
+    backstopMs: 8000,
   });
 
   const result = await bridge.uploadFile(file);

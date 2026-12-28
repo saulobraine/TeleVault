@@ -32,6 +32,8 @@ export interface IndexStoreFs {
   writeFileExclusiveSync(filePath: string, data: string): void;
   renameSync(fromPath: string, toPath: string): void;
   unlinkSync(filePath: string): void;
+  readdirSync?: (dirPath: string) => string[];
+  statSync?: (filePath: string) => { readonly mtimeMs: number };
   mkdir?: (dirPath: string, options?: { readonly recursive?: boolean }) => Promise<void>;
   readFile?: (filePath: string, encoding: 'utf8') => Promise<string>;
   writeFile?: (filePath: string, data: string) => Promise<void>;
@@ -91,6 +93,8 @@ const nodeIndexStoreFs: IndexStoreFs = {
   writeFileExclusiveSync: (filePath, data) => { fs.writeFileSync(filePath, data, { flag: 'wx' }); },
   renameSync: (fromPath, toPath) => { fs.renameSync(fromPath, toPath); },
   unlinkSync: (filePath) => { fs.unlinkSync(filePath); },
+  readdirSync: (dirPath) => fs.readdirSync(dirPath),
+  statSync: (filePath) => fs.statSync(filePath),
   mkdir: async (dirPath, options) => { await fs.promises.mkdir(dirPath, options); },
   readFile: (filePath, encoding) => fs.promises.readFile(filePath, encoding),
   writeFile: (filePath, data) => fs.promises.writeFile(filePath, data),
@@ -185,6 +189,7 @@ export class IndexStore {
   private readonly _maxLockRetries: number;
   private _timerLockRetries = 0;
   private _baseJson: IndexJson = { nodes: [], meta: {} };
+  private _isLoaded = false;
 
   constructor(file: string, deps?: IndexStoreDeps) {
     this._file = file;
@@ -294,7 +299,66 @@ export class IndexStore {
     this._meta = meta;
   }
 
-  load(onTiming?: (stage: string, event: 'start' | 'end' | 'error', elapsedMs: number) => void): boolean {
+  /** True after a successful local load(). */
+  isLoaded(): boolean {
+    return this._isLoaded;
+  }
+
+  /** Removes stale `<index>.tmp-<pid>-*` files whose PID is dead or mtime > 10 min. */
+  sweepOrphanTmpFiles(maxAgeMs = 10 * 60_000): number {
+    if (!this._fs.readdirSync) return 0;
+    const dir = path.dirname(this._file);
+    const prefix = `${path.basename(this._file)}.tmp-`;
+    let entries: string[];
+    try {
+      entries = this._fs.readdirSync(dir);
+    } catch {
+      return 0;
+    }
+    const now = this._now();
+    let removed = 0;
+    for (const name of entries) {
+      if (!name.startsWith(prefix)) continue;
+      const fullPath = path.join(dir, name);
+      if (!this._isOrphanTmpFile(fullPath, name.slice(prefix.length), now, maxAgeMs)) continue;
+      try {
+        this._fs.unlinkSync(fullPath);
+        removed++;
+      } catch {
+        // Best-effort cleanup; never fail load().
+      }
+    }
+    return removed;
+  }
+
+  private _isOrphanTmpFile(fullPath: string, suffix: string, now: number, maxAgeMs: number): boolean {
+    if (!this._fs.statSync) return false;
+    try {
+      const stat = this._fs.statSync(fullPath);
+      if (now - stat.mtimeMs > maxAgeMs) return true;
+    } catch {
+      return false;
+    }
+    const pidMatch = /^(\d+)-/.exec(suffix);
+    if (!pidMatch) return false;
+    const pid = Number(pidMatch[1]);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return false;
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException)?.code === 'ESRCH';
+    }
+  }
+
+  load(
+    onTiming?: (stage: string, event: 'start' | 'end' | 'error', elapsedMs: number) => void,
+    options?: { forceReload?: boolean },
+  ): boolean {
+    if (this._isLoaded && !options?.forceReload) {
+      return true;
+    }
+    this.sweepOrphanTmpFiles();
     const timing = (stage: string, event: 'start' | 'end' | 'error', elapsedMs: number): void => {
       try { onTiming?.(stage, event, elapsedMs); } catch { /* diagnostics must not affect index loading */ }
     };
@@ -313,6 +377,7 @@ export class IndexStore {
     timing('index-reconstruction', 'start', 0);
     try {
       this._applyDiskDocument(data);
+      this._isLoaded = true;
       timing('index-reconstruction', 'end', Number(process.hrtime.bigint() - startedAt) / 1_000_000);
       return true;
     } catch {
@@ -514,10 +579,20 @@ export class IndexStore {
       await this._reloadAndMergeDiskState();
       const merged = this._payloadSnapshotMerged(json);
       const tmp = `${this._file}.tmp-${process.pid}-${randomUUID()}`;
-      if (this._fs.writeFile) await this._fs.writeFile(tmp, merged.json);
-      else this._fs.writeFileSync(tmp, merged.json);
-      if (this._fs.rename) await this._fs.rename(tmp, this._file);
-      else this._fs.renameSync(tmp, this._file);
+      try {
+        if (this._fs.writeFile) await this._fs.writeFile(tmp, merged.json);
+        else this._fs.writeFileSync(tmp, merged.json);
+        if (this._fs.rename) await this._fs.rename(tmp, this._file);
+        else this._fs.renameSync(tmp, this._file);
+      } catch (writeErr) {
+        try {
+          if (this._fs.unlink) await this._fs.unlink(tmp);
+          else this._fs.unlinkSync(tmp);
+        } catch {
+          // Best-effort tmp cleanup; preserve original writeErr.
+        }
+        throw writeErr;
+      }
       this._baseJson = JSON.parse(merged.json) as IndexJson;
       this._lastWrittenSig = merged.sig;
       return merged.sig;

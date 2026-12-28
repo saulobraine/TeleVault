@@ -85,11 +85,14 @@ async function bootstrapNormalApp(): Promise<void> {
     logStartupEvent(startupLog, 'entrypoint', 'end', entrypointStartedAt);
     if (!hasLock) {
       try {
-        startupFallback.archiveAndClear(path.join(
+        const fs = require('node:fs') as typeof import('node:fs');
+        const latestLockPath = path.join(
           app.getPath('userData'),
           'logs',
-          `startup-lock-${process.pid}.log`,
-        ));
+          'startup-lock-latest.log',
+        );
+        try { fs.rmSync(latestLockPath, { force: true }); } catch { /* best-effort overwrite */ }
+        startupFallback.archiveAndClear(latestLockPath);
       } catch {
         // Retain the fallback diagnostics if Electron cannot provide the profile path.
       }

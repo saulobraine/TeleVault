@@ -70,11 +70,14 @@ test('recuperacao: falha permanente surface EUPLOADLOCKUNAVAILABLE tipado so no 
   const lockPath = path.join(dir, 'file.lock');
   writeOwnerToken(lockPath, { pid: 900002, timestamp: staleTimestamp() });
   let recoveryCalls = 0;
-  const startedAt = Date.now();
+  let fakeNow = Date.now();
+  const startedAt = fakeNow;
   const deps = {
     processIsAlive: () => false,
     acquisitionTimeoutMs: 120,
     retryEveryMs: 20,
+    now: () => fakeNow,
+    sleep: async (ms) => { fakeNow += ms; },
     acquireRecoveryMutex: async () => {
       recoveryCalls += 1;
       throw Object.assign(new Error('falha permanente de recuperacao'), { code: 'EUPLOADLOCKUNAVAILABLE' });
@@ -85,7 +88,7 @@ test('recuperacao: falha permanente surface EUPLOADLOCKUNAVAILABLE tipado so no 
     acquireUploadOperationLock(lockPath, '/permanent.bin', deps),
     (error) => error && error.code === 'EUPLOADLOCKUNAVAILABLE',
   );
-  const elapsed = Date.now() - startedAt;
+  const elapsed = fakeNow - startedAt;
   assert.ok(recoveryCalls >= 2, `deve insistir ate o deadline; chamadas=${recoveryCalls}`);
   assert.ok(elapsed >= 100, `erro so deve surgir no deadline; elapsed=${elapsed}ms`);
   assert.equal(fs.existsSync(lockPath), true, 'lock preservado por seguranca');
@@ -125,11 +128,14 @@ test('recuperacao: sequencia transitoria EUPLOADINPROGRESS acima do teto ainda c
   const lockPath = path.join(dir, 'file.lock');
   writeOwnerToken(lockPath, { pid: 900005, timestamp: staleTimestamp() });
   let recoveryCalls = 0;
+  let fakeNow = Date.now();
   const deps = {
     processIsAlive: () => false,
     acquisitionTimeoutMs: 2000,
     retryEveryMs: 5,
     maxRecoveryAttempts: 5,
+    now: () => fakeNow,
+    sleep: async (ms) => { fakeNow += ms; },
     acquireRecoveryMutex: async () => {
       recoveryCalls += 1;
       if (recoveryCalls <= 12) {
@@ -150,10 +156,13 @@ test('recuperacao: erro tipado sobrevive quando iteracao posterior devolve EUPLO
   const lockPath = path.join(dir, 'file.lock');
   writeOwnerToken(lockPath, { pid: 900003, timestamp: staleTimestamp() });
   let recoveryCalls = 0;
+  let fakeNow = Date.now();
   const deps = {
     processIsAlive: () => false,
     acquisitionTimeoutMs: 120,
     retryEveryMs: 20,
+    now: () => fakeNow,
+    sleep: async (ms) => { fakeNow += ms; },
     acquireRecoveryMutex: async () => {
       recoveryCalls += 1;
       if (recoveryCalls === 1) {

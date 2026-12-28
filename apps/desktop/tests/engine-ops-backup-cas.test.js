@@ -380,3 +380,51 @@ test('publicacao confirmada (verify same) libera confirmIndexPublication', async
   const calls = await runBackupWithVerify({ msgId: 101, same: true });
   assert.equal(calls.confirm, 1, 'índice relido e confirmado no canal libera a deleção das partes antigas');
 });
+
+test('coalesce anterior nao limpa pendencia nem watchdog quando executeBackupPass sai cedo', async () => {
+  const { runBackupNow: runBackup } = require('../src/engine/engine-ops.js');
+  const scenarios = [
+    {
+      name: 'peer ausente',
+      tg: { peer: null, _lastIndexBackupCoalesced: true },
+      syncBeforeBackup: async () => { throw new Error('nao deveria chamar _syncBeforeBackup'); },
+      expectedLog: /peer\/masterKey ausentes/,
+    },
+    {
+      name: 'syncBeforeBackup false',
+      tg: { peer: {}, _lastIndexBackupCoalesced: true },
+      syncBeforeBackup: async () => false,
+      expectedLog: /syncBeforeBackup recusou/,
+    },
+  ];
+  for (const scenario of scenarios) {
+    const engine = scheduleHarness();
+    const logs = [];
+    engine.log = (...args) => logs.push(args.join(' '));
+    engine.config = { lastBackupMsgId: 100 };
+    engine.index = { rev: 12, revision: function () { return this.rev; } };
+    engine.tg = scenario.tg;
+    Object.defineProperty(engine, '_masterKey', { value: Buffer.alloc(32, 7), writable: true, configurable: true });
+    Object.defineProperty(engine, '_vaultEpoch', { value: 1, writable: true, configurable: true });
+    engine._syncBeforeBackup = scenario.syncBeforeBackup;
+    engine._serial = (fn) => fn();
+    engine.backupNow = function () { return runBackup(engine); };
+    engine._backupPendingSince = Date.now() - 10_000;
+    engine._backupWatchdogFired = true;
+    const beforePending = engine._backupPendingSince;
+
+    engine._runScheduledBackup('ceiling');
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal(engine.tg._lastIndexBackupCoalesced, false, `${scenario.name}: flag de coalesce deve ser resetada`);
+    assert.equal(engine._backupPendingSince, beforePending, `${scenario.name}: pendencia nao pode ser limpa`);
+    assert.equal(engine._backupWatchdogFired, true, `${scenario.name}: watchdogFired nao pode ser limpo`);
+    assert.ok(logs.some((line) => scenario.expectedLog.test(line)), `${scenario.name}: motivo deve ser logado`);
+    assert.ok(logs.some((line) => /coalesced=false/.test(line)), `${scenario.name}: scheduled deve registrar coalesced=false`);
+
+    if (engine._backupTimer) clearTimeout(engine._backupTimer);
+    if (engine._backupDeadlineTimer) clearTimeout(engine._backupDeadlineTimer);
+    engine._backupTimer = null;
+    engine._backupDeadlineTimer = null;
+  }
+});

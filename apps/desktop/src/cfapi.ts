@@ -40,8 +40,12 @@ const SYNC_ROOT_ID = 'TeleVaultSyncRoot';
 const SYNC_ROOT_DISPLAY = 'TeleVault';
 
 /** Manages Cloud Files API synchronization root and placeholders. */
-/** TTL do cache de listagem do fetchPlaceholders: casa com o watchdog do sidecar. */
-export const FETCH_LISTING_CACHE_TTL_MS = 2000;
+/** TTL do cache de listagem do fetchPlaceholders: evita re-varredura em rajadas do Explorer. */
+export const FETCH_LISTING_CACHE_TTL_MS = 20_000;
+/** Limite de entradas no cache LRU de listagens normalizadas por diretório. */
+export const FETCH_LISTING_CACHE_MAX_ENTRIES = 256;
+/** Margem abaixo do watchdog de 2000ms do sidecar: replies após este prazo são descartados. */
+export const FETCH_RPC_DEADLINE_MS = 1800;
 
 /** What actually happened to each index entry during placeholder boot. */
 interface PlaceholderBootCounts {
@@ -53,6 +57,8 @@ interface PlaceholderBootCounts {
 export class CfApiManager {
   private _fetchPlaceholdersInflight = new Map<string, Promise<{ entries: unknown[]; error?: string }>>();
   private _fetchPlaceholdersCache = new Map<string, { at: number; entries: unknown[] }>();
+  private _lastIndexRevision: number | null = null;
+  private readonly _now: () => number;
   private readonly config: CfApiConfig;
   private sidecar: ChildProcess | null = null;
   private readonly pendingRequests = new Map<number, {
@@ -64,8 +70,9 @@ export class CfApiManager {
   private isReady = false;
   private stdoutBuffer = '';
 
-  constructor(config: CfApiConfig) {
+  constructor(config: CfApiConfig & { now?: () => number }) {
     this.config = config;
+    this._now = config.now ?? Date.now;
   }
 
   /** Start sidecar and register SyncRoot. */
@@ -78,19 +85,78 @@ export class CfApiManager {
     this.config.log('CfApi manager started, SyncRoot registered');
   }
 
+  private _nowMs(): number {
+    // Support Object.create(CfApiManager.prototype) fixtures that bypass the constructor.
+    return typeof this._now === 'function' ? this._now() : Date.now();
+  }
+
   /** Pre-warm root placeholder listing in memory before SyncRoot registration. */
   warmPlaceholderCache(): void {
     try {
+      const startRev = this._readIndexRevision();
       const nodes = this.config.indexStore.list('/');
       const entries = nodes
         .map(toFetchPlaceholderEntry)
         .filter((entry) => entry.name.length > 0) as unknown[];
-      const now = Date.now();
+      if (startRev !== null && this._readIndexRevision() !== startRev) return;
+      const now = this._nowMs();
       for (const key of ['|', '|*', '/|', '/|*']) {
-        this._fetchPlaceholdersCache.set(key, { at: now, entries });
+        this._setCachedListing(key, entries, now);
       }
     } catch {
       // Best-effort warmup; live RPCs will still query indexStore if needed.
+    }
+  }
+
+  /** Invalidates cached placeholder listings for one directory (or all when omitted). */
+  invalidatePlaceholderCache(dir?: string): void {
+    if (dir === undefined) {
+      this._fetchPlaceholdersCache.clear();
+      return;
+    }
+    const prefix = `${normalizeIndexDir(dir).toLocaleLowerCase('en-US')}|`;
+    for (const key of [...this._fetchPlaceholdersCache.keys()]) {
+      if (key.startsWith(prefix)) this._fetchPlaceholdersCache.delete(key);
+    }
+  }
+
+  private _readIndexRevision(): number | null {
+    const store = this.config.indexStore as { revision?: () => number };
+    return typeof store.revision === 'function' ? store.revision() : null;
+  }
+
+  /** Clears stale 20s cache entries whenever IndexStore mutates (local or remote). */
+  private _syncCacheWithIndexRevision(): void {
+    const currentRev = this._readIndexRevision();
+    if (currentRev === null) return;
+    if (this._lastIndexRevision != null && this._lastIndexRevision !== currentRev) {
+      this._fetchPlaceholdersCache.clear();
+    }
+    this._lastIndexRevision = currentRev;
+  }
+
+  private _getCachedListing(key: string): { at: number; entries: unknown[] } | null {
+    this._syncCacheWithIndexRevision();
+    const cached = this._fetchPlaceholdersCache.get(key);
+    if (!cached) return null;
+    if (this._nowMs() - cached.at >= FETCH_LISTING_CACHE_TTL_MS) {
+      this._fetchPlaceholdersCache.delete(key);
+      return null;
+    }
+    // Refresh recency (Map insertion order = LRU).
+    this._fetchPlaceholdersCache.delete(key);
+    this._fetchPlaceholdersCache.set(key, cached);
+    return cached;
+  }
+
+  private _setCachedListing(key: string, entries: unknown[], at = this._nowMs()): void {
+    this._syncCacheWithIndexRevision();
+    this._fetchPlaceholdersCache.delete(key);
+    this._fetchPlaceholdersCache.set(key, { at, entries });
+    while (this._fetchPlaceholdersCache.size > FETCH_LISTING_CACHE_MAX_ENTRIES) {
+      const oldestKey = this._fetchPlaceholdersCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this._fetchPlaceholdersCache.delete(oldestKey);
     }
   }
 
@@ -298,9 +364,13 @@ export class CfApiManager {
    */
   private async _handleFetchPlaceholdersRpcDebounced(msg: Record<string, unknown>): Promise<void> {
     const reqId = msg.reqId;
-    const startedAt = Date.now();
+    const startedAt = this._nowMs();
     const reply = (payload: Record<string, unknown>, source: string): void => {
-      const elapsedMs = Date.now() - startedAt;
+      const elapsedMs = this._nowMs() - startedAt;
+      if (elapsedMs >= FETCH_RPC_DEADLINE_MS) {
+        this.config.log('[cfapi] fetchPlaceholders deadline excedido elapsedMs=' + elapsedMs + ' reqId=' + String(reqId) + ' source=' + source + '; reply descartado');
+        return;
+      }
       if (elapsedMs >= 250) {
         const count = Array.isArray(payload.entries) ? payload.entries.length : 0;
         this.config.log('[cfapi] fetchPlaceholders lento elapsedMs=' + elapsedMs + ' source=' + source + ' entries=' + count);
@@ -312,15 +382,16 @@ export class CfApiManager {
     const normalizedDir = normalizeIndexDir(msg.dir).toLocaleLowerCase('en-US');
     const normalizedPattern = typeof msg.pattern === 'string' ? msg.pattern.trim().toLocaleLowerCase('en-US') : '';
     const key = normalizedDir + '|' + normalizedPattern;
-    // Cache TTL curto (watchdog do Explorer): rajada de dirs distintos
-    // dentro de 2s reutiliza a listagem em vez de re-listar sob contenção.
-    const cached = this._fetchPlaceholdersCache.get(key);
-    if (cached && Date.now() - cached.at < FETCH_LISTING_CACHE_TTL_MS) {
+    // Cache LRU com TTL longo: rajadas de dirs distintos reutilizam a listagem
+    // em vez de re-listar sob contenção. Invalidado em mutações por dir e via revision() do IndexStore.
+    const cached = this._getCachedListing(key);
+    if (cached) {
       reply({ rpcReply: reqId, ok: true, entries: cached.entries }, 'cache');
       return;
     }
     let inflight = this._fetchPlaceholdersInflight.get(key);
     if (!inflight) {
+      const startRev = this._readIndexRevision();
       inflight = (async () => {
         const targetDir = normalizeIndexDir(msg.dir);
         const nodes = this.config.indexStore.list(targetDir);
@@ -348,7 +419,9 @@ export class CfApiManager {
         if (this._fetchPlaceholdersInflight.get(key) === inflight) {
           this._fetchPlaceholdersInflight.delete(key);
         }
-        if (!error) this._fetchPlaceholdersCache.set(key, { at: Date.now(), entries });
+        if (!error && (startRev === null || this._readIndexRevision() === startRev)) {
+          this._setCachedListing(key, entries, this._nowMs());
+        }
       });
     }
     const { entries, error } = await inflight;
@@ -374,6 +447,7 @@ export class CfApiManager {
   }
 
   private dispatchSidecarEvent(event: CfApiSidecarEvent): void {
+    this._invalidateCacheForEvent(event);
     this.config.onEvent?.(event);
     if (event.event === 'fileClosed') { this.config.onFileClosed?.(event); return; }
     if (event.event === 'dehydrateCompleted') { this.config.onDehydrateCompleted?.(event); return; }
@@ -381,6 +455,19 @@ export class CfApiManager {
     if (event.event === 'renameCompleted') { this.config.onRenameCompleted?.(event); return; }
     if (event.event === 'hydrationProgress') { this.config.onHydrationProgress?.(event); return; }
     this.config.onHydrationError?.(event);
+  }
+
+  private _invalidateCacheForEvent(event: CfApiSidecarEvent): void {
+    if (event.event !== 'fileClosed' && event.event !== 'deleteCompleted' && event.event !== 'renameCompleted') return;
+    if ('path' in event && typeof event.path === 'string') {
+      this.invalidatePlaceholderCache(path.posix.dirname(event.path.replace(/\\/g, '/')));
+    }
+    if ('oldPath' in event && typeof event.oldPath === 'string') {
+      this.invalidatePlaceholderCache(path.posix.dirname(event.oldPath.replace(/\\/g, '/')));
+    }
+    if ('fromPath' in event && typeof event.fromPath === 'string') {
+      this.invalidatePlaceholderCache(path.posix.dirname(event.fromPath.replace(/\\/g, '/')));
+    }
   }
 
   /** Send command to sidecar and wait for response. Public so the runtime can forward in-sync state. */
@@ -459,9 +546,10 @@ export class CfApiManager {
     const placeholders = buildPlaceholdersFromIndex(this.config.indexStore);
     const counts: PlaceholderBootCounts = { created: 0, converted: 0, already: 0 };
     const failures: string[] = [];
+    const dirSnapshotCache = new Map<string, Set<string> | null>();
     for (let i = 0; i < placeholders.length; i++) {
       await this.yieldForInflightRpc(i);
-      await this.placeSingleIndexedEntry(placeholders[i], counts, failures);
+      await this.placeSingleIndexedEntry(placeholders[i], counts, failures, dirSnapshotCache);
     }
     const failed = placeholders.length - counts.created - counts.converted - counts.already;
     this.config.log(
@@ -471,9 +559,9 @@ export class CfApiManager {
     if (failures.length) this.config.log(`Falhas: ${failures.join(' | ')}`);
   }
 
-  /** Yields the event loop so a 14k-entry loop never starves the sidecar watchdog. */
+  /** Yields the event loop so reconciliation stays decoupled from the hot RPC queue. */
   private async yieldForInflightRpc(index: number): Promise<void> {
-    if (index > 0 && index % 25 === 0) {
+    if (index > 0 && index % 10 === 0) {
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
     if (this._fetchPlaceholdersInflight.size === 0) return;
@@ -483,13 +571,15 @@ export class CfApiManager {
 
   /** A directory always needs its placeholder chain; a file may already exist on
    *  disk either as an existing cloud placeholder (nothing to do) or as a plain
-   *  loose file, which is CONVERTED (bytes kept) so Windows can track its state. */
+   *  loose file, which is CONVERTED (bytes kept) so Windows can track its state.
+   *  Uses a per-directory readdir snapshot to avoid 15k individual fs.access calls. */
   private async placeSingleIndexedEntry(
     ph: PlaceholderInfo,
     counts: PlaceholderBootCounts,
     failures: string[],
+    dirSnapshotCache?: Map<string, Set<string> | null>,
   ): Promise<void> {
-    const onDisk = ph.isDir ? false : await this.existsInSyncRoot(ph.path);
+    const onDisk = ph.isDir ? false : await this.existsInSyncRoot(ph.path, dirSnapshotCache);
     if (!onDisk) {
       await this.createIndexedPlaceholder(ph, counts, failures);
       return;
@@ -501,13 +591,34 @@ export class CfApiManager {
     await this.convertIndexedLooseFile(ph, counts, failures);
   }
 
-  private async existsInSyncRoot(relPath: string): Promise<boolean> {
-    try {
-      await fs.promises.access(path.join(this.config.syncRootPath, relPath));
-      return true;
-    } catch {
-      return false;
+  private async existsInSyncRoot(
+    relPath: string,
+    dirSnapshotCache?: Map<string, Set<string> | null>,
+  ): Promise<boolean> {
+    const fullPath = path.join(this.config.syncRootPath, relPath);
+    if (!dirSnapshotCache) {
+      try {
+        await fs.promises.access(fullPath);
+        return true;
+      } catch {
+        return false;
+      }
     }
+    const parentDir = path.dirname(fullPath);
+    const parentKey = process.platform === 'win32' ? parentDir.toLowerCase() : parentDir;
+    let names = dirSnapshotCache.get(parentKey);
+    if (names === undefined) {
+      try {
+        const entries = await fs.promises.readdir(parentDir);
+        names = new Set(entries.map((name) => (process.platform === 'win32' ? name.toLowerCase() : name)));
+      } catch {
+        names = null;
+      }
+      dirSnapshotCache.set(parentKey, names);
+    }
+    if (names === null) return false;
+    const baseName = path.basename(fullPath);
+    return names.has(process.platform === 'win32' ? baseName.toLowerCase() : baseName);
   }
 
   /** Asks the sidecar for the CFAPI state instead of guessing from fs.access:

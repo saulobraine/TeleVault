@@ -8,6 +8,7 @@ import { CustomFile } from 'telegram/client/uploads';
 import { readBigIntFromBuffer, generateRandomBytes } from 'telegram/Helpers';
 import { TelegramStorage } from './storage';
 import { MediaDcConnectionPool } from './media-dc-pool';
+import type { RateLimitPriority } from '../chunk-rate-limiter';
 import { ByteTokenBucket } from '../byte-token-bucket';
 import { BotPool } from './bot-pool';
 import type { BotLease, BotPoolEntry } from './bot-pool';
@@ -185,13 +186,13 @@ declare module './storage' {
     completePublication(publicationId: string): Promise<void>;
     _readFileSlice(fh: fs.promises.FileHandle, localPath: string, begin: number, len: number): Promise<Buffer>;
     _recoverPartTransport(botPool: BotPool, entry: BotPoolEntry | undefined, isCancelled?: () => boolean, timeoutMs?: number, label?: string): Promise<void>;
-    _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void): Promise<void>;
+    _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void, priority?: RateLimitPriority): Promise<void>;
     _runUploadWorker(ctx: UploadCtx): Promise<void>;
-    _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, retainPartCheckpoint?: boolean): Promise<unknown>;
-    _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void, randomId?: string, onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>): Promise<TgMessage>;
+    _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, retainPartCheckpoint?: boolean, priority?: RateLimitPriority): Promise<unknown>;
+    _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void, randomId?: string, onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>, priority?: RateLimitPriority): Promise<TgMessage>;
     _sendMediaHandleError(e: unknown, pool: MediaDcConnectionPool, isCancelled: (() => boolean) | undefined, attempt: number): Promise<void>;
-    _tryParallelUpload(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, retainPartCheckpoint?: boolean): Promise<unknown>;
-    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, randomId?: string, preferredOwnerId?: string, onOwnerSelected?: (ownerId: string) => Promise<void>, onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>, publicationId?: string): Promise<{ msgId: number; size: number }>;
+    _tryParallelUpload(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, retainPartCheckpoint?: boolean, priority?: RateLimitPriority): Promise<unknown>;
+    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, randomId?: string, preferredOwnerId?: string, onOwnerSelected?: (ownerId: string) => Promise<void>, onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>, publicationId?: string, priority?: RateLimitPriority): Promise<{ msgId: number; size: number }>;
   }
 }
 
@@ -318,6 +319,15 @@ TelegramStorage.prototype._recoverPartTransport = async function (
   }
 };
 
+/** Checks whether an enabled, non-rate-limited alternate bot exists without mutating round-robin state. */
+function hasAlternateHealthyBot(botPool: BotPool, currentBotId: string): boolean {
+  if (typeof botPool.entries !== 'function') return false;
+  const now = Date.now();
+  return botPool.entries().some(
+    (entry) => !entry.isDisabled && entry.id !== currentBotId && entry.rateLimitedUntil <= now,
+  );
+}
+
 TelegramStorage.prototype._sendPartWithRetry = async function (
   this: TelegramStorage,
   partReq: unknown,
@@ -326,9 +336,11 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
   waitIfPaused?: () => Promise<void>,
   owner?: BotPoolEntry,
   onProgress?: (p: number, botName?: string) => void,
+  priority: RateLimitPriority = 'normal',
 ): Promise<void> {
   const botPool = this._botPoolFor();
   let retries = 0;
+  let rotateFromPrimary = false;
   const stopHeartbeat = startProgressHeartbeat(onProgress && state.totalBytes
     ? () => onProgress(Math.min(1, state.uploaded / (state.totalBytes as number)), state.lastBotName)
     : null, this._progressHeartbeatMsFor());
@@ -339,14 +351,25 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
       if (state.error) throw state.error;
       if (isCancelled && isCancelled()) throw abortUploadError();
       let lease: BotLease | undefined;
+      let releaseDirectPool = Boolean(owner);
       const releaseCurrentLease = (): void => {
         if (!lease) return;
-        releaseOwnerLane(botPool, lease, Boolean(owner));
+        releaseOwnerLane(botPool, lease, releaseDirectPool);
         lease = undefined;
       };
       try {
         const partBytes = (partReq as { bytes?: { length?: number } } | null)?.bytes?.length;
-        lease = await acquireOwnerLane(botPool, owner, partBytes, isCancelled);
+        if (priority === 'high' && owner) {
+          releaseDirectPool = true;
+          lease = { bot: owner, lane: await owner.pool.acquire(partBytes, isCancelled, 'high'), pool: owner.pool };
+        } else if (priority === 'high' && !rotateFromPrimary && typeof botPool.primaryEntry === 'function') {
+          const primary = botPool.primaryEntry();
+          releaseDirectPool = true;
+          lease = { bot: primary, lane: await primary.pool.acquire(partBytes, isCancelled, 'high'), pool: primary.pool };
+        } else {
+          releaseDirectPool = Boolean(owner);
+          lease = await acquireOwnerLane(botPool, owner, partBytes, isCancelled);
+        }
         if (state.error) throw state.error;
         if (isCancelled && isCancelled()) throw abortUploadError();
         const sender = await raceCancel(botPool.senderFor(lease, isCancelled), isCancelled);
@@ -419,9 +442,14 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
             logResumo();
             throw e;
           }
-          this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${Math.max(1, err.seconds || 5)}s decisao=retry backoff 500ms ${crus}`);
+          const activePool = lease?.pool ?? lease?.bot?.pool ?? owner?.pool;
+          const gatePausedMs = typeof activePool?.pausedRemainingMs === 'function' ? activePool.pausedRemainingMs() : 0;
+          const canRotateImmediately = !owner && hasAlternateHealthyBot(botPool, botId);
+          if (canRotateImmediately && priority === 'high') rotateFromPrimary = true;
+          const retrySleepMs = canRotateImmediately ? 500 : Math.max(500, Math.min(gatePausedMs, 60_000));
+          this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${Math.max(1, err.seconds || 5)}s decisao=retry${canRotateImmediately ? '-rotate' : ''} backoff ${Math.round(retrySleepMs)}ms ${crus}`);
           releaseCurrentLease();
-          await sleepCancelable(500, isCancelled);
+          await sleepCancelable(retrySleepMs, isCancelled);
           continue;
         }
         const connected = lease ? (lease.pool ?? lease.bot.pool).isConnected() : true;
@@ -474,7 +502,7 @@ TelegramStorage.prototype._runUploadWorker = async function (this: TelegramStora
       const req = ctx.isLarge
         ? new Api.upload.SaveBigFilePart({ fileId: ctx.fileId, filePart: partIdx, fileTotalParts: ctx.partCount, bytes })
         : new Api.upload.SaveFilePart({ fileId: ctx.fileId, filePart: partIdx, bytes });
-      await this._sendPartWithRetry(req, ctx.state, ctx.isCancelled, ctx.waitIfPaused, ctx.owner, ctx.onProgress);
+      await this._sendPartWithRetry(req, ctx.state, ctx.isCancelled, ctx.waitIfPaused, ctx.owner, ctx.onProgress, ctx.priority);
       if (resumeState && resumeState.tracker) await resumeState.tracker.markCompleted(partIdx);
       ctx.state.uploaded += bytes.length;
       if (ctx.onProgress) ctx.onProgress(Math.min(1, ctx.state.uploaded / ctx.size), ctx.state.lastBotName);
@@ -496,6 +524,7 @@ TelegramStorage.prototype._uploadParts = async function (
   waitIfPaused?: () => Promise<void>,
   owner?: BotPoolEntry,
   retainPartCheckpoint = false,
+  priority: RateLimitPriority = 'normal',
 ): Promise<unknown> {
   const t0 = Date.now();
   const botPool = this._botPoolFor();
@@ -561,7 +590,7 @@ TelegramStorage.prototype._uploadParts = async function (
       : null;
 
     state = { uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0, lastBotName: owner?.name, totalBytes: size };
-    ctx = { fh, localPath, size, partSize, partCount, fileId, isLarge, state, onProgress, isCancelled, waitIfPaused, owner };
+    ctx = { fh, localPath, size, partSize, partCount, fileId, isLarge, state, onProgress, isCancelled, waitIfPaused, owner, priority };
     if (tracker) PART_RESUME_STATE.set(ctx, { completed, tracker });
     await Promise.allSettled(Array.from({ length: workerCount }, () => this._runUploadWorker(ctx!)));
 
@@ -634,6 +663,7 @@ TelegramStorage.prototype._sendMedia = async function (
   onProgress?: (p: number, botName?: string) => void,
   randomId?: string,
   onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>,
+  priority: RateLimitPriority = 'normal',
 ): Promise<TgMessage> {
   const pool = owner ? owner.pool : this._mediaPoolFor();
   const client = owner?.client ?? this.client;
@@ -654,7 +684,7 @@ TelegramStorage.prototype._sendMedia = async function (
         const msg = await pool.run(() => {
           if (isCancelled && isCancelled()) throw abortUploadError();
           return client.sendFile(peer, { file: handle, caption, forceDocument: true, workers: pool.laneCount, progressCallback: onProgress ? (p: number) => reportProgress(Number(p)) : undefined, ...(randomId ? { randomId } : {}), ...(onPublicationState ? { onPublicationState } : {}) });
-        }, mediaBytes, isCancelled);
+        }, mediaBytes, isCancelled, priority);
         pool.notifySuccess();
         if (attempt > 0) this.log(`[upload:media] concluida apos ${attempt + 1} tentativas`);
         return msg;
@@ -728,9 +758,10 @@ TelegramStorage.prototype._tryParallelUpload = async function (
   waitIfPaused?: () => Promise<void>,
   owner?: BotPoolEntry,
   retainPartCheckpoint = false,
+  priority: RateLimitPriority = 'normal',
 ): Promise<unknown> {
   try {
-    return await this._uploadParts(localPath, size, name, onProgress, stats, isCancelled, waitIfPaused, owner, retainPartCheckpoint);
+    return await this._uploadParts(localPath, size, name, onProgress, stats, isCancelled, waitIfPaused, owner, retainPartCheckpoint, priority);
   } catch (e) {
     const err = e as { code?: string; message?: string; isPartTimeout?: boolean };
     if (err && (err.code === 'ECONNABORTED' || err.isPartTimeout)) throw e;
@@ -758,6 +789,7 @@ TelegramStorage.prototype.uploadFile = async function (
   onOwnerSelected?: (ownerId: string) => Promise<void>,
   onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>,
   publicationId?: string,
+  priority: RateLimitPriority = 'normal',
 ): Promise<{ msgId: number; size: number }> {
   const waitForTransfer = waitIfPaused ?? (this._waitForConnectivity ? () => this._waitForConnectivity!(isCancelled) : undefined);
   if (waitForTransfer) await waitPausedCancelable(waitForTransfer, isCancelled);
@@ -809,7 +841,7 @@ TelegramStorage.prototype.uploadFile = async function (
     if (!entry.isPrimary && peer && targetPeer == null) {
       throw Object.assign(new Error('CHANNEL_PRIVATE: peer do canal nao resolvido na sessao do bot'), { errorMessage: 'CHANNEL_PRIVATE' });
     }
-    const handle = await this._tryParallelUpload(localPath, size, name, onProgress, stats, isCancelled, waitForTransfer, entry, Boolean(journal));
+    const handle = await this._tryParallelUpload(localPath, size, name, onProgress, stats, isCancelled, waitForTransfer, entry, Boolean(journal), priority);
     if (handle && journal && publication && this._partCheckpointStore?.shouldTrack(size)) {
       const uploadedFileId = (handle as { id?: { toString(): string } }).id;
       if (uploadedFileId) {
@@ -824,9 +856,9 @@ TelegramStorage.prototype.uploadFile = async function (
     if (isCancelled && isCancelled()) throw abortUploadError();
     if (!handle) {
       const fallbackFile = new CustomFile(name, size, localPath);
-      return this._sendMedia(targetPeer, fallbackFile, cap, isCancelled, waitForTransfer, entry, onProgress, effectiveRandomId, journaledOnPublicationState);
+      return this._sendMedia(targetPeer, fallbackFile, cap, isCancelled, waitForTransfer, entry, onProgress, effectiveRandomId, journaledOnPublicationState, priority);
     }
-    return this._sendMedia(targetPeer, handle, cap, isCancelled, waitForTransfer, entry, onProgress, effectiveRandomId, journaledOnPublicationState);
+    return this._sendMedia(targetPeer, handle, cap, isCancelled, waitForTransfer, entry, onProgress, effectiveRandomId, journaledOnPublicationState, priority);
   };
 
   const tMedia = Date.now();

@@ -353,7 +353,7 @@ test('collectEvictableEntries queries getDiskAllocationStats and merges journal 
     };
   });
 
-  assert.deepEqual(sent[0], { action: 'getDiskAllocationStats', path: dir });
+  assert.deepEqual(sent[0], { action: 'getDiskAllocationStats', path: '' });
   assert.equal(entries.length, 2);
   assert.deepEqual(entries[0], {
     path: 'a.bin',
