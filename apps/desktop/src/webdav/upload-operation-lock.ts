@@ -21,6 +21,21 @@ function recoveryDelay(baseMs: number, attempts: number): number {
   return Math.max(baseMs, Math.floor(scaled));
 }
 
+/** Only a permanent failure consumes the backoff/attempt cap; busy is transient. */
+function isPermanentRecoveryFailure(error: { code?: string }): boolean {
+  return error.code !== 'EUPLOADINPROGRESS';
+}
+
+/** Keeps the last real (permanent) failure; a generic busy must not erase it. */
+function recordReclaimFailure(
+  previous: (NodeJS.ErrnoException & { code?: string }) | null,
+  current: NodeJS.ErrnoException & { code?: string },
+): (NodeJS.ErrnoException & { code?: string }) | null {
+  if (isPermanentRecoveryFailure(current)) return current;
+  if (previous === null) return current;
+  return previous;
+}
+
 function inProgress(reqPath: string): Error {
   return Object.assign(new Error(`Já existe uma publicação ativa para ${reqPath}.`), { code: 'EUPLOADINPROGRESS' });
 }
@@ -217,7 +232,7 @@ export async function acquireUploadOperationLock(
   const isProcessAlive = deps?.processIsAlive ?? processIsAlive;
   const timeoutMs = deps?.acquisitionTimeoutMs ?? acquisitionTimeoutMs;
   const retryMs = deps?.retryEveryMs ?? retryEveryMs;
-  const attemptCap = deps?.maxRecoveryAttempts ?? maxRecoveryAttempts;
+  const attemptCap = Math.max(1, deps?.maxRecoveryAttempts ?? maxRecoveryAttempts);
   const wait = deps?.sleep ?? sleep;
   const normalizedPath = path.resolve(lockPath);
   const localKey = process.platform === 'win32' ? normalizedPath.toLowerCase() : normalizedPath;
@@ -280,23 +295,23 @@ export async function acquireUploadOperationLock(
         }
         const owner = parseOwner(observedToken);
         if (owner && isProcessAlive(owner.pid)) throw inProgress(reqPath);
+        let recoveryFailed = false;
         if (owner && Date.now() - owner.timestamp > staleAfterMs) {
           try {
             if (await reclaimDeadLock(lockPath, key, reqPath, observedToken, deps)) continue;
           } catch (reclaimError) {
-            // Lock-busy family (index-store): a transient recovery failure
-            // (e.g. kernel mutex slow/busy under CI) must not abort the contender
-            // on the first attempt. Retry with progressive backoff up to the
-            // attempt cap / deadline, then surface the last real typed error
-            // (EUPLOADLOCKUNAVAILABLE); a later generic EUPLOADINPROGRESS (mutex
-            // busy) must not erase an earlier typed failure.
-            recoveryAttempts += 1;
+            // Lock-busy family (index-store): only permanent recovery failures
+            // (code !== EUPLOADINPROGRESS) consume the backoff/attempt cap. A
+            // transient busy keeps polling at the base delay until the deadline
+            // (issue #249 criterion 1), and a later generic EUPLOADINPROGRESS
+            // must not erase an earlier typed failure.
+            recoveryFailed = true;
             const typed = reclaimError as NodeJS.ErrnoException & { code?: string };
-            if (typed.code !== 'EUPLOADINPROGRESS' || lastReclaimFailure === null) {
-              lastReclaimFailure = typed;
-            }
+            lastReclaimFailure = recordReclaimFailure(lastReclaimFailure, typed);
+            if (isPermanentRecoveryFailure(typed)) recoveryAttempts += 1;
           }
         }
+        if (!recoveryFailed) recoveryAttempts = 0;
         if (recoveryAttempts >= attemptCap) throw deadlineError(lastReclaimFailure, reqPath);
         if (Date.now() >= deadline) throw deadlineError(lastReclaimFailure, reqPath);
         await wait(recoveryDelay(retryMs, recoveryAttempts));

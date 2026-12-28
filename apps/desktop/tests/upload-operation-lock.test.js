@@ -99,7 +99,7 @@ test('recuperacao: falha permanente aplica backoff progressivo e teto de tentati
   const waits = [];
   const deps = {
     processIsAlive: () => false,
-    acquisitionTimeoutMs: 300,
+    acquisitionTimeoutMs: 2000,
     retryEveryMs: 10,
     maxRecoveryAttempts: 5,
     sleep: async (durationMs) => {
@@ -118,6 +118,31 @@ test('recuperacao: falha permanente aplica backoff progressivo e teto de tentati
   );
   assert.equal(recoveryCalls, 5, `teto de tentativas deve parar em 5; chamadas=${recoveryCalls}`);
   assert.deepEqual(waits, [10, 20, 40, 80], `backoff progressivo esperado; esperas=${JSON.stringify(waits)}`);
+});
+
+test('recuperacao: sequencia transitoria EUPLOADINPROGRESS acima do teto ainda converge', async (t) => {
+  const dir = makeLockDir(t);
+  const lockPath = path.join(dir, 'file.lock');
+  writeOwnerToken(lockPath, { pid: 900005, timestamp: staleTimestamp() });
+  let recoveryCalls = 0;
+  const deps = {
+    processIsAlive: () => false,
+    acquisitionTimeoutMs: 2000,
+    retryEveryMs: 5,
+    maxRecoveryAttempts: 5,
+    acquireRecoveryMutex: async () => {
+      recoveryCalls += 1;
+      if (recoveryCalls <= 12) {
+        throw Object.assign(new Error('mutex ocupado'), { code: 'EUPLOADINPROGRESS' });
+      }
+      return async () => {};
+    },
+  };
+
+  const release = await acquireUploadOperationLock(lockPath, '/above-cap.bin', deps);
+  assert.ok(recoveryCalls >= 13, `transitorio deve convergir acima do teto; chamadas=${recoveryCalls}`);
+  await release();
+  assert.equal(fs.existsSync(lockPath), false, 'release remove o lock');
 });
 
 test('recuperacao: erro tipado sobrevive quando iteracao posterior devolve EUPLOADINPROGRESS', async (t) => {
