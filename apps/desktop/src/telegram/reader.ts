@@ -33,6 +33,7 @@ interface CdnRedirectShape {
 
 declare module './storage' {
   interface TelegramStorage {
+    _waitForConnectivity?: () => Promise<void>;
     _downloadLimiter?: ChunkRateLimiter;
     _readAheadCache?: Map<string, ReadAheadEntry>;
     _readSeqCursor?: Map<string, number>;
@@ -236,12 +237,19 @@ TelegramStorage.prototype._fileLocation = function (this: TelegramStorage, msg: 
 };
 
 TelegramStorage.prototype._handleChunkError = async function (this: TelegramStorage, err: unknown, attempt: number, state: ChunkState): Promise<void> {
-  const e = err as { errorMessage?: string; code?: string; newDc?: number; seconds?: number };
+  const e = err as { errorMessage?: string; code?: string; newDc?: number; seconds?: number; message?: string };
   const msg = e.errorMessage || '';
   if (e.code === 'ENOENT') throw err;
   if (msg.startsWith('FILE_REFERENCE')) { state.refRefresh = true; return; }
   if (e.newDc || msg.startsWith('FILE_MIGRATE')) { state.dcId = e.newDc; return; }
   if (e.seconds) { await sleep(Math.min(e.seconds, 30) * 1000); return; }
+  const networkError = /ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ENOTFOUND|ETIMEDOUT|EPIPE/i.test(String(e.code || ''))
+    || /socket hang up|timed out|timeout|network is unreachable|connection reset/i.test(String(e.message || msg));
+  if (networkError && attempt < 6) {
+    await sleep(Math.min(500 * (attempt + 1), 3000));
+    await this._waitForConnectivity?.();
+    return;
+  }
   if (attempt < 4) { await sleep(500 * (attempt + 1)); return; }
   throw err;
 };
@@ -312,7 +320,8 @@ TelegramStorage.prototype._downloadLimiterFor = function (this: TelegramStorage)
 TelegramStorage.prototype._getChunk = async function (this: TelegramStorage, part: IndexPart, offset: number, state: ChunkState): Promise<Buffer> {
   const limiter = this._downloadLimiterFor();
   let cdnSupported = true;
-  for (let attempt = 0; attempt < 5; attempt++) {
+  for (let attempt = 0; attempt < 7; attempt++) {
+    await this._waitForConnectivity?.();
     try {
       const msg = await this._getMessage(part, attempt > 0 && !!state.refRefresh);
       const { dcId: docDc, loc } = this._fileLocation(msg, part);

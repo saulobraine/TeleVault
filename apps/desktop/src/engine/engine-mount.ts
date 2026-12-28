@@ -48,6 +48,8 @@ export async function startDriveServer(engine: Engine): Promise<void> {
     },
     maxUploads: clampTransfers(engine.config.transfersSimultaneas ?? (engine.config.tuning as Record<string, unknown> | undefined)?.transfers),
     allowPartRetryPark: true,
+    waitForConnectivity: (isCancelled) => engine.connectivityMonitor.waitUntilAvailable(isCancelled),
+    isConnectivityAvailable: () => engine.connectivityMonitor.isAvailable,
     hooks: {
       channelFor: (p: string) => (pastasOn() ? pa.channelForPath(p) : null),
       onFolderCreated: (p: string) => { if (pastasOn()) pa.onFolderCreated(p); },
@@ -228,6 +230,7 @@ export async function unmountDrive(engine: Engine): Promise<void> {
 }
 
 export async function shutdownEngine(engine: Engine): Promise<void> {
+  engine.stopConnectivityMonitor();
   engine.vfsDrainer.stop();
   engine._pararTimers();
   engine.miniaturas.parar();

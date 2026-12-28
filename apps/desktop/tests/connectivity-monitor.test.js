@@ -120,3 +120,16 @@ test('start after stop resumes probing and leaves the stopped state', async () =
   assert.equal(monitor.isAvailable, true);
   monitor.stop();
 });
+
+test('Engine.state exposes connectivity diagnostics for the renderer and support logs', (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { Engine } = require('../src/engine');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-connectivity-state-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const engine = new Engine({ dataDir: dir, rclonePath: '', config: {} });
+  assert.equal(engine.state().connectivity.state, 'unknown');
+  assert.equal(engine.state().connectivity.endpoints, null);
+  engine.stopConnectivityMonitor();
+});

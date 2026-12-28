@@ -11,6 +11,8 @@ import { cleanupTempFiles as cleanupOrphanTempFiles } from './temp-files';
 import { deleteOrphanParts } from './orphans';
 import { OrphanDeleteJournal } from './orphan-journal';
 import { confirmPublishedIndexDeletes, pendingDeleteJournal, pendingPublicationTags } from './publication-deletes';
+import { UploadCheckpointStore } from './upload-checkpoint';
+import { reconcileConfirmedPublications } from './publication-reconciliation';
 import { createTracker } from './tracker';
 import { dispatchMethod } from './router';
 
@@ -27,6 +29,7 @@ import type {
   DriveServerCloseOptions,
   DriveServerOptions,
   ErrorLike,
+  IsCancelledFn,
   TransferControl,
   TransferEvent,
   TransferTracker,
@@ -84,6 +87,8 @@ export class DriveServer implements DriveContext {
   server: http.Server | null;
   port: number;
   lastRequestAt: number;
+  waitForConnectivity: (isCancelled?: IsCancelledFn) => Promise<void>;
+  isConnectivityAvailable: () => boolean;
   /** Coalesced post-transfer cache reclaim (see requestCacheReclaim). */
   requestCacheReclaim?: (reason: 'upload' | 'download') => void;
   private _reclaimTimer: ReturnType<typeof setTimeout> | null;
@@ -115,6 +120,8 @@ export class DriveServer implements DriveContext {
     downloadBackstopMs,
     reclaimDebounceMs,
     closeDrainTimeoutMs,
+    waitForConnectivity,
+    isConnectivityAvailable,
   }: DriveServerOptions) {
     this.index = index;
     this.hooks = hooks || {};
@@ -149,6 +156,8 @@ export class DriveServer implements DriveContext {
     this.server = null;
     this.port = 0;
     this.lastRequestAt = 0;
+    this.waitForConnectivity = waitForConnectivity ?? (() => Promise.resolve());
+    this.isConnectivityAvailable = isConnectivityAvailable ?? (() => true);
     fs.mkdirSync(tmpDir, { recursive: true });
   }
 
@@ -357,9 +366,32 @@ export class DriveServer implements DriveContext {
 
   async start(preferredPort = 0): Promise<number> {
     const requestedPort = Number.isInteger(preferredPort) && preferredPort > 0 ? preferredPort : 0;
+    await this.reconcilePublicationJournals();
     const resolvedPort = await this._listenOnRequestedPort(requestedPort);
     await this.sweepOrphanDeletes();
     return resolvedPort;
+  }
+
+  /** Acknowledges only confirmed publications proven by a matching durable checkpoint or index entry. */
+  async reconcilePublicationJournals(): Promise<void> {
+    if (!this.storage?.listConfirmedPublications || !this.storage.completePublication) return;
+    try {
+      const checkpoints = await new UploadCheckpointStore(this.checkpointDir).listAll();
+      const result = await reconcileConfirmedPublications(
+        {
+          listConfirmedPublications: () => this.storage!.listConfirmedPublications!(),
+          completePublication: (publicationId) => this.storage!.completePublication!(publicationId),
+        },
+        checkpoints,
+        this.index.allNodes(),
+        this.log,
+      );
+      if (result.inspected) {
+        this.log(`[publication-reconcile] inspected=${result.inspected} acknowledged=${result.acknowledged} unmatched=${result.unmatched} failed=${result.failed}`);
+      }
+    } catch (error) {
+      this.log('[publication-reconcile] varredura adiada:', error instanceof Error ? error.message : String(error));
+    }
   }
 
   private async _listenOnRequestedPort(requestedPort: number): Promise<number> {
