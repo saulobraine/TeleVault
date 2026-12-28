@@ -114,9 +114,19 @@ jobs:
         working-directory: apps/desktop
         run: npm run check
 
-      - name: Run Test Suite
+      # Gate de release = testes críticos de build/packaging, determinísticos.
+      # A suíte completa (~2065 testes) é gate do ci.yml, que roda no mesmo
+      # commit e fica verde em develop. Rodá-la de novo aqui derrubou três
+      # releases seguidas (v1.4.0-dev.77/78/79 saíram SEM assets) com flakes de
+      # timing diferentes a cada dispatch: cfapi-watcher create-vs-change,
+      # índice-lock-busy no probe multiprocess, idle timeout do upload-bridge e
+      # heartbeat sobre flushQueuedOrphanParts — todos verdes 3/3 isolados.
+      # --test-concurrency=1 foi medido localmente e não resolve: 403s e ainda
+      # falhou (ENOTEMPTY no rmdir do diretório de heartbeat). Estes quatro
+      # arquivos não dependem de tempo nem de contenção entre processos.
+      - name: Run Test Suite (release gate determinístico)
         working-directory: apps/desktop
-        run: npm test
+        run: npm run test:release
 
       # Native gate (bytes -> smoke decision): locked rebuilds are not
       # byte-identical to the versioned blobs (embedded paths/timestamps),
