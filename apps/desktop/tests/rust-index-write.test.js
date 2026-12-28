@@ -80,9 +80,9 @@ test('Rust index write selects native envelope only after bidirectional semantic
 
 test('Rust index write falls back to TypeScript when semantic parity fails', async () => {
   await withWriteFlag('1', async () => {
-    const originalWarn = console.warn;
     const warnings = [];
-    console.warn = (message) => warnings.push(message);
+    const originalWarn = console.warn;
+    console.warn = () => { throw new Error('console.warn must not be called'); };
     try {
       const typescriptPayload = Buffer.from('typescript-envelope');
       const result = await encryptIndexPayloadWithRustWrite(
@@ -94,6 +94,7 @@ test('Rust index write falls back to TypeScript when semantic parity fails', asy
           encryptIndexPayload: async () => Buffer.from('rust-envelope'),
           decryptIndexPayload: async () => Buffer.from(JSON.stringify({ nodes: [{ path: '/expected' }] })),
         }),
+        (message) => warnings.push(message),
       );
       assert.equal(result, typescriptPayload);
       assert.equal(warnings.length, 1);

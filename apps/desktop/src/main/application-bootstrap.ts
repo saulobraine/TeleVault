@@ -110,7 +110,9 @@ export class ApplicationBootstrap {
 
       // Diagnostics must exist before anything else can fail.
       const logDir = path.join(this._dataDir, 'logs');
-      this._logger = new FileLogger({ logDir, prefix: 'main', retentionDays: 3 });
+      // Retention comes from the logger's default (15 daily files); no
+      // per-caller override, so the window has one source of truth.
+      this._logger = new FileLogger({ logDir, prefix: 'main' });
       for (const line of this._earlyStartupLogs.splice(0)) this._log(line);
       try { this._clearStartupFallback(); } catch { /* fallback cleanup is best-effort */ }
       this._sweepStaleStartupDiagnostics();
@@ -329,6 +331,14 @@ export class ApplicationBootstrap {
       syncRootPath: configuredRoot,
       log: (...args: unknown[]) => this._log(`[cfapi] ${args.map(String).join(' ')}`),
       onStateChange: () => this._sendState(engine.state()),
+      onOpenInApp: async (relPath) => {
+        const window = this._mainWindow;
+        if (!window || window.isDestroyed()) return;
+        if (window.isMinimized()) window.restore();
+        window.show();
+        window.focus();
+        window.webContents.send('navigate-to-drive-path', relPath);
+      },
     });
     engine.setNativeMount?.(this._cfapi);
     engine.setOnTransfersChanged?.(() => this._cfapi?.notifyTransfersChanged());

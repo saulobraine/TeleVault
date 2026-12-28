@@ -12,7 +12,7 @@
 // sides — or any divergent scalar/unknown key — fails closed as a blocked
 // meta conflict. Callers must not publish while `metaConflicts` is non-empty.
 
-import { keyOf } from './paths';
+import { keyOf, parentOf } from './paths';
 import { mergeMeta, metaEqual } from './merge-meta';
 import type { MetaConflict } from './merge-meta';
 import type { IndexJson, IndexMeta, IndexNode } from './types';
@@ -25,7 +25,8 @@ export type MergeConflictType =
   | 'delete-modify'
   | 'rename-collision'
   | 'move-modify'
-  | 'move-move';
+  | 'move-move'
+  | 'invalid-tree';
 
 export interface MergeConflict {
   path: string;
@@ -34,6 +35,16 @@ export interface MergeConflict {
   remote: IndexNode | null;
   resolution: 'blocked';
   destination?: string;
+  source?: string;
+  reason?: IndexTreeIssueReason;
+}
+
+export type IndexTreeIssueReason = 'duplicate-path' | 'duplicate-file-id' | 'file-parent' | 'invalid-path';
+
+export interface IndexTreeIssue {
+  path: string;
+  relatedPath?: string;
+  reason: IndexTreeIssueReason;
 }
 
 export interface MergeReady {
@@ -71,6 +82,84 @@ function signature(node: IndexNode | undefined): string | null {
     node.fileId ?? null,
     node.wrappedKey ?? null,
   ]);
+}
+
+/**
+ * Validate the document before Map-based merging can collapse duplicate keys.
+ * Missing parent directories are allowed because the index may use implicit
+ * directories; a materialized parent must, however, be a directory.
+ */
+export function validateIndexTree(document: IndexJson | null | undefined): IndexTreeIssue[] {
+  const issues: IndexTreeIssue[] = [];
+  const nodes = document?.nodes || [];
+  const byPath = new Map<string, IndexNode>();
+  const byFileId = new Map<string, string>();
+  for (const node of nodes) {
+    if (!node || typeof node.path !== 'string' || !node.path.trim()) {
+      issues.push({ path: '/', reason: 'invalid-path' });
+      continue;
+    }
+    const key = keyOf(node.path);
+    // IndexStore may materialize a synthetic root directory; it is not a
+    // mergeable entry, but it is valid and must not block coordinator merges.
+    if (key === '/') {
+      if (node.type !== 'dir') issues.push({ path: node.path, reason: 'invalid-path' });
+      continue;
+    }
+    const previous = byPath.get(key);
+    if (previous) {
+      issues.push({ path: node.path, relatedPath: previous.path, reason: 'duplicate-path' });
+      continue;
+    }
+    byPath.set(key, node);
+    if (node.type !== 'file' && node.type !== 'dir') {
+      issues.push({ path: node.path, reason: 'invalid-path' });
+      continue;
+    }
+    if (node.type !== 'file') continue;
+    if (typeof node.fileId !== 'string' || !node.fileId.trim()) continue;
+    const previousPath = byFileId.get(node.fileId);
+    if (previousPath) {
+      issues.push({ path: node.path, relatedPath: previousPath, reason: 'duplicate-file-id' });
+      continue;
+    }
+    byFileId.set(node.fileId, node.path);
+  }
+  for (const node of nodes) {
+    if (!node || typeof node.path !== 'string' || !node.path.trim()) continue;
+    const parent = byPath.get(keyOf(parentOf(node.path)));
+    if (parent?.type === 'file') {
+      issues.push({ path: node.path, relatedPath: parent.path, reason: 'file-parent' });
+    }
+  }
+  return issues;
+}
+
+function treeIssueConflicts(
+  base: IndexJson | null | undefined,
+  local: IndexJson | null | undefined,
+  remote: IndexJson | null | undefined,
+): MergeConflict[] {
+  const conflicts: MergeConflict[] = [];
+  const documents = [
+    { document: base, side: 'base' },
+    { document: local, side: 'local' },
+    { document: remote, side: 'remote' },
+  ] as const;
+  for (const { document, side } of documents) {
+    for (const issue of validateIndexTree(document)) {
+      conflicts.push({
+        path: issue.path,
+        type: 'invalid-tree',
+        local: side === 'local' ? document?.nodes?.find((node) => node && typeof node.path === 'string' && keyOf(node.path) === keyOf(issue.path)) || null : null,
+        remote: side === 'remote' ? document?.nodes?.find((node) => node && typeof node.path === 'string' && keyOf(node.path) === keyOf(issue.path)) || null : null,
+        resolution: 'blocked',
+        ...(issue.relatedPath ? { destination: issue.relatedPath } : {}),
+        reason: issue.reason,
+      });
+    }
+  }
+  return conflicts;
 }
 
 function toMap(doc: IndexJson | null | undefined): Map<string, IndexNode> {
@@ -186,6 +275,7 @@ function blockRenameCollisions(
       local: moveIsLocal ? move.node : occupant,
       remote: moveIsLocal ? occupant : move.node,
       resolution: 'blocked',
+      source: move.from,
     });
   }
 }
@@ -211,6 +301,7 @@ function blockMoveModifies(
       remote: moveIsLocal ? editedSource : move.node,
       resolution: 'blocked',
       destination: move.node.path,
+      source: move.from,
     });
   }
 }
@@ -244,6 +335,7 @@ function blockMoveMoves(
       remote: move.node,
       resolution: 'blocked',
       destination: move.node.path,
+      source: localMove.from,
     });
   }
 }
@@ -286,11 +378,14 @@ export function mergeIndex(
   local: IndexJson | null | undefined,
   remote: IndexJson | null | undefined,
 ): MergeIndexOutcome {
+  const conflicts = treeIssueConflicts(base, local, remote);
+  if (conflicts.length > 0) {
+    return { status: 'blocked', conflicts, metaConflicts: [] };
+  }
   const baseMap = toMap(base);
   const localMap = toMap(local);
   const remoteMap = toMap(remote);
   const merged = new Map<string, IndexNode>();
-  const conflicts: MergeConflict[] = [];
   const keys = [...new Set([...localMap.keys(), ...remoteMap.keys()])].sort();
   for (const key of keys) {
     const baseNode = baseMap.get(key);

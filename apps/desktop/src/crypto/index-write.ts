@@ -20,6 +20,7 @@ export async function encryptIndexPayloadWithRustWrite(
   encryptWithTypeScript: () => Promise<Buffer>,
   decryptWithTypeScript: (payload: Buffer) => Promise<unknown>,
   loadRust: RustCoreLoader = loadRustCore,
+  warn?: (message: string) => void,
 ): Promise<Buffer> {
   const typescriptPayload = await encryptWithTypeScript();
   if (!isRustIndexWriteEnabled()) return typescriptPayload;
@@ -56,7 +57,7 @@ export async function encryptIndexPayloadWithRustWrite(
   } catch {
     if (!warnedRustWrite) {
       warnedRustWrite = true;
-      console.warn('[TeleVault] Rust index write validation failed; using the TypeScript writer.');
+      warn?.('[TeleVault] Rust index write validation failed; using the TypeScript writer.');
     }
     return typescriptPayload;
   } finally {

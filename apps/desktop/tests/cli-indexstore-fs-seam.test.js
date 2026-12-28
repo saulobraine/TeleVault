@@ -185,6 +185,34 @@ test('lock: lock fresco de outro dono faz saveNow falhar index-lock-busy nomeado
   assert.equal(fake.files.has(`${indexFile}.lock`), true, 'lock alheio fresco não pode ser roubado/apagado');
 });
 
+test('lock: EPERM do Windows em lock existente é tratado como contenção, não como falha de permissão', async () => {
+  const fake = new MemoryFs();
+  const indexFile = 'indice.json';
+  const seed = new IndexStore(indexFile, { fs: fake });
+  seed.putFile('/seed.txt', { size: 1, parts: [], mtime: 1 });
+  await seed.saveNow();
+
+  // Windows can report EPERM for an exclusive create that collides with an
+  // existing file. Keep all other EPERM cases visible as real permission errors.
+  fake.writeFileExclusiveSync = function writeExclusiveWithWindowsCode(filePath, data) {
+    if (this.files.has(filePath)) {
+      throw Object.assign(new Error(`EPERM ${filePath}`), { code: 'EPERM' });
+    }
+    MemoryFs.prototype.writeFileExclusiveSync.call(this, filePath, data);
+  };
+
+  const clock = { t: 1000000 };
+  fake.writeFileExclusiveSync(`${indexFile}.lock`, `999:uuid-externo:${clock.t}`);
+  const contentBefore = fake.files.get(indexFile);
+  const store = new IndexStore(indexFile, lockDeps(fake, clock));
+  assert.equal(store.load(), true);
+  store.putFile('/blocked.txt', { size: 5, parts: [], mtime: 50 });
+
+  await assert.rejects(store.saveNow(), (error) => error instanceof IndexLockBusyError);
+  assert.equal(fake.files.get(indexFile), contentBefore, 'índice não pode mudar sob busy');
+  assert.equal(fake.files.has(`${indexFile}.lock`), true, 'lock alheio fresco não pode ser roubado/apagado');
+});
+
 test('lock: lock órfão além do stale é assumido, save persiste e lock é liberado ao fim', async () => {
   const { fake, indexFile } = await seededFakeIndex();
   const clock = { t: 10000000 };

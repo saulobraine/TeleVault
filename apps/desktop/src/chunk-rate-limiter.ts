@@ -3,6 +3,14 @@
 // flood-aware backoff (interval doubles, whole gate pauses) and slow decay.
 
 import type { ByteTokenBucket } from './byte-token-bucket';
+import {
+  abortUploadError,
+  isCancelledNow,
+  onCancelled,
+  raceCancel,
+  sleepCancelable,
+  type CancellationCheck,
+} from './cancel';
 
 export interface ChunkRateLimiterOptions {
   maxConcurrency?: number;
@@ -16,6 +24,8 @@ export interface ChunkRateLimiterOptions {
   increaseFactor?: number;
   decayFactor?: number;
   decayEvery?: number;
+  /** Clean successful parts required before restoring concurrency after a flood. */
+  recoverySuccesses?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<unknown>;
   byteBucket?: ByteTokenBucket;
@@ -32,6 +42,8 @@ export interface ChunkRateLimiterStats {
   penaltyRemainingMs: number;
   pausedRemainingMs: number;
   streak: number;
+  recoverySuccesses: number;
+  recoverySuccessesRequired: number;
 }
 
 export class ChunkRateLimiter {
@@ -45,8 +57,12 @@ export class ChunkRateLimiter {
   private readonly _increaseFactor: number;
   private readonly _decayFactor: number;
   private readonly _decayEvery: number;
+  private readonly _recoverySuccessesRequired: number;
+  private _recoveryMode = false;
+  private _recoverySuccesses = 0;
   private readonly _now: () => number;
   private readonly _sleep: (ms: number) => Promise<unknown>;
+  private readonly _customSleep: boolean;
   private readonly _byteBucket: ByteTokenBucket | null;
   private readonly _defaultChunkBytes: number;
   private _active = 0;
@@ -73,8 +89,10 @@ export class ChunkRateLimiter {
     this._cooldownMs = Math.max(0, options.cooldownMs ?? 30000);
     this._increaseFactor = Math.max(1, options.increaseFactor ?? 2);
     this._decayFactor = Math.min(1, Math.max(0.5, options.decayFactor ?? 0.85));
-    this._decayEvery = Math.max(1, options.decayEvery ?? 6);
+    this._decayEvery = Math.max(1, options.decayEvery ?? 12);
+    this._recoverySuccessesRequired = Math.max(1, Math.floor(options.recoverySuccesses ?? 24));
     this._now = options.now ?? Date.now;
+    this._customSleep = typeof options.sleep === 'function';
     this._sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     this._byteBucket = options.byteBucket ?? null;
     this._defaultChunkBytes = Math.max(0, options.defaultChunkBytes ?? 0);
@@ -97,8 +115,8 @@ export class ChunkRateLimiter {
   }
 
   /** Runs `task` respecting concurrency, cadence, and optional byte budget. */
-  async run<T>(task: () => Promise<T>, bytes?: number): Promise<T> {
-    await this.enter(bytes);
+  async run<T>(task: () => Promise<T>, bytes?: number, isCancelled?: CancellationCheck): Promise<T> {
+    await this.enter(bytes, isCancelled);
     try {
       return await task();
     } finally {
@@ -107,10 +125,10 @@ export class ChunkRateLimiter {
   }
 
   /** Reserves a slot and waits out cadence/pause/byte-budget. Pair with {@link leave}. */
-  async enter(bytes?: number): Promise<void> {
-    await this._acquire();
+  async enter(bytes?: number, isCancelled?: CancellationCheck): Promise<void> {
+    await this._acquire(isCancelled);
     try {
-      await this._pace(bytes);
+      await this._pace(bytes, isCancelled);
     } catch (error) {
       this._release();
       throw error;
@@ -129,6 +147,8 @@ export class ChunkRateLimiter {
     this._floods += 1;
     this._floodWaitMs += waitMs;
     this._streak = 0;
+    this._recoveryMode = true;
+    this._recoverySuccesses = 0;
     // A flood arriving while already in penalty is the same event (2 simultaneous
     // parts). Do not multiply the interval again — that pushed cadence to 3-8 s
     // per part and strangled bandwidth.
@@ -143,6 +163,14 @@ export class ChunkRateLimiter {
 
   /** Completed send without flood: slowly step back toward the sustainable rate. */
   notifySuccess(): void {
+    if (this._recoveryMode) {
+      this._recoverySuccesses += 1;
+      if (this._recoverySuccesses < this._recoverySuccessesRequired) return;
+      this._recoveryMode = false;
+      this._recoverySuccesses = 0;
+      this._streak = 0;
+      return;
+    }
     this._streak += 1;
     if (this._streak < this._decayEvery) return;
     this._streak = 0;
@@ -160,41 +188,95 @@ export class ChunkRateLimiter {
       penaltyRemainingMs: Math.max(0, this._penaltyUntil - this._now()),
       pausedRemainingMs: Math.max(0, this._pausedUntil - this._now()),
       streak: this._streak,
+      recoverySuccesses: this._recoverySuccesses,
+      recoverySuccessesRequired: this._recoverySuccessesRequired,
     };
   }
 
-  private async _acquire(): Promise<void> {
-    while (this._active >= this._limitNow()) {
-      await this._waitForSlot();
+  private async _acquire(isCancelled?: CancellationCheck): Promise<void> {
+    for (;;) {
+      if (isCancelledNow(isCancelled)) throw abortUploadError();
+      if (this._active < this._limitNow()) break;
+      await this._waitForSlot(isCancelled);
+      if (isCancelledNow(isCancelled)) {
+        this._wakeNext();
+        throw abortUploadError();
+      }
     }
     this._active += 1;
   }
 
-  private _waitForSlot(): Promise<void> {
-    return new Promise<void>((resolve) => {
-      this._waiters.push(resolve);
+  private _waitForSlot(isCancelled?: CancellationCheck): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let dispose = (): void => {};
+      const waiter = (): void => {
+        if (settled) return;
+        settled = true;
+        dispose();
+        resolve();
+      };
+      const cancelListener = (): void => {
+        if (settled) return;
+        settled = true;
+        dispose();
+        this._removeWaiter(waiter);
+        reject(abortUploadError());
+      };
+      this._waiters.push(waiter);
+      if (typeof isCancelled === 'function') {
+        dispose = onCancelled(isCancelled, cancelListener);
+        if (isCancelledNow(isCancelled)) cancelListener();
+      }
     });
   }
 
-  private _release(): void {
-    this._active = Math.max(0, this._active - 1);
+  private _removeWaiter(waiter: () => void): void {
+    const index = this._waiters.indexOf(waiter);
+    if (index >= 0) this._waiters.splice(index, 1);
+  }
+
+  private _wakeNext(): void {
     const next = this._waiters.shift();
     if (next) next();
   }
 
-  private async _pace(bytes?: number): Promise<void> {
+  private _release(): void {
+    this._active = Math.max(0, this._active - 1);
+    this._wakeNext();
+  }
+
+  private async _pace(bytes?: number, isCancelled?: CancellationCheck): Promise<void> {
+    this._throwIfCancelled(isCancelled);
     const now = this._now();
     const at = Math.max(now, this._nextSlotAt, this._pausedUntil);
     this._nextSlotAt = at + this._intervalMs + this._jitter();
     const wait = at - now;
-    if (wait > 0) await this._sleep(wait);
+    if (wait > 0) await this._sleepWait(wait, isCancelled);
+    this._throwIfCancelled(isCancelled);
     if (this._byteBucket) {
-      await this._byteBucket.consume(bytes ?? this._defaultChunkBytes);
+      await this._byteBucket.consume(bytes ?? this._defaultChunkBytes, isCancelled);
     }
   }
 
+  private _throwIfCancelled(isCancelled?: CancellationCheck): void {
+    if (isCancelledNow(isCancelled)) throw abortUploadError();
+  }
+
+  private async _sleepWait(ms: number, isCancelled?: CancellationCheck): Promise<void> {
+    if (typeof isCancelled !== 'function') {
+      await this._sleep(ms);
+      return;
+    }
+    if (this._customSleep) {
+      await raceCancel(Promise.resolve(this._sleep(ms)), isCancelled);
+      return;
+    }
+    await sleepCancelable(ms, isCancelled);
+  }
+
   private _limitNow(): number {
-    return this._inPenalty() ? 1 : this._maxConcurrency;
+    return this._inPenalty() || this._recoveryMode ? 1 : this._maxConcurrency;
   }
 
   private _inPenalty(): boolean {

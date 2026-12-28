@@ -6,6 +6,7 @@ use hkdf::Hkdf;
 use rand_core::{OsRng, RngCore};
 use sha2::Sha256;
 use std::io::{Cursor, Read};
+use zeroize::Zeroizing;
 
 const KEY_SIZE: usize = 32;
 const SALT_SIZE: usize = 32;
@@ -18,13 +19,13 @@ const COMPRESSED_MAGIC: &[u8; 5] = b"TVLZ1";
 const COMPRESSED_VERSION: u8 = 1;
 pub const MAX_DECOMPRESSED_INDEX_BYTES: usize = 64 * 1024 * 1024;
 
-fn derive_index_key(master_key: &[u8], salt: &[u8]) -> Result<[u8; KEY_SIZE], String> {
+fn derive_index_key(master_key: &[u8], salt: &[u8]) -> Result<Zeroizing<[u8; KEY_SIZE]>, String> {
     if master_key.len() != KEY_SIZE || salt.len() != SALT_SIZE {
         return Err("invalid master key or index salt length".into());
     }
     let hkdf = Hkdf::<Sha256>::new(Some(salt), master_key);
-    let mut output = [0u8; KEY_SIZE];
-    hkdf.expand(INDEX_HKDF_INFO, &mut output)
+    let mut output = Zeroizing::new([0u8; KEY_SIZE]);
+    hkdf.expand(INDEX_HKDF_INFO, output.as_mut_slice())
         .map_err(|_| "HKDF output length is invalid".to_owned())?;
     Ok(output)
 }
@@ -76,20 +77,18 @@ fn decompress_index_payload(payload: &[u8]) -> Result<Vec<u8>, String> {
     let decoder = zstd::stream::read::Decoder::new(Cursor::new(&payload[6..]))
         .map_err(|e| format!("invalid Zstandard index frame: {e}"))?;
     let mut limited = decoder.take((MAX_DECOMPRESSED_INDEX_BYTES + 1) as u64);
-    let mut output = Vec::new();
+    let mut output = Zeroizing::new(Vec::new());
     if let Err(error) = limited.read_to_end(&mut output) {
-        output.fill(0);
         return Err(format!("Zstandard index decompression failed: {error}"));
     }
     if output.len() > MAX_DECOMPRESSED_INDEX_BYTES {
         let actual_size = output.len();
-        output.fill(0);
         return Err(format!(
             "decompressed index exceeds {} byte limit (received {actual_size})",
             MAX_DECOMPRESSED_INDEX_BYTES
         ));
     }
-    Ok(output)
+    Ok(std::mem::take(&mut *output))
 }
 pub fn is_encrypted_index_payload(payload: &[u8]) -> bool {
     payload.len() >= INDEX_HEADER_MIN && payload.starts_with(INDEX_MAGIC)
@@ -112,21 +111,12 @@ pub fn encrypt_index_payload(master_key: &[u8], json: &[u8]) -> Result<Vec<u8>, 
         OsRng.fill_bytes(&mut v);
         v
     };
-    let mut plain = compress_index_payload(json)?;
+    let plain = Zeroizing::new(compress_index_payload(json)?);
     let mut aad = Vec::with_capacity(INDEX_MAGIC.len() + SALT_SIZE);
     aad.extend_from_slice(INDEX_MAGIC);
     aad.extend_from_slice(&salt);
-    let mut key = match derive_index_key(master_key, &salt) {
-        Ok(key) => key,
-        Err(error) => {
-            plain.fill(0);
-            return Err(error);
-        }
-    };
-    let result = seal(&key, &iv, &plain, &aad);
-    key.fill(0);
-    plain.fill(0);
-    let encrypted = result?;
+    let key = derive_index_key(master_key, &salt)?;
+    let encrypted = seal(key.as_slice(), &iv, plain.as_slice(), &aad)?;
     let mut output = Vec::with_capacity(INDEX_MAGIC.len() + SALT_SIZE + IV_SIZE + encrypted.len());
     output.extend_from_slice(INDEX_MAGIC);
     output.extend_from_slice(&salt);
@@ -158,18 +148,13 @@ pub fn decrypt_index_payload(master_key: &[u8], payload: &[u8]) -> Result<Vec<u8
     let mut aad = Vec::with_capacity(INDEX_MAGIC.len() + SALT_SIZE);
     aad.extend_from_slice(INDEX_MAGIC);
     aad.extend_from_slice(salt);
-    let mut key = derive_index_key(master_key, salt)?;
-    let opened = open(&key, iv, encrypted, &aad);
-    key.fill(0);
-    let mut opened = opened?;
-    let decompressed = decompress_index_payload(&opened);
-    opened.fill(0);
-    let mut json = decompressed?;
-    if let Err(error) = serde_json::from_slice::<serde_json::Value>(&json) {
-        json.fill(0);
+    let key = derive_index_key(master_key, salt)?;
+    let opened = Zeroizing::new(open(key.as_slice(), iv, encrypted, &aad)?);
+    let mut json = Zeroizing::new(decompress_index_payload(opened.as_slice())?);
+    if let Err(error) = serde_json::from_slice::<serde_json::Value>(json.as_slice()) {
         return Err(format!("decrypted index is not valid JSON: {error}"));
     }
-    Ok(json)
+    Ok(std::mem::take(&mut *json))
 }
 
 #[cfg(test)]
@@ -197,9 +182,8 @@ mod tests {
         let mut aad = Vec::with_capacity(INDEX_MAGIC.len() + SALT_SIZE);
         aad.extend_from_slice(INDEX_MAGIC);
         aad.extend_from_slice(&salt);
-        let mut key = derive_index_key(master_key, &salt).unwrap();
-        let encrypted = seal(&key, &iv, plain, &aad).unwrap();
-        key.fill(0);
+        let key = derive_index_key(master_key, &salt).unwrap();
+        let encrypted = seal(key.as_slice(), &iv, plain, &aad).unwrap();
 
         let mut payload =
             Vec::with_capacity(INDEX_MAGIC.len() + SALT_SIZE + IV_SIZE + encrypted.len());

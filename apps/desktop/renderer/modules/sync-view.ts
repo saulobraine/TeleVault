@@ -8,15 +8,19 @@ namespace TeleVaultUI {
     private _toast: ToastNotifier;
     private _store: StateStore;
     private _chats: ChatInfo[] | null;
+    private _initialChats: ChatInfo[] | null;
     private _foldersSignature: string;
+    private _onRecoverFolder?: (folder: FolderInfo) => void;
 
-    constructor({ dom, ipc, toast, store }: RendererViewDeps) {
+    constructor({ dom, ipc, toast, store }: RendererViewDeps, onRecoverFolder?: (folder: FolderInfo) => void) {
       this._dom = dom;
       this._ipc = ipc;
       this._toast = toast;
       this._store = store;
       this._chats = null;
+      this._initialChats = null;
       this._foldersSignature = '';
+      this._onRecoverFolder = onRecoverFolder;
     }
 
     get hasLoadedChats(): boolean {
@@ -29,9 +33,22 @@ namespace TeleVaultUI {
       this._dom.byId('btnUnselectAll')!.onclick = () => this._unselectAllChats();
       this._dom.byId('btnCancelQr')!.onclick = () => this.loadChats();
       this._dom.byId('btnSaveChats')!.onclick = () => this._saveChats();
+      this._dom.byId('btnCancelChanges')?.addEventListener('click', () => this._cancelChatChanges());
+      this._dom.byId('btnClearCache')?.addEventListener('click', () => void this._clearCache());
+      this._dom.byId('btnCloseChannelDetails')?.addEventListener('click', () => this._dom.byId<HTMLDialogElement>('sync-channel-details-dialog')?.close());
+      this._dom.byId('btnCloseChannelDetailsFooter')?.addEventListener('click', () => this._dom.byId<HTMLDialogElement>('sync-channel-details-dialog')?.close());
+      this._dom.byId('btnCloseSyncErrorDetails')?.addEventListener('click', () => this._dom.byId<HTMLDialogElement>('sync-error-details-dialog')?.close());
+      this._dom.byId('btnCloseSyncErrorDetailsFooter')?.addEventListener('click', () => this._dom.byId<HTMLDialogElement>('sync-error-details-dialog')?.close());
+      document.addEventListener('keydown', (event) => {
+        const keyboard = event as KeyboardEvent;
+        if (!keyboard.altKey || keyboard.key.toLowerCase() !== 'c' || document.getElementById('screenSync')?.classList.contains('hidden')) return;
+        keyboard.preventDefault();
+        this._dom.byId('btnClearCache')?.click();
+      });
       this._dom.byId<HTMLInputElement>('optSyncAuto')!.onchange = () => this._ipc.call(null, 'salvarSync', { conversas: [], auto: this._dom.byId<HTMLInputElement>('optSyncAuto')!.checked });
       this._dom.byId<HTMLInputElement>('optSyncPause')!.onchange = () => this._ipc.call(null, 'definirPausaGlobal', this._dom.byId<HTMLInputElement>('optSyncPause')!.checked);
       this._dom.byId('btnSyncNow')!.onclick = () => this._syncNow();
+      this._dom.byId('btnReviewSyncConflicts')?.addEventListener('click', () => this._reviewFirstConflict());
       this._dom.byId('btnCheckPending')!.onclick = () => this._checkPending();
       this._dom.byId('btnSyncPending')!.onclick = () => this._dom.byId('btnSyncNow')!.click();
       this._dom.byId('btnFetchChanges')!.onclick = () => this._fetchChanges();
@@ -46,7 +63,7 @@ namespace TeleVaultUI {
       this._renderCategories(state.telemetry && state.telemetry.categories);
       if (!state.sync) return;
       this._renderSyncStatus(state.sync);
-      this._renderFolders(state.sync.pastas || []);
+      this._renderFolders(state.sync.pastas || [], state.sync);
       this._renderPendingFiles(state.sync.faltantesSync, state.sync.rodando, (state.telemetry && state.telemetry.transferSpeedBps) || 0);
     }
 
@@ -63,7 +80,8 @@ namespace TeleVaultUI {
         listEl.replaceChildren(this._emptyParagraph('Não consegui carregar as conversas.'));
         return;
       }
-      this._chats = res;
+      this._chats = res.map((chat) => ({ ...chat }));
+      this._initialChats = res.map((chat) => ({ ...chat }));
       this._renderChats();
     }
 
@@ -101,12 +119,22 @@ namespace TeleVaultUI {
     private _renderSyncStatus(sy: SyncState): void {
       this._dom.setText('syncStatus', this._formatSyncStatusText(sy));
       this._dom.toggleHidden('syncBar', !sy.rodando);
-      this._dom.byId<HTMLButtonElement>('btnSyncNow')!.disabled = !!sy.rodando;
+      const syncNow = this._dom.byId<HTMLButtonElement>('btnSyncNow')!;
+      const conflictBlocked = this._hasMergeConflict(sy);
+      syncNow.disabled = !!sy.rodando || conflictBlocked;
+      syncNow.setAttribute('aria-disabled', String(syncNow.disabled));
+      syncNow.title = conflictBlocked ? 'Publicação bloqueada por conflito; revise os itens antes de sincronizar.' : sy.rodando ? 'Sincronização em andamento.' : 'Sincronizar agora';
+      const syncNowLabel = syncNow.querySelector?.('span');
+      if (syncNowLabel) syncNowLabel.textContent = conflictBlocked ? 'Sincronizar agora — bloqueado' : 'Sincronizar agora';
       this._updateSelectedCount(sy.marcadas || 0);
       const autoChk = this._dom.byId<HTMLInputElement>('optSyncAuto')!;
       if (document.activeElement !== autoChk) autoChk.checked = sy.auto;
       const pauseChk = this._dom.byId<HTMLInputElement>('optSyncPause')!;
       if (document.activeElement !== pauseChk) pauseChk.checked = !!sy.pausado;
+    }
+
+    private _hasMergeConflict(sync: SyncState | null | undefined): boolean {
+      return Object.values(sync?.errosPorPasta || {}).some((error) => error?.kind === 'conflict');
     }
 
     private _formatSyncStatusText(sy: SyncState): string {
@@ -158,9 +186,17 @@ namespace TeleVaultUI {
       list.replaceChildren(frag);
     }
 
-    private _renderFolders(folders: FolderInfo[]): void {
+    private _renderFolders(folders: FolderInfo[], sync: SyncState): void {
       this._dom.setText('nSyncFolders', `${folders.length} MAPEADO${folders.length === 1 ? '' : 'S'}`);
-      const sig = JSON.stringify(folders);
+      const conflicted = folders.filter((folder) => folder.chave && sync.errosPorPasta?.[folder.chave]?.kind === 'conflict');
+      this._dom.toggleHidden('syncConflictBanner', conflicted.length === 0);
+      if (conflicted.length > 0) {
+        const message = `${conflicted.length} pasta(s) bloqueada(s). O estado local foi preservado; nenhum arquivo do escopo será sobrescrito. Revise os itens antes de tentar novamente.`;
+        const messageHost = this._dom.byId('syncConflictBannerMessage');
+        if (messageHost?.textContent !== message) this._dom.setText('syncConflictBannerMessage', message);
+      }
+      this._renderConflictItems(sync.mergeConflicts, sync.mergeReview);
+      const sig = JSON.stringify({ folders, errors: sync.errosPorPasta || null });
       if (sig === this._foldersSignature) return;
       this._foldersSignature = sig;
       const el = this._dom.byId('folderList');
@@ -171,9 +207,78 @@ namespace TeleVaultUI {
       }
       const frag = document.createDocumentFragment();
       for (const folder of folders) {
-        frag.appendChild(buildFolderCard(folder, () => this._ipc.raw.abrirUnidade(), (btn, key) => this._reactivateFolder(btn, key)));
+        frag.appendChild(buildFolderCard(folder, () => this._ipc.raw.abrirUnidade(), (btn, key) => this._reactivateFolder(btn, key), (item) => this._showFolderDetails(item), sync, (item) => this._onRecoverFolder?.(item), (item) => this._showSyncErrorDetails(item)));
       }
       el.replaceChildren(frag);
+    }
+
+    private _renderConflictItems(items: MergeConflictReviewState[] | null | undefined, review?: MergeReviewState | null): void {
+      const host = this._dom.byId('syncConflictItems');
+      if (!host) return;
+      host.replaceChildren();
+      const conflicts = Array.isArray(items) ? items : [];
+      host.classList.toggle('hidden', conflicts.length === 0 && !review?.stale);
+      if (review?.stale) {
+        const staleRow = document.createElement('li');
+        const staleTitle = document.createElement('strong');
+        staleTitle.textContent = 'Revisão desatualizada';
+        const staleDetails = document.createElement('span');
+        staleDetails.textContent = 'O índice local ou a base mudou desde a análise. Busque as alterações novamente antes de qualquer decisão.';
+        staleRow.append(staleTitle, staleDetails);
+        host.appendChild(staleRow);
+      }
+      for (const conflict of conflicts) {
+        const row = document.createElement('li');
+        const pathLabel = document.createElement('strong');
+        pathLabel.textContent = conflict.path;
+        const details = document.createElement('span');
+        if (conflict.kind === 'meta') {
+          details.textContent = `Metadados divergentes (${conflict.type}). Valores protegidos não são exibidos.`;
+        } else {
+          const describe = (side: MergeConflictSideState): string => {
+            if (!side.present) return 'ausente';
+            if (side.nodeType === 'file' && typeof side.size === 'number') return `presente · ${Formatters.bytes(side.size)}`;
+            return 'presente';
+          };
+          details.textContent = `Local: ${describe(conflict.local)} · Nuvem: ${describe(conflict.remote)}. Nenhuma versão foi alterada.`;
+        }
+        row.append(pathLabel, details);
+        host.appendChild(row);
+      }
+    }
+
+    private _reviewFirstConflict(): void {
+      const sync = this._store.state?.sync;
+      if (!sync || !this._onRecoverFolder) return;
+      const folder = (sync.pastas || []).find((item) => item.chave && sync.errosPorPasta?.[item.chave]?.kind === 'conflict');
+      if (folder) this._onRecoverFolder(folder);
+    }
+
+    private _showFolderDetails(folder: FolderInfo): void {
+      const dialog = this._dom.byId<HTMLDialogElement>('sync-channel-details-dialog');
+      if (!dialog) return;
+      this._dom.setText('sync-channel-details-title', folder.title || folder.path || 'Detalhes do canal');
+      this._dom.setText('sync-channel-details-path', folder.path || '—');
+      this._dom.setText('sync-channel-details-id', String(folder.chave || folder.channelId || '—'));
+      this._dom.setText('sync-channel-details-files', String(folder.arquivos || 0));
+      this._dom.setText('sync-channel-details-size', Formatters.bytes(Number(folder.bytes) || 0));
+      this._dom.setText('sync-channel-details-status', folder.apagado ? 'Canal apagado' : folder.off ? 'Fora da unidade' : 'Sincronizado');
+      if (!dialog.open) dialog.showModal();
+    }
+
+    private _showSyncErrorDetails(folder: FolderInfo): void {
+      const error = folder.chave ? this._store.state?.sync?.errosPorPasta?.[folder.chave] : undefined;
+      const dialog = this._dom.byId<HTMLDialogElement>('sync-error-details-dialog');
+      if (!error || !dialog) return;
+      this._dom.setText('sync-error-details-path', folder.path || '—');
+      this._dom.setText('sync-error-details-kind', error.kind === 'conflict' ? 'Conflito bloqueante' : 'Falha de sincronização');
+      this._dom.setText('sync-error-details-message', error.message || 'Detalhes indisponíveis.');
+      this._dom.setText('sync-error-details-count', String(Math.max(1, Number(error.count) || 1)));
+      this._dom.setText('sync-error-details-at', typeof error.at === 'number' && Number.isFinite(error.at) ? new Date(error.at).toLocaleString() : '—');
+      this._dom.setText('sync-error-details-recovery', error.kind === 'conflict'
+        ? 'Revise o conflito antes de publicar novamente.'
+        : error.retryable ? 'Uma nova tentativa segura está disponível.' : 'Ação manual necessária antes de tentar novamente.');
+      if (!dialog.open) dialog.showModal();
     }
 
     private async _reactivateFolder(btn: HTMLElement, key: string): Promise<void> {
@@ -229,13 +334,39 @@ namespace TeleVaultUI {
       this._renderChats();
     }
 
+    private _cancelChatChanges(): void {
+      if (!this._initialChats) {
+        void this.loadChats();
+        return;
+      }
+      this._chats = this._initialChats.map((chat) => ({ ...chat }));
+      this._renderChats();
+      this._toast.show('Alterações descartadas.');
+    }
+
     private async _saveChats(): Promise<void> {
       if (!this._chats) return;
       const res = await this._ipc.call(this._dom.byId('btnSaveChats'), 'salvarSync', { conversas: this._selectedPayload() });
-      if (res) this._toast.show('Escolha salva.');
+      if (res) {
+        this._initialChats = this._chats.map((chat) => ({ ...chat }));
+        this._toast.show('Escolha salva.');
+      }
+    }
+
+    private async _clearCache(): Promise<void> {
+      if (!confirm('Limpar o cache local? Arquivos online-only poderão precisar ser baixados novamente.')) return;
+      const button = this._dom.byId('btnClearCache');
+      const result = this._ipc.raw.nvmeCacheClear
+        ? await this._ipc.call(button, 'nvmeCacheClear')
+        : await this._ipc.call(button, 'limparPrevias');
+      if (result !== null) this._toast.show('Cache local limpo.');
     }
 
     private async _syncNow(): Promise<void> {
+      if (this._hasMergeConflict(this._store.state?.sync)) {
+        this._toast.show('Sincronização bloqueada por conflito. Revise os itens antes de tentar novamente.', true);
+        return;
+      }
       if (this._chats && !this._chats.some((c) => c.on)) return this._toast.show('Marque pelo menos uma conversa.', true);
       if (this._chats && !(await this._ipc.call(this._dom.byId('btnSyncNow'), 'salvarSync', { conversas: this._selectedPayload() }))) return;
       if (await this._ipc.call(this._dom.byId('btnSyncNow'), 'sincronizar')) {

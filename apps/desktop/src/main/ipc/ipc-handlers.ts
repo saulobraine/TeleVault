@@ -181,10 +181,18 @@ function toEnvelope(value: unknown): { ok: boolean; data?: unknown; error?: stri
     if (!success) {
       const errors = Array.isArray(rest.errors) ? rest.errors : undefined;
       const cause = error || (errors && errors.length > 0 ? errors[0] : undefined);
+      const detailKeys = [
+        'uploaded', 'failed', 'errors', 'processedCount', 'successCount', 'skippedCount',
+        'failedCount', 'conflicts', 'directions', 'action', 'path', 'itemType',
+        'deletedCount', 'retainedLocalCount', 'message', 'result',
+      ];
+      const data = Object.fromEntries(detailKeys
+        .filter((key) => key in rest)
+        .map((key) => [key, rest[key]]));
       return {
         ok: false,
         ...(cause ? { error: cause } : {}),
-        data: { uploaded: rest.uploaded, failed: rest.failed, errors: rest.errors },
+        data,
       };
     }
     return { ok: true, data: rest };
@@ -208,6 +216,10 @@ export function setupIpcHandlers(
   register('estado', async () => handleEstado(ctx));
   register('openGithubProfile', async () => {
     await shell.openExternal('https://github.com/saulobraine');
+    return { opened: true };
+  });
+  register('openTelegramTwoStepHelp', async () => {
+    await shell.openExternal('https://telegram.org/faq');
     return { opened: true };
   });
 

@@ -9,14 +9,16 @@
 import fs = require('node:fs');
 import path = require('node:path');
 
-const DEFAULT_RETENTION_DAYS = 3;
+// 15 daily files = today plus the 14 previous days. One file per day, so a
+// fortnight of history survives a weekend of unattended runs.
+const DEFAULT_RETENTION_DAYS = 15;
 
 export interface FileLoggerOptions {
   /** Directory that holds `*.log` files. */
   logDir: string;
   /** Basename prefix, e.g. 'main' -> main-2026-12-04.log */
   prefix?: string;
-  /** How many daily files to keep. Default 3. */
+  /** How many daily files to keep. Default 15. */
   retentionDays?: number;
   /** Injected clock so tests can cross day boundaries. */
   now?: () => Date;

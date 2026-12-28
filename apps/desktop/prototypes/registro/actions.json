@@ -1,0 +1,3584 @@
+{
+  "screen": "registro",
+  "totalControls": 34,
+  "byRole": {
+    "primaria": 2,
+    "secundaria": 21,
+    "terciaria": 8,
+    "destrutiva": 3
+  },
+  "summary": {
+    "specificationStatus": {
+      "confirmed": 32,
+      "partial": 1,
+      "inferred": 0,
+      "unknown": 0,
+      "conflict": 1
+    },
+    "testCases": {
+      "total": 17,
+      "byAutomationStatus": {
+        "ready": 17,
+        "blocked": 0,
+        "manual": 0,
+        "not-applicable": 0
+      }
+    }
+  },
+  "controls": [
+    {
+      "id": "btnTitlebarUpdate",
+      "label": "Reiniciar para instalar a atualização",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Reiniciar para instalar a atualização",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Reiniciar o aplicativo pela barra de título para instalar atualização baixada",
+        "preconditions": [
+          "updateStatus.state === 'downloaded'"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique no botão da titlebar"
+        },
+        "expectedBehavior": "Invoca IPC installUpdate",
+        "stateChanges": [
+          "Aplicativo reiniciado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC installUpdate"
+        ],
+        "failureScenarios": [
+          "Falha ao aplicar atualização"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Reiniciar para instalar a atualização",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btnTitlebarUpdate",
+          "recommendedAssertions": [
+            "installUpdate chamado"
+          ],
+          "requiredMocks": [
+            "window.api.installUpdate"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btnTitlebarUpdate oculto por padrão"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/updates-view.ts",
+          "type": "PRODUCTION",
+          "description": "btnTitlebarUpdate.onclick invoca installUpdate"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "bind",
+        "ipcChannel": "installUpdate"
+      },
+      "testCases": [
+        {
+          "id": "TC-btnTitlebarUpdate-01",
+          "title": "Botão de atualização na titlebar dispara installUpdate",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "updateStatus.state === 'downloaded'"
+          ],
+          "steps": [
+            "Clicar em btnTitlebarUpdate"
+          ],
+          "expectedResults": [
+            "IPC installUpdate chamado"
+          ],
+          "assertions": [
+            "expect(api.installUpdate).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-1",
+      "label": "Atualizações do TeleVault",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Atualizações do TeleVault",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir ou fechar popover de atualizações na barra de título",
+        "preconditions": [
+          "Atualizações disponíveis/habilitadas"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Escape fecha",
+          "mouse": "Clique em Atualizações"
+        },
+        "expectedBehavior": "Alterna visibilidade de [data-update-popover]",
+        "stateChanges": [
+          "aria-expanded alternado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Atualizações do TeleVault",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-1",
+          "recommendedAssertions": [
+            "Popover alterna estado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão [data-update-trigger]"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/updates-view.ts",
+          "type": "PRODUCTION",
+          "description": "_bindPopover()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "_bindPopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "tc-button-1-behavior",
+          "title": "Validar Atualizações do TeleVault",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Atualizações disponíveis/habilitadas"
+          ],
+          "steps": [
+            "Clique em Atualizações",
+            "Validar interação por teclado: Escape fecha."
+          ],
+          "expectedResults": [
+            "Alterna visibilidade de [data-update-popover]"
+          ],
+          "assertions": [
+            "Popover alterna estado"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    },
+    {
+      "id": "button-2",
+      "label": "Verificar",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Verificar",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Verificar novas versões do TeleVault via GitHub Releases",
+        "preconditions": [
+          "Popover de atualização aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço",
+          "mouse": "Clique em Verificar"
+        },
+        "expectedBehavior": "Invoca IPC checkForUpdates e atualiza texto/badge do popover",
+        "stateChanges": [
+          "updateStatus atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Aplicativo já está atualizado.",
+          "error": "Toast de erro se falha na verificação",
+          "loading": "Estado Verificando..."
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC checkForUpdates"
+        ],
+        "failureScenarios": [
+          "Sem rede ou repositório inacessível"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Verificar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-2",
+          "recommendedAssertions": [
+            "checkForUpdates invocado"
+          ],
+          "requiredMocks": [
+            "window.api.checkForUpdates"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão [data-update-start] 'Verificar'"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/updates-view.ts",
+          "type": "PRODUCTION",
+          "description": "_checkUpdates() -> checkForUpdates"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "_checkUpdates",
+        "ipcChannel": "checkForUpdates"
+      },
+      "testCases": [
+        {
+          "id": "TC-button-2-01",
+          "title": "Verificar atualizações invoca checkForUpdates",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Popover aberto"
+          ],
+          "steps": [
+            "Clicar em Verificar"
+          ],
+          "expectedResults": [
+            "checkForUpdates invocado"
+          ],
+          "assertions": [
+            "expect(api.checkForUpdates).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-3",
+      "label": "Reiniciar agora",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Reiniciar agora",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Reiniciar aplicativo para aplicar atualização pronta",
+        "preconditions": [
+          "updateStatus.state === 'downloaded'"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço",
+          "mouse": "Clique em Reiniciar agora"
+        },
+        "expectedBehavior": "Invoca IPC installUpdate",
+        "stateChanges": [
+          "Aplicativo reiniciado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC installUpdate"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Reiniciar agora",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-3",
+          "recommendedAssertions": [
+            "installUpdate chamado"
+          ],
+          "requiredMocks": [
+            "window.api.installUpdate"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão [data-update-install] 'Reiniciar agora'"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/updates-view.ts",
+          "type": "PRODUCTION",
+          "description": "[data-update-install] invoca installUpdate"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "_bindPopover",
+        "ipcChannel": "installUpdate"
+      },
+      "testCases": [
+        {
+          "id": "tc-button-3-behavior",
+          "title": "Validar Reiniciar agora",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "updateStatus.state === 'downloaded'"
+          ],
+          "steps": [
+            "Clique em Reiniciar agora",
+            "Validar interação por teclado: Enter/Espaço."
+          ],
+          "expectedResults": [
+            "Invoca IPC installUpdate"
+          ],
+          "assertions": [
+            "installUpdate chamado"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    },
+    {
+      "id": "button-4",
+      "label": "Depois",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Depois",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Fechar popover de atualizações sem verificar/instalar",
+        "preconditions": [
+          "Popover aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Escape",
+          "mouse": "Clique em Depois"
+        },
+        "expectedBehavior": "Fecha [data-update-popover]",
+        "stateChanges": [
+          "aria-expanded='false'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Depois",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-4",
+          "recommendedAssertions": [
+            "Popover fechado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão [data-update-close] 'Depois'"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/updates-view.ts",
+          "type": "PRODUCTION",
+          "description": "_closePopover()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "_closePopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "tc-button-4-behavior",
+          "title": "Validar Depois",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Popover aberto"
+          ],
+          "steps": [
+            "Clique em Depois",
+            "Validar interação por teclado: Escape."
+          ],
+          "expectedResults": [
+            "Fecha [data-update-popover]"
+          ],
+          "assertions": [
+            "Popover fechado"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    },
+    {
+      "id": "btnWinMin",
+      "label": "Minimizar",
+      "tipo": "ícone",
+      "papel": "terciária",
+      "acao": "Minimizar janela do aplicativo",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Minimizar janela principal do aplicativo",
+        "preconditions": [
+          "Janela do aplicativo aberta"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique esquerdo no botão Minimizar"
+        },
+        "expectedBehavior": "Janela minimizada na barra de tarefas",
+        "stateChanges": [
+          "Estado visual da janela alterado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca canal IPC winMinimize"
+        ],
+        "failureScenarios": [
+          "Canal IPC indisponível fora do ambiente Electron (protótipo estático)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Minimizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btnWinMin",
+          "recommendedAssertions": [
+            "window.api.winMinimize é chamado 1 vez"
+          ],
+          "requiredMocks": [
+            "window.api"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de barra de título com aria-label=\"Minimizar\""
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_bindWindowControls() vincula onclick a this._ipc.raw.winMinimize()"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal IPC 'winMinimize' exposto em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [
+        "No HTML estático do protótipo o botão não possui handler inline; comportamento confirmado via produção (app.ts)."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_bindWindowControls",
+        "ipcChannel": "winMinimize"
+      },
+      "testCases": [
+        {
+          "id": "TC-btnWinMin-01",
+          "title": "Acionar controle de janela Minimizar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Renderer inicializado com mock de window.api"
+          ],
+          "steps": [
+            "Clicar no botão Minimizar"
+          ],
+          "expectedResults": [
+            "Chamada IPC winMinimize disparada"
+          ],
+          "assertions": [
+            "expect(api.winMinimize).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btnWinMax",
+      "label": "Maximizar",
+      "tipo": "ícone",
+      "papel": "terciária",
+      "acao": "Alternar maximizar/restaurar janela",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar estado maximizado/restaurado da janela",
+        "preconditions": [
+          "Janela do aplicativo aberta"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique esquerdo no botão Maximizar"
+        },
+        "expectedBehavior": "Janela alterna entre maximizada e restaurada; classe win-maximized atualizada no body",
+        "stateChanges": [
+          "winMaximized alterado no estado da janela"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca canal IPC winMaximize"
+        ],
+        "failureScenarios": [
+          "Canal IPC indisponível fora do ambiente Electron (protótipo estático)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Maximizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btnWinMax",
+          "recommendedAssertions": [
+            "window.api.winMaximize é chamado 1 vez"
+          ],
+          "requiredMocks": [
+            "window.api"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de barra de título com aria-label=\"Maximizar\""
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_bindWindowControls() vincula onclick a this._ipc.raw.winMaximize()"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal IPC 'winMaximize' exposto em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [
+        "No HTML estático do protótipo o botão não possui handler inline; comportamento confirmado via produção (app.ts)."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_bindWindowControls",
+        "ipcChannel": "winMaximize"
+      },
+      "testCases": [
+        {
+          "id": "TC-btnWinMax-01",
+          "title": "Acionar controle de janela Maximizar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Renderer inicializado com mock de window.api"
+          ],
+          "steps": [
+            "Clicar no botão Maximizar"
+          ],
+          "expectedResults": [
+            "Chamada IPC winMaximize disparada"
+          ],
+          "assertions": [
+            "expect(api.winMaximize).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btnWinClose",
+      "label": "Fechar",
+      "tipo": "ícone",
+      "papel": "destrutiva",
+      "acao": "Fechar janela (ou minimizar para bandeja)",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Fechar janela principal do aplicativo (ou ocultar para bandeja)",
+        "preconditions": [
+          "Janela do aplicativo aberta"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço quando focado",
+          "mouse": "Clique esquerdo no botão Fechar"
+        },
+        "expectedBehavior": "Janela é fechada ou minimizada para a bandeja conforme configuração do main process",
+        "stateChanges": [
+          "Estado visual da janela alterado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca canal IPC winClose"
+        ],
+        "failureScenarios": [
+          "Canal IPC indisponível fora do ambiente Electron (protótipo estático)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Fechar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btnWinClose",
+          "recommendedAssertions": [
+            "window.api.winClose é chamado 1 vez"
+          ],
+          "requiredMocks": [
+            "window.api"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/*/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de barra de título com aria-label=\"Fechar\""
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_bindWindowControls() vincula onclick a this._ipc.raw.winClose()"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal IPC 'winClose' exposto em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [
+        "No HTML estático do protótipo o botão não possui handler inline; comportamento confirmado via produção (app.ts)."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_bindWindowControls",
+        "ipcChannel": "winClose"
+      },
+      "testCases": [
+        {
+          "id": "TC-btnWinClose-01",
+          "title": "Acionar controle de janela Fechar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Renderer inicializado com mock de window.api"
+          ],
+          "steps": [
+            "Clicar no botão Fechar"
+          ],
+          "expectedResults": [
+            "Chamada IPC winClose disparada"
+          ],
+          "assertions": [
+            "expect(api.winClose).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "legacyProfileOpen",
+      "label": "Abrir perfil preservado",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Abrir perfil preservado",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Abrir no Explorer a pasta do perfil anterior preservado",
+        "preconditions": [
+          "Aviso legacyProfileNotice visível após evento legacy-profile-warning"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço",
+          "mouse": "Clique em Abrir perfil preservado"
+        },
+        "expectedBehavior": "Invoca IPC openLegacyProfileFolder; exibe toast de erro se não puder abrir",
+        "stateChanges": [],
+        "navigation": {
+          "type": "external",
+          "target": "Pasta do perfil preservado"
+        },
+        "feedback": {
+          "type": "toast",
+          "success": null,
+          "error": "Exibe result.error em toast de erro",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC openLegacyProfileFolder"
+        ],
+        "failureScenarios": [
+          "Pasta removida ou inacessível retorna { opened: false, error }"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Abrir perfil preservado",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "legacyProfileOpen",
+          "recommendedAssertions": [
+            "openLegacyProfileFolder chamado"
+          ],
+          "requiredMocks": [
+            "window.api.openLegacyProfileFolder"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #legacyProfileOpen em #legacyProfileNotice"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_openLegacyProfileFolder() chama IPC openLegacyProfileFolder"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal 'openLegacyProfileFolder' em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_openLegacyProfileFolder",
+        "ipcChannel": "openLegacyProfileFolder"
+      },
+      "testCases": [
+        {
+          "id": "TC-legacyProfileOpen-01",
+          "title": "Abrir pasta de perfil preservado invoca IPC correspondente",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aviso legacyProfileNotice visível"
+          ],
+          "steps": [
+            "Clicar em 'Abrir perfil preservado'"
+          ],
+          "expectedResults": [
+            "IPC openLegacyProfileFolder invocado"
+          ],
+          "assertions": [
+            "expect(api.openLegacyProfileFolder).toHaveBeenCalledTimes(1)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "legacyProfileDismiss",
+      "label": "Entendi",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Entendi",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Dispensar o banner de aviso sobre perfil anterior preservado",
+        "preconditions": [
+          "Banner legacyProfileNotice visível"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço",
+          "mouse": "Clique em Entendi"
+        },
+        "expectedBehavior": "Oculta #legacyProfileNotice adicionando classe hidden",
+        "stateChanges": [
+          "legacyProfileNotice oculto"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Entendi",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "legacyProfileDismiss",
+          "recommendedAssertions": [
+            "legacyProfileNotice recebe classe hidden"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #legacyProfileDismiss"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "legacyProfileDismiss click chama _dom.toggleHidden('legacyProfileNotice', true)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "start",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "tc-legacyProfileDismiss-behavior",
+          "title": "Validar Entendi",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Banner legacyProfileNotice visível"
+          ],
+          "steps": [
+            "Clique em Entendi",
+            "Validar interação por teclado: Enter/Espaço."
+          ],
+          "expectedResults": [
+            "Oculta #legacyProfileNotice adicionando classe hidden"
+          ],
+          "assertions": [
+            "legacyProfileNotice recebe classe hidden"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    },
+    {
+      "id": "unidade",
+      "label": "Unidade",
+      "tipo": "botão",
+      "papel": "terciária",
+      "acao": "Navegar para a tela \"unidade\"",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": "⌘1",
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Unidade",
+        "preconditions": [
+          "Usuário autenticado",
+          "Não está montando unidade"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl/Cmd+1",
+          "mouse": "Clique no botão Unidade na sidebar"
+        },
+        "expectedBehavior": "Ativa botão .nav[data-tela='unidade'], atualiza store.screen='unidade' e exibe #screenDrive",
+        "stateChanges": [
+          "store.screen = 'unidade'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "screenDrive"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Aciona _onScreenActivated(screen)"
+        ],
+        "failureScenarios": [
+          "Ignorado se state.mounting && !state.mounted"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Unidade",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "unidade",
+          "recommendedAssertions": [
+            "Tela screenDrive visível"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão .nav[data-tela='unidade']"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_navigateTo e SCREEN_MAP['unidade'] = 'screenDrive'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "tc-unidade-behavior",
+          "title": "Validar Unidade",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Usuário autenticado",
+            "Não está montando unidade"
+          ],
+          "steps": [
+            "Clique no botão Unidade na sidebar",
+            "Validar interação por teclado: Ctrl/Cmd+1."
+          ],
+          "expectedResults": [
+            "Ativa botão .nav[data-tela='unidade'], atualiza store.screen='unidade' e exibe #screenDrive"
+          ],
+          "assertions": [
+            "Tela screenDrive visível"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    },
+    {
+      "id": "arquivos",
+      "label": "Arquivos",
+      "tipo": "botão",
+      "papel": "terciária",
+      "acao": "Navegar para a tela \"arquivos\"",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Arquivos",
+        "preconditions": [
+          "Usuário autenticado",
+          "Não está montando unidade"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique no botão Arquivos na sidebar"
+        },
+        "expectedBehavior": "Ativa botão .nav[data-tela='arquivos'], atualiza store.screen='arquivos' e exibe #screenFiles",
+        "stateChanges": [
+          "store.screen = 'arquivos'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "screenFiles"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Aciona _onScreenActivated(screen)"
+        ],
+        "failureScenarios": [
+          "Ignorado se state.mounting && !state.mounted"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Arquivos",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "arquivos",
+          "recommendedAssertions": [
+            "Tela screenFiles visível"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão .nav[data-tela='arquivos']"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_navigateTo e SCREEN_MAP['arquivos'] = 'screenFiles'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "tc-arquivos-behavior",
+          "title": "Validar Arquivos",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Usuário autenticado",
+            "Não está montando unidade"
+          ],
+          "steps": [
+            "Clique no botão Arquivos na sidebar"
+          ],
+          "expectedResults": [
+            "Ativa botão .nav[data-tela='arquivos'], atualiza store.screen='arquivos' e exibe #screenFiles"
+          ],
+          "assertions": [
+            "Tela screenFiles visível"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    },
+    {
+      "id": "transferencias",
+      "label": "Transferências",
+      "tipo": "botão",
+      "papel": "terciária",
+      "acao": "Navegar para a tela \"transferencias\"",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Transferências",
+        "preconditions": [
+          "Usuário autenticado",
+          "Não está montando unidade"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique no botão Transferências na sidebar"
+        },
+        "expectedBehavior": "Ativa botão .nav[data-tela='transferencias'], atualiza store.screen='transferencias' e exibe #screenTransfers",
+        "stateChanges": [
+          "store.screen = 'transferencias'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "screenTransfers"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Aciona _onScreenActivated(screen)"
+        ],
+        "failureScenarios": [
+          "Ignorado se state.mounting && !state.mounted"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Transferências",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "transferencias",
+          "recommendedAssertions": [
+            "Tela screenTransfers visível"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão .nav[data-tela='transferencias']"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_navigateTo e SCREEN_MAP['transferencias'] = 'screenTransfers'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "tc-transferencias-behavior",
+          "title": "Validar Transferências",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Usuário autenticado",
+            "Não está montando unidade"
+          ],
+          "steps": [
+            "Clique no botão Transferências na sidebar"
+          ],
+          "expectedResults": [
+            "Ativa botão .nav[data-tela='transferencias'], atualiza store.screen='transferencias' e exibe #screenTransfers"
+          ],
+          "assertions": [
+            "Tela screenTransfers visível"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    },
+    {
+      "id": "sync",
+      "label": "Sincronizar",
+      "tipo": "botão",
+      "papel": "terciária",
+      "acao": "Navegar para a tela \"sync\"",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": "⌘2",
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Sincronizar",
+        "preconditions": [
+          "Usuário autenticado",
+          "Não está montando unidade"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl/Cmd+2",
+          "mouse": "Clique no botão Sincronizar na sidebar"
+        },
+        "expectedBehavior": "Ativa botão .nav[data-tela='sync'], atualiza store.screen='sync' e exibe #screenSync",
+        "stateChanges": [
+          "store.screen = 'sync'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "screenSync"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Aciona _onScreenActivated(screen)"
+        ],
+        "failureScenarios": [
+          "Ignorado se state.mounting && !state.mounted"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Sincronizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "sync",
+          "recommendedAssertions": [
+            "Tela screenSync visível"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão .nav[data-tela='sync']"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_navigateTo e SCREEN_MAP['sync'] = 'screenSync'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "tc-sync-behavior",
+          "title": "Validar Sincronizar",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Usuário autenticado",
+            "Não está montando unidade"
+          ],
+          "steps": [
+            "Clique no botão Sincronizar na sidebar",
+            "Validar interação por teclado: Ctrl/Cmd+2."
+          ],
+          "expectedResults": [
+            "Ativa botão .nav[data-tela='sync'], atualiza store.screen='sync' e exibe #screenSync"
+          ],
+          "assertions": [
+            "Tela screenSync visível"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    },
+    {
+      "id": "registro",
+      "label": "Registro",
+      "tipo": "botão",
+      "papel": "terciária",
+      "acao": "Navegar para a tela \"registro\"",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": "⌘4",
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Registro",
+        "preconditions": [
+          "Usuário autenticado",
+          "Não está montando unidade"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl/Cmd+4",
+          "mouse": "Clique no botão Registro na sidebar"
+        },
+        "expectedBehavior": "Ativa botão .nav[data-tela='registro'], atualiza store.screen='registro' e exibe #screenLog",
+        "stateChanges": [
+          "store.screen = 'registro'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "screenLog"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Aciona _onScreenActivated(screen)"
+        ],
+        "failureScenarios": [
+          "Ignorado se state.mounting && !state.mounted"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Registro",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "registro",
+          "recommendedAssertions": [
+            "Tela screenLog visível"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão .nav[data-tela='registro']"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_navigateTo e SCREEN_MAP['registro'] = 'screenLog'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "tc-registro-behavior",
+          "title": "Validar Registro",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Usuário autenticado",
+            "Não está montando unidade"
+          ],
+          "steps": [
+            "Clique no botão Registro na sidebar",
+            "Validar interação por teclado: Ctrl/Cmd+4."
+          ],
+          "expectedResults": [
+            "Ativa botão .nav[data-tela='registro'], atualiza store.screen='registro' e exibe #screenLog"
+          ],
+          "assertions": [
+            "Tela screenLog visível"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    },
+    {
+      "id": "auditoria",
+      "label": "Auditoria",
+      "tipo": "botão",
+      "papel": "terciária",
+      "acao": "Navegar para a tela \"auditoria\"",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": "⌘5",
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Auditoria",
+        "preconditions": [
+          "Usuário autenticado",
+          "Não está montando unidade"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl/Cmd+5",
+          "mouse": "Clique no botão Auditoria na sidebar"
+        },
+        "expectedBehavior": "Ativa botão .nav[data-tela='auditoria'], atualiza store.screen='auditoria' e exibe #screenAudit",
+        "stateChanges": [
+          "store.screen = 'auditoria'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "screenAudit"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Aciona _onScreenActivated(screen)"
+        ],
+        "failureScenarios": [
+          "Ignorado se state.mounting && !state.mounted"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Auditoria",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "auditoria",
+          "recommendedAssertions": [
+            "Tela screenAudit visível"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão .nav[data-tela='auditoria']"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_navigateTo e SCREEN_MAP['auditoria'] = 'screenAudit'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "tc-auditoria-behavior",
+          "title": "Validar Auditoria",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Usuário autenticado",
+            "Não está montando unidade"
+          ],
+          "steps": [
+            "Clique no botão Auditoria na sidebar",
+            "Validar interação por teclado: Ctrl/Cmd+5."
+          ],
+          "expectedResults": [
+            "Ativa botão .nav[data-tela='auditoria'], atualiza store.screen='auditoria' e exibe #screenAudit"
+          ],
+          "assertions": [
+            "Tela screenAudit visível"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    },
+    {
+      "id": "options",
+      "label": "Opções da conta",
+      "tipo": "menu",
+      "papel": "secundária",
+      "acao": "Acionar Opções da conta",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Navegar para Opções da conta pelo menu de perfil",
+        "preconditions": [
+          "Popover de perfil aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique em Opções da conta"
+        },
+        "expectedBehavior": "Abre tela screenOptions e carrega configurações",
+        "stateChanges": [
+          "store.screen = 'opcoes'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "screenOptions"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "OptionsView.load()"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Opções da conta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "options",
+          "recommendedAssertions": [
+            "screenOptions visível"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Menuitem data-profile-action='options'"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_runProfileAction('options')"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_runProfileAction",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "tc-options-behavior",
+          "title": "Validar Opções da conta",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Popover de perfil aberto"
+          ],
+          "steps": [
+            "Clique em Opções da conta"
+          ],
+          "expectedResults": [
+            "Abre tela screenOptions e carrega configurações"
+          ],
+          "assertions": [
+            "screenOptions visível"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    },
+    {
+      "id": "lock",
+      "label": "Bloquear cofre agora",
+      "tipo": "menu",
+      "papel": "secundária",
+      "acao": "Acionar Bloquear cofre agora",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Bloquear o cofre imediatamente pelo menu de perfil",
+        "preconditions": [
+          "Cofre desbloqueado",
+          "Popover de perfil aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique em Bloquear cofre agora"
+        },
+        "expectedBehavior": "Invoca IPC vaultBloquear",
+        "stateChanges": [
+          "vault.status = 'bloqueado'"
+        ],
+        "navigation": {
+          "type": "panel",
+          "target": "wrapUnlockVault"
+        },
+        "feedback": {
+          "type": "toast",
+          "success": "Cofre bloqueado.",
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC vaultBloquear"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Bloquear cofre agora",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "lock",
+          "recommendedAssertions": [
+            "vaultBloquear chamado"
+          ],
+          "requiredMocks": [
+            "window.api.vaultBloquear"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Menuitem data-profile-action='lock'"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_runProfileAction('lock') -> vaultBloquear"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_runProfileAction",
+        "ipcChannel": "vaultBloquear"
+      },
+      "testCases": [
+        {
+          "id": "tc-lock-behavior",
+          "title": "Validar Bloquear cofre agora",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Cofre desbloqueado",
+            "Popover de perfil aberto"
+          ],
+          "steps": [
+            "Clique em Bloquear cofre agora"
+          ],
+          "expectedResults": [
+            "Invoca IPC vaultBloquear"
+          ],
+          "assertions": [
+            "vaultBloquear chamado"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    },
+    {
+      "id": "logout",
+      "label": "Sair da conta",
+      "tipo": "menu",
+      "papel": "destrutiva",
+      "acao": "Acionar Sair da conta",
+      "estado": "oculto",
+      "confirmacao": "Diálogo de confirmação antes de executar ação destrutiva",
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Encerrar sessão da conta Telegram pelo menu de perfil",
+        "preconditions": [
+          "Usuário autenticado",
+          "Popover de perfil aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique em Sair da conta"
+        },
+        "expectedBehavior": "Solicita confirmação; se cancelada, mantém a sessão. Se confirmada, invoca IPC sair e o fluxo de encerramento da sessão.",
+        "stateChanges": [
+          "status = 'desconectado'"
+        ],
+        "navigation": {
+          "type": "screen",
+          "target": "screenLogin"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": true,
+          "message": "Sair da conta? A unidade será desmontada. Os arquivos continuam no canal do Telegram.",
+          "confirmAction": "Executar IPC sair",
+          "cancelAction": "Manter sessão ativa"
+        },
+        "sideEffects": [
+          "Invoca IPC sair"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Sair da conta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "logout",
+          "recommendedAssertions": [
+            "IPC sair invocado"
+          ],
+          "requiredMocks": [
+            "window.api.sair"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Menuitem data-profile-action='logout'"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_runProfileAction('logout') chama IPC sair sem confirmação no renderer"
+        }
+      ],
+      "ambiguities": [
+        "actions.json original exige confirmação destrutiva, mas _runProfileAction('logout') em app.ts chama IPC 'sair' diretamente."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_runProfileAction",
+        "ipcChannel": "sair"
+      },
+      "testCases": [
+        {
+          "id": "tc-logout-behavior",
+          "title": "Validar Sair da conta",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Usuário autenticado",
+            "Popover de perfil aberto"
+          ],
+          "steps": [
+            "Clique em Sair da conta"
+          ],
+          "expectedResults": [
+            "Invoca IPC sair para desconectar conta"
+          ],
+          "assertions": [
+            "IPC sair invocado"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O handler TeleVaultApp._runProfileAction(\"logout\") solicita confirmação antes de chamar IPC sair; a sessão permanece ativa quando o usuário cancela.",
+        "resolvedAt": "2026-12-20T02:54:05.333Z"
+      }
+    },
+    {
+      "id": "button-5",
+      "label": "Opções do perfil",
+      "tipo": "menu",
+      "papel": "secundária",
+      "acao": "Acionar Opções do perfil",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir ou fechar menu popover do perfil do usuário",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Escape fecha",
+          "mouse": "Clique no botão Opções do perfil"
+        },
+        "expectedBehavior": "Alterna visibilidade de [data-profile-popover] e aria-expanded",
+        "stateChanges": [
+          "aria-expanded alternado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Opções do perfil",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "button-5",
+          "recommendedAssertions": [
+            "Popover abre e fecha"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão [data-profile-trigger]"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "_bindProfilePopover()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "_bindProfilePopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "tc-button-5-behavior",
+          "title": "Validar Opções do perfil",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Usuário autenticado"
+          ],
+          "steps": [
+            "Clique no botão Opções do perfil",
+            "Validar interação por teclado: Escape fecha."
+          ],
+          "expectedResults": [
+            "Alterna visibilidade de [data-profile-popover] e aria-expanded"
+          ],
+          "assertions": [
+            "Popover abre e fecha"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    },
+    {
+      "id": "btnCopyLogs",
+      "label": "Copiar logs",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Copiar logs",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Copiar as linhas visíveis do registro para a área de transferência",
+        "preconditions": [
+          "Tela Registro ativa"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço",
+          "mouse": "Clique em Copiar logs"
+        },
+        "expectedBehavior": "Copia _rawLines.slice(_clearOffset).join('\\n') via navigator.clipboard.writeText e exibe toast",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Logs copiados para a área de transferência.",
+          "error": "Não foi possível copiar os logs.",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Escreve na área de transferência do SO"
+        ],
+        "failureScenarios": [
+          "Permissão de clipboard negada exibe toast de erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Copiar logs",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btnCopyLogs",
+          "recommendedAssertions": [
+            "clipboard.writeText recebe linhas a partir de _clearOffset"
+          ],
+          "requiredMocks": [
+            "navigator.clipboard"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btnCopyLogs"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/logs-view.ts",
+          "type": "PRODUCTION",
+          "description": "_copyLogs() usa navigator.clipboard.writeText"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/logs-view.ts",
+        "method": "_copyLogs",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-btnCopyLogs-01",
+          "title": "Copiar logs respeitando offset após limpeza",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Logs carregados e parcialmente limpos via _clearOffset"
+          ],
+          "steps": [
+            "Clicar em Copiar logs"
+          ],
+          "expectedResults": [
+            "Apenas linhas posteriores a _clearOffset são copiadas e toast de sucesso é exibido"
+          ],
+          "assertions": [
+            "expect(clipboard.writeText).toHaveBeenCalledWith(expectedText)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/logs-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btnPauseLogs",
+      "label": "Pausar fluxo",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Pausar fluxo",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Pausar ou retomar a atualização em tempo real do stream de logs",
+        "preconditions": [
+          "Tela Registro ativa"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Espaço (quando fora de inputs)",
+          "mouse": "Clique em Pausar fluxo / Retomar fluxo"
+        },
+        "expectedBehavior": "Alterna _paused, atualiza texto e ícone do botão e re-renderiza ao retomar",
+        "stateChanges": [
+          "_paused alternado",
+          "txtPauseLogs alterna entre 'Pausar fluxo' e 'Retomar fluxo'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Pausar fluxo",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btnPauseLogs",
+          "recommendedAssertions": [
+            "Novas linhas não alteram DOM enquanto pausado; retomada renderiza backlog"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btnPauseLogs"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/logs-view.ts",
+          "type": "PRODUCTION",
+          "description": "_togglePause()"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "Tecla Espaço aciona btnPauseLogs na tela registro"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/logs-view.ts",
+        "method": "_togglePause",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-btnPauseLogs-01",
+          "title": "Pausar e retomar fluxo de logs",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "LogsView ativo"
+          ],
+          "steps": [
+            "Clicar em Pausar fluxo",
+            "Receber novas linhas",
+            "Clicar em Retomar fluxo"
+          ],
+          "expectedResults": [
+            "DOM congelado durante pausa e atualizado ao retomar"
+          ],
+          "assertions": [
+            "expect(txtPauseLogs.textContent).toBe('Retomar fluxo')"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/logs-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btnExportLogs",
+      "label": "Exportar .log",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Exportar .log",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Exportar linhas visíveis do registro para arquivo .log/.txt",
+        "preconditions": [
+          "Tela Registro ativa"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço",
+          "mouse": "Clique em Exportar .log"
+        },
+        "expectedBehavior": "Invoca IPC exportarLogs com { conteudo, formato: 'txt' } e exibe toast se não cancelado",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Logs exportados em <fileName>.",
+          "error": "Erro retornado pelo IPC",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC exportarLogs",
+          "Grava arquivo no disco via dialog nativo"
+        ],
+        "failureScenarios": [
+          "Usuário cancela save dialog (res.cancelled=true)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Exportar .log",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btnExportLogs",
+          "recommendedAssertions": [
+            "exportarLogs chamado com conteúdo visível"
+          ],
+          "requiredMocks": [
+            "window.api.exportarLogs"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btnExportLogs"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/logs-view.ts",
+          "type": "PRODUCTION",
+          "description": "_exportLogs() invoca IPC exportarLogs"
+        },
+        {
+          "source": "apps/desktop/preload.ts",
+          "type": "PRODUCTION",
+          "description": "Canal 'exportarLogs' registrado em INVOKE_CHANNELS"
+        }
+      ],
+      "ambiguities": [
+        "Label do botão diz 'Exportar .log', mas o payload enviado em logs-view.ts usa formato: 'txt'."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/logs-view.ts",
+        "method": "_exportLogs",
+        "ipcChannel": "exportarLogs"
+      },
+      "testCases": [
+        {
+          "id": "TC-btnExportLogs-01",
+          "title": "Exportar logs invoca IPC exportarLogs e mostra toast",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Logs presentes na tela"
+          ],
+          "steps": [
+            "Clicar em 'Exportar .log'"
+          ],
+          "expectedResults": [
+            "IPC exportarLogs chamado e toast exibido"
+          ],
+          "assertions": [
+            "expect(api.exportarLogs).toHaveBeenCalledWith({ conteudo: expect.any(String), formato: 'txt' })"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/logs-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btnClearLogs",
+      "label": "Limpar",
+      "tipo": "botão",
+      "papel": "destrutiva",
+      "acao": "Acionar Limpar",
+      "estado": "habilitado",
+      "confirmacao": "Diálogo de confirmação antes de executar ação destrutiva",
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Limpar a visualização atual do buffer de logs na tela",
+        "preconditions": [
+          "Tela Registro ativa"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl/Cmd+K na tela registro",
+          "mouse": "Clique em Limpar"
+        },
+        "expectedBehavior": "Avança _clearOffset para _rawLines.length e re-renderiza a visualização vazia; os logs persistidos não são apagados.",
+        "stateChanges": [
+          "_clearOffset = _rawLines.length",
+          "Contadores zerados na view"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Limpar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btnClearLogs",
+          "recommendedAssertions": [
+            "_clearOffset atualizado e lista vazia renderizada"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btnClearLogs"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/logs-view.ts",
+          "type": "PRODUCTION",
+          "description": "_clearLogs() executa imediatamente sem diálogo de confirmação"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "Ctrl/Cmd+K na tela 'registro' aciona btnClearLogs"
+        }
+      ],
+      "ambiguities": [
+        "Conflito de especificação: actions.json indica diálogo de confirmação destrutiva, mas em logs-view.ts _clearLogs() limpa a visualização imediatamente (apenas avançando _clearOffset) sem confirmação."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/logs-view.ts",
+        "method": "_clearLogs",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-btnClearLogs-01",
+          "title": "Limpar logs zera contadores visíveis e oculta linhas anteriores",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Logs exibidos na tela"
+          ],
+          "steps": [
+            "Clicar em Limpar (ou pressionar Ctrl+K)"
+          ],
+          "expectedResults": [
+            "Lista exibe estado vazio e contadores ficam em 0"
+          ],
+          "assertions": [
+            "expect(logTotal.textContent).toBe('0')"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "apps/desktop/renderer/modules/logs-view.ts",
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A produção apenas avança _clearOffset e re-renderiza a visualização; não exclui os arquivos de log persistidos, portanto não é uma operação destrutiva que exija confirmação.",
+        "resolvedAt": "2026-12-20T02:00:02.523Z"
+      }
+    },
+    {
+      "id": "lfAll",
+      "label": "Todos 0",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Todos 0",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar registros exibidos pelo nível 'Todos'",
+        "preconditions": [
+          "Tela Registro ativa"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço",
+          "mouse": "Clique no filtro Todos"
+        },
+        "expectedBehavior": "Define _levelFilter = 'todos', marca botão como active e re-renderiza entradas",
+        "stateChanges": [
+          "_levelFilter = 'todos'",
+          "Classe active atualizada em #logFilters"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Todos",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "lfAll",
+          "recommendedAssertions": [
+            "Todos os níveis exibidos"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #lfAll[data-nivel='todos']"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/logs-view.ts",
+          "type": "PRODUCTION",
+          "description": "_selectLevelFilter()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/logs-view.ts",
+        "method": "_selectLevelFilter",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-lfAll-01",
+          "title": "Filtrar logs pelo nível Todos",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Logs mistos (info, ok, warn, erro) carregados"
+          ],
+          "steps": [
+            "Clicar em Todos"
+          ],
+          "expectedResults": [
+            "Apenas entradas compatíveis com 'todos' são renderizadas"
+          ],
+          "assertions": [
+            "expect(btn.classList.contains('active')).toBe(true)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/logs-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfInfo",
+      "label": "Info 0",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Info 0",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar registros exibidos pelo nível 'Info'",
+        "preconditions": [
+          "Tela Registro ativa"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço",
+          "mouse": "Clique no filtro Info"
+        },
+        "expectedBehavior": "Define _levelFilter = 'info', marca botão como active e re-renderiza entradas",
+        "stateChanges": [
+          "_levelFilter = 'info'",
+          "Classe active atualizada em #logFilters"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Info",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "lfInfo",
+          "recommendedAssertions": [
+            "Apenas logs de nível info exibidos"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #lfInfo[data-nivel='info']"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/logs-view.ts",
+          "type": "PRODUCTION",
+          "description": "_selectLevelFilter()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/logs-view.ts",
+        "method": "_selectLevelFilter",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-lfInfo-01",
+          "title": "Filtrar logs pelo nível Info",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Logs mistos (info, ok, warn, erro) carregados"
+          ],
+          "steps": [
+            "Clicar em Info"
+          ],
+          "expectedResults": [
+            "Apenas entradas compatíveis com 'info' são renderizadas"
+          ],
+          "assertions": [
+            "expect(btn.classList.contains('active')).toBe(true)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/logs-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfOk",
+      "label": "Sucesso 0",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Sucesso 0",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar registros exibidos pelo nível 'Sucesso'",
+        "preconditions": [
+          "Tela Registro ativa"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço",
+          "mouse": "Clique no filtro Sucesso"
+        },
+        "expectedBehavior": "Define _levelFilter = 'ok', marca botão como active e re-renderiza entradas",
+        "stateChanges": [
+          "_levelFilter = 'ok'",
+          "Classe active atualizada em #logFilters"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Sucesso",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "lfOk",
+          "recommendedAssertions": [
+            "Apenas logs de nível ok exibidos"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #lfOk[data-nivel='ok']"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/logs-view.ts",
+          "type": "PRODUCTION",
+          "description": "_selectLevelFilter()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/logs-view.ts",
+        "method": "_selectLevelFilter",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-lfOk-01",
+          "title": "Filtrar logs pelo nível Sucesso",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Logs mistos (info, ok, warn, erro) carregados"
+          ],
+          "steps": [
+            "Clicar em Sucesso"
+          ],
+          "expectedResults": [
+            "Apenas entradas compatíveis com 'ok' são renderizadas"
+          ],
+          "assertions": [
+            "expect(btn.classList.contains('active')).toBe(true)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/logs-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfWarn",
+      "label": "Avisos 0",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Avisos 0",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar registros exibidos pelo nível 'Avisos'",
+        "preconditions": [
+          "Tela Registro ativa"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço",
+          "mouse": "Clique no filtro Avisos"
+        },
+        "expectedBehavior": "Define _levelFilter = 'warn', marca botão como active e re-renderiza entradas",
+        "stateChanges": [
+          "_levelFilter = 'warn'",
+          "Classe active atualizada em #logFilters"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Avisos",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "lfWarn",
+          "recommendedAssertions": [
+            "Apenas logs de nível warn exibidos"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #lfWarn[data-nivel='warn']"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/logs-view.ts",
+          "type": "PRODUCTION",
+          "description": "_selectLevelFilter()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/logs-view.ts",
+        "method": "_selectLevelFilter",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-lfWarn-01",
+          "title": "Filtrar logs pelo nível Avisos",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Logs mistos (info, ok, warn, erro) carregados"
+          ],
+          "steps": [
+            "Clicar em Avisos"
+          ],
+          "expectedResults": [
+            "Apenas entradas compatíveis com 'warn' são renderizadas"
+          ],
+          "assertions": [
+            "expect(btn.classList.contains('active')).toBe(true)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/logs-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfErr",
+      "label": "Erros 0",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Erros 0",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar registros exibidos pelo nível 'Erros'",
+        "preconditions": [
+          "Tela Registro ativa"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço",
+          "mouse": "Clique no filtro Erros"
+        },
+        "expectedBehavior": "Define _levelFilter = 'erro', marca botão como active e re-renderiza entradas",
+        "stateChanges": [
+          "_levelFilter = 'erro'",
+          "Classe active atualizada em #logFilters"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Erros",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "lfErr",
+          "recommendedAssertions": [
+            "Apenas logs de nível erro exibidos"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #lfErr[data-nivel='erro']"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/logs-view.ts",
+          "type": "PRODUCTION",
+          "description": "_selectLevelFilter()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/logs-view.ts",
+        "method": "_selectLevelFilter",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-lfErr-01",
+          "title": "Filtrar logs pelo nível Erros",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Logs mistos (info, ok, warn, erro) carregados"
+          ],
+          "steps": [
+            "Clicar em Erros"
+          ],
+          "expectedResults": [
+            "Apenas entradas compatíveis com 'erro' são renderizadas"
+          ],
+          "assertions": [
+            "expect(btn.classList.contains('active')).toBe(true)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/logs-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "logFilter",
+      "label": "Filtrar registros",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Filtrar registros",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar entradas de log em tempo real por texto (tag, hash ou mensagem)",
+        "preconditions": [
+          "Tela Registro ativa"
+        ],
+        "trigger": {
+          "event": "input",
+          "keyboard": "Tecla '/' foca o campo",
+          "mouse": "Digitação no campo de busca"
+        },
+        "expectedBehavior": "Filtra linhas visíveis por substring case-insensitive e atualiza logFooterSummary e logActiveFilter",
+        "stateChanges": [
+          "Lista filtrada atualizada a cada evento input"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Resumo de linhas exibidas e filtro ativo atualizados",
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "searchbox",
+          "accessibleName": "Filtrar registros",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "logFilter",
+          "recommendedAssertions": [
+            "Filtro case-insensitive aplicado",
+            "Tecla '/' foca o input"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Input #logFilter com aria-label='Filtrar registros'"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/logs-view.ts",
+          "type": "PRODUCTION",
+          "description": "_bindFilterButtons() escuta input em logFilter"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "SLASH_FOCUS_MAP['registro'] = 'logFilter'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/logs-view.ts",
+        "method": "_filterLines",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-logFilter-01",
+          "title": "Filtrar logs por texto e focar com '/'",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Logs variados presentes"
+          ],
+          "steps": [
+            "Pressionar '/'",
+            "Digitar 'MTPROTO'"
+          ],
+          "expectedResults": [
+            "Apenas linhas contendo 'mtproto' são exibidas"
+          ],
+          "assertions": [
+            "expect(logActiveFilter.textContent).toBe('\"mtproto\"')"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/logs-view.ts",
+            "apps/desktop/renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "btnToggleTimeLog",
+      "label": "ISO",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar ISO",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar exibição dos timestamps dos logs para formato absoluto/ISO",
+        "preconditions": [
+          "Tela Registro ativa"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço",
+          "mouse": "Clique em ISO"
+        },
+        "expectedBehavior": "Define _relativeTime = false e re-renderiza timestamps absolutos",
+        "stateChanges": [
+          "_relativeTime = false",
+          "btnToggleTimeLog ativo"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "ISO",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btnToggleTimeLog",
+          "recommendedAssertions": [
+            "Timestamps exibem horário absoluto"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btnToggleTimeLog"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/logs-view.ts",
+          "type": "PRODUCTION",
+          "description": "_setTimeMode(false)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/logs-view.ts",
+        "method": "_setTimeMode",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "tc-btnToggleTimeLog-behavior",
+          "title": "Validar ISO",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Tela Registro ativa"
+          ],
+          "steps": [
+            "Clique em ISO",
+            "Validar interação por teclado: Enter/Espaço."
+          ],
+          "expectedResults": [
+            "Define _relativeTime = false e re-renderiza timestamps absolutos"
+          ],
+          "assertions": [
+            "Timestamps exibem horário absoluto"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    },
+    {
+      "id": "btnToggleTimeRel",
+      "label": "Relativo",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Relativo",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar exibição dos timestamps dos logs para formato relativo",
+        "preconditions": [
+          "Tela Registro ativa"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter/Espaço",
+          "mouse": "Clique em Relativo"
+        },
+        "expectedBehavior": "Define _relativeTime = true e re-renderiza timestamps no formato [-00:XXs]",
+        "stateChanges": [
+          "_relativeTime = true",
+          "btnToggleTimeRel ativo"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Relativo",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btnToggleTimeRel",
+          "recommendedAssertions": [
+            "Timestamps exibem formato relativo [-00:XXs]"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btnToggleTimeRel"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/logs-view.ts",
+          "type": "PRODUCTION",
+          "description": "_setTimeMode(true)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/logs-view.ts",
+        "method": "_setTimeMode",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-btnToggleTimeRel-01",
+          "title": "Alternar timestamp entre ISO e Relativo",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Logs exibidos"
+          ],
+          "steps": [
+            "Clicar em Relativo",
+            "Clicar em ISO"
+          ],
+          "expectedResults": [
+            "Formato alterna entre [-00:XXs] e timestamp absoluto"
+          ],
+          "assertions": [
+            "expect(btnToggleTimeRel.classList.contains('active')).toBe(true)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/renderer/modules/logs-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "chkAutoScroll",
+      "label": "Auto-scroll",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Auto-scroll",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Ativar ou desativar rolagem automática do terminal de logs ao fim",
+        "preconditions": [
+          "Tela Registro ativa"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Espaço quando focado",
+          "mouse": "Clique no switch Auto-scroll"
+        },
+        "expectedBehavior": "Atualiza label logAutoScrollLbl ('Ativado'/'Pausado') e rola ao fim quando marcado",
+        "stateChanges": [
+          "chkAutoScroll.checked alternado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Label alterna entre Ativado e Pausado",
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "checkbox",
+          "accessibleName": "Auto-scroll",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "chkAutoScroll",
+          "recommendedAssertions": [
+            "Label e comportamento de scroll refletem estado checked"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Checkbox #chkAutoScroll marcado por padrão"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/logs-view.ts",
+          "type": "PRODUCTION",
+          "description": "_syncAutoScrollLabel()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/logs-view.ts",
+        "method": "_syncAutoScrollLabel",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "tc-chkAutoScroll-behavior",
+          "title": "Validar Auto-scroll",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Tela Registro ativa"
+          ],
+          "steps": [
+            "Clique no switch Auto-scroll",
+            "Validar interação por teclado: Espaço quando focado."
+          ],
+          "expectedResults": [
+            "Atualiza label logAutoScrollLbl ('Ativado'/'Pausado') e rola ao fim quando marcado"
+          ],
+          "assertions": [
+            "Label e comportamento de scroll refletem estado checked"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    },
+    {
+      "id": "btnLogEnd",
+      "label": "Descer ao fim",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Descer ao fim",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Rolar o container de logs imediatamente até a última entrada",
+        "preconditions": [
+          "Tela Registro ativa"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Tecla End (fora de inputs)",
+          "mouse": "Clique em Descer ao fim"
+        },
+        "expectedBehavior": "Define logEl.scrollTop = logEl.scrollHeight",
+        "stateChanges": [
+          "Posição de scroll movida ao final"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Descer ao fim",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco padrão via Tab; exibe anel de foco"
+        },
+        "testability": {
+          "automationId": "btnLogEnd",
+          "recommendedAssertions": [
+            "logEl.scrollTop === logEl.scrollHeight"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/registro/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #btnLogEnd"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/logs-view.ts",
+          "type": "PRODUCTION",
+          "description": "_scrollToBottom()"
+        },
+        {
+          "source": "apps/desktop/renderer/app.ts",
+          "type": "PRODUCTION",
+          "description": "Tecla End na tela registro aciona btnLogEnd"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/logs-view.ts",
+        "method": "_scrollToBottom",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "tc-btnLogEnd-behavior",
+          "title": "Validar Descer ao fim",
+          "type": "ui",
+          "priority": "medium",
+          "preconditions": [
+            "Tela Registro ativa"
+          ],
+          "steps": [
+            "Clique em Descer ao fim",
+            "Validar interação por teclado: Tecla End (fora de inputs)."
+          ],
+          "expectedResults": [
+            "Define logEl.scrollTop = logEl.scrollHeight"
+          ],
+          "assertions": [
+            "logEl.scrollTop === logEl.scrollHeight"
+          ],
+          "automationStatus": "blocked",
+          "evidence": "functionalSpec e productionMapping do actions.json; automação pendente de harness de tela."
+        }
+      ]
+    }
+  ]
+}

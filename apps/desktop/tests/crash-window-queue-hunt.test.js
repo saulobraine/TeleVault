@@ -1,15 +1,12 @@
 'use strict';
 
 // Crash-window hunt round 2 (Marlowe): the in-memory queuedOrphanParts retry
-// queue. Entries whose journal write failed (ENOSPC) live only in RAM until
-// the next PUT flushes them. Two windows:
-//  A) ENOSPC at commit-time journal, then crash before any flush: parts lost
-//     unless the pre-journal witness survived — with pre-journal also failing
-//     on the same ENOSPC disk, NOTHING witnesses them. Expected RED.
-//  B) preserveReplacedParts path: journal failure is logged and dropped (no
-//     queue) — crash after commit loses the preserved parts' intent. RED.
+// queue. Pre-commit journaling is now mandatory: ENOSPC before the commit must
+// abort the replacement. A post-commit retry can still fail transiently after
+// the durable pre-journal succeeded; that entry must remain queued and drain
+// without deleting parts when preserveReplacedParts is enabled.
 //
-// TEMP + fakes; journal ENOSPC injected via fs hook; crash = fresh require.
+// TEMP + fakes; journal ENOSPC injected via fs hook.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -19,7 +16,8 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const Module = require('node:module');
 
-let journalFull = false;
+let journalFailAtTempWrite = 0;
+let journalTempWriteCount = 0;
 let activeMocks = null;
 const realWriteFile = fs.promises.writeFile;
 const fakeJournalFs = {
@@ -27,8 +25,11 @@ const fakeJournalFs = {
   promises: {
     ...fs.promises,
     writeFile: async (targetPath, ...rest) => {
-      if (journalFull && String(targetPath).includes('orphan-deletes')) {
-        throw Object.assign(new Error('ENOSPC simulated'), { code: 'ENOSPC' });
+      if (String(targetPath).includes('orphan-deletes') && String(targetPath).endsWith('.tmp')) {
+        journalTempWriteCount += 1;
+        if (journalTempWriteCount === journalFailAtTempWrite) {
+          throw Object.assign(new Error('ENOSPC simulated'), { code: 'ENOSPC' });
+        }
       }
       return realWriteFile(targetPath, ...rest);
     },
@@ -81,7 +82,7 @@ const OLD_PARTS = [
 
 function buildEnv(t, { preserve = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-crashqueue-'));
-  t.after(() => { journalFull = false; activeMocks = null; fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { journalFailAtTempWrite = 0; journalTempWriteCount = 0; activeMocks = null; fs.rmSync(dir, { recursive: true, force: true }); });
   const checkpointDir = path.join(dir, 'checkpoints');
   fs.mkdirSync(checkpointDir, { recursive: true });
   const logs = [];
@@ -142,43 +143,39 @@ function buildEnv(t, { preserve = false } = {}) {
   return { ctx, handlePut, logs, deletedIds, checkpointDir, dir };
 }
 
-// CEILING (documented, no fix possible without disk): when the journal write
-// itself fails with ENOSPC, no durable witness can exist — the in-memory queue
-// is the only record, and a crash before the flush loses it. What the code
-// CAN guarantee (and these probes pin):
-//  A) The loss is never silent: the ENOSPC failures are named in log at both
-//     journal attempts, and the queued entry's parts are named too.
-//  B) While the process lives, the queue drains on the next PUT once disk
-//     returns (existing behavior, pinned by put-commit-journal suite).
-//  C) The preserve path queues identically instead of dropping silently.
+// Invariants pinned here:
+//  A) If ENOSPC prevents the durable pre-journal, the old index remains live
+//     and the PUT fails closed; no in-memory queue can substitute for a crash witness.
+//  B) If a later post-commit journal attempt fails, the durable pre-journal
+//     still exists and the in-memory retry can safely drain it.
+//  C) The preserve path never deletes replaced parts while draining its queue.
 
-test('A: ENOSPC sustentado nomeia a perda duas vezes (nunca silenciosa) e nao deleta as partes', async (t) => {
+test('A: ENOSPC antes do commit bloqueia substituicao e preserva as partes antigas', async (t) => {
   const env = buildEnv(t);
-  journalFull = true;
+  journalFailAtTempWrite = 1;
   const response = makeResponse();
-  await env.handlePut(env.ctx, makeRequest(), response, '/doc.bin');
-  assert.equal(response.status, 201, 'commit nao pode falhar por ENOSPC do journal (best-effort)');
-  assert.deepEqual(env.deletedIds, [], 'sem journal gravado, nada e deletado as cegas');
+  await assert.rejects(
+    () => env.handlePut(env.ctx, makeRequest(), response, '/doc.bin'),
+    (error) => error?.code === 'EORPHANJOURNALUNAVAILABLE',
+  );
+  assert.equal(response.status, undefined, 'nenhuma resposta de sucesso pode sair sem testemunha');
+  assert.deepEqual(env.ctx.index.get('/doc.bin').parts.map((part) => part.msgId), [701, 702], 'o índice antigo permanece intacto');
+  assert.deepEqual(env.deletedIds, [], 'nenhuma parte antiga pode ser apagada');
   const journalLogs = env.logs.filter((line) => line.includes('journal') || line.includes('jornalizar'));
-  assert.ok(journalLogs.length >= 2, `ENOSPC nomeado no log nas tentativas pre+pos-commit (logs=${JSON.stringify(env.logs)})`);
-  journalFull = false;
-  // Ceiling check: still no durable witness while ENOSPC lasted — documented.
+  assert.ok(journalLogs.length >= 1, `ENOSPC nomeado no log (logs=${JSON.stringify(env.logs)})`);
   const journaled = (await new OrphanDeleteJournal(env.checkpointDir).load()).map((p) => p.msgId);
-  assert.deepEqual(journaled, [], 'teto documentado: ENOSPC sustentado + crash = perda nomeada, nunca silenciosa');
+  assert.deepEqual(journaled, [], 'sem persistência do journal, o commit não acontece');
 });
 
-test('B: preserveReplacedParts com ENOSPC enfileira igual em vez de descartar em silencio', async (t) => {
+test('B: falha pós-commit enfileira e drena preservacao sem apagar partes', async (t) => {
   const env = buildEnv(t, { preserve: true });
-  journalFull = true;
+  // Two temp writes belong to the successful pre-journal (main + shadow);
+  // fail the third, post-commit journal attempt. The finally-flush retries it.
+  journalFailAtTempWrite = 3;
   const response = makeResponse();
   await env.handlePut(env.ctx, makeRequest(), response, '/doc.bin');
   assert.equal(response.status, 201);
-  // Disk back: the finally-flush of THIS PUT (or the next one) must drain it.
-  journalFull = false;
-  const secondResponse = makeResponse();
-  await env.handlePut(env.ctx, makeRequest(), secondResponse, '/other.bin');
-  assert.equal(secondResponse.status, 201);
   const journaled = (await new OrphanDeleteJournal(env.checkpointDir).load()).map((p) => p.msgId).sort((a, b) => a - b);
   assert.deepEqual(env.deletedIds, [], 'preserve: partes nunca deletadas, so jornalizadas para o reap do chamador');
-  assert.deepEqual(journaled, [701, 702], 'preserve drena a fila e jornaliza quando o disco volta');
+  assert.deepEqual(journaled, [701, 702], 'pre-journal duravel permanece e a fila de preservacao pode ser regravada');
 });

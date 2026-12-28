@@ -23,7 +23,7 @@ test('H7: resolveTuning honra valor explicito dentro da faixa e clampa fora', ()
   assert.equal(resolveTuning({}).partSendTimeoutMs, 45000);
 });
 
-test('H7: timeout efetivo da parte vem do tuning (nao do campo morto)', async () => {
+test('H7: timeout efetivo da parte vem do tuning e retenta ate o teto de 8 timeouts', async () => {
   const storage = new TelegramStorage({ apiId: '1', apiHash: 'hash', session: '', log: () => {} });
   storage.tuning = { ...storage.tuning, partSendTimeoutMs: 40 };
   let attempts = 0;
@@ -32,18 +32,22 @@ test('H7: timeout efetivo da parte vem do tuning (nao do campo morto)', async ()
     senderFor: async () => ({
       send: async () => {
         attempts++;
-        if (attempts === 1) return new Promise(() => {}); // trava -> timeout de 40ms do tuning
-        return true;
+        return new Promise(() => {}); // trava -> timeout de 40ms do tuning
       },
     }),
+    recoverAfterTimeout: async () => {},
     reportSuccess: () => {},
     reportFlood: () => {},
     release: () => {},
   };
-  const state = { floods: 0, floodMs: 0, retries: 0 };
-  await storage._sendPartWithRetry({ filePart: 0, fileTotalParts: 2 }, state);
-  assert.equal(attempts, 2);
-  assert.equal(state.retries, 1);
+  const state = { uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0 };
+  await assert.rejects(
+    storage._sendPartWithRetry({ filePart: 0, fileTotalParts: 2 }, state),
+    (error) => error.code === 'ETIMEDOUT' && error.isPartTimeout === true,
+  );
+  assert.equal(attempts, 8);
+  assert.equal(state.retries, 7);
+  assert.equal(state.error?.code, 'ETIMEDOUT');
 });
 
 test('H7: campo morto _partSendTimeoutMs removido da superficie do storage', () => {

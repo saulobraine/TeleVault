@@ -48,6 +48,12 @@ export interface CfApiConfig {
   onRenameCompleted?: (event: Extract<CfApiSidecarEvent, { event: 'renameCompleted' }>) => void;
   onHydrationProgress?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationProgress' }>) => void;
   onHydrationError?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationError' }>) => void;
+  /**
+   * Registry shared with the SyncRoot watcher. Converting a loose file into a
+   * placeholder changes its attributes, which the watcher would otherwise read
+   * as a local create and re-upload on every boot.
+   */
+  suppressedPaths?: { suppress(relPath: string): void };
 }
 
 export interface CfApiProgressEvent {

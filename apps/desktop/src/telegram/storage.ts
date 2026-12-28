@@ -5,6 +5,7 @@
 // attach to the prototype from sibling modules.
 import { TelegramClient, Api } from 'telegram';
 import { computeCheck } from 'telegram/Password';
+import { sendFileWithRandomId } from './send-media';
 import { PreviewCache } from '../previews';
 import brand = require('../brand');
 import type { Tuning } from '../tuning';
@@ -38,6 +39,18 @@ import type {
 import { bigIntOf, CHANNEL_TITLE, CHANNEL_MARK, CHANNEL_MISSING_RE, FOLDER_CHANNEL_MARK, SESSION_REVOKED_RE } from './protocol';
 import { ensureNoAutoDelete } from './channel-ttl';
 import { UploadPartCheckpointStore } from './upload-part-checkpoint';
+import type { PartCheckpointKeyProvider } from './part-checkpoint-key';
+
+function mediaPresenceById(messages: readonly unknown[] | null | undefined): Map<string, boolean> {
+  const present = new Map<string, boolean>();
+  for (const message of messages || []) present.set(String((message as { id?: unknown })?.id), messageHasLiveMedia(message));
+  return present;
+}
+
+function messageHasLiveMedia(message: unknown): boolean {
+  const entry = message as { media?: unknown } | null | undefined;
+  return Boolean(entry?.media) && !(message instanceof Api.MessageEmpty);
+}
 
 async function getProfilePhotoDataUrl(client: TgClient): Promise<string | null> {
   if (typeof client.downloadProfilePhoto !== 'function') return null;
@@ -68,12 +81,13 @@ export class TelegramStorage {
   tuning: Tuning;
   onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
   _partCheckpointStore: UploadPartCheckpointStore | null;
+  _partCheckpointKeyProvider: import('./part-checkpoint-key').PartCheckpointKeyProvider | null;
   _botTokens?: string[];
   _bots?: Array<{ id: string; name: string; token: string }>;
   _botPool?: BotPool | null;
   _botSessionManager?: BotSessionManager | null;
 
-  constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, onAutoDeleteWarning }: TelegramStorageOptions) {
+  constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, partCheckpointKeyProvider, onAutoDeleteWarning }: TelegramStorageOptions) {
     this.apiId = Number(apiId);
     this.apiHash = String(apiHash);
     this.log = log || (() => {});
@@ -106,7 +120,9 @@ export class TelegramStorage {
     this._mediaPool = null;
     this.tuning = DEFAULT_TUNING;
     this.onAutoDeleteWarning = onAutoDeleteWarning;
-    this._partCheckpointStore = partCheckpointDir ? new UploadPartCheckpointStore(partCheckpointDir) : null;
+    this._partCheckpointKeyProvider = null;
+    this._partCheckpointStore = null;
+    this.configurePartCheckpoint(partCheckpointDir ?? null, partCheckpointKeyProvider ?? null);
     this._instrumentRpc();
   }
 
@@ -149,9 +165,22 @@ export class TelegramStorage {
     void this._botSessionManager?.disposeAll();
   }
 
-  /** Configures the directory for intra-message upload part checkpoints (>= 10 MiB). */
-  setPartCheckpointDir(dir: string | null): void {
-    this._partCheckpointStore = dir ? new UploadPartCheckpointStore(dir) : null;
+  /**
+   * Configures the authenticated intra-message part checkpoint (>= 10 MiB).
+   * Directory and key provider always travel together: with either missing the
+   * feature is disabled, never half-wired.
+   */
+  configurePartCheckpoint(dir: string | null, keyProvider: PartCheckpointKeyProvider | null): void {
+    if (!dir || !keyProvider) {
+      this._partCheckpointKeyProvider = null;
+      this._partCheckpointStore = null;
+      return;
+    }
+    this._partCheckpointKeyProvider = keyProvider;
+    this._partCheckpointStore = new UploadPartCheckpointStore(dir, {
+      keyProvider,
+      log: (line) => this.log(line),
+    });
   }
 
   /** Instrumenta `client.invoke` (ver {@link instrumentRpc}). */
@@ -187,8 +216,18 @@ export class TelegramStorage {
         raw.downloadProfilePhoto(entity, options) as Promise<Buffer | string | undefined>,
       checkAuthorization: () => raw.checkAuthorization(),
       sendCode: (api: { apiId: number; apiHash: string }, phone: string) => raw.sendCode(api, phone),
-      sendFile: async (peer: unknown, opts: Record<string, unknown>) =>
-        toTgMessage(await raw.sendFile(peer as never, opts as never)),
+      uploadFile: (opts: Record<string, unknown>) => raw.uploadFile(opts as never),
+      getResponseMessage: async (request: unknown, result: unknown, peer: unknown) =>
+        toTgMessage(await raw._getResponseMessage(request as never, result as never, peer as never) as Api.Message),
+      sendFile: async (peer: unknown, opts: Record<string, unknown>) => {
+        const randomId = opts.randomId;
+        if (typeof randomId === 'string') {
+          const sendOptions = { ...opts };
+          delete sendOptions.randomId;
+          return toTgMessage(await sendFileWithRandomId(raw, peer, sendOptions, randomId));
+        }
+        return toTgMessage(await raw.sendFile(peer as never, opts as never));
+      },
       getMessages: async (peer: unknown, opts: Record<string, unknown>) =>
         (await raw.getMessages(peer as never, opts as never)).map(toTgMessage),
       forwardMessages: async (peer: unknown, opts: Record<string, unknown>) =>
@@ -493,9 +532,16 @@ async forwardMessages(fromRef: ChatRef | null, ids: number[], toRef: ChatRef): P
   return ids.map((_, i) => (res[i] && res[i].id) || null);
 }
 
+// A3: the response is keyed by message id, never by array position. A
+// reordered or truncated answer used to flip live files to "deleted", and the
+// next folder sweep deleted the real Telegram messages.
 async messagesExist(ref: ChatRef, ids: number[]): Promise<boolean[]> {
-  const msgs = await this.client.getMessages(this._peerFor(ref), { ids });
-  return ids.map((_, i) => !!(msgs[i] && msgs[i].media && !(msgs[i] instanceof Api.MessageEmpty)));
+  const messages = await this.client.getMessages(this._peerFor(ref), { ids });
+  const existsById = mediaPresenceById(messages);
+  // An id absent from the answer is unknown, not deleted: false negatives
+  // (a truly deleted message read as alive) cost nothing; a false positive
+  // here wipes a user file.
+  return ids.map((id) => existsById.get(String(id)) !== false);
 }
 
 async channelExists(ref: ChatRef): Promise<boolean> {

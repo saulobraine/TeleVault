@@ -7,7 +7,6 @@ import com.televault.transfers.TransferExecutor
 import com.televault.transfers.TransferJob
 import com.televault.transfers.TransferPhase
 import com.televault.transfers.TransferQueuePolicy
-import com.televault.ui.model.DemoData
 import com.televault.ui.model.TransferDirection
 import com.televault.ui.model.TransferItem
 import com.televault.ui.model.TransferPhaseUi
@@ -54,9 +53,12 @@ class TransfersViewModel(
 
     data class State(
         val tab: Int = 0,
-        val transfers: List<TransferItem> = DemoData.transfers,
+        // Fase 3.6: a fila real começa vazia (sem DemoData no caminho real).
+        val transfers: List<TransferItem> = emptyList(),
         val expandedId: String? = null,
         val toast: String? = null,
+        /** Último item removido por swipe — habilita o "Desfeito" (5s). */
+        val removed: TransferItem? = null,
     ) {
         // Criptografando FORA de Enviando: so fase Sending (e fila/pausa) conta.
         val uploading: List<TransferItem>
@@ -273,8 +275,33 @@ class TransfersViewModel(
     fun remove(id: String) {
         jobs[id]?.cancel()
         pausedFlags.remove(id)
-        sourceById.remove(id)
-        _state.update { it.copy(transfers = it.transfers.filterNot { transfer -> transfer.id == id }) }
+        val victim = _state.value.transfers.firstOrNull { it.id == id }
+        // A6: só itens terminais/em fila viram snapshot de undo. Item ativo
+        // remanescente seria "zumbi" (sem job, sem origem) se restaurado.
+        val undoable = victim != null && transferSwipeAction(victim.status) == TransferSwipeAction.Remove
+        if (!undoable) sourceById.remove(id)
+        _state.update { current ->
+            if (victim == null) return@update current
+            current.copy(
+                transfers = current.transfers.filterNot { transfer -> transfer.id == id },
+                removed = if (undoable) victim else null,
+            )
+        }
+    }
+
+    /** Desfaz a última remoção (snackbar "Desfeito" do swipe). */
+    fun undoRemove() {
+        val restored = _state.value.removed ?: return
+        _state.update { current ->
+            current.copy(transfers = current.transfers + restored, removed = null)
+        }
+    }
+
+    /** Descarta o snapshot de undo (snackbar expirou sem ação). */
+    fun consumeUndo() {
+        val dropped = _state.value.removed
+        if (dropped != null) sourceById.remove(dropped.id)
+        _state.update { it.copy(removed = null) }
     }
 
     fun consumeToast() {

@@ -36,6 +36,7 @@ test('race: evento de discovery antes de lifecycle.start() é perdido e baseline
     },
     placeholders: { async setInSyncState() {} },
     isPlaceholder: async () => false,
+    now: () => stat.mtimeMs + 10,
     log: () => {},
   });
   t.after(async () => { await lifecycle.stop(); });
@@ -80,7 +81,9 @@ test('race: evento de discovery antes de lifecycle.start() é perdido e baseline
 test('race: discovery completa apos lifecycle.start() drena normalmente (controle)', async (t) => {
   const root = tmpRoot();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(root, 'ok.txt'), 'ok payload');
+  const target = path.join(root, 'ok.txt');
+  fs.writeFileSync(target, 'ok payload');
+  const stat = fs.statSync(target);
   const uploads = [];
   const lifecycle = new CfApiLifecycle({
     syncRootPath: root,
@@ -91,6 +94,7 @@ test('race: discovery completa apos lifecycle.start() drena normalmente (control
     },
     placeholders: { async setInSyncState() {} },
     isPlaceholder: async () => false,
+    now: () => stat.mtimeMs + 10,
     log: () => {},
   });
   t.after(async () => { await lifecycle.stop(); });

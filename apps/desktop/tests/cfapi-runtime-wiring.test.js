@@ -23,7 +23,7 @@ const { SuppressedPaths } = require('../src/cfapi/reconciler');
 const { SyncJournalStore } = require('../src/cfapi/sync-journal');
 const { CfApiLifecycle } = require('../src/cfapi/lifecycle');
 const { runBootDiscovery } = require('../src/cfapi/discovery');
-const { runBackgroundBootDiscovery } = require('../src/main/cfapi-helpers');
+const { runBackgroundBootDiscovery, getSidecarCacheStats } = require('../src/main/cfapi-helpers');
 
 function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'televault-wiring-'));
@@ -286,6 +286,42 @@ test('createFolderStatusCallbacks sends setInSyncState (1/2) and notifyShellItem
   assert.deepEqual(sent[2], { action: 'notifyShellItem', path: 'docs', isDir: true });
 });
 
+test('cache stats identify partial sidecar inventories caused by skipped reparse points', async () => {
+  const partial = await getSidecarCacheStats('C:/SyncRoot', 10, async () => ({
+    totalAllocatedBytes: 4096,
+    hydratedFiles: [{ path: 'visible.bin', allocatedBytes: 4096, lastAccessMs: 1, pinState: 'inherit', inSync: true }],
+    skippedCount: 2,
+  }));
+  assert.equal(partial.skippedCount, 2);
+  assert.equal(partial.statsComplete, false);
+  assert.equal(partial.hydratedCount, 1);
+
+  const complete = await getSidecarCacheStats('C:/SyncRoot', 10, async () => ({
+    totalAllocatedBytes: 4096,
+    hydratedFiles: [],
+    skippedCount: 0,
+  }));
+  assert.equal(complete.skippedCount, 0);
+  assert.equal(complete.statsComplete, true);
+
+  const unavailable = await getSidecarCacheStats('C:/SyncRoot', 10, null);
+  assert.equal(unavailable.statsComplete, false);
+
+  const malformed = await getSidecarCacheStats('C:/SyncRoot', 10, async () => ({}));
+  assert.equal(malformed.statsComplete, false, 'an incomplete sidecar response is not a complete inventory');
+
+  for (const invalid of [
+    { totalAllocatedBytes: 4096, hydratedFiles: [] },
+    { totalAllocatedBytes: 4096, hydratedFiles: [], skippedCount: '0' },
+    { totalAllocatedBytes: 4096, hydratedFiles: [], skippedCount: -1 },
+    { totalAllocatedBytes: '4096', hydratedFiles: [], skippedCount: 0 },
+    { totalAllocatedBytes: null, hydratedFiles: [], skippedCount: 0 },
+  ]) {
+    const stats = await getSidecarCacheStats('C:/SyncRoot', 10, async () => invalid);
+    assert.equal(stats.statsComplete, false, `malformed inventory must fail closed: ${JSON.stringify(invalid)}`);
+  }
+});
+
 test('collectEvictableEntries queries getDiskAllocationStats and merges journal pinState/inSync', async () => {
   const dir = makeTempDir();
   const journal = new SyncJournalStore(path.join(dir, '.sync_journal.db'));
@@ -469,4 +505,109 @@ test('registerSyncRoot envia CLSIDs de thumbnail/customState ao sidecar (dono da
 test('unregisterShellExtension foi removido do CfApiRuntime (sem chamadores)', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/main/cfapi-runtime.ts'), 'utf8');
   assert.doesNotMatch(source, /unregisterShellExtension/);
+});
+
+
+test('pin em pasta materializa a raiz e chama hidratação recursiva', async () => {
+  const temp = makeTempDir();
+  const root = path.join(temp, 'sync-root');
+  const calls = [];
+  const index = { get: (key) => key === '/docs' ? { path: '/docs', type: 'dir', mtime: 100, ctime: 90 } : null };
+  const runtime = new CfApiRuntime({ index }, { syncRootPath: root, log: () => {} });
+  runtime._manager = {
+    sendCommand: async (command) => {
+      calls.push(command);
+      if (command.action === 'hydrateRecursive') return { hydratedRecursive: true, hydratedCount: 4, skippedCount: 2, errors: [] };
+      return { ok: true };
+    },
+  };
+  const states = [];
+  runtime._folderStatus = { setFileState: (...args) => states.push(args) };
+
+  const result = await runtime.performFileAction('pin', 'docs');
+  fs.rmSync(temp, { recursive: true, force: true });
+
+  assert.deepEqual(calls.map((command) => command.action), ['createPlaceholder', 'hydrateRecursive']);
+  assert.deepEqual(result, {
+    ok: true, action: 'pin', path: 'docs', itemType: 'dir',
+    processedCount: 6, successCount: 4, skippedCount: 2, failedCount: 0, errors: [],
+  });
+  assert.deepEqual(states, [['docs', 'pinned']]);
+});
+
+test('pin parcial em pasta não marca o diretório inteiro como pinned', async () => {
+  const temp = makeTempDir();
+  const root = path.join(temp, 'sync-root');
+  const index = { get: (key) => key === '/docs' ? { path: '/docs', type: 'dir' } : null };
+  const runtime = new CfApiRuntime({ index }, { syncRootPath: root, log: () => {} });
+  runtime._manager = {
+    sendCommand: async (command) => command.action === 'hydrateRecursive'
+      ? { hydratedRecursive: true, hydratedCount: 3, skippedCount: 1, errors: ['docs/private.txt: access denied'] }
+      : { ok: true },
+  };
+  const states = [];
+  runtime._folderStatus = { setFileState: (...args) => states.push(args) };
+
+  const result = await runtime.performFileAction('pin', 'docs');
+  fs.rmSync(temp, { recursive: true, force: true });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.successCount, 3);
+  assert.equal(result.skippedCount, 1);
+  assert.equal(result.failedCount, 1);
+  assert.deepEqual(states, []);
+});
+
+test('dehydrate em pasta materializa o placeholder e chama o comando recursivo', async () => {
+  const temp = makeTempDir();
+  const root = path.join(temp, 'sync-root');
+  const calls = [];
+  const index = {
+    get: (key) => key === '/docs' ? { path: '/docs', type: 'dir', mtime: 100, ctime: 90 } : null,
+  };
+  const runtime = new CfApiRuntime({ index }, { syncRootPath: root, log: () => {} });
+  runtime._manager = {
+    sendCommand: async (command) => {
+      calls.push(command);
+      if (command.action === 'dehydrateRecursive') {
+        return { dehydratedRecursive: true, dehydratedCount: 3, skippedCount: 1, errors: [] };
+      }
+      return { ok: true };
+    },
+  };
+
+  const result = await runtime.performFileAction('dehydrate', 'docs');
+  fs.rmSync(temp, { recursive: true, force: true });
+
+  assert.deepEqual(calls.map((command) => command.action), ['createPlaceholder', 'dehydrateRecursive']);
+  assert.equal(calls[1].path, 'docs');
+  assert.deepEqual(result, {
+    ok: true,
+    action: 'dehydrate',
+    path: 'docs',
+    dehydratedCount: 3,
+    skippedCount: 1,
+    errors: [],
+  });
+});
+
+test('dehydrate em pasta não mascara erros parciais retornados pelo sidecar', async () => {
+  const temp = makeTempDir();
+  const root = path.join(temp, 'sync-root');
+  const index = {
+    get: (key) => key === '/docs' ? { path: '/docs', type: 'dir' } : null,
+  };
+  const runtime = new CfApiRuntime({ index }, { syncRootPath: root, log: () => {} });
+  runtime._manager = {
+    sendCommand: async (command) => command.action === 'dehydrateRecursive'
+      ? { dehydratedRecursive: true, dehydratedCount: 2, skippedCount: 0, errors: ['docs/b.txt: access denied'] }
+      : { ok: true },
+  };
+
+  const result = await runtime.performFileAction('dehydrate', 'docs');
+  fs.rmSync(temp, { recursive: true, force: true });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.dehydratedCount, 2);
+  assert.deepEqual(result.errors, ['docs/b.txt: access denied']);
 });

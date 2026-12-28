@@ -33,11 +33,15 @@ test('defaultShellPipeName is deterministic per username', () => {
 test('ShellSocketServer handles getState, locked, path traversal, getThumbnail, and invokeCommand', async () => {
   const pipeName = `\\\\.\\pipe\\TeleVaultShellExt-test-${process.pid}-${Date.now()}`;
   const invoked = [];
+  const thumbnailRequests = [];
   const server = new ShellSocketServer({
     pipeName,
     syncRootPath: 'C:\\Users\\testuser\\TeleVault',
     getState: async (relPath) => ({ status: 'synced', inSync: true, message: `ok:${relPath}` }),
-    getThumbnail: async (relPath) => ({ ok: true, mime: 'image/jpeg', dataBase64: Buffer.from(relPath).toString('base64') }),
+    getThumbnail: async (relPath, size) => {
+      thumbnailRequests.push([relPath, size]);
+      return { ok: true, mime: 'image/jpeg', dataBase64: Buffer.from(relPath).toString('base64') };
+    },
     invokeCommand: async (command, relPath) => { invoked.push([command, relPath]); },
   });
   await server.start();
@@ -55,9 +59,10 @@ test('ShellSocketServer handles getState, locked, path traversal, getThumbnail, 
     assert.equal(locked.ok, true);
     assert.equal(locked.status, 'locked');
 
-    const thumb = await sendNdjson(pipeName, { id: '4', op: 'getThumbnail', path: 'C:\\Users\\testuser\\TeleVault\\img.jpg' });
+    const thumb = await sendNdjson(pipeName, { id: '4', op: 'getThumbnail', path: 'C:\\Users\\testuser\\TeleVault\\img.jpg', size: 128 });
     assert.equal(thumb.ok, true);
     assert.equal(thumb.mime, 'image/jpeg');
+    assert.deepEqual(thumbnailRequests, [['img.jpg', 128]]);
 
     const cmd = await sendNdjson(pipeName, { id: '5', op: 'invokeCommand', command: 'pin', path: 'C:\\Users\\testuser\\TeleVault\\docs\\a.txt' });
     assert.equal(cmd.ok, true);
@@ -98,6 +103,59 @@ test('ShellSocketServer rejeita linha maior que o cap sem buffer infinito', asyn
     assert.equal(response.reason, 'request-too-large');
     const alive = await sendNdjson(pipeName, { id: '9', op: 'getState', path: 'C:\\Users\\testuser\\TeleVault\\docs\\a.txt' });
     assert.equal(alive.ok, true, 'server stays alive after rejecting an oversized line');
+  } finally {
+    await server.stop();
+  }
+});
+
+
+test('ShellSocketServer rejeita comando desconhecido sem encaminhar ao runtime', async () => {
+  const pipeName = `\\\\.\\pipe\\TeleVaultShellExt-command-${process.pid}-${Date.now()}`;
+  const invoked = [];
+  const server = new ShellSocketServer({
+    pipeName,
+    syncRootPath: 'C:\\Users\\testuser\\TeleVault',
+    getState: async () => ({ status: 'synced', inSync: true }),
+    getThumbnail: async () => ({ ok: false, reason: 'not-cached' }),
+    invokeCommand: async (command, relPath) => { invoked.push([command, relPath]); },
+  });
+  await server.start();
+  try {
+    const response = await sendNdjson(pipeName, {
+      id: 'unknown-command',
+      op: 'invokeCommand',
+      command: 'delete-everything',
+      path: 'C:\\Users\\testuser\\TeleVault\\docs\\a.txt',
+    });
+    assert.equal(response.ok, false);
+    assert.equal(response.reason, 'unsupported-command');
+    assert.deepEqual(invoked, []);
+  } finally {
+    await server.stop();
+  }
+});
+
+
+test('ShellSocketServer converte falha do handler em resposta tipada sem derrubar a conexão', async () => {
+  const pipeName = `\\\\.\\pipe\\TeleVaultShellExt-failure-${process.pid}-${Date.now()}`;
+  const server = new ShellSocketServer({
+    pipeName,
+    syncRootPath: 'C:\\Users\\testuser\\TeleVault',
+    getState: async () => ({ status: 'synced', inSync: true }),
+    getThumbnail: async () => ({ ok: false, reason: 'not-cached' }),
+    invokeCommand: async () => { throw new Error('private internal detail'); },
+  });
+  await server.start();
+  try {
+    const response = await sendNdjson(pipeName, {
+      id: 'failed-command',
+      op: 'invokeCommand',
+      command: 'pin',
+      path: 'C:\\Users\\testuser\\TeleVault\\docs\\a.txt',
+    });
+    assert.equal(response.ok, false);
+    assert.equal(response.reason, 'command-failed');
+    assert.equal(response.message, undefined, 'internal error details must not cross the pipe');
   } finally {
     await server.stop();
   }

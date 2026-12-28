@@ -179,6 +179,20 @@ export function runBackupNow(engine: Engine): Promise<void> {
       engine.saveConfig(engine.config);
       engine.syncCoordinator.writeBase(json);
       engine.log('Índice salvo no Telegram (rev', `${engine.index.revision()}).`);
+      // A2 (Watchtower): só agora — índice publicado e confirmado — as partes
+      // da versão anterior de cada arquivo podem ser apagadas no Telegram.
+      // Publicação sem confirmação (verify null: releitura remota falhou ou não
+      // devolveu o índice) NÃO libera a deleção; as partes seguem no journal de
+      // pendência até uma publicação confirmada.
+      if (!verify) {
+        engine.log('Publicação não confirmada (índice não relido no canal): partes antigas seguem retidas no journal.');
+        return;
+      }
+      try {
+        await engine.server?.confirmIndexPublication?.();
+      } catch (e) {
+        engine.log('Não consegui liberar as partes antigas do índice publicado:', (e as Error).message);
+      }
     } finally {
       engine._backingUp = false;
     }

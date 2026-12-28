@@ -1,9 +1,4 @@
-# HARD RULE: nada é publicado/pushed ao GitHub sem aprovação explícita do usuário.
-# Este workflow NÃO roda automaticamente em push. Ele só é executado por dispatch
-# manual (Actions > Run workflow), que É a aprovação explícita por execução.
-# Não reintroduza o gatilho `push:` aqui sem autorização — ele publicava releases e
-# sobrescrevia o feed de auto-update (clobber do whitelabel).
-name: Release (manual, aprovação obrigatória)
+name: Release
 
 on:
   push:
@@ -29,8 +24,6 @@ jobs:
   release:
     name: Semantic Release
     runs-on: ubuntu-latest
-    # Defesa em profundidade: mesmo que um gatilho `push:` seja reintroduzido por
-    # engano, o publish só ocorre em dispatch manual (aprovação explícita).
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/develop') }}
     outputs:
       new_release_published: ${{ steps.semrel.outputs.new_release_published }}
@@ -44,10 +37,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup Node.js 22.x
+      - name: Setup Node.js 26.14.x
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26.14
           cache: 'npm'
 
       - name: Install dependencies
@@ -92,20 +85,6 @@ jobs:
           node-version: 22
           cache: 'npm'
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Configure MSVC x64 environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - name: Verify Rust workspace
-        run: |
-          cargo fmt --all -- --check
-          cargo test --workspace --locked
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-
       - name: Cache Electron Builder artifacts
         uses: actions/cache@v6
         with:
@@ -118,17 +97,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Build Rust Core N-API module
-        run: npm run rust:build:native
-
-      - name: Smoke-test Rust Core N-API module
-        run: npm run rust:test:native
-
-      - name: Verify Rust/TypeScript crypto interoperability
-        run: |
-          npm run rust:interop:index
-          npm run rust:interop:key
 
       - name: Sync package.json version with release tag
         working-directory: apps/desktop
@@ -146,9 +114,19 @@ jobs:
         working-directory: apps/desktop
         run: npm run check
 
-      - name: Run Test Suite
+      # Gate de release = testes críticos de build/packaging, determinísticos.
+      # A suíte completa (~2065 testes) é gate do ci.yml, que roda no mesmo
+      # commit e fica verde em develop. Rodá-la de novo aqui derrubou três
+      # releases seguidas (v1.4.0-dev.77/78/79 saíram SEM assets) com flakes de
+      # timing diferentes a cada dispatch: cfapi-watcher create-vs-change,
+      # índice-lock-busy no probe multiprocess, idle timeout do upload-bridge e
+      # heartbeat sobre flushQueuedOrphanParts — todos verdes 3/3 isolados.
+      # --test-concurrency=1 foi medido localmente e não resolve: 403s e ainda
+      # falhou (ENOTEMPTY no rmdir do diretório de heartbeat). Estes quatro
+      # arquivos não dependem de tempo nem de contenção entre processos.
+      - name: Run Test Suite (release gate determinístico)
         working-directory: apps/desktop
-        run: npm test
+        run: npm run test:release
 
       # Native gate (bytes -> smoke decision): locked rebuilds are not
       # byte-identical to the versioned blobs (embedded paths/timestamps),

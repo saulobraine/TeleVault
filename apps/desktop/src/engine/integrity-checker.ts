@@ -88,6 +88,7 @@ export interface IntegrityResult {
   remoteChecked: boolean;
   errors: IntegrityError[];
   checkedAt: number;
+  scopePath?: string;
 }
 
 export interface IntegrityCheckerDeps {
@@ -95,6 +96,7 @@ export interface IntegrityCheckerDeps {
   masterKey: Buffer | null;
   tg: TelegramStorage | null;
   verificarRemoto: boolean;
+  scopePath?: string;
   log: (...args: unknown[]) => void;
   audit: (type: string, detail: string, meta: Record<string, unknown>) => void;
   onIntegrityEvent?: (result: IntegrityResult) => void;
@@ -102,13 +104,18 @@ export interface IntegrityCheckerDeps {
 
 export class IntegrityChecker {
   async verify(deps: IntegrityCheckerDeps): Promise<IntegrityResult> {
-    const { index, masterKey, tg, verificarRemoto, log, audit, onIntegrityEvent } = deps;
+    const { index, masterKey, tg, verificarRemoto, scopePath, log, audit, onIntegrityEvent } = deps;
+    const normalizedScope = typeof scopePath === 'string'
+      ? scopePath.replace(/\\/g, '/').replace(/\/+$/g, '')
+      : undefined;
+    const scopeIsFile = normalizedScope ? index.get(normalizedScope)?.type === 'file' : false;
     const errors: IntegrityError[] = [];
     const stats = { checkedFiles: 0, encryptedFiles: 0, plainFiles: 0, checkedParts: 0 };
     const remoteGroups = new Map<string, RemoteGroup>();
 
     for (const node of index.allNodes()) {
       if (node.type !== 'file') continue;
+      if (normalizedScope && node.path !== normalizedScope && (scopeIsFile || !node.path.startsWith(`${normalizedScope}/`))) continue;
       this._inspectFileNode(node, masterKey, verificarRemoto, stats, errors, remoteGroups);
     }
 
@@ -124,6 +131,7 @@ export class IntegrityChecker {
       remoteChecked,
       errors,
       checkedAt: Date.now(),
+      ...(normalizedScope ? { scopePath: normalizedScope } : {}),
     };
     this._recordResult(result, { log, audit, onIntegrityEvent });
     return result;

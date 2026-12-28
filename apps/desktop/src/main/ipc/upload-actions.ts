@@ -30,6 +30,13 @@ export interface DriveServerEndpoint {
   token: string;
 }
 
+class UploadHttpError extends Error {
+  constructor(message: string, readonly statusCode: number) {
+    super(message);
+    this.name = 'UploadHttpError';
+  }
+}
+
 async function validateUploadItem(raw: UploadFileRequestItem): Promise<ValidatedUploadItem> {
   const localPath = typeof raw?.localPath === 'string' ? raw.localPath.trim() : '';
   if (!localPath) {
@@ -81,7 +88,7 @@ function sendMkcol(endpoint: DriveServerEndpoint, dirPath: string): Promise<void
           resolve();
           return;
         }
-        reject(new Error(`Falha ao criar pasta ${dirPath} (HTTP ${status}).`));
+        reject(new UploadHttpError(`Falha ao criar pasta ${dirPath} (HTTP ${status}).`, status));
       },
     );
     req.on('error', reject);
@@ -148,7 +155,7 @@ function streamPutFile(endpoint: DriveServerEndpoint, item: ValidatedUploadItem,
             return;
           }
           const detail = Buffer.concat(chunks).toString('utf8').trim();
-          reject(new Error(`Falha no envio de ${item.remotePath} (HTTP ${status})${detail ? `: ${detail}` : '.'}`));
+          reject(new UploadHttpError(`Falha no envio de ${item.remotePath} (HTTP ${status})${detail ? `: ${detail}` : '.'}`, status));
         });
       },
     );
@@ -207,52 +214,59 @@ export async function handleUploadArquivos(
   const ensuredDirs = new Set<string>();
   const dirLocks = new Map<string, Promise<void>>();
   const concurrency = Math.min(items.length, clampTransfers(ctx.engine.config?.transfersSimultaneas));
+  const maxAttempts = 3;
+  const retryBaseDelayMs = 500;
   let cursor = 0;
-
-  // Cancelamento cooperativo entre irmãos: o primeiro erro aborta os PUTs
-  // em voo e impede os próximos itens. Antes, Promise.all rejeitava no 1º
-  // erro enquanto os irmãos seguiam sem registro.
-  const controllers = new Set<AbortController>();
   let uploaded = 0;
   const failed: string[] = [];
   const errors: string[] = [];
-  let firstFailure = false;
+
+  const isRetryableUploadError = (error: unknown): boolean => {
+    if (error instanceof UploadHttpError) {
+      const status = error.statusCode;
+      return status === 408 || status === 425 || status === 429 || status >= 500;
+    }
+    const code = typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as NodeJS.ErrnoException).code || '')
+      : '';
+    return ['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN'].includes(code);
+  };
+
+  const waitBeforeRetry = (delayMs: number): Promise<void> => new Promise((resolve) => {
+    setTimeout(resolve, delayMs);
+  });
+
+  const uploadWithRetry = async (item: ValidatedUploadItem, index: number): Promise<void> => {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await ensureParentDirs(endpoint, item.remotePath, ensuredDirs, dirLocks);
+        await streamPutFile(endpoint, item);
+        uploaded++;
+        log(`[upload-queue] item concluido idx=${index} path=${item.remotePath} attempt=${attempt}`);
+        return;
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        const retryable = isRetryableUploadError(error);
+        if (!retryable || attempt === maxAttempts) {
+          failed.push(item.remotePath);
+          errors.push(detail);
+          log(`[upload-queue] item falhou idx=${index} path=${item.remotePath} attempts=${attempt} retryable=${retryable} causa=${detail}`);
+          return;
+        }
+        const delayMs = retryBaseDelayMs * (2 ** (attempt - 1));
+        log(`[upload-queue] item retry idx=${index} path=${item.remotePath} attempt=${attempt + 1}/${maxAttempts} delayMs=${delayMs} causa=${detail}`);
+        await waitBeforeRetry(delayMs);
+      }
+    }
+  };
 
   const worker = async (): Promise<void> => {
     for (;;) {
-      if (firstFailure) return;
-      const idx = cursor++;
-      if (idx >= items.length) return;
-      const item = items[idx];
-      const controller = new AbortController();
-      controllers.add(controller);
-      log(`[upload-queue] item inicio idx=${idx} path=${item.remotePath} bytes=${item.size}`);
-      try {
-        await ensureParentDirs(endpoint, item.remotePath, ensuredDirs, dirLocks);
-        if (firstFailure) return;
-        await streamPutFile(endpoint, item, controller.signal);
-        uploaded++;
-        log(`[upload-queue] item concluido idx=${idx} path=${item.remotePath}`);
-      } catch (err) {
-        // Aborto cooperativo não é falha do item: só a causa-raiz entra.
-        if (!controller.signal.aborted) {
-          failed.push(item.remotePath);
-          const detail = err instanceof Error ? err.message : String(err);
-          errors.push(detail);
-          log(`[upload-queue] item falhou idx=${idx} path=${item.remotePath} causa=${detail}`);
-        } else {
-          log(`[upload-queue] item cancelado (irmao) idx=${idx} path=${item.remotePath}`);
-        }
-        if (!firstFailure) {
-          firstFailure = true;
-          for (const other of controllers) {
-            if (other !== controller) other.abort();
-          }
-          log(`[upload-queue] cancelando irmaos apos primeira falha idx=${idx}`);
-        }
-      } finally {
-        controllers.delete(controller);
-      }
+      const index = cursor++;
+      if (index >= items.length) return;
+      const item = items[index];
+      log(`[upload-queue] item inicio idx=${index} path=${item.remotePath} bytes=${item.size}`);
+      await uploadWithRetry(item, index);
     }
   };
 

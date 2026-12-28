@@ -8,7 +8,7 @@ import {
   KB,
 } from './protocol';
 import { deriveDeterministicFileId } from './upload-helpers';
-import { computePrefixSha256, LARGE_MESSAGE_THRESHOLD_BYTES } from './upload-part-checkpoint';
+import { computeFileSha256, LARGE_MESSAGE_THRESHOLD_BYTES } from './upload-part-checkpoint';
 import { normalizePartSizeKib, VALID_PART_SIZES_KIB } from '../tuning';
 import type { UploadCtx } from './protocol';
 
@@ -20,7 +20,7 @@ export interface TelegramUploadPlan {
   readonly isLarge: boolean;
   readonly partSize: number;
   readonly partCount: number;
-  readonly prefixSha256: string;
+  readonly contentSha256: string;
   readonly ownerId: string;
   readonly dcId: number;
   readonly trackParts: boolean;
@@ -72,9 +72,9 @@ export async function createTelegramUploadPlan(
     ? options.dcId as number
     : 0;
   const trackParts = options.checkpointEnabled && options.size >= LARGE_MESSAGE_THRESHOLD_BYTES;
-  const prefixSha256 = trackParts ? await computePrefixSha256(options.localPath) : '';
+  const contentSha256 = trackParts ? await computeFileSha256(options.localPath) : '';
   const fileId = trackParts
-    ? deriveDeterministicFileId(prefixSha256, options.name, options.size, partSize, ownerId, dcId)
+    ? deriveDeterministicFileId(contentSha256, options.name, options.size, partSize, ownerId, dcId)
     : readBigIntFromBuffer(generateRandomBytes(8), true, true);
 
   return Object.freeze({
@@ -85,7 +85,7 @@ export async function createTelegramUploadPlan(
     isLarge,
     partSize,
     partCount,
-    prefixSha256,
+    contentSha256,
     ownerId,
     dcId,
     trackParts,

@@ -45,8 +45,15 @@ export interface WebdavStorage {
     onProgress?: (p: number, botName?: string) => void,
     ref?: ChatRef | null,
     isCancelled?: () => boolean,
-    waitIfPaused?: () => Promise<void>
+    waitIfPaused?: () => Promise<void>,
+    randomId?: string,
+    preferredOwnerId?: string,
+    onOwnerSelected?: (ownerId: string) => Promise<void>,
+    onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>,
+    publicationId?: string
   ): Promise<{ msgId: number; size: number }>;
+  completePublication?(publicationId: string): Promise<void>;
+  listConfirmedPublications?(): Promise<Array<{ operationId: string; msgId: number }>>;
   deleteMessages(ids: number[], ref?: ChatRef | null): Promise<void>;
   messagesExist?(ref: ChatRef | null, ids: number[]): Promise<boolean[]>;
 }
@@ -99,6 +106,8 @@ export interface DriveServerOptions {
   allowPartRetryPark?: boolean;
   /** How long a failed part may park before the PUT aborts with the original error. */
   partRetryParkMs?: number;
+  /** Periodic progress-stream heartbeat interval (ms) while a PUT is parked in an internal wait. Default 15000. */
+  progressHeartbeatMs?: number;
   /** Idle watchdog window for a silent download stall; defaults to 120s (download.ts). */
   downloadIdleTimeoutMs?: number;
   /** Total cap override for one download (ms); defaults to downloadBackstopTimeoutMs. */
@@ -107,6 +116,10 @@ export interface DriveServerOptions {
   reclaimDebounceMs?: number;
   /** Bounded drain (ms) for in-flight transfers on close(). Default 5000. */
   closeDrainTimeoutMs?: number;
+  /** Waits for external connectivity before a new remote read or part send. */
+  waitForConnectivity?: (isCancelled?: IsCancelledFn) => Promise<void>;
+  /** Current reachability state, used only for transfer telemetry. */
+  isConnectivityAvailable?: () => boolean;
 }
 
 /** Options for {@link DriveServer.close}: per-call override of the drain bound. */
@@ -140,6 +153,8 @@ export interface TransferTracker {
   error?: string;
   paused?: boolean;
   manualPaused?: boolean;
+  /** The transfer is parked at a safe boundary while public connectivity is offline. */
+  connectivityPaused?: boolean;
   /** True while this upload waits for a pool slot (visible but not yet sending). */
   queued?: boolean;
   phase?: string;
@@ -179,6 +194,9 @@ export interface PutState {
   fileId: string;
   fileKey: Buffer;
   wrappedKey: EncryptedEnvelope | null;
+  /** Owner account durably selected for the next unconfirmed SendMedia. */
+  pendingPublication?: { partIndex: number; ownerId: string };
+  publicationState?: { status: 'prepared' | 'sending' | 'unknown' | 'confirmed' | 'committed'; partIndex: number; randomId: string; ownerId: string; msgId?: number };
   startEpoch: number;
   partSizeMib: number;
   contentSha256: string;
@@ -199,6 +217,13 @@ export interface PutState {
    *  por handlePut e lido de state em sendPartsSequentially. Nunca em ctx
    *  compartilhado — PUTs concorrentes não cruzam handles. */
   progressAck?: (partIndex: number, totalParts: number) => void;
+  /** Progresso real do envio ao Telegram (não equivale a checkpoint persistido). */
+  progressActivity?: (partIndex: number, totalParts: number, fraction: number) => void;
+  /** Estágio atual da espera interna para o heartbeat de progresso do PUT. */
+  progressStage?: (detail: string) => void;
+  /** Trabalho local na recepção (backpressure/flush em disco) que mantém o
+   *  heartbeat permitido; ocioso aguardando bytes do cliente fica bloqueado. */
+  progressLocalWork?: (active: boolean) => void;
 }
 
 /** Parsed HTTP byte range. */
@@ -227,10 +252,15 @@ export interface DriveContext {
   preserveReplacedParts?: boolean;
   allowPartRetryPark?: boolean;
   partRetryParkMs?: number;
+  /** Periodic progress-stream heartbeat interval (ms) while a PUT is parked in an internal wait. Default 15000. */
+  progressHeartbeatMs?: number;
   /** Idle watchdog window for a silent download stall; defaults to 120s (download.ts). */
   downloadIdleTimeoutMs?: number;
   /** Total cap override for one download (ms); defaults to downloadBackstopTimeoutMs. */
   downloadBackstopMs?: number;
+  /** Connectivity gate shared by all transfer directions. */
+  waitForConnectivity?: (isCancelled?: IsCancelledFn) => Promise<void>;
+  isConnectivityAvailable?: () => boolean;
   token: string | null;
   log: (...args: unknown[]) => void;
   onActivity: () => void;

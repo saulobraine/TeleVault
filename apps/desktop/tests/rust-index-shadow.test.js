@@ -61,15 +61,16 @@ test('real Rust index shadow compares both directions when the native module is 
 
 test('enabled Rust index shadow contains native load failures and does not fail the vault operation', async () => {
   const previous = process.env.TELEVAULT_RUST_CORE_INDEX_SHADOW;
-  const originalWarn = console.warn;
   const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = () => { throw new Error('console.warn must not be called'); };
   try {
     process.env.TELEVAULT_RUST_CORE_INDEX_SHADOW = '1';
-    console.warn = (message) => warnings.push(message);
     await assert.doesNotReject(() => validateRustIndexDecryptionShadow(
       Buffer.alloc(32, 1),
       { nodes: [] },
       Buffer.from('not-a-real-native-payload'),
+      (message) => warnings.push(message),
     ));
     assert.ok(warnings.length <= 1);
   } finally {

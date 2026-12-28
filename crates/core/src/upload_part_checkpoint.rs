@@ -22,7 +22,7 @@ pub struct UploadPartCheckpoint {
     pub total_parts: u64,
     pub part_bytes: u64,
     pub completed_parts: BTreeSet<u64>,
-    pub prefix_sha256: String,
+    pub content_sha256: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -37,7 +37,7 @@ pub struct PartCheckpointTarget {
     pub file_id: String,
     pub total_parts: u64,
     pub part_bytes: u64,
-    pub prefix_sha256: String,
+    pub content_sha256: String,
     pub owner_id: Option<String>,
     pub dc_id: Option<u32>,
 }
@@ -54,7 +54,7 @@ impl UploadPartCheckpoint {
             total_parts: target.total_parts,
             part_bytes: target.part_bytes,
             completed_parts: completed_parts.into_iter().collect(),
-            prefix_sha256: target.prefix_sha256.clone(),
+            content_sha256: target.content_sha256.clone(),
             owner_id: target.owner_id.clone(),
             dc_id: target.dc_id,
             updated_at,
@@ -72,9 +72,9 @@ impl UploadPartCheckpoint {
             || self.part_bytes == 0
             || self.part_bytes > MAX_SAFE_JS_INTEGER
             || self.updated_at > MAX_SAFE_JS_INTEGER
-            || self.prefix_sha256.len() != 64
+            || self.content_sha256.len() != 64
             || !self
-                .prefix_sha256
+                .content_sha256
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
             || self
@@ -94,7 +94,7 @@ impl UploadPartCheckpoint {
         Ok(self.file_id == target.file_id
             && self.total_parts == target.total_parts
             && self.part_bytes == target.part_bytes
-            && self.prefix_sha256 == target.prefix_sha256
+            && self.content_sha256 == target.content_sha256
             && self.owner_id == target.owner_id
             && self.dc_id == target.dc_id)
     }
@@ -366,7 +366,7 @@ mod tests {
             file_id: "123456789".into(),
             total_parts: 8,
             part_bytes: 512 * 1024,
-            prefix_sha256: "a".repeat(64),
+            content_sha256: "a".repeat(64),
             owner_id: Some("bot-42".into()),
             dc_id: Some(4),
         }
@@ -512,7 +512,7 @@ mod tests {
         changed.owner_id = Some("other-bot".into());
         assert!(checkpoint.prepare_resume(&changed).unwrap().is_empty());
         let mut changed = target();
-        changed.prefix_sha256 = "b".repeat(64);
+        changed.content_sha256 = "b".repeat(64);
         assert!(checkpoint.prepare_resume(&changed).unwrap().is_empty());
     }
 
@@ -520,7 +520,7 @@ mod tests {
     fn detects_identity_mismatch_even_when_no_parts_were_completed() {
         let checkpoint = UploadPartCheckpoint::new(&target(), [], 100).unwrap();
         let mut changed = target();
-        changed.prefix_sha256 = "b".repeat(64);
+        changed.content_sha256 = "b".repeat(64);
 
         assert!(!checkpoint.matches_target(&changed).unwrap());
         assert!(checkpoint.prepare_resume(&changed).unwrap().is_empty());
@@ -536,7 +536,7 @@ mod tests {
         );
 
         let mut checkpoint = UploadPartCheckpoint::new(&target(), [0], 100).unwrap();
-        checkpoint.prefix_sha256 = "A".repeat(64);
+        checkpoint.content_sha256 = "A".repeat(64);
         assert!(checkpoint.validate().is_err());
     }
 

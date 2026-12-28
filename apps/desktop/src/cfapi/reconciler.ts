@@ -77,9 +77,14 @@ export class CfApiReconciler {
       await this._reconcileRemoteEntry(remote, journalById, handledPaths);
     }
 
-    for (const existing of this._journal.list()) {
-      if (handledPaths.has(existing.path)) continue;
-      if (existing.remoteFileId && remoteById.has(existing.remoteFileId)) continue;
+    const pendingDeletes = this._journal.list()
+      .filter((existing) => !handledPaths.has(existing.path)
+        && !(existing.remoteFileId && remoteById.has(existing.remoteFileId)))
+      .sort((a, b) => {
+        const depth = (value: string): number => value.split('/').filter(Boolean).length;
+        return depth(b.path) - depth(a.path) || b.path.length - a.path.length;
+      });
+    for (const existing of pendingDeletes) {
       await this._handleRemoteDelete(existing);
     }
 
@@ -170,6 +175,10 @@ export class CfApiReconciler {
 
   private async _handleRemoteDelete(existing: SyncJournalEntry): Promise<void> {
     if (!existing.inSync) return;
+    const hasDirtyDescendant = this._journal.list().some((entry) =>
+      entry.path.startsWith(`${existing.path}/`) && !entry.inSync,
+    );
+    if (hasDirtyDescendant) return;
     this._suppressed.suppress(existing.path);
     await this._ops.deletePlaceholder(existing.path);
     this._journal.remove(existing.path);

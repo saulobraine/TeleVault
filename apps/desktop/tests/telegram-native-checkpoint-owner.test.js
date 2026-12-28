@@ -15,7 +15,17 @@ test('_uploadParts com ownership Rust consome resumedParts e não cria tracker T
     const size = 10 * 1024 * 1024 + 3;
     const filename = path.join(directory, 'large.bin');
     await writeFile(filename, Buffer.alloc(size, 0x31));
-    const storage = new TelegramStorage({ apiId: 1, apiHash: 'x', partCheckpointDir: path.join(directory, 'parts'), log() {} });
+    const storage = new TelegramStorage({
+      apiId: 1,
+      apiHash: 'x',
+      partCheckpointDir: path.join(directory, 'parts'),
+      partCheckpointKeyProvider: {
+        async resolveKey() {
+          return { kid: 'cp-hmac-v2', key: Buffer.alloc(32, 0x5a) };
+        },
+      },
+      log() {},
+    });
     storage._mediaPool = new MediaDcConnectionPool({
       client: { getSender: async () => sender },
       lanes: 2,

@@ -7,6 +7,12 @@ import path = require('node:path');
 
 export type ShellCommandName = 'pin' | 'unpin' | 'sync' | 'open';
 
+const SHELL_COMMAND_NAMES = new Set<ShellCommandName>(['pin', 'unpin', 'sync', 'open']);
+
+function isShellCommandName(value: unknown): value is ShellCommandName {
+  return typeof value === 'string' && SHELL_COMMAND_NAMES.has(value as ShellCommandName);
+}
+
 export interface ShellStateResult {
   status: string;
   inSync: boolean;
@@ -21,7 +27,7 @@ export interface ShellSocketServerOptions {
   pipeName?: string;
   syncRootPath: string;
   getState: (relPath: string) => Promise<ShellStateResult>;
-  getThumbnail: (relPath: string) => Promise<ShellThumbnailResult>;
+  getThumbnail: (relPath: string, size?: number) => Promise<ShellThumbnailResult>;
   invokeCommand: (command: ShellCommandName, relPath: string) => Promise<void>;
 }
 
@@ -30,6 +36,7 @@ interface ShellRequest {
   op?: string;
   path?: string;
   command?: ShellCommandName;
+  size?: number;
 }
 
 /** Requests are tiny NDJSON lines (a path + op); anything past this is abuse. */
@@ -134,8 +141,13 @@ export class ShellSocketServer {
       socket.write(`${JSON.stringify({ id: null, ok: false, reason: 'invalid-json' })}\n`);
       return;
     }
-    const response = await this._dispatch(req);
-    socket.write(`${JSON.stringify(response)}\n`);
+    try {
+      const response = await this._dispatch(req);
+      socket.write(`${JSON.stringify(response)}\n`);
+    } catch {
+      const reason = req.op === 'invokeCommand' ? 'command-failed' : 'request-failed';
+      socket.write(`${JSON.stringify({ id: req.id ?? null, ok: false, reason })}\n`);
+    }
   }
 
   private async _dispatch(req: ShellRequest): Promise<Record<string, unknown>> {
@@ -150,11 +162,15 @@ export class ShellSocketServer {
     }
 
     if (req.op === 'getThumbnail') {
-      const thumb = await this._opts.getThumbnail(relPath);
+      const requestedSize = typeof req.size === 'number' && Number.isFinite(req.size)
+        ? Math.max(16, Math.min(1024, Math.floor(req.size)))
+        : 256;
+      const thumb = await this._opts.getThumbnail(relPath, requestedSize);
       return { id, ...thumb };
     }
 
-    if (req.op === 'invokeCommand' && req.command) {
+    if (req.op === 'invokeCommand') {
+      if (!isShellCommandName(req.command)) return { id, ok: false, reason: 'unsupported-command' };
       await this._opts.invokeCommand(req.command, relPath);
       return { id, ok: true };
     }

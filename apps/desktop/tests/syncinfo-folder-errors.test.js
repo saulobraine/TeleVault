@@ -18,6 +18,8 @@ test('registry registra bloqueado com catálogo, conta ocorrências e carimba o 
   assert.deepEqual(registry.snapshot(), {
     '/docs': {
       code: 'merge-conflict-blocked',
+      kind: 'conflict',
+      retryable: false,
       message: 'Conflito de merge pendente; sincronização travada até resolver.',
       at: 2000,
       count: 2,
@@ -25,6 +27,8 @@ test('registry registra bloqueado com catálogo, conta ocorrências e carimba o 
   });
   registry.record('/docs', 'job-failed');
   assert.equal(registry.snapshot()['/docs'].code, 'job-failed');
+  assert.equal(registry.snapshot()['/docs'].kind, 'error');
+  assert.equal(registry.snapshot()['/docs'].retryable, true);
   assert.equal(registry.snapshot()['/docs'].count, 1);
   registry.clear('/docs');
   assert.equal(registry.snapshot(), null);
@@ -35,7 +39,7 @@ test('pausado nasce do SyncPausedError real pelo mapeamento allowlist', () => {
   const registry = new FolderErrorRegistry(() => 5000);
   registry.recordFailure('/fotos', new SyncPausedError());
   assert.deepEqual(registry.snapshot(), {
-    '/fotos': { code: 'sync-paused', message: 'Sincronização pausada.', at: 5000, count: 1 },
+    '/fotos': { code: 'sync-paused', kind: 'error', retryable: false, message: 'Sincronização pausada.', at: 5000, count: 1 },
   });
 });
 
@@ -132,6 +136,49 @@ test('syncInfo expõe remote-index-locked por pasta quando o índice remoto est�
   deps.getTg = () => ({ peer: {}, findLatestIndex: async () => ({ msgId: 9, locked: true, data: null }) });
   assert.equal(await coordinator.fetchChanges(), false);
   assert.equal(coordinator.syncInfo().errosPorPasta['/docs'].code, 'remote-index-locked');
+});
+
+test('syncInfo expõe resumo sanitizado dos conflitos de índice sem IDs de partes ou chaves', () => {
+  const base = { rev: 1, nodes: [fileNode('/docs/a.txt', 10)], meta: {} };
+  const local = { rev: 2, nodes: [fileNode('/docs/a.txt', 20)], meta: {} };
+  const remote = { rev: 3, nodes: [fileNode('/docs/a.txt', 30)], meta: {} };
+  const { coordinator } = makeCoordinator({ base, local, folders: FOLDERS });
+
+  assert.equal(coordinator.applyRemote({ msgId: 9, data: structuredClone(remote) }), false);
+
+  const details = coordinator.syncInfo().mergeConflicts;
+  assert.equal(details.length, 1);
+  assert.deepEqual(details[0], {
+    path: '/docs/a.txt',
+    kind: 'file',
+    type: 'modify-modify',
+    local: { present: true, path: '/docs/a.txt', nodeType: 'file', size: 20, mtime: 100 },
+    remote: { present: true, path: '/docs/a.txt', nodeType: 'file', size: 30, mtime: 100 },
+  });
+  const serialized = JSON.stringify(details);
+  assert.equal(serialized.includes('fileId'), false);
+  assert.equal(serialized.includes('msgId'), false);
+  assert.equal(serialized.includes('wrappedKey'), false);
+});
+
+test('syncInfo expõe conflitos de meta sem vazar valores do vault', () => {
+  const vault = (salt) => ({ v: 1, salt, keyCheck: { ct: 'secret-ciphertext' } });
+  const base = { rev: 1, nodes: [], meta: { vault: vault('base') } };
+  const local = { rev: 2, nodes: [], meta: { vault: vault('local') } };
+  const remote = { rev: 3, nodes: [], meta: { vault: vault('remote') } };
+  const { coordinator } = makeCoordinator({ base, local, folders: FOLDERS });
+
+  assert.equal(coordinator.applyRemote({ msgId: 9, data: structuredClone(remote) }), false);
+
+  const details = coordinator.syncInfo().mergeConflicts;
+  assert.deepEqual(details, [{
+    path: '/meta/vault',
+    kind: 'meta',
+    type: 'modify-modify',
+    local: { present: true },
+    remote: { present: true },
+  }]);
+  assert.equal(JSON.stringify(details).includes('secret-ciphertext'), false);
 });
 
 function entry(path, overrides = {}) {

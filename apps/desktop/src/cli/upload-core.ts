@@ -275,9 +275,9 @@ export function planLogicalParts(options: PlanLogicalPartsOptions): UploadPartPl
 }
 
 /**
- * Picks the MTProto sub-part size for one message, upgrading from the valid
- * ladder when the request would exceed the Telegram part cap (4000). Mirrors
- * TelegramStorage._uploadParts sizing, including the 512 KiB small-message cap.
+ * Picks the MTProto sub-part size for one logical message. Telegram requires
+ * each sub-part to divide 512 KiB evenly and never exceed 512 KiB. If the
+ * resulting count exceeds the conservative 4000-part cap, fail closed.
  */
 export function planTelegramSubParts(options: PlanTelegramSubPartsOptions): TelegramSubPartPlan {
   assertSafeSize(options.sizeBytes, 'sizeBytes');
@@ -610,12 +610,13 @@ export class UploadCore {
   }
 
   private async sendPlanOnce(state: UploadRunState, plan: UploadPartPlan): Promise<CompletedPart> {
-    if (state.streaming) return this.sendPlanOnceStreaming(plan);
-    return this.sendPlanOnceBytes(plan);
+    if (state.streaming) return this.sendPlanOnceStreaming(state, plan);
+    return this.sendPlanOnceBytes(state, plan);
   }
 
-  private async sendPlanOnceBytes(plan: UploadPartPlan): Promise<CompletedPart> {
+  private async sendPlanOnceBytes(state: UploadRunState, plan: UploadPartPlan): Promise<CompletedPart> {
     const payload = await this.reader!.readPart(plan);
+    if (this.isAborted(state)) throw new UploadCancelledError([]);
     if (!payload || typeof payload.byteLength !== 'number' || payload.byteLength !== plan.encSize) {
       const actualSize = payload && typeof payload.byteLength === 'number' ? payload.byteLength : 'nada';
       throw nonRetryableError(
@@ -627,13 +628,22 @@ export class UploadCore {
     if (typeof msgId !== 'number' || !Number.isSafeInteger(msgId) || msgId <= 0) {
       throw nonRetryableError('Sender devolveu msgId invalido na parte ' + plan.partIndex + ': ' + msgId);
     }
-    if (this.sender!.verifyPart) await this.sender!.verifyPart(plan, payload, msgId);
-    return { partIndex: plan.partIndex, msgId, plainSize: plan.plainSize, encSize: plan.encSize };
+    const completedPart = { partIndex: plan.partIndex, msgId, plainSize: plan.plainSize, encSize: plan.encSize };
+    if (this.sender!.verifyPart) {
+      try {
+        await this.sender!.verifyPart(plan, payload, msgId);
+      } catch (error) {
+        // The remote part already exists. Preserve its id so cancellation can roll it back.
+        if (!this.isAborted(state)) throw error;
+      }
+    }
+    return completedPart;
   }
 
-  private async sendPlanOnceStreaming(plan: UploadPartPlan): Promise<CompletedPart> {
+  private async sendPlanOnceStreaming(state: UploadRunState, plan: UploadPartPlan): Promise<CompletedPart> {
     const payload = await this.streamReader!.openPart(plan);
     try {
+      if (this.isAborted(state)) throw new UploadCancelledError([]);
       if (!payload || typeof payload.byteLength !== 'number' || payload.byteLength !== plan.encSize) {
         const declaredSize = payload && typeof payload.byteLength === 'number' ? payload.byteLength : 'nada';
         throw nonRetryableError(
@@ -650,8 +660,16 @@ export class UploadCore {
           'Stream da parte ' + plan.partIndex + ' entregou ' + payload.bytesRead + ' de ' + plan.encSize + ' bytes.',
         );
       }
-      if (this.streamSender!.verifyPartStream) await this.streamSender!.verifyPartStream(plan, payload, msgId);
-      return { partIndex: plan.partIndex, msgId, plainSize: plan.plainSize, encSize: plan.encSize };
+      const completedPart = { partIndex: plan.partIndex, msgId, plainSize: plan.plainSize, encSize: plan.encSize };
+      if (this.streamSender!.verifyPartStream) {
+        try {
+          await this.streamSender!.verifyPartStream(plan, payload, msgId);
+        } catch (error) {
+          // The remote part already exists. Preserve its id so cancellation can roll it back.
+          if (!this.isAborted(state)) throw error;
+        }
+      }
+      return completedPart;
     } finally {
       await this.closePayloadQuietly(payload);
     }

@@ -87,7 +87,10 @@ class LogsViewModel : ViewModel() {
     fun stopSearch() = _state.update { it.copy(searchActive = false, query = "") }
     fun setQuery(query: String) = _state.update { it.copy(query = query) }
 
-    fun select(id: Long?) = _state.update { it.copy(selectedId = id) }
+    /** Seleciona uma linha para expandir; tocar de novo (ou outra linha) fecha a anterior. */
+    fun select(id: Long?) = _state.update {
+        it.copy(selectedId = if (id != null && it.selectedId == id) null else id)
+    }
 
     fun clear() {
         _state.update { it.copy(logs = emptyList()) }

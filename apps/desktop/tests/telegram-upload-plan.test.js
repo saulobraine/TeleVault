@@ -25,7 +25,7 @@ test('TelegramUploadPlan keeps one deterministic identity across the Rust and Ty
     const first = await createTelegramUploadPlan(options);
     const second = await createTelegramUploadPlan(options);
     assert.equal(first.fileIdString, second.fileIdString);
-    assert.equal(first.prefixSha256, second.prefixSha256);
+    assert.equal(first.contentSha256, second.contentSha256);
     assert.equal(first.trackParts, true);
     assert.equal(first.partCount, Math.ceil(options.size / first.partSize));
     assert.equal(first.ownerId, 'bot-7');
@@ -48,7 +48,7 @@ test('TelegramUploadPlan preserves the legacy non-checkpointed path for small up
     checkpointEnabled: true,
   });
   assert.equal(plan.trackParts, false);
-  assert.equal(plan.prefixSha256, '');
+  assert.equal(plan.contentSha256, '');
   assert.equal(plan.partCount, 1);
 });
 

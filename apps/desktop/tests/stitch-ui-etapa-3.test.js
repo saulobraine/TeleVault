@@ -455,6 +455,7 @@ test('Registro (Logs): filtros de severidade com contadores, toggle ISO vs Relat
     transferHistory: [],
   });
 
+  harness.doc.querySelector('.nav[data-tela="registro"]').click();
   assert.equal(harness.byId.get('cntLogAll').textContent, '3');
   assert.equal(harness.byId.get('cntLogOk').textContent, '1');
   assert.equal(harness.byId.get('cntLogWarn').textContent, '1');
@@ -520,14 +521,14 @@ test('Sincronizar: filtros So os meus / Desmarcar todos / busca, caminho CFAPI e
     transferHistory: [],
   });
 
+  // Carrega conversas e navega para a aba Sincronizar antes de ler o DOM
+  harness.doc.querySelector('.nav[data-tela="sync"]').click();
+  await new Promise((r) => setImmediate(r));
+
   // Caminho CFAPI sem regredir para T:\
   assert.match(harness.byId.get('syncDrivePath').textContent, /Users\\Baggute\\TeleVault/);
   // Zero emojis em itens pendentes
   assert.doesNotMatch(harness.byId.get('pendingSyncList').textContent, /[\u{1F300}-\u{1FAFF}⚡]/u);
-
-  // Carrega conversas e testa filtros
-  harness.doc.querySelector('.nav[data-tela="sync"]').click();
-  await new Promise((r) => setImmediate(r));
 
   harness.byId.get('btnSelectOwn').click();
   assert.equal(harness.byId.get('nSelectedChats').textContent, '2 SELECIONADAS');

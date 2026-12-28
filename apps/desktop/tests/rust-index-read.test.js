@@ -71,9 +71,9 @@ test('Rust index read returns native result only after TypeScript parity and cle
 
 test('Rust index read falls back to TypeScript on semantic mismatch', async () => {
   await withReadFlag('1', async () => {
-    const originalWarn = console.warn;
     const warnings = [];
-    console.warn = (message) => warnings.push(message);
+    const originalWarn = console.warn;
+    console.warn = () => { throw new Error('console.warn must not be called'); };
     try {
       const typescript = { nodes: [{ path: '/typescript' }] };
       const result = await decryptIndexPayloadWithRustRead(
@@ -83,6 +83,7 @@ test('Rust index read falls back to TypeScript on semantic mismatch', async () =
         () => ({
           decryptIndexPayload: async () => Buffer.from(JSON.stringify({ nodes: [{ path: '/rust' }] })),
         }),
+        (message) => warnings.push(message),
       );
       assert.equal(result, typescript);
       assert.ok(warnings.length <= 1);

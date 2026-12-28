@@ -60,6 +60,7 @@ interface DriveSyncPreview {
   hydrate: boolean;
   eligibleItems: number;
   eligibleBytes: number;
+  blockedByConflicts: boolean;
   plan: { items: DriveSyncPlanItem[]; indexRevision: number };
 }
 interface DriveSyncJobItem {
@@ -96,6 +97,7 @@ interface TeleVaultRendererApi {
   rendererStartupReady(): void;
   aoMudarEstado(callback: (state: RendererState) => void): void;
   aoAvisoPerfilAntigo(callback: (warning: { originalPath: string; dataPath: string; activeDataPath: string; message: string }) => void): void;
+  aoAbrirArquivoNoTeleVault(callback: (relPath: string) => void): void;
   openLegacyProfileFolder(): Promise<ApiEnvelope<{ opened: boolean; error?: string }>>;
   estado(): Promise<ApiEnvelope<RendererState>>;
   letras(): Promise<ApiEnvelope<string[]>>;
@@ -106,6 +108,7 @@ interface TeleVaultRendererApi {
   stopReconnect(): unknown;
   abrirUnidade(): void;
   openGithubProfile(): Promise<ApiEnvelope<{ opened: boolean }>>;
+  openTelegramTwoStepHelp(): Promise<ApiEnvelope<{ opened: boolean }>>;
   openDriveFile?(path: string): Promise<ApiEnvelope<{ ok: boolean }>>;
   openDriveFolder?(path: string): Promise<ApiEnvelope<{ ok: boolean }>>;
   limparPrevias?(): Promise<ApiEnvelope<unknown>>;

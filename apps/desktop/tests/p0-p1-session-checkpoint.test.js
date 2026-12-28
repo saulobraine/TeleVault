@@ -13,9 +13,12 @@ const { PersistentDcSession } = require('../src/telegram/storage');
 const { TelegramStorage } = require('../src/telegram');
 const {
   UploadPartCheckpointStore,
-  computePrefixSha256,
+  computeFileSha256,
+  computeFileHandleSha256,
   LARGE_MESSAGE_THRESHOLD_BYTES,
 } = require('../src/telegram/upload-part-checkpoint');
+
+const TEST_CHECKPOINT_KEY = { resolveKey: async () => ({ kid: 'cp-hmac-v2', key: Buffer.alloc(32, 0x5a) }) };
 
 async function makeAuthKey(fillByte) {
   const ak = new AuthKey();
@@ -99,21 +102,6 @@ test('PersistentDcSession invalidacao seletiva de dcId remove apenas o DC alvo',
   assert.equal(reloaded.getAuthKey(5).getKey().equals(Buffer.alloc(256, 0x55)), true);
 });
 
-test('UploadPartCheckpointStore lê a fixture compartilhada de contrato v1 usada pelo Rust', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-part-cp-shared-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const store = new UploadPartCheckpointStore(dir);
-  const fixturePath = path.resolve(__dirname, '../../../shared/telegram-upload-part-checkpoint-v1.json');
-  const fixture = fs.readFileSync(fixturePath, 'utf8').trim();
-  fs.writeFileSync(store.filePathFor('123456789', 'bot-42', 4), fixture, 'utf8');
-
-  const loaded = await store.load('123456789', 'bot-42', 4);
-  assert.ok(loaded);
-  assert.deepEqual(loaded.completedParts, [0, 3, 7]);
-  assert.equal(loaded.prefixSha256, 'a'.repeat(64));
-  assert.equal(loaded.updatedAt, 1730000000000);
-});
-
 test('UploadPartCheckpointStore persiste em lotes de 16 partes ou 1s, retoma e remove ao concluir', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-part-cp-'));
   const filePath = path.join(dir, 'big.bin');
@@ -124,18 +112,19 @@ test('UploadPartCheckpointStore persiste em lotes de 16 partes ou 1s, retoma e r
     flushPartInterval: 16,
     flushTimeMs: 1000,
     now: () => fakeNow,
+    keyProvider: TEST_CHECKPOINT_KEY,
   });
 
   try {
     assert.equal(store.shouldTrack(LARGE_MESSAGE_THRESHOLD_BYTES - 1), false);
     assert.equal(store.shouldTrack(LARGE_MESSAGE_THRESHOLD_BYTES), true);
 
-    const prefixSha256 = await computePrefixSha256(filePath);
+    const contentSha256 = await computeFileSha256(filePath);
     const tracker = store.createTracker({
       fileId: '99887766',
       totalParts: 40,
       partBytes: 512 * 1024,
-      prefixSha256,
+      contentSha256,
     });
 
     // 15 partes com tempo < 1s ainda nao gravam em disco
@@ -156,16 +145,16 @@ test('UploadPartCheckpointStore persiste em lotes de 16 partes ou 1s, retoma e r
     const cp17 = await store.load('99887766');
     assert.equal(cp17.completedParts.length, 17);
 
-    // Retomada com mesmo prefixSha256 pula as 17 partes
+    // Retomada com mesmo contentSha256 pula as 17 partes
     const resumed = await store.prepareResume({
       fileId: '99887766',
       totalParts: 40,
       partBytes: 512 * 1024,
-      prefixSha256,
+      contentSha256,
     });
-    assert.equal(resumed.size, 17);
-    assert.equal(resumed.has(0), true);
-    assert.equal(resumed.has(16), true);
+    assert.equal(resumed.completedParts.size, 17);
+    assert.equal(resumed.completedParts.has(0), true);
+    assert.equal(resumed.completedParts.has(16), true);
 
     await tracker.finish();
     assert.equal(await store.load('99887766'), null);
@@ -174,18 +163,84 @@ test('UploadPartCheckpointStore persiste em lotes de 16 partes ou 1s, retoma e r
   }
 });
 
-test('UploadPartCheckpointStore invalida e reinicia do zero quando prefixSha256 muda', async () => {
+test('computeFileSha256 detecta alteracoes fora do primeiro MiB', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-full-file-hash-'));
+  const filePath = path.join(dir, 'same-prefix.bin');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const stablePrefix = Buffer.alloc(1024 * 1024, 0x5a);
+  fs.writeFileSync(filePath, Buffer.concat([stablePrefix, Buffer.from('conteudo A')]));
+  const firstHash = await computeFileSha256(filePath);
+  fs.writeFileSync(filePath, Buffer.concat([stablePrefix, Buffer.from('conteudo B')]));
+  const secondHash = await computeFileSha256(filePath);
+
+  assert.notEqual(firstHash, secondHash, 'mudanca apos o primeiro MiB deve invalidar a identidade do upload');
+});
+
+test('computeFileHandleSha256 calcula hash pelo descritor aberto', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-fd-hash-'));
+  const filePath = path.join(dir, 'content.bin');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const content = crypto.randomBytes(2 * 1024 * 1024 + 17);
+  fs.writeFileSync(filePath, content);
+  const file = await fs.promises.open(filePath, 'r');
+  try {
+    assert.equal(await computeFileHandleSha256(file, content.length), crypto.createHash('sha256').update(content).digest('hex'));
+  } finally {
+    await file.close();
+  }
+});
+
+test('_uploadParts invalida checkpoint quando o arquivo muda durante o envio', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-upload-mutated-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const checkpointDir = path.join(dir, 'checkpoints');
+  const filePath = path.join(dir, 'large.bin');
+  const original = crypto.randomBytes(10 * 1024 * 1024);
+  fs.writeFileSync(filePath, original);
+  const originalStat = await fs.promises.stat(filePath);
+  const storage = new TelegramStorage({ apiId: 12345, apiHash: 'hash', partCheckpointDir: checkpointDir, partCheckpointKeyProvider: TEST_CHECKPOINT_KEY, log: () => {} });
+  let changed = false;
+  storage._botPool = {
+    laneCount: 1,
+    async acquire() { return { bot: { id: 'primary', pool: { isConnected: () => true } }, lane: { index: 0 } }; },
+    async senderFor() {
+      return {
+        async send(req) {
+          if (!changed && req.filePart === 0) {
+            changed = true;
+            const fd = await fs.promises.open(filePath, 'r+');
+            try { await fd.write(Buffer.from([original[0] ^ 0xff]), 0, 1, 0); } finally { await fd.close(); }
+            await fs.promises.utimes(filePath, originalStat.atime, originalStat.mtime);
+          }
+        },
+      };
+    },
+    reportSuccess() {},
+    reportFlood() {},
+    release() {},
+  };
+
+  await assert.rejects(
+    () => storage._uploadParts(filePath, original.length, 'large.bin'),
+    /alterado durante o upload/,
+  );
+  assert.equal(changed, true);
+  assert.deepEqual(await fs.promises.readdir(checkpointDir), [], 'checkpoint de conteúdo mutável não pode ser retomado');
+});
+
+test('UploadPartCheckpointStore invalida e reinicia do zero quando contentSha256 muda', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-part-cp-inv-'));
-  const store = new UploadPartCheckpointStore(dir);
+  const store = new UploadPartCheckpointStore(dir, { keyProvider: TEST_CHECKPOINT_KEY });
 
   try {
     await store.save({
-      v: 1,
+      v: 2,
       fileId: 'fid-123',
       totalParts: 20,
       partBytes: 512 * 1024,
       completedParts: [0, 1, 2, 3, 4],
-      prefixSha256: 'a'.repeat(64),
+      contentSha256: 'a'.repeat(64),
       updatedAt: Date.now(),
     });
 
@@ -193,10 +248,11 @@ test('UploadPartCheckpointStore invalida e reinicia do zero quando prefixSha256 
       fileId: 'fid-123',
       totalParts: 20,
       partBytes: 512 * 1024,
-      prefixSha256: 'b'.repeat(64),
+      contentSha256: 'b'.repeat(64),
     });
 
-    assert.equal(resumed.size, 0, 'divergencia de prefixSha256 deve reiniciar do zero');
+    assert.equal(resumed.completedParts.size, 0, 'divergencia de contentSha256 deve reiniciar do zero');
+    assert.equal(resumed.rejected, true);
     assert.equal(await store.load('fid-123'), null, 'checkpoint antigo deve ser removido');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -212,6 +268,7 @@ test('TelegramStorage.setBotTokens normaliza tokens e _uploadParts retoma mensag
     apiId: 12345,
     apiHash: 'hash',
     partCheckpointDir: dir,
+    partCheckpointKeyProvider: TEST_CHECKPOINT_KEY,
     log: () => {},
   });
   storage.setBotTokens([' botA ', 'botA', 'botB', '']);
@@ -256,8 +313,18 @@ test('TelegramStorage.setBotTokens normaliza tokens e _uploadParts retoma mensag
   }
 });
 
-test('_uploadParts retoma do ultimo RPC confirmado com parte maior que 512 KiB para ficar abaixo de 4000 partes', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-tg-large-resume-'));
+test('_uploadParts rejeita tamanho divergente entre argumento e descritor antes de enviar', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-tg-size-drift-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const filePath = path.join(dir, 'small.bin');
+  fs.writeFileSync(filePath, Buffer.alloc(1024, 7));
+  const storage = new TelegramStorage({ apiId: 12345, apiHash: 'hash', log: () => {} });
+  storage._botPool = { laneCount: 1 };
+  await assert.rejects(() => storage._uploadParts(filePath, 512, 'small.bin'), /tamanho esperado=512, atual=1024/);
+});
+
+test('_uploadParts rejeita mensagem acima de 4000 subpartes sem exceder 512 KiB', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-tg-large-reject-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   const filePath = path.join(dir, 'large-over-2gb.bin');
@@ -266,59 +333,27 @@ test('_uploadParts retoma do ultimo RPC confirmado com parte maior que 512 KiB p
     apiId: 12345,
     apiHash: 'hash',
     partCheckpointDir: path.join(dir, 'checkpoints'),
+    partCheckpointKeyProvider: TEST_CHECKPOINT_KEY,
     log: () => {},
   });
   const largeSize = Math.ceil(2.1 * 1024 ** 3);
-  const sentParts = [];
-  const sentFileIds = [];
-  let failPart = 5;
-  storage._readFileSlice = async (_fh, _localPath, _begin, len) => Buffer.alloc(len);
+  storage._readFileSlice = async () => { throw new Error('não deve ler antes da validação do limite'); };
   storage._botPool = {
     laneCount: 1,
-    async acquire() {
-      return { bot: { id: 'primary', pool: { isConnected: () => true } }, lane: { index: 0 } };
-    },
-    async senderFor() {
-      return {
-        async send(req) {
-          if (req.filePart === failPart) {
-            throw Object.assign(new Error('ETIMEDOUT'), { code: 'ECONNABORTED' });
-          }
-          sentParts.push(req.filePart);
-          sentFileIds.push(req.fileId.toString());
-        },
-      };
-    },
+    async acquire() { throw new Error('não deve adquirir lane para arquivo inválido'); },
+    async senderFor() { throw new Error('não deve criar sender para arquivo inválido'); },
     reportSuccess() {},
     reportFlood() {},
     release() {},
   };
 
-  const firstStats = {};
+  const stats = {};
   await assert.rejects(
-    () => storage._uploadParts(filePath, largeSize, path.basename(filePath), null, firstStats),
-    /ETIMEDOUT/
+    () => storage._uploadParts(filePath, largeSize, path.basename(filePath), null, stats),
+    /4000 partes/,
   );
-  assert.equal(firstStats.partSize, undefined, 'stats só são concluídos quando o upload termina');
-  assert.deepEqual(sentParts, [0, 1, 2, 3, 4]);
-  const checkpointFiles = fs.readdirSync(path.join(dir, 'checkpoints'));
-  assert.equal(checkpointFiles.length, 1);
-  const checkpoint = JSON.parse(fs.readFileSync(path.join(dir, 'checkpoints', checkpointFiles[0]), 'utf8'));
-  assert.deepEqual(checkpoint.completedParts, [0, 1, 2, 3, 4]);
-  assert.equal(checkpoint.partBytes, 1024 * 1024);
-
-  failPart = -1;
-  const resumedStats = {};
-  const handle = await storage._uploadParts(filePath, largeSize, path.basename(filePath), null, resumedStats);
-  const expectedParts = Math.ceil(largeSize / (1024 * 1024));
-  assert.equal(resumedStats.partSize, 1024 * 1024, 'a parte cresce só o necessário para caber em 4000 partes');
-  assert.equal(resumedStats.partCount, expectedParts);
-  assert.ok(resumedStats.partCount <= 4000);
-  assert.equal(handle.parts, expectedParts);
-  assert.deepEqual(sentParts.slice(0, 5), [0, 1, 2, 3, 4], 'partes confirmadas antes da falha não devem ser reenviadas');
-  assert.deepEqual(sentParts.slice(5), Array.from({ length: expectedParts - 5 }, (_, i) => i + 5));
-  assert.equal(new Set(sentFileIds).size, 1, 'retomada deve reutilizar o mesmo fileId MTProto');
-  assert.equal(fs.readdirSync(path.join(dir, 'checkpoints')).length, 0, 'checkpoint é removido após sucesso');
+  assert.equal(stats.partSize, undefined, 'stats só são preenchidos após upload concluído');
+  assert.equal(fs.existsSync(path.join(dir, 'checkpoints')), false, 'não cria checkpoint para plano inválido');
 });
 
 test('deriveDeterministicFileId e UploadPartCheckpointStore isolam sessoes por ownerId e dcId', async (t) => {
@@ -334,12 +369,12 @@ test('deriveDeterministicFileId e UploadPartCheckpointStore isolam sessoes por o
   assert.notEqual(fidPrimaryDc2.toString(), fidBot1Dc2.toString(), 'ownerId diferente deve gerar fileId distinto');
   assert.notEqual(fidPrimaryDc2.toString(), fidPrimaryDc4.toString(), 'dcId diferente deve gerar fileId distinto');
 
-  const store = new UploadPartCheckpointStore(dir, { flushPartInterval: 1 });
+  const store = new UploadPartCheckpointStore(dir, { flushPartInterval: 1, keyProvider: TEST_CHECKPOINT_KEY });
   const tr = store.createTracker({
     fileId: fidPrimaryDc2.toString(),
     totalParts: 40,
     partBytes: 512 * 1024,
-    prefixSha256: prefixSha,
+    contentSha256: prefixSha,
     ownerId: 'primary',
     dcId: 2,
   });
@@ -350,29 +385,29 @@ test('deriveDeterministicFileId e UploadPartCheckpointStore isolam sessoes por o
     fileId: fidPrimaryDc2.toString(),
     totalParts: 40,
     partBytes: 512 * 1024,
-    prefixSha256: prefixSha,
+    contentSha256: prefixSha,
     ownerId: 'primary',
     dcId: 2,
   });
-  assert.deepEqual([...sameScope], [0, 1]);
+  assert.deepEqual([...sameScope.completedParts], [0, 1]);
 
   const diffOwner = await store.prepareResume({
     fileId: fidPrimaryDc2.toString(),
     totalParts: 40,
     partBytes: 512 * 1024,
-    prefixSha256: prefixSha,
+    contentSha256: prefixSha,
     ownerId: 'bot-1',
     dcId: 2,
   });
-  assert.equal(diffOwner.size, 0, 'sessao de outro bot nao pode reaproveitar partes');
+  assert.equal(diffOwner.completedParts.size, 0, 'sessao de outro bot nao pode reaproveitar partes');
 
   const diffDc = await store.prepareResume({
     fileId: fidPrimaryDc2.toString(),
     totalParts: 40,
     partBytes: 512 * 1024,
-    prefixSha256: prefixSha,
+    contentSha256: prefixSha,
     ownerId: 'primary',
     dcId: 4,
   });
-  assert.equal(diffDc.size, 0, 'sessao de outro DC nao pode reaproveitar partes');
+  assert.equal(diffDc.completedParts.size, 0, 'sessao de outro DC nao pode reaproveitar partes');
 });

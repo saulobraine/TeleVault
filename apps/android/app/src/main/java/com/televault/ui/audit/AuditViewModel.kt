@@ -48,7 +48,8 @@ class AuditViewModel(
     data class State(
         val events: List<AuditEvent> = emptyList(),
         val categories: Set<AuditCategory> = emptySet(),
-        val period: AuditPeriod = AuditPeriod.All,
+        // Default = "Últimas 24h" (frame 06 — chip de período).
+        val period: AuditPeriod = AuditPeriod.Last24Hours,
         val query: String = "",
         val searchActive: Boolean = false,
         val selectedId: String? = null,
@@ -130,31 +131,38 @@ class AuditViewModel(
     fun consumeToast() = _state.update { it.copy(toast = null) }
 }
 
-/** Janela de período do filtro de auditoria. */
+/**
+ * Janela de período do filtro de auditoria.
+ * M3 (review): "Últimas 24h" é janela móvel de 24h (nowMs - 24h), não o dia
+ * do calendário — o rótulo e o filtro agora dizem a mesma coisa.
+ */
 enum class AuditPeriod(val label: String) {
     All("Tudo"),
-    Today("Hoje"),
+    LastHour("Última hora"),
+    Last24Hours("Últimas 24h"),
     Last7Days("7 dias"),
     Last30Days("30 dias"),
 }
 
+/** Ordem do dropdown de período no chip (deltas §7). */
+val AuditPeriodOptions: List<AuditPeriod> = listOf(
+    AuditPeriod.LastHour,
+    AuditPeriod.Last24Hours,
+    AuditPeriod.Last7Days,
+    AuditPeriod.Last30Days,
+)
+
 fun filterEventsByPeriod(events: List<AuditEvent>, period: AuditPeriod, nowMs: Long): List<AuditEvent> {
     val fromMs = when (period) {
         AuditPeriod.All -> Long.MIN_VALUE
-        AuditPeriod.Today -> startOfDayMs(nowMs)
-        AuditPeriod.Last7Days -> nowMs - 7L * 24 * 60 * 60 * 1000
-        AuditPeriod.Last30Days -> nowMs - 30L * 24 * 60 * 60 * 1000
+        AuditPeriod.LastHour -> nowMs - HOUR_MS
+        AuditPeriod.Last24Hours -> nowMs - DAY_MS
+        AuditPeriod.Last7Days -> nowMs - 7L * DAY_MS
+        AuditPeriod.Last30Days -> nowMs - 30L * DAY_MS
     }
     return events.filter { it.timestamp >= fromMs }
 }
 
-private fun startOfDayMs(nowMs: Long): Long {
-    val cal = java.util.Calendar.getInstance()
-    cal.timeInMillis = nowMs
-    cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
-    cal.set(java.util.Calendar.MINUTE, 0)
-    cal.set(java.util.Calendar.SECOND, 0)
-    cal.set(java.util.Calendar.MILLISECOND, 0)
-    return cal.timeInMillis
-}
+private const val HOUR_MS = 60L * 60 * 1000
+private const val DAY_MS = 24 * HOUR_MS
 

@@ -41,11 +41,17 @@ namespace TeleVaultUI {
       const act = activity.map((a) => {
         if (!a || typeof a !== 'object') return 'null';
         const parts = Array.isArray(a.partsState) ? a.partsState : [];
-        return `${a.id ?? a.name}:${a.done ?? 0}:${a.total ?? 0}:${a.type ?? ''}:${a.phase ?? ''}:${a.status ?? ''}:${a.error ? 1 : 0}:${a.botName ?? ''}:${a.queued ? 1 : 0}:${parts.map((p) => (p && typeof p === 'object' ? p.status || '' : '')).join('')}`;
+        return `${a.id ?? a.name}:${a.done ?? 0}:${a.total ?? 0}:${a.type ?? ''}:${a.phase ?? ''}:${a.status ?? ''}:${a.error ? 1 : 0}:${a.botName ?? ''}:${a.queued ? 1 : 0}:${a.paused ? 1 : 0}${a.manualPaused ? 1 : 0}:${parts.map((p) => (p && typeof p === 'object' ? p.status || '' : '')).join('')}`;
       }).join(',');
       const hist = Array.isArray(state.transferHistory) ? state.transferHistory.length : 0;
       const log = Array.isArray(state.log) ? state.log.length : 0;
-      return `${v}|${state.status || ''}|${act}|h${hist}|l${log}`;
+      const vaultStatus = state.vault && typeof state.vault === 'object' ? (state.vault.status ?? '') : '';
+      const mountedKey = state.mounted && typeof state.mounted === 'object' ? `${state.mounted.mode ?? ''}:${state.mounted.letter ?? ''}` : (state.mounted ? '1' : '0');
+      const tel = state.telemetry && typeof state.telemetry === 'object'
+        ? `${state.telemetry.pingMs ?? ''}:${state.telemetry.ramBytes ?? ''}:${state.telemetry.transferSpeedBps ?? ''}`
+        : '';
+      const syncKey = state.sync && typeof state.sync === 'object' ? `${state.sync.rodando ? 1 : 0}:${state.sync.marcadas ?? 0}` : '';
+      return `${v}|${state.status || ''}|${vaultStatus}|m${mountedKey}|g${state.mounting ? 1 : 0}|w${state.winMaximized ? 1 : 0}|t${tel}|s${syncKey}|${act}|h${hist}|l${log}`;
     }
 
     setState(nextState: RendererState): void {

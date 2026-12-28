@@ -5,6 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { mergeIndex } = require('../src/index-store/merge');
+const { indexDocumentFingerprint } = require('../src/index-store/version');
 
 function fileNode(path, overrides = {}) {
   return {
@@ -131,6 +132,7 @@ test('mergeIndex rename para destino criado por outro arquivo no outro lado bloq
   const outcome = blockedOutcome(mergeIndex(base, local, remote));
   assert.equal(outcome.conflicts.length, 1);
   assert.equal(outcome.conflicts[0].type, 'rename-collision');
+  assert.equal(outcome.conflicts[0].source, '/origem.txt');
   assert.equal(outcome.conflicts[0].resolution, 'blocked');
   assert.equal(outcome.conflicts[0].local.fileId, 'file-1');
   assert.equal(outcome.conflicts[0].remote.fileId, 'file-3');
@@ -143,6 +145,7 @@ test('mergeIndex move contra edição na origem bloqueia a união e carrega as d
   const outcome = blockedOutcome(mergeIndex(base, local, remote));
   assert.equal(outcome.conflicts.length, 1);
   assert.equal(outcome.conflicts[0].type, 'move-modify');
+  assert.equal(outcome.conflicts[0].source, '/origem.txt');
   assert.equal(outcome.conflicts[0].resolution, 'blocked');
   assert.equal(outcome.conflicts[0].local.path, '/movido.txt');
   assert.equal(outcome.conflicts[0].remote.path, '/origem.txt');
@@ -156,6 +159,7 @@ test('mergeIndex mesmo arquivo movido para dois destinos bloqueia a união', () 
   const outcome = blockedOutcome(mergeIndex(base, local, remote));
   assert.equal(outcome.conflicts.length, 1);
   assert.equal(outcome.conflicts[0].type, 'move-move');
+  assert.equal(outcome.conflicts[0].source, '/origem.txt');
   assert.equal(outcome.conflicts[0].resolution, 'blocked');
 });
 
@@ -258,4 +262,93 @@ test('mergeIndex meta igual ao remoto em qualquer ordem de chaves não bumpa rev
   const remote = doc([fileNode('/a.txt')], { meta: { um: 1, dois: 2 } });
   const merged = readyDocument(mergeIndex(base, local, remote));
   assert.equal(merged.rev, 1);
+});
+
+
+test('fingerprint ignora timestamps da raiz sintética reconstruída pelo IndexStore', () => {
+  const withoutRoot = doc([fileNode('/a.txt')]);
+  const withRootA = doc([dirNode('/'), fileNode('/a.txt')]);
+  const withRootB = doc([{ ...dirNode('/'), mtime: 999, ctime: 1000 }, fileNode('/a.txt')]);
+  assert.equal(indexDocumentFingerprint(withRootA), indexDocumentFingerprint(withRootB));
+  assert.equal(indexDocumentFingerprint(withoutRoot), indexDocumentFingerprint(withRootA));
+});
+
+test('fingerprint de documento ignora savedAt e ordenação de objetos/nodes, mas detecta conteúdo', () => {
+  const first = {
+    rev: 7,
+    savedAt: 100,
+    meta: { sync: { b: 2, a: 1 }, vault: { salt: 'opaque' } },
+    nodes: [fileNode('/b.txt'), fileNode('/a.txt')],
+  };
+  const reordered = {
+    nodes: [fileNode('/a.txt'), fileNode('/b.txt')],
+    meta: { vault: { salt: 'opaque' }, sync: { a: 1, b: 2 } },
+    savedAt: 999,
+    rev: 7,
+  };
+  assert.equal(indexDocumentFingerprint(first), indexDocumentFingerprint(reordered));
+  assert.notEqual(indexDocumentFingerprint(first), indexDocumentFingerprint({ ...reordered, rev: 8 }));
+  assert.notEqual(indexDocumentFingerprint(first), indexDocumentFingerprint({ ...reordered, version: 2 }));
+  assert.notEqual(indexDocumentFingerprint(first), indexDocumentFingerprint({
+    ...reordered,
+    nodes: [fileNode('/a.txt'), fileNode('/b.txt', { size: 11 })],
+  }));
+});
+
+test('mergeIndex bloqueia documentos com paths duplicados após normalização', () => {
+  const base = doc([]);
+  const local = doc([
+    fileNode('/Docs/report.txt', { fileId: 'file-a' }),
+    fileNode('/docs\\\\report.txt', { fileId: 'file-b' }),
+  ]);
+  const remote = doc([]);
+  const outcome = blockedOutcome(mergeIndex(base, local, remote));
+  assert.ok(outcome.conflicts.some((conflict) => conflict.type === 'invalid-tree' && conflict.reason === 'duplicate-path'));
+});
+
+test('mergeIndex bloqueia fileId duplicado em caminhos distintos', () => {
+  const base = doc([]);
+  const local = doc([
+    fileNode('/a.txt', { fileId: 'same-id' }),
+    fileNode('/b.txt', { fileId: 'same-id' }),
+  ]);
+  const remote = doc([]);
+  const outcome = blockedOutcome(mergeIndex(base, local, remote));
+  assert.ok(outcome.conflicts.some((conflict) => conflict.type === 'invalid-tree' && conflict.reason === 'duplicate-file-id'));
+});
+
+test('mergeIndex bloqueia arquivo usado como pai de outro nó', () => {
+  const base = doc([]);
+  const local = doc([
+    fileNode('/folder', { fileId: 'parent-file' }),
+    fileNode('/folder/child.txt', { fileId: 'child-file' }),
+  ]);
+  const remote = doc([]);
+  const outcome = blockedOutcome(mergeIndex(base, local, remote));
+  assert.ok(outcome.conflicts.some((conflict) => conflict.type === 'invalid-tree' && conflict.reason === 'file-parent'));
+});
+
+test('mergeIndex aceita diretórios implícitos quando não há pai materializado', () => {
+  const base = doc([]);
+  const local = doc([fileNode('/implicit/child.txt')]);
+  const remote = doc([]);
+  const merged = readyDocument(mergeIndex(base, local, remote));
+  assert.deepEqual(pathsOf(merged), ['/implicit/child.txt']);
+});
+
+test('mergeIndex bloqueia nós malformados sem lançar exceção', () => {
+  const base = doc([]);
+  const local = doc([null, { path: 42, type: 'file' }]);
+  const remote = doc([]);
+  const outcome = blockedOutcome(mergeIndex(base, local, remote));
+  assert.equal(outcome.conflicts.length, 2);
+  assert.ok(outcome.conflicts.every((conflict) => conflict.type === 'invalid-tree' && conflict.reason === 'invalid-path'));
+});
+
+test('mergeIndex aceita raiz sintética de diretório', () => {
+  const base = doc([dirNode('/')]);
+  const local = doc([dirNode('/'), fileNode('/a.txt')]);
+  const remote = doc([dirNode('/')]);
+  const merged = readyDocument(mergeIndex(base, local, remote));
+  assert.deepEqual(pathsOf(merged), ['/a.txt']);
 });

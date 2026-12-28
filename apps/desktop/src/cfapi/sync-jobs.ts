@@ -72,6 +72,8 @@ export interface SyncJobPreview {
   readonly hydrate: boolean;
   readonly eligibleItems: number;
   readonly eligibleBytes: number;
+  /** D1: any conflict blocks publication for the complete requested scope. */
+  readonly blockedByConflicts: boolean;
   readonly plan: SyncPlan;
 }
 
@@ -302,10 +304,11 @@ export class SyncJobService {
       if (plan.direction === 'cloud-to-local' && !plan.hydrate) return sum;
       return sum + (item.size ?? 0);
     }, 0);
+    const blockedByConflicts = plan.items.some((item) => item.status === 'conflict');
     const preview: SyncJobPreview = {
       status: 'ready', planId, planRevision, expiresAt,
       direction: plan.direction, scope: cloneScope(plan.scope), hydrate: plan.hydrate,
-      eligibleItems: eligible.length, eligibleBytes, plan,
+      eligibleItems: eligible.length, eligibleBytes, blockedByConflicts, plan,
     };
     this._plans.set(planId, { preview, plan });
     this._trimPlans();
@@ -337,6 +340,10 @@ export class SyncJobService {
     const stored = this._plans.get(planId);
     if (!stored || stored.preview.planRevision !== planRevision || stored.preview.expiresAt <= (this._deps.now ?? Date.now)()) {
       return { status: 'failed', error: 'preview-expired-or-unknown' };
+    }
+    const conflictPaths = stored.plan.items.filter((item) => item.status === 'conflict').map((item) => item.path);
+    if (conflictPaths.length > 0) {
+      return { status: 'failed', error: 'scope-blocked-by-conflicts', stalePaths: conflictPaths };
     }
 
     this._starting = true;

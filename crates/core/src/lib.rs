@@ -31,3 +31,4 @@ pub use transfer_executor::{
     TransferExecutor, TransferFailure, TransferProgress, TransferTransport,
 };
 pub use transfer_protocol::{TelegramUploadContext, TransferProtocolContext};
+pub use zeroize::Zeroizing;

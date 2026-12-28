@@ -142,6 +142,7 @@ test('partsState preserva partes retomadas do UploadCheckpointStore e marca stat
     const store = new UploadCheckpointStore(path.join(dir, 'checkpoints'));
     await store.save({
       v: 1,
+      publicationVersion: 1,
       reqPath: '/docs/fail.bin',
       totalPlain: state.totalPlain,
       partSizeMib: state.partSizeMib,
@@ -195,6 +196,7 @@ test('IPC nvmeCacheClear e fileContextAction validam path traversal e suportam f
   const cfapiCtx = {
     engine: {
       config: { cacheSizeGB: 20, syncRootPath: 'C:\\Users\\test\\TeleVault' },
+      index: { get: (key) => key === '/docs/a.txt' ? { type: 'file' } : null },
       mounter: { cacheDir: '' },
       _nativeMount: {
         running: true,
@@ -217,11 +219,16 @@ test('IPC nvmeCacheClear e fileContextAction validam path traversal e suportam f
         },
       },
       async sincronizar() { calls.push('sync'); return { ok: true }; },
-      async verificarIntegridade() { calls.push('verify'); return { ok: true }; },
+      async verificarIntegridade(opts) { calls.push(`verify:${opts.scopePath}`); return { ok: true }; },
       async limparPrevias() { calls.push('limparPrevias'); },
     },
     driveOpener: {
-      async openDriveFolder(rel) { calls.push(`open:${rel}`); return { ok: true }; },
+      async openDriveItemInExplorer(rel) { calls.push(`open:${rel}`); return { ok: true }; },
+    },
+    bootstrap: {
+      getCfApiRuntime() {
+        return { async syncDriveScope(rel) { calls.push(`syncScope:${rel}`); return { ok: true, action: 'syncFolder', path: rel, directions: [] }; } };
+      },
     },
   };
 
@@ -237,6 +244,9 @@ test('IPC nvmeCacheClear e fileContextAction validam path traversal e suportam f
   assert.ok(calls.includes('pin:docs/a.txt'));
   assert.ok(calls.includes('dehydrate:docs/a.txt'));
   assert.ok(calls.includes('open:docs/a.txt'));
+  assert.ok(calls.includes('syncScope:docs'), 'syncFolder must dispatch the selected path to the scoped job service');
+  assert.ok(calls.includes('verify:/docs/a.txt'), 'verifyHash must use the selected item path');
+  assert.ok(!calls.includes('sync'), 'syncFolder must never fall back to a global sync');
 
   // Path traversal rejected in fileContextAction
   await assert.rejects(
@@ -256,4 +266,160 @@ test('IPC nvmeCacheClear e fileContextAction validam path traversal e suportam f
   const rcloneCleared = await handleNvmeCacheClear(rcloneCtx);
   assert.equal(rcloneCleared.mode, 'rclone');
   assert.ok(calls.includes('rcloneClear'));
+});
+
+test('openInExplorer propaga falha do opener em vez de informar sucesso falso', async () => {
+  const { handleFileContextAction } = require('../src/main/ipc/drive-actions');
+  const ctx = {
+    engine: { index: { get: () => ({ type: 'dir' }) } },
+    driveOpener: {
+      async openDriveItemInExplorer() { return { ok: false, error: 'Item indisponivel.' }; },
+    },
+  };
+  await assert.rejects(
+    () => handleFileContextAction(ctx, { action: 'openInExplorer', path: 'docs' }),
+    /Item indisponivel/,
+  );
+});
+
+test('deleteItem usa DELETE autenticado e so confirma apos resposta 2xx', async () => {
+  const http = require('node:http');
+  const { handleFileContextAction } = require('../src/main/ipc/drive-actions');
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    requests.push({ method: req.method, url: req.url, authorization: req.headers.authorization });
+    res.writeHead(204);
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const node = { path: '/docs/a b.txt', type: 'file' };
+  const index = {
+    get: (key) => key === node.path ? node : null,
+    allNodes: () => [node],
+  };
+  try {
+    const result = await handleFileContextAction({
+      engine: {
+        index,
+        server: { port, token: 'secret-token' },
+        state: () => ({ mounted: { mode: 'rclone' } }),
+        vaultStatus: () => 'desbloqueado',
+      },
+    }, { action: 'deleteItem', path: 'docs/a b.txt' });
+    assert.equal(result.ok, true);
+    assert.equal(result.deletedCount, 1);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].method, 'DELETE');
+    assert.equal(requests[0].authorization, 'Bearer secret-token');
+    assert.equal(requests[0].url, '/docs/a%20b.txt');
+    assert.equal(index.get(node.path), node, 'IPC must not remove the index optimistically');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('deleteItem preserva o indice quando o DriveServer rejeita a exclusao', async () => {
+  const http = require('node:http');
+  const { handleFileContextAction } = require('../src/main/ipc/drive-actions');
+  const server = http.createServer((_req, res) => { res.writeHead(503); res.end(); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const node = { path: '/docs/a.txt', type: 'file' };
+  const index = { get: () => node, allNodes: () => [node] };
+  try {
+    await assert.rejects(() => handleFileContextAction({
+      engine: {
+        index, server: { port, token: 'token' },
+        state: () => ({ mounted: { mode: 'rclone' } }),
+        vaultStatus: () => 'desbloqueado',
+      },
+    }, { action: 'deleteItem', path: 'docs/a.txt' }), /HTTP 503/);
+    assert.equal(index.get('/docs/a.txt'), node);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('deleteItem em CFAPI delega exclusao remota e reconciliacao ao runtime', async () => {
+  const http = require('node:http');
+  const { handleFileContextAction } = require('../src/main/ipc/drive-actions');
+  const requests = [];
+  const server = http.createServer((req, res) => { requests.push(req.method); res.writeHead(204); res.end(); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const node = { path: '/docs', type: 'dir' };
+  const index = { get: () => node, allNodes: () => [node] };
+  const calls = [];
+  try {
+    const result = await handleFileContextAction({
+      engine: {
+        index, server: { port, token: 'token' },
+        state: () => ({ mounted: { mode: 'cfapi' } }),
+        vaultStatus: () => 'desbloqueado',
+      },
+      bootstrap: {
+        getCfApiRuntime: () => ({
+          async deleteDriveItem(relPath, deleteRemote) {
+            calls.push('runtime:' + relPath);
+            await deleteRemote();
+            calls.push('reconciled');
+            return { ok: true, action: 'deleteItem', path: relPath, itemType: 'dir', deletedCount: 1, retainedLocalCount: 0 };
+          },
+        }),
+      },
+    }, { action: 'deleteItem', path: 'docs' });
+    assert.equal(result.ok, true);
+    assert.deepEqual(calls, ['runtime:docs', 'reconciled']);
+    assert.deepEqual(requests, ['DELETE']);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('deleteItem em pasta envia um unico DELETE e contabiliza toda a subarvore', async () => {
+  const http = require('node:http');
+  const { handleFileContextAction } = require('../src/main/ipc/drive-actions');
+  const requests = [];
+  const server = http.createServer((req, res) => { requests.push(req.url); res.writeHead(204); res.end(); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const nodes = [
+    { path: '/docs', type: 'dir' },
+    { path: '/docs/a.txt', type: 'file' },
+    { path: '/docs/sub', type: 'dir' },
+    { path: '/docs/sub/b.txt', type: 'file' },
+  ];
+  try {
+    const result = await handleFileContextAction({
+      engine: {
+        index: { get: (key) => nodes.find((node) => node.path === key), allNodes: () => nodes },
+        server: { port, token: '' },
+        state: () => ({ mounted: { mode: 'rclone' } }),
+        vaultStatus: () => 'desbloqueado',
+      },
+    }, { action: 'deleteItem', path: 'docs' });
+    assert.equal(result.itemType, 'dir');
+    assert.equal(result.deletedCount, 4);
+    assert.deepEqual(requests, ['/docs']);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('verifyHash preserva o resultado de integridade com falhas em vez de mascarar como sucesso', async () => {
+  const { handleFileContextAction } = require('../src/main/ipc/drive-actions');
+  const result = await handleFileContextAction({
+    engine: {
+      index: { get: () => ({ type: 'file' }) },
+      async verificarIntegridade(opts) {
+        assert.equal(opts.scopePath, '/docs/a.txt');
+        return { ok: false, checkedFiles: 1, errors: [{ path: '/docs/a.txt', reason: 'bad hash' }] };
+      },
+    },
+  }, { action: 'verifyHash', path: 'docs/a.txt' });
+  assert.equal(result.ok, false);
+  assert.equal(result.itemType, 'file');
+  assert.equal(result.result.checkedFiles, 1);
+  assert.match(result.error, /bad hash/);
 });

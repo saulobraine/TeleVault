@@ -4,10 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.televault.app.BuildConfig
+import com.televault.telegram.QrLoginResult
 import com.televault.telegram.SendCodeResult
 import com.televault.telegram.SignInResult
 import com.televault.telegram.TelegramPort
 import com.televault.telegram.TgUser
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,7 +30,22 @@ class LoginViewModel(
 
     val effectivePort: TelegramPort? get() = telegramPort
 
+    /**
+     * N5: `apiHash` é credencial — qualquer dump/toString/log do VM não pode
+     * imprimi-la. O apiId (público) e o formato aparecem; o hash sai como ***.
+     */
+    override fun toString(): String =
+        "LoginViewModel(hasPort=${telegramPort != null}, apiId=$apiId, apiHash=${if (apiHash.isBlank()) "" else "***"})"
+
+
     companion object {
+        // M2: o cliente TDLib pode levar ~15s para emitir Ready num cold start.
+        private const val RESTORE_ATTEMPTS = 6
+        private const val RESTORE_RETRY_MS = 3_000L
+
+        // A1: o TDLib renova o link do QR a cada ~30s; teto de 3 min.
+        private const val QR_AUTH_TIMEOUT_MS = 180_000L
+
         fun factory(
             portProvider: () -> TelegramPort? = { null },
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
@@ -44,6 +61,8 @@ class LoginViewModel(
         data object Idle : UiState
         data object SendingCode : UiState
         data class CodeSent(val phoneCodeHash: String) : UiState
+        data object RequestingQr : UiState
+        data class QrWaiting(val link: String) : UiState
         data object SigningIn : UiState
         data object NeedPassword : UiState
         data object CheckingPassword : UiState
@@ -110,7 +129,7 @@ class LoginViewModel(
                 when (val result = port.signIn(phone, hash, code)) {
                     is SignInResult.Success -> {
                         if (result.needPassword) _uiState.value = UiState.NeedPassword
-                        else finishLogin()
+                        else finishLogin { it is UiState.SigningIn }
                     }
                     is SignInResult.NeedPassword -> _uiState.value = UiState.NeedPassword
                     is SignInResult.SignUpRequired ->
@@ -137,10 +156,85 @@ class LoginViewModel(
                 return@launch
             }
             try {
-                if (port.checkPassword(password)) finishLogin()
+                if (port.checkPassword(password)) finishLogin { it is UiState.CheckingPassword }
                 else _uiState.value = UiState.Error("Senha de dois fatores incorreta")
             } catch (e: Exception) {
                 _uiState.value = UiState.Error("Erro ao verificar senha: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * Login por QR real (TDLib `RequestQrCodeAuthentication`): devolve o link
+     * `tg://login?...` para a UI renderizar e aguarda a confirmação no outro
+     * aparelho. Sem porta real (demo) responde erro — a UI usa o QR demo.
+     */
+    /** A2: job do login por QR — cancelado em cancelQr() para não vazar 120s. */
+    private var qrJob: Job? = null
+
+    fun startQrLogin() {
+        val port = telegramPort
+        if (port == null) {
+            _uiState.value = UiState.Error("Login por QR requer credenciais do Telegram configuradas")
+            return
+        }
+        qrJob?.cancel()
+        _uiState.value = UiState.RequestingQr
+        qrJob = viewModelScope.launch {
+            when (val result = port.requestQrLogin()) {
+                is QrLoginResult.Pending -> {
+                    if (_uiState.value !is UiState.RequestingQr) return@launch
+                    _uiState.value = UiState.QrWaiting(result.link)
+                    // A1: cada link novo reemite o estado e a UI redesenha o QR.
+                    val authorized = port.awaitQrAuthorization(
+                        timeoutMs = QR_AUTH_TIMEOUT_MS,
+                        onLink = { link ->
+                            if (_uiState.value is UiState.QrWaiting) _uiState.value = UiState.QrWaiting(link)
+                        },
+                    )
+                    // A2: se o usuário cancelou (ou o estado mudou), não escreve nada.
+                    if (_uiState.value !is UiState.QrWaiting) return@launch
+                    if (authorized) finishLogin { it is UiState.QrWaiting }
+                    else _uiState.value = UiState.Error("QR expirou — gere um novo código")
+                }
+                QrLoginResult.Unsupported ->
+                    if (_uiState.value is UiState.RequestingQr) {
+                        _uiState.value = UiState.Error("Este backend não suporta login por QR")
+                    }
+                is QrLoginResult.Error ->
+                    if (_uiState.value is UiState.RequestingQr) {
+                        _uiState.value = UiState.Error(result.message)
+                    }
+            }
+        }
+    }
+
+    /** Cancela a espera do QR: cancela o job e volta para a tela de telefone. */
+    fun cancelQr() {
+        if (_uiState.value is UiState.QrWaiting || _uiState.value is UiState.RequestingQr) {
+            qrJob?.cancel()
+            qrJob = null
+            _uiState.value = UiState.Idle
+        }
+    }
+
+    /**
+     * Retoma sessão persistida do TDLib: o cliente grava em `tdlib/database`
+     * e, num restart já autorizado, `me()` responde sem novo login. No modo
+     * demo (porta nula) é no-op. Tenta algumas vezes porque o cliente leva
+     * alguns segundos para emitir AuthorizationStateReady.
+     */
+    fun restoreSessionIfAuthorized() {
+        val port = telegramPort ?: return
+        if (_uiState.value !is UiState.Idle) return
+        viewModelScope.launch {
+            repeat(RESTORE_ATTEMPTS) {
+                val user = runCatching { port.me() }.getOrNull()
+                if (user != null) {
+                    _uiState.value = UiState.Success(user)
+                    return@launch
+                }
+                delay(RESTORE_RETRY_MS)
             }
         }
     }
@@ -166,13 +260,19 @@ class LoginViewModel(
         pendingPhoneCodeHash = null
     }
 
-    private fun finishLogin() {
+    /**
+     * Conclui o login publicando `Success(user)`. N3: o [guard] é reavaliado
+     * DEPOIS do `me()` (que é assíncrono) — se o usuário cancelou/fechou o QR
+     * nesse meio-tempo, o estado não é sobrescrito.
+     */
+    private fun finishLogin(guard: (UiState) -> Boolean = { true }) {
         viewModelScope.launch {
             val user = try {
                 telegramPort?.me()
             } catch (e: Exception) {
                 null
             }
+            if (!guard(_uiState.value)) return@launch
             _uiState.value = UiState.Success(user)
         }
     }

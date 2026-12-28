@@ -89,6 +89,27 @@ function nextWithIdle<T>(iterator: AsyncIterator<T>, idleMs: number, pathName: s
   });
 }
 
+function waitForDrainOrClose(res: ServerResponse): Promise<void> {
+  if (res.destroyed || res.writableEnded) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const cleanup = (): void => {
+      res.off('drain', onDrain);
+      res.off('close', onClose);
+    };
+    const finish = (): void => {
+      cleanup();
+      resolve();
+    };
+    const onDrain = (): void => finish();
+    const onClose = (): void => finish();
+    res.once('drain', onDrain);
+    res.once('close', onClose);
+    // Close can race the listener registration between the initial check
+    // and the subscriptions; settle immediately if the socket is already gone.
+    if (res.destroyed || res.writableEnded) finish();
+  });
+}
+
 function buildDownloadHeaders(node: IndexNode, size: number, rangeInfo: RangeInfo): OutgoingHttpHeaders {
   const ext = path.extname(node.path).toLowerCase();
   const headers: OutgoingHttpHeaders = {
@@ -139,7 +160,10 @@ async function streamPartSlice(
       state.tracker.warning = Date.now();
       ctx.onActivity();
     }
-    if (!res.write(buf)) await new Promise<void>((r) => { res.once('drain', r); res.once('close', r); });
+    if (!res.write(buf)) {
+      await waitForDrainOrClose(res);
+      if (state.aborted || res.destroyed) break;
+    }
   }
 }
 

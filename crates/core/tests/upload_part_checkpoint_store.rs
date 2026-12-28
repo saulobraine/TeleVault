@@ -10,7 +10,7 @@ fn target() -> PartCheckpointTarget {
         file_id: "shared-cross-process-file".into(),
         total_parts: 8,
         part_bytes: 64,
-        prefix_sha256: "d".repeat(64),
+        content_sha256: "d".repeat(64),
         owner_id: Some("shared-owner".into()),
         dc_id: Some(3),
     }

@@ -1,0 +1,4141 @@
+{
+  "screen": "transferencias",
+  "totalControls": 39,
+  "byRole": {
+    "primaria": 12,
+    "secundaria": 17,
+    "terciaria": 7,
+    "destrutiva": 3
+  },
+  "summary": {
+    "specificationStatus": {
+      "confirmed": 27,
+      "partial": 1,
+      "inferred": 0,
+      "unknown": 0,
+      "conflict": 11
+    },
+    "totalTestCases": 39,
+    "testCasesByAutomationStatus": {
+      "ready": 37,
+      "blocked": 0,
+      "manual": 0,
+      "not-applicable": 2
+    }
+  },
+  "controls": [
+    {
+      "id": "button-1",
+      "label": "Atualização v1.5.0 disponível",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Atualização v1.5.0 disponível",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Exibir popover com detalhes e ações da atualização disponível na titlebar.",
+        "preconditions": [
+          "Aplicativo inicializado com status de atualização disponível ou visível na titlebar"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Alterna a visibilidade do popover de atualização e atualiza aria-expanded.",
+        "stateChanges": [
+          "aria-expanded alterna entre true/false",
+          "Popover de atualização alterna classe hidden"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Popover exibido com versão atual e disponível",
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Atualização v1.5.0 disponível",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-update-trigger]",
+          "recommendedAssertions": [
+            "Popover alterna visibilidade ao clicar",
+            "aria-expanded reflete estado aberto/fechado"
+          ],
+          "requiredMocks": [
+            "state.updateStatus"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão na titlebar abre popover [data-update-wrap]"
+        },
+        {
+          "source": "renderer/modules/updates-view.ts#UpdatesView._bindPopover",
+          "type": "PRODUCTION",
+          "description": "Trigger [data-update-trigger] alterna [data-update-popover] e aria-expanded"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "UpdatesView._bindPopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-1-tc1",
+          "title": "Alternar popover de atualização ao clicar no indicador da titlebar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "UpdateStatusState com atualização disponível"
+          ],
+          "steps": [
+            "Clicar em [data-update-trigger]"
+          ],
+          "expectedResults": [
+            "Popover fica visível e aria-expanded=\"true\""
+          ],
+          "assertions": [
+            "popover.classList.contains(\"hidden\") === false",
+            "trigger.getAttribute(\"aria-expanded\") === \"true\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-2",
+      "label": "Atualizar",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Atualizar",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Iniciar verificação/download da atualização disponível a partir do popover.",
+        "preconditions": [
+          "Popover de atualização aberto",
+          "Estado de atualização permite verificação/download"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Executa checkForUpdates, atualiza a apresentação conforme o status real (checking, downloaded, error ou disabled) e exibe feedback; a instalação só ocorre em ação separada quando o status é downloaded.",
+        "stateChanges": [
+          "updateStatus recebe o estado retornado pelo processo principal."
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": null,
+          "error": "Toast ou mensagem inline de erro na verificação",
+          "loading": "Verificando / Baixando atualização..."
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Requisição de release via electron-updater"
+        ],
+        "failureScenarios": [
+          "Falha de rede ou release indisponível (404)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Atualizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-update-start]",
+          "recommendedAssertions": [
+            "Chamada IPC checkForUpdates executada"
+          ],
+          "requiredMocks": [
+            "window.api.checkForUpdates"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão oculto \"Atualizar\" dentro do popover de atualização"
+        },
+        {
+          "source": "renderer/modules/updates-view.ts#UpdatesView._bindPopover",
+          "type": "PRODUCTION",
+          "description": "Elemento [data-update-start] invoca _checkUpdates() -> checkForUpdates"
+        }
+      ],
+      "ambiguities": [
+        "No protótipo o botão \"Atualizar\" simula progresso imediato de download; em produção [data-update-start] chama checkForUpdates."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "UpdatesView._checkUpdates",
+        "ipcChannel": "checkForUpdates"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-2-tc1",
+          "title": "Acionar verificação/download de atualização via IPC checkForUpdates",
+          "type": "integration",
+          "priority": "P2",
+          "preconditions": [
+            "Popover de atualização aberto"
+          ],
+          "steps": [
+            "Clicar em [data-update-start]"
+          ],
+          "expectedResults": [
+            "Canal IPC checkForUpdates invocado"
+          ],
+          "assertions": [
+            "ipc.checkForUpdates foi chamado uma vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/updates-view.ts",
+            "preload.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "UpdatesView._checkUpdates chama checkForUpdates e apresenta o status retornado; não simula progresso de download local. A instalação é uma ação separada via installUpdate quando o status fica downloaded.",
+        "resolvedAt": "2026-12-20T02:52:37.297Z"
+      }
+    },
+    {
+      "id": "button-3",
+      "label": "Depois",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Depois",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Adiar atualização fechando o popover de atualização.",
+        "preconditions": [
+          "Popover de atualização aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Fecha o popover sem iniciar instalação/download.",
+        "stateChanges": [
+          "Popover recebe classe hidden",
+          "aria-expanded volta para false"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Depois",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-update-close]",
+          "recommendedAssertions": [
+            "Popover fechado após clique"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Depois\" fecha o popover e redefine aria-expanded=\"false\""
+        },
+        {
+          "source": "renderer/modules/updates-view.ts#UpdatesView._closePopover",
+          "type": "PRODUCTION",
+          "description": "[data-update-close] fecha popover e redefine aria-expanded"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "UpdatesView._closePopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-3-tc1",
+          "title": "Fechar popover de atualização ao clicar em Depois",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Popover de atualização aberto"
+          ],
+          "steps": [
+            "Clicar em [data-update-close]"
+          ],
+          "expectedResults": [
+            "Popover oculto e aria-expanded=\"false\""
+          ],
+          "assertions": [
+            "popover.classList.contains(\"hidden\") === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/updates-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-4",
+      "label": "Reiniciar agora",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Reiniciar agora",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Reiniciar o aplicativo e aplicar a atualização já baixada.",
+        "preconditions": [
+          "updateStatus.state === \"downloaded\""
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca o canal IPC installUpdate para reiniciar e instalar a nova versão.",
+        "stateChanges": [
+          "Aplicativo encerra e reinicia com nova versão"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Encerramento da sessão Electron atual e instalação do pacote"
+        ],
+        "failureScenarios": [
+          "Falha do instalador ou atualização não baixada"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Reiniciar agora",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-update-install]",
+          "recommendedAssertions": [
+            "Canal IPC installUpdate invocado"
+          ],
+          "requiredMocks": [
+            "window.api.installUpdate"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão oculto \"Reiniciar agora\" exibido após progresso de atualização"
+        },
+        {
+          "source": "renderer/modules/updates-view.ts#UpdatesView._bindPopover",
+          "type": "PRODUCTION",
+          "description": "[data-update-install] chama ipc.call(..., \"installUpdate\")"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/updates-view.ts",
+        "method": "UpdatesView._bindPopover",
+        "ipcChannel": "installUpdate"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-4-tc1",
+          "title": "Invocar installUpdate ao clicar em Reiniciar agora",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Atualização em estado downloaded"
+          ],
+          "steps": [
+            "Clicar em [data-update-install]"
+          ],
+          "expectedResults": [
+            "Canal IPC installUpdate invocado"
+          ],
+          "assertions": [
+            "ipc.installUpdate foi chamado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/updates-view.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-5",
+      "label": "Minimizar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Minimizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Minimizar a janela principal do aplicativo.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca window.api.winMinimize() na barra de título customizada.",
+        "stateChanges": [
+          "Janela minimizada na barra de tarefas"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Execução de winMinimize no main process"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Minimizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnWinMin",
+          "recommendedAssertions": [
+            "window.api.winMinimize chamado ao clicar"
+          ],
+          "requiredMocks": [
+            "window.api.winMinimize"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de controle de janela aria-label=\"Minimizar\""
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._bindWindowControls",
+          "type": "PRODUCTION",
+          "description": "#btnWinMin.onclick chama _ipc.raw.winMinimize()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._bindWindowControls",
+        "ipcChannel": "winMinimize"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-5-tc1",
+          "title": "Acionar winMinimize ao clicar em Minimizar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela transferencias ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em #btnWinMin"
+          ],
+          "expectedResults": [
+            "IPC winMinimize invocado"
+          ],
+          "assertions": [
+            "raw.winMinimize chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-6",
+      "label": "Maximizar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Maximizar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Alternar entre maximizar e restaurar a janela principal.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca window.api.winMaximize() na barra de título customizada.",
+        "stateChanges": [
+          "body.win-maximized alterna conforme state.winMaximized"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Execução de winMaximize no main process"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Maximizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnWinMax",
+          "recommendedAssertions": [
+            "window.api.winMaximize chamado ao clicar"
+          ],
+          "requiredMocks": [
+            "window.api.winMaximize"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de controle de janela aria-label=\"Maximizar\""
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._bindWindowControls",
+          "type": "PRODUCTION",
+          "description": "#btnWinMax.onclick chama _ipc.raw.winMaximize()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._bindWindowControls",
+        "ipcChannel": "winMaximize"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-6-tc1",
+          "title": "Acionar winMaximize ao clicar em Maximizar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela transferencias ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em #btnWinMax"
+          ],
+          "expectedResults": [
+            "IPC winMaximize invocado"
+          ],
+          "assertions": [
+            "raw.winMaximize chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-7",
+      "label": "Fechar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Fechar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Fechar a janela principal do aplicativo.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca window.api.winClose() na barra de título customizada.",
+        "stateChanges": [
+          "Janela fechada ou enviada para bandeja conforme config"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Execução de winClose no main process"
+        ],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Fechar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#btnWinClose",
+          "recommendedAssertions": [
+            "window.api.winClose chamado ao clicar"
+          ],
+          "requiredMocks": [
+            "window.api.winClose"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão de controle de janela aria-label=\"Fechar\""
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._bindWindowControls",
+          "type": "PRODUCTION",
+          "description": "#btnWinClose.onclick chama _ipc.raw.winClose()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._bindWindowControls",
+        "ipcChannel": "winClose"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-7-tc1",
+          "title": "Acionar winClose ao clicar em Fechar",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela transferencias ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em #btnWinClose"
+          ],
+          "expectedResults": [
+            "IPC winClose invocado"
+          ],
+          "assertions": [
+            "raw.winClose chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-8",
+      "label": "Unidade⌘1",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Unidade⌘1",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Unidade (status de montagem e cofre).",
+        "preconditions": [
+          "Usuário autenticado",
+          "Montagem não bloqueada em progresso"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Ctrl+1 / Cmd+1",
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Ativa item de navegação unidade e exibe #screenDrive.",
+        "stateChanges": [
+          "store.screen = \"unidade\"",
+          "Classe active aplicada ao item .nav[data-tela=\"unidade\"]"
+        ],
+        "navigation": "screenDrive",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Unidade",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".nav[data-tela=\"unidade\"]",
+          "recommendedAssertions": [
+            "Tela screenDrive visível",
+            "Atalho Ctrl+1 navega para unidade"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link de sidebar Unidade ⌘1"
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._navigateTo",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP[\"1\"] = \"unidade\" e .nav[data-tela=\"unidade\"]"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-a-8-tc1",
+          "title": "Navegar para tela Unidade via clique ou Ctrl+1",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Clicar em .nav[data-tela=\"unidade\"]"
+          ],
+          "expectedResults": [
+            "store.screen === \"unidade\" e #screenDrive visível"
+          ],
+          "assertions": [
+            "screenDrive não possui classe hidden"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-9",
+      "label": "Arquivos no Drive⌘2",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Arquivos no Drive⌘2",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Arquivos (explorador do Drive).",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": [],
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção screenFiles; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
+        "stateChanges": [
+          "store.screen = \"arquivos\""
+        ],
+        "navigation": "screenFiles",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Arquivos",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".nav[data-tela=\"arquivos\"]",
+          "recommendedAssertions": [
+            "Tela screenFiles exibida e FilesView.refresh() chamado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item \"Arquivos no Drive\" exibe atalho ⌘2"
+        },
+        {
+          "source": "renderer/index.html#L110-L115",
+          "type": "PRODUCTION",
+          "description": "Botão .nav[data-tela=\"arquivos\"] tem rótulo \"Arquivos\" sem atalho ⌘2"
+        },
+        {
+          "source": "renderer/app.ts#CTRL_TAB_MAP",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP[\"2\"] aponta para \"sync\", não para \"arquivos\""
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo mostra rótulo \"Arquivos no Drive\" com atalho ⌘2, mas em produção o rótulo é \"Arquivos\" e Ctrl+2 navega para \"sync\"."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-a-9-tc1",
+          "title": "Navegar para tela Arquivos ao clicar no item da sidebar",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Clicar em .nav[data-tela=\"arquivos\"]"
+          ],
+          "expectedResults": [
+            "store.screen === \"arquivos\" e #screenFiles visível"
+          ],
+          "assertions": [
+            "FilesView.refresh acionado"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "renderer/index.html"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.520Z"
+      }
+    },
+    {
+      "id": "a-10",
+      "label": "Transferências⌘3",
+      "tipo": "link",
+      "papel": "primária",
+      "acao": "Acionar Transferências⌘3",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Transferências.",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": [],
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção screenTransfers; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
+        "stateChanges": [
+          "store.screen = \"transferencias\""
+        ],
+        "navigation": "screenTransfers",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Transferências",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".nav[data-tela=\"transferencias\"]",
+          "recommendedAssertions": [
+            "Tela screenTransfers visível ao clicar"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item \"Transferências\" exibe atalho ⌘3"
+        },
+        {
+          "source": "renderer/app.ts#CTRL_TAB_MAP",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP não possui entrada para tecla \"3\""
+        },
+        {
+          "source": "renderer/index.html#L116-L123",
+          "type": "PRODUCTION",
+          "description": "Botão .nav[data-tela=\"transferencias\"] não exibe badge .nav-kbd"
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo anuncia atalho ⌘3 para Transferências, mas produção não mapeia Ctrl+3 em CTRL_TAB_MAP."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-a-10-tc1",
+          "title": "Navegar para tela Transferências ao clicar na sidebar",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Clicar em .nav[data-tela=\"transferencias\"]"
+          ],
+          "expectedResults": [
+            "store.screen === \"transferencias\" e #screenTransfers visível"
+          ],
+          "assertions": [
+            "screenTransfers exibida"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "renderer/index.html"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.520Z"
+      }
+    },
+    {
+      "id": "a-11",
+      "label": "Sincronizar⌘4",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Sincronizar⌘4",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Sincronizar e garantir carregamento da lista de conversas.",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": [
+            "Ctrl+2",
+            "Cmd+2"
+          ],
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção screenSync; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
+        "stateChanges": [
+          "store.screen = \"sync\""
+        ],
+        "navigation": "screenSync",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Sincronizar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".nav[data-tela=\"sync\"]",
+          "recommendedAssertions": [
+            "Tela screenSync exibida e ensureChatsLoaded() executado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item \"Sincronizar\" exibe atalho ⌘4"
+        },
+        {
+          "source": "renderer/index.html#L124-L132",
+          "type": "PRODUCTION",
+          "description": "Botão .nav[data-tela=\"sync\"] exibe atalho ⌘2"
+        },
+        {
+          "source": "renderer/app.ts#CTRL_TAB_MAP",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP[\"2\"] === \"sync\"; CTRL_TAB_MAP[\"4\"] === \"registro\""
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo mostra ⌘4 para Sincronizar, enquanto produção usa ⌘2 (Ctrl+2)."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-a-11-tc1",
+          "title": "Navegar para Sincronizar e carregar conversas",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Clicar em .nav[data-tela=\"sync\"]"
+          ],
+          "expectedResults": [
+            "store.screen === \"sync\" e ensureChatsLoaded() chamado"
+          ],
+          "assertions": [
+            "screenSync visível"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "renderer/modules/sync-view.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.521Z"
+      }
+    },
+    {
+      "id": "a-12",
+      "label": "Opções⌘5",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Opções⌘5",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Opções (no protótipo via sidebar; em produção movida para o menu de perfil).",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": [],
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "A tela Opções é aberta pela ação options no menu de perfil; não existe item Opções na sidebar de produção.",
+        "stateChanges": [
+          "No protótipo: navega para Opções; em produção: item não existe na sidebar"
+        ],
+        "navigation": "screenOptions",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Opções",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-profile-action=\"options\"]",
+          "recommendedAssertions": [
+            "Verificar divergência de navegação entre sidebar e popover de perfil"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Sidebar exibe link \"Opções ⌘5\""
+        },
+        {
+          "source": "renderer/app.ts#L189",
+          "type": "PRODUCTION",
+          "description": "Comentário explícito: \"Opções saiu da sidebar: acesso somente pelas configurações do usuário.\""
+        },
+        {
+          "source": "renderer/app.ts#CTRL_TAB_MAP",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP[\"5\"] aponta para \"auditoria\""
+        }
+      ],
+      "ambiguities": [
+        "Divergência estrutural protótipo vs produção: Opções foi removida da sidebar em produção (acessível apenas pelo menu do perfil) e ⌘5 foi reatribuído para Auditoria."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._runProfileAction",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-a-12-tc1",
+          "title": "Confirmar que Ctrl+5 navega para Auditoria e Opções está apenas no popover do perfil",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Verificar ausência de .nav[data-tela=\"opcoes\"] na sidebar e presença de [data-profile-action=\"options\"]"
+          ],
+          "expectedResults": [
+            "Item Opções ausente na sidebar; acessível pelo menu do perfil"
+          ],
+          "assertions": [
+            "document.querySelector(\".nav[data-tela=opcoes]\") === null"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "renderer/index.html"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.521Z"
+      }
+    },
+    {
+      "id": "a-13",
+      "label": "Registro⌘6",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Registro⌘6",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Navegar para a tela Registro.",
+        "preconditions": [
+          "Usuário autenticado"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": [
+            "Ctrl+4",
+            "Cmd+4"
+          ],
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "O clique no botão .nav[data-tela] ativa a tela de produção screenLog; atalhos de teclado seguem exclusivamente Ctrl/Cmd+1 (Unidade), Ctrl/Cmd+2 (Sincronizar) e Ctrl/Cmd+4 (Registro).",
+        "stateChanges": [
+          "store.screen = \"registro\""
+        ],
+        "navigation": "screenLog",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Registro",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".nav[data-tela=\"registro\"]",
+          "recommendedAssertions": [
+            "Tela screenLog visível ao clicar ou usar Ctrl+4"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Sidebar exibe \"Registro ⌘6\""
+        },
+        {
+          "source": "renderer/index.html#L134-L140",
+          "type": "PRODUCTION",
+          "description": "Botão .nav[data-tela=\"registro\"] exibe atalho ⌘4"
+        },
+        {
+          "source": "renderer/app.ts#CTRL_TAB_MAP",
+          "type": "PRODUCTION",
+          "description": "CTRL_TAB_MAP[\"4\"] === \"registro\"; \"6\" não existe em CTRL_TAB_MAP"
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo mostra atalho ⌘6 para Registro, enquanto produção usa ⌘4."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._navigateTo",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-a-13-tc1",
+          "title": "Navegar para Registro via clique ou Ctrl+4",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Sessão autenticada"
+          ],
+          "steps": [
+            "Clicar em .nav[data-tela=\"registro\"]"
+          ],
+          "expectedResults": [
+            "store.screen === \"registro\" e #screenLog visível"
+          ],
+          "assertions": [
+            "screenLog exibida"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "renderer/index.html"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "Divergência visual/atalho entre protótipo e renderer foi reconciliada usando SCREEN_MAP, CTRL_TAB_MAP e os handlers de navegação de renderer/app.ts como fonte de comportamento. O protótipo continua como referência visual.",
+        "resolvedAt": "2026-12-20T02:00:02.521Z"
+      }
+    },
+    {
+      "id": "a-14",
+      "label": "Abrir Transferências",
+      "tipo": "link",
+      "papel": "primária",
+      "acao": "Acionar Abrir Transferências",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Exibir o resumo de throughput de upload e navegar para Transferências.",
+        "preconditions": [
+          "Pelo menos um upload ativo em state.activity"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Quando visível, o card de upload navega para a tela Transferências ao clicar ou pressionar Enter/Espaço; a velocidade agregada continua sendo atualizada.",
+        "stateChanges": [
+          "Navegação para a tela transferencias"
+        ],
+        "navigation": {
+          "targetScreen": "transferencias"
+        },
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "link",
+          "accessibleName": "Abrir Transferências",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível; ativa com Enter ou Espaço"
+        },
+        "testability": {
+          "automationId": "#sidebarUploadCard",
+          "recommendedAssertions": [
+            "Card visível durante upload ativo",
+            "Clique e Enter/Espaço navegam para Transferências"
+          ],
+          "requiredMocks": [
+            "state.activity"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Link <a> clicável com title=\"Abrir Transferências\""
+        },
+        {
+          "source": "renderer/index.html#L154-L160",
+          "type": "PRODUCTION",
+          "description": "#sidebarUploadCard é uma <div> de telemetria sem link/click handler"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._updateSidebarUploadSpeed",
+          "type": "PRODUCTION",
+          "description": "Apenas atualiza visibilidade e texto #sidebarUploadSpeed"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts",
+          "type": "PRODUCTION",
+          "description": "#sidebarUploadCard recebe handlers de click e teclado e aciona a navegação para Transferências."
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView.bind",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-a-14-tc1",
+          "title": "Abrir Transferências pelo card de throughput",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "state.activity contém itens de upload"
+          ],
+          "steps": [
+            "Exibir o card com upload ativo",
+            "Clicar no card ou acioná-lo por teclado"
+          ],
+          "expectedResults": [
+            "A tela Transferências é ativada"
+          ],
+          "assertions": [
+            "A navegação ativa o item transferencias"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-15",
+      "label": "Opções da conta",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Opções da conta",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Abrir a tela Opções da conta a partir do menu do perfil.",
+        "preconditions": [
+          "Popover do perfil aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Fecha o popover do perfil, define tela atual para \"opcoes\" e carrega OptionsView.",
+        "stateChanges": [
+          "store.screen = \"opcoes\"",
+          "Popover fechado"
+        ],
+        "navigation": "screenOptions",
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Opções da conta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-profile-action=\"options\"]",
+          "recommendedAssertions": [
+            "Tela screenOptions exibida após clique"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item oculto \"Opções da conta\" no popover do perfil"
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._runProfileAction",
+          "type": "PRODUCTION",
+          "description": "action === \"options\" ativa screenOptions e chama _views.options.load()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._runProfileAction",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-a-15-tc1",
+          "title": "Abrir tela Opções ao selecionar Opções da conta no menu do perfil",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Popover do perfil aberto"
+          ],
+          "steps": [
+            "Clicar em [data-profile-action=\"options\"]"
+          ],
+          "expectedResults": [
+            "Popover fecha e #screenOptions é exibida"
+          ],
+          "assertions": [
+            "store.screen === \"opcoes\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-16",
+      "label": "Bloquear cofre agora",
+      "tipo": "link",
+      "papel": "terciária",
+      "acao": "Acionar Bloquear cofre agora",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Bloquear o cofre criptográfico imediatamente.",
+        "preconditions": [
+          "Cofre configurado e desbloqueado",
+          "Popover do perfil aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Fecha o popover e invoca o canal IPC vaultBloquear.",
+        "stateChanges": [
+          "Estado do cofre muda para bloqueado após retorno do main process"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Limpeza da chave mestre em memória no main process"
+        ],
+        "failureScenarios": [
+          "Falha IPC ao bloquear cofre"
+        ],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Bloquear cofre agora",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-profile-action=\"lock\"]",
+          "recommendedAssertions": [
+            "Canal IPC vaultBloquear invocado"
+          ],
+          "requiredMocks": [
+            "window.api.vaultBloquear"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Item oculto \"Bloquear cofre agora\" no popover do perfil"
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._runProfileAction",
+          "type": "PRODUCTION",
+          "description": "action === \"lock\" invoca _ipc.call(null, \"vaultBloquear\")"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._runProfileAction",
+        "ipcChannel": "vaultBloquear"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-a-16-tc1",
+          "title": "Invocar vaultBloquear ao clicar em Bloquear cofre agora",
+          "type": "integration",
+          "priority": "P0",
+          "preconditions": [
+            "Cofre desbloqueado"
+          ],
+          "steps": [
+            "Abrir popover de perfil",
+            "Clicar em [data-profile-action=\"lock\"]"
+          ],
+          "expectedResults": [
+            "Canal IPC vaultBloquear invocado"
+          ],
+          "assertions": [
+            "ipc.vaultBloquear chamado 1 vez"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts",
+            "preload.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a-17",
+      "label": "Sair da conta",
+      "tipo": "link",
+      "papel": "destrutiva",
+      "acao": "Acionar Sair da conta",
+      "estado": "oculto",
+      "confirmacao": "Diálogo de confirmação antes de executar ação destrutiva",
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Encerrar a sessão da conta Telegram conectada.",
+        "preconditions": [
+          "Usuário autenticado",
+          "Popover do perfil aberto"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Solicita confirmação; se cancelada, mantém a sessão. Se confirmada, invoca IPC sair e o fluxo de encerramento da sessão.",
+        "stateChanges": [
+          "Sessão encerrada",
+          "Retorno para tela de login"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": true,
+          "message": "Sair da conta? A unidade será desmontada. Os arquivos continuam no canal do Telegram.",
+          "confirmAction": "Executar IPC sair",
+          "cancelAction": "Manter sessão ativa"
+        },
+        "sideEffects": [
+          "Desmontagem da unidade e desconexão da sessão Telegram"
+        ],
+        "failureScenarios": [
+          "Falha ao encerrar sessão no backend"
+        ],
+        "accessibility": {
+          "role": "menuitem",
+          "accessibleName": "Sair da conta",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-profile-action=\"logout\"]",
+          "recommendedAssertions": [
+            "Canal IPC sair invocado"
+          ],
+          "requiredMocks": [
+            "window.api.sair"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/actions.json",
+          "type": "PROTOTYPE",
+          "description": "Controle marcado como destrutivo com confirmação antes de executar"
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._runProfileAction",
+          "type": "PRODUCTION",
+          "description": "action === \"logout\" chama _ipc.call(null, \"sair\") diretamente sem diálogo de confirmação"
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo especifica confirmação antes de sair da conta, mas produção executa IPC \"sair\" imediatamente ao clicar."
+      ],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._runProfileAction",
+        "ipcChannel": "sair"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-a-17-tc1",
+          "title": "Invocar IPC sair ao acionar Sair da conta",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Usuário autenticado"
+          ],
+          "steps": [
+            "Clicar em [data-profile-action=\"logout\"]"
+          ],
+          "expectedResults": [
+            "Canal IPC sair chamado"
+          ],
+          "assertions": [
+            "ipc.sair chamado 1 vez"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/app.ts",
+            "preload.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "O handler de logout em renderer/app.ts apresenta confirmação; cancelar mantém a sessão e confirmar invoca o IPC sair.",
+        "resolvedAt": "2026-12-20T02:00:02.521Z"
+      }
+    },
+    {
+      "id": "button-18",
+      "label": "Opções do perfil",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Opções do perfil",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Abrir ou fechar o menu popover de opções do perfil do usuário.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Escape fecha quando aberto",
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Alterna a visibilidade de [data-profile-popover] e atualiza aria-expanded.",
+        "stateChanges": [
+          "Popover alterna classe hidden",
+          "aria-expanded alterna true/false"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Opções do perfil",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-profile-trigger]",
+          "recommendedAssertions": [
+            "Popover abre no clique e fecha com Escape ou clique externo"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão [data-profile-trigger] aria-label=\"Opções do perfil\""
+        },
+        {
+          "source": "renderer/app.ts#TeleVaultApp._bindProfilePopover",
+          "type": "PRODUCTION",
+          "description": "Alterna [data-profile-popover] e fecha com clique fora ou Escape"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/app.ts",
+        "method": "TeleVaultApp._bindProfilePopover",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-18-tc1",
+          "title": "Abrir e fechar popover do perfil por clique e Escape",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela transferencias ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar em [data-profile-trigger]",
+            "Pressionar Escape"
+          ],
+          "expectedResults": [
+            "Popover abre e depois fecha"
+          ],
+          "assertions": [
+            "aria-expanded === \"true\" após clique e \"false\" após Escape"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pauseAllBtn",
+      "label": "Pausar tudo",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Pausar tudo",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Pausar ou retomar todas as transferências ativas na fila.",
+        "preconditions": [
+          "Pelo menos 1 item pausável em state.activity (item.id != null)"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Se todas estiverem pausadas manualmente, chama retomarTransferencia para cada item; caso contrário chama pausarTransferencia para cada item.",
+        "stateChanges": [
+          "pauseAllLabel alterna entre \"Pausar tudo\" e \"Retomar tudo\"",
+          "aria-pressed atualizado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Transferências pausadas. / Transferências retomadas.",
+          "error": "Não foi possível pausar/retomar (ou parcial).",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Dispara N chamadas IPC individuais e atualiza estado via _pollState()"
+        ],
+        "failureScenarios": [
+          "Falha parcial ou total nas chamadas IPC"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Pausar tudo",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#pauseAllBtn",
+          "recommendedAssertions": [
+            "Desabilitado quando fila vazia",
+            "Chama pausarTransferencia/retomarTransferencia para cada item"
+          ],
+          "requiredMocks": [
+            "window.api.pausarTransferencia",
+            "window.api.retomarTransferencia",
+            "window.api.estado"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão #pauseAllBtn alterna Pausar tudo / Retomar tudo"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._togglePauseAll",
+          "type": "PRODUCTION",
+          "description": "Itera itens com id != null chamando pausarTransferencia ou retomarTransferencia"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._togglePauseAll",
+        "ipcChannel": "pausarTransferencia / retomarTransferencia"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-pauseAllBtn-tc1",
+          "title": "Pausar todos os itens ativos quando nem todos estão pausados",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "2 itens ativos em state.activity"
+          ],
+          "steps": [
+            "Clicar em #pauseAllBtn"
+          ],
+          "expectedResults": [
+            "pausarTransferencia chamado para os 2 IDs e toast exibido"
+          ],
+          "assertions": [
+            "ipc.pausarTransferencia chamado 2 vezes"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clearCompletedBtn",
+      "label": "Limpar concluídas",
+      "tipo": "botão",
+      "papel": "destrutiva",
+      "acao": "Acionar Limpar concluídas",
+      "estado": "habilitado",
+      "confirmacao": "Diálogo de confirmação antes de executar ação destrutiva",
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Limpar o histórico de transferências concluídas.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Solicita confirmação; ao confirmar, limpa o histórico persistido de transferências concluídas e o cache local do tracker.",
+        "stateChanges": [
+          "Lista de concluídas esvaziada",
+          "Contador Concluídas (N) zerado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Histórico de transferências limpo.",
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": true,
+          "message": "Limpar o histórico de transferências concluídas? Esta ação não pode ser desfeita.",
+          "confirmAction": "Invocar limparHistoricoTransferencias",
+          "cancelAction": "Manter histórico"
+        },
+        "sideEffects": [
+          "Remove histórico persistido no backend"
+        ],
+        "failureScenarios": [
+          "IPC retorna null (falha ao limpar)"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Limpar concluídas",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#clearCompletedBtn",
+          "recommendedAssertions": [
+            "limparHistoricoTransferencias chamado e tracker local limpo"
+          ],
+          "requiredMocks": [
+            "window.api.limparHistoricoTransferencias"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/actions.json",
+          "type": "PROTOTYPE",
+          "description": "confirmacao exige diálogo antes da ação destrutiva"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._clearHistory",
+          "type": "PRODUCTION",
+          "description": "Chama _ipc.call(btn, \"limparHistoricoTransferencias\") diretamente sem diálogo de confirmação"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts",
+          "type": "PRODUCTION",
+          "description": "_clearHistory exige confirmação antes de chamar limparHistoricoTransferencias."
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._clearHistory",
+        "ipcChannel": "limparHistoricoTransferencias"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-clearCompletedBtn-tc1",
+          "title": "Limpar histórico de transferências após confirmação",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Histórico com itens concluídos"
+          ],
+          "steps": [
+            "Clicar em Limpar concluídas",
+            "Confirmar no diálogo"
+          ],
+          "expectedResults": [
+            "IPC limparHistoricoTransferencias é invocado e a lista é atualizada"
+          ],
+          "assertions": [
+            "Cancelar não chama o IPC",
+            "Confirmar chama o IPC uma vez"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-19",
+      "label": "Todas (6)",
+      "tipo": "tab",
+      "papel": "primária",
+      "acao": "Acionar Todas (6)",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar fila de transferências para exibir: Todas (ativas + histórico).",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Atualiza _filter para \"all\", alterna classe active nas abas e re-renderiza lista.",
+        "stateChanges": [
+          "_filter = \"all\"",
+          "Aba selecionada recebe classe active"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "tab",
+          "accessibleName": "Todas (6)",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#filterTabs .filter-tab[data-filter=\"all\"]",
+          "recommendedAssertions": [
+            "Apenas itens do filtro all são renderizados"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Aba data-filter=\"all\""
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._selectFilter",
+          "type": "PRODUCTION",
+          "description": "Mapeamento byTab[\"all\"] em _filterItems()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._selectFilter",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-19-tc1",
+          "title": "Filtrar lista de transferências pela aba all",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Fila contendo itens variados"
+          ],
+          "steps": [
+            "Clicar na aba all"
+          ],
+          "expectedResults": [
+            "Aba fica ativa e lista exibe apenas itens de all"
+          ],
+          "assertions": [
+            "_filter === \"all\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-20",
+      "label": "Uploads (2)",
+      "tipo": "tab",
+      "papel": "secundária",
+      "acao": "Acionar Uploads (2)",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar fila de transferências para exibir: Uploads ativos em fase 2 (envio real).",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Atualiza _filter para \"upload\", alterna classe active nas abas e re-renderiza lista.",
+        "stateChanges": [
+          "_filter = \"upload\"",
+          "Aba selecionada recebe classe active"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "tab",
+          "accessibleName": "Uploads (2)",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#filterTabs .filter-tab[data-filter=\"upload\"]",
+          "recommendedAssertions": [
+            "Apenas itens do filtro upload são renderizados"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Aba data-filter=\"upload\""
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._selectFilter",
+          "type": "PRODUCTION",
+          "description": "Mapeamento byTab[\"upload\"] em _filterItems()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._selectFilter",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-20-tc1",
+          "title": "Filtrar lista de transferências pela aba upload",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Fila contendo itens variados"
+          ],
+          "steps": [
+            "Clicar na aba upload"
+          ],
+          "expectedResults": [
+            "Aba fica ativa e lista exibe apenas itens de upload"
+          ],
+          "assertions": [
+            "_filter === \"upload\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-21",
+      "label": "Downloads (1)",
+      "tipo": "tab",
+      "papel": "secundária",
+      "acao": "Acionar Downloads (1)",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar fila de transferências para exibir: Downloads ativos.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Atualiza _filter para \"download\", alterna classe active nas abas e re-renderiza lista.",
+        "stateChanges": [
+          "_filter = \"download\"",
+          "Aba selecionada recebe classe active"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "tab",
+          "accessibleName": "Downloads (1)",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#filterTabs .filter-tab[data-filter=\"download\"]",
+          "recommendedAssertions": [
+            "Apenas itens do filtro download são renderizados"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Aba data-filter=\"download\""
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._selectFilter",
+          "type": "PRODUCTION",
+          "description": "Mapeamento byTab[\"download\"] em _filterItems()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._selectFilter",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-21-tc1",
+          "title": "Filtrar lista de transferências pela aba download",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Fila contendo itens variados"
+          ],
+          "steps": [
+            "Clicar na aba download"
+          ],
+          "expectedResults": [
+            "Aba fica ativa e lista exibe apenas itens de download"
+          ],
+          "assertions": [
+            "_filter === \"download\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-22",
+      "label": "Pausadas (1)",
+      "tipo": "tab",
+      "papel": "secundária",
+      "acao": "Acionar Pausadas (1)",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar apenas transferências pausadas na fila.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Filtra a fila para exibir somente itens pausados manualmente ou com estado paused.",
+        "stateChanges": [
+          "Aba Pausadas recebe estado ativo",
+          "Lista exibe somente transferências pausadas"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "tab",
+          "accessibleName": "Pausadas (1)",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".filter-tab[data-filter=\"paused\"]",
+          "recommendedAssertions": [
+            "Verificar se aba Pausadas foi implementada ou removida intencionalmente"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Aba .filter-tab[data-filter=\"paused\"] (\"Pausadas (1)\")"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._filterItems",
+          "type": "PRODUCTION",
+          "description": "byTab só contém all, completed, upload, download, error (sem paused)"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts",
+          "type": "PRODUCTION",
+          "description": "O filtro paused é calculado a partir de manualPaused, paused ou status=paused."
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._filterItems",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-22-tc1",
+          "title": "Filtrar transferências pausadas",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela transferencias ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Criar estado com transferências pausadas e ativas",
+            "Selecionar a aba Pausadas"
+          ],
+          "expectedResults": [
+            "Somente itens pausados permanecem visíveis"
+          ],
+          "assertions": [
+            "Todos os itens renderizados satisfazem o predicado de pausa"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-23",
+      "label": "Concluídas (2)",
+      "tipo": "tab",
+      "papel": "secundária",
+      "acao": "Acionar Concluídas (2)",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar fila de transferências para exibir: Transferências concluídas.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Atualiza _filter para \"completed\", alterna classe active nas abas e re-renderiza lista.",
+        "stateChanges": [
+          "_filter = \"completed\"",
+          "Aba selecionada recebe classe active"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "tab",
+          "accessibleName": "Concluídas (2)",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#filterTabs .filter-tab[data-filter=\"completed\"]",
+          "recommendedAssertions": [
+            "Apenas itens do filtro completed são renderizados"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Aba data-filter=\"completed\""
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._selectFilter",
+          "type": "PRODUCTION",
+          "description": "Mapeamento byTab[\"completed\"] em _filterItems()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._selectFilter",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-23-tc1",
+          "title": "Filtrar lista de transferências pela aba completed",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Fila contendo itens variados"
+          ],
+          "steps": [
+            "Clicar na aba completed"
+          ],
+          "expectedResults": [
+            "Aba fica ativa e lista exibe apenas itens de completed"
+          ],
+          "assertions": [
+            "_filter === \"completed\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-24",
+      "label": "Erros (1)",
+      "tipo": "tab",
+      "papel": "secundária",
+      "acao": "Acionar Erros (1)",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar fila de transferências para exibir: Transferências com erro ativo ou local.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Atualiza _filter para \"error\", alterna classe active nas abas e re-renderiza lista.",
+        "stateChanges": [
+          "_filter = \"error\"",
+          "Aba selecionada recebe classe active"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "tab",
+          "accessibleName": "Erros (1)",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#filterTabs .filter-tab[data-filter=\"error\"]",
+          "recommendedAssertions": [
+            "Apenas itens do filtro error são renderizados"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Aba data-filter=\"error\""
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._selectFilter",
+          "type": "PRODUCTION",
+          "description": "Mapeamento byTab[\"error\"] em _filterItems()"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._selectFilter",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-24-tc1",
+          "title": "Filtrar lista de transferências pela aba error",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Fila contendo itens variados"
+          ],
+          "steps": [
+            "Clicar na aba error"
+          ],
+          "expectedResults": [
+            "Aba fica ativa e lista exibe apenas itens de error"
+          ],
+          "assertions": [
+            "_filter === \"error\""
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "queueSearch",
+      "label": "Filtrar arquivos na fila...",
+      "tipo": "input",
+      "papel": "primária",
+      "acao": "Inserir/selecionar Filtrar arquivos na fila...",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Filtrar transferências exibidas por nome de arquivo ou caminho.",
+        "preconditions": [],
+        "trigger": {
+          "event": "input",
+          "keyboard": "Tecla / foca o campo; digitação filtra em tempo real",
+          "mouse": "Clique no campo para digitar"
+        },
+        "expectedBehavior": "Filtra itens da aba atual cujo name ou path contenha o termo digitado (case-insensitive).",
+        "stateChanges": [
+          "Lista #activityList re-renderizada com resultados filtrados"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "textbox",
+          "accessibleName": "Filtrar arquivos na fila...",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "#queueSearch",
+          "recommendedAssertions": [
+            "Busca case-insensitive por name e path",
+            "Atalho / foca #queueSearch quando na tela transferencias"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Input #queueSearch"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView.bind",
+          "type": "PRODUCTION",
+          "description": "#queueSearch input dispara _renderImmediate() e filtra por name/path"
+        },
+        {
+          "source": "renderer/app.ts#SLASH_FOCUS_MAP",
+          "type": "PRODUCTION",
+          "description": "SLASH_FOCUS_MAP.transferencias === \"queueSearch\""
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._filterItems",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-queueSearch-tc1",
+          "title": "Filtrar fila de transferências por substring no nome ou caminho",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Fila com múltiplos arquivos"
+          ],
+          "steps": [
+            "Digitar termo em #queueSearch"
+          ],
+          "expectedResults": [
+            "Apenas itens correspondentes permanecem visíveis"
+          ],
+          "assertions": [
+            "Contagem de linhas corresponde aos itens filtrados"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-25",
+      "label": "Exibir pedaços em envio",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Exibir pedaços em envio",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Expandir ou recolher a lista detalhada de partes/chunks de uma transferência.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Alterna estado expandido da linha no Set _expandedIds, atualiza aria-expanded e visibilidade de .transfer-parts-panel.",
+        "stateChanges": [
+          "aria-expanded alterna true/false",
+          ".transfer-parts-panel alterna classe hidden"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Exibir pedaços em envio",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".expand-chunks-btn",
+          "recommendedAssertions": [
+            "Painel de partes abre e fecha preservando estado entre ticks de 1s"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Exibir pedaços em envio\" expande painel de pedaços da linha"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._toggleAccordion",
+          "type": "PRODUCTION",
+          "description": "Gerencia _expandedIds e alterna .transfer-parts-panel"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._toggleAccordion",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-25-tc1",
+          "title": "Expandir e recolher painel de partes da transferência",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela transferencias ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar no botão de expandir partes"
+          ],
+          "expectedResults": [
+            "Painel .transfer-parts-panel fica visível e aria-expanded=\"true\""
+          ],
+          "assertions": [
+            "_expandedIds contém a chave da transferência"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-26",
+      "label": "Pausar",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Pausar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Pausar uma transferência em andamento.",
+        "preconditions": [
+          "Transferência possui item.id != null"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca pausarTransferencia com String(item.id) e atualiza estado via _pollState().",
+        "stateChanges": [
+          "Item passa para estado pausado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Transferência pausada.",
+          "error": "Não foi possível pausar esta transferência.",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC retorna null ou { ok: false }"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Pausar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".pause-item-btn",
+          "recommendedAssertions": [
+            "IPC pausarTransferencia chamado com o ID do item"
+          ],
+          "requiredMocks": [
+            "window.api.pausarTransferencia",
+            "window.api.estado"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Pausar\" na linha da transferência"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._togglePauseTransfer",
+          "type": "PRODUCTION",
+          "description": "Chama pausarTransferencia com String(item.id)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._togglePauseTransfer",
+        "ipcChannel": "pausarTransferencia"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-26-tc1",
+          "title": "Pausar transferência individual via pausarTransferencia",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Item com id válido na fila"
+          ],
+          "steps": [
+            "Clicar em Pausar na linha"
+          ],
+          "expectedResults": [
+            "pausarTransferencia chamado e toast exibido"
+          ],
+          "assertions": [
+            "ipc.pausarTransferencia chamado com String(item.id)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-27",
+      "label": "Cancelar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Cancelar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Cancelar uma transferência em andamento ou pausada.",
+        "preconditions": [
+          "Transferência possui item.id != null"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca cancelarTransferencia(String(item.id)), marca item cancelado no tracker e consulta estado.",
+        "stateChanges": [
+          "Transferência removida da fila ativa"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Transferência cancelada.",
+          "error": "Não foi possível cancelar esta transferência.",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Aborta upload/download no main process"
+        ],
+        "failureScenarios": [
+          "IPC retorna null"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Cancelar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".cancel-item-btn",
+          "recommendedAssertions": [
+            "cancelarTransferencia chamado e tracker.markCancelled executado"
+          ],
+          "requiredMocks": [
+            "window.api.cancelarTransferencia",
+            "window.api.estado"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão Cancelar na linha da transferência"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._cancelTransfer",
+          "type": "PRODUCTION",
+          "description": "Invoca cancelarTransferencia e _tracker.markCancelled(item.id)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._cancelTransfer",
+        "ipcChannel": "cancelarTransferencia"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-27-tc1",
+          "title": "Cancelar transferência individual via cancelarTransferencia",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Transferência ativa ou pausada com id"
+          ],
+          "steps": [
+            "Clicar em Cancelar na linha"
+          ],
+          "expectedResults": [
+            "cancelarTransferencia invocado e item removido da fila"
+          ],
+          "assertions": [
+            "ipc.cancelarTransferencia chamado com String(item.id)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-28",
+      "label": "Exibir pedaços em transferência",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Exibir pedaços em transferência",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Expandir ou recolher a lista detalhada de partes/chunks de uma transferência.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Alterna estado expandido da linha no Set _expandedIds, atualiza aria-expanded e visibilidade de .transfer-parts-panel.",
+        "stateChanges": [
+          "aria-expanded alterna true/false",
+          ".transfer-parts-panel alterna classe hidden"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Exibir pedaços em transferência",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".expand-chunks-btn",
+          "recommendedAssertions": [
+            "Painel de partes abre e fecha preservando estado entre ticks de 1s"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Exibir pedaços em transferência\" expande painel de pedaços da linha"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._toggleAccordion",
+          "type": "PRODUCTION",
+          "description": "Gerencia _expandedIds e alterna .transfer-parts-panel"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._toggleAccordion",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-28-tc1",
+          "title": "Expandir e recolher painel de partes da transferência",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela transferencias ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar no botão de expandir partes"
+          ],
+          "expectedResults": [
+            "Painel .transfer-parts-panel fica visível e aria-expanded=\"true\""
+          ],
+          "assertions": [
+            "_expandedIds contém a chave da transferência"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-29",
+      "label": "Pausar",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Pausar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Pausar uma transferência em andamento.",
+        "preconditions": [
+          "Transferência possui item.id != null"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca pausarTransferencia com String(item.id) e atualiza estado via _pollState().",
+        "stateChanges": [
+          "Item passa para estado pausado"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Transferência pausada.",
+          "error": "Não foi possível pausar esta transferência.",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC retorna null ou { ok: false }"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Pausar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".pause-item-btn",
+          "recommendedAssertions": [
+            "IPC pausarTransferencia chamado com o ID do item"
+          ],
+          "requiredMocks": [
+            "window.api.pausarTransferencia",
+            "window.api.estado"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Pausar\" na linha da transferência"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._togglePauseTransfer",
+          "type": "PRODUCTION",
+          "description": "Chama pausarTransferencia com String(item.id)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._togglePauseTransfer",
+        "ipcChannel": "pausarTransferencia"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-29-tc1",
+          "title": "Pausar transferência individual via pausarTransferencia",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Item com id válido na fila"
+          ],
+          "steps": [
+            "Clicar em Pausar na linha"
+          ],
+          "expectedResults": [
+            "pausarTransferencia chamado e toast exibido"
+          ],
+          "assertions": [
+            "ipc.pausarTransferencia chamado com String(item.id)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-30",
+      "label": "Cancelar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Cancelar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Cancelar uma transferência em andamento ou pausada.",
+        "preconditions": [
+          "Transferência possui item.id != null"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca cancelarTransferencia(String(item.id)), marca item cancelado no tracker e consulta estado.",
+        "stateChanges": [
+          "Transferência removida da fila ativa"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Transferência cancelada.",
+          "error": "Não foi possível cancelar esta transferência.",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Aborta upload/download no main process"
+        ],
+        "failureScenarios": [
+          "IPC retorna null"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Cancelar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".cancel-item-btn",
+          "recommendedAssertions": [
+            "cancelarTransferencia chamado e tracker.markCancelled executado"
+          ],
+          "requiredMocks": [
+            "window.api.cancelarTransferencia",
+            "window.api.estado"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão Cancelar na linha da transferência"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._cancelTransfer",
+          "type": "PRODUCTION",
+          "description": "Invoca cancelarTransferencia e _tracker.markCancelled(item.id)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._cancelTransfer",
+        "ipcChannel": "cancelarTransferencia"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-30-tc1",
+          "title": "Cancelar transferência individual via cancelarTransferencia",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Transferência ativa ou pausada com id"
+          ],
+          "steps": [
+            "Clicar em Cancelar na linha"
+          ],
+          "expectedResults": [
+            "cancelarTransferencia invocado e item removido da fila"
+          ],
+          "assertions": [
+            "ipc.cancelarTransferencia chamado com String(item.id)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-31",
+      "label": "Exibir pedaços pausados",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Exibir pedaços pausados",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Expandir ou recolher a lista detalhada de partes/chunks de uma transferência.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Alterna estado expandido da linha no Set _expandedIds, atualiza aria-expanded e visibilidade de .transfer-parts-panel.",
+        "stateChanges": [
+          "aria-expanded alterna true/false",
+          ".transfer-parts-panel alterna classe hidden"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Exibir pedaços pausados",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".expand-chunks-btn",
+          "recommendedAssertions": [
+            "Painel de partes abre e fecha preservando estado entre ticks de 1s"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Exibir pedaços pausados\" expande painel de pedaços da linha"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._toggleAccordion",
+          "type": "PRODUCTION",
+          "description": "Gerencia _expandedIds e alterna .transfer-parts-panel"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._toggleAccordion",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-31-tc1",
+          "title": "Expandir e recolher painel de partes da transferência",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela transferencias ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar no botão de expandir partes"
+          ],
+          "expectedResults": [
+            "Painel .transfer-parts-panel fica visível e aria-expanded=\"true\""
+          ],
+          "assertions": [
+            "_expandedIds contém a chave da transferência"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-32",
+      "label": "Retomar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Retomar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Retomar uma transferência pausada.",
+        "preconditions": [
+          "Transferência possui item.id != null"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca retomarTransferencia com String(item.id) e atualiza estado via _pollState().",
+        "stateChanges": [
+          "Item volta ao estado ativo"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Transferência retomada.",
+          "error": "Não foi possível retomar esta transferência.",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC retorna null ou { ok: false }"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Retomar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".pause-item-btn",
+          "recommendedAssertions": [
+            "IPC retomarTransferencia chamado com o ID do item"
+          ],
+          "requiredMocks": [
+            "window.api.retomarTransferencia",
+            "window.api.estado"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Retomar\" na linha da transferência"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._togglePauseTransfer",
+          "type": "PRODUCTION",
+          "description": "Chama retomarTransferencia com String(item.id)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._togglePauseTransfer",
+        "ipcChannel": "retomarTransferencia"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-32-tc1",
+          "title": "Retomar transferência individual via retomarTransferencia",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Item com id válido na fila"
+          ],
+          "steps": [
+            "Clicar em Retomar na linha"
+          ],
+          "expectedResults": [
+            "retomarTransferencia chamado e toast exibido"
+          ],
+          "assertions": [
+            "ipc.retomarTransferencia chamado com String(item.id)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-33",
+      "label": "Cancelar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Cancelar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Cancelar uma transferência em andamento ou pausada.",
+        "preconditions": [
+          "Transferência possui item.id != null"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Invoca cancelarTransferencia(String(item.id)), marca item cancelado no tracker e consulta estado.",
+        "stateChanges": [
+          "Transferência removida da fila ativa"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Transferência cancelada.",
+          "error": "Não foi possível cancelar esta transferência.",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Aborta upload/download no main process"
+        ],
+        "failureScenarios": [
+          "IPC retorna null"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Cancelar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".cancel-item-btn",
+          "recommendedAssertions": [
+            "cancelarTransferencia chamado e tracker.markCancelled executado"
+          ],
+          "requiredMocks": [
+            "window.api.cancelarTransferencia",
+            "window.api.estado"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão Cancelar na linha da transferência"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._cancelTransfer",
+          "type": "PRODUCTION",
+          "description": "Invoca cancelarTransferencia e _tracker.markCancelled(item.id)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._cancelTransfer",
+        "ipcChannel": "cancelarTransferencia"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-33-tc1",
+          "title": "Cancelar transferência individual via cancelarTransferencia",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Transferência ativa ou pausada com id"
+          ],
+          "steps": [
+            "Clicar em Cancelar na linha"
+          ],
+          "expectedResults": [
+            "cancelarTransferencia invocado e item removido da fila"
+          ],
+          "assertions": [
+            "ipc.cancelarTransferencia chamado com String(item.id)"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-34",
+      "label": "Exibir pedaços com falha",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Exibir pedaços com falha",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Expandir ou recolher a lista detalhada de partes/chunks de uma transferência.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Alterna estado expandido da linha no Set _expandedIds, atualiza aria-expanded e visibilidade de .transfer-parts-panel.",
+        "stateChanges": [
+          "aria-expanded alterna true/false",
+          ".transfer-parts-panel alterna classe hidden"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Exibir pedaços com falha",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".expand-chunks-btn",
+          "recommendedAssertions": [
+            "Painel de partes abre e fecha preservando estado entre ticks de 1s"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão \"Exibir pedaços com falha\" expande painel de pedaços da linha"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._toggleAccordion",
+          "type": "PRODUCTION",
+          "description": "Gerencia _expandedIds e alterna .transfer-parts-panel"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._toggleAccordion",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-34-tc1",
+          "title": "Expandir e recolher painel de partes da transferência",
+          "type": "unit",
+          "priority": "P1",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela transferencias ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Clicar no botão de expandir partes"
+          ],
+          "expectedResults": [
+            "Painel .transfer-parts-panel fica visível e aria-expanded=\"true\""
+          ],
+          "assertions": [
+            "_expandedIds contém a chave da transferência"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-35",
+      "label": "Reupar arquivo",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Reupar arquivo",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Reenviar transferência com falha (no protótipo: botão de linha \"Reupar arquivo\"; em produção: retentativa por parte).",
+        "preconditions": [
+          "Transferência ou parte em estado de erro"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "Exibe retentativa somente nas partes com erro e invoca retentarParteTransferencia com o identificador da transferência e índice da parte.",
+        "stateChanges": [
+          "Parte reenviada volta para fila/envio"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Parte X será reenviada.",
+          "error": "Não foi possível reenviar esta parte.",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Reupar arquivo",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": "[data-retry-part]",
+          "recommendedAssertions": [
+            "Somente parte em erro oferece retentativa",
+            "retentarParteTransferencia recebe item.id e partIndex"
+          ],
+          "requiredMocks": [
+            "window.api.retentarParteTransferencia"
+          ],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão .retry-item-btn (\"Reupar arquivo\") no cabeçalho da linha com erro"
+        },
+        {
+          "source": "renderer/modules/transfers-renderers.ts#buildSinglePartRow",
+          "type": "PRODUCTION",
+          "description": "Produção expõe apenas botão por parte [data-retry-part] (\"Retentar parte\")"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts#TransfersView._retryPart",
+          "type": "PRODUCTION",
+          "description": "Invoca retentarParteTransferencia(String(item.id), part.partIndex)"
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo oferece ação de linha inteira \"Reupar arquivo\", enquanto produção só oferece retentativa granular por parte (\"Retentar parte\")."
+      ],
+      "productionMapping": {
+        "module": "renderer/modules/transfers-view.ts",
+        "method": "TransfersView._retryPart",
+        "ipcChannel": "retentarParteTransferencia"
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-35-tc1",
+          "title": "Retentar parte com erro via retentarParteTransferencia",
+          "type": "integration",
+          "priority": "P1",
+          "preconditions": [
+            "Item com parte em status error"
+          ],
+          "steps": [
+            "Expandir partes e clicar em [data-retry-part]"
+          ],
+          "expectedResults": [
+            "retentarParteTransferencia chamado com item.id e partIndex"
+          ],
+          "assertions": [
+            "Toast de confirmação exibido"
+          ],
+          "automationStatus": "blocked",
+          "evidence": [
+            "renderer/modules/transfers-view.ts",
+            "renderer/modules/transfers-renderers.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A produção oferece retentativa por parte com erro via retentarParteTransferencia; não há retentativa genérica de arquivo inteiro na linha.",
+        "resolvedAt": "2026-12-20T02:00:02.521Z"
+      }
+    },
+    {
+      "id": "button-36",
+      "label": "Remover",
+      "tipo": "botão",
+      "papel": "destrutiva",
+      "acao": "Acionar Remover",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Registrar a ausência intencional de remoção unitária de erros históricos na interface de produção.",
+        "preconditions": [],
+        "trigger": {
+          "event": "click",
+          "keyboard": null,
+          "mouse": "Clique esquerdo no controle"
+        },
+        "expectedBehavior": "A ação de remoção individual não está disponível em produção; limpar histórico remove o histórico global e cancelar atua apenas em transferências ativas.",
+        "stateChanges": [
+          "Linha removida do DOM no protótipo"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "none",
+          "success": null,
+          "error": null,
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Remover",
+          "keyboardAccessible": true,
+          "focusBehavior": "Recebe foco via Tab e ativa com Enter/Espaço"
+        },
+        "testability": {
+          "automationId": ".transfer-row[data-status=\"error\"] button[title=\"Remover\"]",
+          "recommendedAssertions": [
+            "Verificar política de remoção de itens com erro"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "prototypes/transferencias/index.html",
+          "type": "PROTOTYPE",
+          "description": "Botão title=\"Remover\" na linha de erro"
+        },
+        {
+          "source": "renderer/modules/transfers-view.ts",
+          "type": "PRODUCTION",
+          "description": "TransfersView possui apenas _cancelTransfer (itens ativos) e _clearHistory (global)"
+        }
+      ],
+      "ambiguities": [
+        "Divergência protótipo vs produção: protótipo tem botão individual \"Remover\" na linha de erro; produção não implementa remoção unitária de item de erro persistido em errorHistory."
+      ],
+      "productionMapping": {
+        "status": "not-implemented",
+        "rationale": "A produção não oferece remoção individual de erro histórico; o histórico é limpo globalmente e itens ativos possuem cancelamento separado.",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "transferencias-button-36-tc1",
+          "title": "Confirmar ausência de remoção unitária de erro em produção",
+          "type": "unit",
+          "priority": "P2",
+          "preconditions": [
+            "Aplicação inicializada e estado de teste isolado.",
+            "Tela transferencias ativa.",
+            "Controle disponível no estado descrito pelo caso de teste."
+          ],
+          "steps": [
+            "Inspecionar buildActiveTransferRow para item com status error"
+          ],
+          "expectedResults": [
+            "Ação individual de remover erro histórico não implementada em produção"
+          ],
+          "assertions": [
+            "Apenas _clearHistory remove histórico"
+          ],
+          "automationStatus": "not-applicable",
+          "evidence": [
+            "renderer/modules/transfers-view.ts"
+          ]
+        }
+      ],
+      "resolution": {
+        "decision": "production-source-of-truth",
+        "rationale": "A remoção individual de erro histórico não existe em produção; o histórico é limpo globalmente e transferências ativas possuem cancelamento separado.",
+        "resolvedAt": "2026-12-20T02:00:02.521Z"
+      }
+    }
+  ]
+}

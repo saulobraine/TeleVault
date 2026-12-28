@@ -20,6 +20,7 @@ export async function decryptIndexPayloadWithRustRead(
   encryptedPayload: Buffer,
   decryptWithTypeScript: () => Promise<IndexJson>,
   loadRust: RustCoreLoader = loadRustCore,
+  warn?: (message: string) => void,
 ): Promise<IndexJson> {
   if (!isRustIndexReadEnabled()) return decryptWithTypeScript();
 
@@ -36,7 +37,7 @@ export async function decryptIndexPayloadWithRustRead(
     } catch {
       if (!warnedRustRead) {
         warnedRustRead = true;
-        console.warn('[TeleVault] Rust index read failed; using the TypeScript reader.');
+        warn?.('[TeleVault] Rust index read failed; using the TypeScript reader.');
       }
       return await decryptWithTypeScript();
     }
@@ -46,7 +47,7 @@ export async function decryptIndexPayloadWithRustRead(
     if (!areIndexJsonEquivalent(rustResult, typescriptResult)) {
       if (!warnedRustRead) {
         warnedRustRead = true;
-        console.warn('[TeleVault] Rust index read differs; using the TypeScript reader.');
+        warn?.('[TeleVault] Rust index read differs; using the TypeScript reader.');
       }
       return typescriptResult;
     }

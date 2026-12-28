@@ -200,12 +200,13 @@ test('sem allowPartRetryPark a falha aborta na hora como antes', async (t) => {
   await assert.rejects(uploadEncryptedParts(ctx, '/doc.bin', state, isCancelled), /boom-now/);
   assert.equal(attempts, 1);
 });
-test('falha ao salvar checkpoint aborta o PUT logo após a parte enviada (H5)', async (t) => {
+test('falha ao persistir a intenção de publicação impede SendMedia', async (t) => {
   const dir = tempDir(t);
   const checkpointAsFile = path.join(dir, 'checkpoint-as-file');
   fs.writeFileSync(checkpointAsFile, 'not-a-directory');
+  let attempts = 0;
   const storage = {
-    async uploadFile() { return { msgId: 42, size: 16 }; },
+    async uploadFile() { attempts++; return { msgId: 42, size: 16 }; },
     async deleteMessages() {},
   };
   const ctx = makeCtx(dir, storage);
@@ -213,6 +214,6 @@ test('falha ao salvar checkpoint aborta o PUT logo após a parte enviada (H5)', 
   const state = makeState(dir, 1);
   const isCancelled = makeCancelled();
   await assert.rejects(uploadEncryptedParts(ctx, '/doc.bin', state, isCancelled));
-  assert.equal(state.uploadedParts.length, 1, 'a parte ja enviada fica registrada em memoria, mas o envio para sem testemunha');
-  assert.equal(state.uploadedParts[0].msgId, 42);
+  assert.equal(attempts, 0, 'nenhum RPC de publicação pode ocorrer sem identidade durável');
+  assert.equal(state.uploadedParts.length, 0, 'nenhuma parte foi enviada sem testemunha persistida');
 });

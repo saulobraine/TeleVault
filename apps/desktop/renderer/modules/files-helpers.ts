@@ -106,6 +106,23 @@ namespace TeleVaultUI {
     }
     return items;
   }
+
+  /** Keeps only terminally failed uploads after a partially successful batch. */
+  export function retainFailedUploadItems(currentDir: string, pending: QueuedUploadItem[], failedPaths: string[]): QueuedUploadItem[] {
+    if (failedPaths.length === 0) return [...pending];
+    const failed = new Set(failedPaths);
+    const remaining: QueuedUploadItem[] = [];
+    for (const entry of pending) {
+      if (entry.isFolder && entry.files?.length) {
+        const files = entry.files.filter((file) => failed.has(buildUploadRemoteTarget(currentDir, file.relativePath)));
+        if (files.length > 0) remaining.push({ ...entry, files, itemCount: `${files.length} ${files.length === 1 ? 'item' : 'itens'}` });
+        continue;
+      }
+      const remotePath = buildUploadRemoteTarget(currentDir, entry.relativePath || entry.name);
+      if (failed.has(remotePath)) remaining.push(entry);
+    }
+    return remaining;
+  }
   export type FileSyncOverlayKind = 'error' | 'pending';
 
   export interface FileSyncOverlay {

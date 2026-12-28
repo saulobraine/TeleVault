@@ -14,7 +14,8 @@ object DemoFileActions {
 
     fun writeDemoFile(context: Context, name: String, mimeType: String?): File {
         val dir = File(context.cacheDir, "demo-files").apply { mkdirs() }
-        val safeName = name.ifBlank { "arquivo-demo" }
+        // B1: o nome chega de deep link/item e não pode escapar do cache.
+        val safeName = SafeName.sanitize(name)
         val file = File(dir, safeName)
         if (!file.exists()) {
             file.writeBytes(demoBytes(safeName, mimeType))

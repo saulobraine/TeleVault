@@ -173,3 +173,18 @@ test('native Telegram adapter serializes uploads that share the same checkpoint 
     assert.equal(calls.enqueue.length, 2);
   });
 });
+
+test('native Telegram adapter fails closed when partCheckpointKeyProvider is active', async () => {
+  await withNativeExecutorFixture(async ({ storage, owner, localPath, size, calls }) => {
+    storage._partCheckpointStore.keyProvider = {
+      async resolveKey() {
+        return { kid: 'cp-hmac-v2', key: Buffer.alloc(32, 0x5a) };
+      },
+    };
+    const result = await uploadViaNativeExecutor(storage, localPath, size, 'native-large.bin', '', null, owner);
+    assert.equal(result, null);
+    assert.equal(calls.enqueue.length, 0);
+    assert.equal(calls.parts.length, 0);
+    assert.equal(calls.media, 0);
+  });
+});

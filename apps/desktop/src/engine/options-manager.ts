@@ -5,6 +5,7 @@ import fs = require('node:fs');
 import fsp = require('node:fs/promises');
 import path = require('node:path');
 import {
+  DEFAULT_TUNING,
   clampTransfers,
   clampLogicalPartMib,
   resolveTuning,
@@ -160,6 +161,19 @@ export class OptionsManager {
   }
 
   _resolveConfigTuning(cfg: EngineConfig): Tuning {
+    const stored = cfg.tuning && typeof cfg.tuning === 'object' ? cfg.tuning : {};
+    // v1 defaults (0.5 / 10) accelerated back to the flood-producing rate too quickly.
+    // Migrate only that exact legacy default pair; preserve deliberate custom values.
+    if (cfg.uploadRecoveryPolicyVersion !== 2 && stored.decayFactor === 0.5 && stored.decayEvery === 10) {
+      cfg.tuning = {
+        ...stored,
+        decayFactor: DEFAULT_TUNING.decayFactor,
+        decayEvery: DEFAULT_TUNING.decayEvery,
+      };
+      cfg.uploadRecoveryPolicyVersion = 2;
+      this.deps.saveConfig(cfg);
+      this.deps.log('[tuning] política de recuperação de FLOOD_WAIT migrada para v2 (0.9 / 24).');
+    }
     const base = cfg.tuning && typeof cfg.tuning === 'object' ? cfg.tuning : {};
     const merged: Record<string, unknown> = { ...base };
     if (cfg.partSizeMib !== undefined) merged.logicalPartMib = cfg.partSizeMib;

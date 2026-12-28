@@ -103,7 +103,20 @@ test('T2: download lento legitimo dentro do cap completa intacto (cap nao dispar
   }
   // Cap default (fórmula): 1MiB a 512KiB/s = 2s + 5min graça >> ~5.8s do teste.
   const { server, port, logs, completed, untrackIds } = await setup(t, () => slow());
-  const r = await getAll(port, '/part.bin');
+  const warnings = [];
+  const onWarning = (warning) => warnings.push(warning);
+  process.on('warning', onWarning);
+  let r;
+  try {
+    r = await getAll(port, '/part.bin');
+  } finally {
+    process.off('warning', onWarning);
+  }
+  assert.equal(
+    warnings.some((warning) => warning.name === 'MaxListenersExceededWarning' && /close listeners/.test(warning.message)),
+    false,
+    'backpressure remove listeners de close apos cada drain',
+  );
   assert.equal(r.kind, 'end', 'completa');
   assert.equal(r.status, 200);
   assert.equal(r.bytes.length, SIZE, 'todos os bytes');

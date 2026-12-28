@@ -42,12 +42,14 @@ export interface EngineConfig {
   vault?: VaultMeta | null;
   masterKey?: unknown;
   syncRootPath?: string;
-  /** Logical part size in MiB (1..2048). Each part is one Telegram message. */
+  /** Logical part size in MiB (1..1999), with AES-GCM overhead under 4000 MTProto parts. */
   partSizeMib?: number;
   /** Aggregate upload rate limit in KiB/s (0 = unlimited). */
   uploadLimitKibPerSec?: number;
   /** Aggregate download rate limit in KiB/s (0 = unlimited). */
   downloadLimitKibPerSec?: number;
+  /** Version of the persisted adaptive upload recovery policy migration. */
+  uploadRecoveryPolicyVersion?: number;
   /** Persisted Telegram & upload tuning overrides. */
   tuning?: Record<string, unknown>;
   /** Legacy list of accelerator bot tokens. */
@@ -66,6 +68,28 @@ export interface NvmeCacheFileEntry {
   inSync: boolean;
 }
 
+/** Structured error returned by a context-menu operation. */
+export interface ContextActionError {
+  path?: string;
+  code?: string;
+  message: string;
+}
+
+/** Backward-compatible result contract shared by context action handlers. */
+export interface ContextActionResult {
+  ok: boolean;
+  accepted?: boolean;
+  action: string;
+  path: string;
+  itemType?: 'file' | 'dir';
+  processedCount?: number;
+  successCount?: number;
+  skippedCount?: number;
+  failedCount?: number;
+  errors?: Array<string | ContextActionError>;
+  operationId?: string;
+}
+
 /** Native Cloud Files runtime controller injected by the main process. */
 export interface NativeMountController {
   readonly running: boolean;
@@ -80,9 +104,13 @@ export interface NativeMountController {
     maxCacheBytes: number;
     hydratedCount: number;
     hydratedFiles: NvmeCacheFileEntry[];
+    skippedCount?: number;
+    statsComplete?: boolean;
   }>;
   clearCache?(): Promise<{ evictedCount: number; freedBytes: number; mode?: string }>;
-  performFileAction?(action: 'pin' | 'dehydrate' | 'syncFolder', relPath: string): Promise<{ ok: boolean; action: string; path: string }>;
+  performFileAction?(action: 'pin' | 'dehydrate' | 'syncFolder', relPath: string): Promise<ContextActionResult & {
+    dehydratedCount?: number;
+  }>;
   status?(): { running?: boolean; pendingOps?: number };
 }
 
@@ -95,6 +123,7 @@ export interface EngineOptions {
   log?: (line: string) => void;
   onState?: (state: unknown) => void;
   canRememberKey?: boolean;
+  safeStorageProvider?: () => import('./part-checkpoint-wiring').CheckpointSafeStorage | null;
   getWindowMaximized?: () => boolean;
   onIntegrityEvent?: ((result: IntegrityResult) => void) | null;
   appVersion?: string;

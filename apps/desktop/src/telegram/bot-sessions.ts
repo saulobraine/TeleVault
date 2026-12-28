@@ -4,16 +4,27 @@
 
 import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions';
+import { sendFileWithRandomId } from './send-media';
 import bigInt = require('big-integer');
 import type { Tuning } from '../tuning';
 import type { TgClient, TgMessage, TgUser } from './protocol';
 import { MediaDcConnectionPool } from './media-dc-pool';
 import type { ByteTokenBucket } from '../byte-token-bucket';
 import brand = require('../brand');
+import {
+  isAbortError,
+  isCancelledNow,
+  isRecoverableWaitError,
+  raceCancel,
+  raceTimeout,
+  type CancellationCheck,
+} from '../cancel';
 
 export type BotTgClient = Pick<TgClient, 'disconnect' | 'getSender' | 'sendFile' | 'invoke'> & {
   session?: { dcId?: number; save?: () => string };
   getInputEntity?: (entity: unknown) => Promise<unknown>;
+  uploadFile: (opts: Record<string, unknown>) => Promise<unknown>;
+  getResponseMessage: (request: unknown, result: unknown, peer: unknown) => Promise<TgMessage>;
 };
 
 export interface BotSessionClient {
@@ -87,8 +98,18 @@ function adaptBotClient(raw: TelegramClient): BotTgClient {
     disconnect: () => raw.disconnect(),
     getInputEntity: (e: unknown) => raw.getInputEntity(e as never),
     invoke: (req: unknown) => raw.invoke(req as Parameters<TelegramClient['invoke']>[0]),
-    sendFile: async (peer: unknown, opts: Record<string, unknown>) => toTgMessage(await raw.sendFile(peer as never, opts as never)),
+    sendFile: async (peer: unknown, opts: Record<string, unknown>) => {
+      const randomId = opts.randomId;
+      if (typeof randomId === 'string') {
+        const sendOptions = { ...opts };
+        delete sendOptions.randomId;
+        return toTgMessage(await sendFileWithRandomId(raw, peer, sendOptions, randomId));
+      }
+      return toTgMessage(await raw.sendFile(peer as never, opts as never));
+    },
     getSender: (dcId?: number) => raw.getSender(dcId as number) as Promise<ReturnType<TgClient['getSender']> extends Promise<infer R> ? R : never>,
+    uploadFile: (opts: Record<string, unknown>) => raw.uploadFile(opts as never),
+    getResponseMessage: async (request: unknown, result: unknown, peer: unknown) => toTgMessage(await raw._getResponseMessage(request as never, result as never, peer as never) as Api.Message),
   };
 }
 
@@ -153,12 +174,17 @@ export class BotSessionManager {
     this._log(`Bot ${name} precisa ser administrador do canal privado (${reason}). Desabilitado nesta sessão.`);
   }
 
-  async getOrCreateSession(bot: { id: string; name: string; token: string }): Promise<BotSessionClient> {
+  async getOrCreateSession(
+    bot: { id: string; name: string; token: string },
+    isCancelled?: CancellationCheck,
+    timeoutMs?: number,
+  ): Promise<BotSessionClient> {
     const existing = this._sessions.get(bot.token);
-    if (existing) return existing;
+    if (existing) return this._awaitSession(existing, isCancelled, timeoutMs);
 
     const factory = this._opts.createSession ?? defaultCreateBotSession;
-    const pending = factory(bot.token, {
+    let pending: Promise<BotSessionClient>;
+    pending = factory(bot.token, {
       apiId: this._opts.apiId,
       apiHash: this._opts.apiHash,
       tuning: this._opts.getTuning(),
@@ -166,10 +192,17 @@ export class BotSessionManager {
       uploadByteBucket: this._opts.uploadByteBucket,
     }).then((res) => {
       const entry: BotSessionClient = { client: res.client, pool: res.pool, peerCache: new Map() };
+      if (this._sessions.get(bot.token) !== pending) {
+        // Session was invalidated or timed out while being created: drop it.
+        void Promise.resolve(res.client.disconnect?.()).catch(() => {});
+        return entry;
+      }
       this._resolved.set(bot.token, entry);
       return entry;
     }).catch((err) => {
-      this._sessions.delete(bot.token);
+      const stillCurrent = this._sessions.get(bot.token) === pending;
+      if (stillCurrent) this._sessions.delete(bot.token);
+      if (isAbortError(err) || !stillCurrent) throw err;
       const reason = (err as { errorMessage?: string; message?: string })?.errorMessage
         || (err instanceof Error ? err.message : String(err));
       this.disableBot(bot.id, bot.name, reason);
@@ -177,10 +210,41 @@ export class BotSessionManager {
     });
 
     this._sessions.set(bot.token, pending);
-    return pending;
+    try {
+      return await this._awaitSession(pending, isCancelled, timeoutMs);
+    } catch (err) {
+      if (!isRecoverableWaitError(err)) throw err;
+      if (this._sessions.get(bot.token) === pending) this._sessions.delete(bot.token);
+      throw err;
+    }
   }
 
-  async resolvePeerForBot(session: BotSessionClient, primaryPeer: unknown): Promise<unknown> {
+  /**
+   * Drops a cached bot session after a transport timeout and disposes its
+   * client so the next getOrCreateSession reconnects with a fresh MTProto sender.
+   */
+  async invalidateSession(token: string, isCancelled?: CancellationCheck, timeoutMs?: number): Promise<void> {
+    const resolved = this._resolved.get(token);
+    this._sessions.delete(token);
+    this._resolved.delete(token);
+    if (!resolved) return;
+    try {
+      await raceCancel(
+        raceTimeout(Promise.resolve().then(() => resolved.client.disconnect()), timeoutMs ?? 0, 'desconectar sessao do bot'),
+        isCancelled,
+      );
+    } catch (err) {
+      // Disposing a dead bot client is best-effort; cancellation still propagates.
+      if (isAbortError(err)) throw err;
+    }
+  }
+
+  async resolvePeerForBot(
+    session: BotSessionClient,
+    primaryPeer: unknown,
+    isCancelled?: CancellationCheck,
+    timeoutMs?: number,
+  ): Promise<unknown> {
     if (!primaryPeer) return primaryPeer;
     const key = peerCacheKey(primaryPeer);
     const cached = session.peerCache.get(key);
@@ -189,6 +253,8 @@ export class BotSessionManager {
     const channelId = extractChannelId(primaryPeer);
     if (!channelId) return primaryPeer;
 
+    const bounded = <T>(promise: Promise<T>, label: string): Promise<T> =>
+      raceCancel(raceTimeout(promise, timeoutMs ?? 0, label), isCancelled);
     const client = session.client as TgClient & {
       getInputEntity?: (entity: unknown) => Promise<unknown>;
       invoke?: (req: unknown) => Promise<{ chats?: unknown[] }>;
@@ -197,42 +263,61 @@ export class BotSessionManager {
       const targets: unknown[] = [`-100${channelId}`, new Api.PeerChannel({ channelId: bigInt(channelId) })];
       for (const target of targets) {
         try {
-          const entity = await client.getInputEntity(target);
+          const entity = await bounded(client.getInputEntity(target), 'resolver entidade do bot');
           const built = buildBotInputPeer(entity, channelId);
           if (built) {
             session.peerCache.set(key, built);
             return built;
           }
-        } catch {
-          // Try next lookup path
+        } catch (err) {
+          this._rethrowIfInterrupted(err, isCancelled);
         }
       }
     }
     if (typeof client.invoke === 'function') {
       try {
-        const diff = (await client.invoke(new Api.updates.GetDifference({ pts: 1, date: 1, qts: 0 }))) as { chats?: unknown[] } | null;
+        const diff = (await bounded(
+          client.invoke(new Api.updates.GetDifference({ pts: 1, date: 1, qts: 0 })) as Promise<{ chats?: unknown[] } | null>,
+          'resolver peer do bot (difference)',
+        )) as { chats?: unknown[] } | null;
         const fromDiff = findMatchingBotPeer(diff?.chats, channelId);
         if (fromDiff) {
           session.peerCache.set(key, fromDiff);
           return fromDiff;
         }
-      } catch {
-        // Fallback to channels.GetChannels below
+      } catch (err) {
+        this._rethrowIfInterrupted(err, isCancelled);
       }
       try {
-        const res = (await client.invoke(new Api.channels.GetChannels({
-          id: [new Api.InputChannel({ channelId: bigInt(channelId), accessHash: bigInt(0) })],
-        }))) as { chats?: unknown[] } | null;
+        const res = (await bounded(
+          client.invoke(new Api.channels.GetChannels({
+            id: [new Api.InputChannel({ channelId: bigInt(channelId), accessHash: bigInt(0) })],
+          })) as Promise<{ chats?: unknown[] } | null>,
+          'resolver peer do bot (channels)',
+        )) as { chats?: unknown[] } | null;
         const fromChannels = findMatchingBotPeer(res?.chats, channelId);
         if (fromChannels) {
           session.peerCache.set(key, fromChannels);
           return fromChannels;
         }
-      } catch {
-        // Fallback to primaryPeer below
+      } catch (err) {
+        this._rethrowIfInterrupted(err, isCancelled);
       }
     }
     return primaryPeer;
+  }
+
+  private _awaitSession(
+    pending: Promise<BotSessionClient>,
+    isCancelled?: CancellationCheck,
+    timeoutMs?: number,
+  ): Promise<BotSessionClient> {
+    const bounded = raceTimeout(pending, timeoutMs ?? 0, 'criar sessao do bot');
+    return raceCancel(bounded, isCancelled);
+  }
+
+  private _rethrowIfInterrupted(error: unknown, isCancelled?: CancellationCheck): void {
+    if (isRecoverableWaitError(error) || isCancelledNow(isCancelled)) throw error;
   }
 
   async disposeAll(): Promise<void> {

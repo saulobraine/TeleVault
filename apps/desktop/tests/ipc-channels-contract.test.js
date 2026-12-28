@@ -189,6 +189,7 @@ const NOT_INVOKE_CHANNELS = new Set([
   'aoIntegridade',
   'aoMudarEstado',
   'aoAvisoPerfilAntigo',
+  'aoAbrirArquivoNoTeleVault',
 ]);
 
 // No known gaps: retentarParteTransferencia já existe nos 3 lados (preload

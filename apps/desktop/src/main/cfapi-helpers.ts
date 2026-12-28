@@ -139,9 +139,17 @@ export async function collectEvictableEntries(
   }) as {
     totalAllocatedBytes?: number;
     hydratedFiles?: DiskAllocationStat[];
+    skippedCount?: number;
   } | null;
   const stats = Array.isArray(res?.hydratedFiles) ? res.hydratedFiles : [];
+  const rawSkippedCount = res?.skippedCount;
+  const hasValidSkippedCount = typeof rawSkippedCount === 'number'
+    && Number.isSafeInteger(rawSkippedCount)
+    && rawSkippedCount >= 0;
+  const skippedCount = hasValidSkippedCount ? rawSkippedCount : 0;
   if (!res) log?.('[cache] sem resposta de getDiskAllocationStats; cota não avaliada.');
+  else if (!hasValidSkippedCount) log?.(`[cache] completude do inventário desconhecida: skippedCount ausente ou inválido; ${stats.length} arquivo(s) hidratado(s) reportado(s).`);
+  else if (skippedCount > 0) log?.(`[cache] inventário parcial: ${skippedCount} reparse point(s) ignorado(s); ${stats.length} arquivo(s) hidratado(s) reportado(s).`);
   else log?.(`[cache] ${stats.length} arquivo(s) hidratado(s) reportado(s) pelo sidecar.`);
   return stats.map((stat) => {
     const entry = journal.get(stat.path);
@@ -312,22 +320,42 @@ export async function getSidecarCacheStats(
   maxCacheBytes: number;
   hydratedCount: number;
   hydratedFiles: Array<{ path: string; allocatedBytes: number; lastAccessMs: number; pinState: string; inSync: boolean }>;
+  skippedCount: number;
+  statsComplete: boolean;
 }> {
   const maxCacheBytes = Math.max(1, Number(cacheSizeGB) || 10) * 1024 * 1024 * 1024;
   if (!send) {
-    return { mode: 'cfapi', totalAllocatedBytes: 0, maxCacheBytes, hydratedCount: 0, hydratedFiles: [] };
+    return { mode: 'cfapi', totalAllocatedBytes: 0, maxCacheBytes, hydratedCount: 0, hydratedFiles: [], skippedCount: 0, statsComplete: false };
   }
   const res = await send({ action: 'getDiskAllocationStats', path: syncRootPath }).catch(() => null) as {
     totalAllocatedBytes?: number;
     hydratedFiles?: Array<{ path: string; allocatedBytes: number; lastAccessMs: number; pinState: string; inSync: boolean }>;
+    skippedCount?: number;
   } | null;
   const hydratedFiles = Array.isArray(res?.hydratedFiles) ? res.hydratedFiles : [];
+  const rawSkippedCount = res?.skippedCount;
+  const hasValidSkippedCount = typeof rawSkippedCount === 'number'
+    && Number.isSafeInteger(rawSkippedCount)
+    && rawSkippedCount >= 0;
+  const skippedCount = hasValidSkippedCount ? rawSkippedCount : 0;
+  const rawAllocatedBytes = res?.totalAllocatedBytes;
+  const hasValidAllocatedBytes = typeof rawAllocatedBytes === 'number'
+    && Number.isFinite(rawAllocatedBytes)
+    && rawAllocatedBytes >= 0;
   return {
     mode: 'cfapi',
-    totalAllocatedBytes: Number(res?.totalAllocatedBytes) || 0,
+    totalAllocatedBytes: hasValidAllocatedBytes ? rawAllocatedBytes : 0,
     maxCacheBytes,
     hydratedCount: hydratedFiles.length,
     hydratedFiles,
+    skippedCount,
+    statsComplete: Boolean(
+      res
+      && Array.isArray(res.hydratedFiles)
+      && hasValidAllocatedBytes
+      && hasValidSkippedCount
+      && skippedCount === 0,
+    ),
   };
 }
 

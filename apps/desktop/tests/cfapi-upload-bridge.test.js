@@ -15,6 +15,13 @@ const path = require('node:path');
 
 const {
   CfApiRemoteBridge,
+  IDLE_TIMEOUT_MS,
+  IDLE_TIMEOUT_SMALL_BYTES,
+  IDLE_TIMEOUT_LARGE_BYTES,
+  IDLE_TIMEOUT_SMALL_MS,
+  IDLE_TIMEOUT_MEDIUM_MS,
+  IDLE_TIMEOUT_LARGE_MS,
+  resolveIdleTimeoutMs,
   toRemotePath,
   encodeRemotePath,
 } = require('../src/cfapi/upload-bridge');
@@ -385,4 +392,18 @@ test('upload-bridge envia o mtime do arquivo-fonte no header X-TeleVault-Source-
     await srv.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('resolveIdleTimeoutMs: escala por faixa de tamanho e respeita override explícito', () => {
+  assert.equal(resolveIdleTimeoutMs(undefined, undefined), IDLE_TIMEOUT_MS);
+  assert.equal(resolveIdleTimeoutMs(undefined, 0), IDLE_TIMEOUT_MS);
+  assert.equal(resolveIdleTimeoutMs(undefined, 1024), IDLE_TIMEOUT_SMALL_MS);
+  assert.equal(resolveIdleTimeoutMs(undefined, IDLE_TIMEOUT_SMALL_BYTES - 1), IDLE_TIMEOUT_SMALL_MS);
+  assert.equal(resolveIdleTimeoutMs(undefined, IDLE_TIMEOUT_SMALL_BYTES), IDLE_TIMEOUT_MEDIUM_MS);
+  assert.equal(resolveIdleTimeoutMs(undefined, IDLE_TIMEOUT_LARGE_BYTES - 1), IDLE_TIMEOUT_MEDIUM_MS);
+  assert.equal(resolveIdleTimeoutMs(undefined, IDLE_TIMEOUT_LARGE_BYTES), IDLE_TIMEOUT_LARGE_MS);
+  assert.equal(resolveIdleTimeoutMs(undefined, IDLE_TIMEOUT_LARGE_BYTES * 2), IDLE_TIMEOUT_LARGE_MS);
+  assert.equal(resolveIdleTimeoutMs(45_000, IDLE_TIMEOUT_LARGE_BYTES * 2), 45_000);
+  assert.equal(resolveIdleTimeoutMs(0, IDLE_TIMEOUT_LARGE_BYTES), IDLE_TIMEOUT_LARGE_MS);
+  assert.equal(resolveIdleTimeoutMs(Number.NaN, IDLE_TIMEOUT_SMALL_BYTES), IDLE_TIMEOUT_MEDIUM_MS);
 });

@@ -7,9 +7,9 @@ const path = require('node:path');
 
 const { OptionsManager } = require('../src/engine/options-manager');
 
-function createManager(status = 'conectado') {
+function createManager(status = 'conectado', initialConfig = { autoMount: false, receberPreRelease: false, atualizacaoAutomatica: true }) {
   const calls = { receberPreRelease: [], atualizacaoAutomatica: [], startServer: 0, mount: 0, saved: 0 };
-  let cfg = { autoMount: false, receberPreRelease: false, atualizacaoAutomatica: true };
+  let cfg = { ...initialConfig };
   const manager = new OptionsManager({
     dataDir: path.join(tmpdir(), 'tv-options-manager-test'),
     getConfig: () => cfg,
@@ -29,7 +29,7 @@ function createManager(status = 'conectado') {
     emit: () => {},
     log: () => {},
   });
-  return { manager, calls };
+  return { manager, calls, getConfig: () => cfg };
 }
 
 test('OptionsManager só reaplica toggles de canal quando o valor realmente muda', async () => {
@@ -64,4 +64,34 @@ test('OptionsManager não monta ao ligar autoMount fora do estado conectado', as
   await manager.apply({ autoMount: true });
   assert.equal(calls.startServer, 0);
   assert.equal(calls.mount, 0);
+});
+
+
+test('OptionsManager migra somente os defaults antigos de recuperação e preserva transferências escolhidas', () => {
+  const { manager, calls, getConfig } = createManager('conectado', {
+    autoMount: false, receberPreRelease: false, atualizacaoAutomatica: true,
+    transfersSimultaneas: 20,
+    tuning: { transfers: 20, uploadLanes: 2, decayFactor: 0.5, decayEvery: 10 },
+  });
+  const options = manager.read();
+  assert.equal(options.tuning.decayFactor, 0.9);
+  assert.equal(options.tuning.decayEvery, 24);
+  assert.equal(options.transfersSimultaneas, 20);
+  assert.equal(getConfig().uploadRecoveryPolicyVersion, 2);
+  assert.equal(getConfig().tuning.adaptiveRecoveryVersion, undefined);
+  assert.equal(calls.saved, 1);
+  manager.read();
+  assert.equal(calls.saved, 1, 'migração é idempotente');
+});
+
+test('OptionsManager preserva parâmetros de recuperação personalizados', () => {
+  const { manager, calls, getConfig } = createManager('conectado', {
+    autoMount: false, receberPreRelease: false, atualizacaoAutomatica: true,
+    tuning: { decayFactor: 0.65, decayEvery: 18 },
+  });
+  const options = manager.read();
+  assert.equal(options.tuning.decayFactor, 0.65);
+  assert.equal(options.tuning.decayEvery, 18);
+  assert.equal(getConfig().uploadRecoveryPolicyVersion, undefined);
+  assert.equal(calls.saved, 0);
 });

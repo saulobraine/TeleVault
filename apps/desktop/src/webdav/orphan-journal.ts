@@ -69,7 +69,11 @@ function serializeJournalPart(part: IndexPart): IndexPart {
 export interface OrphanJournalLockOptions {
   readonly lockTimeoutMs?: number;
   readonly lockStaleMs?: number;
+  /** Journal file name inside journalDir (default 'orphan-deletes.json'). */
+  readonly fileName?: string;
 }
+
+export const ORPHAN_JOURNAL_FILE = 'orphan-deletes.json';
 
 /** Append/discard journal: orphan parts awaiting deletion survive restarts until a sweep confirms them gone. */
 export class OrphanDeleteJournal {
@@ -82,8 +86,11 @@ export class OrphanDeleteJournal {
 
   constructor(journalDir: string, log?: ((...args: unknown[]) => void) | null, lockOptions?: OrphanJournalLockOptions) {
     this.journalDir = journalDir;
-    this.filePath = path.join(journalDir, 'orphan-deletes.json');
-    this.shadowFilePath = path.join(journalDir, 'orphan-deletes.json.shadow');
+    this.filePath = path.join(journalDir, lockOptions?.fileName ?? ORPHAN_JOURNAL_FILE);
+    // A sombra deriva do proprio filePath: dois journals no mesmo diretorio
+    // (comum e pendencia de publicacao) nao podem escrever/apagar a sombra um
+    // do outro nem misturar partes na recuperacao de corrupcao.
+    this.shadowFilePath = `${this.filePath}.shadow`;
     this.corruptionLog = log ?? null;
     this._lockTimeoutMs = lockOptions?.lockTimeoutMs ?? JOURNAL_LOCK_TIMEOUT_MS;
     this._lockStaleMs = lockOptions?.lockStaleMs ?? JOURNAL_LOCK_STALE_MS;
@@ -184,7 +191,9 @@ export class OrphanDeleteJournal {
   }
 
   private _isJournalTmpName(name: string): boolean {
-    return name.startsWith('orphan-deletes.json') && name.endsWith('.tmp');
+    // Prefixo pelo basename do PROPRIO journal: senao os .tmp do journal de
+    // pendencia nunca sao varridos (a varredura roda por instancia).
+    return name.startsWith(path.basename(this.filePath)) && name.endsWith('.tmp');
   }
 
   private async _removeJournalTmp(name: string): Promise<number> {

@@ -31,6 +31,7 @@ export async function validateRustIndexEncryptionShadow(
   jsonText: string,
   typescriptPayload: Buffer,
   decryptWithTypeScript: (payload: Buffer) => Promise<unknown>,
+  warn?: (message: string) => void,
 ): Promise<void> {
   if (!isRustIndexShadowEnabled()) return;
 
@@ -54,7 +55,7 @@ export async function validateRustIndexEncryptionShadow(
   } catch {
     if (!warnedEncrypt) {
       warnedEncrypt = true;
-      console.warn('[TeleVault] Rust index shadow parity check failed during encryption.');
+      warn?.('[TeleVault] Rust index shadow parity check failed during encryption.');
     }
   } finally {
     key.fill(0);
@@ -67,6 +68,7 @@ export async function validateRustIndexDecryptionShadow(
   masterKey: Buffer | Uint8Array,
   typescriptResult: unknown,
   encryptedPayload: Buffer,
+  warn?: (message: string) => void,
 ): Promise<void> {
   if (!isRustIndexShadowEnabled()) return;
 
@@ -82,7 +84,7 @@ export async function validateRustIndexDecryptionShadow(
   } catch {
     if (!warnedDecrypt) {
       warnedDecrypt = true;
-      console.warn('[TeleVault] Rust index shadow parity check failed during decryption.');
+      warn?.('[TeleVault] Rust index shadow parity check failed during decryption.');
     }
   } finally {
     key.fill(0);

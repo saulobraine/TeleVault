@@ -336,7 +336,16 @@ pub fn register_winrt_sync_root(config: &WinrtSyncRootConfig) -> Result<(), Stri
         &config.thumbnail_provider_clsid,
         &config.custom_state_handler_clsid,
     );
-    write_sync_root_shell_values(&shell_values)
+    if let Err(error) = write_sync_root_shell_values(&shell_values) {
+        let rollback = StorageProviderSyncRootManager::Unregister(&HSTRING::from(&sync_root_id));
+        return match rollback {
+            Ok(()) => Err(format!("{error}; WinRT SyncRoot registration rolled back")),
+            Err(rollback_error) => Err(format!(
+                "{error}; WinRT rollback also failed: {rollback_error}"
+            )),
+        };
+    }
+    Ok(())
 }
 
 /// Unregisters the TeleVault WinRT SyncRoot entry for the current user, if present.

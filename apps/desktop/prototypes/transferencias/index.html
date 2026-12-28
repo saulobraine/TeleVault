@@ -1,0 +1,745 @@
+<!DOCTYPE html><html class="dark" lang="pt-BR"><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0" name="viewport">
+<title>TeleVault v1.4.0 — Transferências</title>
+
+
+
+
+
+
+
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+      user-select: none;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0a0e15;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #262a32;
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #3b494c;
+    }
+  </style>
+<style id="local-tokens-and-fonts">
+
+@font-face {
+  font-family: "Inter";
+  src: url("../../renderer/fonts/inter-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../../renderer/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
+  --lowest: #0a0e15;
+  --base: #0f141b;
+  --low: #181c23;
+  --surface: #1c2027;
+  --high: #262a32;
+  --highest: #31353d;
+  --texto: #dfe2ed;
+  --suave: #bac9cd;
+  --outline: #859397;
+  --outline-var: #3b494c;
+  --outline-variant: #3b494c;
+  --ciano: #bff3ff;
+  --primary: #bff3ff;
+  --ciano-container: #22e1ff;
+  --primary-container: #22e1ff;
+  --on-ciano: #001f25;
+  --verde: #8fffb5;
+  --secondary: #8fffb5;
+  --verde-container: #07e987;
+  --secondary-container: #07e987;
+  --lavanda: #c9bfff;
+  --tertiary: #ede7ff;
+  --tertiary-container: #d0c7ff;
+  --amber: #ffd34d;
+  --erro: #ffb4ab;
+  --error: #ffb4ab;
+  --erro-container: #93000a;
+  --error-container: #93000a;
+}
+.ms-svg {
+  width: 1em;
+  height: 1em;
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+</style>
+<style id="compiled-tailwind">
+*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}[type='text'],input:where(:not([type])),[type='email'],[type='url'],[type='password'],[type='number'],[type='date'],[type='datetime-local'],[type='month'],[type='search'],[type='tel'],[type='time'],[type='week'],[multiple],textarea,select{-webkit-appearance:none;appearance:none;background-color:#fff;border-color:#6b7280;border-width:1px;border-radius:0px;padding-top:0.5rem;padding-right:0.75rem;padding-bottom:0.5rem;padding-left:0.75rem;font-size:1rem;line-height:1.5rem;--tw-shadow:0 0 #0000;}[type='text']:focus, input:where(:not([type])):focus, [type='email']:focus, [type='url']:focus, [type='password']:focus, [type='number']:focus, [type='date']:focus, [type='datetime-local']:focus, [type='month']:focus, [type='search']:focus, [type='tel']:focus, [type='time']:focus, [type='week']:focus, [multiple]:focus, textarea:focus, select:focus{outline:2px solid transparent;outline-offset:2px;--tw-ring-inset:var(--tw-empty,/*!*/ /*!*/);--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:#2563eb;--tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);--tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color);box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);border-color:#2563eb}input::placeholder,textarea::placeholder{color:#6b7280;opacity:1}::-webkit-datetime-edit-fields-wrapper{padding:0}::-webkit-date-and-time-value{min-height:1.5em;text-align:inherit}::-webkit-datetime-edit{display:inline-flex}::-webkit-datetime-edit,::-webkit-datetime-edit-year-field,::-webkit-datetime-edit-month-field,::-webkit-datetime-edit-day-field,::-webkit-datetime-edit-hour-field,::-webkit-datetime-edit-minute-field,::-webkit-datetime-edit-second-field,::-webkit-datetime-edit-millisecond-field,::-webkit-datetime-edit-meridiem-field{padding-top:0;padding-bottom:0}select{background-image:url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e");background-position:right 0.5rem center;background-repeat:no-repeat;background-size:1.5em 1.5em;padding-right:2.5rem;print-color-adjust:exact}[multiple],[size]:where(select:not([size="1"])){background-image:initial;background-position:initial;background-repeat:unset;background-size:initial;padding-right:0.75rem;print-color-adjust:unset}[type='checkbox'],[type='radio']{-webkit-appearance:none;appearance:none;padding:0;print-color-adjust:exact;display:inline-block;vertical-align:middle;background-origin:border-box;-webkit-user-select:none;user-select:none;flex-shrink:0;height:1rem;width:1rem;color:#2563eb;background-color:#fff;border-color:#6b7280;border-width:1px;--tw-shadow:0 0 #0000}[type='checkbox']{border-radius:0px}[type='radio']{border-radius:100%}[type='checkbox']:focus,[type='radio']:focus{outline:2px solid transparent;outline-offset:2px;--tw-ring-inset:var(--tw-empty,/*!*/ /*!*/);--tw-ring-offset-width:2px;--tw-ring-offset-color:#fff;--tw-ring-color:#2563eb;--tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);--tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color);box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow)}[type='checkbox']:checked,[type='radio']:checked{border-color:transparent;background-color:currentColor;background-size:100% 100%;background-position:center;background-repeat:no-repeat}[type='checkbox']:checked{background-image:url("data:image/svg+xml,%3csvg viewBox='0 0 16 16' fill='white' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M12.207 4.793a1 1 0 010 1.414l-5 5a1 1 0 01-1.414 0l-2-2a1 1 0 011.414-1.414L6.5 9.086l4.293-4.293a1 1 0 011.414 0z'/%3e%3c/svg%3e");}@media (forced-colors: active) {[type='checkbox']:checked{-webkit-appearance:auto;appearance:auto}}[type='radio']:checked{background-image:url("data:image/svg+xml,%3csvg viewBox='0 0 16 16' fill='white' xmlns='http://www.w3.org/2000/svg'%3e%3ccircle cx='8' cy='8' r='3'/%3e%3c/svg%3e");}@media (forced-colors: active) {[type='radio']:checked{-webkit-appearance:auto;appearance:auto}}[type='checkbox']:checked:hover,[type='checkbox']:checked:focus,[type='radio']:checked:hover,[type='radio']:checked:focus{border-color:transparent;background-color:currentColor}[type='checkbox']:indeterminate{background-image:url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 16 16'%3e%3cpath stroke='white' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M4 8h8'/%3e%3c/svg%3e");border-color:transparent;background-color:currentColor;background-size:100% 100%;background-position:center;background-repeat:no-repeat;}@media (forced-colors: active) {[type='checkbox']:indeterminate{-webkit-appearance:auto;appearance:auto}}[type='checkbox']:indeterminate:hover,[type='checkbox']:indeterminate:focus{border-color:transparent;background-color:currentColor}[type='file']{background:unset;border-color:inherit;border-width:0;border-radius:0;padding:0;font-size:unset;line-height:inherit}[type='file']:focus{outline:1px solid ButtonText;outline:1px auto -webkit-focus-ring-color}.absolute{position:absolute}.relative{position:relative}.right-0{right:0px}.top-full{top:100%}.-bottom-0\.5{bottom:-0.125rem}.-right-0\.5{right:-0.125rem}.bottom-full{bottom:100%}.left-0{left:0px}.left-2\.5{left:0.625rem}.top-1\/2{top:50%}.z-50{z-index:50}.z-40{z-index:40}.mx-space-xs{margin-left:0.25rem;margin-right:0.25rem}.my-0\.5{margin-top:0.125rem;margin-bottom:0.125rem}.mr-space-sm{margin-right:0.5rem}.mt-0\.5{margin-top:0.125rem}.mt-1\.5{margin-top:0.375rem}.mb-0\.5{margin-bottom:0.125rem}.mb-2{margin-bottom:0.5rem}.mt-1{margin-top:0.25rem}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-1\.5{height:0.375rem}.h-10{height:2.5rem}.h-2{height:0.5rem}.h-3{height:0.75rem}.h-8{height:2rem}.h-full{height:100%}.h-screen{height:100vh}.h-7{height:1.75rem}.h-9{height:2.25rem}.h-1{height:0.25rem}.h-6{height:1.5rem}.min-h-0{min-height:0px}.w-1\.5{width:0.375rem}.w-\[1px\]{width:1px}.w-\[360px\]{width:360px}.w-full{width:100%}.w-screen{width:100vw}.w-\[46px\]{width:46px}.w-2{width:0.5rem}.w-60{width:15rem}.w-7{width:1.75rem}.w-9{width:2.25rem}.min-w-0{min-width:0px}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.-translate-y-1\/2{--tw-translate-y:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}@keyframes pulse{50%{opacity:.5}}.animate-pulse{animation:pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite}.cursor-default{cursor:default}.cursor-pointer{cursor:pointer}.select-none{-webkit-user-select:none;user-select:none}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.items-baseline{align-items:baseline}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-space-sm{gap:0.5rem}.gap-space-xs{gap:0.25rem}.gap-0\.5{gap:0.125rem}.gap-1{gap:0.25rem}.gap-space-md{gap:0.75rem}.gap-4{gap:1rem}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.25rem * var(--tw-space-y-reverse))}.divide-y > :not([hidden]) ~ :not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.divide-outline-variant > :not([hidden]) ~ :not([hidden]){--tw-divide-opacity:1;border-color:rgb(59 73 76 / var(--tw-divide-opacity, 1))}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.whitespace-nowrap{white-space:nowrap}.rounded{border-radius:0.125rem}.rounded-full{border-radius:0.75rem}.rounded-lg{border-radius:0.25rem}.rounded-xl{border-radius:0.5rem}.rounded-md{border-radius:0.375rem}.border{border-width:1px}.border-b{border-bottom-width:1px}.border-l{border-left-width:1px}.border-r{border-right-width:1px}.border-t{border-top-width:1px}.border-l-2{border-left-width:2px}.border-outline-variant\/20{border-color:rgb(59 73 76 / 0.2)}.border-outline-variant\/30{border-color:rgb(59 73 76 / 0.3)}.border-outline-variant\/60{border-color:rgb(59 73 76 / 0.6)}.border-primary-container\/40{border-color:rgb(34 225 255 / 0.4)}.border-outline-variant\/15{border-color:rgb(59 73 76 / 0.15)}.border-outline-variant\/25{border-color:rgb(59 73 76 / 0.25)}.border-amber-400\/30{border-color:rgb(251 191 36 / 0.3)}.border-amber-400\/35{border-color:rgb(251 191 36 / 0.35)}.border-error\/40{border-color:rgb(255 180 171 / 0.4)}.border-error\/45{border-color:rgb(255 180 171 / 0.45)}.border-error\/50{border-color:rgb(255 180 171 / 0.5)}.border-outline-variant{--tw-border-opacity:1;border-color:rgb(59 73 76 / var(--tw-border-opacity, 1))}.border-outline-variant\/40{border-color:rgb(59 73 76 / 0.4)}.border-outline-variant\/50{border-color:rgb(59 73 76 / 0.5)}.border-primary-container\/30{border-color:rgb(34 225 255 / 0.3)}.border-primary-container\/35{border-color:rgb(34 225 255 / 0.35)}.border-secondary\/30{border-color:rgb(143 255 181 / 0.3)}.border-secondary\/35{border-color:rgb(143 255 181 / 0.35)}.border-l-amber-400{--tw-border-opacity:1;border-left-color:rgb(251 191 36 / var(--tw-border-opacity, 1))}.border-l-error{--tw-border-opacity:1;border-left-color:rgb(255 180 171 / var(--tw-border-opacity, 1))}.border-l-primary-container{--tw-border-opacity:1;border-left-color:rgb(34 225 255 / var(--tw-border-opacity, 1))}.border-l-secondary{--tw-border-opacity:1;border-left-color:rgb(143 255 181 / var(--tw-border-opacity, 1))}.bg-background{--tw-bg-opacity:1;background-color:rgb(15 20 27 / var(--tw-bg-opacity, 1))}.bg-primary-container{--tw-bg-opacity:1;background-color:rgb(34 225 255 / var(--tw-bg-opacity, 1))}.bg-primary-container\/15{background-color:rgb(34 225 255 / 0.15)}.bg-secondary{--tw-bg-opacity:1;background-color:rgb(143 255 181 / var(--tw-bg-opacity, 1))}.bg-secondary-container{--tw-bg-opacity:1;background-color:rgb(7 233 135 / var(--tw-bg-opacity, 1))}.bg-secondary-container\/10{background-color:rgb(7 233 135 / 0.1)}.bg-surface-container{--tw-bg-opacity:1;background-color:rgb(28 32 39 / var(--tw-bg-opacity, 1))}.bg-surface-container-high{--tw-bg-opacity:1;background-color:rgb(38 42 50 / var(--tw-bg-opacity, 1))}.bg-surface-container-highest{--tw-bg-opacity:1;background-color:rgb(49 53 61 / var(--tw-bg-opacity, 1))}.bg-surface-container-lowest\/90{background-color:rgb(10 14 21 / 0.9)}.bg-surface-container-low\/95{background-color:rgb(24 28 35 / 0.95)}.bg-surface-container-lowest\/80{background-color:rgb(10 14 21 / 0.8)}.bg-surface-container\/70{background-color:rgb(28 32 39 / 0.7)}.bg-amber-400{--tw-bg-opacity:1;background-color:rgb(251 191 36 / var(--tw-bg-opacity, 1))}.bg-amber-400\/15{background-color:rgb(251 191 36 / 0.15)}.bg-error{--tw-bg-opacity:1;background-color:rgb(255 180 171 / var(--tw-bg-opacity, 1))}.bg-error-container\/30{background-color:rgb(147 0 10 / 0.3)}.bg-error-container\/35{background-color:rgb(147 0 10 / 0.35)}.bg-error-container\/40{background-color:rgb(147 0 10 / 0.4)}.bg-secondary\/15{background-color:rgb(143 255 181 / 0.15)}.bg-surface{--tw-bg-opacity:1;background-color:rgb(15 20 27 / var(--tw-bg-opacity, 1))}.bg-surface-container-low{--tw-bg-opacity:1;background-color:rgb(24 28 35 / var(--tw-bg-opacity, 1))}.bg-surface-container-lowest{--tw-bg-opacity:1;background-color:rgb(10 14 21 / var(--tw-bg-opacity, 1))}.bg-gradient-to-r{background-image:linear-gradient(to right, var(--tw-gradient-stops))}.from-primary-container{--tw-gradient-from:#22e1ff var(--tw-gradient-from-position);--tw-gradient-to:rgb(34 225 255 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.to-secondary{--tw-gradient-to:#8fffb5 var(--tw-gradient-to-position)}.p-3\.5{padding:0.875rem}.p-1{padding:0.25rem}.p-1\.5{padding:0.375rem}.p-space-md{padding:0.75rem}.p-space-sm{padding:0.5rem}.p-2{padding:0.5rem}.p-4{padding:1rem}.p-6{padding:1.5rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-space-sm{padding-left:0.5rem;padding-right:0.5rem}.px-space-xs{padding-left:0.25rem;padding-right:0.25rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-space-md{padding-left:0.75rem;padding-right:0.75rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-space-sm{padding-top:0.5rem;padding-bottom:0.5rem}.py-space-xs{padding-top:0.25rem;padding-bottom:0.25rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-4{padding-left:1rem;padding-right:1rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.pb-2{padding-bottom:0.5rem}.pl-space-md{padding-left:0.75rem}.pr-0{padding-right:0px}.pt-1{padding-top:0.25rem}.pl-2{padding-left:0.5rem}.pt-space-md{padding-top:0.75rem}.pl-8{padding-left:2rem}.pr-3{padding-right:0.75rem}.pt-1\.5{padding-top:0.375rem}.pt-2{padding-top:0.5rem}.font-body-md{font-family:Inter}.font-body-sm{font-family:Inter}.font-label-sm{font-family:JetBrains Mono}.font-label-xs{font-family:JetBrains Mono}.font-headline-sm{font-family:Inter}.font-headline-lg{font-family:Inter}.font-headline-md{font-family:Inter}.font-label-md{font-family:JetBrains Mono}.text-\[10px\]{font-size:10px}.text-\[14px\]{font-size:14px}.text-\[15px\]{font-size:15px}.text-\[16px\]{font-size:16px}.text-\[18px\]{font-size:18px}.text-\[9px\]{font-size:9px}.text-body-md{font-size:13px;line-height:18px;letter-spacing:0em;font-weight:400}.text-body-sm{font-size:12px;line-height:16px;letter-spacing:0em;font-weight:400}.text-label-sm{font-size:11px;line-height:14px;letter-spacing:0.04em;font-weight:500}.text-label-xs{font-size:10px;line-height:12px;letter-spacing:0.05em;font-weight:500}.text-\[13px\]{font-size:13px}.text-\[20px\]{font-size:20px}.text-headline-sm{font-size:15px;line-height:20px;letter-spacing:-0.01em;font-weight:600}.text-\[12px\]{font-size:12px}.text-headline-lg{font-size:24px;line-height:32px;letter-spacing:-0.02em;font-weight:600}.text-headline-md{font-size:18px;line-height:24px;letter-spacing:-0.015em;font-weight:600}.text-label-md{font-size:12px;line-height:16px;letter-spacing:0.02em;font-weight:500}.font-medium{font-weight:500}.font-semibold{font-weight:600}.font-bold{font-weight:700}.uppercase{text-transform:uppercase}.leading-snug{line-height:1.375}.leading-tight{line-height:1.25}.leading-none{line-height:1}.tracking-wide{letter-spacing:0.025em}.tracking-wider{letter-spacing:0.05em}.text-on-background{--tw-text-opacity:1;color:rgb(223 226 237 / var(--tw-text-opacity, 1))}.text-on-primary-fixed{--tw-text-opacity:1;color:rgb(0 31 37 / var(--tw-text-opacity, 1))}.text-on-secondary-container{--tw-text-opacity:1;color:rgb(0 100 54 / var(--tw-text-opacity, 1))}.text-on-surface{--tw-text-opacity:1;color:rgb(223 226 237 / var(--tw-text-opacity, 1))}.text-on-surface-variant{--tw-text-opacity:1;color:rgb(186 201 205 / var(--tw-text-opacity, 1))}.text-outline{--tw-text-opacity:1;color:rgb(133 147 151 / var(--tw-text-opacity, 1))}.text-primary{--tw-text-opacity:1;color:rgb(191 243 255 / var(--tw-text-opacity, 1))}.text-primary-container{--tw-text-opacity:1;color:rgb(34 225 255 / var(--tw-text-opacity, 1))}.text-secondary{--tw-text-opacity:1;color:rgb(143 255 181 / var(--tw-text-opacity, 1))}.text-amber-400{--tw-text-opacity:1;color:rgb(251 191 36 / var(--tw-text-opacity, 1))}.text-error{--tw-text-opacity:1;color:rgb(255 180 171 / var(--tw-text-opacity, 1))}.text-amber-300{--tw-text-opacity:1;color:rgb(252 211 77 / var(--tw-text-opacity, 1))}.text-error\/85{color:rgb(255 180 171 / 0.85)}.text-error\/90{color:rgb(255 180 171 / 0.9)}.text-secondary\/80{color:rgb(143 255 181 / 0.8)}.opacity-40{opacity:0.4}.opacity-80{opacity:0.8}.shadow-\[0_0_8px_rgba\(143\2c 255\2c 181\2c 0\.8\)\]{--tw-shadow:0 0 8px rgba(143,255,181,0.8);--tw-shadow-colored:0 0 8px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_16px_40px_rgba\(0\2c 0\2c 0\2c 0\.8\)\]{--tw-shadow:0 16px 40px rgba(0,0,0,0.8);--tw-shadow-colored:0 16px 40px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_1px_8px_rgba\(0\2c 0\2c 0\2c 0\.04\)\]{--tw-shadow:0 1px 8px rgba(0,0,0,0.04);--tw-shadow-colored:0 1px 8px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_16px_-2px_rgba\(34\2c 225\2c 255\2c 0\.25\)\]{--tw-shadow:0 0 16px -2px rgba(34,225,255,0.25);--tw-shadow-colored:0 0 16px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_6px_rgba\(143\2c 255\2c 181\2c 0\.9\)\]{--tw-shadow:0 0 6px rgba(143,255,181,0.9);--tw-shadow-colored:0 0 6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_12px_32px_rgba\(0\2c 0\2c 0\2c 0\.65\)\]{--tw-shadow:0 12px 32px rgba(0,0,0,0.65);--tw-shadow-colored:0 12px 32px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[inset_2px_0_0_0_\#22e1ff\]{--tw-shadow:inset 2px 0 0 0 #22e1ff;--tw-shadow-colored:inset 2px 0 0 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_0_6px_rgba\(143\2c 255\2c 181\2c 0\.8\)\]{--tw-shadow:0 0 6px rgba(143,255,181,0.8);--tw-shadow-colored:0 0 6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.backdrop-blur-xl{--tw-backdrop-blur:blur(24px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.backdrop-blur-2xl{--tw-backdrop-blur:blur(40px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.backdrop-blur-md{--tw-backdrop-blur:blur(12px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-colors{transition-property:color, background-color, border-color, fill, stroke, -webkit-text-decoration-color;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, -webkit-text-decoration-color;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-transform{transition-property:transform;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-150{transition-duration:150ms}.duration-200{transition-duration:200ms}.duration-300{transition-duration:300ms}.placeholder\:text-outline::placeholder{--tw-text-opacity:1;color:rgb(133 147 151 / var(--tw-text-opacity, 1))}.hover\:border-primary-container\/40:hover{border-color:rgb(34 225 255 / 0.4)}.hover\:border-amber-400\/50:hover{border-color:rgb(251 191 36 / 0.5)}.hover\:border-error\/50:hover{border-color:rgb(255 180 171 / 0.5)}.hover\:border-primary-container\/50:hover{border-color:rgb(34 225 255 / 0.5)}.hover\:bg-primary-container\/25:hover{background-color:rgb(34 225 255 / 0.25)}.hover\:bg-surface-container-highest:hover{--tw-bg-opacity:1;background-color:rgb(49 53 61 / var(--tw-bg-opacity, 1))}.hover\:bg-surface-container-high:hover{--tw-bg-opacity:1;background-color:rgb(38 42 50 / var(--tw-bg-opacity, 1))}.hover\:bg-\[\#E81123\]:hover{--tw-bg-opacity:1;background-color:rgb(232 17 35 / var(--tw-bg-opacity, 1))}.hover\:bg-error-container\/30:hover{background-color:rgb(147 0 10 / 0.3)}.hover\:bg-surface-container:hover{--tw-bg-opacity:1;background-color:rgb(28 32 39 / var(--tw-bg-opacity, 1))}.hover\:bg-error-container:hover{--tw-bg-opacity:1;background-color:rgb(147 0 10 / var(--tw-bg-opacity, 1))}.hover\:bg-primary-container\/20:hover{background-color:rgb(34 225 255 / 0.2)}.hover\:bg-surface-container\/60:hover{background-color:rgb(28 32 39 / 0.6)}.hover\:text-on-surface:hover{--tw-text-opacity:1;color:rgb(223 226 237 / var(--tw-text-opacity, 1))}.hover\:text-white:hover{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.hover\:text-amber-200:hover{--tw-text-opacity:1;color:rgb(253 230 138 / var(--tw-text-opacity, 1))}.hover\:text-amber-300:hover{--tw-text-opacity:1;color:rgb(252 211 77 / var(--tw-text-opacity, 1))}.hover\:text-error:hover{--tw-text-opacity:1;color:rgb(255 180 171 / var(--tw-text-opacity, 1))}.hover\:text-primary:hover{--tw-text-opacity:1;color:rgb(191 243 255 / var(--tw-text-opacity, 1))}.hover\:brightness-110:hover{--tw-brightness:brightness(1.1);filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.focus\:border-primary-container:focus{--tw-border-opacity:1;border-color:rgb(34 225 255 / var(--tw-border-opacity, 1))}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.active\:scale-\[0\.98\]:active{--tw-scale-x:0.98;--tw-scale-y:0.98;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.group:hover .group-hover\:opacity-100{opacity:1}@media (min-width: 640px){.sm\:inline{display:inline}.sm\:w-64{width:16rem}.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.sm\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}}@media (min-width: 1024px){.lg\:grid-cols-4{grid-template-columns:repeat(4, minmax(0, 1fr))}}@media (min-width: 1280px){.xl\:flex{display:flex}.xl\:grid-cols-4{grid-template-columns:repeat(4, minmax(0, 1fr))}}
+</style>
+<script>
+window.__ICONS = {"lock":"<rect x=\"5\" y=\"11\" width=\"14\" height=\"10\" rx=\"2\"/><path d=\"M8 11V7a4 4 0 0 1 8 0v4\"/>","lock_reset":"<rect x=\"5\" y=\"11\" width=\"14\" height=\"10\" rx=\"2\"/><path d=\"M8 11V7a4 4 0 0 1 7.5-2\"/><path d=\"M16 3v3h-3\"/>","shield_lock":"<path d=\"M12 2l8 4v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V6l8-4z\"/><rect x=\"9\" y=\"11\" width=\"6\" height=\"5\" rx=\"1\"/><path d=\"M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11\"/>","enhanced_encryption":"<path d=\"M12 2l8 4v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V6l8-4z\"/><path d=\"M12 8v8M8 12h8\"/>","shield":"<path d=\"M12 2l8 4v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V6l8-4z\"/>","verified_user":"<path d=\"M12 2l8 4v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V6l8-4z\"/><path d=\"M9 12l2 2 4-4\"/>","verified":"<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M9 12l2 2 4-4\"/>","check_circle":"<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M9 12l2 2 4-4\"/>","check_small":"<path d=\"M6 12l4 4 8-8\"/>","check":"<path d=\"M5 12l5 5L20 7\"/>","done":"<path d=\"M5 12l5 5L20 7\"/>","done_all":"<path d=\"M2 12l4 4L14 8\"/><path d=\"M8 12l4 4L22 6\"/>","close":"<path d=\"M6 6l12 12M18 6L6 18\"/>","remove":"<path d=\"M5 12h14\"/>","crop_square":"<rect x=\"5\" y=\"5\" width=\"14\" height=\"14\" rx=\"1\"/>","system_update_alt":"<path d=\"M12 3v12m0 0l-4-4m4 4l4-4\"/><path d=\"M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2\"/>","download":"<path d=\"M12 3v12m0 0l-4-4m4 4l4-4\"/><path d=\"M4 19h16\"/>","cloud_download":"<path d=\"M6 16a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 16 7a4.5 4.5 0 0 1 2 8.5\"/><path d=\"M12 12v7m0 0l-3-3m3 3l3-3\"/>","cloud_upload":"<path d=\"M6 16a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 16 7a4.5 4.5 0 0 1 2 8.5\"/><path d=\"M12 19v-7m0 0l-3 3m3-3l3 3\"/>","cloud_done":"<path d=\"M6 16a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 16 7a4.5 4.5 0 0 1 2 8.5H6z\"/><path d=\"M9.5 12.5l2 2 3.5-3.5\"/>","hard_drive":"<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M3 14h18\"/><circle cx=\"7\" cy=\"16.5\" r=\"0.8\" fill=\"currentColor\"/>","folder":"<path d=\"M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z\"/>","folder_open":"<path d=\"M3 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v1H6L3 18V7z\"/><path d=\"M3 18l3-8h15l-3 8H3z\"/>","folder_special":"<path d=\"M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z\"/><path d=\"M12 9l1 2.2 2.4.3-1.7 1.7.4 2.4-2.1-1.1-2.1 1.1.4-2.4-1.7-1.7 2.4-.3z\"/>","folder_managed":"<path d=\"M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z\"/><circle cx=\"12\" cy=\"13\" r=\"2\"/>","create_new_folder":"<path d=\"M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z\"/><path d=\"M12 10v6M9 13h6\"/>","drive_folder_upload":"<path d=\"M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z\"/><path d=\"M12 16v-5m0 0l-2.5 2.5M12 11l2.5 2.5\"/>","folder_zip":"<path d=\"M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z\"/><path d=\"M14 9h2M14 12h2M14 15h2\"/>","swap_vert":"<path d=\"M7 16V4m0 0L4 7m3-3l3 3\"/><path d=\"M17 8v12m0 0l-3-3m3 3l3-3\"/>","sync":"<path d=\"M20 11a8 8 0 0 0-14.5-4.5M4 4v4h4\"/><path d=\"M4 13a8 8 0 0 0 14.5 4.5M20 20v-4h-4\"/>","autorenew":"<path d=\"M20 11a8 8 0 0 0-14.5-4.5M4 4v4h4\"/><path d=\"M4 13a8 8 0 0 0 14.5 4.5M20 20v-4h-4\"/>","refresh":"<path d=\"M20 12a8 8 0 1 1-2.3-5.7L20 8.5M20 4v4.5h-4.5\"/>","tune":"<path d=\"M4 6h16M4 12h16M4 18h16\"/><circle cx=\"9\" cy=\"6\" r=\"2\" fill=\"#0f141b\"/><circle cx=\"15\" cy=\"12\" r=\"2\" fill=\"#0f141b\"/><circle cx=\"11\" cy=\"18\" r=\"2\" fill=\"#0f141b\"/>","terminal":"<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M7 9l3 3-3 3M12 15h5\"/>","arrow_upward":"<path d=\"M12 19V5m0 0l-6 6m6-6l6 6\"/>","arrow_downward":"<path d=\"M12 5v14m0 0l-6-6m6 6l6-6\"/>","manage_accounts":"<circle cx=\"9\" cy=\"8\" r=\"3.5\"/><path d=\"M3 19c0-3 2.7-5 6-5s6 2 6 5\"/><circle cx=\"18\" cy=\"15\" r=\"2.5\"/>","logout":"<path d=\"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4\"/><path d=\"M16 17l5-5-5-5M21 12H9\"/>","person":"<circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 20c0-4 3.6-6 8-6s8 2 8 6\"/>","more_vert":"<circle cx=\"12\" cy=\"6\" r=\"1.3\" fill=\"currentColor\"/><circle cx=\"12\" cy=\"12\" r=\"1.3\" fill=\"currentColor\"/><circle cx=\"12\" cy=\"18\" r=\"1.3\" fill=\"currentColor\"/>","open_in_new":"<path d=\"M14 4h6v6M20 4l-9 9\"/><path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/>","search":"<circle cx=\"11\" cy=\"11\" r=\"6\"/><path d=\"M20 20l-4.2-4.2\"/>","view_list":"<path d=\"M8 6h12M8 12h12M8 18h12\"/><circle cx=\"4.5\" cy=\"6\" r=\"1\" fill=\"currentColor\"/><circle cx=\"4.5\" cy=\"12\" r=\"1\" fill=\"currentColor\"/><circle cx=\"4.5\" cy=\"18\" r=\"1\" fill=\"currentColor\"/>","grid_view":"<rect x=\"4\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1\"/><rect x=\"13.5\" y=\"4\" width=\"6.5\" height=\"6.5\" rx=\"1\"/><rect x=\"4\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1\"/><rect x=\"13.5\" y=\"13.5\" width=\"6.5\" height=\"6.5\" rx=\"1\"/>","expand_more":"<path d=\"M6 9l6 6 6-6\"/>","chevron_right":"<path d=\"M9 6l6 6-6 6\"/>","bookmark":"<path d=\"M6 4h12a1 1 0 0 1 1 1v15l-7-4-7 4V5a1 1 0 0 1 1-1z\"/>","cleaning_services":"<path d=\"M15 4l5 5-8 8-5-5 8-8z\"/><path d=\"M4 20l4-4M9 19l2-2\"/>","account_tree":"<rect x=\"3\" y=\"4\" width=\"5\" height=\"4\" rx=\"1\"/><rect x=\"16\" y=\"4\" width=\"5\" height=\"4\" rx=\"1\"/><rect x=\"16\" y=\"16\" width=\"5\" height=\"4\" rx=\"1\"/><path d=\"M8 6h8M12 6v12h4\"/>","fingerprint":"<path d=\"M12 11v4M9 10a3 3 0 0 1 6 0v3a5 5 0 0 1-1 3M6 12a6 6 0 0 1 12 0v2\"/><path d=\"M4 10a8 8 0 0 1 16 0\"/>","upload_file":"<path d=\"M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6z\"/><path d=\"M14 3v6h6M12 17v-5m0 0l-2.5 2.5M12 12l2.5 2.5\"/>","hub":"<circle cx=\"12\" cy=\"12\" r=\"2.5\"/><circle cx=\"5\" cy=\"6\" r=\"2\"/><circle cx=\"19\" cy=\"6\" r=\"2\"/><circle cx=\"5\" cy=\"18\" r=\"2\"/><circle cx=\"19\" cy=\"18\" r=\"2\"/><path d=\"M6.8 7.5l3.5 3M17.2 7.5l-3.5 3M6.8 16.5l3.5-3M17.2 16.5l-3.5-3\"/>","key":"<circle cx=\"8\" cy=\"12\" r=\"3.5\"/><path d=\"M11.5 12H21M18 12v3M21 12v2\"/>","vertical_align_bottom":"<path d=\"M12 4v11m0 0l-4-4m4 4l4-4M5 19h14\"/>","pause":"<rect x=\"6\" y=\"5\" width=\"4\" height=\"14\" rx=\"1\"/><rect x=\"14\" y=\"5\" width=\"4\" height=\"14\" rx=\"1\"/>","pause_circle":"<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M10 9v6M14 9v6\"/>","play_arrow":"<path d=\"M8 5l11 7-11 7V5z\"/>","delete_sweep":"<path d=\"M3 6h10M5 6l1 13h6l1-13M8 6V4h2v2\"/><path d=\"M15 10h6M15 14h5M15 18h4\"/>","delete":"<path d=\"M4 6h16M6 6l1 14h10l1-14M9 6V4h6v2\"/>","speed":"<path d=\"M4 15a8 8 0 1 1 16 0\"/><path d=\"M12 15l4-5\"/>","content_copy":"<rect x=\"8\" y=\"8\" width=\"11\" height=\"12\" rx=\"1.5\"/><path d=\"M5 15V5a1.5 1.5 0 0 1 1.5-1.5H15\"/>","token":"<polygon points=\"12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>","inventory_2":"<rect x=\"3\" y=\"4\" width=\"18\" height=\"4\" rx=\"1\"/><path d=\"M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4\"/>","video_library":"<rect x=\"6\" y=\"4\" width=\"14\" height=\"14\" rx=\"2\"/><path d=\"M3 8v11a2 2 0 0 0 2 2h11\"/><path d=\"M11 8.5l5 3-5 3v-6z\"/>","add_circle":"<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 8v8M8 12h8\"/>","forum":"<path d=\"M4 5h12v9H8l-4 3V5z\"/><path d=\"M16 9h4v9l-3-2h-6\"/>","groups":"<circle cx=\"12\" cy=\"8\" r=\"3\"/><path d=\"M7 18c0-2.5 2.2-4 5-4s5 1.5 5 4\"/><circle cx=\"5\" cy=\"10\" r=\"2\"/><circle cx=\"19\" cy=\"10\" r=\"2\"/>","lan":"<rect x=\"9\" y=\"3\" width=\"6\" height=\"4\" rx=\"1\"/><rect x=\"3\" y=\"17\" width=\"6\" height=\"4\" rx=\"1\"/><rect x=\"15\" y=\"17\" width=\"6\" height=\"4\" rx=\"1\"/><path d=\"M12 7v5M6 17v-5h12v5\"/>","smart_toy":"<rect x=\"5\" y=\"7\" width=\"14\" height=\"11\" rx=\"2\"/><path d=\"M12 3v4M9 12h.01M15 12h.01M9 15h6\"/>","save":"<path d=\"M5 4h11l3 3v13H5V4z\"/><path d=\"M8 4v5h7V4M8 20v-6h8v6\"/>","queue":"<rect x=\"7\" y=\"4\" width=\"13\" height=\"13\" rx=\"2\"/><path d=\"M4 8v10a2 2 0 0 0 2 2h10M13 8v5M10.5 10.5h5\"/>","schedule":"<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>","error":"<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 8v5M12 16h.01\"/>","description":"<path d=\"M6 3h8l4 4v14H6V3z\"/><path d=\"M14 3v4h4M9 12h6M9 16h6\"/>","archive":"<rect x=\"3\" y=\"4\" width=\"18\" height=\"4\" rx=\"1\"/><path d=\"M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4\"/>","database":"<ellipse cx=\"12\" cy=\"6\" rx=\"7\" ry=\"2.5\"/><path d=\"M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6\"/><path d=\"M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5\"/>","picture_as_pdf":"<path d=\"M6 3h8l4 4v14H6V3z\"/><path d=\"M14 3v4h4M9 14h6\"/>","movie":"<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M7 5v14M17 5v14M3 10h4M17 10h4M3 14h4M17 14h4\"/>","image":"<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><circle cx=\"8.5\" cy=\"9\" r=\"1.5\"/><path d=\"M21 16l-5-5-6 6-2-2-5 5\"/>"};
+window.__msSvg = function(name, cls) {
+  var body = window.__ICONS[(name || "").trim()] || '<circle cx="12" cy="12" r="8"/>';
+  return '<svg class="ms-svg ' + (cls || "") + '" viewBox="0 0 24 24" aria-hidden="true">' + body + '</svg>';
+};
+</script>
+</head>
+<body class="bg-background text-on-background font-body-md text-body-md h-screen w-screen overflow-hidden flex flex-col select-none">
+<!-- TopNavBar -->
+<header class="h-10 shrink-0 bg-surface-container-lowest/90 backdrop-blur-xl z-50 flex items-center justify-between pl-space-md pr-0 shadow-[0_1px_8px_rgba(0,0,0,0.04)] border-b border-outline-variant/20"><div class="flex items-center gap-space-sm flex-1 h-full cursor-default"><svg class="ms-svg text-primary text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="font-label-sm text-label-sm text-on-surface tracking-wide">TeleVault v1.4.0 — Cofre Criptografado</span><div class="h-3 w-[1px] bg-surface-container-highest mx-space-xs"></div><div class="flex items-center gap-space-xs px-space-xs py-0.5 rounded-full bg-secondary-container/10"><span class="w-1.5 h-1.5 rounded-full bg-secondary shadow-[0_0_8px_rgba(143,255,181,0.8)]"></span><span class="font-label-xs text-label-xs text-secondary">TELEGRAM MTPROTO ATIVO</span></div></div><div class="flex items-center h-full"><div class="relative mr-space-sm" data-update-wrap><button aria-expanded="false" aria-haspopup="dialog" class="flex items-center gap-1.5 px-space-sm py-1 rounded-full bg-primary-container/15 border border-primary-container/40 hover:bg-primary-container/25 text-primary transition-colors cursor-pointer" data-update-trigger onclick="(function(b,e){e.stopPropagation();var w=b.closest('[data-update-wrap]');var p=w.querySelector('[data-update-popover]');var open=p.classList.toggle('hidden')===false;b.setAttribute('aria-expanded',String(open));})(this,event)" type="button"><span class="w-1.5 h-1.5 rounded-full bg-primary-container animate-pulse"></span><svg class="ms-svg text-[14px] text-primary-container" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span class="font-label-xs text-label-xs font-medium">Atualização v1.5.0 disponível</span></button><div class="hidden absolute top-full right-0 mt-1.5 w-[360px] rounded-xl bg-surface-container-high border border-outline-variant/60 shadow-[0_16px_40px_rgba(0,0,0,0.8)] p-3.5 z-50 flex flex-col gap-3" data-update-popover role="dialog"><div class="flex items-center justify-between gap-2 pb-2 border-b border-outline-variant/30"><div class="flex items-center gap-2"><svg class="ms-svg text-[18px] text-primary-container" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><div class="flex flex-col"><span class="font-label-sm text-label-sm text-on-surface font-semibold leading-tight">TeleVault v1.5.0</span><span class="font-label-xs text-[10px] text-outline">Atual: v1.4.0 · 28,4 MB</span></div></div><span class="px-1.5 py-0.5 rounded bg-primary-container/15 text-primary font-label-xs text-[9px] font-semibold">NOVA VERSÃO</span></div><div class="flex flex-col gap-2.5" data-update-details><ul class="flex flex-col gap-1.5 font-body-sm text-body-sm text-on-surface-variant"><li class="flex items-start gap-1.5"><svg class="ms-svg text-[14px] text-secondary mt-0.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l4 4 8-8"/></svg><span>Identificação de pastas em canais privados</span></li><li class="flex items-start gap-1.5"><svg class="ms-svg text-[14px] text-secondary mt-0.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l4 4 8-8"/></svg><span>Driver WinFsp v2.1 com leitura paralela (+35% I/O)</span></li><li class="flex items-start gap-1.5"><svg class="ms-svg text-[14px] text-secondary mt-0.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l4 4 8-8"/></svg><span>Reconexão automática MTProto DC4 aprimorada</span></li></ul><div class="flex items-center gap-2 pt-1"><button class="flex-1 h-8 px-3 rounded-lg bg-primary-container text-on-primary-fixed font-label-xs text-label-xs font-semibold hover:brightness-110 transition-all cursor-pointer flex items-center justify-center gap-1.5" data-update-start onclick="(function(btn){var w=btn.closest('[data-update-wrap]');var det=w.querySelector('[data-update-details]');var prog=w.querySelector('[data-update-progress]');var done=w.querySelector('[data-update-done]');var bar=w.querySelector('[data-update-bar]');var pctEl=w.querySelector('[data-update-pct]');var mbEl=w.querySelector('[data-update-mb]');var stageEl=w.querySelector('[data-update-stage]');det.classList.add('hidden');prog.classList.remove('hidden');var pct=0;var timer=setInterval(function(){pct+=8;if(pct>=100){pct=100;clearInterval(timer);setTimeout(function(){prog.classList.add('hidden');done.classList.remove('hidden');},250);}bar.style.width=pct+'%';pctEl.textContent=pct+'%';mbEl.textContent=(28.4*(pct/100)).toFixed(1).replace('.',',')+' / 28,4 MB';if(pct<45){stageEl.textContent='Baixando pacote assinado...';}else if(pct<80){stageEl.textContent='Verificando assinatura SHA-256...';}else{stageEl.textContent='Aplicando atualização...';}},120);})(this)" type="button"><svg class="ms-svg text-[15px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 19h16"/></svg><span>Atualizar</span></button><button class="h-8 px-3 rounded-lg bg-surface-container text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest font-label-xs text-label-xs transition-colors cursor-pointer" onclick="(function(btn){var w=btn.closest('[data-update-wrap]');w.querySelector('[data-update-popover]').classList.add('hidden');w.querySelector('[data-update-trigger]').setAttribute('aria-expanded','false');})(this)" type="button">Depois</button></div></div><div class="hidden flex flex-col gap-2" data-update-progress><div class="flex items-center justify-between text-on-surface"><span class="font-body-sm text-body-sm font-medium" data-update-stage>Baixando pacote assinado...</span><span class="font-label-xs text-label-xs text-primary font-semibold" data-update-pct>0%</span></div><div class="h-2 w-full rounded-full bg-surface-container-highest overflow-hidden"><div class="h-full rounded-full bg-gradient-to-r from-primary-container to-secondary transition-all duration-150" data-update-bar style="width: 0%"></div></div><div class="flex items-center justify-between font-label-xs text-[10px] text-outline"><span data-update-mb>0,0 / 28,4 MB</span><span>SHA-256 · Ed25519</span></div></div><div class="hidden flex flex-col gap-2.5" data-update-done><div class="flex items-center gap-2 text-secondary"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg><span class="font-body-sm text-body-sm font-semibold">Atualização v1.5.0 pronta!</span></div><p class="font-body-sm text-body-sm text-on-surface-variant leading-snug">Reinicie o TeleVault para aplicar o novo driver e remontar a unidade T:\.</p><button class="w-full h-8 px-3 rounded-lg bg-secondary-container text-on-secondary-container font-label-xs text-label-xs font-semibold hover:brightness-110 transition-all cursor-pointer" onclick="(function(btn){var w=btn.closest('[data-update-wrap]');w.querySelector('[data-update-popover]').classList.add('hidden');w.querySelector('[data-update-trigger]').setAttribute('aria-expanded','false');w.querySelector('[data-update-trigger]').innerHTML='<span class=\'w-1.5 h-1.5 rounded-full bg-secondary\'></span><span class=\'font-label-xs text-label-xs font-medium text-secondary\'>v1.5.0 aplicada · Reiniciar</span>';})(this)" type="button">Reiniciar agora</button></div></div></div><script>(function(){if(window.__tvUpdatePopInit)return;window.__tvUpdatePopInit=true;document.addEventListener('click',function(e){document.querySelectorAll('[data-update-popover]').forEach(function(p){if(!p.closest('[data-update-wrap]').contains(e.target)){p.classList.add('hidden');var t=p.closest('[data-update-wrap]').querySelector('[data-update-trigger]');if(t)t.setAttribute('aria-expanded','false');}});});document.addEventListener('keydown',function(e){if(e.key==='Escape'){document.querySelectorAll('[data-update-popover]').forEach(function(p){p.classList.add('hidden');var t=p.closest('[data-update-wrap]').querySelector('[data-update-trigger]');if(t)t.setAttribute('aria-expanded','false');});}});})();</script><button aria-label="Minimizar" class="w-[46px] h-10 flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" type="button"><svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button><button aria-label="Maximizar" class="w-[46px] h-10 flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" type="button"><svg class="ms-svg text-[14px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="1"/></svg></button><button aria-label="Fechar" class="w-[46px] h-10 flex items-center justify-center text-on-surface-variant hover:bg-[#E81123] hover:text-white transition-colors" type="button"><svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></header>
+<!-- Main Workspace -->
+<div class="flex flex-1 min-h-0 overflow-hidden">
+<!-- SideNavBar -->
+<aside class="w-60 shrink-0 bg-surface-container-low/95 backdrop-blur-2xl z-40 flex flex-col justify-between p-space-md border-r border-outline-variant/20"><div class="flex flex-col gap-space-md"><div class="flex items-center gap-space-md px-space-xs py-space-xs"><div class="w-9 h-9 rounded-xl bg-surface-container flex items-center justify-center text-primary shadow-[0_0_16px_-2px_rgba(34,225,255,0.25)]"><svg class="ms-svg text-[20px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V6l8-4z"/><path d="M12 8v8M8 12h8"/></svg></div><div class="flex flex-col"><span class="font-headline-sm text-headline-sm text-on-surface leading-tight">TeleVault</span><span class="font-label-xs text-label-xs text-on-surface-variant">Cofre criptografado</span></div></div><nav aria-label="Navegação Principal" class="flex flex-col gap-space-xs"><a class="group flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="unidade" href="../01904967f2ac4bc1b6baad9b1647f588/index.html"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14h18"/><circle cx="7" cy="16.5" r="0.8" fill="currentColor"/></svg><span class="font-body-md text-body-md">Unidade</span></div><span class="font-label-xs text-label-xs opacity-40 group-hover:opacity-100">⌘1</span></a><a class="group flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="arquivos" href="../d85619a0e2b5481480aa6bb0f7de0ca4/index.html"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"/></svg><span class="font-body-md text-body-md">Arquivos no Drive</span></div><span class="font-label-xs text-label-xs opacity-40 group-hover:opacity-100">⌘2</span></a><a aria-current="page" class="group flex items-center justify-between px-space-md py-space-sm rounded-lg bg-surface-container text-primary font-bold shadow-[inset_2px_0_0_0_#22e1ff] transition-all" data-path="transferencias" href="../8954ac5bc3814aef9c1179b5fdeb1ff6/index.html"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 16V4m0 0L4 7m3-3l3 3"/><path d="M17 8v12m0 0l-3-3m3 3l3-3"/></svg><span class="font-body-md text-body-md">Transferências</span></div><span class="font-label-xs text-label-xs opacity-80 group-hover:opacity-100 text-primary">⌘3</span></a><a class="group flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="sincronizar" href="../8ff39d4cb3ab4dc784ceccb4682f1ef3/index.html"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5M20 20v-4h-4"/></svg><span class="font-body-md text-body-md">Sincronizar</span></div><span class="font-label-xs text-label-xs opacity-40 group-hover:opacity-100">⌘4</span></a><a class="group flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="opcoes" href="../3fce1f31208e4499a9de3d3fa0bf38bd/index.html"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="#0f141b"/><circle cx="15" cy="12" r="2" fill="#0f141b"/><circle cx="11" cy="18" r="2" fill="#0f141b"/></svg><span class="font-body-md text-body-md">Opções</span></div><span class="font-label-xs text-label-xs opacity-40 group-hover:opacity-100">⌘5</span></a><a class="group flex items-center justify-between px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" data-path="registro" href="../ebdd0e22ac5b43ca98a7fe464dfcd1a4/index.html"><div class="flex items-center gap-space-md"><svg class="ms-svg text-[18px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg><span class="font-body-md text-body-md">Registro</span></div><span class="font-label-xs text-label-xs opacity-40 group-hover:opacity-100">⌘6</span></a></nav></div><div class="flex flex-col gap-space-sm pt-space-md border-t border-outline-variant/15"><a class="grid grid-cols-2 gap-1.5 px-space-sm py-1.5 rounded-lg bg-surface-container/70 border border-outline-variant/20 hover:bg-surface-container-high hover:border-primary-container/40 transition-colors" href="../8954ac5bc3814aef9c1179b5fdeb1ff6/index.html" title="Abrir Transferências"><div class="flex flex-col"><div class="flex items-center gap-1"><svg class="ms-svg text-primary-container text-[13px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m0 0l-6 6m6-6l6 6"/></svg><span class="font-label-xs text-[9px] text-on-surface-variant uppercase tracking-wider">Up</span></div><span class="font-label-xs text-label-xs text-primary font-semibold">14,2 MB/s</span></div><div class="flex flex-col border-l border-outline-variant/25 pl-2"><div class="flex items-center gap-1"><svg class="ms-svg text-secondary text-[13px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m0 0l-6-6m6 6l6-6"/></svg><span class="font-label-xs text-[9px] text-on-surface-variant uppercase tracking-wider">Down</span></div><span class="font-label-xs text-label-xs text-secondary font-semibold">18,5 MB/s</span></div></a><div class="relative" data-profile-wrap><div class="hidden absolute bottom-full left-0 right-0 mb-2 rounded-xl bg-surface-container-high border border-outline-variant/60 shadow-[0_12px_32px_rgba(0,0,0,0.65)] p-1.5 z-50 flex flex-col gap-0.5" data-profile-popover role="menu"><div class="px-2.5 py-1.5 border-b border-outline-variant/30 mb-0.5"><div class="font-label-xs text-label-xs text-on-surface font-semibold">@baggute</div><div class="font-label-xs text-[9px] text-outline">ID 891048291 · DC4 Amsterdã</div></div><a class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-body-sm font-body-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface transition-colors" href="../3fce1f31208e4499a9de3d3fa0bf38bd/index.html" role="menuitem"><svg class="ms-svg text-[15px] text-primary" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 19c0-3 2.7-5 6-5s6 2 6 5"/><circle cx="18" cy="15" r="2.5"/></svg><span>Opções da conta</span></a><a class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-body-sm font-body-sm text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface transition-colors" href="../6587aa72d35c422db1567e380a8c2d87/index.html" role="menuitem"><svg class="ms-svg text-[15px] text-amber-400" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Bloquear cofre agora</span></a><div class="my-0.5 border-t border-outline-variant/30"></div><a class="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-body-sm font-body-sm text-error hover:bg-error-container/30 transition-colors" href="../949bdec02d1347369811290e1f8cb8af/index.html" role="menuitem"><svg class="ms-svg text-[15px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg><span>Sair da conta</span></a></div><div class="flex items-center justify-between p-space-sm rounded-lg bg-surface-container-lowest/80 backdrop-blur-md"><div class="flex items-center gap-space-sm"><div class="relative w-7 h-7 rounded-full bg-surface-container-highest flex items-center justify-center text-primary"><svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6"/></svg><span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-secondary shadow-[0_0_6px_rgba(143,255,181,0.9)]"></span></div><div class="flex flex-col"><span class="font-label-sm text-label-sm text-on-surface font-medium leading-none">@baggute</span><span class="font-label-xs text-label-xs text-secondary leading-none mt-1">Conectado</span></div></div><button aria-expanded="false" aria-haspopup="menu" aria-label="Opções do perfil" class="p-1 rounded-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer" data-profile-trigger onclick="(function(b,e){e.stopPropagation();var w=b.closest('[data-profile-wrap]');var p=w.querySelector('[data-profile-popover]');var open=p.classList.toggle('hidden')===false;b.setAttribute('aria-expanded',String(open));})(this,event)" type="button"><svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="6" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="18" r="1.3" fill="currentColor"/></svg></button></div></div><script>(function(){if(window.__tvProfilePopInit)return;window.__tvProfilePopInit=true;document.addEventListener('click',function(e){document.querySelectorAll('[data-profile-popover]').forEach(function(p){if(!p.closest('[data-profile-wrap]').contains(e.target)){p.classList.add('hidden');var t=p.closest('[data-profile-wrap]').querySelector('[data-profile-trigger]');if(t)t.setAttribute('aria-expanded','false');}});});document.addEventListener('keydown',function(e){if(e.key==='Escape'){document.querySelectorAll('[data-profile-popover]').forEach(function(p){p.classList.add('hidden');});}});})();</script><div class="px-space-xs flex items-center justify-between"><span class="font-label-xs text-label-xs text-on-surface-variant">Armazenamento cifrado local</span><svg class="ms-svg text-primary text-[12px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.4 9.7-8 11-4.6-1.3-8-6-8-11V6l8-4z"/><path d="M9 12l2 2 4-4"/></svg></div></div></aside>
+<!-- Main Content Canvas -->
+<div class="flex-1 flex flex-col min-w-0 bg-surface overflow-hidden">
+<main class="flex-1 overflow-y-auto p-6 space-y-5">
+<!-- 1. Page Header -->
+<div class="flex flex-wrap items-start justify-between gap-4">
+<div class="space-y-1">
+<div class="flex items-center gap-3">
+<h1 class="font-headline-lg text-headline-lg text-on-surface">Transferências</h1>
+<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-primary-container/15 border border-primary-container/40 font-label-xs text-label-xs text-primary-container">
+<span class="w-1.5 h-1.5 rounded-full bg-primary-container animate-pulse"></span>
+                2 ATIVAS · POOL MTPROTO
+              </span>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant">
+              Fila de envio e download cifrado entre o cache local e os canais do Telegram
+            </p>
+</div>
+<div class="flex items-center gap-2">
+<div class="hidden xl:flex items-center gap-1.5 px-2.5 h-8 rounded-lg bg-surface-container-low border border-outline-variant font-label-sm text-label-sm text-on-surface-variant">
+<svg class="ms-svg text-[15px] text-primary-container" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="#0f141b"/><circle cx="15" cy="12" r="2" fill="#0f141b"/><circle cx="11" cy="18" r="2" fill="#0f141b"/></svg>
+<span>4 simultâneas (rclone)</span>
+</div>
+<button class="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-surface-container-low border border-outline-variant hover:bg-surface-container-high hover:border-primary-container/50 text-on-surface font-body-sm text-body-sm font-medium transition-all active:scale-[0.98]" id="pauseAllBtn" type="button">
+<svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+<span>Pausar tudo</span>
+</button>
+<button class="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-primary-container text-on-primary-fixed hover:brightness-110 font-body-sm text-body-sm font-semibold transition-all active:scale-[0.98]" id="clearCompletedBtn" type="button">
+<svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4l5 5-8 8-5-5 8-8z"/><path d="M4 20l4-4M9 19l2-2"/></svg>
+<span>Limpar concluídas</span>
+</button>
+</div>
+</div>
+<!-- 2. 4 Compact KPI Cards -->
+<section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+<!-- KPI 1 -->
+<div class="bg-surface-container-low border border-outline-variant rounded-xl p-3.5 flex flex-col justify-between gap-2">
+<div class="flex items-center justify-between">
+<span class="font-label-xs text-label-xs text-on-surface-variant">VELOCIDADE DE UPLOAD</span>
+<svg class="ms-svg text-[18px] text-primary-container" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m0 0l-6 6m6-6l6 6"/></svg>
+</div>
+<div class="flex items-baseline justify-between gap-2">
+<span class="font-headline-md text-headline-md text-on-surface">14,2 MB/s</span>
+<span class="font-label-xs text-label-xs text-secondary">+12% vs média</span>
+</div>
+</div>
+<!-- KPI 2 -->
+<div class="bg-surface-container-low border border-outline-variant rounded-xl p-3.5 flex flex-col justify-between gap-2">
+<div class="flex items-center justify-between">
+<span class="font-label-xs text-label-xs text-on-surface-variant">VELOCIDADE DE DOWNLOAD</span>
+<svg class="ms-svg text-[18px] text-secondary" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m0 0l-6-6m6 6l6-6"/></svg>
+</div>
+<div class="flex items-baseline justify-between gap-2">
+<span class="font-headline-md text-headline-md text-on-surface">18,5 MB/s</span>
+<span class="font-label-xs text-label-xs text-on-surface-variant">DC4 Amsterdã · 32ms</span>
+</div>
+</div>
+<!-- KPI 3 -->
+<div class="bg-surface-container-low border border-outline-variant rounded-xl p-3.5 flex flex-col justify-between gap-2">
+<div class="flex items-center justify-between">
+<span class="font-label-xs text-label-xs text-on-surface-variant">FILA ATIVA</span>
+<svg class="ms-svg text-[18px] text-primary-container" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="4" width="13" height="13" rx="2"/><path d="M4 8v10a2 2 0 0 0 2 2h10M13 8v5M10.5 10.5h5"/></svg>
+</div>
+<div class="flex items-baseline justify-between gap-2">
+<span class="font-headline-md text-headline-md text-on-surface">2 arquivos</span>
+<span class="font-label-xs text-label-xs text-on-surface-variant">5,05 GB restantes</span>
+</div>
+<div class="flex items-center justify-between pt-1.5 border-t border-outline-variant/40">
+<span class="font-label-xs text-[10px] text-outline">Tempo restante total</span>
+<span class="inline-flex items-center gap-1 font-label-xs text-label-xs text-primary-container font-semibold" id="queue-eta-total"><svg class="ms-svg text-[13px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>~2m 08s</span></span>
+</div>
+</div>
+<!-- KPI 4 -->
+<div class="bg-surface-container-low border border-outline-variant rounded-xl p-3.5 flex flex-col justify-between gap-2">
+<div class="flex items-center justify-between">
+<span class="font-label-xs text-label-xs text-on-surface-variant">CONCLUÍDAS HOJE</span>
+<svg class="ms-svg text-[18px] text-secondary" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>
+</div>
+<div class="flex items-baseline justify-between gap-2">
+<span class="font-headline-md text-headline-md text-on-surface">18 arquivos</span>
+<span class="font-label-xs text-label-xs text-on-surface-variant">12,4 GB enviados</span>
+</div>
+<div class="flex items-center justify-between gap-2 pt-1.5 border-t border-outline-variant/40">
+<span class="font-label-xs text-[10px] text-outline">Integridade</span>
+<span class="font-label-xs text-label-xs text-secondary font-semibold whitespace-nowrap">100% SHA-256 OK</span>
+</div>
+</div>
+</section>
+<!-- 3. Main Transfer Queue Card -->
+<section class="bg-surface-container-low border border-outline-variant rounded-xl overflow-hidden flex flex-col">
+<!-- Toolbar: Filter Tabs + Search -->
+<div class="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-b border-outline-variant bg-surface-container">
+<div class="flex items-center gap-1 overflow-x-auto" id="filterTabs">
+<button class="filter-tab px-3 h-7 rounded-lg font-label-sm text-label-sm bg-primary-container/15 text-primary-container border border-primary-container/40 transition-colors" data-filter="all" type="button">
+                Todas (6)
+              </button>
+<button class="filter-tab px-3 h-7 rounded-lg font-label-sm text-label-sm text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-filter="upload" type="button">
+                Uploads (2)
+              </button>
+<button class="filter-tab px-3 h-7 rounded-lg font-label-sm text-label-sm text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-filter="download" type="button">
+                Downloads (1)
+              </button>
+<button class="filter-tab px-3 h-7 rounded-lg font-label-sm text-label-sm text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-filter="paused" type="button">
+                Pausadas (1)
+              </button>
+<button class="filter-tab px-3 h-7 rounded-lg font-label-sm text-label-sm text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-filter="completed" type="button">
+                Concluídas (2)
+              </button>
+<button class="filter-tab px-3 h-7 rounded-lg font-label-sm text-label-sm text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-filter="error" type="button">
+                Erros (1)
+              </button>
+</div>
+<div class="relative w-full sm:w-64">
+<svg class="ms-svg text-[16px] text-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.2-4.2"/></svg>
+<input class="w-full h-8 pl-8 pr-3 rounded-lg bg-surface-container-lowest border border-outline-variant text-body-sm font-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary-container" id="queueSearch" placeholder="Filtrar arquivos na fila..." type="text">
+</div>
+</div>
+<!-- Transfer Rows -->
+<div class="divide-y divide-outline-variant" id="transferList">
+<!-- Item 1: Active Upload (Cyan) -->
+<div class="transfer-row p-4 border-l-2 border-l-primary-container hover:bg-surface-container/60 transition-colors" data-name="Backup_Projetos_2025.tar.gz" data-status="active" data-type="upload">
+<div class="flex flex-col gap-2.5">
+<div class="flex items-start justify-between gap-4">
+<div class="flex items-center gap-3 min-w-0">
+<div class="status-icon-box w-9 h-9 rounded-lg bg-primary-container/15 border border-primary-container/30 flex items-center justify-center shrink-0">
+<svg class="ms-svg status-icon  text-[20px] text-primary-container" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 16 7a4.5 4.5 0 0 1 2 8.5"/><path d="M12 19v-7m0 0l-3 3m3-3l3 3"/></svg>
+</div>
+<div class="min-w-0">
+<div class="flex items-center gap-2 flex-wrap">
+<span class="font-body-md text-body-md font-semibold text-on-surface truncate">Backup_Projetos_2025.tar.gz</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant font-label-xs text-label-xs">UPLOAD</span>
+<span class="status-badge inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-container/15 border border-primary-container/35 text-primary-container font-label-xs text-label-xs"><span class="w-1.5 h-1.5 rounded-full bg-primary-container animate-pulse"></span>ENVIANDO</span>
+</div>
+<div class="font-label-xs text-label-xs text-on-surface-variant mt-0.5 truncate">
+                        T:\Backups\Dev\ · 2,85 GB de 4,2 GB · 14,2 MB/s · ETA 1m 35s · Chunk 143/210
+                      </div>
+</div>
+</div>
+<div class="flex items-center gap-3 shrink-0">
+<span class="status-pct font-label-md text-label-md text-primary-container font-semibold">68%</span>
+<div class="flex items-center gap-1">
+<button aria-expanded="false" class="expand-chunks-btn inline-flex items-center gap-1 px-2 h-7 rounded-lg border border-outline-variant bg-surface-container hover:bg-surface-container-high hover:border-primary-container/50 text-on-surface-variant hover:text-primary font-label-xs text-label-xs transition-colors cursor-pointer" title="Exibir pedaços em envio" type="button">
+<span>Pedaços</span>
+<svg class="ms-svg expand-chevron  text-[15px] transition-transform duration-200" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+</button>
+<button class="pause-item-btn w-7 h-7 rounded-lg border border-outline-variant bg-surface-container hover:bg-surface-container-high hover:border-primary-container/50 flex items-center justify-center text-on-surface-variant hover:text-on-surface transition-colors" title="Pausar" type="button">
+<svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+</button>
+<button class="w-7 h-7 rounded-lg border border-outline-variant bg-surface-container hover:bg-error-container hover:border-error/50 flex items-center justify-center text-on-surface-variant hover:text-error transition-colors" title="Cancelar" type="button">
+<svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+</button>
+</div>
+</div>
+</div>
+<div class="w-full h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
+<div class="status-bar h-full bg-primary-container rounded-full transition-all duration-300" style="width: 68%"></div>
+</div>
+<div class="chunks-drawer hidden pt-2 mt-0.5 border-t border-outline-variant/50 flex flex-col gap-2">
+<div class="flex items-center justify-between font-label-xs text-[10px] text-outline">
+<span>PEDAÇOS ATIVOS NO POOL MTPROTO (4 CONEXÕES · 20 MB/CHUNK)</span>
+<span class="text-primary-container">142 concluídos · 4 enviando · 64 na fila</span>
+</div>
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+<div class="p-2 rounded-lg bg-surface-container-lowest border border-primary-container/35 flex flex-col gap-1.5">
+<div class="flex items-center justify-between font-label-xs text-label-xs"><span class="text-on-surface font-semibold">Chunk #143</span><span class="text-primary-container">78%</span></div>
+<div class="h-1 w-full rounded-full bg-surface-container-highest overflow-hidden"><div class="h-full bg-primary-container rounded-full" style="width:78%"></div></div>
+<div class="font-label-xs text-[10px] text-outline">Worker #1 · DC4 · 3,8 MB/s</div>
+</div>
+<div class="p-2 rounded-lg bg-surface-container-lowest border border-primary-container/35 flex flex-col gap-1.5">
+<div class="flex items-center justify-between font-label-xs text-label-xs"><span class="text-on-surface font-semibold">Chunk #144</span><span class="text-primary-container">52%</span></div>
+<div class="h-1 w-full rounded-full bg-surface-container-highest overflow-hidden"><div class="h-full bg-primary-container rounded-full" style="width:52%"></div></div>
+<div class="font-label-xs text-[10px] text-outline">Worker #2 · DC4 · 3,6 MB/s</div>
+</div>
+<div class="p-2 rounded-lg bg-surface-container-lowest border border-primary-container/35 flex flex-col gap-1.5">
+<div class="flex items-center justify-between font-label-xs text-label-xs"><span class="text-on-surface font-semibold">Chunk #145</span><span class="text-primary-container">31%</span></div>
+<div class="h-1 w-full rounded-full bg-surface-container-highest overflow-hidden"><div class="h-full bg-primary-container rounded-full" style="width:31%"></div></div>
+<div class="font-label-xs text-[10px] text-outline">Worker #3 · DC4 · 3,5 MB/s</div>
+</div>
+<div class="p-2 rounded-lg bg-surface-container-lowest border border-primary-container/35 flex flex-col gap-1.5">
+<div class="flex items-center justify-between font-label-xs text-label-xs"><span class="text-on-surface font-semibold">Chunk #146</span><span class="text-primary-container">14%</span></div>
+<div class="h-1 w-full rounded-full bg-surface-container-highest overflow-hidden"><div class="h-full bg-primary-container rounded-full" style="width:14%"></div></div>
+<div class="font-label-xs text-[10px] text-outline">Worker #4 · DC4 · 3,3 MB/s</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Item 2: Active Download (Cyan) -->
+<div class="transfer-row p-4 border-l-2 border-l-primary-container hover:bg-surface-container/60 transition-colors" data-name="Design_Assets_Figma_Raw.zip" data-status="active" data-type="download">
+<div class="flex flex-col gap-2.5">
+<div class="flex items-start justify-between gap-4">
+<div class="flex items-center gap-3 min-w-0">
+<div class="status-icon-box w-9 h-9 rounded-lg bg-primary-container/15 border border-primary-container/30 flex items-center justify-center shrink-0">
+<svg class="ms-svg status-icon  text-[20px] text-primary-container" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 16 7a4.5 4.5 0 0 1 2 8.5"/><path d="M12 12v7m0 0l-3-3m3 3l3-3"/></svg>
+</div>
+<div class="min-w-0">
+<div class="flex items-center gap-2 flex-wrap">
+<span class="font-body-md text-body-md font-semibold text-on-surface truncate">Design_Assets_Figma_Raw.zip</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant font-label-xs text-label-xs">DOWNLOAD</span>
+<span class="status-badge inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-container/15 border border-primary-container/35 text-primary-container font-label-xs text-label-xs"><span class="w-1.5 h-1.5 rounded-full bg-primary-container animate-pulse"></span>BAIXANDO</span>
+</div>
+<div class="font-label-xs text-label-xs text-on-surface-variant mt-0.5 truncate">
+                        T:\Design\Tokens\ · 289 MB de 850 MB · 18,5 MB/s · ETA 32s · Decodificando AES-GCM
+                      </div>
+</div>
+</div>
+<div class="flex items-center gap-3 shrink-0">
+<span class="status-pct font-label-md text-label-md text-primary-container font-semibold">34%</span>
+<div class="flex items-center gap-1">
+<button aria-expanded="false" class="expand-chunks-btn inline-flex items-center gap-1 px-2 h-7 rounded-lg border border-outline-variant bg-surface-container hover:bg-surface-container-high hover:border-primary-container/50 text-on-surface-variant hover:text-primary font-label-xs text-label-xs transition-colors cursor-pointer" title="Exibir pedaços em transferência" type="button">
+<span>Pedaços</span>
+<svg class="ms-svg expand-chevron  text-[15px] transition-transform duration-200" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+</button>
+<button class="pause-item-btn w-7 h-7 rounded-lg border border-outline-variant bg-surface-container hover:bg-surface-container-high hover:border-primary-container/50 flex items-center justify-center text-on-surface-variant hover:text-on-surface transition-colors" title="Pausar" type="button">
+<svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+</button>
+<button class="w-7 h-7 rounded-lg border border-outline-variant bg-surface-container hover:bg-error-container hover:border-error/50 flex items-center justify-center text-on-surface-variant hover:text-error transition-colors" title="Cancelar" type="button">
+<svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+</button>
+</div>
+</div>
+</div>
+<div class="w-full h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
+<div class="status-bar h-full bg-primary-container rounded-full transition-all duration-300" style="width: 34%"></div>
+</div>
+<div class="chunks-drawer hidden pt-2 mt-0.5 border-t border-outline-variant/50 flex flex-col gap-2">
+<div class="flex items-center justify-between font-label-xs text-[10px] text-outline">
+<span>PEDAÇOS EM DOWNLOAD (3 CONEXÕES · 20 MB/CHUNK)</span>
+<span class="text-primary-container">14 concluídos · 3 baixando · 26 na fila</span>
+</div>
+<div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+<div class="p-2 rounded-lg bg-surface-container-lowest border border-primary-container/35 flex flex-col gap-1.5">
+<div class="flex items-center justify-between font-label-xs text-label-xs"><span class="text-on-surface font-semibold">Chunk #015</span><span class="text-primary-container">84%</span></div>
+<div class="h-1 w-full rounded-full bg-surface-container-highest overflow-hidden"><div class="h-full bg-primary-container rounded-full" style="width:84%"></div></div>
+<div class="font-label-xs text-[10px] text-outline">Worker #1 · DC4 · 6,4 MB/s</div>
+</div>
+<div class="p-2 rounded-lg bg-surface-container-lowest border border-primary-container/35 flex flex-col gap-1.5">
+<div class="flex items-center justify-between font-label-xs text-label-xs"><span class="text-on-surface font-semibold">Chunk #016</span><span class="text-primary-container">49%</span></div>
+<div class="h-1 w-full rounded-full bg-surface-container-highest overflow-hidden"><div class="h-full bg-primary-container rounded-full" style="width:49%"></div></div>
+<div class="font-label-xs text-[10px] text-outline">Worker #2 · DC4 · 6,1 MB/s</div>
+</div>
+<div class="p-2 rounded-lg bg-surface-container-lowest border border-primary-container/35 flex flex-col gap-1.5">
+<div class="flex items-center justify-between font-label-xs text-label-xs"><span class="text-on-surface font-semibold">Chunk #017</span><span class="text-primary-container">18%</span></div>
+<div class="h-1 w-full rounded-full bg-surface-container-highest overflow-hidden"><div class="h-full bg-primary-container rounded-full" style="width:18%"></div></div>
+<div class="font-label-xs text-[10px] text-outline">Worker #3 · DC4 · 6,0 MB/s</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Item 3: Paused Upload (Amber) -->
+<div class="transfer-row p-4 border-l-2 border-l-amber-400 hover:bg-surface-container/60 transition-colors" data-name="Dump_SQLite_Crypt_2025.db" data-status="paused" data-type="upload">
+<div class="flex flex-col gap-2.5">
+<div class="flex items-start justify-between gap-4">
+<div class="flex items-center gap-3 min-w-0">
+<div class="status-icon-box w-9 h-9 rounded-lg bg-amber-400/15 border border-amber-400/30 flex items-center justify-center shrink-0">
+<svg class="ms-svg status-icon  text-[20px] text-amber-400" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/></svg>
+</div>
+<div class="min-w-0">
+<div class="flex items-center gap-2 flex-wrap">
+<span class="font-body-md text-body-md font-semibold text-on-surface truncate">Dump_SQLite_Crypt_2025.db</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant font-label-xs text-label-xs">UPLOAD</span>
+<span class="status-badge inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/35 text-amber-300 font-label-xs text-label-xs"><span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>PAUSADO</span>
+</div>
+<div class="font-label-xs text-label-xs text-on-surface-variant mt-0.5 truncate">
+                        T:\Backups\DB\ · 358 MB de 854 MB · Pausado pelo usuário · Chunk 18/43
+                      </div>
+</div>
+</div>
+<div class="flex items-center gap-3 shrink-0">
+<span class="status-pct font-label-md text-label-md text-amber-300 font-semibold">42%</span>
+<div class="flex items-center gap-1">
+<button aria-expanded="false" class="expand-chunks-btn inline-flex items-center gap-1 px-2 h-7 rounded-lg border border-outline-variant bg-surface-container hover:bg-surface-container-high hover:border-amber-400/50 text-on-surface-variant hover:text-amber-300 font-label-xs text-label-xs transition-colors cursor-pointer" title="Exibir pedaços pausados" type="button">
+<span>Pedaços</span>
+<svg class="ms-svg expand-chevron  text-[15px] transition-transform duration-200" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+</button>
+<button class="pause-item-btn w-7 h-7 rounded-lg border border-outline-variant bg-surface-container hover:bg-surface-container-high hover:border-amber-400/50 flex items-center justify-center text-amber-300 hover:text-amber-200 transition-colors" title="Retomar" type="button">
+<svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7V5z"/></svg>
+</button>
+<button class="w-7 h-7 rounded-lg border border-outline-variant bg-surface-container hover:bg-error-container hover:border-error/50 flex items-center justify-center text-on-surface-variant hover:text-error transition-colors" title="Cancelar" type="button">
+<svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+</button>
+</div>
+</div>
+</div>
+<div class="w-full h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
+<div class="status-bar h-full bg-amber-400 rounded-full transition-all duration-300" style="width: 42%"></div>
+</div>
+<div class="chunks-drawer hidden pt-2 mt-0.5 border-t border-outline-variant/50 flex flex-col gap-2">
+<div class="flex items-center justify-between font-label-xs text-[10px] text-outline">
+<span>PEDAÇOS EM PAUSA (20 MB/CHUNK · CHECKPOINT SALVO)</span>
+<span class="text-amber-300">17 concluídos · 2 pausados · 24 pendentes</span>
+</div>
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+<div class="p-2 rounded-lg bg-surface-container-lowest border border-amber-400/35 flex flex-col gap-1.5">
+<div class="flex items-center justify-between font-label-xs text-label-xs"><span class="text-on-surface font-semibold">Chunk #018</span><span class="text-amber-300">65% · Pausado</span></div>
+<div class="h-1 w-full rounded-full bg-surface-container-highest overflow-hidden"><div class="h-full bg-amber-400 rounded-full" style="width:65%"></div></div>
+<div class="font-label-xs text-[10px] text-outline">13,0 / 20,0 MB · Aguardando retomada</div>
+</div>
+<div class="p-2 rounded-lg bg-surface-container-lowest border border-amber-400/35 flex flex-col gap-1.5">
+<div class="flex items-center justify-between font-label-xs text-label-xs"><span class="text-on-surface font-semibold">Chunk #019</span><span class="text-amber-300">20% · Pausado</span></div>
+<div class="h-1 w-full rounded-full bg-surface-container-highest overflow-hidden"><div class="h-full bg-amber-400 rounded-full" style="width:20%"></div></div>
+<div class="font-label-xs text-[10px] text-outline">4,0 / 20,0 MB · Aguardando retomada</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Item 4: Error (Red) with Reupar Action -->
+<div class="transfer-row p-4 border-l-2 border-l-error hover:bg-surface-container/60 transition-colors" data-name="Video_Demo_4K_Raw.mkv" data-status="error" data-type="error">
+<div class="flex flex-col gap-2.5">
+<div class="flex items-start justify-between gap-4">
+<div class="flex items-center gap-3 min-w-0">
+<div class="status-icon-box w-9 h-9 rounded-lg bg-error-container/30 border border-error/40 flex items-center justify-center shrink-0">
+<svg class="ms-svg status-icon  text-[20px] text-error" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+</div>
+<div class="min-w-0">
+<div class="flex items-center gap-2 flex-wrap">
+<span class="font-body-md text-body-md font-semibold text-on-surface truncate">Video_Demo_4K_Raw.mkv</span>
+<span class="px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant font-label-xs text-label-xs">UPLOAD</span>
+<span class="status-badge inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-error-container/35 border border-error/40 text-error font-label-xs text-label-xs"><span class="w-1.5 h-1.5 rounded-full bg-error"></span>ERRO</span>
+</div>
+<div class="status-meta font-label-xs text-label-xs text-error/90 mt-0.5 truncate">
+                        T:\Backups\Mídia\ · 1,28 GB de 2,1 GB · Timeout MTProto DC4 · Chunk 84/140
+                      </div>
+</div>
+</div>
+<div class="flex items-center gap-3 shrink-0">
+<span class="status-pct font-label-md text-label-md text-error font-semibold">60%</span>
+<div class="flex items-center gap-1.5">
+<button aria-expanded="false" class="expand-chunks-btn inline-flex items-center gap-1 px-2 h-7 rounded-lg border border-outline-variant bg-surface-container hover:bg-surface-container-high hover:border-error/50 text-on-surface-variant hover:text-error font-label-xs text-label-xs transition-colors cursor-pointer" title="Exibir pedaços com falha" type="button">
+<span>Pedaços</span>
+<svg class="ms-svg expand-chevron  text-[15px] transition-transform duration-200" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+</button>
+<button class="retry-item-btn inline-flex items-center gap-1 px-2.5 h-7 rounded-lg bg-error-container/40 border border-error/50 hover:bg-primary-container/20 hover:border-primary-container/50 text-error hover:text-primary font-label-xs text-label-xs font-semibold transition-colors cursor-pointer" title="Reupar arquivo" type="button">
+<svg class="ms-svg text-[14px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5M20 4v4.5h-4.5"/></svg>
+<span>Reupar</span>
+</button>
+<button class="w-7 h-7 rounded-lg border border-outline-variant bg-surface-container hover:bg-error-container hover:border-error/50 flex items-center justify-center text-on-surface-variant hover:text-error transition-colors" title="Remover" type="button">
+<svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+</button>
+</div>
+</div>
+</div>
+<div class="w-full h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
+<div class="status-bar h-full bg-error rounded-full transition-all duration-300" style="width: 60%"></div>
+</div>
+<div class="chunks-drawer hidden pt-2 mt-0.5 border-t border-outline-variant/50 flex flex-col gap-2">
+<div class="flex items-center justify-between font-label-xs text-[10px] text-outline">
+<span>DIAGNÓSTICO DE PEDAÇOS (15 MB/CHUNK · DC4 AMSTERDÃ)</span>
+<span class="text-error">83 concluídos · 1 com erro · 56 pendentes</span>
+</div>
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+<div class="p-2 rounded-lg bg-surface-container-lowest border border-secondary/35 flex flex-col gap-1.5">
+<div class="flex items-center justify-between font-label-xs text-label-xs"><span class="text-on-surface font-semibold">Chunk #083</span><span class="text-secondary">100% · OK</span></div>
+<div class="h-1 w-full rounded-full bg-surface-container-highest overflow-hidden"><div class="h-full bg-secondary rounded-full" style="width:100%"></div></div>
+<div class="font-label-xs text-[10px] text-outline">SHA-256 verificado · DC4</div>
+</div>
+<div class="p-2 rounded-lg bg-surface-container-lowest border border-error/45 flex flex-col gap-1.5">
+<div class="flex items-center justify-between font-label-xs text-label-xs"><span class="text-on-surface font-semibold">Chunk #084</span><span class="text-error">Falha (Timeout)</span></div>
+<div class="h-1 w-full rounded-full bg-surface-container-highest overflow-hidden"><div class="h-full bg-error rounded-full" style="width:60%"></div></div>
+<div class="font-label-xs text-[10px] text-error/85">Worker #2 · Reenvio pronto ao clicar em Reupar</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Item 5: Completed (Green) -->
+<div class="transfer-row p-4 border-l-2 border-l-secondary hover:bg-surface-container/60 transition-colors" data-name="Contratos_Criptografados_Q1.pdf" data-status="completed" data-type="completed">
+<div class="flex items-center justify-between gap-4">
+<div class="flex items-center gap-3 min-w-0">
+<div class="w-9 h-9 rounded-lg bg-secondary/15 border border-secondary/30 flex items-center justify-center shrink-0">
+<svg class="ms-svg text-[20px] text-secondary" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>
+</div>
+<div class="min-w-0">
+<div class="flex items-center gap-2 flex-wrap">
+<span class="font-body-md text-body-md font-semibold text-on-surface truncate">Contratos_Criptografados_Q1.pdf</span>
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-secondary/15 border border-secondary/30 font-label-xs text-label-xs text-secondary"><span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>CONCLUÍDO</span>
+<span class="font-label-xs text-label-xs text-secondary/80">SHA-256 OK</span>
+</div>
+<div class="font-label-xs text-label-xs text-on-surface-variant mt-0.5">
+                      14,2 MB · Concluído há 4 min
+                    </div>
+</div>
+</div>
+<span class="font-label-md text-label-md text-secondary font-semibold shrink-0">100%</span>
+</div>
+</div>
+<!-- Item 5: Completed (Green) -->
+<div class="transfer-row p-4 border-l-2 border-l-secondary hover:bg-surface-container/60 transition-colors" data-name="Dataset_Local_v3.sqlite" data-status="completed" data-type="completed">
+<div class="flex items-center justify-between gap-4">
+<div class="flex items-center gap-3 min-w-0">
+<div class="w-9 h-9 rounded-lg bg-secondary/15 border border-secondary/30 flex items-center justify-center shrink-0">
+<svg class="ms-svg text-[20px] text-secondary" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>
+</div>
+<div class="min-w-0">
+<div class="flex items-center gap-2 flex-wrap">
+<span class="font-body-md text-body-md font-semibold text-on-surface truncate">Dataset_Local_v3.sqlite</span>
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-secondary/15 border border-secondary/30 font-label-xs text-label-xs text-secondary"><span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>CONCLUÍDO</span>
+<span class="font-label-xs text-label-xs text-secondary/80">SHA-256 OK</span>
+</div>
+<div class="font-label-xs text-label-xs text-on-surface-variant mt-0.5">
+                      1,1 GB · Concluído há 18 min
+                    </div>
+</div>
+</div>
+<span class="font-label-md text-label-md text-secondary font-semibold shrink-0">100%</span>
+</div>
+</div>
+</div>
+</section>
+</main>
+<!-- 4. Bottom Telemetry Bar -->
+<footer class="h-8 px-4 bg-surface-container-lowest border-t border-outline-variant flex items-center justify-between shrink-0">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+<span class="font-label-xs text-label-xs text-on-surface-variant">
+            MTProto Socket: Ativo (pool de 8 conexões) · Chave de sessão rotativa a cada 30 min
+          </span>
+</div>
+<span class="font-label-xs text-label-xs text-outline hidden sm:inline">AES-256-GCM · rclone v1.68</span>
+</footer>
+</div>
+</div>
+<script>
+    (function () {
+      const tabs = document.querySelectorAll('.filter-tab');
+      const searchInput = document.getElementById('queueSearch');
+      const pauseAllBtn = document.getElementById('pauseAllBtn');
+      const clearCompletedBtn = document.getElementById('clearCompletedBtn');
+      let currentFilter = 'all';
+      let allPaused = false;
+
+      function getRows() {
+        return Array.from(document.querySelectorAll('#transferList .transfer-row'));
+      }
+
+      function updateTabCounts() {
+        const currentRows = getRows();
+        const counts = {
+          all: currentRows.length,
+          upload: currentRows.filter(r => r.getAttribute('data-type') === 'upload').length,
+          download: currentRows.filter(r => r.getAttribute('data-type') === 'download').length,
+          paused: currentRows.filter(r => r.getAttribute('data-status') === 'paused').length,
+          completed: currentRows.filter(r => r.getAttribute('data-status') === 'completed').length,
+          error: currentRows.filter(r => r.getAttribute('data-type') === 'error').length
+        };
+        const labels = {
+          all: 'Todas',
+          upload: 'Uploads',
+          download: 'Downloads',
+          paused: 'Pausadas',
+          completed: 'Concluídas',
+          error: 'Erros'
+        };
+        tabs.forEach((tab) => {
+          const key = tab.getAttribute('data-filter');
+          if (labels[key] !== undefined) {
+            tab.textContent = `${labels[key]} (${counts[key]})`;
+          }
+        });
+      }
+
+      function applyFilters() {
+        const query = (searchInput.value || '').trim().toLowerCase();
+        getRows().forEach((row) => {
+          const type = row.getAttribute('data-type');
+          const status = row.getAttribute('data-status');
+          const name = (row.getAttribute('data-name') || '').toLowerCase();
+          const matchesTab = currentFilter === 'all'
+            || (currentFilter === 'paused' ? status === 'paused' : type === currentFilter);
+          const matchesQuery = !query || name.includes(query);
+          row.style.display = matchesTab && matchesQuery ? '' : 'none';
+        });
+      }
+
+      tabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          currentFilter = tab.getAttribute('data-filter');
+          tabs.forEach((t) => {
+            t.classList.remove('bg-primary-container/15', 'text-primary-container', 'border', 'border-primary-container/40');
+            t.classList.add('text-on-surface-variant');
+          });
+          tab.classList.remove('text-on-surface-variant');
+          tab.classList.add('bg-primary-container/15', 'text-primary-container', 'border', 'border-primary-container/40');
+          applyFilters();
+        });
+      });
+
+      searchInput.addEventListener('input', applyFilters);
+
+      function setRowStatus(row, status) {
+        const type = row.getAttribute('data-type');
+        if (status !== 'active' && status !== 'paused') return;
+        row.setAttribute('data-status', status);
+
+        const iconBox = row.querySelector('.status-icon-box');
+        const iconEl = row.querySelector('.status-icon');
+        const badge = row.querySelector('.status-badge');
+        const pct = row.querySelector('.status-pct');
+        const bar = row.querySelector('.status-bar');
+        const btn = row.querySelector('.pause-item-btn');
+        const btnIcon = btn ? btn.querySelector('.material-symbols-outlined') : null;
+
+        if (status === 'paused') {
+          row.classList.remove('border-l-primary-container');
+          row.classList.add('border-l-amber-400');
+          if (iconBox) iconBox.className = 'status-icon-box w-9 h-9 rounded-lg bg-amber-400/15 border border-amber-400/30 flex items-center justify-center shrink-0';
+          if (iconEl) {
+            iconEl.className = 'status-icon material-symbols-outlined text-[20px] text-amber-400';
+            iconEl.textContent = 'pause_circle';
+          }
+          if (badge) {
+            badge.className = 'status-badge inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/35 text-amber-300 font-label-xs text-label-xs';
+            badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>PAUSADO';
+          }
+          if (pct) pct.className = 'status-pct font-label-md text-label-md text-amber-300 font-semibold';
+          if (bar) bar.className = 'status-bar h-full bg-amber-400 rounded-full transition-all duration-300';
+          if (btn) {
+            btn.className = 'pause-item-btn w-7 h-7 rounded-lg border border-outline-variant bg-surface-container hover:bg-surface-container-high hover:border-amber-400/50 flex items-center justify-center text-amber-300 hover:text-amber-200 transition-colors';
+            btn.title = 'Retomar';
+          }
+          if (btnIcon) btnIcon.textContent = 'play_arrow';
+        } else {
+          row.classList.remove('border-l-amber-400', 'border-l-error');
+          row.classList.add('border-l-primary-container');
+          if (iconBox) iconBox.className = 'status-icon-box w-9 h-9 rounded-lg bg-primary-container/15 border border-primary-container/30 flex items-center justify-center shrink-0';
+          if (iconEl) {
+            iconEl.className = 'status-icon material-symbols-outlined text-[20px] text-primary-container';
+            iconEl.textContent = type === 'download' ? 'cloud_download' : 'cloud_upload';
+          }
+          if (badge) {
+            badge.className = 'status-badge inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-container/15 border border-primary-container/35 text-primary-container font-label-xs text-label-xs';
+            badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-primary-container animate-pulse"></span>${type === 'download' ? 'BAIXANDO' : 'ENVIANDO'}`;
+          }
+          if (pct) pct.className = 'status-pct font-label-md text-label-md text-primary-container font-semibold';
+          if (bar) bar.className = 'status-bar h-full bg-primary-container rounded-full transition-all duration-300';
+          if (btn) {
+            btn.className = 'pause-item-btn w-7 h-7 rounded-lg border border-outline-variant bg-surface-container hover:bg-surface-container-high hover:border-primary-container/50 flex items-center justify-center text-on-surface-variant hover:text-on-surface transition-colors';
+            btn.title = 'Pausar';
+          }
+          if (btnIcon) btnIcon.textContent = 'pause';
+        }
+      }
+
+      function bindPauseBtn(btn) {
+        btn.addEventListener('click', () => {
+          const row = btn.closest('.transfer-row');
+          if (!row) return;
+          const next = row.getAttribute('data-status') === 'paused' ? 'active' : 'paused';
+          setRowStatus(row, next);
+          updateTabCounts();
+          applyFilters();
+        });
+      }
+
+      document.querySelectorAll('.pause-item-btn').forEach(bindPauseBtn);
+
+      document.querySelectorAll('.retry-item-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const row = btn.closest('.transfer-row');
+          if (!row) return;
+          row.setAttribute('data-type', 'upload');
+          const metaEl = row.querySelector('.status-meta');
+          if (metaEl) {
+            metaEl.className = 'font-label-xs text-label-xs text-on-surface-variant mt-0.5 truncate';
+            metaEl.textContent = 'T:\\Backups\\Mídia\\ · 1,28 GB de 2,1 GB · 14,2 MB/s · Retomando envio · Chunk 84/140';
+          }
+          const pauseBtn = document.createElement('button');
+          pauseBtn.type = 'button';
+          pauseBtn.title = 'Pausar';
+          pauseBtn.className = 'pause-item-btn w-7 h-7 rounded-lg border border-outline-variant bg-surface-container hover:bg-surface-container-high hover:border-primary-container/50 flex items-center justify-center text-on-surface-variant hover:text-on-surface transition-colors';
+          pauseBtn.innerHTML = '<svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>';
+          btn.replaceWith(pauseBtn);
+          bindPauseBtn(pauseBtn);
+          setRowStatus(row, 'active');
+          updateTabCounts();
+          applyFilters();
+        });
+      });
+
+      pauseAllBtn.addEventListener('click', () => {
+        allPaused = !allPaused;
+        const icon = pauseAllBtn.querySelector('.material-symbols-outlined');
+        const label = pauseAllBtn.querySelector('span:last-child');
+        icon.textContent = allPaused ? 'play_arrow' : 'pause';
+        label.textContent = allPaused ? 'Retomar tudo' : 'Pausar tudo';
+        getRows().forEach((row) => {
+          const st = row.getAttribute('data-status');
+          if (st === 'active' || st === 'paused') {
+            setRowStatus(row, allPaused ? 'paused' : 'active');
+          }
+        });
+        updateTabCounts();
+        applyFilters();
+        const etaEl = document.getElementById('queue-eta-total');
+        if (etaEl) {
+          etaEl.className = allPaused
+            ? 'inline-flex items-center gap-1 font-label-xs text-label-xs text-amber-300 font-semibold'
+            : 'inline-flex items-center gap-1 font-label-xs text-label-xs text-primary-container font-semibold';
+          etaEl.innerHTML = allPaused
+            ? '<svg class="ms-svg text-[13px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/></svg><span>Pausado</span>'
+            : '<svg class="ms-svg text-[13px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>~2m 08s</span>';
+        }
+      });
+
+      if (clearCompletedBtn) {
+        clearCompletedBtn.addEventListener('click', () => {
+          const completedRows = getRows().filter(r => r.getAttribute('data-status') === 'completed');
+          if (completedRows.length === 0) return;
+          completedRows.forEach(r => r.remove());
+          updateTabCounts();
+          applyFilters();
+          clearCompletedBtn.disabled = true;
+          clearCompletedBtn.classList.add('opacity-60', 'cursor-default');
+          clearCompletedBtn.innerHTML = '<svg class="ms-svg text-[16px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg><span>Concluídas limpas</span>';
+        });
+      }
+
+      document.querySelectorAll('.expand-chunks-btn').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const row = btn.closest('.transfer-row');
+          if (!row) return;
+          const drawer = row.querySelector('.chunks-drawer');
+          const chevron = btn.querySelector('.expand-chevron');
+          if (!drawer) return;
+          const isOpen = drawer.classList.toggle('hidden') === false;
+          btn.setAttribute('aria-expanded', String(isOpen));
+          if (chevron) {
+            chevron.style.transform = isOpen ? 'rotate(180deg)' : '';
+          }
+        });
+      });
+    })();
+  </script>
+<footer class="h-6 shrink-0 bg-surface-container-lowest border-t border-outline-variant/20 z-50 flex items-center justify-between px-space-md text-on-surface-variant text-label-xs font-label-xs"><div class="flex items-center gap-space-md"><div class="flex items-center gap-space-xs"><span class="w-1.5 h-1.5 rounded-full bg-secondary shadow-[0_0_6px_rgba(143,255,181,0.8)]"></span><span class="text-secondary">SOCKET MTPROTO CONECTADO</span></div><span class="text-outline">|</span><span>DC: <strong class="text-on-surface">DC4 (Amsterdã)</strong></span><span class="text-outline">|</span><span>LATÊNCIA: <strong class="text-secondary">32ms</strong></span><span class="text-outline">|</span><span>ENCRIPTAÇÃO: <strong class="text-on-surface">AES-256-GCM / SHA-256</strong></span></div><div class="flex items-center gap-space-md"><span>MEMÓRIA RAM: <strong class="text-on-surface">48.2 MB</strong></span><span class="text-outline">|</span><span class="flex items-center gap-space-xs text-primary"><svg class="ms-svg text-[12px]" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 16 7a4.5 4.5 0 0 1 2 8.5H6z"/><path d="M9.5 12.5l2 2 3.5-3.5"/></svg><span>SINCRONIA ESTÁVEL</span></span></div></footer></body></html>

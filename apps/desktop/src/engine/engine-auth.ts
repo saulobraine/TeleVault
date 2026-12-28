@@ -4,11 +4,11 @@ import QRCode = require('qrcode');
 import brand = require('../brand');
 import { TelegramStorage } from '../telegram';
 import type { FindIndexResult } from '../telegram';
-import { resolveTuning } from '../tuning';
 import { withTimeout } from './engine-helpers';
 import type { QrCancel } from './engine-types';
 import type { Engine } from './engine-facade';
 import { observeStartupPromise } from '../main/startup-timing';
+import { syncPartCheckpointWiring } from './part-checkpoint-wiring';
 
 export async function startQrFlow(engine: Engine): Promise<{ needPassword: boolean } | { cancelled: true }> {
   if (engine._qrCancel || engine.status === 'reconectando') return { cancelled: true };
@@ -113,13 +113,11 @@ export function createTelegramClient(engine: Engine, session?: string): void {
     log: engine.log,
     cacheDir: path.join(engine.dataDir, 'previas'),
   });
-  const baseTuning = engine.config.tuning && typeof engine.config.tuning === 'object' ? engine.config.tuning : {};
-  const mergedTuning: Record<string, unknown> = { ...baseTuning };
-  if (engine.config.uploadLimitKibPerSec !== undefined) mergedTuning.uploadLimitKibPerSec = engine.config.uploadLimitKibPerSec;
-  if (engine.config.downloadLimitKibPerSec !== undefined) mergedTuning.downloadLimitKibPerSec = engine.config.downloadLimitKibPerSec;
-  engine.tg.tuning = resolveTuning(mergedTuning);
+  // Resolve through OptionsManager so legacy upload-recovery defaults are migrated and persisted before the first MTProto upload.
+  engine.tg.tuning = engine.optionsManager._resolveConfigTuning(engine.config);
   engine.tg._botTokens = Array.isArray(engine.config.botTokens) ? [...engine.config.botTokens] : [];
   engine.tg._bots = Array.isArray(engine.config.bots) ? engine.config.bots.map((b) => ({ ...b })) : undefined;
+  syncPartCheckpointWiring(engine);
 }
 
 export async function afterLoginFlow(engine: Engine): Promise<void> {
@@ -200,6 +198,7 @@ export async function logoutSession(engine: Engine): Promise<void> {
     await engine.tg.disconnect();
   }
   engine.vaultManager.clearKeys();
+  syncPartCheckpointWiring(engine);
   engine._remoteLockedIndex = null;
   engine.config.session = '';
   engine.config.channel = null;

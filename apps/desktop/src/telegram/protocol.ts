@@ -167,6 +167,8 @@ export interface TgClient {
   checkAuthorization(): Promise<boolean>;
   sendCode(api: { apiId: number; apiHash: string }, phone: string): Promise<{ phoneCodeHash: string; isCodeViaApp: boolean }>;
   sendFile(peer: unknown, opts: Record<string, unknown>): Promise<TgMessage>;
+  uploadFile(opts: Record<string, unknown>): Promise<unknown>;
+  getResponseMessage(request: unknown, result: unknown, peer: unknown): Promise<TgMessage>;
   getMessages(peer: unknown, opts: Record<string, unknown>): Promise<TgMessage[]>;
   forwardMessages(peer: unknown, opts: Record<string, unknown>): Promise<TgMessage[]>;
   downloadMedia(msg: unknown, opts: Record<string, unknown>): Promise<Buffer>;
@@ -186,6 +188,7 @@ export interface TelegramStorageOptions {
   log?: (...args: unknown[]) => void;
   cacheDir?: string | null;
   partCheckpointDir?: string | null;
+  partCheckpointKeyProvider?: import('./part-checkpoint-key').PartCheckpointKeyProvider | null;
   onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
 }
 
@@ -230,6 +233,8 @@ export interface UploadState {
   floodMs: number;
   retries: number;
   lastBotName?: string;
+  /** Total upload size, used only for progress-fraction heartbeats. */
+  totalBytes?: number;
 }
 
 /** Context for a single parallel upload. */
@@ -319,23 +324,8 @@ export function bigIntOf(v: string | number): bigInt.BigInteger {
   return typeof v === 'number' ? bigInt(v) : bigInt(String(v));
 }
 
-export function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-export function abortUploadError(): Error {
-  return Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
-}
-
-export async function sleepCancelable(ms: number, isCancelled?: () => boolean): Promise<void> {
-  if (!isCancelled) return sleep(ms);
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
-    if (isCancelled()) throw abortUploadError();
-    await sleep(Math.min(250, Math.max(1, until - Date.now())));
-  }
-  if (isCancelled()) throw abortUploadError();
-}
+export { abortUploadError, isAbortError, isRecoverableWaitError, isWaitTimeoutError, raceCancel, raceTimeout, sleep, sleepCancelable } from '../cancel';
+export type { CancellationCheck } from '../cancel';
 
 export function partCacheScope(ref: ChatRef | null | undefined): string {
   return ref ? `${ref.type}${ref.id || ''}` : 'tdc';

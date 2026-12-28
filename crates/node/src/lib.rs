@@ -13,7 +13,7 @@ use televault_core::{
     CoreError, CoreErrorCode, CoreRuntime, RuntimeStatus, TransferCheckpointStore, TransferControl,
     TransferDirection, TransferExecutor, TransferFailure, TransferProgress,
     TransferProtocolContext, TransferQueue, TransferRecord, TransferRetryPolicy, TransferTransport,
-    UploadPartCheckpointStore,
+    UploadPartCheckpointStore, Zeroizing,
 };
 
 fn native_error(error: impl std::fmt::Display) -> napi::Error {
@@ -697,9 +697,15 @@ pub async fn derive_master_key(
     r: u32,
     p: u32,
 ) -> napi::Result<Buffer> {
-    televault_core::crypto::derive_master_key(&password, &salt, n, r, p)
-        .map(Buffer::from)
-        .map_err(native_error)
+    let password = Zeroizing::new(password.to_vec());
+    let salt = salt.to_vec();
+    tokio::task::spawn_blocking(move || {
+        televault_core::crypto::derive_master_key(password.as_slice(), &salt, n, r, p)
+    })
+    .await
+    .map_err(native_error)?
+    .map(Buffer::from)
+    .map_err(native_error)
 }
 
 #[napi(js_name = "generateFileKey")]
@@ -770,16 +776,28 @@ pub fn decrypt_block(
 
 #[napi(js_name = "encryptIndexPayload")]
 pub async fn encrypt_index_payload(master_key: Buffer, json: Buffer) -> napi::Result<Buffer> {
-    televault_core::index_crypto::encrypt_index_payload(&master_key, &json)
-        .map(Buffer::from)
-        .map_err(native_error)
+    let master_key = Zeroizing::new(master_key.to_vec());
+    let json = Zeroizing::new(json.to_vec());
+    tokio::task::spawn_blocking(move || {
+        televault_core::index_crypto::encrypt_index_payload(master_key.as_slice(), json.as_slice())
+    })
+    .await
+    .map_err(native_error)?
+    .map(Buffer::from)
+    .map_err(native_error)
 }
 
 #[napi(js_name = "decryptIndexPayload")]
 pub async fn decrypt_index_payload(master_key: Buffer, payload: Buffer) -> napi::Result<Buffer> {
-    televault_core::index_crypto::decrypt_index_payload(&master_key, &payload)
-        .map(Buffer::from)
-        .map_err(native_error)
+    let master_key = Zeroizing::new(master_key.to_vec());
+    let payload = payload.to_vec();
+    tokio::task::spawn_blocking(move || {
+        televault_core::index_crypto::decrypt_index_payload(master_key.as_slice(), &payload)
+    })
+    .await
+    .map_err(native_error)?
+    .map(Buffer::from)
+    .map_err(native_error)
 }
 
 #[napi(js_name = "exportVaultKeyPayload")]
@@ -788,12 +806,18 @@ pub async fn export_vault_key_payload(
     vault_json: String,
     export_password: Option<String>,
 ) -> napi::Result<String> {
-    let vault: Value = serde_json::from_str(&vault_json).map_err(native_error)?;
-    televault_core::key_export::export_vault_key_payload(
-        &master_key,
-        &vault,
-        export_password.as_deref(),
-    )
+    let master_key = Zeroizing::new(master_key.to_vec());
+    let export_password = export_password.map(Zeroizing::new);
+    tokio::task::spawn_blocking(move || {
+        let vault: Value = serde_json::from_str(&vault_json).map_err(|error| error.to_string())?;
+        televault_core::key_export::export_vault_key_payload(
+            master_key.as_slice(),
+            &vault,
+            export_password.as_deref().map(String::as_str),
+        )
+    })
+    .await
+    .map_err(native_error)?
     .map_err(native_error)
 }
 
@@ -810,9 +834,17 @@ pub async fn import_vault_key_payload(
     raw: Buffer,
     export_password: Option<String>,
 ) -> napi::Result<ImportedVaultKey> {
-    let imported =
-        televault_core::key_export::import_vault_key_payload(&raw, export_password.as_deref())
-            .map_err(native_error)?;
+    let raw = Zeroizing::new(raw.to_vec());
+    let export_password = export_password.map(Zeroizing::new);
+    let imported = tokio::task::spawn_blocking(move || {
+        televault_core::key_export::import_vault_key_payload(
+            raw.as_slice(),
+            export_password.as_deref().map(String::as_str),
+        )
+    })
+    .await
+    .map_err(native_error)?
+    .map_err(native_error)?;
     let vault_json = imported
         .vault
         .map(|vault| serde_json::to_string(&vault))
@@ -902,7 +934,7 @@ mod protocol_context_input_tests {
     use super::{js_safe_non_negative_integer, parse_protocol_context};
     use televault_core::TransferProtocolContext;
 
-    const VALID_CONTEXT: &str = r#"{"schemaVersion":1,"protocol":{"kind":"telegramUpload","context":{"checkpointTarget":{"fileId":"file-123","totalParts":2,"partBytes":64,"prefixSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ownerId":"bot-1","dcId":4},"totalBytes":100,"resumedParts":[0]}}}"#;
+    const VALID_CONTEXT: &str = r#"{"schemaVersion":1,"protocol":{"kind":"telegramUpload","context":{"checkpointTarget":{"fileId":"file-123","totalParts":2,"partBytes":64,"contentSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ownerId":"bot-1","dcId":4},"totalBytes":100,"resumedParts":[0]}}}"#;
 
     #[test]
     fn parses_versioned_telegram_context_and_accepts_zero_based_part_zero() {
@@ -917,7 +949,7 @@ mod protocol_context_input_tests {
     #[test]
     fn rejects_unknown_fields_malformed_context_and_unsafe_part_indexes() {
         assert!(parse_protocol_context(r#"{"schemaVersion":1,"protocol":{"kind":"telegramUpload","context":{}},"extra":true}"#).is_err());
-        assert!(parse_protocol_context(r#"{"schemaVersion":1,"protocol":{"kind":"telegramUpload","context":{"checkpointTarget":{"fileId":"f","totalParts":2,"partBytes":64,"prefixSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ownerId":null,"dcId":null},"totalBytes":100,"resumedParts":[],"extra":true}}}"#).is_err());
+        assert!(parse_protocol_context(r#"{"schemaVersion":1,"protocol":{"kind":"telegramUpload","context":{"checkpointTarget":{"fileId":"f","totalParts":2,"partBytes":64,"contentSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ownerId":null,"dcId":null},"totalBytes":100,"resumedParts":[],"extra":true}}}"#).is_err());
         assert!(
             parse_protocol_context(
                 r#"{"schemaVersion":2,"protocol":{"kind":"telegramUpload","context":{}}}"#

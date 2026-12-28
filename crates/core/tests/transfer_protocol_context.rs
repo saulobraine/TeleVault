@@ -8,7 +8,7 @@ fn target(total_parts: u64, part_bytes: u64) -> PartCheckpointTarget {
         file_id: "telegram-file-1".to_owned(),
         total_parts,
         part_bytes,
-        prefix_sha256: "a".repeat(64),
+        content_sha256: "a".repeat(64),
         owner_id: Some("owner-1".to_owned()),
         dc_id: Some(2),
     }

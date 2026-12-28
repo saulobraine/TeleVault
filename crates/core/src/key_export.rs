@@ -323,20 +323,15 @@ pub fn import_vault_key_payload(
         if inner.master_key.0.is_empty() {
             return Err("inner TVKEY1 masterKey is missing".into());
         }
-        let mut master = STANDARD
-            .decode(inner.master_key.0.as_bytes())
-            .map_err(|e| format!("invalid inner masterKey: {e}"))?;
-        let vault_result = match inner.vault.as_ref() {
-            None => Ok(None),
-            Some(v) if v.is_null() => Ok(None),
-            Some(v) => sanitize_vault(v).map(Some),
-        };
-        let vault = match vault_result {
-            Ok(vault) => vault,
-            Err(error) => {
-                master.fill(0);
-                return Err(error);
-            }
+        let master = Zeroizing::new(
+            STANDARD
+                .decode(inner.master_key.0.as_bytes())
+                .map_err(|e| format!("invalid inner masterKey: {e}"))?,
+        );
+        let vault = match inner.vault.as_ref() {
+            None => None,
+            Some(v) if v.is_null() => None,
+            Some(v) => Some(sanitize_vault(v)?),
         };
         (master, vault)
     } else {
@@ -346,29 +341,21 @@ pub fn import_vault_key_payload(
             .map(|secret| secret.0.as_str())
             .filter(|s| !s.is_empty())
             .ok_or("TVKEY1 masterKey is missing")?;
-        let mut master = STANDARD
-            .decode(key)
-            .map_err(|e| format!("invalid masterKey: {e}"))?;
-        let vault_result = match outer.vault.as_ref() {
-            None => Ok(None),
-            Some(v) if v.is_null() => Ok(None),
-            Some(v) => sanitize_vault(v).map(Some),
-        };
-        let vault = match vault_result {
-            Ok(vault) => vault,
-            Err(error) => {
-                master.fill(0);
-                return Err(error);
-            }
+        let master = Zeroizing::new(
+            STANDARD
+                .decode(key)
+                .map_err(|e| format!("invalid masterKey: {e}"))?,
+        );
+        let vault = match outer.vault.as_ref() {
+            None => None,
+            Some(v) if v.is_null() => None,
+            Some(v) => Some(sanitize_vault(v)?),
         };
         (master, vault)
     };
-    if let Err(error) = verify_imported(&master_key, vault.as_ref()) {
-        master_key.fill(0);
-        return Err(error);
-    }
+    verify_imported(master_key.as_slice(), vault.as_ref())?;
     Ok(ImportedVaultKey {
-        master_key,
+        master_key: std::mem::take(&mut *master_key),
         vault,
         encrypted,
     })

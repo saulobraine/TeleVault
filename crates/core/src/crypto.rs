@@ -5,7 +5,7 @@ use aes_gcm::{
 use rand_core::{OsRng, RngCore};
 use scrypt::{Params, scrypt};
 use serde_json::{Value, json};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 const IV: usize = 12;
 const TAG: usize = 16;
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -25,10 +25,16 @@ fn open(key: &[u8], iv: &[u8], ct: &[u8], tag: &[u8], aad: &[u8]) -> Result<Vec<
         return Err("invalid AES-GCM key/IV/tag length".into());
     }
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
-    let mut data = ct.to_vec();
+    let mut data = Zeroizing::new(ct.to_vec());
     data.extend_from_slice(tag);
     cipher
-        .decrypt(Nonce::from_slice(iv), Payload { msg: &data, aad })
+        .decrypt(
+            Nonce::from_slice(iv),
+            Payload {
+                msg: data.as_slice(),
+                aad,
+            },
+        )
         .map_err(|e| format!("AES-GCM authentication failed: {e}"))
 }
 pub fn derive_master_key(
@@ -55,51 +61,53 @@ pub fn derive_master_key(
     scrypt(password, salt, &params, output.as_mut_slice()).map_err(|e| e.to_string())?;
     Ok(std::mem::take(&mut *output))
 }
+fn has_valid_envelope_version(env: &Value) -> bool {
+    match env.get("v") {
+        None => true,
+        Some(v) => v.as_u64() == Some(1),
+    }
+}
 pub fn verify_key_check(key: &[u8], env: &Value) -> Result<bool, String> {
     if key.len() != 32 {
         return Err("master key must be 32 bytes".into());
     }
-    if !env.is_object() || env["v"].as_u64().is_some_and(|v| v != 1) {
+    if !env.is_object() || !has_valid_envelope_version(env) {
         return Ok(false);
     }
     let (iv, tag, ct) = match (decode(env, "iv"), decode(env, "tag"), decode(env, "ct")) {
         (Ok(i), Ok(t), Ok(c)) => (i, t, c),
         _ => return Ok(false),
     };
-    let mut plaintext = match open(key, &iv, &ct, &tag, b"televault:keycheck") {
-        Ok(plaintext) => plaintext,
+    let plaintext = match open(key, &iv, &ct, &tag, b"televault:keycheck") {
+        Ok(plaintext) => Zeroizing::new(plaintext),
         Err(_) => return Ok(false),
     };
-    let valid = plaintext == b"televault:keycheck:v1";
-    plaintext.zeroize();
-    Ok(valid)
+    Ok(plaintext.as_slice() == b"televault:keycheck:v1")
 }
 pub fn unwrap_file_key(key: &[u8], env: &Value, file_id: &str) -> Result<Vec<u8>, String> {
     if key.len() != 32 || file_id.trim().is_empty() {
         return Err("invalid key or file ID".into());
     }
-    if !env.is_object() || env["v"].as_u64().is_some_and(|v| v != 1) {
+    if !env.is_object() || !has_valid_envelope_version(env) {
         return Err("invalid envelope".into());
     }
     let iv = decode(env, "iv")?;
     let tag = decode(env, "tag")?;
     let ct = decode(env, "ct")?;
     let aad = format!("televault:fk:{file_id}");
-    let mut result = open(key, &iv, &ct, &tag, aad.as_bytes())?;
+    let mut result = Zeroizing::new(open(key, &iv, &ct, &tag, aad.as_bytes())?);
     if result.len() != 32 {
-        result.zeroize();
         return Err("unwrapped file key must be 32 bytes".into());
     }
-    Ok(result)
+    Ok(std::mem::take(&mut *result))
 }
 impl BlockAad {
     fn encode(&self) -> Result<Vec<u8>, String> {
-        if self.file_id.is_empty()
-            || self.file_id.len() > u32::MAX as usize
-            || self.plain_len == 0
-            || self.plain_len > 1_048_548
-        {
-            return Err("file ID cannot be empty".into());
+        if self.file_id.is_empty() || self.file_id.len() > u32::MAX as usize {
+            return Err("invalid file ID length".into());
+        }
+        if self.plain_len == 0 || self.plain_len > 1_048_548 {
+            return Err("invalid plaintext block length".into());
         }
         let mut a = Vec::new();
         a.extend_from_slice(&(self.file_id.len() as u32).to_be_bytes());

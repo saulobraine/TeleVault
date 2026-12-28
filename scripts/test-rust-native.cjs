@@ -11,7 +11,9 @@ const cryptoMod = require(path.join(root, 'apps/desktop/src/crypto.js'));
 
 async function main() {
   const native = loadRustCore();
-  assert.equal(typeof native.coreVersion, 'string');
+  const coreVersion = native.coreVersion();
+  assert.equal(typeof coreVersion, 'string');
+  assert.ok(coreVersion.length > 0, 'native.coreVersion() must return a non-empty string');
   assert.equal(native.generateFileKey().length, 32);
   const masterKey = Buffer.from(fixture.constants.masterKeyB64, 'base64');
   const fileKey = Buffer.from(fixture.constants.fileKeyB64, 'base64');
@@ -159,7 +161,7 @@ async function main() {
         fileId: 'native-telegram-file',
         totalParts: 2,
         partBytes: 64,
-        prefixSha256: 'a'.repeat(64),
+        contentSha256: 'a'.repeat(64),
         ownerId: 'native-smoke-bot',
         dcId: 4,
       },

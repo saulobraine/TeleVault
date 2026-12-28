@@ -4,9 +4,18 @@
 // touches Electron, the sidecar process, or a real SyncRoot.
 
 import { CfApiSyncBridge, joinSyncRoot } from './sync-bridge';
-import type { LocalEvent, LocalEventKind, PlaceholderStateApi, UploadBridge, WatchFs } from './sync-bridge';
+import type {
+  LocalEvent,
+  LocalEventKind,
+  LocalIndexLookup,
+  PlaceholderStateApi,
+  UploadBaselineSink,
+  UploadBridge,
+  WatchFs,
+} from './sync-bridge';
 import { SyncStateTracker, toCfInSyncState } from './sync-state';
 import { SyncRootWatcher } from './watcher';
+import type { SyncRootWatcherFsOps } from './watcher';
 import { clampTransfers } from '../tuning';
 
 export type SidecarLifecycleEvent =
@@ -32,6 +41,12 @@ export interface CfApiLifecycleConfig {
   maxConcurrent?: number;
   isPlaceholder?: (filePath: string) => Promise<boolean | null>;
   suppressed?: { isSuppressed(relPath: string): boolean };
+  /** Index lookup that keeps an already-indexed file from being re-uploaded. */
+  localIndex?: LocalIndexLookup;
+  /** Journal baseline written after every successful upload. */
+  uploadBaseline?: UploadBaselineSink;
+  /** Injectable watcher I/O for deterministic lifecycle tests. */
+  watcherFsOps?: SyncRootWatcherFsOps;
 }
 
 // F4: hard cap for the dedup map (see _recordEvent sweep).
@@ -99,6 +114,8 @@ export class CfApiLifecycle {
       toCfInSyncState,
       log: cfg.log,
       now: cfg.now,
+      localIndex: cfg.localIndex,
+      uploadBaseline: cfg.uploadBaseline,
     });
     this._watcher = new SyncRootWatcher({
       syncRootPath: cfg.syncRootPath,
@@ -109,6 +126,7 @@ export class CfApiLifecycle {
       isPlaceholder: cfg.isPlaceholder,
       now: cfg.now,
       suppressed: cfg.suppressed,
+      fsOps: cfg.watcherFsOps,
     });
   }
 
@@ -222,10 +240,20 @@ export class CfApiLifecycle {
     return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
   }
 
-  private _readMtimeMs(targetPath: string): number | null {
+  private async _readMtimeMs(targetPath: string): Promise<number | null> {
+    const watchFs = this._cfg.fs as {
+      exists(path: string): boolean;
+      stat(path: string): { mtimeMs: number };
+      existsAsync?: (path: string) => Promise<boolean>;
+      statAsync?: (path: string) => Promise<{ mtimeMs: number }>;
+    };
     try {
-      if (!this._cfg.fs.exists(targetPath)) return null;
-      return this._cfg.fs.stat(targetPath).mtimeMs;
+      if (typeof watchFs.existsAsync === 'function' && typeof watchFs.statAsync === 'function') {
+        if (!(await watchFs.existsAsync(targetPath))) return null;
+        return (await watchFs.statAsync(targetPath)).mtimeMs;
+      }
+      if (!watchFs.exists(targetPath)) return null;
+      return watchFs.stat(targetPath).mtimeMs;
     } catch {
       return null;
     }
@@ -265,15 +293,20 @@ export class CfApiLifecycle {
     }
   }
 
-  private _dispatch(event: LocalEvent, fromSidecar: boolean): Promise<boolean> {
-    if (!this._running) return Promise.resolve(false);
+  private async _dispatch(event: LocalEvent, fromSidecar: boolean): Promise<boolean> {
+    if (!this._running) return false;
     if (this._scanExclusive) {
       this._deferredEvents.push({ event, fromSidecar });
-      return Promise.resolve(false);
+      return false;
     }
-    const mtimeMs = event.kind === 'create' || event.kind === 'change' ? this._readMtimeMs(event.path) : null;
+    const mtimeMs = event.kind === 'create' || event.kind === 'change' ? await this._readMtimeMs(event.path) : null;
+    if (!this._running) return false;
+    if (this._scanExclusive) {
+      this._deferredEvents.push({ event, fromSidecar });
+      return false;
+    }
     if (this._isDuplicateEvent(event, mtimeMs)) {
-      return Promise.resolve(this._tracker.stateOf(event.path) === 'in-sync');
+      return this._tracker.stateOf(event.path) === 'in-sync';
     }
     this._recordEvent(event, mtimeMs);
     if (fromSidecar && event.kind !== 'create') {

@@ -141,7 +141,9 @@ test('cancel durante o upload com journal ENOSPC e rollback falhando retém o ch
   assert.equal(result.rollbackCalls(), 0, 'parte sem journal nunca deve ser apagada: a falha de delete a deixaria órfã sem registro');
   assert.deepEqual(result.checkpoint?.parts.map((part) => part.msgId), [99], 'checkpoint retido é o registro que permite limpar na próxima tentativa');
   assert.deepEqual(result.journalEntries, []);
-  assert.ok(result.logs.some((line) => line.includes('Não consegui jornalizar')));
+  // Decisao do usuario (auditoria 2026-12): cancelamento preserva o progresso
+  // (checkpoint + partes ja enviadas) e portanto nem tenta jornalizar/apagar.
+  assert.ok(result.logs.some((line) => line.includes('cancelamento-preserva-progresso')));
 });
 
 test('cancel durante o upload com journal ENOSPC nunca apaga partes sem registro mesmo com rollback saudável', async (t) => {
@@ -194,7 +196,7 @@ function makeStaleUploadEnv(t) {
   }
   async function seedStaleCheckpoint() {
     await store.save({
-      v: 1, reqPath: '/doc.bin', totalPlain: 999, partSizeMib: 1, contentSha256: 'a'.repeat(64),
+      v: 1, publicationVersion: 1, reqPath: '/doc.bin', totalPlain: 999, partSizeMib: 1, contentSha256: 'a'.repeat(64),
       fileId: 'stale-file', wrappedKey: { v: 1, iv: 'a', tag: 'b', ct: 'c' },
       ref: { type: 'channel', id: 7 },
       parts: [{ partIndex: 0, msgId: 77, plainSize: 100, encSize: 112 }],
