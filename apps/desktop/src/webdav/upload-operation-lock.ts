@@ -235,14 +235,20 @@ export async function acquireUploadOperationLock(
         }
         const owner = parseOwner(observedToken);
         if (owner && processIsAlive(owner.pid)) throw inProgress(reqPath);
+        let reclaimFailure: (NodeJS.ErrnoException & { code?: string }) | null = null;
         if (owner && Date.now() - owner.timestamp > staleAfterMs) {
           try {
             if (await reclaimDeadLock(lockPath, key, reqPath, observedToken)) continue;
           } catch (reclaimError) {
-            if ((reclaimError as NodeJS.ErrnoException).code !== 'EUPLOADINPROGRESS') throw reclaimError;
+            // Familia lock-busy (index-store): falha transitoria da recuperacao
+            // (ex.: mutex do kernel lento/ocupado sob CI) nao pode abortar o
+            // contendente na primeira tentativa. Segue no poll ate o deadline e
+            // so entao surface o erro final tipado (EUPLOADINPROGRESS/EUPLOADLOCKUNAVAILABLE).
+            reclaimFailure = reclaimError as NodeJS.ErrnoException;
           }
         }
         if (Date.now() >= deadline) {
+          if (reclaimFailure && reclaimFailure.code !== 'EUPLOADINPROGRESS') throw reclaimFailure;
           throw Object.assign(
             new Error(`Já existe uma publicação ativa para ${reqPath}; lock preservado por segurança.`),
             { code: 'EUPLOADINPROGRESS' },
