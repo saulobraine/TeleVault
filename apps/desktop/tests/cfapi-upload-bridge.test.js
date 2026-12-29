@@ -170,7 +170,7 @@ test('upload-bridge: renameFile sends MOVE with an absolute Destination', async 
   assert.equal(req.destination, `${srv.baseUrl}/new%20name.txt`);
 });
 
-test('upload-bridge: setInSyncState delegates to the sidecar send', async () => {
+test('upload-bridge: setInSyncState converts absolute path to SyncRoot-relative path', async () => {
   const sent = [];
   const bridge = new CfApiRemoteBridge({
     syncRootPath: 'C:\\Sync',
@@ -180,7 +180,7 @@ test('upload-bridge: setInSyncState delegates to the sidecar send', async () => 
     log: () => {},
   });
   await bridge.setInSyncState('C:\\Sync\\a.txt', 2);
-  assert.deepEqual(sent, [{ action: 'setInSyncState', path: 'C:\\Sync\\a.txt', state: 2 }]);
+  assert.deepEqual(sent, [{ action: 'setInSyncState', path: 'a.txt', state: 2 }]);
 });
 
 test('upload-bridge: 401, 409, 500 and 507 become descriptive errors', async () => {
