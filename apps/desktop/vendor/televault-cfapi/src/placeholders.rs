@@ -605,6 +605,10 @@ fn is_cloud_reparse_tag(tag: u32) -> bool {
     (tag & !IO_REPARSE_TAG_CLOUD_VARIANT_MASK) == IO_REPARSE_TAG_CLOUD_BASE
 }
 
+fn is_allowed_cloud_reparse_entry(is_symlink: bool, reparse_tag: Option<u32>) -> bool {
+    !is_symlink && reparse_tag.is_some_and(is_cloud_reparse_tag)
+}
+
 #[cfg(windows)]
 fn read_reparse_tag(path: &Path) -> Option<u32> {
     use std::os::windows::ffi::OsStrExt;
@@ -634,16 +638,17 @@ fn collect_subtree(start: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, usize), 
         let is_reparse_point = meta.file_type().is_symlink()
             || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
         if is_reparse_point {
-            if is_start {
-                let is_allowed_cloud_root = !meta.file_type().is_symlink()
-                    && read_reparse_tag(&current).is_some_and(is_cloud_reparse_tag);
-                if !is_allowed_cloud_root {
+            let is_allowed_cloud_entry = is_allowed_cloud_reparse_entry(
+                meta.file_type().is_symlink(),
+                read_reparse_tag(&current),
+            );
+            if !is_allowed_cloud_entry {
+                if is_start {
                     return Err(format!(
                         "refusing to process reparse-point root {}",
                         current.display()
                     ));
                 }
-            } else {
                 skipped_reparse_points += 1;
                 continue;
             }
@@ -1472,5 +1477,18 @@ mod tests {
         assert!(!is_cloud_reparse_tag(0x0000_0000));
         assert!(!is_cloud_reparse_tag(0x8000_001A));
         assert!(!is_cloud_reparse_tag(0x9000_001B));
+    }
+
+    #[test]
+    fn allows_only_non_symlink_cloud_reparse_entries_for_subtree() {
+        assert!(is_allowed_cloud_reparse_entry(false, Some(0x9000_301A))); // CLOUD_3 (SyncRoot)
+        assert!(is_allowed_cloud_reparse_entry(false, Some(0x9000_601A))); // CLOUD_6 (dirs/files)
+        assert!(is_allowed_cloud_reparse_entry(false, Some(0x9000_001A))); // CLOUD base
+
+        assert!(!is_allowed_cloud_reparse_entry(true, Some(0x9000_601A))); // symlink flag wins
+        assert!(!is_allowed_cloud_reparse_entry(false, None)); // unreadable tag fails closed
+        assert!(!is_allowed_cloud_reparse_entry(false, Some(0xA000_000C))); // symlink tag
+        assert!(!is_allowed_cloud_reparse_entry(false, Some(0xA000_0003))); // junction / mount point
+        assert!(!is_allowed_cloud_reparse_entry(false, Some(0x9000_001B))); // unknown tag
     }
 }
