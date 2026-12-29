@@ -820,6 +820,14 @@ export class CfApiRuntime {
     this._lifecycle?.notifyConcurrencyChange();
   }
 
+  /** Force-stops the underlying sidecar process tree when bounded shutdown times out. */
+  forceStop(): void {
+    this._stopRequested = true;
+    this._running = false;
+    this._manager?.forceKillSidecar();
+    this._manager = null;
+  }
+
   async stop(): Promise<void> {
     this._stopRequested = true;
     this._running = false;

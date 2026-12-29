@@ -24,6 +24,11 @@ import type {
 } from './cfapi/protocol';
 import { hydrateRangeFromDriveServer } from './cfapi/hydrate-range';
 import { SHELL_EXT_CLSIDS } from './cfapi/shell-ext-registrar';
+import {
+  killChildProcessSync,
+  registerChildProcess,
+  unregisterChildProcess,
+} from './main/child-process-registry';
 
 export { matchesWildcardPattern };
 export type {
@@ -117,9 +122,20 @@ export class CfApiManager {
         proc.once('exit', done);
         try { proc.stdin?.end(); } catch { done(); }
       });
+      unregisterChildProcess(proc);
       this.sidecar = null;
     }
     this.isReady = false;
+  }
+
+  /** Force-kill the sidecar process tree without waiting for graceful IPC shutdown. */
+  forceKillSidecar(): void {
+    const proc = this.sidecar;
+    this.sidecar = null;
+    this.isReady = false;
+    if (!proc) return;
+    unregisterChildProcess(proc);
+    killChildProcessSync(proc);
   }
 
   /** Launch televault-cfapi.exe sidecar process. */
@@ -128,16 +144,22 @@ export class CfApiManager {
     if (!fs.existsSync(exePath)) {
       throw new Error(`Sidecar not found: ${exePath}`);
     }
-    const env = { ...process.env };
+    const env: NodeJS.ProcessEnv = { ...process.env, TELEVAULT_PARENT_PID: String(process.pid) };
     if (readOnly) env.TELEVAULT_CFAPI_READ_ONLY = '1';
     else delete env.TELEVAULT_CFAPI_READ_ONLY;
-    const proc = spawn(exePath, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env });
+    const proc = spawn(exePath, [], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: false,
+      windowsHide: true,
+      env,
+    });
     this.attachSidecarListeners(proc);
   }
 
   /** Attach stdout, stderr, stdin error, and lifecycle listeners to a sidecar process. */
   attachSidecarListeners(proc: ChildProcess): void {
     this.sidecar = proc;
+    registerChildProcess(proc);
     proc.stdout?.on('data', (data: Buffer) => this.handleSidecarMessage(data));
     proc.stderr?.on('data', (data: Buffer) => this.handleSidecarStderr(data));
     proc.stdin?.on('error', (err: NodeJS.ErrnoException) => {
@@ -146,13 +168,16 @@ export class CfApiManager {
       this.rejectAllPending(`Sidecar stdin error (${code}): ${err.message}`);
     });
     proc.on('exit', (code, signal) => {
+      unregisterChildProcess(proc);
       this.config.log(`CfApi sidecar exited with code ${code}${signal ? ` (signal ${signal})` : ''}`);
       this.rejectAllPending(`Sidecar exited with code ${code ?? 'null'}`);
     });
     proc.on('close', (code) => {
+      unregisterChildProcess(proc);
       this.rejectAllPending(`Sidecar closed with code ${code ?? 'null'}`);
     });
     proc.on('error', (err) => {
+      unregisterChildProcess(proc);
       this.config.log(`CfApi sidecar error: ${err.message}`);
       this.rejectAllPending(`Sidecar error: ${err.message}`);
     });
@@ -565,6 +590,7 @@ export class CfApiManager {
         this.config.log('Error disconnecting SyncRoot:', (e as Error).message);
       }
       this.sidecar.kill();
+      unregisterChildProcess(this.sidecar);
       this.sidecar = null;
     }
     this.isReady = false;

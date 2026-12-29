@@ -35,6 +35,32 @@ import {
   resolveDataDir,
   resolveAppIconPath,
 } from './bootstrap-paths';
+import { killAllRegisteredChildrenSync } from './child-process-registry';
+
+const CFAPI_STOP_TIMEOUT_MS = 1500;
+const QUIT_BOUNDED_TIMEOUT_MS = 2500;
+
+async function stopCfApiWithBound(cfapi: CfApiRuntime | null, timeoutMs: number): Promise<void> {
+  if (!cfapi) return;
+  let timedOut = false;
+  let timer: NodeJS.Timeout | null = null;
+  try {
+    await Promise.race([
+      cfapi.stop().catch(() => {}),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          resolve();
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  if (!timedOut) return;
+  cfapi.forceStop();
+  killAllRegisteredChildrenSync();
+}
 
 export { isValidSyncRoot, resolveRclonePath, resolveDataDir, resolveAppIconPath };
 
@@ -59,6 +85,9 @@ export class ApplicationBootstrap {
   private readonly _earlyStartupLogs: string[];
   private readonly _clearStartupFallback: () => void;
   private readonly _writeStartupFallback: StartupLog;
+  private readonly _registerFocusHandler?: (handler: () => void) => void;
+  private _windowBootstrapDone = false;
+  private _pendingSecondInstanceFocus = false;
 
   constructor(
     baseDir: string,
@@ -66,12 +95,14 @@ export class ApplicationBootstrap {
     earlyStartupLogs: string[] = [],
     clearStartupFallback: () => void = () => {},
     writeStartupFallback: StartupLog = () => {},
+    registerFocusHandler?: (handler: () => void) => void,
   ) {
     this._baseDir = baseDir;
     this._engineCtor = engineCtor;
     this._earlyStartupLogs = earlyStartupLogs;
     this._clearStartupFallback = clearStartupFallback;
     this._writeStartupFallback = writeStartupFallback;
+    this._registerFocusHandler = registerFocusHandler;
     this._rclonePath = this._resolveRclonePath(baseDir);
     this._iconPath = this._resolveIconPath(baseDir);
     this._wireAppEvents();
@@ -148,6 +179,11 @@ export class ApplicationBootstrap {
       measureStartupSync('engine-create', (line) => this._log(line), () => this._createEngine());
       await this._reconcileAutoStart();
       if (!this._mainWindow) this._createWindow(shouldStartHidden());
+      this._windowBootstrapDone = true;
+      if (this._pendingSecondInstanceFocus) {
+        this._pendingSecondInstanceFocus = false;
+        this._showMainWindow();
+      }
     } catch (error) {
       this._log(`Falha crítica na inicialização: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
       this._logger?.flush();
@@ -377,13 +413,13 @@ export class ApplicationBootstrap {
         event,
         this._quitState,
         async () => {
-          await this._cfapi?.stop();
+          await stopCfApiWithBound(this._cfapi, CFAPI_STOP_TIMEOUT_MS);
           if (this._engine) await this._engine.shutdown();
           flushConfigSavesSync();
           this._logger?.flush();
         },
         () => app.quit(),
-        2500,
+        QUIT_BOUNDED_TIMEOUT_MS,
       );
     });
 
@@ -391,9 +427,22 @@ export class ApplicationBootstrap {
       if (BrowserWindow.getAllWindows().length === 0) this._createWindow();
     });
 
+    if (this._registerFocusHandler) {
+      this._registerFocusHandler(() => this._handleSecondInstanceFocus());
+      return;
+    }
+
     app.on('second-instance', () => {
-      this._showMainWindow();
+      this._handleSecondInstanceFocus();
     });
+  }
+
+  private _handleSecondInstanceFocus(): void {
+    if (!this._windowBootstrapDone) {
+      this._pendingSecondInstanceFocus = true;
+      return;
+    }
+    this._showMainWindow();
   }
 
   private _showMainWindow(): void {

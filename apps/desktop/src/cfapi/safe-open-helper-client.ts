@@ -20,9 +20,14 @@ import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { Readable } from 'node:stream';
+import {
+  registerChildProcess,
+  unregisterChildProcess,
+  type RegisteredChildProcess,
+} from '../main/child-process-registry';
 
 /** The minimal child surface this client uses (injectable for tests). */
-export interface HelperChildLike {
+export interface HelperChildLike extends RegisteredChildProcess {
   readonly stdin: NodeJS.WritableStream | null;
   readonly stdout: NodeJS.ReadableStream | null;
   readonly stderr: NodeJS.ReadableStream | null;
@@ -81,7 +86,11 @@ export function openSafeFileViaHelper(cfg: SafeOpenHelperConfig, absPath: string
   const log = cfg.log ?? (() => {});
   const relPath = toRootRelative(cfg.canonicalRoot, absPath);
   const timeoutMs = Math.max(1, cfg.timeoutMs ?? 120_000);
-  const spawnImpl = cfg.spawnImpl ?? ((cmd, args) => spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }) as unknown as HelperChildLike);
+  const spawnImpl = cfg.spawnImpl ?? ((cmd, args) => spawn(cmd, args, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: false,
+    windowsHide: true,
+  }) as unknown as HelperChildLike);
   const existsSync = cfg.existsSync ?? fs.existsSync;
 
   return new Promise<SafeOpenedFile>((resolve, reject) => {
@@ -100,6 +109,7 @@ export function openSafeFileViaHelper(cfg: SafeOpenHelperConfig, absPath: string
       reject(new SafeOpenHelperUnavailableError('stdio-unavailable'));
       return;
     }
+    registerChildProcess(child);
 
     let headerBuf = Buffer.alloc(0);
     let remaining = 0;
@@ -202,8 +212,12 @@ export function openSafeFileViaHelper(cfg: SafeOpenHelperConfig, absPath: string
     });
 
     child.stdout.on('end', () => { if (!verified) fail('eof-before-verify'); });
-    child.on('error', () => fail('helper-error'));
+    child.on('error', () => {
+      unregisterChildProcess(child);
+      fail('helper-error');
+    });
     child.on('exit', (code) => {
+      unregisterChildProcess(child);
       clearTimeout(timer);
       if (!verified) fail(code !== null && code !== 0 ? `exit-${code}` : 'exit-before-verify');
     });
