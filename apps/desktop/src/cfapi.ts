@@ -632,6 +632,23 @@ export class CfApiManager {
     this.config.onHydrationError?.(event);
   }
 
+  /** Invalidates cache and marks dirty snapshot dirs for a remote upload path and all its ancestors. */
+  notifyRemotePathChanged(remotePath: string): void {
+    const cleaned = remotePath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!cleaned) return;
+    const segments = cleaned.split('/').filter(Boolean);
+    if (segments.some((segment) => segment === '.' || segment === '..')) return;
+    const parentSegments = segments.slice(0, -1);
+    for (let i = parentSegments.length; i >= 1; i--) {
+      const ancestor = parentSegments.slice(0, i).join('/');
+      this.invalidatePlaceholderCache(ancestor);
+      this.markSnapshotDirDirty(ancestor);
+    }
+    this.invalidatePlaceholderCache('');
+    this.markSnapshotDirDirty('');
+    this.scheduleDirectorySnapshotSync();
+  }
+
   private _invalidateCacheForEvent(event: CfApiSidecarEvent): void {
     if (event.event !== 'fileClosed' && event.event !== 'deleteCompleted' && event.event !== 'renameCompleted') return;
     if ('path' in event && typeof event.path === 'string') {
