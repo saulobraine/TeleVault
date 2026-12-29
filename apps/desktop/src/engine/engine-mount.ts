@@ -180,6 +180,7 @@ export async function mountDriveImpl(engine: Engine, letter?: string): Promise<u
       throw new Error('Falha ao iniciar a pasta sincronizada via Cloud Files API (CfApi) no Windows.');
     }
     engine.status = 'montado';
+    engine.localSync?.start();
     engine.log(`Pasta sincronizada montada em ${engine._nativeMount.syncRootPath} (modo nativo).`);
     engine._emit();
     schedulePostMountVfsDrain(engine);
@@ -194,6 +195,7 @@ export async function mountDriveImpl(engine: Engine, letter?: string): Promise<u
     }
     if (started) {
       engine.status = 'montado';
+      engine.localSync?.start();
       engine.log(`Pasta sincronizada montada em ${engine._nativeMount.syncRootPath} (modo nativo).`);
       engine._emit();
       return engine.state();
@@ -210,6 +212,7 @@ export async function mountDriveImpl(engine: Engine, letter?: string): Promise<u
     throw new Error('Montagem cancelada: cofre bloqueado ou sessão desconectada durante a montagem.');
   }
   engine.status = 'montado';
+  engine.localSync?.start();
   if (res.mode === 'rclone' && engine.config.miniaturas !== false) engine.miniaturas.iniciar();
   engine.log(`Unidade ${res.letter}: montada em ${res.mountPath} (${res.mode === 'rclone' ? 'modo completo' : 'modo nativo'}).`);
   engine._emit();
@@ -218,6 +221,7 @@ export async function mountDriveImpl(engine: Engine, letter?: string): Promise<u
 
 export async function unmountDrive(engine: Engine): Promise<void> {
   engine.miniaturas.parar();
+  await engine.localSync?.stop().catch(() => {});
   if (engine._mountPromise) await engine._mountPromise.catch(() => {});
   await engine._nativeMount?.stop().catch(() => {});
   if (process.platform !== 'win32' || engine.mounter.letter) {
@@ -231,6 +235,9 @@ export async function unmountDrive(engine: Engine): Promise<void> {
 
 export async function shutdownEngine(engine: Engine): Promise<void> {
   engine.vfsDrainer.stop();
+  await engine.localSync?.stop().catch((err) => {
+    engine.log('Parada do localSync no shutdown falhou:', err instanceof Error ? err.message : String(err));
+  });
   engine._pararTimers();
   engine.miniaturas.parar();
   if (engine._mountPromise) await engine._mountPromise.catch((err) => {
