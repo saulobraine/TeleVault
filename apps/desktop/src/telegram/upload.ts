@@ -340,6 +340,7 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
 ): Promise<void> {
   const botPool = this._botPoolFor();
   let retries = 0;
+  let partFloods = 0;
   let rotateFromPrimary = false;
   const stopHeartbeat = startProgressHeartbeat(onProgress && state.totalBytes
     ? () => onProgress(Math.min(1, state.uploaded / (state.totalBytes as number)), state.lastBotName)
@@ -380,14 +381,14 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
         state.lastBotName = lease.bot.name;
         botPool.reportSuccess(lease.bot.id, lease.pool);
         if (sendMs >= SLOW_PART_MS) this.log(`Parte ${partLabel(partReq)} lenta: ${sendMs}ms (${lease.bot.name} [${lease.bot.id}] lane ${lease.lane.index})`);
-        if (retries > 0 || state.floods > 0) {
-          this.log(`[upload] parte=${partLabel(partReq)} concluida apos ${retries + state.floods + 1} tentativas latencia=${sendMs}ms floods=${state.floods} retries=${state.retries}`);
+        if (retries > 0 || partFloods > 0) {
+          this.log(`[upload] parte=${partLabel(partReq)} concluida apos ${retries + partFloods + 1} tentativas latencia=${sendMs}ms floods=${state.floods} retries=${state.retries}`);
         }
         return;
       } catch (e) {
         const err = e as { code?: string; seconds?: number; errorMessage?: string; message?: string; isPartTimeout?: boolean; isTransportTimeout?: boolean } | null;
         const label = partLabel(partReq);
-        const attempt = retries + state.floods + 1;
+        const attempt = retries + partFloods + 1;
         const errText = extractTelegramErrorText(e);
         const crus = errorLogFields(e);
         const logResumo = () => this.log(`[upload] resumo parte=${label} tentativas=${attempt} floods=${state.floods} retries=${state.retries} ${crus}`);
@@ -430,6 +431,7 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
           throw e;
         }
         if (err?.seconds || err?.code === '420') {
+          partFloods++;
           state.floods++;
           state.floodMs += Math.max(1, err.seconds || 5) * 1000;
           const botId = lease ? lease.bot.id : 'primary';

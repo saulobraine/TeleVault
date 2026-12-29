@@ -239,10 +239,66 @@ struct RegisteredRoot {
     _config: Box<CallbackConfig>,
 }
 
+const FETCH_PLACEHOLDERS_RPC_TIMEOUT: Duration = Duration::from_millis(5000);
+const FETCH_PLACEHOLDERS_ERROR_BACKOFF: Duration = Duration::from_millis(5000);
+const MAX_FETCH_BACKOFF_ENTRIES: usize = 1024;
+
+#[derive(Default)]
+struct FetchBackoff {
+    failures: Mutex<HashMap<String, std::time::Instant>>,
+}
+
+impl FetchBackoff {
+    fn key(dir: &str) -> String {
+        dir.trim().to_ascii_lowercase()
+    }
+
+    fn is_in_backoff(&self, dir: &str, now: std::time::Instant, cooldown: Duration) -> bool {
+        let key = Self::key(dir);
+        let Ok(mut map) = self.failures.lock() else {
+            return false;
+        };
+        let Some(failed_at) = map.get(&key).copied() else {
+            return false;
+        };
+        if now.saturating_duration_since(failed_at) < cooldown {
+            return true;
+        }
+        map.remove(&key);
+        false
+    }
+
+    fn record_failure(&self, dir: &str, now: std::time::Instant, cooldown: Duration) {
+        let key = Self::key(dir);
+        let Ok(mut map) = self.failures.lock() else {
+            return;
+        };
+        map.retain(|_, failed_at| now.saturating_duration_since(*failed_at) < cooldown);
+        if !map.contains_key(&key) && map.len() >= MAX_FETCH_BACKOFF_ENTRIES {
+            if let Some(oldest_key) = map
+                .iter()
+                .min_by_key(|(_, failed_at)| *failed_at)
+                .map(|(k, _)| k.clone())
+            {
+                map.remove(&oldest_key);
+            }
+        }
+        map.insert(key, now);
+    }
+
+    fn record_success(&self, dir: &str) {
+        if let Ok(mut map) = self.failures.lock() {
+            map.remove(&Self::key(dir));
+        }
+    }
+}
+
 #[cfg(windows)]
 static REGISTERED: OnceLock<Mutex<Option<RegisteredRoot>>> = OnceLock::new();
 #[cfg(windows)]
 static ACTIVE_PLACEHOLDER_FETCHES: OnceLock<RequestCancellationRegistry> = OnceLock::new();
+#[cfg(windows)]
+static FETCH_PLACEHOLDER_BACKOFF: OnceLock<FetchBackoff> = OnceLock::new();
 #[cfg(windows)]
 static ACTIVE_FETCHES: OnceLock<Mutex<HashMap<i64, Arc<AtomicBool>>>> = OnceLock::new();
 
@@ -254,6 +310,11 @@ fn registered() -> &'static Mutex<Option<RegisteredRoot>> {
 #[cfg(windows)]
 fn active_placeholder_fetches() -> &'static RequestCancellationRegistry {
     ACTIVE_PLACEHOLDER_FETCHES.get_or_init(RequestCancellationRegistry::default)
+}
+
+#[cfg(windows)]
+fn fetch_placeholder_backoff() -> &'static FetchBackoff {
+    FETCH_PLACEHOLDER_BACKOFF.get_or_init(FetchBackoff::default)
 }
 
 #[cfg(windows)]
@@ -1138,19 +1199,29 @@ unsafe extern "system" fn fetch_placeholders(
         };
         let pattern = pattern.trim();
         let dir_rel = resolve_callback_rel_path(info).unwrap_or_default();
+        let backoff = fetch_placeholder_backoff();
+        if backoff.is_in_backoff(&dir_rel, std::time::Instant::now(), FETCH_PLACEHOLDERS_ERROR_BACKOFF) {
+            transfer_placeholder_batch(info, 0, &[], false, STATUS_CLOUD_FILE_UNSUCCESSFUL);
+            return;
+        }
 
         let rpc_reply = match global_rpc().call_rpc(
             "fetchPlaceholders",
             json!({ "dir": dir_rel, "pattern": pattern }),
-            // Short watchdog: a blocked host must fail the enumeration fast so
-            // Explorer re-asks later, instead of freezing the folder view for 15s.
-            // Same shape as NextCloud's cfApiFetchPlaceHolders, which cancels
-            // rather than waiting on a client that cannot answer.
-            Duration::from_millis(2000),
+            // Watchdog sized above normal host listing contention while still
+            // preventing Explorer from hanging indefinitely on a dead host.
+            FETCH_PLACEHOLDERS_RPC_TIMEOUT,
             Some(&cancelled),
         ) {
             Ok(reply) => reply,
             Err(err) => {
+                if !cancelled.load(Ordering::Acquire) {
+                    backoff.record_failure(
+                        &dir_rel,
+                        std::time::Instant::now(),
+                        FETCH_PLACEHOLDERS_ERROR_BACKOFF,
+                    );
+                }
                 eprintln!("fetchPlaceholders RPC failed: {err}");
                 transfer_placeholder_batch(info, 0, &[], false, STATUS_CLOUD_FILE_UNSUCCESSFUL);
                 return;
@@ -1162,8 +1233,16 @@ unsafe extern "system" fn fetch_placeholders(
         }
 
         let rpc_items = match parse_rpc_placeholder_items(&rpc_reply, pattern) {
-            Ok(items) => items,
+            Ok(items) => {
+                backoff.record_success(&dir_rel);
+                items
+            }
             Err(err) => {
+                backoff.record_failure(
+                    &dir_rel,
+                    std::time::Instant::now(),
+                    FETCH_PLACEHOLDERS_ERROR_BACKOFF,
+                );
                 eprintln!("fetchPlaceholders parse failed: {err}");
                 transfer_placeholder_batch(info, 0, &[], false, STATUS_CLOUD_FILE_UNSUCCESSFUL);
                 return;
@@ -1693,5 +1772,52 @@ mod tests {
         assert_eq!(status.DescriptionOffset as usize, header_size);
         let expected_utf16: Vec<u16> = "Sincronizando 3 arquivos\0".encode_utf16().collect();
         assert_eq!(status.DescriptionLength as usize, expected_utf16.len() * 2);
+    }
+
+    #[test]
+    fn fetch_backoff_cools_down_failed_dir_and_clears_on_success_or_expiry() {
+        let backoff = FetchBackoff::default();
+        let cooldown = Duration::from_millis(5000);
+        let t0 = std::time::Instant::now();
+
+        assert!(!backoff.is_in_backoff("Docs", t0, cooldown));
+        backoff.record_failure("Docs", t0, cooldown);
+
+        assert!(backoff.is_in_backoff("docs", t0 + Duration::from_millis(1000), cooldown));
+        assert!(!backoff.is_in_backoff("Other", t0 + Duration::from_millis(1000), cooldown));
+        assert!(!backoff.is_in_backoff("Docs", t0 + Duration::from_millis(5000), cooldown));
+
+        backoff.record_failure("Docs", t0, cooldown);
+        assert!(backoff.is_in_backoff("Docs", t0 + Duration::from_millis(100), cooldown));
+        backoff.record_success("DOCS");
+        assert!(!backoff.is_in_backoff("Docs", t0 + Duration::from_millis(100), cooldown));
+    }
+
+    #[test]
+    fn fetch_backoff_prunes_expired_and_caps_entries() {
+        let backoff = FetchBackoff::default();
+        let cooldown = Duration::from_millis(5000);
+        let t0 = std::time::Instant::now();
+
+        backoff.record_failure("ExpiredDir", t0, cooldown);
+        backoff.record_failure("FreshDir", t0 + Duration::from_millis(6000), cooldown);
+        {
+            let map = backoff.failures.lock().unwrap();
+            assert!(!map.contains_key("expireddir"));
+            assert!(map.contains_key("freshdir"));
+        }
+
+        let t1 = t0 + Duration::from_millis(7000);
+        for i in 0..=MAX_FETCH_BACKOFF_ENTRIES {
+            backoff.record_failure(
+                &format!("dir-{i}"),
+                t1 + Duration::from_millis(i as u64),
+                cooldown,
+            );
+        }
+        let map = backoff.failures.lock().unwrap();
+        assert_eq!(map.len(), MAX_FETCH_BACKOFF_ENTRIES);
+        assert!(!map.contains_key("dir-0"));
+        assert!(map.contains_key(&format!("dir-{MAX_FETCH_BACKOFF_ENTRIES}")));
     }
 }
