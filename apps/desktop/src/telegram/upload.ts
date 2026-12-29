@@ -36,6 +36,28 @@ import { normalizePartSizeKib, VALID_PART_SIZES_KIB } from '../tuning';
 const PREFETCH_BUFFERS = new WeakMap<UploadCtx, Map<number, Promise<Buffer>>>();
 const PART_RESUME_STATE = new WeakMap<UploadCtx, { completed: Set<number>; tracker: PartCheckpointTracker | null }>();
 
+export const FLOOD_WAIT_MAX_MS = 60_000;
+export const PART_RETRY_BASE_MS = 500;
+export const PART_RETRY_MAX_MS = 15_000;
+export const PART_RETRY_JITTER_MS = 250;
+export const FILE_WRITE_FAILED_RE = /FILE_WRITE_FAILED/i;
+
+export function computeFloodWaitMs(seconds: number | undefined, maxMs = FLOOD_WAIT_MAX_MS): number {
+  const safeSeconds = Math.max(1, typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 ? seconds : 5);
+  return Math.min(maxMs, Math.ceil(safeSeconds * 1000));
+}
+
+export function computePartRetryBackoffMs(retryIndex: number, random: () => number = Math.random): number {
+  const exp = Math.max(0, retryIndex - 1);
+  const base = Math.min(PART_RETRY_MAX_MS, PART_RETRY_BASE_MS * (2 ** exp));
+  const jitter = Math.floor(Math.max(0, Math.min(1, random())) * PART_RETRY_JITTER_MS);
+  return Math.min(PART_RETRY_MAX_MS, base + jitter);
+}
+
+export function isTransientPartError(errorText: string): boolean {
+  return TRANSIENT_NET_RE.test(errorText) || FILE_WRITE_FAILED_RE.test(errorText);
+}
+
 function getPrefetchMap(ctx: UploadCtx): Map<number, Promise<Buffer>> {
   let map = PREFETCH_BUFFERS.get(ctx);
   if (!map) {
@@ -212,34 +234,37 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
         throw e;
       }
       if (err.seconds || err.code === '420') {
+        const waitMs = computeFloodWaitMs(err.seconds);
+        const retryAfterSec = Math.ceil(waitMs / 1000);
         state.floods++;
-        state.floodMs += Math.max(1, err.seconds || 5) * 1000;
+        state.floodMs += waitMs;
         const botId = lease ? lease.bot.id : 'primary';
         const botName = lease ? lease.bot.name : 'Principal';
         const laneIdx = lease ? lease.lane.index : '?';
-        this.log(`FLOOD na parte ${label} (${botName} [${botId}] lane ${laneIdx}): retry_after=${Math.max(1, err.seconds || 5)}s`);
+        this.log(`FLOOD na parte ${label} (${botName} [${botId}] lane ${laneIdx}): retry_after=${retryAfterSec}s`);
         botPool.reportFlood(botId, err.seconds || 0);
         if (state.floods >= 8) {
-          this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${Math.max(1, err.seconds || 5)}s throw=teto-floods ${crus}`);
+          this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${retryAfterSec}s throw=teto-floods ${crus}`);
           logResumo();
           throw e;
         }
-        this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${Math.max(1, err.seconds || 5)}s decisao=retry backoff 500ms ${crus}`);
-        await sleepCancelable(500, isCancelled);
+        this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${retryAfterSec}s decisao=retry backoff ${waitMs}ms ${crus}`);
+        await sleepCancelable(waitMs, isCancelled);
         continue;
       }
       const connected = lease ? lease.bot.pool.isConnected() : true;
       const isTimeout = Boolean(err.isPartTimeout);
-      const transient = isTimeout || !connected || TRANSIENT_NET_RE.test(extractTelegramErrorText(e));
+      const transient = isTimeout || !connected || isTransientPartError(extractTelegramErrorText(e));
       const classe = isTimeout ? 'timeout-part-send' : transient ? 'transiente' : 'outro';
       if (transient && ++retries < 8) {
         if (isTimeout) {
           const botLabel = lease ? `${lease.bot.name} (${lease.bot.id})` : 'Principal';
           this.log(`Timeout na parte ${label} em ${botLabel}, retentando (${retries}/8)...`);
         }
+        const waitMs = computePartRetryBackoffMs(retries);
         state.retries++;
-        this.log(`[upload] parte=${label} tentativa ${retries}/8 classe=${classe} decisao=retry backoff 500ms ${crus}`);
-        await sleepCancelable(500, isCancelled);
+        this.log(`[upload] parte=${label} tentativa ${retries}/8 classe=${classe} decisao=retry backoff ${waitMs}ms ${crus}`);
+        await sleepCancelable(waitMs, isCancelled);
         continue;
       }
       this.log(`[upload] parte=${label} tentativa ${attempt} classe=${classe} throw=final ${crus}`);

@@ -46,10 +46,17 @@ const SYNC_ROOT_DISPLAY = 'TeleVault';
 /** Manages Cloud Files API synchronization root and placeholders. */
 /** TTL do cache de listagem do fetchPlaceholders: casa com o watchdog do sidecar. */
 export const FETCH_LISTING_CACHE_TTL_MS = 2000;
+/** Backoff curto após erro em fetchPlaceholders para evitar empilhamento de listagens. */
+export const FETCH_ERROR_BACKOFF_MS = 1000;
+/** Backoff curto após timeout/erro em getDiskAllocationStats para evitar empilhamento de RPCs. */
+export const DISK_STATS_ERROR_BACKOFF_MS = 5000;
 
 export class CfApiManager {
   private _fetchPlaceholdersInflight = new Map<string, Promise<{ entries: unknown[]; error?: string }>>();
   private _fetchPlaceholdersCache = new Map<string, { at: number; entries: unknown[] }>();
+  private _fetchPlaceholdersBackoff = new Map<string, { until: number; error: string }>();
+  private _diskStatsInflight = new Map<string, Promise<unknown>>();
+  private _diskStatsBackoff = new Map<string, { until: number; error: Error }>();
   private readonly config: CfApiConfig;
   private sidecar: ChildProcess | null = null;
   private readonly pendingRequests = new Map<number, {
@@ -331,9 +338,15 @@ export class CfApiManager {
     const key = normalizedDir + '|' + normalizedPattern;
     // Cache TTL curto (watchdog do Explorer): rajada de dirs distintos
     // dentro de 2s reutiliza a listagem em vez de re-listar sob contenção.
+    const now = Date.now();
     const cached = this._fetchPlaceholdersCache.get(key);
-    if (cached && Date.now() - cached.at < FETCH_LISTING_CACHE_TTL_MS) {
+    if (cached && now - cached.at < FETCH_LISTING_CACHE_TTL_MS) {
       reply({ rpcReply: reqId, ok: true, entries: cached.entries }, 'cache');
+      return;
+    }
+    const backoff = this._fetchPlaceholdersBackoff.get(key);
+    if (backoff && now < backoff.until) {
+      reply({ rpcReply: reqId, ok: false, error: backoff.error }, 'backoff');
       return;
     }
     let inflight = this._fetchPlaceholdersInflight.get(key);
@@ -365,7 +378,16 @@ export class CfApiManager {
         if (this._fetchPlaceholdersInflight.get(key) === inflight) {
           this._fetchPlaceholdersInflight.delete(key);
         }
-        if (!error) this._fetchPlaceholdersCache.set(key, { at: Date.now(), entries });
+        if (error) {
+          if (this._fetchPlaceholdersBackoff.size >= 512) {
+            const oldestKey = this._fetchPlaceholdersBackoff.keys().next().value;
+            if (oldestKey !== undefined) this._fetchPlaceholdersBackoff.delete(oldestKey);
+          }
+          this._fetchPlaceholdersBackoff.set(key, { until: Date.now() + FETCH_ERROR_BACKOFF_MS, error });
+          return;
+        }
+        this._fetchPlaceholdersBackoff.delete(key);
+        this._fetchPlaceholdersCache.set(key, { at: Date.now(), entries });
       });
     }
     const { entries, error } = await inflight;
@@ -402,6 +424,53 @@ export class CfApiManager {
 
   /** Send command to sidecar and wait for response. Public so the runtime can forward in-sync state. */
   sendCommand(cmd: Record<string, unknown>): Promise<unknown> {
+    if (cmd.action === 'getDiskAllocationStats') {
+      return this._sendDiskAllocationStatsSingleFlight(cmd);
+    }
+    return this._sendCommandRaw(cmd);
+  }
+
+  private _sendDiskAllocationStatsSingleFlight(cmd: Record<string, unknown>): Promise<unknown> {
+    const rawPath = typeof cmd.path === 'string' ? cmd.path : this.config.syncRootPath;
+    const key = rawPath.replace(/\\/g, '/').toLocaleLowerCase('en-US');
+    const backoff = this._diskStatsBackoff.get(key);
+    if (backoff && Date.now() < backoff.until) {
+      return Promise.reject(backoff.error);
+    }
+    const existing = this._diskStatsInflight.get(key);
+    if (existing) return existing;
+
+    const promise = this._sendCommandRaw(cmd).then(
+      (result) => {
+        this._diskStatsBackoff.delete(key);
+        return result;
+      },
+      (err: unknown) => {
+        const error = err instanceof Error ? err : new Error(String(err));
+        const now = Date.now();
+        for (const [entryKey, entry] of this._diskStatsBackoff) {
+          if (now >= entry.until) this._diskStatsBackoff.delete(entryKey);
+        }
+        if (this._diskStatsBackoff.size >= 512) {
+          const oldestKey = this._diskStatsBackoff.keys().next().value;
+          if (oldestKey !== undefined) this._diskStatsBackoff.delete(oldestKey);
+        }
+        this._diskStatsBackoff.set(key, {
+          until: now + DISK_STATS_ERROR_BACKOFF_MS,
+          error,
+        });
+        throw error;
+      },
+    ).finally(() => {
+      if (this._diskStatsInflight.get(key) === promise) {
+        this._diskStatsInflight.delete(key);
+      }
+    });
+    this._diskStatsInflight.set(key, promise);
+    return promise;
+  }
+
+  private _sendCommandRaw(cmd: Record<string, unknown>): Promise<unknown> {
     return new Promise((resolve, reject) => {
       if (!this.canWriteToSidecar()) {
         reject(new Error('Sidecar not connected'));

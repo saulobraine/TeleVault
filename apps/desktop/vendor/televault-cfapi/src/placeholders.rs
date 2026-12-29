@@ -338,9 +338,42 @@ fn field_string<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("missing string field: {key}"))
 }
 
+fn strip_sync_root_prefix<'a>(root: &Path, candidate: &'a str) -> Option<&'a str> {
+    if candidate.contains('\0') {
+        return None;
+    }
+    let root_norm = root.to_string_lossy().replace('/', "\\");
+    let root_trimmed = root_norm.trim_end_matches('\\');
+    if root_trimmed.is_empty() {
+        return None;
+    }
+    let candidate_norm = candidate.replace('/', "\\");
+    let root_lower = root_trimmed.to_ascii_lowercase();
+    let cand_lower = candidate_norm.to_ascii_lowercase();
+    let prefix = format!("{root_lower}\\");
+    if !cand_lower.starts_with(&prefix) {
+        return None;
+    }
+    // Slice the original string by character count to preserve Unicode casing safely
+    // (root/prefix comparison is ASCII case-insensitive).
+    let prefix_chars = prefix.chars().count();
+    let byte_offset = candidate
+        .char_indices()
+        .nth(prefix_chars)
+        .map(|(idx, _)| idx)?;
+    Some(&candidate[byte_offset..])
+}
+
 #[cfg(windows)]
 fn resolve_item_path(root: &Path, rel: &str, allow_root: bool) -> Result<(PathBuf, String), String> {
-    if rel.contains('\0') || rel.contains(':') || rel.starts_with(r"\\") || rel.starts_with("//") {
+    if rel.contains('\0') {
+        return Err("placeholder path must be a safe relative path".into());
+    }
+    // Some callers (e.g. SyncBridge -> setInSyncState) pass an absolute path
+    // strictly inside SyncRoot. Strip the root prefix first, then enforce the
+    // exact same relative-segment safety checks on the suffix.
+    let rel = strip_sync_root_prefix(root, rel).unwrap_or(rel);
+    if rel.contains(':') || rel.starts_with(r"\\") || rel.starts_with("//") {
         return Err("placeholder path must be a safe relative path".into());
     }
     let trimmed = rel.trim_matches(['/', '\\']);
@@ -1198,6 +1231,74 @@ mod tests {
             assert!(resolve_item_path(root, "C:foo", false).is_err());
             assert!(resolve_item_path(root, r"\\server\share\file", false).is_err());
             assert!(resolve_item_path(root, "docs\0evil", false).is_err());
+        }
+    }
+
+    #[test]
+    fn resolve_item_path_normalizes_absolute_path_inside_sync_root_and_rejects_escapes() {
+        let root = Path::new(r"C:\Users\admin\AppData\Roaming\TeleVault\SyncRoot");
+        assert_eq!(
+            strip_sync_root_prefix(
+                root,
+                "C:/Users/admin/AppData/Roaming/TeleVault/SyncRoot/Outros/file [test].mp4"
+            ),
+            Some("Outros/file [test].mp4")
+        );
+        assert_eq!(
+            strip_sync_root_prefix(
+                root,
+                r"c:\users\admin\appdata\roaming\televault\syncroot\docs\a.txt"
+            ),
+            Some(r"docs\a.txt")
+        );
+        assert_eq!(
+            strip_sync_root_prefix(
+                root,
+                r"C:\Users\admin\AppData\Roaming\TeleVault\SyncRootEvil\a.txt"
+            ),
+            None
+        );
+        assert_eq!(
+            strip_sync_root_prefix(root, r"C:\Windows\System32\cmd.exe"),
+            None
+        );
+        #[cfg(windows)]
+        {
+            let (full, canonical) = resolve_item_path(
+                root,
+                "C:/Users/admin/AppData/Roaming/TeleVault/SyncRoot/Outros/Alex/video [site.com].mp4",
+                false,
+            )
+            .unwrap();
+            assert_eq!(canonical, "Outros/Alex/video [site.com].mp4");
+            assert_eq!(
+                full,
+                PathBuf::from(r"C:\Users\admin\AppData\Roaming\TeleVault\SyncRoot\Outros\Alex\video [site.com].mp4")
+            );
+            assert!(resolve_item_path(
+                root,
+                r"C:\Users\admin\AppData\Roaming\TeleVault\SyncRoot\..\secret.txt",
+                false
+            )
+            .is_err());
+            assert!(resolve_item_path(
+                root,
+                r"C:\Users\admin\AppData\Roaming\TeleVault\SyncRoot\a:stream",
+                false
+            )
+            .is_err());
+            assert!(resolve_item_path(
+                root,
+                r"C:\Users\admin\AppData\Roaming\TeleVault\SyncRootEvil\a.txt",
+                false
+            )
+            .is_err());
+            assert!(resolve_item_path(
+                root,
+                "C:/Users/admin/AppData/Roaming/TeleVault/SyncRoot/a\0b",
+                false
+            )
+            .is_err());
         }
     }
 

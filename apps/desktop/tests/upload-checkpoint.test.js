@@ -171,20 +171,28 @@ test('UploadCheckpointStore persiste atomicamente em <dir>/<sha256(reqPath)>.jso
   await store.remove(reqPath); // idempotente
 });
 
-test('UploadCheckpointStore falha fechado quando o checkpoint existe mas esta corrompido', async (t) => {
+test('UploadCheckpointStore coloca em quarentena checkpoint corrompido ou invalido e retorna null', async (t) => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cp-corrupt-'));
   t.after(async () => { await rmWithRetry(dir); });
 
-  const store = new UploadCheckpointStore(path.join(dir, 'checkpoints'));
+  const logs = [];
+  const store = new UploadCheckpointStore(path.join(dir, 'checkpoints'), (line) => logs.push(line));
   const reqPath = '/ambiguous.bin';
   await fsp.mkdir(store.checkpointDir, { recursive: true });
   await fsp.writeFile(store.filePathFor(reqPath), '{not-json', 'utf8');
 
-  await assert.rejects(
-    store.load(reqPath),
-    (error) => error && error.code === 'ECHECKPOINTCORRUPT',
-    'checkpoint corrompido nao pode ser tratado como ausencia e gerar uma nova identidade',
-  );
+  const loaded = await store.load(reqPath);
+  assert.equal(loaded, null, 'checkpoint corrompido deve retornar null apos quarentena para recomecar limpo');
+  assert.equal(fs.existsSync(store.filePathFor(reqPath)), false, 'arquivo original corrompido nao deve permanecer no caminho ativo');
+  const entriesAfterJson = await fsp.readdir(store.checkpointDir);
+  assert.ok(entriesAfterJson.some((name) => /\.json\.corrupt-/.test(name)), 'arquivo corrompido deve ser movido para .corrupt-<timestamp>');
+  assert.ok(logs.some((line) => /\[WARN\]/.test(line) && /quarentena/i.test(line)));
+
+  const invalidSchemaPath = '/invalid-schema.bin';
+  await fsp.writeFile(store.filePathFor(invalidSchemaPath), JSON.stringify({ v: 99, foo: 'bar' }), 'utf8');
+  assert.equal(await store.load(invalidSchemaPath), null);
+  assert.equal(fs.existsSync(store.filePathFor(invalidSchemaPath)), false);
+
   assert.equal(await store.load('/never-created.bin'), null, 'somente ENOENT representa checkpoint ausente');
 });
 
