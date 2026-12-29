@@ -5,6 +5,7 @@ import fs = require('fs');
 import path = require('path');
 import { spawn, ChildProcess } from 'child_process';
 import {
+  buildDirectorySnapshotFromIndex,
   buildPlaceholdersFromIndex,
   classifyDiskPlaceholder,
   matchesWildcardPattern,
@@ -44,8 +45,10 @@ const SYNC_ROOT_DISPLAY = 'TeleVault';
 export const FETCH_LISTING_CACHE_TTL_MS = 20_000;
 /** Limite de entradas no cache LRU de listagens normalizadas por diretório. */
 export const FETCH_LISTING_CACHE_MAX_ENTRIES = 256;
-/** Margem abaixo do watchdog de 5000ms do sidecar: replies após este prazo são descartados. */
-export const FETCH_RPC_DEADLINE_MS = 4500;
+/** Margem abaixo do watchdog de 15000ms do sidecar: replies após este prazo são descartados. */
+export const FETCH_RPC_DEADLINE_MS = 14_500;
+/** Debounce curto para coalescer rajadas de atualização de revisão ao empurrar o snapshot ao sidecar. */
+export const DIRECTORY_SNAPSHOT_DEBOUNCE_MS = 250;
 
 /** What actually happened to each index entry during placeholder boot. */
 interface PlaceholderBootCounts {
@@ -58,6 +61,8 @@ export class CfApiManager {
   private _fetchPlaceholdersInflight = new Map<string, Promise<{ entries: unknown[]; error?: string }>>();
   private _fetchPlaceholdersCache = new Map<string, { at: number; entries: unknown[] }>();
   private _lastIndexRevision: number | null = null;
+  private _lastSentSnapshotRevision: number | null = null;
+  private _snapshotSyncTimer: NodeJS.Timeout | null = null;
   private readonly _now: () => number;
   private readonly config: CfApiConfig;
   private sidecar: ChildProcess | null = null;
@@ -80,6 +85,7 @@ export class CfApiManager {
     await this.launchSidecar();
     await this.waitForReady(5000);
     this.warmPlaceholderCache();
+    await this.pushDirectorySnapshot();
     await this.registerSyncRoot();
     this.warmPlaceholderCache();
     this.config.log('CfApi manager started, SyncRoot registered');
@@ -146,8 +152,57 @@ export class CfApiManager {
     if (currentRev === null) return;
     if (this._lastIndexRevision != null && this._lastIndexRevision !== currentRev) {
       this._cacheMap().clear();
+      this.scheduleDirectorySnapshotSync();
     }
     this._lastIndexRevision = currentRev;
+  }
+
+  /** Pushes the full directory listing snapshot to the sidecar's in-memory cache. */
+  async pushDirectorySnapshot(): Promise<boolean> {
+    if (!this.canWriteToSidecar()) return false;
+    const revision = this._readIndexRevision() ?? 0;
+    if (
+      this._lastSentSnapshotRevision != null
+      && revision > 0
+      && revision <= this._lastSentSnapshotRevision
+    ) {
+      return false;
+    }
+    try {
+      const snapshot = buildDirectorySnapshotFromIndex(this.config.indexStore);
+      await this.sendCommand({
+        action: 'updateDirectoryIndex',
+        revision,
+        replace: true,
+        directories: snapshot.directories,
+      });
+      this._lastSentSnapshotRevision = revision;
+      this.config.log(
+        `[cfapi] Snapshot de diretórios enviado ao sidecar: rev=${revision}, dirs=${snapshot.directoryCount}, entradas=${snapshot.entryCount}`,
+      );
+      return true;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.config.log(`[cfapi] Falha ao enviar snapshot de diretórios (fallback RPC ativo): ${message}`);
+      return false;
+    }
+  }
+
+  /** Schedules a debounced snapshot push after index mutations (safe for bursts and Object.create fixtures). */
+  scheduleDirectorySnapshotSync(delayMs = DIRECTORY_SNAPSHOT_DEBOUNCE_MS): void {
+    if (!this.canWriteToSidecar()) return;
+    if (this._snapshotSyncTimer) clearTimeout(this._snapshotSyncTimer);
+    this._snapshotSyncTimer = setTimeout(() => {
+      this._snapshotSyncTimer = null;
+      void this.pushDirectorySnapshot();
+    }, delayMs);
+    this._snapshotSyncTimer.unref?.();
+  }
+
+  private _clearSnapshotSyncTimer(): void {
+    if (!this._snapshotSyncTimer) return;
+    clearTimeout(this._snapshotSyncTimer);
+    this._snapshotSyncTimer = null;
   }
 
   private _getCachedListing(key: string): { at: number; entries: unknown[] } | null {
@@ -191,6 +246,7 @@ export class CfApiManager {
 
   /** Closes a read-only sidecar without issuing a CFAPI disconnect or unregister command. */
   async shutdownReadOnly(): Promise<void> {
+    this._clearSnapshotSyncTimer();
     const proc = this.sidecar;
     if (proc) {
       await new Promise<void>((resolve) => {
@@ -486,6 +542,7 @@ export class CfApiManager {
     if ('fromPath' in event && typeof event.fromPath === 'string') {
       this.invalidatePlaceholderCache(path.posix.dirname(event.fromPath.replace(/\\/g, '/')));
     }
+    this.scheduleDirectorySnapshotSync();
   }
 
   /** Send command to sidecar and wait for response. Public so the runtime can forward in-sync state. */
@@ -746,6 +803,7 @@ export class CfApiManager {
 
   /** Shutdown the callback connection and sidecar; the OS registration persists. */
   async shutdown(): Promise<void> {
+    this._clearSnapshotSyncTimer();
     if (this.sidecar) {
       try {
         await this.disconnectSyncRoot();

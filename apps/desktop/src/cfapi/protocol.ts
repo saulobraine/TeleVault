@@ -322,3 +322,47 @@ export function buildPlaceholdersFromIndex(indexStore: TypedIndexStore): Placeho
   walk('/');
   return result;
 }
+
+export interface DirectorySnapshotPayload {
+  directories: Record<string, FetchPlaceholderEntry[]>;
+  directoryCount: number;
+  entryCount: number;
+}
+
+/**
+ * Builds a complete directory-keyed listing snapshot for the CFAPI sidecar's
+ * in-memory cache so `fetchPlaceholders` never stalls behind Node uploads.
+ * Root is keyed as `""`; nested folders use forward slashes without leading/trailing `/`.
+ */
+export function buildDirectorySnapshotFromIndex(indexStore: TypedIndexStore): DirectorySnapshotPayload {
+  const directories: Record<string, FetchPlaceholderEntry[]> = {};
+  const visited = new Set<string>();
+  let entryCount = 0;
+
+  const walk = (dirPath: string): void => {
+    const key = dirPath.replace(/[\\/]+$/, '') || '/';
+    if (visited.has(key)) return;
+    visited.add(key);
+
+    const relKey = key === '/' ? '' : key.replace(/^\/+/, '');
+    const entries: FetchPlaceholderEntry[] = [];
+    const nodes = indexStore.list(key);
+    for (const node of nodes) {
+      const entry = toFetchPlaceholderEntry(node);
+      if (entry.name.length > 0) entries.push(entry);
+    }
+    directories[relKey] = entries;
+    entryCount += entries.length;
+
+    for (const node of nodes) {
+      if (node.type === 'dir') walk(node.path);
+    }
+  };
+
+  walk('/');
+  return {
+    directories,
+    directoryCount: Object.keys(directories).length,
+    entryCount,
+  };
+}
