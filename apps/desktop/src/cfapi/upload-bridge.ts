@@ -311,6 +311,24 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
     }
   }
 
+  /** Converts an ordinary local file into a hydrated IN_SYNC CFAPI placeholder. */
+  async convertFileToPlaceholder(absPath: string): Promise<void> {
+    const relPath = syncRelativePath(this._cfg.syncRootPath, absPath);
+    if (!relPath) {
+      throw new Error(`convertFileToPlaceholder path must be inside SyncRoot: ${absPath}`);
+    }
+    await this._cfg.send({ action: 'convertFileToPlaceholder', path: relPath });
+  }
+
+  /** Refreshes the Windows Explorer shell icon overlay for one SyncRoot item. */
+  async notifyShellItem(absPath: string): Promise<void> {
+    const relPath = syncRelativePath(this._cfg.syncRootPath, absPath);
+    if (!relPath) {
+      throw new Error(`notifyShellItem path must be inside SyncRoot: ${absPath}`);
+    }
+    await this._cfg.send({ action: 'notifyShellItem', path: relPath, isDir: false });
+  }
+
   private async _statMtimeMs(absPath: string): Promise<number | undefined> {
     try {
       const value = Math.trunc((await fs.promises.stat(absPath)).mtimeMs);

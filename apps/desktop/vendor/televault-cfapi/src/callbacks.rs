@@ -25,7 +25,7 @@ use crate::ipc::global_rpc;
 #[cfg(windows)]
 use crate::placeholders::{
     create_placeholder, convert_file_to_placeholder, dehydrate_placeholder, dehydrate_recursive, delete_placeholder,
-    get_disk_allocation_stats, get_placeholder_info, hydrate_placeholder, hydrate_recursive,
+    file_placeholder_create_flags, get_disk_allocation_stats, get_placeholder_info, hydrate_placeholder, hydrate_recursive,
     notify_shell_item, online_only_placeholder_attributes, placeholder_metadata,
     rename_placeholder, set_in_sync_state, set_pin_state, update_placeholder,
     update_placeholder_identity, wide, windows_file_time,
@@ -1136,7 +1136,7 @@ unsafe fn transfer_placeholder_batch(
             FsMetadata: entry.metadata,
             FileIdentity: entry.identity.as_ptr().cast(),
             FileIdentityLength: entry.identity.len() as u32,
-            Flags: CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE,
+            Flags: file_placeholder_create_flags(),
             ..Default::default()
         })
         .collect();
