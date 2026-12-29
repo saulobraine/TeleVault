@@ -43,6 +43,28 @@ import { normalizePartSizeKib, VALID_PART_SIZES_KIB } from '../tuning';
 const PREFETCH_BUFFERS = new WeakMap<UploadCtx, Map<number, Promise<Buffer>>>();
 const PART_RESUME_STATE = new WeakMap<UploadCtx, { completed: Set<number>; tracker: PartCheckpointTracker | null }>();
 
+export const FLOOD_WAIT_MAX_MS = 60_000;
+export const PART_RETRY_BASE_MS = 500;
+export const PART_RETRY_MAX_MS = 15_000;
+export const PART_RETRY_JITTER_MS = 250;
+export const FILE_WRITE_FAILED_RE = /FILE_WRITE_FAILED/i;
+
+export function computeFloodWaitMs(seconds: number | undefined, maxMs = FLOOD_WAIT_MAX_MS): number {
+  const safeSeconds = Math.max(1, typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 ? seconds : 5);
+  return Math.min(maxMs, Math.ceil(safeSeconds * 1000));
+}
+
+export function computePartRetryBackoffMs(retryIndex: number, random: () => number = Math.random): number {
+  const exp = Math.max(0, retryIndex - 1);
+  const base = Math.min(PART_RETRY_MAX_MS, PART_RETRY_BASE_MS * (2 ** exp));
+  const jitter = Math.floor(Math.max(0, Math.min(1, random())) * PART_RETRY_JITTER_MS);
+  return Math.min(PART_RETRY_MAX_MS, base + jitter);
+}
+
+export function isTransientPartError(errorText: string): boolean {
+  return TRANSIENT_NET_RE.test(errorText) || FILE_WRITE_FAILED_RE.test(errorText);
+}
+
 function getPrefetchMap(ctx: UploadCtx): Map<number, Promise<Buffer>> {
   let map = PREFETCH_BUFFERS.get(ctx);
   if (!map) {
@@ -416,11 +438,12 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
         if (err?.isPartTimeout) {
           const timedOutBot = lease?.bot ?? owner;
           if (++retries < 8) {
+            const waitMs = computePartRetryBackoffMs(retries);
             state.retries++;
-            this.log(`[upload] parte=${label} tentativa ${attempt} classe=timeout-part-send decisao=retry-recover backoff 500ms ${crus}`);
+            this.log(`[upload] parte=${label} tentativa ${attempt} classe=timeout-part-send decisao=retry-recover backoff ${waitMs}ms ${crus}`);
             releaseCurrentLease();
             await this._recoverPartTransport(botPool, timedOutBot, isCancelled, timeoutMs, label);
-            await sleepCancelable(500, isCancelled);
+            await sleepCancelable(waitMs, isCancelled);
             continue;
           }
           // Publish the fatal state before releasing the lane in finally. Workers
@@ -431,16 +454,18 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
           throw e;
         }
         if (err?.seconds || err?.code === '420') {
+          const waitMs = computeFloodWaitMs(err.seconds);
+          const retryAfterSec = Math.ceil(waitMs / 1000);
           partFloods++;
           state.floods++;
-          state.floodMs += Math.max(1, err.seconds || 5) * 1000;
+          state.floodMs += waitMs;
           const botId = lease ? lease.bot.id : 'primary';
           const botName = lease ? lease.bot.name : 'Principal';
           const laneIdx = lease ? lease.lane.index : '?';
-          this.log(`FLOOD na parte ${label} (${botName} [${botId}] lane ${laneIdx}): retry_after=${Math.max(1, err.seconds || 5)}s`);
+          this.log(`FLOOD na parte ${label} (${botName} [${botId}] lane ${laneIdx}): retry_after=${retryAfterSec}s`);
           botPool.reportFlood(botId, err.seconds || 0, lease?.pool);
           if (state.floods >= 8) {
-            this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${Math.max(1, err.seconds || 5)}s throw=teto-floods ${crus}`);
+            this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${retryAfterSec}s throw=teto-floods ${crus}`);
             logResumo();
             throw e;
           }
@@ -448,25 +473,26 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
           const gatePausedMs = typeof activePool?.pausedRemainingMs === 'function' ? activePool.pausedRemainingMs() : 0;
           const canRotateImmediately = !owner && hasAlternateHealthyBot(botPool, botId);
           if (canRotateImmediately && priority === 'high') rotateFromPrimary = true;
-          const retrySleepMs = canRotateImmediately ? 500 : Math.max(500, Math.min(gatePausedMs, 60_000));
-          this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${Math.max(1, err.seconds || 5)}s decisao=retry${canRotateImmediately ? '-rotate' : ''} backoff ${Math.round(retrySleepMs)}ms ${crus}`);
+          const retrySleepMs = canRotateImmediately ? 500 : Math.max(waitMs, Math.min(gatePausedMs, FLOOD_WAIT_MAX_MS));
+          this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${retryAfterSec}s decisao=retry${canRotateImmediately ? '-rotate' : ''} backoff ${Math.round(retrySleepMs)}ms ${crus}`);
           releaseCurrentLease();
           await sleepCancelable(retrySleepMs, isCancelled);
           continue;
         }
         const connected = lease ? (lease.pool ?? lease.bot.pool).isConnected() : true;
         const transportBroken = !connected || Boolean(err?.isTransportTimeout);
-        const transient = transportBroken || TRANSIENT_NET_RE.test(errText);
+        const transient = transportBroken || isTransientPartError(errText);
         const classe = transient ? 'transiente' : 'outro';
         if (transient && ++retries < 8) {
           const brokenBot = lease?.bot ?? owner;
+          const waitMs = computePartRetryBackoffMs(retries);
           state.retries++;
-          this.log(`[upload] parte=${label} tentativa ${retries}/8 classe=${classe} decisao=retry backoff 500ms ${crus}`);
+          this.log(`[upload] parte=${label} tentativa ${retries}/8 classe=${classe} decisao=retry backoff ${waitMs}ms ${crus}`);
           releaseCurrentLease();
           if (transportBroken) {
             await this._recoverPartTransport(botPool, brokenBot, isCancelled, timeoutMs, label);
           }
-          await sleepCancelable(500, isCancelled);
+          await sleepCancelable(waitMs, isCancelled);
           continue;
         }
         this.log(`[upload] parte=${label} tentativa ${attempt} classe=${classe} throw=final ${crus}`);

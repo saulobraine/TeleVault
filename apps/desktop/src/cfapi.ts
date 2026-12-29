@@ -27,6 +27,11 @@ import type {
 } from './cfapi/protocol';
 import { hydrateRangeFromDriveServer } from './cfapi/hydrate-range';
 import { SHELL_EXT_CLSIDS } from './cfapi/shell-ext-registrar';
+import {
+  killChildProcessSync,
+  registerChildProcess,
+  unregisterChildProcess,
+} from './main/child-process-registry';
 
 export { matchesWildcardPattern };
 export type {
@@ -59,10 +64,17 @@ interface PlaceholderBootCounts {
   converted: number;
   already: number;
 }
+/** Backoff curto após erro em fetchPlaceholders para evitar empilhamento de listagens. */
+export const FETCH_ERROR_BACKOFF_MS = 1000;
+/** Backoff curto após timeout/erro em getDiskAllocationStats para evitar empilhamento de RPCs. */
+export const DISK_STATS_ERROR_BACKOFF_MS = 5000;
 
 export class CfApiManager {
   private _fetchPlaceholdersInflight = new Map<string, Promise<{ entries: unknown[]; error?: string }>>();
   private _fetchPlaceholdersCache = new Map<string, { at: number; entries: unknown[] }>();
+  private _fetchPlaceholdersBackoff = new Map<string, { until: number; error: string }>();
+  private _diskStatsInflight = new Map<string, Promise<unknown>>();
+  private _diskStatsBackoff = new Map<string, { until: number; error: Error }>();
   private _lastIndexRevision: number | null = null;
   private _lastSentSnapshotRevision: number | null = null;
   private _snapshotSyncTimer: NodeJS.Timeout | null = null;
@@ -317,9 +329,20 @@ export class CfApiManager {
         proc.once('exit', done);
         try { proc.stdin?.end(); } catch { done(); }
       });
+      unregisterChildProcess(proc);
       this.sidecar = null;
     }
     this.isReady = false;
+  }
+
+  /** Force-kill the sidecar process tree without waiting for graceful IPC shutdown. */
+  forceKillSidecar(): void {
+    const proc = this.sidecar;
+    this.sidecar = null;
+    this.isReady = false;
+    if (!proc) return;
+    unregisterChildProcess(proc);
+    killChildProcessSync(proc);
   }
 
   /** Launch televault-cfapi.exe sidecar process. */
@@ -328,16 +351,22 @@ export class CfApiManager {
     if (!fs.existsSync(exePath)) {
       throw new Error(`Sidecar not found: ${exePath}`);
     }
-    const env = { ...process.env };
+    const env: NodeJS.ProcessEnv = { ...process.env, TELEVAULT_PARENT_PID: String(process.pid) };
     if (readOnly) env.TELEVAULT_CFAPI_READ_ONLY = '1';
     else delete env.TELEVAULT_CFAPI_READ_ONLY;
-    const proc = spawn(exePath, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env });
+    const proc = spawn(exePath, [], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: false,
+      windowsHide: true,
+      env,
+    });
     this.attachSidecarListeners(proc);
   }
 
   /** Attach stdout, stderr, stdin error, and lifecycle listeners to a sidecar process. */
   attachSidecarListeners(proc: ChildProcess): void {
     this.sidecar = proc;
+    registerChildProcess(proc);
     proc.stdout?.on('data', (data: Buffer) => this.handleSidecarMessage(data));
     proc.stderr?.on('data', (data: Buffer) => this.handleSidecarStderr(data));
     proc.stdin?.on('error', (err: NodeJS.ErrnoException) => {
@@ -346,13 +375,16 @@ export class CfApiManager {
       this.rejectAllPending(`Sidecar stdin error (${code}): ${err.message}`);
     });
     proc.on('exit', (code, signal) => {
+      unregisterChildProcess(proc);
       this.config.log(`CfApi sidecar exited with code ${code}${signal ? ` (signal ${signal})` : ''}`);
       this.rejectAllPending(`Sidecar exited with code ${code ?? 'null'}`);
     });
     proc.on('close', (code) => {
+      unregisterChildProcess(proc);
       this.rejectAllPending(`Sidecar closed with code ${code ?? 'null'}`);
     });
     proc.on('error', (err) => {
+      unregisterChildProcess(proc);
       this.config.log(`CfApi sidecar error: ${err.message}`);
       this.rejectAllPending(`Sidecar error: ${err.message}`);
     });
@@ -515,6 +547,13 @@ export class CfApiManager {
       reply({ rpcReply: reqId, ok: true, entries: cached.entries }, 'cache');
       return;
     }
+    const now = this._nowMs();
+    const backoffMap = (this._fetchPlaceholdersBackoff ??= new Map());
+    const backoff = backoffMap.get(key);
+    if (backoff && now < backoff.until) {
+      reply({ rpcReply: reqId, ok: false, error: backoff.error }, 'backoff');
+      return;
+    }
     const inflightMap = this._inflightMap();
     let inflight = inflightMap.get(key);
     if (!inflight) {
@@ -549,6 +588,15 @@ export class CfApiManager {
         if (!error && (startRev === null || this._readIndexRevision() === startRev)) {
           this._setCachedListing(key, entries, this._nowMs());
         }
+        if (error) {
+          if (backoffMap.size >= 512) {
+            const oldestKey = backoffMap.keys().next().value;
+            if (oldestKey !== undefined) backoffMap.delete(oldestKey);
+          }
+          backoffMap.set(key, { until: this._nowMs() + FETCH_ERROR_BACKOFF_MS, error });
+          return;
+        }
+        backoffMap.delete(key);
       });
     }
     const { entries, error } = await inflight;
@@ -606,6 +654,55 @@ export class CfApiManager {
 
   /** Send command to sidecar and wait for response. Public so the runtime can forward in-sync state. */
   sendCommand(cmd: Record<string, unknown>): Promise<unknown> {
+    if (cmd.action === 'getDiskAllocationStats') {
+      return this._sendDiskAllocationStatsSingleFlight(cmd);
+    }
+    return this._sendCommandRaw(cmd);
+  }
+
+  private _sendDiskAllocationStatsSingleFlight(cmd: Record<string, unknown>): Promise<unknown> {
+    const rawPath = typeof cmd.path === 'string' ? cmd.path : this.config.syncRootPath;
+    const key = rawPath.replace(/\\/g, '/').toLocaleLowerCase('en-US');
+    const backoffMap = (this._diskStatsBackoff ??= new Map());
+    const inflightMap = (this._diskStatsInflight ??= new Map());
+    const backoff = backoffMap.get(key);
+    if (backoff && Date.now() < backoff.until) {
+      return Promise.reject(backoff.error);
+    }
+    const existing = inflightMap.get(key);
+    if (existing) return existing;
+
+    const promise = this._sendCommandRaw(cmd).then(
+      (result) => {
+        backoffMap.delete(key);
+        return result;
+      },
+      (err: unknown) => {
+        const error = err instanceof Error ? err : new Error(String(err));
+        const now = Date.now();
+        for (const [entryKey, entry] of backoffMap) {
+          if (now >= entry.until) backoffMap.delete(entryKey);
+        }
+        if (backoffMap.size >= 512) {
+          const oldestKey = backoffMap.keys().next().value;
+          if (oldestKey !== undefined) backoffMap.delete(oldestKey);
+        }
+        backoffMap.set(key, {
+          until: now + DISK_STATS_ERROR_BACKOFF_MS,
+          error,
+        });
+        throw error;
+      },
+    ).finally(() => {
+      if (inflightMap.get(key) === promise) {
+        inflightMap.delete(key);
+      }
+    });
+    inflightMap.set(key, promise);
+    return promise;
+  }
+
+  private _sendCommandRaw(cmd: Record<string, unknown>): Promise<unknown> {
     return new Promise((resolve, reject) => {
       if (!this.canWriteToSidecar()) {
         reject(new Error('Sidecar not connected'));
@@ -870,6 +967,7 @@ export class CfApiManager {
         this.config.log('Error disconnecting SyncRoot:', (e as Error).message);
       }
       this.sidecar.kill();
+      unregisterChildProcess(this.sidecar);
       this.sidecar = null;
     }
     this.isReady = false;

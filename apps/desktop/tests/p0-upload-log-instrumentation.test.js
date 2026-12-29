@@ -78,7 +78,7 @@ test('log parte: flood loga classe flood com retry_after e decisao de backoff', 
   const state = { floods: 0, floodMs: 0, retries: 0 };
   await storage._sendPartWithRetry({ filePart: 5, fileTotalParts: 10 }, state);
   const lines = partLines(logs);
-  assert.ok(lines.some((l) => /classe=flood/.test(l) && /retry_after=7s/.test(l) && /backoff 500ms/.test(l)), JSON.stringify(lines));
+  assert.ok(lines.some((l) => /classe=flood/.test(l) && /retry_after=7s/.test(l) && /backoff 7000ms/.test(l)), JSON.stringify(lines));
 });
 
 test('log parte: teto de floods lanca com linha de throw final nomeada', async () => {

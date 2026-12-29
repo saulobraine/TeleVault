@@ -83,10 +83,37 @@ export interface SyncBridgeConfig {
   toCfInSyncState(state: SyncState): number;
   log: (...args: unknown[]) => void;
   now?: () => number;
+  /** Called when DriveServer answers 503 with Retry-After (ms). */
+  onServiceUnavailable?: (retryAfterMs: number) => void;
+  /** Called when DriveServer reports an active upload lock (EUPLOADINPROGRESS). */
+  onUploadInProgress?: (path: string) => void;
   /** Present in production: stops a file already in the index from being re-sent. */
   localIndex?: LocalIndexLookup;
   /** Present in production: persists the uploaded baseline into the sync journal. */
   uploadBaseline?: UploadBaselineSink;
+}
+
+function normalizePathKey(targetPath: string): string {
+  const normalized = targetPath.replace(/\\/g, '/');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+export function isServiceUnavailableError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as { code?: unknown; httpStatus?: unknown };
+  return candidate.code === 'ESERVICEUNAVAILABLE' || candidate.httpStatus === 503;
+}
+
+export function readRetryAfterMs(error: unknown, fallbackMs = 1000): number {
+  if (!error || typeof error !== 'object') return fallbackMs;
+  const value = Number((error as { retryAfterMs?: unknown }).retryAfterMs);
+  if (!Number.isFinite(value) || value <= 0) return fallbackMs;
+  return Math.round(value);
+}
+
+export function isUploadInProgressError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  return (error as { code?: unknown }).code === 'EUPLOADINPROGRESS';
 }
 
 /**
@@ -166,6 +193,8 @@ export class CfApiSyncBridge {
   private _seq = 0;
   private readonly _pathSeq = new Map<string, number>();
   private readonly _pendingOps = new Map<string, PendingOp>();
+  private readonly _inFlightUploads = new Map<string, Promise<SyncState>>();
+  private readonly _dirtyWhileInFlight = new Map<string, LocalEvent>();
   private readonly _indexVersionConflicts = new Set<string>();
   private readonly _skipCache = new Map<string, CachedFingerprintSkip>();
 
@@ -178,12 +207,37 @@ export class CfApiSyncBridge {
     return this._pendingOps.has(path);
   }
 
+  hasInFlightUpload(path: string): boolean {
+    return this._inFlightUploads.has(normalizePathKey(path));
+  }
+
   consumeIndexVersionConflict(path: string): boolean {
     return this._indexVersionConflicts.delete(path);
   }
 
   async handle(event: LocalEvent): Promise<SyncState> {
     if (isExcludedPath(event.path)) return 'in-sync';
+    const isUploadEvent = event.kind === 'create' || event.kind === 'change';
+    const uploadKey = normalizePathKey(event.path);
+    if (isUploadEvent) {
+      const existing = this._inFlightUploads.get(uploadKey);
+      if (existing) {
+        // Record the latest event for replay after the active upload finishes,
+        // and advance the sequence so the older in-flight upload cannot write
+        // a false IN_SYNC over this newer edit. Return immediately instead of
+        // awaiting `existing` (which deadlocks callers awaiting the newer edit).
+        this._dirtyWhileInFlight.set(uploadKey, event);
+        const paths = touchedPaths(event);
+        const seq = ++this._seq;
+        for (const p of paths) {
+          this._pathSeq.delete(p);
+          this._pathSeq.set(p, seq);
+          this._indexVersionConflicts.delete(p);
+        }
+        this._prunePathSeq();
+        return 'not-in-sync';
+      }
+    }
     const paths = touchedPaths(event);
     const seq = ++this._seq;
     for (const p of paths) {
@@ -194,7 +248,20 @@ export class CfApiSyncBridge {
     this._prunePathSeq();
     if (event.kind === 'rename') return this._handleRename(event, paths, seq);
     if (event.kind === 'delete') return this._handleDelete(event, paths, seq);
-    return this._handleUpload(event, paths, seq);
+    const task = this._handleUpload(event, paths, seq);
+    this._inFlightUploads.set(uploadKey, task);
+    try {
+      return await task;
+    } finally {
+      if (this._inFlightUploads.get(uploadKey) === task) {
+        this._inFlightUploads.delete(uploadKey);
+      }
+      const followUp = this._dirtyWhileInFlight.get(uploadKey);
+      if (followUp && !this._inFlightUploads.has(uploadKey)) {
+        this._dirtyWhileInFlight.delete(uploadKey);
+        void this.handle(followUp);
+      }
+    }
   }
 
   private _prunePathSeq(): void {
@@ -467,6 +534,14 @@ export class CfApiSyncBridge {
       this._pendingOps.delete(startPath);
       return 'in-sync';
     } catch (e) {
+      if (isUploadInProgressError(e)) {
+        if (!this._isStale(paths, seq)) {
+          this._cfg.tracker.mark(startPath, 'not-in-sync', this._now());
+          this._pendingOps.set(startPath, op);
+          this._cfg.onUploadInProgress?.(event.path);
+        }
+        return 'not-in-sync';
+      }
       const code = e && typeof e === 'object' && 'code' in e ? String((e as { code?: unknown }).code) : '';
       const httpStatus = e && typeof e === 'object' && 'httpStatus' in e ? String((e as { httpStatus?: unknown }).httpStatus) : '';
       const indexVersionConflict = event.expectedIndexVersion !== undefined && code === 'EINDEXVERSIONCONFLICT';
@@ -481,6 +556,9 @@ export class CfApiSyncBridge {
         } else {
           this._pendingOps.set(startPath, op);
         }
+      }
+      if (isServiceUnavailableError(e)) {
+        this._cfg.onServiceUnavailable?.(readRetryAfterMs(e));
       }
       return 'not-in-sync';
     }

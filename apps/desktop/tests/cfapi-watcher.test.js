@@ -990,6 +990,27 @@ test('watcher: arquivo movido para a raiz durante o scan inicial ainda e create,
   assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
 });
 
+test('watcher: pre-existing nested file event in recursive mode is change, not create', async (t) => {
+  const root = tmpRoot();
+  fs.mkdirSync(path.join(root, 'nested'), { recursive: true });
+  const stable = path.join(root, 'nested', 'stable.txt');
+  fs.writeFileSync(stable, 'same payload');
+  const { events, onEvent } = collect();
+  const manual = createManualWatcher(root, onEvent, { recursive: true });
+  t.after(() => { manual.watcher.stop(); rmrf(root); });
+  manual.watcher.start();
+
+  const readyDeadline = Date.now() + 2000;
+  while (!manual.callbacks.has(root) && Date.now() < readyDeadline) await sleep(5);
+  assert.equal(manual.callbacks.has(root), true, 'recursive root watcher attached');
+
+  manual.notify(root, 'nested/stable.txt');
+  const deadline = Date.now() + 5000;
+  while (events.length === 0 && Date.now() < deadline) await sleep(10);
+  assert.deepEqual(events.map((event) => event.kind), ['change']);
+  assert.equal(events[0].path.replace(/\\/g, '/'), stable.replace(/\\/g, '/'));
+});
+
 test('watcher: pre-existing file in subfolder keeps change when raw event precedes the scan seed', async (t) => {
   const root = tmpRoot();
   const sub = path.join(root, 'sub');
@@ -1489,7 +1510,9 @@ test('watcher win32: abre apenas 1 watch recursivo na raiz e faz zero readdirSyn
   assert.equal(watcher.watching, 1);
   assert.equal(watchCalls.length, 1);
   assert.equal(watchCalls[0].opts.recursive, true);
-  assert.equal(readdirCalls.length, 0);
+  // The one-time startup baseline snapshot reads only the root; placeholder
+  // subfolders must never be traversed synchronously.
+  assert.deepEqual(readdirCalls, [root]);
 });
 
 test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eventos dos filhos', async (t) => {
@@ -1523,6 +1546,9 @@ test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eve
   });
   t.after(() => { watcher.stop(); rmrf(root); rmrf(source); });
   watcher.start();
+  // The one-time startup baseline snapshot may read the root; recursive
+  // discovery itself must stay async.
+  syncReads = 0;
   fs.renameSync(source, path.join(root, 'Imported'));
   watchCallbacks.get(root.replace(/\\/g, '/'))('rename', 'Imported');
   // Poll for the scan to emit both creates instead of a fixed sleep: under a
@@ -1531,6 +1557,8 @@ test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eve
   // sem mascarar perda de evento (a asserção continua exigindo 2 creates e
   // asyncReads >= 3). Upgrade: aguardar o fim do walk em vez de poll.
   {
+    // ponytail: 5s ceiling is a generous bound, not a contract; the walk is
+    // deterministic once it runs, so this only tolerates CI slowness.
     const deadline = Date.now() + 5000;
     const found = () => events.filter((event) => event.kind === 'create').length >= 2;
     while (!found() && Date.now() < deadline) await sleep(10);

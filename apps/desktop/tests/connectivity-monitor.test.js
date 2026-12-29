@@ -9,6 +9,32 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { ConnectivityMonitor } = require('../src/network/connectivity-monitor');
 
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+test('ConnectivityMonitor: waitUntilAvailable does not treat unknown state as online', async (t) => {
+  const probe = deferred();
+  const monitor = new ConnectivityMonitor({ probe: () => probe.promise, intervalMs: 60_000 });
+  t.after(() => monitor.stop());
+
+  monitor.start();
+  assert.equal(monitor.snapshot.state, 'unknown');
+  assert.equal(monitor.isAvailable, false);
+
+  let settled = false;
+  const waiting = monitor.waitUntilAvailable().then(() => { settled = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false, 'must wait for the first reachability result');
+
+  probe.resolve({ google: true, cloudflare: true });
+  await waiting;
+  assert.equal(monitor.snapshot.state, 'online');
+  assert.equal(monitor.isAvailable, true);
+});
+
 test('ConnectivityMonitor only declares offline after consecutive failures and recovers with hysteresis', async () => {
   const results = [
     { google: false, cloudflare: false },

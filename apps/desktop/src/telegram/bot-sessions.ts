@@ -98,6 +98,8 @@ function adaptBotClient(raw: TelegramClient): BotTgClient {
     disconnect: () => raw.disconnect(),
     getInputEntity: (e: unknown) => raw.getInputEntity(e as never),
     invoke: (req: unknown) => raw.invoke(req as Parameters<TelegramClient['invoke']>[0]),
+    uploadFile: (opts: Record<string, unknown>) => raw.uploadFile(opts as never),
+    getResponseMessage: async (request: unknown, result: unknown, peer: unknown) => toTgMessage(await raw._getResponseMessage(request as never, result as never, peer as never) as Api.Message),
     sendFile: async (peer: unknown, opts: Record<string, unknown>) => {
       const randomId = opts.randomId;
       if (typeof randomId === 'string') {
@@ -108,8 +110,6 @@ function adaptBotClient(raw: TelegramClient): BotTgClient {
       return toTgMessage(await raw.sendFile(peer as never, opts as never));
     },
     getSender: (dcId?: number) => raw.getSender(dcId as number) as Promise<ReturnType<TgClient['getSender']> extends Promise<infer R> ? R : never>,
-    uploadFile: (opts: Record<string, unknown>) => raw.uploadFile(opts as never),
-    getResponseMessage: async (request: unknown, result: unknown, peer: unknown) => toTgMessage(await raw._getResponseMessage(request as never, result as never, peer as never) as Api.Message),
   };
 }
 
@@ -255,10 +255,7 @@ export class BotSessionManager {
 
     const bounded = <T>(promise: Promise<T>, label: string): Promise<T> =>
       raceCancel(raceTimeout(promise, timeoutMs ?? 0, label), isCancelled);
-    const client = session.client as TgClient & {
-      getInputEntity?: (entity: unknown) => Promise<unknown>;
-      invoke?: (req: unknown) => Promise<{ chats?: unknown[] }>;
-    };
+    const client: BotTgClient = session.client;
     if (typeof client.getInputEntity === 'function') {
       const targets: unknown[] = [`-100${channelId}`, new Api.PeerChannel({ channelId: bigInt(channelId) })];
       for (const target of targets) {
