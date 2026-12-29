@@ -101,6 +101,7 @@ test('runBootDiscovery detects offline create, edit, delete, and pinState change
   const actions = [];
   await runBootDiscovery({
     journal,
+    maxBootDeleteRatio: 1,
     remoteEntries: [
       { path: 'deleted.txt', type: 'file', id: 'r1', size: 5, mtimeMs: 10 },
       { path: 'pin-me.txt', type: 'file', id: 'r-pin', size: 12, mtimeMs: 50 },
@@ -141,6 +142,7 @@ test('CfApiReconciler removes deleted subtrees deepest-first before parent place
   const calls = [];
   const reconciler = new CfApiReconciler({
     journal,
+    maxDeleteRatio: 1,
     suppressedPaths: new SuppressedPaths(5000),
     placeholderOps: {
       createPlaceholder: async () => {},
@@ -151,9 +153,11 @@ test('CfApiReconciler removes deleted subtrees deepest-first before parent place
     },
   });
 
-  await reconciler.reconcile([]);
+  await reconciler.reconcile([
+    { path: 'keep.txt', type: 'file', id: 'keep', size: 1, mtimeMs: 1 },
+  ]);
   assert.deepEqual(calls, ['docs/sub/a.txt', 'docs/sub', 'docs']);
-  assert.equal(journal.list().length, 0);
+  assert.deepEqual(journal.list().map((e) => e.path), ['keep.txt']);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

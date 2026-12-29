@@ -104,14 +104,58 @@ async function queryFilePlaceholderEntry(raw: RawDiskEntry, send: SidecarSender,
   };
 }
 
+export interface DiskScanMeta {
+  complete: boolean;
+  partial: boolean;
+  skippedDirs: number;
+  skippedFiles: number;
+  errors: string[];
+}
+
+export type DiskEntryList = DiskEntry[] & { scanMeta?: DiskScanMeta };
+
+const MAX_SCAN_ERROR_SAMPLES = 20;
+
+function recordScanIssue(meta: DiskScanMeta, kind: 'dir' | 'file', message: string): void {
+  meta.complete = false;
+  meta.partial = true;
+  if (kind === 'dir') meta.skippedDirs++;
+  if (kind === 'file') meta.skippedFiles++;
+  if (meta.errors.length < MAX_SCAN_ERROR_SAMPLES) meta.errors.push(message);
+}
+
+export async function scanDiskEntriesWithMeta(
+  syncRootPath: string,
+  send: SidecarSender,
+  scanWorker: (root: string, signal?: AbortSignal) => Promise<RawDiskEntry[]> = spawnDiskScanWorker,
+  signal?: AbortSignal,
+): Promise<{ entries: DiskEntry[]; meta: DiskScanMeta }> {
+  const entries = await scanDiskEntries(syncRootPath, send, scanWorker, signal);
+  const meta = entries.scanMeta ?? {
+    complete: true,
+    partial: false,
+    skippedDirs: 0,
+    skippedFiles: 0,
+    errors: [],
+  };
+  return { entries, meta };
+}
+
 export async function scanDiskEntries(
   syncRootPath: string,
   send: SidecarSender,
   scanWorker: (root: string, signal?: AbortSignal) => Promise<RawDiskEntry[]> = spawnDiskScanWorker,
   signal?: AbortSignal,
-): Promise<DiskEntry[]> {
+): Promise<DiskEntryList> {
   const rawEntries = await scanWorker(syncRootPath, signal);
-  const entries: DiskEntry[] = [];
+  const entries: DiskEntryList = [];
+  const meta: DiskScanMeta = {
+    complete: true,
+    partial: false,
+    skippedDirs: 0,
+    skippedFiles: 0,
+    errors: [],
+  };
   const fileQueue: RawDiskEntry[] = [];
   const queryInfo = async (relPath: string): Promise<{
     exists?: boolean; isDir?: boolean; isPlaceholder?: boolean; hydrated?: boolean; fileId?: string | null;
@@ -129,10 +173,16 @@ export async function scanDiskEntries(
     const absDir = path.join(syncRootPath, relDir);
     const info = await queryInfo(relDir);
     // Fail closed: do not touch an unknown/offline directory and never hydrate it.
-    if (info?.exists !== true || info.isDir !== true || info.hydrated !== true) return;
+    if (info?.exists !== true || info.isDir !== true || info.hydrated !== true) {
+      recordScanIssue(meta, 'dir', `dir skipped: ${relDir} (exists=${String(info?.exists)} hydrated=${String(info?.hydrated)})`);
+      return;
+    }
     let children: fs.Dirent[];
     try { children = await fsp.readdir(absDir, { withFileTypes: true }); }
-    catch { return; }
+    catch (err) {
+      recordScanIssue(meta, 'dir', `readdir failed: ${relDir} (${err instanceof Error ? err.message : String(err)})`);
+      return;
+    }
     for (const child of children) {
       if (signal?.aborted) throw new Error('Disk scan aborted');
       const childRel = path.posix.join(relDir, child.name);
@@ -153,14 +203,16 @@ export async function scanDiskEntries(
             placeholderKnown: typeof childInfo.isPlaceholder === 'boolean',
           });
           await walkEnumerableCloudFilesDirectory(childRel);
+        } else {
+          recordScanIssue(meta, 'dir', `child dir skipped: ${childRel} (exists=${String(childInfo?.exists)} hydrated=${String(childInfo?.hydrated)})`);
         }
         continue;
       }
       try {
         const stat = await fsp.stat(childAbs);
         fileQueue.push({ path: childRel, type: 'file', size: stat.size, mtimeMs: stat.mtimeMs });
-      } catch {
-        // Unknown or offline entries are not candidates for upload.
+      } catch (err) {
+        recordScanIssue(meta, 'file', `stat failed: ${childRel} (${err instanceof Error ? err.message : String(err)})`);
       }
     }
   };
@@ -182,8 +234,14 @@ export async function scanDiskEntries(
     if (signal?.aborted) throw new Error('Disk scan aborted');
     const batch = fileQueue.slice(i, i + PLACEHOLDER_INFO_BATCH);
     const resolved = await Promise.all(batch.map((item) => queryFilePlaceholderEntry(item, send, signal)));
+    for (const item of resolved) {
+      if (item.placeholderKnown === false) {
+        recordScanIssue(meta, 'file', `placeholder probe unknown: ${item.path}`);
+      }
+    }
     entries.push(...resolved);
   }
+  entries.scanMeta = meta;
   return entries;
 }
 

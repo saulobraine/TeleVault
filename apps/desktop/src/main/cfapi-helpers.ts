@@ -465,12 +465,20 @@ export async function runBackgroundBootDiscovery(deps: BootDiscoveryRuntimeDeps)
   try {
     const usnSource = createSidecarUsnSource(deps.syncRootPath, deps.send);
     const diskEntries = await scanDiskEntries(deps.syncRootPath, deps.send);
+    const diskScanComplete = diskEntries.scanMeta?.complete !== false;
+    if (!diskScanComplete) {
+      deps.log(
+        `[cfapi] Scan de disco parcial no boot (skippedDirs=${diskEntries.scanMeta?.skippedDirs ?? 0}, skippedFiles=${diskEntries.scanMeta?.skippedFiles ?? 0}); deleções locais serão bloqueadas.`,
+      );
+    }
     deps.onDiskSnapshot?.(diskEntries);
     const remoteEntries = buildRemoteEntriesFromIndex(deps.indexStore);
     await runBootDiscovery({
       journal: deps.journal,
       remoteEntries,
       diskEntries,
+      diskScanComplete,
+      log: deps.log,
       usnSource,
       onLocalCreate: async (rawRel) => {
         const relPath = normalizeRelPath(rawRel);
@@ -505,6 +513,23 @@ export async function runBackgroundBootDiscovery(deps: BootDiscoveryRuntimeDeps)
       onLocalDelete: async (rawRel) => {
         const relPath = normalizeRelPath(rawRel);
         if (!relPath) return;
+        const absPath = path.join(deps.syncRootPath, relPath);
+        try {
+          await fs.promises.lstat(absPath);
+          deps.log(`[cfapi] Ignorando delete local falso: ${relPath} (arquivo ainda existe no disco)`);
+          return;
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (code !== 'ENOENT') {
+            deps.log(`[cfapi] Ignorando delete local falso: ${relPath} (erro ao validar disco: ${String(code || err)})`);
+            return;
+          }
+        }
+        const info = await deps.send({ action: 'getPlaceholderInfo', path: relPath }).catch(() => null) as { exists?: unknown } | null;
+        if (info?.exists !== false) {
+          deps.log(`[cfapi] Ignorando delete local falso: ${relPath} (probe placeholder inconclusivo ou existente: exists=${String(info?.exists)})`);
+          return;
+        }
         deps.folderStatus?.removeFile(relPath);
         await deps.forwardEvent({ event: 'deleteCompleted', path: relPath });
       },

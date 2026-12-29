@@ -91,6 +91,12 @@ export interface SyncBridgeConfig {
   localIndex?: LocalIndexLookup;
   /** Present in production: persists the uploaded baseline into the sync journal. */
   uploadBaseline?: UploadBaselineSink;
+  /** Circuit-breaker ceiling for delete events inside `deleteWindowMs`. */
+  maxDeletesPerWindow?: number;
+  /** Sliding window length (ms) for delete circuit-breaker. */
+  deleteWindowMs?: number;
+  /** Cooldown latch duration (ms) after the delete circuit-breaker trips. */
+  deleteBreakerCooldownMs?: number;
 }
 
 function normalizePathKey(targetPath: string): string {
@@ -161,6 +167,9 @@ const SKIP_CACHE_MAX_ENTRIES = 2_000;
 const SKIP_LOG_WINDOW_MS = 5 * 60_000;
 /** Hard cap on per-path sequence tracking to prevent unbounded growth in long sessions. */
 export const PATH_SEQ_MAX_ENTRIES = 10_000;
+export const DEFAULT_MAX_DELETES_PER_WINDOW = 50;
+export const DEFAULT_DELETE_WINDOW_MS = 30_000;
+export const DEFAULT_DELETE_BREAKER_COOLDOWN_MS = 5 * 60_000;
 
 interface CachedFingerprintSkip {
   readonly size: number;
@@ -197,10 +206,24 @@ export class CfApiSyncBridge {
   private readonly _dirtyWhileInFlight = new Map<string, LocalEvent>();
   private readonly _indexVersionConflicts = new Set<string>();
   private readonly _skipCache = new Map<string, CachedFingerprintSkip>();
+  private readonly _deleteTimestamps: number[] = [];
+  private readonly _maxDeletesPerWindow: number;
+  private readonly _deleteWindowMs: number;
+  private readonly _deleteBreakerCooldownMs: number;
+  private _deleteBreakerUntil = 0;
 
   constructor(cfg: SyncBridgeConfig) {
     this._cfg = cfg;
     this._now = cfg.now ?? (() => Date.now());
+    this._maxDeletesPerWindow = Math.max(1, Math.floor(cfg.maxDeletesPerWindow ?? DEFAULT_MAX_DELETES_PER_WINDOW));
+    this._deleteWindowMs = Math.max(1, Math.floor(cfg.deleteWindowMs ?? DEFAULT_DELETE_WINDOW_MS));
+    this._deleteBreakerCooldownMs = Math.max(1, Math.floor(cfg.deleteBreakerCooldownMs ?? DEFAULT_DELETE_BREAKER_COOLDOWN_MS));
+  }
+
+  /** Explicitly resets a tripped delete circuit-breaker and clears its window. */
+  resetDeleteBreaker(): void {
+    this._deleteBreakerUntil = 0;
+    this._deleteTimestamps.length = 0;
   }
 
   hasPendingPath(path: string): boolean {
@@ -463,8 +486,38 @@ export class CfApiSyncBridge {
     return action === 'noop' ? 'upload' : action;
   }
 
+  private _allowDelete(absPath: string, now: number): boolean {
+    if (now < this._deleteBreakerUntil) {
+      this._cfg.log(
+        `[WARN] CfApi sync: circuit-breaker de delete em cooldown (${this._deleteBreakerUntil - now}ms restantes), bloqueando delete:`,
+        absPath,
+      );
+      return false;
+    }
+    const cutoff = now - this._deleteWindowMs;
+    while (this._deleteTimestamps.length > 0 && this._deleteTimestamps[0] <= cutoff) {
+      this._deleteTimestamps.shift();
+    }
+    if (this._deleteTimestamps.length >= this._maxDeletesPerWindow) {
+      this._deleteBreakerUntil = now + this._deleteBreakerCooldownMs;
+      this._cfg.log(
+        `[WARN] CfApi sync: circuit-breaker de delete acionado (${this._deleteTimestamps.length}/${this._maxDeletesPerWindow} em ${this._deleteWindowMs}ms; cooldown ${this._deleteBreakerCooldownMs}ms), bloqueando delete:`,
+        absPath,
+      );
+      return false;
+    }
+    this._deleteTimestamps.push(now);
+    return true;
+  }
+
   private _handleDelete(event: LocalEvent, paths: string[], seq: number): Promise<SyncState> {
-    return this._run(event, paths, seq, event.at || this._now(), async () => {
+    if (this._isStale(paths, seq)) return Promise.resolve('not-in-sync');
+    const now = this._now();
+    if (!this._allowDelete(event.path, now)) {
+      return Promise.resolve('not-in-sync');
+    }
+    this._cfg.log('CfApi sync: processando delete:', event.path);
+    return this._run(event, paths, seq, event.at || now, async () => {
       await this._cfg.uploads.deleteFile(event.path);
       this._skipCache.delete(event.path);
       this._cfg.tracker.forget(event.path);
