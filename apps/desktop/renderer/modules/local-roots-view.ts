@@ -11,7 +11,7 @@ namespace TeleVaultUI {
   };
 
   const ROOT_STATE_LABELS: Record<TeleVaultLocalRoots.RootState, string> = {
-    idle: 'Sincronizado',
+    idle: 'Em dia',
     scanning: 'Analisando',
     syncing: 'Sincronizando',
     paused: 'Pausado',
@@ -27,6 +27,7 @@ namespace TeleVaultUI {
     private _drives: TeleVaultLocalRoots.DriveInfo[] = [];
     private _loaded = false;
     private _loading = false;
+    private _lastCheckedAt = 0;
     private _selectedPath = '';
     private _addMode: 'folder' | 'drive' = 'folder';
     private _preview: TeleVaultLocalRoots.RootPreview | null = null;
@@ -75,6 +76,7 @@ namespace TeleVaultUI {
         if (!list) return;
         this._loaded = true;
         this._roots = list;
+        this._lastCheckedAt = Date.now();
         this._renderRoots();
       } finally {
         this._loading = false;
@@ -412,7 +414,9 @@ namespace TeleVaultUI {
       const list = this._dom.byId('localRootsList');
       if (!list) return;
       const count = this._roots.length;
-      this._dom.setText('localRootsCount', `${count} VINCULADO${count === 1 ? '' : 'S'}`);
+      const suffix = count === 1 ? 'local configurado' : 'locais configurados';
+      this._dom.setText('localRootsCount', `${count} ${suffix}`);
+      this._updateFooterMetadata();
       if (!count) {
         list.replaceChildren(this._emptyText('Nenhuma pasta ou drive adicionado. Use "Adicionar pasta" ou "Adicionar drive" para sincronizar com /Computadores/<hostname>/<nome>.'));
         return;
@@ -421,33 +425,97 @@ namespace TeleVaultUI {
       list.replaceChildren(...rows);
     }
 
+    private _updateFooterMetadata(): void {
+      if (this._lastCheckedAt) {
+        this._dom.setText('localRootsLastCheck', `Última verificação: ${Formatters.shortDate(this._lastCheckedAt)}`);
+      }
+      const sample = this._roots[0];
+      if (!sample || !sample.remotePath) return;
+      const parts = sample.remotePath.split('/').filter(Boolean);
+      if (parts.length >= 2) this._dom.setText('localRootsHostPrefix', `/${parts[0]}/${parts[1]}`);
+    }
+
     private _buildRootRow(root: TeleVaultLocalRoots.RootStatus): HTMLDivElement {
       const row = document.createElement('div');
       row.className = 'local-root-row';
       row.dataset.rootId = root.id;
-      const main = this._buildRootMain(root);
-      const actions = this._buildRootActions(root);
-      row.append(main, actions);
+      const lead = document.createElement('div');
+      lead.className = 'local-root-lead';
+      lead.append(this._buildLeadingIcon(root), this._buildRootMain(root));
+      const trailing = document.createElement('div');
+      trailing.className = 'local-root-trailing';
+      trailing.append(this._buildStatusIndicator(root), this._buildRootActions(root));
+      row.append(lead, trailing);
       return row;
+    }
+
+    private _buildLeadingIcon(root: TeleVaultLocalRoots.RootStatus): HTMLDivElement {
+      const box = document.createElement('div');
+      box.className = `local-root-icon ${this._resolveIconTone(root)}`;
+      box.append(this._resolveLeadingSvg(root));
+      return box;
+    }
+
+    private _resolveIconTone(root: TeleVaultLocalRoots.RootStatus): string {
+      if (root.state === 'disconnected' || root.state === 'error') return 'icon-alert';
+      if (root.state === 'paused') return 'icon-paused';
+      if (root.isDrive) return 'icon-drive';
+      return 'icon-active';
+    }
+
+    private _resolveLeadingSvg(root: TeleVaultLocalRoots.RootStatus): SVGElement {
+      if (root.state === 'disconnected' && root.isDrive) {
+        return Icons.createSvg([
+          ['circle', { cx: '12', cy: '18', r: '2' }],
+          ['path', { d: 'M12 16V4' }],
+          ['path', { d: 'M9 7l3-3 3 3' }],
+          ['path', { d: 'M7 11v2a5 5 0 0 0 5 5' }],
+          ['path', { d: 'M17 10v3a5 5 0 0 1-5 5' }],
+        ], 'ico-18');
+      }
+      if (root.isDrive) {
+        return Icons.createSvg([
+          ['rect', { x: '3', y: '4', width: '18', height: '16', rx: '2.5' }],
+          ['path', { d: 'M3 14h18' }],
+          ['circle', { cx: '17', cy: '17', r: '1' }],
+        ], 'ico-18');
+      }
+      return Icons.createSvg([
+        ['path', { d: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }],
+      ], 'ico-18');
     }
 
     private _buildRootMain(root: TeleVaultLocalRoots.RootStatus): HTMLDivElement {
       const main = document.createElement('div');
       main.className = 'local-root-main';
-      main.append(this._buildRootHeader(root), this._buildRootPaths(root), this._buildRootMeta(root));
+      main.append(this._buildRootPaths(root), this._buildRootChips(root));
       if (root.error) main.append(this._buildRootError(root.error));
       return main;
     }
 
-    private _buildRootHeader(root: TeleVaultLocalRoots.RootStatus): HTMLDivElement {
-      const header = document.createElement('div');
-      header.className = 'local-root-header';
-      const title = document.createElement('b');
-      title.className = 'local-root-title';
-      title.textContent = root.displayName;
-      header.append(title, this._buildModeToggleButton(root), this._buildStatusBadge(root));
-      if (root.isSystemDrive) header.append(this._makeBadge('SISTEMA', 'local-badge-warn'));
-      return header;
+    private _buildRootPaths(root: TeleVaultLocalRoots.RootStatus): HTMLDivElement {
+      const wrap = document.createElement('div');
+      wrap.className = 'local-root-paths';
+      const localEl = document.createElement('b');
+      localEl.className = 'local-root-title';
+      localEl.textContent = root.localPath;
+      const arrow = Icons.createSvg([
+        ['line', { x1: '5', y1: '12', x2: '19', y2: '12' }],
+        ['polyline', { points: '13 6 19 12 13 18' }],
+      ], 'local-root-arrow');
+      const remoteEl = document.createElement('span');
+      remoteEl.className = 'local-root-remote';
+      remoteEl.textContent = root.remotePath;
+      wrap.append(localEl, arrow, remoteEl);
+      return wrap;
+    }
+
+    private _buildRootChips(root: TeleVaultLocalRoots.RootStatus): HTMLDivElement {
+      const chips = document.createElement('div');
+      chips.className = 'local-root-chips';
+      chips.append(this._buildModeToggleButton(root));
+      if (root.isSystemDrive) chips.append(this._makeBadge('SISTEMA', 'local-badge-warn'));
+      return chips;
     }
 
     private _buildModeToggleButton(root: TeleVaultLocalRoots.RootStatus): HTMLButtonElement {
@@ -463,39 +531,44 @@ namespace TeleVaultUI {
       return button;
     }
 
-    private _buildStatusBadge(root: TeleVaultLocalRoots.RootStatus): HTMLSpanElement {
-      const stateLabel = ROOT_STATE_LABELS[root.state] || root.state;
-      const suffix = root.pendingCount > 0 ? ` · ${root.pendingCount} pendente${root.pendingCount === 1 ? '' : 's'}` : '';
-      const badge = document.createElement('span');
-      badge.className = `local-state-badge state-${root.state}`;
-      badge.textContent = `${stateLabel}${suffix}`;
-      return badge;
-    }
-
-    private _buildRootPaths(root: TeleVaultLocalRoots.RootStatus): HTMLDivElement {
+    private _buildStatusIndicator(root: TeleVaultLocalRoots.RootStatus): HTMLDivElement {
       const wrap = document.createElement('div');
-      wrap.className = 'local-root-paths mono-xs';
-      const localEl = document.createElement('span');
-      localEl.className = 'text-white';
-      localEl.textContent = root.localPath;
-      const arrow = document.createElement('span');
-      arrow.className = 'text-muted';
-      arrow.setAttribute('aria-hidden', 'true');
-      arrow.textContent = '→';
-      const remoteEl = document.createElement('span');
-      remoteEl.className = 'text-cyan';
-      remoteEl.textContent = root.remotePath;
-      wrap.append(localEl, arrow, remoteEl);
+      wrap.className = `local-root-status state-${root.state}`;
+      const label = ROOT_STATE_LABELS[root.state] || root.state;
+      const suffix = root.pendingCount > 0 ? ` (${root.pendingCount} pendente${root.pendingCount === 1 ? '' : 's'})` : '';
+      const text = document.createElement('span');
+      text.textContent = `${label}${suffix}`;
+      wrap.append(this._resolveStatusSvg(root.state), text);
       return wrap;
     }
 
-    private _buildRootMeta(root: TeleVaultLocalRoots.RootStatus): HTMLDivElement {
-      const meta = document.createElement('div');
-      meta.className = 'local-root-meta hint';
-      const syncText = root.lastSyncAt ? `Último sync: ${Formatters.shortDate(root.lastSyncAt)}` : 'Aguardando primeiro sync';
-      const exclCount = root.exclusions ? root.exclusions.length : 0;
-      meta.textContent = `${syncText} · ${exclCount} exclusão(ões) técnica(s)`;
-      return meta;
+    private _resolveStatusSvg(state: TeleVaultLocalRoots.RootState): SVGElement {
+      if (state === 'scanning' || state === 'syncing') {
+        return Icons.createSvg([
+          ['path', { d: 'M21 12a9 9 0 0 0-15.5-6.3L3 8' }],
+          ['path', { d: 'M3 3v5h5' }],
+          ['path', { d: 'M3 12a9 9 0 0 0 15.5 6.3L21 16' }],
+          ['path', { d: 'M16 16h5v5' }],
+        ], 'ico-16');
+      }
+      if (state === 'idle') {
+        return Icons.createSvg([
+          ['circle', { cx: '12', cy: '12', r: '9' }],
+          ['polyline', { points: '9 12 11 14 15 10' }],
+        ], 'ico-16');
+      }
+      if (state === 'paused') {
+        return Icons.createSvg([
+          ['circle', { cx: '12', cy: '12', r: '9' }],
+          ['line', { x1: '10', y1: '9', x2: '10', y2: '15' }],
+          ['line', { x1: '14', y1: '9', x2: '14', y2: '15' }],
+        ], 'ico-16');
+      }
+      return Icons.createSvg([
+        ['path', { d: 'M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z' }],
+        ['line', { x1: '12', y1: '9', x2: '12', y2: '13' }],
+        ['line', { x1: '12', y1: '17', x2: '12.01', y2: '17' }],
+      ], 'ico-16');
     }
 
     private _buildRootError(message: string): HTMLParagraphElement {
@@ -517,13 +590,10 @@ namespace TeleVaultUI {
       pauseBtn.addEventListener('click', () => { void this._togglePaused(pauseBtn, root); });
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
-      removeBtn.className = 'ico-btn-sm local-root-remove-btn';
+      removeBtn.className = 'local-root-remove-btn';
+      removeBtn.textContent = 'Remover';
       removeBtn.title = `Remover ${root.displayName}`;
       removeBtn.setAttribute('aria-label', `Remover ${root.displayName}`);
-      removeBtn.append(Icons.createSvg([
-        ['polyline', { points: '3 6 5 6 21 6' }],
-        ['path', { d: 'M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6' }],
-      ], 'ico-15'));
       removeBtn.addEventListener('click', () => this._openRemoveDialog(root, removeBtn));
       actions.append(pauseBtn, removeBtn);
       return actions;
