@@ -132,6 +132,8 @@ interface PendingOp {
 const SKIP_CACHE_TTL_MS = 60_000;
 const SKIP_CACHE_MAX_ENTRIES = 2_000;
 const SKIP_LOG_WINDOW_MS = 5 * 60_000;
+/** Hard cap on per-path sequence tracking to prevent unbounded growth in long sessions. */
+export const PATH_SEQ_MAX_ENTRIES = 10_000;
 
 interface CachedFingerprintSkip {
   readonly size: number;
@@ -185,12 +187,23 @@ export class CfApiSyncBridge {
     const paths = touchedPaths(event);
     const seq = ++this._seq;
     for (const p of paths) {
+      this._pathSeq.delete(p);
       this._pathSeq.set(p, seq);
       this._indexVersionConflicts.delete(p);
     }
+    this._prunePathSeq();
     if (event.kind === 'rename') return this._handleRename(event, paths, seq);
     if (event.kind === 'delete') return this._handleDelete(event, paths, seq);
     return this._handleUpload(event, paths, seq);
+  }
+
+  private _prunePathSeq(): void {
+    if (this._pathSeq.size <= PATH_SEQ_MAX_ENTRIES) return;
+    for (const key of this._pathSeq.keys()) {
+      if (this._pathSeq.size <= PATH_SEQ_MAX_ENTRIES) return;
+      if (this._pendingOps.has(key)) continue;
+      this._pathSeq.delete(key);
+    }
   }
 
   /** True once any path this operation owns has been claimed by a newer one. */

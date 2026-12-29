@@ -37,7 +37,7 @@ import { getRpcHealth } from '../telegram/rpc-logger';
 import type { IntegrityResult } from './integrity-checker';
 import { OptionsManager } from './options-manager';
 import type { RuntimeOptions } from './options-manager';
-import { createLogger, createVaultManager, createSyncCoordinator, createOptionsManager } from './engine-wiring';
+import { createLogger, createVaultManager, createSyncCoordinator, createOptionsManager, startMemoryTelemetryLogger } from './engine-wiring';
 import { normalizePhone } from './engine-helpers';
 import type { BotConfigEntry, EngineConfig, EngineOptions, EngineUser, NativeMountController, QrPayload, QrCancel, UpdateController, UpdateStatus } from './engine-types';
 import {
@@ -174,6 +174,7 @@ export class Engine {
   _tSync: ReturnType<typeof setInterval> | null;
   _tPastas: ReturnType<typeof setInterval> | null;
   _tActivity: ReturnType<typeof setInterval> | null;
+  _stopMemoryTelemetry?: () => void;
   _letters: string[];
   token = '';
   onLoggedIn: (() => void | Promise<void>) | null;
@@ -201,6 +202,7 @@ export class Engine {
     this.onState = options.onState || (() => {});
     this.logLines = [];
     this.log = createLogger(this, options.log);
+    this._stopMemoryTelemetry = startMemoryTelemetryLogger(this.log);
     this.connectivityMonitor = new ConnectivityMonitor({
       log: this.log,
       hasRecentTransportActivity: () => {
@@ -664,7 +666,11 @@ export class Engine {
   _syncBeforeBackup(key: Buffer): Promise<boolean> { return syncBeforeBackup(this, key); }
   backupNow(): Promise<void> { return runBackupNow(this); }
   logout(): Promise<void> { return logoutSession(this); }
-  shutdown(): Promise<void> { return shutdownEngine(this); }
+  shutdown(): Promise<void> {
+    this._stopMemoryTelemetry?.();
+    this._stopMemoryTelemetry = undefined;
+    return shutdownEngine(this);
+  }
   _collectTelemetry(): TelemetrySnapshot { return collectEngineTelemetry(this); }
   _atividadeVisivel(): VisibleActivityItem[] { return projectVisibleActivity(this.server, this.miniaturas); }
   _visibleActivity(): VisibleActivityItem[] { return projectVisibleActivity(this.server, this.miniaturas); }

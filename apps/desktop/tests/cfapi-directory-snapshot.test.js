@@ -96,11 +96,13 @@ test('CfApiManager.pushDirectorySnapshot sends updateDirectoryIndex and skips st
   assert.equal(await manager.pushDirectorySnapshot(), false);
   assert.equal(commands.length, 1);
 
-  // Higher revision pushes again.
+  // Higher revision with dirty dir pushes incrementally.
   store.bumpRevision(6);
+  manager.markSnapshotDirDirty('Docs');
   assert.equal(await manager.pushDirectorySnapshot(), true);
   assert.equal(commands.length, 2);
   assert.equal(commands[1].revision, 6);
+  assert.equal(commands[1].replace, false);
   assert.equal(sent.length, 0);
 });
 
@@ -140,4 +142,80 @@ test('CfApiManager.scheduleDirectorySnapshotSync coalesces bursts and stays Obje
   assert.equal(sent[0].ok, true);
   assert.equal(sent[0].entries.length, 1);
   assert.equal(sent[0].entries[0].name, 'notes.txt');
+});
+
+test('after initial full snapshot, mutating sidecar events send incremental replace:false patch for dirty dirs only', async () => {
+  const store = makeIndexStore(10);
+  const { proc } = makeFakeSidecar();
+  const commands = [];
+  const manager = new CfApiManager({
+    syncRootPath: 'C:\\SyncRoot',
+    driveServer: { port: 1234, token: 'tok' },
+    telegramStorage: {},
+    indexStore: store,
+    log: () => {},
+  });
+  manager.sidecar = proc;
+  manager.sendCommand = async (cmd) => {
+    commands.push(cmd);
+    return { accepted: true };
+  };
+
+  assert.equal(await manager.pushDirectorySnapshot(), true);
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0].replace, true);
+  assert.deepEqual(Object.keys(commands[0].directories).sort(), ['', 'Docs', 'Docs/2026']);
+
+  // Mutate a single file in root via sidecar event.
+  store.addRootFile('new-song.mp3', 12345);
+  manager.dispatchSidecarEvent({ event: 'fileClosed', path: 'new-song.mp3', modified: true });
+  await new Promise((r) => setTimeout(r, 320));
+
+  assert.equal(commands.length, 2);
+  assert.equal(commands[1].action, 'updateDirectoryIndex');
+  assert.equal(commands[1].replace, false);
+  assert.equal(commands[1].revision, 11);
+  assert.deepEqual(Object.keys(commands[1].directories), ['']);
+  assert.ok(commands[1].directories[''].some((e) => e.name === 'new-song.mp3'));
+});
+
+test('CfApiSyncBridge._pathSeq stays bounded under distinct-path burst', async () => {
+  const { CfApiSyncBridge, PATH_SEQ_MAX_ENTRIES } = require('../src/cfapi/sync-bridge');
+  const { SyncStateTracker } = require('../src/cfapi/sync-state');
+  const bridge = new CfApiSyncBridge({
+    syncRootPath: 'C:\\SyncRoot',
+    fs: { exists: () => false, stat: () => { throw new Error('missing'); } },
+    tracker: new SyncStateTracker(),
+    uploads: {
+      uploadFile: async () => ({ fileId: 'f', encSize: 1, size: 1 }),
+      deleteFile: async () => {},
+      renameFile: async () => {},
+      conflictCopy: async () => ({ fileId: 'f', encSize: 1, size: 1 }),
+    },
+    placeholders: { setInSyncState: async () => {} },
+    toCfInSyncState: () => 1,
+    log: () => {},
+  });
+
+  const total = PATH_SEQ_MAX_ENTRIES + 50;
+  for (let i = 0; i < total; i++) {
+    await bridge.handle({ kind: 'delete', path: `C:\\SyncRoot\\file-${i}.mp3`, isPlaceholder: false, at: i });
+  }
+  assert.ok(
+    bridge._pathSeq.size <= PATH_SEQ_MAX_ENTRIES,
+    `expected _pathSeq.size <= ${PATH_SEQ_MAX_ENTRIES}, got ${bridge._pathSeq.size}`,
+  );
+});
+
+test('startMemoryTelemetryLogger emits [mem] line and clears cleanly on stop', async () => {
+  const { startMemoryTelemetryLogger } = require('../src/engine/engine-wiring');
+  const lines = [];
+  const stop = startMemoryTelemetryLogger((line) => lines.push(line), 20);
+  await new Promise((r) => setTimeout(r, 45));
+  stop();
+  const countAfterStop = lines.length;
+  assert.ok(countAfterStop >= 1);
+  assert.match(lines[0], /\[mem\] rss=[\d.]+MB heapUsed=[\d.]+MB external=[\d.]+MB arrayBuffers=[\d.]+MB/);
+  await new Promise((r) => setTimeout(r, 45));
+  assert.equal(lines.length, countAfterStop);
 });

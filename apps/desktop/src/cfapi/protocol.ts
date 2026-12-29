@@ -366,3 +366,31 @@ export function buildDirectorySnapshotFromIndex(indexStore: TypedIndexStore): Di
     entryCount,
   };
 }
+
+/**
+ * Builds an incremental directory patch containing only the requested dirty
+ * directories so upload bursts send ~1 KB instead of the full tree snapshot.
+ */
+export function buildIncrementalDirectoryPatch(
+  indexStore: TypedIndexStore,
+  dirtyDirs: Iterable<string>,
+): DirectorySnapshotPayload {
+  const directories: Record<string, FetchPlaceholderEntry[]> = {};
+  let entryCount = 0;
+  for (const rawDir of dirtyDirs) {
+    const relKey = rawDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const storeKey = relKey ? `/${relKey}` : '/';
+    const entries: FetchPlaceholderEntry[] = [];
+    for (const node of indexStore.list(storeKey)) {
+      const entry = toFetchPlaceholderEntry(node);
+      if (entry.name.length > 0) entries.push(entry);
+    }
+    directories[relKey] = entries;
+    entryCount += entries.length;
+  }
+  return {
+    directories,
+    directoryCount: Object.keys(directories).length,
+    entryCount,
+  };
+}

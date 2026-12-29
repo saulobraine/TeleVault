@@ -129,3 +129,21 @@ export function createLogger(engine: Engine, externalLog?: (line: string) => voi
     engine._emit();
   };
 }
+
+const MB = 1024 * 1024;
+
+/** Logs process memory metrics periodically (unref'd so it never blocks shutdown or tests). */
+export function startMemoryTelemetryLogger(
+  log: (...args: unknown[]) => void,
+  intervalMs = 60_000,
+): () => void {
+  const timer = setInterval(() => {
+    const mem = process.memoryUsage();
+    const fmt = (bytes: number): string => (bytes / MB).toFixed(1);
+    log(
+      `[mem] rss=${fmt(mem.rss)}MB heapUsed=${fmt(mem.heapUsed)}MB external=${fmt(mem.external)}MB arrayBuffers=${fmt(mem.arrayBuffers)}MB`,
+    );
+  }, intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
