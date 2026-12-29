@@ -5,6 +5,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -21,27 +22,46 @@ test('upload E2E CfAPI sidecar: setInSyncState(not-in-sync) -> upload -> setInSy
 
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'televault-upload-cfapi-e2e-'));
   const root = path.join(tempDir, 'SyncRoot');
+  let indexStore = null;
+  let driveServer = null;
+  let manager = null;
+
+  t.after(async () => {
+    if (indexStore) clearTimeout(indexStore._saveTimer);
+    if (manager) {
+      await manager.sendCommand({ action: 'removeSyncRoot', path: root }).catch(() => {});
+      await manager.shutdown().catch(() => {});
+    }
+    if (driveServer) await driveServer.close().catch(() => {});
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
   fs.mkdirSync(root, { recursive: true });
 
   const uploaded = [];
   const logs = [];
-  const indexStore = new IndexStore(path.join(tempDir, 'index.json'));
-  const driveServer = new DriveServer({
+  const masterKey = crypto.randomBytes(32);
+  indexStore = new IndexStore(path.join(tempDir, 'index.json'));
+  indexStore.mkdir('/Docs');
+  driveServer = new DriveServer({
     index: indexStore,
     storage: {
       async *readRange() { yield Buffer.from('payload-e2e'); },
-      async uploadFile(name, data) {
-        const size = Buffer.isBuffer(data) ? data.length : 0;
-        uploaded.push({ name, size });
+      async uploadFile(localPath, displayName) {
+        const size = typeof localPath === 'string' && fs.existsSync(localPath)
+          ? fs.statSync(localPath).size
+          : 0;
+        uploaded.push({ name: displayName || String(localPath), size });
         return { msgId: 100 + uploaded.length, size, encSize: size };
       },
       async deleteMessages() {},
     },
     tmpDir: tempDir,
     token: 'upload-e2e-cfapi-token',
+    getMasterKey: () => masterKey,
   });
 
-  const manager = new CfApiManager({
+  manager = new CfApiManager({
     syncRootPath: root,
     driveServer,
     telegramStorage: {},
@@ -49,28 +69,21 @@ test('upload E2E CfAPI sidecar: setInSyncState(not-in-sync) -> upload -> setInSy
     log: (...args) => logs.push(args.map(String).join(' ')),
   });
 
-  t.after(async () => {
-    clearTimeout(indexStore._saveTimer);
-    await manager.sendCommand({ action: 'removeSyncRoot', path: root }).catch(() => {});
-    await manager.shutdown().catch(() => {});
-    await driveServer.close().catch(() => {});
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  });
+  const relPath = 'Docs/upload-e2e.txt';
+  const absPath = path.join(root, 'Docs', 'upload-e2e.txt');
+  const content = Buffer.from('hello-cfapi-upload-e2e');
+  // Create directory and file before starting CfApiManager so synchronous
+  // fs.mkdirSync/writeFileSync do not re-enter the active Cloud Files filter
+  // while Node's event loop is blocked.
+  fs.mkdirSync(path.dirname(absPath), { recursive: true });
+  fs.writeFileSync(absPath, content);
 
   await driveServer.start(0);
   await manager.start();
 
-  const relPath = 'Docs/upload-e2e.txt';
-  const absPath = path.join(root, 'Docs', 'upload-e2e.txt');
-  const content = Buffer.from('hello-cfapi-upload-e2e');
-  fs.mkdirSync(path.dirname(absPath), { recursive: true });
-  fs.writeFileSync(absPath, content);
-
   await manager.sendCommand({
-    action: 'createPlaceholder',
+    action: 'convertFileToPlaceholder',
     path: relPath,
-    size: content.length,
-    isDir: false,
   });
 
   const remoteBridge = new CfApiRemoteBridge({

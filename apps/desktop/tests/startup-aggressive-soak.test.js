@@ -146,7 +146,7 @@ test('2) soak: 25 ciclos mountDriveImpl + _triggerVfsDrain + 100 PUTs + erros 0x
   try {
     const callbacks = createFolderStatusCallbacks(async () => {
       throw new Error('HRESULT 0x80070178: The file is not a cloud file.');
-    });
+    }, undefined, 'C:/TeleVaultSoak');
 
     for (let c = 0; c < cycles; c++) {
       const fakeEngine = {
