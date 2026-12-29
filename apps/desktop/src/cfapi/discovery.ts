@@ -41,6 +41,13 @@ export interface BootDiscoveryOptions {
   journal: SyncJournalStore;
   remoteEntries: RemoteEntry[];
   diskEntries: DiskEntry[];
+  /** False when the disk scan was partial/errored; blocks all onLocalDelete calls. */
+  diskScanComplete?: boolean;
+  /** Circuit-breaker absolute cap for boot deletes. Default 25. */
+  maxBootDeletes?: number;
+  /** Circuit-breaker ratio cap relative to journal size. Default 0.10 (10%). */
+  maxBootDeleteRatio?: number;
+  log?: (...args: unknown[]) => void;
   usnSource?: UsnSource;
   onLocalCreate: (relPath: string) => Promise<void>;
   onLocalEdit: (relPath: string) => Promise<void>;
@@ -48,6 +55,9 @@ export interface BootDiscoveryOptions {
   onLocalDelete: (relPath: string) => Promise<void>;
   onPinChange: (relPath: string, pinState: PinState) => Promise<void>;
 }
+
+const DEFAULT_MAX_BOOT_DELETES = 25;
+const DEFAULT_MAX_BOOT_DELETE_RATIO = 0.10;
 
 async function processPinChange(
   disk: DiskEntry,
@@ -158,11 +168,34 @@ async function runThreeWayWalk(opts: BootDiscoveryOptions): Promise<void> {
     await reconcileDiskEntry(entry, diskByPath, remoteByPath, remoteById, renamedFrom, opts);
   }
 
-  for (const entry of opts.journal.list()) {
+  const journalEntries = opts.journal.list();
+  const deleteCandidates: string[] = [];
+  for (const entry of journalEntries) {
     if (renamedFrom.has(entry.path)) continue;
     if (diskByPath.has(entry.path)) continue;
     if (entry.localFileId && diskById.has(entry.localFileId)) continue;
-    await opts.onLocalDelete(entry.path);
+    deleteCandidates.push(entry.path);
+  }
+  if (deleteCandidates.length === 0) return;
+
+  if (opts.diskScanComplete === false) {
+    const sample = deleteCandidates.slice(0, 5).join(', ');
+    opts.log?.(`[cfapi] Boot discovery parcial: bloqueando ${deleteCandidates.length} deleção(ões) local(is) (amostra: ${sample}).`);
+    return;
+  }
+
+  const maxDeletes = opts.maxBootDeletes ?? DEFAULT_MAX_BOOT_DELETES;
+  const maxRatio = opts.maxBootDeleteRatio ?? DEFAULT_MAX_BOOT_DELETE_RATIO;
+  const ratio = journalEntries.length > 0 ? deleteCandidates.length / journalEntries.length : 0;
+  if (deleteCandidates.length > maxDeletes || ratio > maxRatio) {
+    const sample = deleteCandidates.slice(0, 5).join(', ');
+    opts.log?.(`[cfapi] Circuit-breaker de boot discovery acionado: bloqueando ${deleteCandidates.length}/${journalEntries.length} deleção(ões) (${(ratio * 100).toFixed(1)}%, amostra: ${sample}).`);
+    return;
+  }
+
+  for (const relPath of deleteCandidates) {
+    opts.log?.(`[cfapi] Boot discovery emitindo onLocalDelete: ${relPath}`);
+    await opts.onLocalDelete(relPath);
   }
 }
 

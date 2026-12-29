@@ -527,6 +527,18 @@ export class SyncRootWatcher {
     return stat(target);
   }
 
+  private async _statClassify(
+    target: string,
+  ): Promise<{ status: 'exists'; stat: fs.Stats } | { status: 'missing' } | { status: 'error'; error: unknown }> {
+    try {
+      return { status: 'exists', stat: await this._stat(target) };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return { status: 'missing' };
+      return { status: 'error', error };
+    }
+  }
+
   private async _isPlaceholderPath(full: string): Promise<boolean | null> {
     if (!this._opts.isPlaceholder) return null;
     try {
@@ -714,12 +726,21 @@ export class SyncRootWatcher {
 
   private async _classify(full: string, sessionId: number): Promise<void> {
     const now = this._now();
-    const stat = await this._stat(full).catch(() => null);
+    const statResult = await this._statClassify(full);
     if (!this._isSessionActive(sessionId)) return;
+    if (statResult.status === 'error') {
+      const err = statResult.error as NodeJS.ErrnoException;
+      this._log('[WARN] CfApi watch: stat falhou (não é ENOENT), delete suprimido:', full, err?.code || '-', err?.message || String(statResult.error));
+      return;
+    }
+    const stat = statResult.status === 'exists' ? statResult.stat : null;
     if (stat && (await this._isReparsePoint(full, undefined, sessionId) || !this._isSessionActive(sessionId))) return;
 
     if (!stat) {
-      if (!this._recursive && !this._pairer.isKnown(full)) return;
+      if (!this._pairer.isKnown(full)) {
+        this._log('[WARN] CfApi watch: delete suprimido (caminho não conhecido):', full);
+        return;
+      }
       // Symmetric pairing: the arrival half of this move may already be held.
       const arrival = this._pairer.recordRemoval(full, now);
       if (arrival) {

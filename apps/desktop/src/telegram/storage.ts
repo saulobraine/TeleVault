@@ -504,9 +504,13 @@ export class TelegramStorage {
 
 async deleteMessages(ids: number[], ref?: ChatRef | null): Promise<void> {
   const uniqueIds = [...new Set(ids)].filter((x) => Number.isInteger(x));
+  if (!uniqueIds.length) return;
   if (ref && ref.type !== 'channel') return;
   const channel = ref ? new Api.InputChannel({ channelId: bigIntOf(ref.id!), accessHash: bigIntOf(ref.hash || 0) }) : this.peer;
   const prefix = ref ? `channel${ref.id}` : 'tdc';
+  const sample = uniqueIds.slice(0, 10).join(',');
+  const refLabel = ref ? `${ref.type}:${ref.id ?? ''}` : 'primary';
+  this.log(`[telegram] deleteMessages count=${uniqueIds.length} sample=[${sample}${uniqueIds.length > 10 ? ',...' : ''}] ref=${refLabel}`);
   for (let i = 0; i < uniqueIds.length; i += 100) {
     const slice = uniqueIds.slice(i, i + 100);
     await this.client.invoke(new Api.channels.DeleteMessages({ channel: channel!, id: slice }));
