@@ -250,7 +250,11 @@ export async function scanDiskEntries(
 }
 
 export function normalizeRelPath(rawPath: string): string {
-  return rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const cleaned = rawPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!cleaned) return '';
+  const segments = cleaned.split('/').filter(Boolean);
+  if (segments.some((segment) => segment === '.' || segment === '..')) return '';
+  return segments.join('/');
 }
 
 export interface MaterializeIndexNode {

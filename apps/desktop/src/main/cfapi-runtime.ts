@@ -128,6 +128,9 @@ export class CfApiRuntime {
   private _periodicBaselineSeeded = false;
   private _bootDiscoveryPromise: Promise<void> | null = null;
   private _reclaimInFlight: Promise<void> | null = null;
+  private readonly _pendingShellNotifyDirs = new Set<string>();
+  private readonly _inFlightRemoteSyncs = new Map<string, Promise<void>>();
+  private _shellNotifyTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly _contextPathLock = new ContextPathLock();
 
   constructor(engine: Engine, cfg: CfApiRuntimeConfig) {
@@ -994,8 +997,86 @@ export class CfApiRuntime {
     }
   }
 
+  /**
+   * Materializes placeholders for a file uploaded directly via WebDAV (e.g.
+   * local-sync under `/Computadores/...`), updates the sidecar directory
+   * snapshot, and coalesces `notifyShellItem` so Explorer displays it immediately.
+   */
+  onRemotePathUpdated(remotePath: string): void {
+    if (!this._running || !this._manager) return;
+    const relPath = normalizeRelPath(remotePath);
+    if (!relPath) return;
+    const key = relPath.toLowerCase();
+    if (this._inFlightRemoteSyncs.has(key)) return;
+    const task = this._syncRemotePathToExplorer(relPath)
+      .catch((err: unknown) => {
+        this._cfg.log('CfApi: falha ao refletir upload remoto no Explorer:', relPath, err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (this._inFlightRemoteSyncs.get(key) === task) {
+          this._inFlightRemoteSyncs.delete(key);
+        }
+      });
+    this._inFlightRemoteSyncs.set(key, task);
+  }
+
+  private async _syncRemotePathToExplorer(relPath: string): Promise<void> {
+    const manager = this._manager;
+    if (!manager || !this._running) return;
+    const send: SidecarSender = (cmd) => manager.sendCommand(cmd);
+    const segments = relPath.split('/').filter(Boolean);
+    for (let i = 1; i < segments.length; i++) {
+      this._suppressedPaths?.suppress(segments.slice(0, i).join('/'));
+    }
+    this._suppressedPaths?.suppress(relPath);
+    await ensurePlaceholderMaterialized(this._cfg.syncRootPath, relPath, this._engine.index, send);
+    if (!this._running || this._manager !== manager) return;
+    manager.notifyRemotePathChanged(relPath);
+    for (let i = segments.length - 1; i >= 1; i--) {
+      this._pendingShellNotifyDirs.add(segments.slice(0, i).join('/'));
+    }
+    this._pendingShellNotifyDirs.add('');
+    this._scheduleShellNotify();
+  }
+
+  private _clearShellNotify(): void {
+    if (this._shellNotifyTimer) {
+      clearTimeout(this._shellNotifyTimer);
+      this._shellNotifyTimer = null;
+    }
+    this._pendingShellNotifyDirs.clear();
+    this._inFlightRemoteSyncs.clear();
+  }
+
+  private _scheduleShellNotify(delayMs = 150): void {
+    if (this._shellNotifyTimer) return;
+    this._shellNotifyTimer = setTimeout(() => {
+      this._shellNotifyTimer = null;
+      void this._flushShellNotify();
+    }, delayMs);
+    this._shellNotifyTimer.unref?.();
+  }
+
+  private async _flushShellNotify(): Promise<void> {
+    const manager = this._manager;
+    if (!manager || !this._running || this._pendingShellNotifyDirs.size === 0) {
+      this._pendingShellNotifyDirs.clear();
+      return;
+    }
+    const dirs = [...this._pendingShellNotifyDirs];
+    this._pendingShellNotifyDirs.clear();
+    for (const dir of dirs) {
+      try {
+        await manager.sendCommand({ action: 'notifyShellItem', path: dir, isDir: true });
+      } catch (err) {
+        this._cfg.log('CfApi: notifyShellItem falhou:', dir, err instanceof Error ? err.message : String(err));
+      }
+    }
+  }
+
   private async _cleanup(): Promise<void> {
     this._running = false;
+    this._clearShellNotify();
     const syncJobs = this._syncJobs;
     this._syncJobs = null;
     await syncJobs?.shutdown();
@@ -1038,6 +1119,7 @@ export class CfApiRuntime {
   forceStop(): void {
     this._stopRequested = true;
     this._running = false;
+    this._clearShellNotify();
     this._manager?.forceKillSidecar();
     this._manager = null;
   }

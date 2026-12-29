@@ -79,6 +79,13 @@ export function recordTransferComplete(engine: Engine, item: TransferEvent | nul
   if (item.direction === 'upload' && engine.server && typeof engine.server.setMaxUploads === 'function') {
     engine.server.setMaxUploads(clampTransfers(engine.config.transfersSimultaneas));
   }
+  if (item.direction === 'upload' && item.path) {
+    try {
+      engine._nativeMount?.onRemotePathUpdated?.(item.path);
+    } catch (err) {
+      engine.log('CfApi: onRemotePathUpdated falhou:', item.path, err instanceof Error ? err.message : String(err));
+    }
+  }
   const thumb = engine.miniaturas?.atual ? String(engine.miniaturas.atual).split('/').pop() : null;
   if (item.direction === 'download' && item.name === thumb && (item.total || 0) < 8 * 1024 * 1024) return;
   engine._transferHistory.push(item);
