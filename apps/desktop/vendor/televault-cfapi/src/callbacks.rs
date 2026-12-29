@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 fn read_only_action_allowed(action: &str) -> bool {
     matches!(action, "setReadOnlyRoot" | "querySyncRootRegistration" | "getPlaceholderInfo")
@@ -107,6 +107,44 @@ pub struct RpcPlaceholderItem {
     pub attributes: u32,
 }
 
+/// Parses a single placeholder JSON entry into [`RpcPlaceholderItem`].
+fn parse_single_placeholder_item(entry: &Value) -> Option<RpcPlaceholderItem> {
+    let name = entry.get("name").and_then(Value::as_str)?;
+    if name.is_empty() {
+        return None;
+    }
+    let is_dir = entry.get("isDir").and_then(Value::as_bool).unwrap_or(false);
+    let size = entry.get("size").and_then(Value::as_u64).unwrap_or(0);
+    let creation_time = entry
+        .get("creationTime")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(|| {
+            let ms = entry.get("creationTimeMs").and_then(Value::as_u64).unwrap_or(0);
+            unix_ms_to_windows_file_time(ms) as u64
+        });
+    let last_write_time = entry
+        .get("lastWriteTime")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(|| {
+            let ms = entry.get("mtimeMs").and_then(Value::as_u64).unwrap_or(0);
+            unix_ms_to_windows_file_time(ms) as u64
+        });
+    let default_attr = if is_dir { 0x10 } else { 0x80 };
+    let attributes = entry
+        .get("attributes")
+        .and_then(Value::as_u64)
+        .map(|v| v as u32)
+        .unwrap_or(default_attr);
+    Some(RpcPlaceholderItem {
+        name: name.to_string(),
+        is_dir,
+        size,
+        creation_time,
+        last_write_time,
+        attributes,
+    })
+}
+
 /// Parses an RPC `fetchPlaceholders` reply and filters items by Windows wildcard pattern.
 pub fn parse_rpc_placeholder_items(
     reply: &Value,
@@ -126,44 +164,173 @@ pub fn parse_rpc_placeholder_items(
         .ok_or("fetchPlaceholders RPC reply missing entries/items array")?;
     let mut parsed = Vec::new();
     for entry in items {
-        let Some(name) = entry.get("name").and_then(Value::as_str) else {
+        let Some(item) = parse_single_placeholder_item(entry) else {
             continue;
         };
-        if name.is_empty() || !matches_windows_file_pattern(name, pattern) {
+        if !matches_windows_file_pattern(&item.name, pattern) {
             continue;
         }
-        let is_dir = entry.get("isDir").and_then(Value::as_bool).unwrap_or(false);
-        let size = entry.get("size").and_then(Value::as_u64).unwrap_or(0);
-        let creation_time = entry
-            .get("creationTime")
-            .and_then(Value::as_u64)
-            .unwrap_or_else(|| {
-                let ms = entry.get("creationTimeMs").and_then(Value::as_u64).unwrap_or(0);
-                unix_ms_to_windows_file_time(ms) as u64
-            });
-        let last_write_time = entry
-            .get("lastWriteTime")
-            .and_then(Value::as_u64)
-            .unwrap_or_else(|| {
-                let ms = entry.get("mtimeMs").and_then(Value::as_u64).unwrap_or(0);
-                unix_ms_to_windows_file_time(ms) as u64
-            });
-        let default_attr = if is_dir { 0x10 } else { 0x80 };
-        let attributes = entry
-            .get("attributes")
-            .and_then(Value::as_u64)
-            .map(|v| v as u32)
-            .unwrap_or(default_attr);
-        parsed.push(RpcPlaceholderItem {
-            name: name.to_string(),
-            is_dir,
-            size,
-            creation_time,
-            last_write_time,
-            attributes,
-        });
+        parsed.push(item);
     }
     Ok(parsed)
+}
+
+const MAX_SNAPSHOT_DIRS: usize = 50_000;
+const MAX_SNAPSHOT_ENTRIES_PER_DIR: usize = 100_000;
+const MAX_SNAPSHOT_NAME_LEN: usize = 512;
+
+fn normalize_snapshot_dir(raw: &str) -> Result<String, String> {
+    if raw.contains('\0') || raw.contains(':') || raw.starts_with(r"\\") || raw.starts_with("//") {
+        return Err("snapshot directory path must be a safe relative path".into());
+    }
+    let normalized = raw.replace('\\', "/");
+    let trimmed = normalized.trim_matches('/');
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    for segment in trimmed.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err("snapshot directory path must not contain empty or dot segments".into());
+        }
+    }
+    Ok(trimmed.to_ascii_lowercase())
+}
+
+fn parse_snapshot_entries(items: &[Value]) -> Result<Vec<RpcPlaceholderItem>, String> {
+    if items.len() > MAX_SNAPSHOT_ENTRIES_PER_DIR {
+        return Err("snapshot directory exceeds entry limit".into());
+    }
+    let mut parsed = Vec::with_capacity(items.len());
+    for entry in items {
+        let Some(item) = parse_single_placeholder_item(entry) else {
+            continue;
+        };
+        if item.name.len() > MAX_SNAPSHOT_NAME_LEN
+            || item.name == "."
+            || item.name == ".."
+            || item.name.contains('/')
+            || item.name.contains('\\')
+            || item.name.contains('\0')
+        {
+            return Err("snapshot entry name is invalid".into());
+        }
+        parsed.push(item);
+    }
+    Ok(parsed)
+}
+
+struct DirectorySnapshotState {
+    revision: u64,
+    entries_by_dir: HashMap<String, Vec<RpcPlaceholderItem>>,
+}
+
+/// In-memory directory listing snapshot served directly from the sidecar so
+/// Windows Explorer `fetchPlaceholders` never blocks on the Node upload loop.
+#[derive(Default)]
+pub struct DirectorySnapshotCache {
+    state: RwLock<Option<DirectorySnapshotState>>,
+}
+
+impl DirectorySnapshotCache {
+    pub fn has_snapshot(&self) -> bool {
+        self.state.read().map(|guard| guard.is_some()).unwrap_or(false)
+    }
+
+    pub fn lookup(&self, dir_rel: &str, pattern: &str) -> Option<Vec<RpcPlaceholderItem>> {
+        let key = normalize_snapshot_dir(dir_rel).ok()?;
+        let guard = self.state.read().ok()?;
+        let snapshot = guard.as_ref()?;
+        let Some(items) = snapshot.entries_by_dir.get(&key) else {
+            return Some(Vec::new());
+        };
+        let filtered = items
+            .iter()
+            .filter(|item| matches_windows_file_pattern(&item.name, pattern))
+            .cloned()
+            .collect();
+        Some(filtered)
+    }
+
+    pub fn apply_update(&self, cmd: &Value) -> Result<Value, String> {
+        if cmd.get("clear").and_then(Value::as_bool) == Some(true) {
+            let mut guard = self.state.write().map_err(|_| "snapshot lock poisoned")?;
+            *guard = None;
+            return Ok(json!({ "accepted": true, "cleared": true }));
+        }
+
+        let revision = cmd
+            .get("revision")
+            .and_then(Value::as_u64)
+            .ok_or("missing snapshot revision")?;
+        let replace = cmd.get("replace").and_then(Value::as_bool).unwrap_or(true);
+
+        let mut incoming = HashMap::new();
+        let mut entry_count = 0usize;
+        if let Some(directories) = cmd.get("directories").and_then(Value::as_object) {
+            if directories.len() > MAX_SNAPSHOT_DIRS {
+                return Err("snapshot exceeds directory limit".into());
+            }
+            for (raw_dir, raw_entries) in directories {
+                let key = normalize_snapshot_dir(raw_dir)?;
+                let arr = raw_entries
+                    .as_array()
+                    .ok_or("snapshot directory value must be an array")?;
+                let parsed = parse_snapshot_entries(arr)?;
+                entry_count = entry_count.saturating_add(parsed.len());
+                incoming.insert(key, parsed);
+            }
+        } else {
+            let raw_dir = cmd.get("dir").and_then(Value::as_str).unwrap_or("");
+            let key = normalize_snapshot_dir(raw_dir)?;
+            let arr = cmd
+                .get("entries")
+                .and_then(Value::as_array)
+                .ok_or("updateDirectoryIndex requires directories object or dir+entries")?;
+            let parsed = parse_snapshot_entries(arr)?;
+            entry_count = parsed.len();
+            incoming.insert(key, parsed);
+        }
+
+        let dir_count = incoming.len();
+        let mut guard = self.state.write().map_err(|_| "snapshot lock poisoned")?;
+        if let Some(current) = guard.as_ref() {
+            if revision < current.revision {
+                return Ok(json!({
+                    "accepted": false,
+                    "stale": true,
+                    "currentRevision": current.revision,
+                    "requestedRevision": revision,
+                }));
+            }
+        }
+
+        if replace {
+            *guard = Some(DirectorySnapshotState {
+                revision,
+                entries_by_dir: incoming,
+            });
+        } else {
+            let state = guard.get_or_insert_with(|| DirectorySnapshotState {
+                revision,
+                entries_by_dir: HashMap::new(),
+            });
+            state.revision = revision;
+            for (key, entries) in incoming {
+                state.entries_by_dir.insert(key, entries);
+            }
+            if state.entries_by_dir.len() > MAX_SNAPSHOT_DIRS {
+                return Err("snapshot exceeds directory limit".into());
+            }
+        }
+
+        Ok(json!({
+            "accepted": true,
+            "revision": revision,
+            "directories": dir_count,
+            "entries": entry_count,
+            "replace": replace,
+        }))
+    }
 }
 
 /// Derives the SyncRoot-relative canonical path from Windows callback volume/normalized paths.
@@ -239,7 +406,7 @@ struct RegisteredRoot {
     _config: Box<CallbackConfig>,
 }
 
-const FETCH_PLACEHOLDERS_RPC_TIMEOUT: Duration = Duration::from_millis(5000);
+const FETCH_PLACEHOLDERS_RPC_TIMEOUT: Duration = Duration::from_millis(15_000);
 const FETCH_PLACEHOLDERS_ERROR_BACKOFF: Duration = Duration::from_millis(5000);
 const MAX_FETCH_BACKOFF_ENTRIES: usize = 1024;
 
@@ -300,6 +467,8 @@ static ACTIVE_PLACEHOLDER_FETCHES: OnceLock<RequestCancellationRegistry> = OnceL
 #[cfg(windows)]
 static FETCH_PLACEHOLDER_BACKOFF: OnceLock<FetchBackoff> = OnceLock::new();
 #[cfg(windows)]
+static DIRECTORY_SNAPSHOT: OnceLock<DirectorySnapshotCache> = OnceLock::new();
+#[cfg(windows)]
 static ACTIVE_FETCHES: OnceLock<Mutex<HashMap<i64, Arc<AtomicBool>>>> = OnceLock::new();
 
 #[cfg(windows)]
@@ -315,6 +484,11 @@ fn active_placeholder_fetches() -> &'static RequestCancellationRegistry {
 #[cfg(windows)]
 fn fetch_placeholder_backoff() -> &'static FetchBackoff {
     FETCH_PLACEHOLDER_BACKOFF.get_or_init(FetchBackoff::default)
+}
+
+#[cfg(windows)]
+fn directory_snapshot() -> &'static DirectorySnapshotCache {
+    DIRECTORY_SNAPSHOT.get_or_init(DirectorySnapshotCache::default)
 }
 
 #[cfg(windows)]
@@ -782,6 +956,7 @@ pub fn execute_command(cmd: &Value) -> Result<Value, String> {
             ensure_root_desktop_ini(cmd, fallback_root.as_deref())
         }
         "reportSyncStatus" => report_sync_status(cmd),
+        "updateDirectoryIndex" => directory_snapshot().apply_update(cmd),
         "getDiskAllocationStats" => dispatch_disk_allocation_stats(cmd),
         "queryUsnJournal" => {
             let fallback_root = registered()
@@ -1200,52 +1375,65 @@ unsafe extern "system" fn fetch_placeholders(
         let pattern = pattern.trim();
         let dir_rel = resolve_callback_rel_path(info).unwrap_or_default();
         let backoff = fetch_placeholder_backoff();
-        if backoff.is_in_backoff(&dir_rel, std::time::Instant::now(), FETCH_PLACEHOLDERS_ERROR_BACKOFF) {
-            transfer_placeholder_batch(info, 0, &[], false, STATUS_CLOUD_FILE_UNSUCCESSFUL);
-            return;
-        }
 
-        let rpc_reply = match global_rpc().call_rpc(
-            "fetchPlaceholders",
-            json!({ "dir": dir_rel, "pattern": pattern }),
-            // Watchdog sized above normal host listing contention while still
-            // preventing Explorer from hanging indefinitely on a dead host.
-            FETCH_PLACEHOLDERS_RPC_TIMEOUT,
-            Some(&cancelled),
-        ) {
-            Ok(reply) => reply,
-            Err(err) => {
-                if !cancelled.load(Ordering::Acquire) {
-                    backoff.record_failure(
-                        &dir_rel,
-                        std::time::Instant::now(),
-                        FETCH_PLACEHOLDERS_ERROR_BACKOFF,
-                    );
+        // Fast path: serve directly from the sidecar's in-memory snapshot (<1 ms,
+        // zero wait on the Node event loop even during heavy parallel uploads).
+        let rpc_items = if let Some(snapshot_items) = directory_snapshot().lookup(&dir_rel, pattern) {
+            backoff.record_success(&dir_rel);
+            snapshot_items
+        } else {
+            if !dir_rel.is_empty()
+                && backoff.is_in_backoff(&dir_rel, std::time::Instant::now(), FETCH_PLACEHOLDERS_ERROR_BACKOFF)
+            {
+                transfer_placeholder_batch(info, 0, &[], false, STATUS_CLOUD_FILE_UNSUCCESSFUL);
+                return;
+            }
+
+            let rpc_reply = match global_rpc().call_rpc(
+                "fetchPlaceholders",
+                json!({ "dir": dir_rel, "pattern": pattern }),
+                // Watchdog sized above normal host listing contention while still
+                // preventing Explorer from hanging indefinitely on a dead host.
+                FETCH_PLACEHOLDERS_RPC_TIMEOUT,
+                Some(&cancelled),
+            ) {
+                Ok(reply) => reply,
+                Err(err) => {
+                    // Never lock root "" into backoff on a transient timeout.
+                    if !cancelled.load(Ordering::Acquire) && !dir_rel.is_empty() {
+                        backoff.record_failure(
+                            &dir_rel,
+                            std::time::Instant::now(),
+                            FETCH_PLACEHOLDERS_ERROR_BACKOFF,
+                        );
+                    }
+                    eprintln!("fetchPlaceholders RPC failed: {err}");
+                    transfer_placeholder_batch(info, 0, &[], false, STATUS_CLOUD_FILE_UNSUCCESSFUL);
+                    return;
                 }
-                eprintln!("fetchPlaceholders RPC failed: {err}");
-                transfer_placeholder_batch(info, 0, &[], false, STATUS_CLOUD_FILE_UNSUCCESSFUL);
+            };
+
+            if cancelled.load(Ordering::Acquire) {
                 return;
             }
-        };
 
-        if cancelled.load(Ordering::Acquire) {
-            return;
-        }
-
-        let rpc_items = match parse_rpc_placeholder_items(&rpc_reply, pattern) {
-            Ok(items) => {
-                backoff.record_success(&dir_rel);
-                items
-            }
-            Err(err) => {
-                backoff.record_failure(
-                    &dir_rel,
-                    std::time::Instant::now(),
-                    FETCH_PLACEHOLDERS_ERROR_BACKOFF,
-                );
-                eprintln!("fetchPlaceholders parse failed: {err}");
-                transfer_placeholder_batch(info, 0, &[], false, STATUS_CLOUD_FILE_UNSUCCESSFUL);
-                return;
+            match parse_rpc_placeholder_items(&rpc_reply, pattern) {
+                Ok(items) => {
+                    backoff.record_success(&dir_rel);
+                    items
+                }
+                Err(err) => {
+                    if !dir_rel.is_empty() {
+                        backoff.record_failure(
+                            &dir_rel,
+                            std::time::Instant::now(),
+                            FETCH_PLACEHOLDERS_ERROR_BACKOFF,
+                        );
+                    }
+                    eprintln!("fetchPlaceholders parse failed: {err}");
+                    transfer_placeholder_batch(info, 0, &[], false, STATUS_CLOUD_FILE_UNSUCCESSFUL);
+                    return;
+                }
             }
         };
 
@@ -1819,5 +2007,114 @@ mod tests {
         assert_eq!(map.len(), MAX_FETCH_BACKOFF_ENTRIES);
         assert!(!map.contains_key("dir-0"));
         assert!(map.contains_key(&format!("dir-{MAX_FETCH_BACKOFF_ENTRIES}")));
+    }
+
+    #[test]
+    fn directory_snapshot_serves_root_nested_case_insensitive_and_pattern() {
+        let cache = DirectorySnapshotCache::default();
+        assert!(!cache.has_snapshot());
+        assert_eq!(cache.lookup("", "*"), None);
+
+        let reply = cache
+            .apply_update(&json!({
+                "revision": 10,
+                "replace": true,
+                "directories": {
+                    "": [
+                        { "name": "Docs", "isDir": true, "size": 0, "mtimeMs": 1_700_000_000_000_u64 },
+                        { "name": "readme.txt", "isDir": false, "size": 12, "mtimeMs": 1_700_000_000_000_u64 }
+                    ],
+                    "Docs/2026": [
+                        { "name": "photo.JPG", "isDir": false, "size": 2048, "mtimeMs": 1_700_000_005_000_u64 },
+                        { "name": "report.pdf", "isDir": false, "size": 4096, "mtimeMs": 1_700_000_006_000_u64 }
+                    ]
+                }
+            }))
+            .unwrap();
+        assert_eq!(reply["accepted"], true);
+        assert!(cache.has_snapshot());
+
+        let root_all = cache.lookup("", "*").unwrap();
+        assert_eq!(root_all.len(), 2);
+        assert!(root_all[0].is_dir);
+
+        let nested_jpg = cache.lookup("docs/2026", "*.jpg").unwrap();
+        assert_eq!(nested_jpg.len(), 1);
+        assert_eq!(nested_jpg[0].name, "photo.JPG");
+        assert_eq!(nested_jpg[0].size, 2048);
+
+        let nested_all = cache.lookup("DOCS/2026", "").unwrap();
+        assert_eq!(nested_all.len(), 2);
+
+        // Missing folder inside a populated snapshot returns empty vec (no RPC fallback).
+        assert_eq!(cache.lookup("NonExistent", "*"), Some(Vec::new()));
+    }
+
+    #[test]
+    fn directory_snapshot_rejects_stale_revision_supports_incremental_and_clear() {
+        let cache = DirectorySnapshotCache::default();
+        cache
+            .apply_update(&json!({
+                "revision": 10,
+                "replace": true,
+                "directories": {
+                    "": [{ "name": "a.txt", "isDir": false, "size": 1 }],
+                    "Docs": [{ "name": "old.pdf", "isDir": false, "size": 2 }]
+                }
+            }))
+            .unwrap();
+
+        let stale = cache
+            .apply_update(&json!({
+                "revision": 9,
+                "replace": true,
+                "directories": {
+                    "": [{ "name": "stale.txt", "isDir": false, "size": 99 }]
+                }
+            }))
+            .unwrap();
+        assert_eq!(stale["accepted"], false);
+        assert_eq!(stale["stale"], true);
+        assert_eq!(cache.lookup("", "*").unwrap()[0].name, "a.txt");
+
+        let inc = cache
+            .apply_update(&json!({
+                "revision": 11,
+                "replace": false,
+                "dir": "Docs",
+                "entries": [{ "name": "new.pdf", "isDir": false, "size": 3 }]
+            }))
+            .unwrap();
+        assert_eq!(inc["accepted"], true);
+        assert_eq!(cache.lookup("", "*").unwrap()[0].name, "a.txt");
+        assert_eq!(cache.lookup("docs", "*").unwrap()[0].name, "new.pdf");
+
+        cache.apply_update(&json!({ "clear": true })).unwrap();
+        assert!(!cache.has_snapshot());
+        assert_eq!(cache.lookup("", "*"), None);
+    }
+
+    #[test]
+    fn directory_snapshot_rejects_unsafe_paths_and_names() {
+        let cache = DirectorySnapshotCache::default();
+        assert!(cache
+            .apply_update(&json!({
+                "revision": 1,
+                "directories": { "../escape": [] }
+            }))
+            .is_err());
+        assert!(cache
+            .apply_update(&json!({
+                "revision": 1,
+                "directories": { "C:/Windows": [] }
+            }))
+            .is_err());
+        assert!(cache
+            .apply_update(&json!({
+                "revision": 1,
+                "directories": { "": [{ "name": "sub/file.txt", "isDir": false, "size": 1 }] }
+            }))
+            .is_err());
+        assert!(!cache.has_snapshot());
     }
 }

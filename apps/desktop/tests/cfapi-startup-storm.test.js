@@ -34,8 +34,8 @@ describe('Frente 2 — CFAPI fetchPlaceholders cache, LRU, invalidation and dead
   it('uses a 15s-30s cache TTL and invalidates per directory', () => {
     assert.ok(FETCH_LISTING_CACHE_TTL_MS >= 15_000 && FETCH_LISTING_CACHE_TTL_MS <= 30_000);
     assert.ok(FETCH_LISTING_CACHE_MAX_ENTRIES >= 64);
-    // Must stay below the sidecar's 5000ms FETCH_PLACEHOLDERS_RPC_TIMEOUT watchdog.
-    assert.ok(FETCH_RPC_DEADLINE_MS > 0 && FETCH_RPC_DEADLINE_MS < 5000);
+    // Must stay below the sidecar's 15000ms FETCH_PLACEHOLDERS_RPC_TIMEOUT watchdog.
+    assert.ok(FETCH_RPC_DEADLINE_MS > 0 && FETCH_RPC_DEADLINE_MS < 15_000);
 
     const store = makeFakeIndexStore({ '/': [{ path: '/a.txt', type: 'file', size: 1, mtime: 1 }] });
     const manager = new CfApiManager({
