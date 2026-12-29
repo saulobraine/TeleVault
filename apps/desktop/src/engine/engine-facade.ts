@@ -37,7 +37,8 @@ import { getRpcHealth } from '../telegram/rpc-logger';
 import type { IntegrityResult } from './integrity-checker';
 import { OptionsManager } from './options-manager';
 import type { RuntimeOptions } from './options-manager';
-import { createLogger, createVaultManager, createSyncCoordinator, createOptionsManager, startMemoryTelemetryLogger } from './engine-wiring';
+import { createLogger, createVaultManager, createSyncCoordinator, createOptionsManager, createLocalSyncManager, startMemoryTelemetryLogger } from './engine-wiring';
+import type { LocalFolderSyncManager } from '../local-sync/manager';
 import { normalizePhone } from './engine-helpers';
 import type { BotConfigEntry, EngineConfig, EngineOptions, EngineUser, NativeMountController, QrPayload, QrCancel, UpdateController, UpdateStatus } from './engine-types';
 import {
@@ -106,6 +107,7 @@ export class Engine {
   vaultManager: VaultManager;
   syncCoordinator: IndexSyncCoordinator;
   optionsManager: OptionsManager;
+  localSync: LocalFolderSyncManager;
 
   user: EngineUser | null;
   _mountPromise: Promise<unknown> | null;
@@ -287,6 +289,7 @@ export class Engine {
     this.vaultManager = createVaultManager(this);
     this.syncCoordinator = createSyncCoordinator(this);
     this.optionsManager = createOptionsManager(this);
+    this.localSync = createLocalSyncManager(this);
 
     this.index.load((stage, event, elapsedMs) => {
       this.log(`[startup] stage=${stage} event=${event} elapsedMs=${elapsedMs.toFixed(1)}`);
