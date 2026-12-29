@@ -612,21 +612,17 @@ pub fn hydrate_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
 
 #[cfg(windows)]
 pub fn dehydrate_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
-    use std::os::windows::io::AsRawHandle;
     const ERROR_CLOUD_FILE_NOT_IN_SYNC: i32 = 0x8007_0179u32 as i32;
     let rel = field_string(cmd, "path")?;
     let (full, _) = resolve_item_path(root, rel, false)?;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&full)
-        .map_err(|e| format!("open placeholder {}: {e}", full.display()))?;
-    let handle = HANDLE(file.as_raw_handle());
-    let size = file.metadata().map_err(|e| format!("stat placeholder: {e}"))?.len() as i64;
+    let size = std::fs::metadata(&full)
+        .map_err(|e| format!("stat placeholder: {e}"))?
+        .len() as i64;
+    let handle = open_metadata_handle(&full)?;
     unsafe {
-        CfSetPinState(handle, CF_PIN_STATE_UNPINNED, CF_SET_PIN_FLAG_NONE, None)
+        CfSetPinState(handle.0, CF_PIN_STATE_UNPINNED, CF_SET_PIN_FLAG_NONE, None)
             .map_err(|e| format!("CfSetPinState: {e}"))?;
-        if let Err(e) = CfDehydratePlaceholder(handle, 0, size, CF_DEHYDRATE_FLAG_NONE, None) {
+        if let Err(e) = CfDehydratePlaceholder(handle.0, 0, size, CF_DEHYDRATE_FLAG_NONE, None) {
             if e.code().0 == ERROR_CLOUD_FILE_NOT_IN_SYNC {
                 return Err(
                     "Não é possível liberar espaço: o arquivo tem alterações locais ainda não enviadas ao Telegram."
@@ -761,7 +757,6 @@ pub fn hydrate_recursive(root: &Path, cmd: &Value) -> Result<Value, String> {
 /// Recursively unpins and dehydrates clean (`IN_SYNC`) files in a file or folder tree.
 #[cfg(windows)]
 pub fn dehydrate_recursive(root: &Path, cmd: &Value) -> Result<Value, String> {
-    use std::os::windows::io::AsRawHandle;
     const ERROR_CLOUD_FILE_NOT_IN_SYNC: i32 = 0x8007_0179u32 as i32;
     let rel = cmd.get("path").and_then(Value::as_str).unwrap_or("");
     let (target, _) = resolve_item_path(root, rel, true)?;
@@ -779,18 +774,17 @@ pub fn dehydrate_recursive(root: &Path, cmd: &Value) -> Result<Value, String> {
     let mut skipped_count = skipped_reparse_points;
     let mut errors = Vec::new();
     for file_path in files {
-        let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(&file_path) else {
+        let Ok(handle) = open_metadata_handle(&file_path) else {
             errors.push(format!("open {}", file_path.display()));
             continue;
         };
-        let size = file.metadata().map(|m| m.len() as i64).unwrap_or(0);
-        let handle = HANDLE(file.as_raw_handle());
+        let size = std::fs::metadata(&file_path).map(|m| m.len() as i64).unwrap_or(0);
         unsafe {
-            if let Err(err) = CfSetPinState(handle, CF_PIN_STATE_UNPINNED, CF_SET_PIN_FLAG_NONE, None) {
+            if let Err(err) = CfSetPinState(handle.0, CF_PIN_STATE_UNPINNED, CF_SET_PIN_FLAG_NONE, None) {
                 errors.push(format!("{}: {err}", file_path.display()));
                 continue;
             }
-            match CfDehydratePlaceholder(handle, 0, size, CF_DEHYDRATE_FLAG_NONE, None) {
+            match CfDehydratePlaceholder(handle.0, 0, size, CF_DEHYDRATE_FLAG_NONE, None) {
                 Ok(()) => dehydrated_count += 1,
                 Err(err) if err.code().0 == ERROR_CLOUD_FILE_NOT_IN_SYNC => skipped_count += 1,
                 Err(err) => errors.push(format!("{}: {err}", file_path.display())),
