@@ -122,3 +122,61 @@ test('runBootDiscovery detects offline create, edit, delete, and pinState change
 
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+function journalEntry(path, type, inSync = true) {
+  return {
+    path, type, remoteFileId: path, size: 0, remoteMtimeMs: 1,
+    localFileId: null, lastUsn: 0, localMtimeMs: 1,
+    pinState: 'unspecified', hydrated: false, inSync,
+    lastError: null, conflictOrigin: null,
+  };
+}
+
+test('CfApiReconciler removes deleted subtrees deepest-first before parent placeholders', async () => {
+  const dir = makeTempDir();
+  const journal = new SyncJournalStore(path.join(dir, 'journal.json'));
+  journal.upsert(journalEntry('docs', 'dir'));
+  journal.upsert(journalEntry('docs/sub', 'dir'));
+  journal.upsert(journalEntry('docs/sub/a.txt', 'file'));
+  const calls = [];
+  const reconciler = new CfApiReconciler({
+    journal,
+    suppressedPaths: new SuppressedPaths(5000),
+    placeholderOps: {
+      createPlaceholder: async () => {},
+      updatePlaceholder: async () => {},
+      deletePlaceholder: async (relPath) => { calls.push(relPath); },
+      renamePlaceholder: async () => {},
+      copyToConflict: async () => {},
+    },
+  });
+
+  await reconciler.reconcile([]);
+  assert.deepEqual(calls, ['docs/sub/a.txt', 'docs/sub', 'docs']);
+  assert.equal(journal.list().length, 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('CfApiReconciler preserves dirty descendants and their ancestor directory placeholders', async () => {
+  const dir = makeTempDir();
+  const journal = new SyncJournalStore(path.join(dir, 'journal.json'));
+  journal.upsert(journalEntry('docs', 'dir'));
+  journal.upsert(journalEntry('docs/dirty.txt', 'file', false));
+  const calls = [];
+  const reconciler = new CfApiReconciler({
+    journal,
+    suppressedPaths: new SuppressedPaths(5000),
+    placeholderOps: {
+      createPlaceholder: async () => {},
+      updatePlaceholder: async () => {},
+      deletePlaceholder: async (relPath) => { calls.push(relPath); },
+      renamePlaceholder: async () => {},
+      copyToConflict: async () => {},
+    },
+  });
+
+  await reconciler.reconcile([]);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(journal.list().map((entry) => entry.path).sort(), ['docs', 'docs/dirty.txt']);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

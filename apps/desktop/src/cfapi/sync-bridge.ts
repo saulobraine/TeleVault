@@ -8,6 +8,22 @@ import type { SyncState, SyncStateTracker } from './sync-state';
 import { toCfInSyncState, decideDuringUpload, conflictCopyPath } from './sync-state';
 import { isExcludedPath } from './sync-exclude';
 
+/** Read-only index lookup: what fingerprint the index already holds for a path. */
+export interface LocalIndexLookup {
+  /** Size and mtime recorded in the index for `indexPath` ('/dir/file'), or null. */
+  fingerprintOf(indexPath: string): { readonly size?: number; readonly mtimeMs?: number } | null;
+}
+
+/** Baseline of a successful upload, so the next boot finds the previous row. */
+export interface UploadBaselineSink {
+  recordUpload(upload: {
+    readonly path: string;
+    readonly fileId: string;
+    readonly size: number;
+    readonly mtimeMs: number;
+  }): Promise<void> | void;
+}
+
 /** Minimal filesystem surface the watcher needs (injectable for tests). */
 export interface WatchFs {
   stat(path: string): { isDirectory(): boolean; mtimeMs: number; size: number };
@@ -52,6 +68,10 @@ export interface UploadBridge {
 /** cldapi state surface used by the bridge (implemented by the Rust sidecar). */
 export interface PlaceholderStateApi {
   setInSyncState(path: string, state: number): Promise<void>;
+  /** Converts a freshly uploaded ordinary file into an IN_SYNC placeholder keeping its bytes. */
+  convertFileToPlaceholder?(path: string): Promise<void>;
+  /** Notifies Windows Explorer to refresh the icon overlay for one item. */
+  notifyShellItem?(path: string): Promise<void>;
 }
 
 export interface SyncBridgeConfig {
@@ -67,6 +87,10 @@ export interface SyncBridgeConfig {
   onServiceUnavailable?: (retryAfterMs: number) => void;
   /** Called when DriveServer reports an active upload lock (EUPLOADINPROGRESS). */
   onUploadInProgress?: (path: string) => void;
+  /** Present in production: stops a file already in the index from being re-sent. */
+  localIndex?: LocalIndexLookup;
+  /** Present in production: persists the uploaded baseline into the sync journal. */
+  uploadBaseline?: UploadBaselineSink;
 }
 
 function normalizePathKey(targetPath: string): string {
@@ -92,6 +116,19 @@ export function isUploadInProgressError(error: unknown): boolean {
   return (error as { code?: unknown }).code === 'EUPLOADINPROGRESS';
 }
 
+/**
+ * SyncRoot-relative path ('dir/file') for an absolute path, or null when the
+ * path is outside the root. The leading slash is not part of the result: both
+ * the index ('/' + rel) and the journal (rel) start from it.
+ */
+export function syncRelativePath(syncRootPath: string, absPath: string): string | null {
+  const root = syncRootPath.replace(/[\\/]+$/, '').replace(/\\/g, '/');
+  const full = absPath.replace(/\\/g, '/');
+  if (full.length <= root.length + 1) return null;
+  if (!full.toLowerCase().startsWith(`${root.toLowerCase()}/`)) return null;
+  return full.slice(root.length + 1);
+}
+
 /** Absolute path of `rel` under the SyncRoot, normalized to forward slashes. */
 export function joinSyncRoot(syncRootPath: string, rel: string): string {
   const root = syncRootPath.replace(/[\\/]+$/, '').replace(/\\/g, '/');
@@ -113,6 +150,23 @@ interface PendingOp {
   readonly expectedIndexVersion?: string | null;
   readonly startPath: string;
   readonly at: number;
+}
+
+/**
+ * Short-lived dedupe cache for files already confirmed to match the local index.
+ * Bounds memory and suppresses repeated identical skip logs within a window.
+ */
+const SKIP_CACHE_TTL_MS = 60_000;
+const SKIP_CACHE_MAX_ENTRIES = 2_000;
+const SKIP_LOG_WINDOW_MS = 5 * 60_000;
+/** Hard cap on per-path sequence tracking to prevent unbounded growth in long sessions. */
+export const PATH_SEQ_MAX_ENTRIES = 10_000;
+
+interface CachedFingerprintSkip {
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly checkedAt: number;
+  readonly loggedAt: number;
 }
 
 /**
@@ -142,6 +196,7 @@ export class CfApiSyncBridge {
   private readonly _inFlightUploads = new Map<string, Promise<SyncState>>();
   private readonly _dirtyWhileInFlight = new Map<string, LocalEvent>();
   private readonly _indexVersionConflicts = new Set<string>();
+  private readonly _skipCache = new Map<string, CachedFingerprintSkip>();
 
   constructor(cfg: SyncBridgeConfig) {
     this._cfg = cfg;
@@ -174,9 +229,11 @@ export class CfApiSyncBridge {
     const paths = touchedPaths(event);
     const seq = ++this._seq;
     for (const p of paths) {
+      this._pathSeq.delete(p);
       this._pathSeq.set(p, seq);
       this._indexVersionConflicts.delete(p);
     }
+    this._prunePathSeq();
     if (event.kind === 'rename') return this._handleRename(event, paths, seq);
     if (event.kind === 'delete') return this._handleDelete(event, paths, seq);
     const task = this._handleUpload(event, paths, seq);
@@ -195,6 +252,15 @@ export class CfApiSyncBridge {
     }
   }
 
+  private _prunePathSeq(): void {
+    if (this._pathSeq.size <= PATH_SEQ_MAX_ENTRIES) return;
+    for (const key of this._pathSeq.keys()) {
+      if (this._pathSeq.size <= PATH_SEQ_MAX_ENTRIES) return;
+      if (this._pendingOps.has(key)) continue;
+      this._pathSeq.delete(key);
+    }
+  }
+
   /** True once any path this operation owns has been claimed by a newer one. */
   private _isStale(paths: string[], seq: number): boolean {
     return paths.some((p) => this._pathSeq.get(p) !== seq);
@@ -209,12 +275,123 @@ export class CfApiSyncBridge {
       if (action === 'conflict-copy') {
         return this._writeConflictCopy(event.path, at);
       }
+      const local = this._diskFingerprint(event.path);
+      if (!local) {
+        this._skipCache.delete(event.path);
+      }
+      // Re-upload loop guard: the index already holds this exact version, so
+      // there is nothing to send. Re-sending would delete the previous parts.
+      if (local && this._shouldSkipAsIndexed(event.path, local)) {
+        return event.path;
+      }
       const conditions = event.expectedIndexVersion === undefined
         ? undefined
         : { expectedIndexVersion: event.expectedIndexVersion };
-      await this._cfg.uploads.uploadFile(event.path, conditions);
+      const uploaded = await this._cfg.uploads.uploadFile(event.path, conditions);
+      this._skipCache.delete(event.path);
+      await this._recordUploadBaseline(event.path, uploaded?.fileId ?? '', local);
       return event.path;
     });
+  }
+
+  /** Local size+mtime of a file; null when it is gone, a directory or unreadable. */
+  private _diskFingerprint(absPath: string): { size: number; mtimeMs: number } | null {
+    try {
+      if (!this._cfg.fs.exists(absPath)) return null;
+      const stat = this._cfg.fs.stat(absPath);
+      if (stat.isDirectory()) return null;
+      if (!Number.isFinite(stat.size) || !Number.isFinite(stat.mtimeMs)) return null;
+      return { size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Deduplicates repeated re-evaluations for the same (path, size, mtimeMs)
+   * within a short TTL and suppresses duplicate skip logs within a window.
+   */
+  private _shouldSkipAsIndexed(absPath: string, local: { size: number; mtimeMs: number }): boolean {
+    const now = this._now();
+    const cached = this._skipCache.get(absPath);
+    const sameFingerprint = cached !== undefined
+      && cached.size === local.size
+      && cached.mtimeMs === local.mtimeMs;
+    if (sameFingerprint && now - cached.checkedAt < SKIP_CACHE_TTL_MS) {
+      if (now - cached.loggedAt >= SKIP_LOG_WINDOW_MS) {
+        this._logIndexedSkip(absPath);
+        this._recordSkipCache(absPath, { ...cached, loggedAt: now }, now);
+      }
+      return true;
+    }
+    this._skipCache.delete(absPath);
+    if (!this._isIndexedWithSameFingerprint(absPath, local)) return false;
+    const shouldLog = !sameFingerprint || now - cached.loggedAt >= SKIP_LOG_WINDOW_MS;
+    const loggedAt = shouldLog ? now : cached.loggedAt;
+    if (shouldLog) this._logIndexedSkip(absPath);
+    this._recordSkipCache(absPath, {
+      size: local.size,
+      mtimeMs: local.mtimeMs,
+      checkedAt: now,
+      loggedAt,
+    }, now);
+    return true;
+  }
+
+  private _logIndexedSkip(absPath: string): void {
+    // Loud on purpose on first occurrence (or after fingerprint change / window):
+    // without this line a wrong "in-sync" looks like a silent upload drop.
+    this._cfg.log('CfApi sync: já no índice com mesma impressão digital, sem reenvio:', absPath);
+  }
+
+  private _recordSkipCache(absPath: string, entry: CachedFingerprintSkip, now: number): void {
+    this._skipCache.delete(absPath);
+    if (this._skipCache.size >= SKIP_CACHE_MAX_ENTRIES) {
+      this._pruneSkipCache(now);
+    }
+    this._skipCache.set(absPath, entry);
+  }
+
+  private _pruneSkipCache(now: number): void {
+    for (const [cachedPath, entry] of this._skipCache) {
+      if (now - entry.checkedAt >= SKIP_CACHE_TTL_MS) {
+        this._skipCache.delete(cachedPath);
+      }
+    }
+    if (this._skipCache.size < SKIP_CACHE_MAX_ENTRIES) return;
+    const oldestKey = this._skipCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      this._skipCache.delete(oldestKey);
+    }
+  }
+
+  /** Same rule the planner uses: equal size+mtime means the file did not change. */
+  private _isIndexedWithSameFingerprint(absPath: string, local: { size: number; mtimeMs: number }): boolean {
+    const localIndex = this._cfg.localIndex;
+    if (!localIndex) return false;
+    const relPath = syncRelativePath(this._cfg.syncRootPath, absPath);
+    if (!relPath) return false;
+    const node = localIndex.fingerprintOf(`/${relPath}`);
+    if (!node || typeof node.size !== 'number' || typeof node.mtimeMs !== 'number') return false;
+    return node.size === local.size && Math.trunc(node.mtimeMs) === local.mtimeMs;
+  }
+
+  /** Persists the just-uploaded baseline so the next boot sees a known file. */
+  private async _recordUploadBaseline(
+    absPath: string,
+    fileId: string,
+    local: { size: number; mtimeMs: number } | null,
+  ): Promise<void> {
+    const sink = this._cfg.uploadBaseline;
+    if (!sink || !local) return;
+    const relPath = syncRelativePath(this._cfg.syncRootPath, absPath);
+    if (!relPath) return;
+    try {
+      await sink.recordUpload({ path: relPath, fileId, size: local.size, mtimeMs: local.mtimeMs });
+    } catch (error) {
+      // A failed baseline write must not fail an upload that already landed.
+      this._cfg.log('CfApi sync: falha ao gravar a linha de base do journal:', relPath, (error as Error).message);
+    }
   }
 
   /**
@@ -277,6 +454,7 @@ export class CfApiSyncBridge {
   private _handleDelete(event: LocalEvent, paths: string[], seq: number): Promise<SyncState> {
     return this._run(event, paths, seq, event.at || this._now(), async () => {
       await this._cfg.uploads.deleteFile(event.path);
+      this._skipCache.delete(event.path);
       this._cfg.tracker.forget(event.path);
       return null;
     });
@@ -286,6 +464,8 @@ export class CfApiSyncBridge {
     const from = event.fromPath ?? event.path;
     return this._run(event, paths, seq, event.at || this._now(), async () => {
       await this._cfg.uploads.renameFile(from, event.path);
+      this._skipCache.delete(from);
+      this._skipCache.delete(event.path);
       this._cfg.tracker.move(from, event.path);
       return event.path;
     });
@@ -333,7 +513,11 @@ export class CfApiSyncBridge {
       }
       // The forward may have been overtaken: only the newest owner goes green.
       if (this._isStale(paths, seq)) return 'not-in-sync';
-      if (shouldWritePlaceholderState) await this._writePlaceholder(finalPath, 'in-sync');
+      if (shouldWritePlaceholderState) {
+        await this._writePlaceholder(finalPath, 'in-sync');
+      } else if (event.kind === 'create' || event.kind === 'change') {
+        await this._convertUploadedOrdinaryFile(finalPath);
+      }
       this._cfg.tracker.mark(finalPath, 'in-sync', this._now());
       this._pendingOps.delete(startPath);
       return 'in-sync';
@@ -382,6 +566,27 @@ export class CfApiSyncBridge {
         return;
       }
       throw e;
+    }
+  }
+
+  /** Converts a confirmed-uploaded ordinary file into an IN_SYNC placeholder and refreshes its icon. */
+  private async _convertUploadedOrdinaryFile(path: string): Promise<void> {
+    const convert = this._cfg.placeholders.convertFileToPlaceholder;
+    if (typeof convert !== 'function') return;
+    try {
+      await convert.call(this._cfg.placeholders, path);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      this._cfg.log('CfApi sync: convertFileToPlaceholder pós-upload falhou:', path, msg);
+      return;
+    }
+    const notify = this._cfg.placeholders.notifyShellItem;
+    if (typeof notify !== 'function') return;
+    try {
+      await notify.call(this._cfg.placeholders, path);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      this._cfg.log('CfApi sync: notifyShellItem pós-upload falhou:', path, msg);
     }
   }
 

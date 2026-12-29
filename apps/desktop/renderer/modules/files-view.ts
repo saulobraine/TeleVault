@@ -36,6 +36,7 @@ namespace TeleVaultUI {
     private _entries: DriveEntry[] = [];
     private _listingError: string | null = null;
     private _listingErrorDir = '/';
+    private _loadGeneration = 0;
     private _filter = '';
     private _category = 'Todos';
     private _viewMode: 'list' | 'grid' = 'list';
@@ -54,6 +55,7 @@ namespace TeleVaultUI {
     private _thumbnailQueue: Array<{ key: string; entry: DriveEntry; request: { id: string; target: HTMLElement } }> = [];
     private readonly _maxConcurrentThumbnails = 8;
     private _thumbnailCache = new ThumbnailResultCache(128);
+    private _contextActionsInFlight = new Set<string>();
     private _contextMenuTrigger: HTMLElement | null = null;
     private _driveSyncOpenerFocusKey: string | null = null;
     private _lastPaneFocusKey: string | null = null;
@@ -213,7 +215,7 @@ namespace TeleVaultUI {
     }
 
     private _onContextMenuKeyDown(event: KeyboardEvent): void {
-      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
       const menu = this._dom.byId('file-context-menu');
       if (!menu) return;
       const items = [...menu.querySelectorAll<HTMLButtonElement>('button')];
@@ -221,7 +223,13 @@ namespace TeleVaultUI {
       const current = document.activeElement as HTMLButtonElement | null;
       const index = current ? items.indexOf(current) : -1;
       event.preventDefault();
-      const next = event.key === 'ArrowDown' ? (index + 1) % items.length : (index - 1 + items.length) % items.length;
+      const next = event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? items.length - 1
+          : event.key === 'ArrowDown'
+            ? (index + 1) % items.length
+            : (index - 1 + items.length) % items.length;
       items[next].focus();
     }
 
@@ -288,6 +296,13 @@ namespace TeleVaultUI {
 
     refresh(): Promise<void> { return this.load(this._currentDir); }
 
+    openDriveSyncForPaths(paths: string[]): void {
+      const selected = paths.filter((itemPath) => typeof itemPath === 'string' && itemPath.trim()).map((itemPath) => itemPath.trim());
+      if (!selected.length) return;
+      this._openDriveSyncDialog({ kind: 'selected', paths: selected });
+      void this._previewDriveSync();
+    }
+
     async navigateToPath(rawPath: string): Promise<void> {
       if (typeof rawPath !== 'string' || !rawPath.trim() || rawPath.includes('\\0') || rawPath.includes(':') || rawPath.startsWith('\\\\') || rawPath.startsWith('//')) {
         this._showFileToast('O caminho recebido pelo menu do Windows é inválido.');
@@ -300,12 +315,25 @@ namespace TeleVaultUI {
       }
       const targetPath = `/${segments.join('/')}`;
       const parentPath = targetPath.slice(0, targetPath.lastIndexOf('/')) || '/';
-      await this.load(parentPath);
+      try {
+        await this.load(parentPath);
+      } catch {
+        this._showFileToast('Nao foi possivel atualizar a pasta de destino.');
+        return;
+      }
+      if (this._listingError) return;
       const target = this._entries.find((entry) => entry.path.replace(/\\\\/g, '/') === targetPath);
       if (!target) {
         this._showFileToast('O item não foi encontrado na listagem atualizada do TeleVault.');
         return;
       }
+      let ancestorPath = '';
+      for (const segment of segments.slice(0, -1)) {
+        ancestorPath += `/${segment}`;
+        this._expandedFolders.add(ancestorPath);
+      }
+      if (target.type === 'dir') this._expandedFolders.add(targetPath);
+      this._renderFolderTree();
       this._selectedPaths.clear();
       this._selectedPaths.add(target.path);
       this._syncSelectionBar();
@@ -319,8 +347,11 @@ namespace TeleVaultUI {
     renderCategories(state: RendererState): void { this.render(state); }
 
     async load(dir: string): Promise<void> {
+      const loadGeneration = (this._loadGeneration || 0) + 1;
+      this._loadGeneration = loadGeneration;
       this._cancelThumbnailRequests();
       const res = await this._ipc.call<DriveListing>(null, 'listarArquivos', dir);
+      if (loadGeneration !== this._loadGeneration) return;
       if (!res) {
         this._listingError = 'Não foi possível listar os arquivos.';
         this._listingErrorDir = dir;
@@ -564,18 +595,23 @@ namespace TeleVaultUI {
         if (truncated) this._dom.setText('drive-sync-preview-truncated', `Mostrando ${visible.length} de ${items.length} itens.`);
       }
       const expired = preview.expiresAt <= Date.now();
-      const canStart = preview.eligibleItems > 0 && !expired;
+      const canStart = preview.eligibleItems > 0 && !preview.blockedByConflicts && !expired;
       const start = this._dom.byId<HTMLButtonElement>('btn-start-drive-sync');
       if (start) start.disabled = !canStart;
       const hydrate = preview.direction === 'cloud-to-local' && this._dom.byId<HTMLInputElement>('drive-sync-hydrate')?.checked === true;
-      this._dom.setText('btn-start-drive-sync', preview.direction === 'local-to-cloud'
-        ? `Enviar ${preview.eligibleItems} item(ns)`
-        : `${hydrate ? 'Baixar' : 'Aplicar'} ${preview.eligibleItems} item(ns)`);
+      const conflictCount = counts.get('conflict') || 0;
+      this._dom.setText('btn-start-drive-sync', preview.blockedByConflicts
+        ? `Publicação bloqueada — ${conflictCount} conflito(s)`
+        : preview.direction === 'local-to-cloud'
+          ? `Enviar ${preview.eligibleItems} item(ns)`
+          : `${hydrate ? 'Baixar' : 'Aplicar'} ${preview.eligibleItems} item(ns)`);
       this._dom.setText('drive-sync-preview-message', expired
         ? 'Esta prévia expirou. Analise novamente antes de iniciar.'
-        : preview.eligibleItems === 0
-          ? 'Não há ações elegíveis. Conflitos e itens desconhecidos não serão alterados.'
-          : 'Revise a lista. Nada será alterado até selecionar a ação acima.');
+        : preview.blockedByConflicts
+          ? `Publicação travada por ${conflictCount} conflito(s). Nenhum item deste escopo será aplicado; os arquivos locais e na nuvem permanecem preservados. Revise os itens e resolva o conflito na origem antes de analisar novamente.`
+          : preview.eligibleItems === 0
+            ? 'Não há ações elegíveis. Itens desconhecidos não serão alterados.'
+            : 'Revise a lista. Nada será alterado até selecionar a ação acima.');
     }
 
     private _renderDriveSyncSelectiveItems(preview: DriveSyncPreview, items: DriveSyncPlanItem[]): void {
@@ -607,6 +643,7 @@ namespace TeleVaultUI {
       checkbox.type = 'checkbox';
       checkbox.checked = paths.every((itemPath) => !this._driveSyncExcludedSet().has(itemPath));
       checkbox.indeterminate = !checkbox.checked;
+      checkbox.disabled = preview.blockedByConflicts;
       checkbox.dataset.selectiveFolder = node.path;
       checkbox.setAttribute('aria-label', `Incluir pasta ${node.name} na sincronização`);
       checkbox.addEventListener('change', () => {
@@ -648,6 +685,7 @@ namespace TeleVaultUI {
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
       checkbox.checked = !this._driveSyncExcludedSet().has(itemPath);
+      checkbox.disabled = preview.blockedByConflicts;
       checkbox.dataset.selectivePath = itemPath;
       checkbox.setAttribute('aria-label', `Incluir ${this._safeDriveSyncRelativePath(itemPath)} na sincronização`);
       checkbox.addEventListener('change', () => {
@@ -669,19 +707,24 @@ namespace TeleVaultUI {
         const excludedCount = paths.filter((itemPath) => this._driveSyncExcludedSet().has(itemPath)).length;
         input.checked = excludedCount === 0 && paths.length > 0;
         input.indeterminate = excludedCount > 0 && excludedCount < paths.length;
+        input.disabled = preview.blockedByConflicts;
       }
       for (const element of this._dom.queryAll('[data-selective-path]')) {
         const input = element as HTMLInputElement;
         input.checked = !this._driveSyncExcludedSet().has(input.dataset.selectivePath || '');
+        input.disabled = preview.blockedByConflicts;
       }
       const selected = collectDriveSyncSelectivePaths(preview.plan?.items || [], this._driveSyncExcludedSet());
       const expired = preview.expiresAt <= Date.now();
       const start = this._dom.byId<HTMLButtonElement>('btn-start-drive-sync');
-      if (start) start.disabled = selected.count === 0 || expired;
+      if (start) start.disabled = selected.count === 0 || preview.blockedByConflicts || expired;
       const hydrate = preview.direction === 'cloud-to-local' && this._dom.byId<HTMLInputElement>('drive-sync-hydrate')?.checked === true;
-      this._dom.setText('btn-start-drive-sync', preview.direction === 'local-to-cloud'
-        ? `Enviar ${selected.count} item(ns)`
-        : `${hydrate ? 'Baixar' : 'Aplicar'} ${selected.count} item(ns)`);
+      const conflictCount = (preview.plan?.items || []).filter((item) => item.status === 'conflict').length;
+      this._dom.setText('btn-start-drive-sync', preview.blockedByConflicts
+        ? `Publicação bloqueada — ${conflictCount} conflito(s)`
+        : preview.direction === 'local-to-cloud'
+          ? `Enviar ${selected.count} item(ns)`
+          : `${hydrate ? 'Baixar' : 'Aplicar'} ${selected.count} item(ns)`);
     }
 
     private _safeDriveSyncRelativePath(rawPath: string): string {
@@ -718,6 +761,11 @@ namespace TeleVaultUI {
     private async _startDriveSyncJob(): Promise<void> {
       const preview = this._driveSyncPreview;
       if (!preview || this._driveSyncJobActive) return;
+      if (preview.blockedByConflicts) {
+        this._dom.setText('drive-sync-preview-message', 'Publicação bloqueada por conflito. Nenhum item foi aplicado; resolva o conflito na origem e gere uma nova prévia.');
+        this._dom.byId<HTMLButtonElement>('btn-start-drive-sync')?.setAttribute('disabled', '');
+        return;
+      }
       if (preview.expiresAt <= Date.now()) {
         this._driveSyncPreview = null;
         this._dom.setText('drive-sync-preview-message', 'A prévia expirou. Analise novamente antes de iniciar.');
@@ -767,9 +815,11 @@ namespace TeleVaultUI {
         if (result.status !== 'started' || !result.jobId) {
           this._driveSyncPreview = null;
           const stale = Boolean(result.stalePaths?.length);
-          this._dom.setText('drive-sync-preview-message', stale
-            ? 'Os itens mudaram desde a prévia. Analise novamente; nada foi aplicado com este plano.'
-            : `Falha ao iniciar: ${result.error || 'nenhuma sincronização foi confirmada.'}`);
+          this._dom.setText('drive-sync-preview-message', result.error === 'scope-blocked-by-conflicts'
+            ? `Publicação bloqueada por conflito. ${result.stalePaths?.length || 0} conflito(s) impedem todo o escopo; nenhum arquivo foi alterado. Resolva na origem e gere nova prévia.`
+            : stale
+              ? 'Os itens mudaram desde a prévia. Analise novamente; nada foi aplicado com este plano.'
+              : `Falha ao iniciar: ${result.error || 'nenhuma sincronização foi confirmada.'}`);
           if (button) button.disabled = stale;
           return;
         }
@@ -949,6 +999,7 @@ namespace TeleVaultUI {
     }
 
     private async _clearNvmeCache(): Promise<void> {
+      if (!confirm('Limpar o cache local NVMe? Arquivos poderão precisar ser baixados novamente.')) return;
       const button = this._dom.byId('btn-clear-nvme-cache');
       const rawApi = this._ipc.raw;
       const method = rawApi.nvmeCacheClear ? 'nvmeCacheClear' : 'limparPrevias';
@@ -1693,26 +1744,97 @@ namespace TeleVaultUI {
     }
 
     private async _executeContextAction(entry: DriveEntry, action: string): Promise<void> {
+      const inFlight = this._contextActionsInFlight || (this._contextActionsInFlight = new Set<string>());
+      if (inFlight.has(entry.path)) return;
+      inFlight.add(entry.path);
+      try {
+        await this._executeContextActionCore(entry, action);
+      } finally {
+        inFlight.delete(entry.path);
+      }
+    }
+
+    private async _executeContextActionCore(entry: DriveEntry, action: string): Promise<void> {
+      if (action === 'deleteItem') {
+        const prompt = entry.type === 'dir'
+          ? `Excluir a pasta "${entry.name}" e todos os seus descendentes do cofre? Esta ação não pode ser desfeita.`
+          : `Excluir o arquivo "${entry.name}" do cofre? Esta ação não pode ser desfeita.`;
+        if (typeof window.confirm !== 'function' || !window.confirm(prompt)) return;
+      }
+      this._toast.show(action === 'syncFolder'
+        ? `Sincronização em andamento para ${entry.name}...`
+        : `Executando ${action} em ${entry.name}...`, false);
       const payload = { action, path: entry.path, type: entry.type, name: entry.name };
+      const presentResult = (raw: unknown): void => {
+        const envelope = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+        const data = envelope.data && typeof envelope.data === 'object'
+          ? envelope.data as Record<string, unknown>
+          : envelope;
+        const directions = Array.isArray(data.directions) ? data.directions : [];
+        const partialSync = action === 'syncFolder' && directions.some((item) => item && typeof item === 'object'
+          && ((item as Record<string, unknown>).state !== 'completed'
+            || Number((item as Record<string, unknown>).conflicts) > 0
+            || Number((item as Record<string, unknown>).errors) > 0));
+        const skippedCount = Number(data.skippedCount) || 0;
+        const failedCount = Number(data.failedCount) || 0;
+        const conflicts = Number(data.conflicts) || 0;
+        const hasPartial = partialSync || skippedCount > 0 || failedCount > 0 || conflicts > 0
+          || (Array.isArray(data.errors) && data.errors.length > 0);
+        if (envelope.ok === false || data.ok === false || hasPartial) {
+          if (typeof envelope.error === 'string') { this._toast.show(envelope.error, true); return; }
+          const message = partialSync
+            ? `Sincronização de ${entry.name} terminou com pendências. Verifique conflitos e falhas.`
+            : hasPartial
+              ? `Ação ${action} em ${entry.name} terminou com pendências: ${skippedCount} ignorados, ${failedCount} falhas, ${conflicts} conflitos.`
+              : `Não foi possível concluir a ação em ${entry.name}.`;
+          this._toast.show(message, true);
+          return;
+        }
+        const message = typeof data.message === 'string'
+          ? data.message
+          : action === 'syncFolder'
+            ? Array.isArray(data.directions)
+              ? `Sincronização de ${entry.name} concluída.`
+              : `Sincronização solicitada para ${entry.name}.`
+            : action === 'verifyHash'
+              ? `Integridade SHA-256 verificada para ${entry.name}.`
+              : action === 'deleteItem'
+                ? `Item ${entry.name} excluído do cofre.`
+                : `Ação ${action} aplicada em ${entry.name}.`;
+        this._showFileToast(message);
+        if (action === 'deleteItem') void this.load(this._currentDir);
+      };
       const extraBridge = window.televault?.fileContextAction;
       if (extraBridge) {
         try {
-          const res = await extraBridge(payload);
-          this._showFileToast((res && typeof res === 'object' && 'message' in res && res.message) ? String(res.message) : `Ação ${action} aplicada em ${entry.name}.`);
+          presentResult(await extraBridge(payload));
         } catch {
           this._toast.show(`Não foi possível aplicar a ação em ${entry.name}.`, true);
         }
         return;
       }
       if (this._ipc.raw.fileContextAction) {
-        const result = await this._ipc.call<{ message?: string }>(null, 'fileContextAction', payload);
-        if (result !== null) this._showFileToast((result && result.message) || `Ação ${action} aplicada em ${entry.name}.`);
+        try {
+          const result = await this._ipc.call<unknown>(null, 'fileContextAction', payload);
+          if (result !== null) presentResult(result);
+        } catch {
+          this._toast.show(`Não foi possível aplicar a ação em ${entry.name}.`, true);
+        }
         return;
       }
-      if (action === 'openInExplorer') { await (entry.type === 'dir' ? this.load(entry.path) : this._openFile(entry.path)); return; }
-      if (action === 'syncFolder') { if ((await this._ipc.call(null, 'sincronizar')) !== null) this._showFileToast(`Sincronização solicitada para ${entry.name}.`); return; }
-      if (action === 'verifyHash') { if ((await this._ipc.call(null, 'verificarIntegridade')) !== null) this._showFileToast(`Integridade SHA-256 verificada: ${entry.name}.`); return; }
-      this._showFileToast(`Ação "${action}" registrada para ${entry.name}.`);
+      if (action === 'openInExplorer') {
+        this._toast.show('Abertura no Explorador indisponível nesta integração.', true);
+        return;
+      }
+      if (action === 'syncFolder') {
+        this._toast.show('Sincronização por pasta indisponível nesta integração; nenhuma sincronização global foi iniciada.', true);
+        return;
+      }
+      if (action === 'verifyHash') {
+        this._toast.show('Verificação de hash por item indisponível nesta integração.', true);
+        return;
+      }
+      this._toast.show('Ação indisponível nesta integração.', true);
     }
 
     private _openUploadModal(): void {

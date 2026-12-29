@@ -204,11 +204,13 @@ test('explicit cloud hydration reports per-item bytes and verifies completion', 
   assert.equal(job.bytesDone, 10);
 });
 
-test('ordinary local cloud-to-local divergence stays conflict and never calls materializer/hydrator', async () => {
+test('ordinary local cloud-to-local divergence blocks the scope before creating a job', async () => {
   let materializeCalls = 0;
   let hydrateCalls = 0;
+  let snapshotCalls = 0;
   const service = new SyncJobService({
     async getSnapshot() {
+      snapshotCalls++;
       return snapshot({
         remoteEntries: [entry('ordinary.txt', { size: 50, mtimeMs: 500 })],
         localEntries: [entry('ordinary.txt')],
@@ -221,12 +223,42 @@ test('ordinary local cloud-to-local divergence stays conflict and never calls ma
     async hydratePlaceholder() { hydrateCalls++; },
   });
   const preview = await service.preview({ direction: 'cloud-to-local', scope: { kind: 'all' }, hydrate: true });
+  assert.equal(preview.blockedByConflicts, true);
+  assert.equal(preview.eligibleItems, 0);
+  const snapshotsAfterPreview = snapshotCalls;
   const started = await service.start(preview.planId, preview.planRevision);
-  assert.equal(started.status, 'started');
-  assert.ok(await waitFor(() => service.getStatus(started.jobId).state === 'partial'));
-  assert.equal(getItem(service.getStatus(started.jobId), 'ordinary.txt').state, 'conflict');
+  assert.equal(started.status, 'failed');
+  assert.equal(started.error, 'scope-blocked-by-conflicts');
+  assert.deepEqual(started.stalePaths, ['ordinary.txt']);
+  assert.equal(snapshotCalls, snapshotsAfterPreview, 'blocked plan is rejected before re-snapshot/job creation');
   assert.equal(materializeCalls, 0);
   assert.equal(hydrateCalls, 0);
+});
+
+test('D1 conflict in a mixed plan blocks eligible uploads for the entire scope', async () => {
+  const uploads = [];
+  const service = new SyncJobService({
+    async getSnapshot() {
+      return snapshot({
+        remoteEntries: [entry('conflict.txt', { size: 50, mtimeMs: 500 })],
+        localEntries: [entry('conflict.txt'), entry('new.txt')],
+        probes: [probe('conflict.txt'), probe('new.txt')],
+      });
+    },
+    async uploadLocal(path) { uploads.push(path); return { ok: true }; },
+    async getPlaceholder(path) { return probe(path); },
+    async materializePlaceholder() {},
+    async hydratePlaceholder() {},
+  });
+  const preview = await service.preview({ direction: 'local-to-cloud', scope: { kind: 'all' } });
+  assert.equal(preview.plan.items.find((item) => item.path === 'conflict.txt')?.status, 'conflict');
+  assert.equal(preview.plan.items.find((item) => item.path === 'new.txt')?.status, 'upload-eligible');
+  assert.equal(preview.eligibleItems, 1, 'preview still reports eligible items for transparency');
+  assert.equal(preview.blockedByConflicts, true);
+  const started = await service.start(preview.planId, preview.planRevision);
+  assert.equal(started.status, 'failed');
+  assert.equal(started.error, 'scope-blocked-by-conflicts');
+  assert.deepEqual(uploads, [], 'no eligible item may publish while any scope conflict remains');
 });
 
 test('local-to-cloud revalidates each item before dispatch so mid-job remote edits become conflicts', async () => {

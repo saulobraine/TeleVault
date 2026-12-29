@@ -1,0 +1,198 @@
+# CI do app Android (apps/android): unit tests JVM + APK debug como artifact.
+#
+# Por que existe: o app Android nao tinha nenhum gate automatico. Os 121 testes
+# de unidade (JUnit puro, sem emulador) e a montagem do APK so rodavam na
+# maquina de quem desenvolvia — o que deixou passar regressoes visuais e de logica
+# que só apareceram na revisao manual (ver PR #228, paridade Stitch).
+#
+# Escopo: SOMENTE apps/android. Nao toca apps/desktop (o CI de la e o ci.yml,
+# Windows-only por causa da Cloud Files API).
+#
+# Assinatura (job `release`, apenas dispatch manual):
+#   O build de release aqui sai SEMPRE unsigned-release, a menos que o repositorio
+#   tenha os secrets de keystore configurados (Settings > Secrets and variables >
+#   Actions):
+#     KEYSTORE_BASE64    - keystore .jks em base64 (base64 -w0 app-release.jks)
+#     KEYSTORE_PASSWORD  - senha do keystore
+#     KEY_ALIAS          - alias da chave
+#     KEY_PASSWORD       - senha da chave
+#   Com os 4 secrets presentes, o job assina com apksigner (zipalign + apksigner
+#   dos build-tools) — o app/build.gradle.kts nao muda, entao o build local
+#   continua identico. Sem os secrets, o job apenas publica o unsigned-release e
+#   registra um aviso no summary. Nada e publicado no GitHub Releases por este
+#   workflow; publicacao continua sendo o release.yml (aprovar manualmente).
+name: Android CI
+
+on:
+  pull_request:
+    paths:
+      - 'apps/android/**'
+      - '.github/workflows/android.yml'
+  push:
+    branches:
+      - develop
+    paths:
+      - 'apps/android/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Rodar tambem o job de release (assembleRelease)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build + unit tests (debug)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup JDK 17 (temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            apps/android/**/*.gradle*
+            apps/android/gradle/wrapper/gradle-wrapper.properties
+
+      # O runner ubuntu-latest ja traz ANDROID_HOME (/usr/local/lib/android/sdk),
+      # mas o platform/build-tools do compileSdk 35 podem faltar. Instala o que
+      # estiver ausente (idempotente) antes do Gradle, senao o AGP falha com
+      # "Failed to find target with hash string 'android-35'".
+      - name: Install Android SDK platform 35 + build-tools 35
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(command -v sdkmanager || true)
+          fi
+          echo "sdkmanager: $SDKMANAGER"
+          "$SDKMANAGER" --version
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x apps/android/gradlew
+
+      - name: Unit tests + assembleDebug
+        working-directory: apps/android
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK (debug)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: televault-android-debug-apk
+          path: apps/android/app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: televault-android-test-results
+          path: |
+            apps/android/app/build/test-results/testDebugUnitTest/**
+            apps/android/app/build/reports/tests/testDebugUnitTest/**
+          retention-days: 7
+          if-no-files-found: warn
+
+  release:
+    name: Release APK (unsigned, sem publish)
+    # So por dispatch manual: nao publica nada, apenas empacota e guarda o APK
+    # como artifact. A assinatura depende dos secrets KEYSTORE_* (ver cabecalho).
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup JDK 17 (temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            apps/android/**/*.gradle*
+            apps/android/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Install Android SDK platform 35 + build-tools 35
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(command -v sdkmanager || true)
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x apps/android/gradlew
+
+      - name: Assemble release
+        working-directory: apps/android
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      # Assinatura opcional: nao alteramos app/build.gradle.kts (o build local
+      # continua sem exigir keystore). Se os 4 secrets existirem, zipalign +
+      # apksigner assinam o unsigned-release gerado pelo AGP.
+      - name: Sign release APK (only when KEYSTORE_* secrets exist)
+        id: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          UNSIGNED=apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Secrets KEYSTORE_* ausentes: publicando APK unsigned-release."
+            {
+              echo '### APK release NAO assinado'
+              echo ''
+              echo 'Os secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` e `KEY_PASSWORD`'
+              echo 'nao estao configurados no repositorio, entao este artifact e o'
+              echo '`app-release-unsigned.apk` gerado pelo AGP. Ele nao instala em'
+              echo 'dispositivo sem ser assinado manualmente (apksigner).'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/televault.jks"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$RUNNER_TEMP/televault.jks" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$KEYSTORE_PASSWORD" \
+            --key-pass "pass:$KEY_PASSWORD" \
+            --out apps/android/app/build/outputs/apk/release/app-release-signed.apk \
+            "$RUNNER_TEMP/aligned.apk"
+          rm -f "$RUNNER_TEMP/televault.jks"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload release APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: televault-android-release-apk
+          path: apps/android/app/build/outputs/apk/release/*.apk
+          retention-days: 7
+          if-no-files-found: warn

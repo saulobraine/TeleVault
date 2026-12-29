@@ -50,6 +50,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -108,7 +109,7 @@ fun Tone.color(): Color = when (this) {
 // BUTTONS
 // ==========================================================================
 
-enum class ButtonVariant { Primary, Secondary, Outline, Ghost, Danger }
+enum class ButtonVariant { Primary, Secondary, Outline, Ghost, Danger, OutlineDanger }
 enum class ButtonSize { Small, Medium, Large }
 
 @Composable
@@ -153,12 +154,13 @@ fun TeleVaultButton(
     when (variant) {
         ButtonVariant.Primary, ButtonVariant.Danger, ButtonVariant.Secondary -> {
             val container = when (variant) {
-                ButtonVariant.Danger -> TeleVaultColors.Error
+                // Destrutivo preenchido: #93000A com texto #FFB4AB (deltas §0.1).
+                ButtonVariant.Danger -> TeleVaultColors.ErrorContainer
                 ButtonVariant.Secondary -> TeleVaultColors.AccentMint
                 else -> MaterialTheme.colorScheme.primary
             }
             val onContainer = when (variant) {
-                ButtonVariant.Danger -> TeleVaultColors.OnError
+                ButtonVariant.Danger -> TeleVaultColors.OnErrorContainer
                 ButtonVariant.Secondary -> TeleVaultColors.OnAccentMint
                 else -> MaterialTheme.colorScheme.onPrimary
             }
@@ -190,6 +192,24 @@ fun TeleVaultButton(
             border = androidx.compose.foundation.BorderStroke(
                 1.dp,
                 if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+            ),
+        ) { content() }
+
+        // Outlined danger: bg surfaceContainer + texto #FFB4AB (gatilho destrutivo).
+        ButtonVariant.OutlineDanger -> OutlinedButton(
+            onClick = onClick,
+            modifier = base.height(height),
+            enabled = enabled && !loading,
+            shape = TeleVaultShapes.Medium,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = hPad),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = TeleVaultColors.Error,
+                disabledContentColor = TeleVaultColors.Error.copy(alpha = 0.5f),
+            ),
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                if (enabled) TeleVaultColors.Error.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant,
             ),
         ) { content() }
 
@@ -263,45 +283,52 @@ fun TeleVaultFilterChip(
     count: Int? = null,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    Row(
+    // P1 (auditoria visual, Prisma): o chip é pílula slim (~24dp: padding 4×10dp,
+    // texto 11sp). O alvo de toque 48dp vem do minimumInteractiveComponentSize
+    // no container externo — antes o padding vertical 14dp + heightIn(48dp)
+    // pintavam um oval de 48dp, divergindo do frame.
+    Box(
         modifier = modifier
-            .clip(TeleVaultShapes.Full)
-            .background(if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer)
-            .border(
-                1.dp,
-                if (selected) accent else MaterialTheme.colorScheme.outlineVariant,
-                TeleVaultShapes.Full,
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 14.dp)
-            // Toque 48dp sem mudar o visual: heightIn/minSize DEPOIS do padding
-            // (antes o padding anulava o minimo e o chip media 28dp no dump).
-            .heightIn(min = 48.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        if (icon != null) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(14.dp),
-            )
-        }
-        Text(
-            text = label,
-            style = TeleVaultTypography.LabelMedium,
-            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            softWrap = false,
-        )
-        if (count != null) {
+        Row(
+            modifier = Modifier
+                .clip(TeleVaultShapes.Full)
+                .background(if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer)
+                .border(
+                    1.dp,
+                    if (selected) accent else MaterialTheme.colorScheme.outlineVariant,
+                    TeleVaultShapes.Full,
+                )
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
             Text(
-                text = count.toString(),
-                style = TeleVaultTypography.MonoSmall,
+                text = label,
+                style = TeleVaultTypography.LabelSmall,
                 color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                softWrap = false,
             )
+            if (count != null) {
+                Text(
+                    text = count.toString(),
+                    style = TeleVaultTypography.MonoSmall,
+                    color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -345,7 +372,8 @@ fun SectionHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = TeleVaultTypography.TitleSmall, color = MaterialTheme.colorScheme.primary)
+            // Título de seção: mono caps 10sp/600 ciano (deltas §0.2).
+            Text(text = title, style = TeleVaultTypography.SectionTitle, color = MaterialTheme.colorScheme.primary)
             subtitle?.let {
                 Text(text = it, style = TeleVaultTypography.BodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

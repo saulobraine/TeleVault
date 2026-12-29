@@ -70,7 +70,14 @@ data class MissingMedia(
     val chatTitle: String,
     val sizeBytes: Long,
     val status: SyncStatus,
-)
+    // N1: msgId só é único dentro do chat — a identidade da linha é
+    // (chatType, chatId, msgId). `key` é estável para o LazyColumn e para o
+    // mapa de origem do download.
+    val chatType: String = "channel",
+    val chatId: String? = null,
+) {
+    val key: String get() = "$chatType:${chatId.orEmpty()}:$id"
+}
 
 enum class AuditLevel { Ok, Info, Warn, Error, Critical }
 

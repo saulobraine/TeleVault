@@ -1,19 +1,23 @@
 'use strict';
 // Chunked upload pipeline: per-lane pacing, retries, parallel workers and media send.
 import fs = require('node:fs');
+import crypto = require('node:crypto');
 import path = require('node:path');
 import { Api } from 'telegram';
 import { CustomFile } from 'telegram/client/uploads';
 import { readBigIntFromBuffer, generateRandomBytes } from 'telegram/Helpers';
 import { TelegramStorage } from './storage';
 import { MediaDcConnectionPool } from './media-dc-pool';
+import type { RateLimitPriority } from '../chunk-rate-limiter';
 import { ByteTokenBucket } from '../byte-token-bucket';
 import { BotPool } from './bot-pool';
 import type { BotLease, BotPoolEntry } from './bot-pool';
 import { BotSessionManager, BOT_ADMIN_ERR_RE } from './bot-sessions';
 import { computeFileHandleSha256 } from './upload-part-checkpoint';
 import type { PartCheckpointTracker } from './upload-part-checkpoint';
+import type { PublicationRecord, UploadPublicationJournal } from './upload-publication-journal';
 import type { TgMessage, UploadStats, UploadState, UploadCtx, ChatRef } from './protocol';
+import type { IsCancelledFn } from '../webdav/types';
 import {
   UPLOAD_PART_SIZE,
   UPLOAD_MAX_PARTS,
@@ -23,13 +27,16 @@ import {
   TRANSIENT_MEDIA_RE,
   SESSION_REVOKED_RE,
   abortUploadError,
+  isAbortError,
+  raceCancel,
   sleepCancelable,
   partCacheScope,
 } from './protocol';
 import {
-  SLOW_PART_MS, PART_SEND_TIMEOUT_MS, partLabel, deriveDeterministicFileId,
+  SLOW_PART_MS, PART_SEND_TIMEOUT_MS, PROGRESS_HEARTBEAT_MS, partLabel, deriveDeterministicFileId,
   sendPartWithTimeout, acquireOwnerLane, releaseOwnerLane, resolveOwnerPeer,
-  extractTelegramErrorText, prefetchNextSlice, takeSlice,
+  extractTelegramErrorText, describeTelegramError, prefetchNextSlice, takeSlice, waitPausedCancelable,
+  startProgressHeartbeat,
 } from './upload-helpers';
 import { normalizePartSizeKib, VALID_PART_SIZES_KIB } from '../tuning';
 
@@ -71,6 +78,118 @@ function fileVersion(stat: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bi
   return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 }
 
+/** Normalizes Telegram errors (including nested causes) so log lines never carry empty message/code. */
+function errorLogFields(error: unknown): string {
+  const diagnostic = describeTelegramError(error);
+  return `errorMessage=${diagnostic.errorMessage} message=${diagnostic.message} code=${diagnostic.code}`;
+}
+
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function generatePositiveRandomId(): string {
+  const bytes = Buffer.from(generateRandomBytes(8));
+  bytes[0] &= 0x7f;
+  const value = BigInt(`0x${bytes.toString('hex')}`);
+  return (value === 0n ? 1n : value).toString();
+}
+
+function primarySessionIdentity(rawSession: string): string {
+  // PersistentDcSession appends `::dckeys:...` as secondary media DC keys are negotiated;
+  // strip it so same-account media DC caching does not look like an account swap.
+  const marker = rawSession.indexOf('::dckeys:');
+  return marker >= 0 ? rawSession.slice(0, marker) : rawSession;
+}
+
+function publicationOwnerFingerprint(storage: TelegramStorage, owner: BotPoolEntry): string {
+  const rawSession = storage.client.session?.save?.() ?? 'session-unavailable';
+  const identity = owner.token
+    ? `bot:${owner.id}:${owner.token}`
+    : `primary:${owner.id}:${primarySessionIdentity(String(rawSession))}`;
+  return sha256Hex(identity);
+}
+
+function publicationPeerFingerprint(peer: unknown): string {
+  const value = peer && typeof peer === 'object' ? peer as Record<string, unknown> : {};
+  const identity = ['className', 'channelId', 'chatId', 'userId', 'accessHash']
+    .map((key) => `${key}=${value[key] === undefined || value[key] === null ? '' : String(value[key]).trim()}`)
+    .join('|');
+  return sha256Hex(identity);
+}
+
+function samePartCheckpointRef(
+  current: PublicationRecord['partCheckpoint'],
+  next: NonNullable<PublicationRecord['partCheckpoint']>,
+): boolean {
+  return Boolean(current)
+    && current!.fileId === next.fileId
+    && current!.ownerId === next.ownerId
+    && current!.dcId === next.dcId;
+}
+
+async function resolveUploadOwnerAndPublication(
+  storage: TelegramStorage,
+  getBotPool: () => BotPool,
+  journal: UploadPublicationJournal,
+  publicationId: string,
+  peerFingerprint: string,
+  preferredOwnerId: string | undefined,
+  randomId: string | undefined,
+  isCancelled: (() => boolean) | undefined,
+): Promise<{ confirmedMsgId: number } | { botPool: BotPool; owner: BotPoolEntry; publication: PublicationRecord }> {
+  const existing = await journal.load(publicationId);
+  if (existing && existing.peerFingerprint !== peerFingerprint) {
+    throw new Error(`Destino Telegram mudou desde a publicação anterior; recuperação bloqueada: ${publicationId}`);
+  }
+  if (existing && randomId !== undefined && randomId !== existing.randomId) {
+    throw new Error(`randomId explícito diverge do journal de publicação (${randomId} !== ${existing.randomId}): ${publicationId}`);
+  }
+  if (existing?.state === 'confirmed' && existing.msgId) {
+    return { confirmedMsgId: existing.msgId };
+  }
+  const botPool = getBotPool();
+  const requestedOwnerId = existing?.ownerId ?? preferredOwnerId;
+  let owner = await raceCancel(botPool.acquireEntry(requestedOwnerId, isCancelled), isCancelled);
+  if (existing) {
+    if (publicationOwnerFingerprint(storage, owner) !== existing.ownerFingerprint) {
+      botPool.releaseEntry(owner);
+      throw new Error(`Identidade da conta Telegram mudou desde a publicação pendente; recuperação bloqueada: ${publicationId}`);
+    }
+    return { botPool, owner, publication: existing };
+  }
+  const initialRandomId = randomId ?? generatePositiveRandomId();
+  try {
+    const publication = await journal.prepare(
+      publicationId,
+      owner.id,
+      initialRandomId,
+      publicationOwnerFingerprint(storage, owner),
+      peerFingerprint,
+    );
+    if (randomId !== undefined && publication.randomId !== randomId) {
+      botPool.releaseEntry(owner);
+      throw new Error(`randomId explícito diverge do journal de publicação (${randomId} !== ${publication.randomId}): ${publicationId}`);
+    }
+    if (publication.ownerId !== owner.id) {
+      botPool.releaseEntry(owner);
+      owner = await raceCancel(botPool.acquireEntry(publication.ownerId, isCancelled), isCancelled);
+    }
+    if (publication.peerFingerprint !== peerFingerprint) {
+      botPool.releaseEntry(owner);
+      throw new Error(`Destino Telegram mudou durante a preparação; recuperação bloqueada: ${publicationId}`);
+    }
+    if (publicationOwnerFingerprint(storage, owner) !== publication.ownerFingerprint) {
+      botPool.releaseEntry(owner);
+      throw new Error(`Identidade da conta Telegram mudou durante a preparação; recuperação bloqueada: ${publicationId}`);
+    }
+    return { botPool, owner, publication };
+  } catch (error) {
+    botPool.releaseEntry(owner);
+    throw error;
+  }
+}
+
 declare module './storage' {
   interface TelegramStorage {
     _botPool?: BotPool | null;
@@ -78,19 +197,31 @@ declare module './storage' {
     _bots?: Array<{ id: string; name: string; token: string }>;
     _botSessionManager?: BotSessionManager | null;
     _uploadByteBucket?: ByteTokenBucket;
+    _progressHeartbeatMs?: number;
+    _progressHeartbeatMsFor(): number;
     _uploadByteBucketFor(): ByteTokenBucket;
     _mediaPoolFor(): MediaDcConnectionPool;
     _botSessionManagerFor(): BotSessionManager;
     _botPoolFor(): BotPool;
+    _waitForConnectivity?: (isCancelled?: IsCancelledFn) => Promise<void>;
+    setConnectivityGate(wait: ((isCancelled?: IsCancelledFn) => Promise<void>) | null): void;
+    completePublication(publicationId: string): Promise<void>;
     _readFileSlice(fh: fs.promises.FileHandle, localPath: string, begin: number, len: number): Promise<Buffer>;
-    _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<void>;
+    _recoverPartTransport(botPool: BotPool, entry: BotPoolEntry | undefined, isCancelled?: () => boolean, timeoutMs?: number, label?: string): Promise<void>;
+    _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void, priority?: RateLimitPriority): Promise<void>;
     _runUploadWorker(ctx: UploadCtx): Promise<void>;
-    _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
-    _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void, randomId?: string, onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>): Promise<TgMessage>;
-    _tryParallelUpload(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
-    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, randomId?: string, preferredOwnerId?: string, onOwnerSelected?: (ownerId: string) => Promise<void>, onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>): Promise<{ msgId: number; size: number }>;
+    _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, retainPartCheckpoint?: boolean, priority?: RateLimitPriority): Promise<unknown>;
+    _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void, randomId?: string, onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>, priority?: RateLimitPriority): Promise<TgMessage>;
+    _sendMediaHandleError(e: unknown, pool: MediaDcConnectionPool, isCancelled: (() => boolean) | undefined, attempt: number): Promise<void>;
+    _tryParallelUpload(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, retainPartCheckpoint?: boolean, priority?: RateLimitPriority): Promise<unknown>;
+    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, randomId?: string, preferredOwnerId?: string, onOwnerSelected?: (ownerId: string) => Promise<void>, onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>, publicationId?: string, priority?: RateLimitPriority): Promise<{ msgId: number; size: number }>;
   }
 }
+
+TelegramStorage.prototype._progressHeartbeatMsFor = function (this: TelegramStorage): number {
+  const candidate = Number(this._progressHeartbeatMs);
+  return Number.isFinite(candidate) && candidate > 0 ? candidate : PROGRESS_HEARTBEAT_MS;
+};
 
 TelegramStorage.prototype._uploadByteBucketFor = function (this: TelegramStorage): ByteTokenBucket {
   if (!this._uploadByteBucket) {
@@ -123,6 +254,11 @@ TelegramStorage.prototype._mediaPoolFor = function (this: TelegramStorage): Medi
     decayEvery: t.decayEvery,
     uploadLimitKibPerSec: t.uploadLimitKibPerSec,
     byteBucket: this._uploadByteBucketFor(),
+    resolveTimeoutMs: Number(t.partSendTimeoutMs) || PART_SEND_TIMEOUT_MS,
+    reconnect: async () => {
+      if (typeof this.client.disconnect === 'function') await this.client.disconnect();
+      if (typeof this.client.connect === 'function') await this.client.connect();
+    },
     log: this.log,
   });
   return this._mediaPool;
@@ -150,9 +286,26 @@ TelegramStorage.prototype._botPoolFor = function (this: TelegramStorage): BotPoo
     tokens: this._botTokens,
     bots: this._bots,
     sessionManager: this._botSessionManagerFor(),
+    waitTimeoutMs: Number(this.tuning?.partSendTimeoutMs) || PART_SEND_TIMEOUT_MS,
     log: this.log,
   });
   return this._botPool;
+};
+
+TelegramStorage.prototype.setConnectivityGate = function (this: TelegramStorage, wait: ((isCancelled?: IsCancelledFn) => Promise<void>) | null): void {
+  this._waitForConnectivity = wait ?? undefined;
+};
+
+TelegramStorage.prototype.completePublication = async function (this: TelegramStorage, publicationId: string): Promise<void> {
+  if (!this._publicationJournal) return;
+  const record = await this._publicationJournal.load(publicationId);
+  if (record?.state !== 'confirmed') {
+    throw new Error(`Publicação ainda não confirmada; journal preservado: ${publicationId}`);
+  }
+  if (record.partCheckpoint) {
+    await this._partCheckpointStore?.remove(record.partCheckpoint.fileId, record.partCheckpoint.ownerId, record.partCheckpoint.dcId);
+  }
+  await this._publicationJournal.acknowledge(publicationId);
 };
 
 TelegramStorage.prototype._readFileSlice = async function (this: TelegramStorage, fh: fs.promises.FileHandle, localPath: string, begin: number, len: number): Promise<Buffer> {
@@ -167,6 +320,36 @@ TelegramStorage.prototype._readFileSlice = async function (this: TelegramStorage
   return buf;
 };
 
+TelegramStorage.prototype._recoverPartTransport = async function (
+  this: TelegramStorage,
+  botPool: BotPool,
+  entry: BotPoolEntry | undefined,
+  isCancelled?: () => boolean,
+  timeoutMs?: number,
+  label = '?',
+): Promise<void> {
+  const recover = (botPool as unknown as {
+    recoverAfterTimeout?: (entry: BotPoolEntry, isCancelled?: () => boolean, timeoutMs?: number) => Promise<void>;
+  }).recoverAfterTimeout;
+  if (typeof recover !== 'function' || !entry) return;
+  if (isCancelled && isCancelled()) throw abortUploadError();
+  try {
+    await recover.call(botPool, entry, isCancelled, timeoutMs);
+  } catch (recoverErr) {
+    if (isAbortError(recoverErr) || (isCancelled && isCancelled())) throw abortUploadError();
+    this.log(`[upload] recuperacao pos-timeout falhou parte=${label} ${errorLogFields(recoverErr)}`);
+  }
+};
+
+/** Checks whether an enabled, non-rate-limited alternate bot exists without mutating round-robin state. */
+function hasAlternateHealthyBot(botPool: BotPool, currentBotId: string): boolean {
+  if (typeof botPool.entries !== 'function') return false;
+  const now = Date.now();
+  return botPool.entries().some(
+    (entry) => !entry.isDisabled && entry.id !== currentBotId && entry.rateLimitedUntil <= now,
+  );
+}
+
 TelegramStorage.prototype._sendPartWithRetry = async function (
   this: TelegramStorage,
   partReq: unknown,
@@ -174,105 +357,153 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
   isCancelled?: () => boolean,
   waitIfPaused?: () => Promise<void>,
   owner?: BotPoolEntry,
+  onProgress?: (p: number, botName?: string) => void,
+  priority: RateLimitPriority = 'normal',
 ): Promise<void> {
   const botPool = this._botPoolFor();
   let retries = 0;
-  for (;;) {
-    if (state.error) throw state.error;
-    if (waitIfPaused) await waitIfPaused();
-    if (state.error) throw state.error;
-    if (isCancelled && isCancelled()) throw abortUploadError();
-    let lease: BotLease | undefined;
-    try {
-      const partBytes = (partReq as { bytes?: { length?: number } } | null)?.bytes?.length;
-      lease = await acquireOwnerLane(botPool, owner, partBytes);
+  let partFloods = 0;
+  let rotateFromPrimary = false;
+  const stopHeartbeat = startProgressHeartbeat(onProgress && state.totalBytes
+    ? () => onProgress(Math.min(1, state.uploaded / (state.totalBytes as number)), state.lastBotName)
+    : null, this._progressHeartbeatMsFor());
+  try {
+    for (;;) {
+      if (state.error) throw state.error;
+      if (waitIfPaused) await waitPausedCancelable(waitIfPaused, isCancelled);
       if (state.error) throw state.error;
       if (isCancelled && isCancelled()) throw abortUploadError();
-      const sender = await botPool.senderFor(lease);
-      const tSend = Date.now();
-      const timeoutMs = Math.max(10, Number(this.tuning.partSendTimeoutMs) || PART_SEND_TIMEOUT_MS);
-      await sendPartWithTimeout(sender, partReq, timeoutMs);
-      const sendMs = Date.now() - tSend;
-      state.lastBotName = lease.bot.name;
-      botPool.reportSuccess(lease.bot.id);
-      if (sendMs >= SLOW_PART_MS) this.log(`Parte ${partLabel(partReq)} lenta: ${sendMs}ms (${lease.bot.name} [${lease.bot.id}] lane ${lease.lane.index})`);
-      if (retries > 0 || state.floods > 0) {
-        this.log(`[upload] parte=${partLabel(partReq)} concluida apos ${retries + state.floods + 1} tentativas latencia=${sendMs}ms floods=${state.floods} retries=${state.retries}`);
-      }
-      return;
-    } catch (e) {
-      const err = e as { code?: string; seconds?: number; errorMessage?: string; message?: string; isPartTimeout?: boolean };
-      const label = partLabel(partReq);
-      const attempt = retries + state.floods + 1;
-      const crus = `errorMessage=${String(err.errorMessage || '')} message=${String(err.message || '')} code=${String(err.code ?? '')}`;
-      const logResumo = () => this.log(`[upload] resumo parte=${label} tentativas=${attempt} floods=${state.floods} retries=${state.retries} ${crus}`);
-      if (err && err.code === 'ECONNABORTED') {
-        this.log(`[upload] parte=${label} tentativa ${attempt} classe=cancelado throw=cancelado ${crus}`);
-        logResumo();
-        throw e;
-      }
-      if (isCancelled && isCancelled()) {
-        this.log(`[upload] parte=${label} tentativa ${attempt} classe=cancelado throw=cancelado ${crus}`);
-        logResumo();
-        throw abortUploadError();
-      }
-      if (SESSION_REVOKED_RE.test(extractTelegramErrorText(e))) {
-        this.log(`[upload] parte=${label} tentativa ${attempt} classe=session-revoked throw=session-revoked ${crus}`);
-        logResumo();
-        throw e;
-      }
-      // A timeout only ends our wait; it cannot cancel an MTProto request already
-      // written to the socket. Its remote outcome is ambiguous, so retrying the
-      // same part can overlap the still-pending request and duplicate side effects.
-      // Fail this upload attempt and let the normal resume path reconcile it.
-      if (err.isPartTimeout) {
-        // Publish the fatal state before releasing the lane in finally. Workers
-        // already queued for a lane must observe it and avoid starting new RPCs.
-        state.error = e;
-        this.log(`[upload] parte=${label} tentativa ${attempt} classe=timeout-part-send decisao=fail-ambiguous ${crus}`);
-        logResumo();
-        throw e;
-      }
-      if (err.seconds || err.code === '420') {
-        const waitMs = computeFloodWaitMs(err.seconds);
-        const retryAfterSec = Math.ceil(waitMs / 1000);
-        state.floods++;
-        state.floodMs += waitMs;
-        const botId = lease ? lease.bot.id : 'primary';
-        const botName = lease ? lease.bot.name : 'Principal';
-        const laneIdx = lease ? lease.lane.index : '?';
-        this.log(`FLOOD na parte ${label} (${botName} [${botId}] lane ${laneIdx}): retry_after=${retryAfterSec}s`);
-        botPool.reportFlood(botId, err.seconds || 0);
-        if (state.floods >= 8) {
-          this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${retryAfterSec}s throw=teto-floods ${crus}`);
+      let lease: BotLease | undefined;
+      let releaseDirectPool = Boolean(owner);
+      const releaseCurrentLease = (): void => {
+        if (!lease) return;
+        releaseOwnerLane(botPool, lease, releaseDirectPool);
+        lease = undefined;
+      };
+      try {
+        const partBytes = (partReq as { bytes?: { length?: number } } | null)?.bytes?.length;
+        if (priority === 'high' && owner) {
+          releaseDirectPool = true;
+          lease = { bot: owner, lane: await owner.pool.acquire(partBytes, isCancelled, 'high'), pool: owner.pool };
+        } else if (priority === 'high' && !rotateFromPrimary && typeof botPool.primaryEntry === 'function') {
+          const primary = botPool.primaryEntry();
+          releaseDirectPool = true;
+          lease = { bot: primary, lane: await primary.pool.acquire(partBytes, isCancelled, 'high'), pool: primary.pool };
+        } else {
+          releaseDirectPool = Boolean(owner);
+          lease = await acquireOwnerLane(botPool, owner, partBytes, isCancelled);
+        }
+        if (state.error) throw state.error;
+        if (isCancelled && isCancelled()) throw abortUploadError();
+        const sender = await raceCancel(botPool.senderFor(lease, isCancelled), isCancelled);
+        const tSend = Date.now();
+        const timeoutMs = Math.max(10, Number(this.tuning.partSendTimeoutMs) || PART_SEND_TIMEOUT_MS);
+        await sendPartWithTimeout(sender, partReq, timeoutMs, isCancelled);
+        const sendMs = Date.now() - tSend;
+        state.lastBotName = lease.bot.name;
+        botPool.reportSuccess(lease.bot.id, lease.pool);
+        if (sendMs >= SLOW_PART_MS) this.log(`Parte ${partLabel(partReq)} lenta: ${sendMs}ms (${lease.bot.name} [${lease.bot.id}] lane ${lease.lane.index})`);
+        if (retries > 0 || partFloods > 0) {
+          this.log(`[upload] parte=${partLabel(partReq)} concluida apos ${retries + partFloods + 1} tentativas latencia=${sendMs}ms floods=${state.floods} retries=${state.retries}`);
+        }
+        return;
+      } catch (e) {
+        const err = e as { code?: string; seconds?: number; errorMessage?: string; message?: string; isPartTimeout?: boolean; isTransportTimeout?: boolean } | null;
+        const label = partLabel(partReq);
+        const attempt = retries + partFloods + 1;
+        const errText = extractTelegramErrorText(e);
+        const crus = errorLogFields(e);
+        const logResumo = () => this.log(`[upload] resumo parte=${label} tentativas=${attempt} floods=${state.floods} retries=${state.retries} ${crus}`);
+        const timeoutMs = Math.max(10, Number(this.tuning.partSendTimeoutMs) || PART_SEND_TIMEOUT_MS);
+        if (err?.code === 'ECONNABORTED') {
+          this.log(`[upload] parte=${label} tentativa ${attempt} classe=cancelado throw=cancelado ${crus}`);
           logResumo();
           throw e;
         }
-        this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${retryAfterSec}s decisao=retry backoff ${waitMs}ms ${crus}`);
-        await sleepCancelable(waitMs, isCancelled);
-        continue;
-      }
-      const connected = lease ? lease.bot.pool.isConnected() : true;
-      const isTimeout = Boolean(err.isPartTimeout);
-      const transient = isTimeout || !connected || isTransientPartError(extractTelegramErrorText(e));
-      const classe = isTimeout ? 'timeout-part-send' : transient ? 'transiente' : 'outro';
-      if (transient && ++retries < 8) {
-        if (isTimeout) {
-          const botLabel = lease ? `${lease.bot.name} (${lease.bot.id})` : 'Principal';
-          this.log(`Timeout na parte ${label} em ${botLabel}, retentando (${retries}/8)...`);
+        if (isCancelled && isCancelled()) {
+          this.log(`[upload] parte=${label} tentativa ${attempt} classe=cancelado throw=cancelado ${crus}`);
+          logResumo();
+          throw abortUploadError();
         }
-        const waitMs = computePartRetryBackoffMs(retries);
-        state.retries++;
-        this.log(`[upload] parte=${label} tentativa ${retries}/8 classe=${classe} decisao=retry backoff ${waitMs}ms ${crus}`);
-        await sleepCancelable(waitMs, isCancelled);
-        continue;
+        if (SESSION_REVOKED_RE.test(errText)) {
+          this.log(`[upload] parte=${label} tentativa ${attempt} classe=session-revoked throw=session-revoked ${crus}`);
+          logResumo();
+          throw e;
+        }
+        // A timeout only ends our wait; it cannot cancel an MTProto request already
+        // written to the socket. SaveFilePart/SaveBigFilePart are idempotent for the
+        // same fileId+part, so we invalidate the suspect sender/session, reconnect and
+        // resend the SAME part up to the retry ceiling. Visible media (SendMedia) keeps
+        // its fail-without-retry ambiguity rule in _sendMedia.
+        if (err?.isPartTimeout) {
+          const timedOutBot = lease?.bot ?? owner;
+          if (++retries < 8) {
+            const waitMs = computePartRetryBackoffMs(retries);
+            state.retries++;
+            this.log(`[upload] parte=${label} tentativa ${attempt} classe=timeout-part-send decisao=retry-recover backoff ${waitMs}ms ${crus}`);
+            releaseCurrentLease();
+            await this._recoverPartTransport(botPool, timedOutBot, isCancelled, timeoutMs, label);
+            await sleepCancelable(waitMs, isCancelled);
+            continue;
+          }
+          // Publish the fatal state before releasing the lane in finally. Workers
+          // already queued for a lane must observe it and avoid starting new RPCs.
+          state.error = e;
+          this.log(`[upload] parte=${label} tentativa ${attempt} classe=timeout-part-send decisao=fail-ambiguous ${crus}`);
+          logResumo();
+          throw e;
+        }
+        if (err?.seconds || err?.code === '420') {
+          const waitMs = computeFloodWaitMs(err.seconds);
+          const retryAfterSec = Math.ceil(waitMs / 1000);
+          partFloods++;
+          state.floods++;
+          state.floodMs += waitMs;
+          const botId = lease ? lease.bot.id : 'primary';
+          const botName = lease ? lease.bot.name : 'Principal';
+          const laneIdx = lease ? lease.lane.index : '?';
+          this.log(`FLOOD na parte ${label} (${botName} [${botId}] lane ${laneIdx}): retry_after=${retryAfterSec}s`);
+          botPool.reportFlood(botId, err.seconds || 0, lease?.pool);
+          if (state.floods >= 8) {
+            this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${retryAfterSec}s throw=teto-floods ${crus}`);
+            logResumo();
+            throw e;
+          }
+          const activePool = lease?.pool ?? lease?.bot?.pool ?? owner?.pool;
+          const gatePausedMs = typeof activePool?.pausedRemainingMs === 'function' ? activePool.pausedRemainingMs() : 0;
+          const canRotateImmediately = !owner && hasAlternateHealthyBot(botPool, botId);
+          if (canRotateImmediately && priority === 'high') rotateFromPrimary = true;
+          const retrySleepMs = canRotateImmediately ? 500 : Math.max(waitMs, Math.min(gatePausedMs, FLOOD_WAIT_MAX_MS));
+          this.log(`[upload] parte=${label} tentativa ${attempt} classe=flood retry_after=${retryAfterSec}s decisao=retry${canRotateImmediately ? '-rotate' : ''} backoff ${Math.round(retrySleepMs)}ms ${crus}`);
+          releaseCurrentLease();
+          await sleepCancelable(retrySleepMs, isCancelled);
+          continue;
+        }
+        const connected = lease ? (lease.pool ?? lease.bot.pool).isConnected() : true;
+        const transportBroken = !connected || Boolean(err?.isTransportTimeout);
+        const transient = transportBroken || isTransientPartError(errText);
+        const classe = transient ? 'transiente' : 'outro';
+        if (transient && ++retries < 8) {
+          const brokenBot = lease?.bot ?? owner;
+          const waitMs = computePartRetryBackoffMs(retries);
+          state.retries++;
+          this.log(`[upload] parte=${label} tentativa ${retries}/8 classe=${classe} decisao=retry backoff ${waitMs}ms ${crus}`);
+          releaseCurrentLease();
+          if (transportBroken) {
+            await this._recoverPartTransport(botPool, brokenBot, isCancelled, timeoutMs, label);
+          }
+          await sleepCancelable(waitMs, isCancelled);
+          continue;
+        }
+        this.log(`[upload] parte=${label} tentativa ${attempt} classe=${classe} throw=final ${crus}`);
+        logResumo();
+        throw e;
+      } finally {
+        releaseCurrentLease();
       }
-      this.log(`[upload] parte=${label} tentativa ${attempt} classe=${classe} throw=final ${crus}`);
-      logResumo();
-      throw e;
-    } finally {
-      if (lease) releaseOwnerLane(botPool, lease, Boolean(owner));
     }
+  } finally {
+    stopHeartbeat();
   }
 };
 
@@ -280,34 +511,31 @@ TelegramStorage.prototype._runUploadWorker = async function (this: TelegramStora
   const prefetched = getPrefetchMap(ctx);
   const resumeState = PART_RESUME_STATE.get(ctx);
   while (!ctx.state.error) {
-    if (ctx.waitIfPaused) await ctx.waitIfPaused();
-    if (ctx.isCancelled && ctx.isCancelled()) {
-      ctx.state.error = abortUploadError();
-      return;
-    }
-    const partIdx = ctx.state.next++;
-    if (partIdx >= ctx.partCount) return;
-    if (resumeState && resumeState.completed.has(partIdx)) {
-      ctx.state.uploaded += Math.min(ctx.partSize, ctx.size - partIdx * ctx.partSize);
-      if (ctx.onProgress) ctx.onProgress(Math.min(1, ctx.state.uploaded / ctx.size));
-      continue;
-    }
+    let partIdx = ctx.state.next;
     try {
+      if (ctx.waitIfPaused) await waitPausedCancelable(ctx.waitIfPaused, ctx.isCancelled);
+      if (ctx.isCancelled && ctx.isCancelled()) throw abortUploadError();
+      partIdx = ctx.state.next++;
+      if (partIdx >= ctx.partCount) return;
+      if (resumeState && resumeState.completed.has(partIdx)) {
+        ctx.state.uploaded += Math.min(ctx.partSize, ctx.size - partIdx * ctx.partSize);
+        if (ctx.onProgress) ctx.onProgress(Math.min(1, ctx.state.uploaded / ctx.size));
+        continue;
+      }
       const currentRead = takeSlice(this, ctx, prefetched, partIdx);
       prefetchNextSlice(this, ctx, prefetched, partIdx + 1);
       const bytes = await currentRead;
-      if (ctx.waitIfPaused) await ctx.waitIfPaused();
+      if (ctx.waitIfPaused) await waitPausedCancelable(ctx.waitIfPaused, ctx.isCancelled);
       if (ctx.isCancelled && ctx.isCancelled()) throw abortUploadError();
       const req = ctx.isLarge
         ? new Api.upload.SaveBigFilePart({ fileId: ctx.fileId, filePart: partIdx, fileTotalParts: ctx.partCount, bytes })
         : new Api.upload.SaveFilePart({ fileId: ctx.fileId, filePart: partIdx, bytes });
-      await this._sendPartWithRetry(req, ctx.state, ctx.isCancelled, ctx.waitIfPaused, ctx.owner);
+      await this._sendPartWithRetry(req, ctx.state, ctx.isCancelled, ctx.waitIfPaused, ctx.owner, ctx.onProgress, ctx.priority);
       if (resumeState && resumeState.tracker) await resumeState.tracker.markCompleted(partIdx);
       ctx.state.uploaded += bytes.length;
       if (ctx.onProgress) ctx.onProgress(Math.min(1, ctx.state.uploaded / ctx.size), ctx.state.lastBotName);
     } catch (e) {
-      const err = e as { errorMessage?: string; message?: string; code?: string };
-      this.log(`[upload] worker falhou parte=${partIdx}/${ctx.partCount} classe=erro code=${String(err.code ?? '')} errorMessage=${String(err.errorMessage || '')} message=${String(err.message || '')} arquivo=${ctx.localPath}`);
+      this.log(`[upload] worker falhou parte=${partIdx}/${ctx.partCount} classe=erro ${errorLogFields(e)} arquivo=${ctx.localPath}`);
       ctx.state.error = e;
     }
   }
@@ -323,6 +551,8 @@ TelegramStorage.prototype._uploadParts = async function (
   isCancelled?: () => boolean,
   waitIfPaused?: () => Promise<void>,
   owner?: BotPoolEntry,
+  retainPartCheckpoint = false,
+  priority: RateLimitPriority = 'normal',
 ): Promise<unknown> {
   const t0 = Date.now();
   const botPool = this._botPoolFor();
@@ -355,6 +585,10 @@ TelegramStorage.prototype._uploadParts = async function (
   let state: UploadState | null = null;
   let ctx: UploadCtx | null = null;
   let fileChanged = false;
+  const stopHeartbeat = startProgressHeartbeat(onProgress ? () => {
+    const uploaded = state ? state.uploaded : 0;
+    onProgress(Math.min(1, size > 0 ? uploaded / size : 0), state?.lastBotName ?? owner?.name);
+  } : null, this._progressHeartbeatMsFor());
 
   try {
     const initialStat = await fh.stat({ bigint: true });
@@ -368,18 +602,23 @@ TelegramStorage.prototype._uploadParts = async function (
         throw new Error('Arquivo foi alterado durante o cálculo do hash; upload cancelado.');
       }
     }
-    fileId = trackParts
+    const randomFileId = (): UploadCtx['fileId'] => readBigIntFromBuffer(generateRandomBytes(8), true, true);
+    const deterministicFileId = trackParts
       ? deriveDeterministicFileId(contentSha256, name, size, partSize, ownerId, dcId)
-      : readBigIntFromBuffer(generateRandomBytes(8), true, true);
-    completed = trackParts
-      ? await cpStore!.prepareResume({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, contentSha256, ownerId, dcId })
-      : new Set<number>();
+      : randomFileId();
+    const resume = trackParts
+      ? await cpStore!.prepareResume({ fileId: deterministicFileId.toString(), totalParts: partCount, partBytes: partSize, contentSha256, ownerId, dcId })
+      : { completedParts: new Set<number>(), rejected: false };
+    // A rejected checkpoint must never share its server-side part set: the fresh
+    // upload uses a random fileId instead of the deterministic one.
+    fileId = resume.rejected ? randomFileId() : deterministicFileId;
+    completed = resume.completedParts;
     tracker = trackParts
       ? cpStore!.createTracker({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, contentSha256, ownerId, dcId, completedParts: completed })
       : null;
 
-    state = { uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0, lastBotName: owner?.name };
-    ctx = { fh, localPath, size, partSize, partCount, fileId, isLarge, state, onProgress, isCancelled, waitIfPaused, owner };
+    state = { uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0, lastBotName: owner?.name, totalBytes: size };
+    ctx = { fh, localPath, size, partSize, partCount, fileId, isLarge, state, onProgress, isCancelled, waitIfPaused, owner, priority };
     if (tracker) PART_RESUME_STATE.set(ctx, { completed, tracker });
     await Promise.allSettled(Array.from({ length: workerCount }, () => this._runUploadWorker(ctx!)));
 
@@ -395,7 +634,8 @@ TelegramStorage.prototype._uploadParts = async function (
       });
       throw state.error;
     }
-    if (tracker) await tracker.finish();
+    if (isCancelled && isCancelled()) throw abortUploadError();
+    if (tracker) await tracker.finish(retainPartCheckpoint);
   } catch (error) {
     try {
       fileChanged = initialVersion !== '' && fileVersion(await fh.stat({ bigint: true })) !== initialVersion;
@@ -413,6 +653,7 @@ TelegramStorage.prototype._uploadParts = async function (
     }
     throw error;
   } finally {
+    stopHeartbeat();
     if (ctx) {
       PREFETCH_BUFFERS.delete(ctx);
       PART_RESUME_STATE.delete(ctx);
@@ -450,63 +691,88 @@ TelegramStorage.prototype._sendMedia = async function (
   onProgress?: (p: number, botName?: string) => void,
   randomId?: string,
   onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>,
+  priority: RateLimitPriority = 'normal',
 ): Promise<TgMessage> {
   const pool = owner ? owner.pool : this._mediaPoolFor();
   const client = owner?.client ?? this.client;
-  for (let attempt = 0; ; attempt++) {
-    if (waitIfPaused) await waitIfPaused();
-    if (isCancelled && isCancelled()) throw abortUploadError();
-    try {
-      const mediaBytes = typeof (handle as { size?: unknown })?.size === 'number' ? (handle as { size: number }).size : 0;
-      const msg = await pool.run(() => {
-        if (isCancelled && isCancelled()) throw abortUploadError();
-        return client.sendFile(peer, { file: handle, caption, forceDocument: true, workers: pool.laneCount, progressCallback: onProgress ? (p: number) => onProgress(Number(p), owner?.name) : undefined, ...(randomId ? { randomId } : {}), ...(onPublicationState ? { onPublicationState } : {}) });
-      }, mediaBytes);
-      pool.notifySuccess();
-      if (attempt > 0) this.log(`[upload:media] concluida apos ${attempt + 1} tentativas`);
-      return msg;
-    } catch (e) {
-      const err = e as { errorMessage?: string; seconds?: number; code?: string; message?: string };
-      const crus = `errorMessage=${String(err.errorMessage || '')} message=${String(err.message || '')} code=${String(err.code ?? '')}`;
-      if (isCancelled && isCancelled()) {
-        this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=cancelado throw=cancelado ${crus}`);
-        const cancelled = abortUploadError();
-        if ((err as { isMediaCommitAmbiguous?: boolean }).isMediaCommitAmbiguous) {
-          Object.assign(cancelled, { isMediaCommitAmbiguous: true });
-        }
-        throw cancelled;
+  let lastProgress = 0;
+  const reportProgress = (fraction: number): void => {
+    lastProgress = Math.max(0, Math.min(1, fraction));
+    if (onProgress) onProgress(lastProgress, owner?.name);
+  };
+  const stopHeartbeat = startProgressHeartbeat(onProgress ? () => {
+    onProgress(lastProgress, owner?.name);
+  } : null, this._progressHeartbeatMsFor());
+  try {
+    for (let attempt = 0; ; attempt++) {
+      if (waitIfPaused) await waitPausedCancelable(waitIfPaused, isCancelled);
+      if (isCancelled && isCancelled()) throw abortUploadError();
+      try {
+        const mediaBytes = typeof (handle as { size?: unknown })?.size === 'number' ? (handle as { size: number }).size : 0;
+        const msg = await pool.run(() => {
+          if (isCancelled && isCancelled()) throw abortUploadError();
+          return client.sendFile(peer, { file: handle, caption, forceDocument: true, workers: pool.laneCount, progressCallback: onProgress ? (p: number) => reportProgress(Number(p)) : undefined, ...(randomId ? { randomId } : {}), ...(onPublicationState ? { onPublicationState } : {}) });
+        }, mediaBytes, isCancelled, priority);
+        pool.notifySuccess();
+        if (attempt > 0) this.log(`[upload:media] concluida apos ${attempt + 1} tentativas`);
+        return msg;
+      } catch (e) {
+        await this._sendMediaHandleError(e, pool, isCancelled, attempt);
       }
-      const msg = extractTelegramErrorText(e);
-      if (SESSION_REVOKED_RE.test(msg)) {
-        this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=session-revoked throw=session-revoked ${crus}`);
-        throw e;
-      }
-      const isFlood = !!(err.seconds || err.code === '420');
-      if (isFlood) {
-        pool.notifyFlood(err.seconds || 0);
-        if (attempt >= 5) {
-          this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=flood throw=teto ${crus}`);
-          throw e;
-        }
-        this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=flood decisao=retry ${crus}`);
-        continue;
-      }
-      if (/TIMEOUT|ECONNRESET|closed|disconnect|socket hang up/i.test(msg)) {
-        // SendMedia may have committed the message before its response was lost.
-        // Retrying with a fresh randomId can create a duplicate visible message.
-        this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=resultado-ambiguo decisao=fail-sem-retry ${crus}`);
-        throw e;
-      }
-      if (!TRANSIENT_MEDIA_RE.test(msg) || attempt >= 5) {
-        this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=${TRANSIENT_MEDIA_RE.test(msg) ? 'transiente' : 'outro'} throw=final ${crus}`);
-        throw e;
-      }
-      const waitMs = 1000 * (attempt + 1);
-      this.log(`Envio da mídia falhou (tentativa ${attempt + 1}), repetindo em ${Math.round(waitMs / 1000)}s:`, msg || err.message);
-      this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=transiente decisao=retry backoff ${waitMs}ms ${crus}`);
-      await sleepCancelable(waitMs, isCancelled);
     }
+  } finally {
+    stopHeartbeat();
   }
+};
+
+TelegramStorage.prototype._sendMediaHandleError = async function (
+  this: TelegramStorage,
+  e: unknown,
+  pool: MediaDcConnectionPool,
+  isCancelled: (() => boolean) | undefined,
+  attempt: number,
+): Promise<void> {
+  const err = e as { errorMessage?: string; seconds?: number; code?: string; message?: string };
+  const crus = errorLogFields(e);
+  if (isCancelled && isCancelled()) {
+    this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=cancelado throw=cancelado ${crus}`);
+    const cancelled = abortUploadError();
+    if ((err as { isMediaCommitAmbiguous?: boolean }).isMediaCommitAmbiguous) {
+      Object.assign(cancelled, { isMediaCommitAmbiguous: true });
+    }
+    throw cancelled;
+  }
+  const msg = extractTelegramErrorText(e);
+  if (SESSION_REVOKED_RE.test(msg)) {
+    this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=session-revoked throw=session-revoked ${crus}`);
+    throw e;
+  }
+  const isFlood = !!(err.seconds || err.code === '420');
+  if (isFlood) {
+    pool.notifyFlood(err.seconds || 0);
+    if (attempt >= 5) {
+      this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=flood throw=teto ${crus}`);
+      throw e;
+    }
+    this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=flood decisao=retry ${crus}`);
+    return;
+  }
+  if (/TIMEOUT|ECONNRESET|ECONNABORTED|EPIPE|closed|disconnect|socket hang up/i.test(msg)) {
+    // SendMedia may have committed the message before its response was lost.
+    // Retrying with a fresh randomId can create a duplicate visible message.
+    this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=resultado-ambiguo decisao=fail-sem-retry ${crus}`);
+    const ambiguousError = e instanceof Error ? e : new Error(msg || String(e));
+    Object.assign(ambiguousError, { isMediaCommitAmbiguous: true });
+    throw ambiguousError;
+  }
+  if (!TRANSIENT_MEDIA_RE.test(msg) || attempt >= 5) {
+    this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=${TRANSIENT_MEDIA_RE.test(msg) ? 'transiente' : 'outro'} throw=final ${crus}`);
+    throw e;
+  }
+  const waitMs = 1000 * (attempt + 1);
+  this.log(`Envio da mídia falhou (tentativa ${attempt + 1}), repetindo em ${Math.round(waitMs / 1000)}s:`, msg || err.message);
+  this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=transiente decisao=retry backoff ${waitMs}ms ${crus}`);
+  await sleepCancelable(waitMs, isCancelled);
 };
 
 TelegramStorage.prototype._tryParallelUpload = async function (
@@ -519,9 +785,11 @@ TelegramStorage.prototype._tryParallelUpload = async function (
   isCancelled?: () => boolean,
   waitIfPaused?: () => Promise<void>,
   owner?: BotPoolEntry,
+  retainPartCheckpoint = false,
+  priority: RateLimitPriority = 'normal',
 ): Promise<unknown> {
   try {
-    return await this._uploadParts(localPath, size, name, onProgress, stats, isCancelled, waitIfPaused, owner);
+    return await this._uploadParts(localPath, size, name, onProgress, stats, isCancelled, waitIfPaused, owner, retainPartCheckpoint, priority);
   } catch (e) {
     const err = e as { code?: string; message?: string; isPartTimeout?: boolean };
     if (err && (err.code === 'ECONNABORTED' || err.isPartTimeout)) throw e;
@@ -548,8 +816,11 @@ TelegramStorage.prototype.uploadFile = async function (
   preferredOwnerId?: string,
   onOwnerSelected?: (ownerId: string) => Promise<void>,
   onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>,
+  publicationId?: string,
+  priority: RateLimitPriority = 'normal',
 ): Promise<{ msgId: number; size: number }> {
-  if (waitIfPaused) await waitIfPaused();
+  const waitForTransfer = waitIfPaused ?? (this._waitForConnectivity ? () => this._waitForConnectivity!(isCancelled) : undefined);
+  if (waitForTransfer) await waitPausedCancelable(waitForTransfer, isCancelled);
   if (isCancelled && isCancelled()) throw abortUploadError();
   const size = (await fs.promises.stat(localPath)).size;
   const name = displayName || path.basename(localPath);
@@ -557,8 +828,31 @@ TelegramStorage.prototype.uploadFile = async function (
   const peer = ref ? this._peerFor(ref) : this.peer;
   const stats: UploadStats = {};
   const t0 = Date.now();
-  const botPool = this._botPoolFor();
-  const owner = await botPool.acquireEntry(preferredOwnerId);
+  const journal = this._publicationJournal && publicationId ? this._publicationJournal : null;
+  let publication: PublicationRecord | null = null;
+  let botPool: BotPool;
+  let owner: BotPoolEntry;
+  if (journal && publicationId) {
+    const resolved = await resolveUploadOwnerAndPublication(
+      this, () => this._botPoolFor(), journal, publicationId, publicationPeerFingerprint(peer), preferredOwnerId, randomId, isCancelled,
+    );
+    if ('confirmedMsgId' in resolved) return { msgId: resolved.confirmedMsgId, size };
+    botPool = resolved.botPool;
+    owner = resolved.owner;
+    publication = resolved.publication;
+  } else {
+    botPool = this._botPoolFor();
+    owner = await raceCancel(botPool.acquireEntry(preferredOwnerId, isCancelled), isCancelled);
+  }
+  const effectiveRandomId = publication ? publication.randomId : randomId;
+  const journaledOnPublicationState = journal && publication
+    ? async (status: 'sending' | 'unknown' | 'confirmed', msgId?: number): Promise<void> => {
+        if (status === 'confirmed' && msgId !== undefined && publication) {
+          publication = await journal.confirm(publication, msgId);
+        }
+        if (onPublicationState) await onPublicationState(status, msgId);
+      }
+    : onPublicationState;
 
   const uploadViaOwner = async (entry: BotPoolEntry): Promise<TgMessage> => {
     if (onOwnerSelected) await onOwnerSelected(entry.id);
@@ -570,18 +864,29 @@ TelegramStorage.prototype.uploadFile = async function (
     // (quem decide é o sendFile do bot) — falha cedo só quando o próprio
     // resolve lança ou devolve nada para um peer presente (mesma rota
     // BOT_ADMIN_ERR_RE que desabilita o bot e retenta via primary).
-    const targetPeer = await resolveOwnerPeer(entry, this._botSessionManagerFor(), peer);
+    const ownerWaitTimeoutMs = Math.max(10, Number(this.tuning?.partSendTimeoutMs) || PART_SEND_TIMEOUT_MS);
+    const targetPeer = await resolveOwnerPeer(entry, this._botSessionManagerFor(), peer, isCancelled, ownerWaitTimeoutMs);
     if (!entry.isPrimary && peer && targetPeer == null) {
       throw Object.assign(new Error('CHANNEL_PRIVATE: peer do canal nao resolvido na sessao do bot'), { errorMessage: 'CHANNEL_PRIVATE' });
     }
-    const handle = await this._tryParallelUpload(localPath, size, name, onProgress, stats, isCancelled, waitIfPaused, entry);
-    if (waitIfPaused) await waitIfPaused();
+    const handle = await this._tryParallelUpload(localPath, size, name, onProgress, stats, isCancelled, waitForTransfer, entry, Boolean(journal), priority);
+    if (handle && journal && publication && this._partCheckpointStore?.shouldTrack(size)) {
+      const uploadedFileId = (handle as { id?: { toString(): string } }).id;
+      if (uploadedFileId) {
+        const dcId = Number((entry.client as { session?: { dcId?: number } } | undefined)?.session?.dcId ?? this.getDcId() ?? 0) || 0;
+        const nextCheckpoint = { fileId: uploadedFileId.toString(), ownerId: entry.id, dcId };
+        if (!samePartCheckpointRef(publication.partCheckpoint, nextCheckpoint)) {
+          publication = await journal.attachPartCheckpoint(publication, nextCheckpoint);
+        }
+      }
+    }
+    if (waitForTransfer) await waitPausedCancelable(waitForTransfer, isCancelled);
     if (isCancelled && isCancelled()) throw abortUploadError();
     if (!handle) {
       const fallbackFile = new CustomFile(name, size, localPath);
-      return this._sendMedia(targetPeer, fallbackFile, cap, isCancelled, waitIfPaused, entry, onProgress, randomId, onPublicationState);
+      return this._sendMedia(targetPeer, fallbackFile, cap, isCancelled, waitForTransfer, entry, onProgress, effectiveRandomId, journaledOnPublicationState, priority);
     }
-    return this._sendMedia(targetPeer, handle, cap, isCancelled, waitIfPaused, entry, onProgress, randomId, onPublicationState);
+    return this._sendMedia(targetPeer, handle, cap, isCancelled, waitForTransfer, entry, onProgress, effectiveRandomId, journaledOnPublicationState, priority);
   };
 
   const tMedia = Date.now();
@@ -589,14 +894,33 @@ TelegramStorage.prototype.uploadFile = async function (
   let ownerReleased = false;
   try {
     msg = await uploadViaOwner(owner);
+    if (journal && publication && publication.state !== 'confirmed') {
+      publication = await journal.confirm(publication, msg.id);
+    }
   } catch (err) {
     botPool.releaseEntry(owner);
     ownerReleased = true;
     const errText = extractTelegramErrorText(err);
-    if (owner.isPrimary || !BOT_ADMIN_ERR_RE.test(errText)) throw err;
+    if (owner.isPrimary || (err as { isMediaCommitAmbiguous?: boolean })?.isMediaCommitAmbiguous || !BOT_ADMIN_ERR_RE.test(errText)) throw err;
+    if (journal && publication) {
+      const previousCheckpoint = publication.partCheckpoint;
+      publication = await journal.changeOwner(publication, 'primary', publicationOwnerFingerprint(this, botPool.primaryEntry()));
+      if (previousCheckpoint) {
+        await this._partCheckpointStore?.remove(previousCheckpoint.fileId, previousCheckpoint.ownerId, previousCheckpoint.dcId).catch((rmError) => {
+          this.log(`[upload] limpeza do checkpoint órfão do bot falhou: ${rmError instanceof Error ? rmError.message : String(rmError)}`);
+        });
+      }
+    }
     botPool.disableBot(owner.id, errText);
     const primary = botPool.acquirePrimaryEntry();
-    try { msg = await uploadViaOwner(primary); } finally { botPool.releaseEntry(primary); }
+    try {
+      msg = await uploadViaOwner(primary);
+      if (journal && publication && publication.state !== 'confirmed') {
+        publication = await journal.confirm(publication, msg.id);
+      }
+    } finally {
+      botPool.releaseEntry(primary);
+    }
   } finally {
     if (!ownerReleased) botPool.releaseEntry(owner);
   }

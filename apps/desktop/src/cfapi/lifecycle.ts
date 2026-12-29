@@ -4,7 +4,15 @@
 // touches Electron, the sidecar process, or a real SyncRoot.
 
 import { CfApiSyncBridge, joinSyncRoot } from './sync-bridge';
-import type { LocalEvent, LocalEventKind, PlaceholderStateApi, UploadBridge, WatchFs } from './sync-bridge';
+import type {
+  LocalEvent,
+  LocalEventKind,
+  LocalIndexLookup,
+  PlaceholderStateApi,
+  UploadBaselineSink,
+  UploadBridge,
+  WatchFs,
+} from './sync-bridge';
 import { SyncStateTracker, toCfInSyncState } from './sync-state';
 import { SyncRootWatcher } from './watcher';
 import type { SyncRootWatcherFsOps } from './watcher';
@@ -33,6 +41,10 @@ export interface CfApiLifecycleConfig {
   maxConcurrent?: number;
   isPlaceholder?: (filePath: string) => Promise<boolean | null>;
   suppressed?: { isSuppressed(relPath: string): boolean };
+  /** Index lookup that keeps an already-indexed file from being re-uploaded. */
+  localIndex?: LocalIndexLookup;
+  /** Journal baseline written after every successful upload. */
+  uploadBaseline?: UploadBaselineSink;
   /** Injectable watcher I/O for deterministic lifecycle tests. */
   watcherFsOps?: SyncRootWatcherFsOps;
 }
@@ -110,6 +122,8 @@ export class CfApiLifecycle {
       now: cfg.now,
       onServiceUnavailable: (retryAfterMs) => this._scheduleServiceUnavailableBackoff(retryAfterMs),
       onUploadInProgress: () => this._scheduleFastRetry(UPLOAD_IN_PROGRESS_RETRY_MS),
+      localIndex: cfg.localIndex,
+      uploadBaseline: cfg.uploadBaseline,
     });
     this._watcher = new SyncRootWatcher({
       syncRootPath: cfg.syncRootPath,

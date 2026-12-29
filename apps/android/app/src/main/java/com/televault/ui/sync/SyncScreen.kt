@@ -1,6 +1,7 @@
 package com.televault.ui.sync
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,7 +37,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -149,78 +154,126 @@ fun SyncScreen(
                     }
                 }
             } else {
-                items(state.missing, key = { it.id }) { media ->
-                    MediaRow(media = media, onRetry = { viewModel.retryMedia(media.id) })
+                items(state.missing, key = { it.key }) { media ->
+                    MediaRow(media = media, onRetry = { viewModel.retryMedia(media) })
                 }
             }
 
             item {
-                SectionHeader(
-                    title = "LOGS RECENTES",
-                    subtitle = "Últimas entradas",
-                    trailing = {
-                        TeleVaultButton(
-                            text = "Ver logs",
-                            onClick = { onNavigate("logs") },
-                            variant = ButtonVariant.Ghost,
-                            size = com.televault.ui.components.ButtonSize.Small,
-                        )
-                    },
+                RecentLogsCard(
+                    logs = state.recentLogs,
+                    hasSession = state.hasSession,
+                    onOpenLogs = { onNavigate("logs") },
                 )
             }
-            item { RecentLogsCard(onOpenLogs = { onNavigate("logs") }) }
 
             item { Spacer(Modifier.height(8.dp)) }
         }
     }
 }
 
+/**
+ * Card "Logs recentes" colapsável (deltas §5). Colapsado: só o header
+ * (título 14sp/500 + subtítulo 12sp + chevron). Expandido: até [MAX_RECENT_LOGS]
+ * linhas em mono 11sp com timestamp, chip de nível e mensagem.
+ */
 @Composable
-private fun RecentLogsCard(onOpenLogs: () -> Unit) {
-    val recent = remember { DemoData.initialLogs().takeLast(3).reversed() }
-    SubCard(onClick = onOpenLogs) {
+private fun RecentLogsCard(logs: List<LogEntry>, hasSession: Boolean, onOpenLogs: () -> Unit) {
+    // M5: com sessão real a lista é só dos eventos reais do ciclo; DemoData
+    // fica restrito ao modo demo (sem sessão), nunca fingindo log de produção.
+    val all = remember(logs, hasSession) {
+        if (hasSession) logs.reversed() else DemoData.initialLogs().reversed()
+    }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val visible = visibleRecentLogs(all, expanded)
+    SubCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (recent.isEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Logs recentes",
+                        style = TeleVaultTypography.TitleSmall,
+                        color = TeleVaultColors.OnBackground,
+                    )
+                    Text(
+                        "${all.size} eventos da última sincronização",
+                        style = TeleVaultTypography.BodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Recolher logs recentes" else "Expandir logs recentes",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            if (expanded && visible.isEmpty()) {
                 Text(
                     "Nenhuma entrada recente.",
                     style = TeleVaultTypography.BodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            recent.forEach { entry ->
+            visible.forEach { entry ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(TeleVaultShapes.Full)
-                            .background(entry.level.toneColor()),
+                    Text(
+                        com.televault.ui.components.formatTime(entry.timestamp),
+                        style = TeleVaultTypography.MonoSmall,
+                        color = TeleVaultColors.Success,
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            entry.message,
-                            style = TeleVaultTypography.BodyMedium,
-                            maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            com.televault.ui.components.formatTime(entry.timestamp) + " • " + entry.tag,
-                            style = TeleVaultTypography.MonoSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(
-                        Icons.Default.ChevronRight,
-                        contentDescription = "Abrir logs",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                    StatusChip(
+                        text = entry.level.tag(),
+                        tone = when (entry.level) {
+                            LogLevel.Ok -> Tone.Success
+                            LogLevel.Info -> Tone.Primary
+                            LogLevel.Warn -> Tone.Warning
+                            LogLevel.Error -> Tone.Error
+                        },
+                    )
+                    Text(
+                        entry.message,
+                        style = TeleVaultTypography.MonoSmall,
+                        color = entry.level.toneColor(),
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
+            if (expanded) {
+                TeleVaultButton(
+                    text = "Ver logs",
+                    onClick = onOpenLogs,
+                    variant = ButtonVariant.Ghost,
+                    size = com.televault.ui.components.ButtonSize.Small,
+                )
+            }
         }
     }
+}
+
+private const val MAX_RECENT_LOGS = 5
+
+/** Regra do card colapsável: fechado = vazio; aberto = até 5 linhas. */
+internal fun visibleRecentLogs(entries: List<LogEntry>, expanded: Boolean): List<LogEntry> =
+    if (!expanded) emptyList() else entries.take(MAX_RECENT_LOGS)
+
+private fun LogLevel.tag(): String = when (this) {
+    LogLevel.Ok -> "OK"
+    LogLevel.Info -> "INFO"
+    LogLevel.Warn -> "WARN"
+    LogLevel.Error -> "ERR"
 }
 
 private fun LogLevel.toneColor(): androidx.compose.ui.graphics.Color = when (this) {
@@ -240,7 +293,8 @@ private fun SyncHero(state: SyncViewModel.State, viewModel: SyncViewModel) {
         ) {
             ProgressRing(
                 progress = state.progress,
-                size = 132.dp,
+                // Hero: anel 120dp, stroke 10dp (deltas §5).
+                size = 120.dp,
                 stroke = 10.dp,
                 color = when (state.status) {
                     SyncStatus.Error -> TeleVaultColors.Error
@@ -265,22 +319,33 @@ private fun SyncHero(state: SyncViewModel.State, viewModel: SyncViewModel) {
                     else -> StatusChip("Aguardando", Tone.Neutral)
                 }
                 if (state.verifying) StatusChip("Verificando", Tone.Info)
+                if (state.truncated) StatusChip("Parcial", Tone.Warning)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val running = state.status == SyncStatus.Syncing || state.status == SyncStatus.Paused
                 TeleVaultButton(
-                    text = if (state.status == SyncStatus.Syncing) "Pausar" else "Sincronizar agora",
-                    onClick = if (state.status == SyncStatus.Syncing) viewModel::pauseOrResume else viewModel::syncNow,
+                    text = when (state.status) {
+                        SyncStatus.Syncing -> "Pausar"
+                        SyncStatus.Paused -> "Retomar"
+                        else -> "Sincronizar agora"
+                    },
+                    onClick = if (running) viewModel::pauseOrResume else viewModel::syncNow,
                     leadingIcon = if (state.status == SyncStatus.Syncing) Icons.Default.Pause else Icons.Default.PlayArrow,
                     modifier = Modifier.weight(1f),
                 )
-                if (state.status == SyncStatus.Paused) {
+                if (running) {
                     TeleVaultButton(
-                        text = "Retomar",
-                        onClick = viewModel::pauseOrResume,
+                        text = "Cancelar",
+                        onClick = viewModel::cancelSync,
                         variant = ButtonVariant.Outline,
-                        leadingIcon = Icons.Default.PlayArrow,
                         modifier = Modifier.weight(1f),
                     )
+                }
+            }
+            state.error?.let { message ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = TeleVaultColors.Error, modifier = Modifier.size(16.dp))
+                    Text(message, style = TeleVaultTypography.BodySmall, color = TeleVaultColors.Error)
                 }
             }
             TeleVaultDivider()

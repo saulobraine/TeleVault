@@ -1,4 +1,10 @@
 'use strict';
+import {
+  abortUploadError,
+  isCancelledNow,
+  onCancelled,
+  type CancellationCheck,
+} from './cancel';
 
 export interface ByteTokenBucketOptions {
   limitKibPerSec?: number;
@@ -72,8 +78,9 @@ export class ByteTokenBucket {
   }
 
   /** Consumes `bytes` from the bucket in O(1), sleeping if the bucket is in debt. */
-  async consume(bytes: number): Promise<void> {
+  async consume(bytes: number, isCancelled?: CancellationCheck): Promise<void> {
     if (!Number.isFinite(bytes) || bytes <= 0 || this._bytesPerSec <= 0) return;
+    if (isCancelledNow(isCancelled)) throw abortUploadError();
 
     this._refill();
     this._tokens -= bytes;
@@ -83,7 +90,12 @@ export class ByteTokenBucket {
     const waitMs = Math.ceil((deficit / this._bytesPerSec) * 1000);
     if (waitMs <= 0) return;
 
-    await this._sleepInterruptible(waitMs);
+    try {
+      await this._sleepInterruptible(waitMs, isCancelled);
+    } catch (error) {
+      this._tokens = Math.min(this._burstBytes, this._tokens + bytes);
+      throw error;
+    }
   }
 
   private _computeBurstBytes(bytesPerSec: number): number {
@@ -107,7 +119,7 @@ export class ByteTokenBucket {
     this._wakeWaiters.clear();
   }
 
-  private async _sleepInterruptible(ms: number): Promise<void> {
+  private async _sleepInterruptible(ms: number, isCancelled?: CancellationCheck): Promise<void> {
     let woken = false;
     let wakeFn: (() => void) | null = null;
     const wakePromise = new Promise<void>((resolve) => {
@@ -128,9 +140,23 @@ export class ByteTokenBucket {
           }, ms);
         });
 
+    let disposeCancel = (): void => {};
+    let cancelPromise: Promise<void> | null = null;
+    if (typeof isCancelled === 'function') {
+      cancelPromise = new Promise<void>((_resolve, reject) => {
+        disposeCancel = onCancelled(isCancelled, () => reject(abortUploadError()));
+      });
+      cancelPromise.catch(() => {});
+      if (isCancelledNow(isCancelled)) disposeCancel();
+    }
+
     try {
-      await Promise.race([sleepPromise, wakePromise]);
+      if (isCancelledNow(isCancelled)) throw abortUploadError();
+      const racers: Array<Promise<unknown>> = [sleepPromise, wakePromise];
+      if (cancelPromise) racers.push(cancelPromise);
+      await Promise.race(racers);
     } finally {
+      disposeCancel();
       if (timer !== null) {
         clearTimeout(timer);
         timer = null;

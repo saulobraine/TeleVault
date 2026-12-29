@@ -136,7 +136,8 @@ fn main() {
             Ok(InboundMessage::Empty) => continue,
             Ok(InboundMessage::RpcReply { request_id, payload }) => {
                 if !rpc.resolve_reply(request_id, payload) {
-                    eprintln!("unmatched RPC reply for reqId={request_id}");
+                    let detail = rpc.describe_unmatched_reply(request_id);
+                    eprintln!("unmatched RPC reply for reqId={request_id}{detail}");
                 }
             }
             Ok(InboundMessage::Command(cmd)) => {

@@ -1,0 +1,2182 @@
+{
+  "screen": "drive-sync-dialog",
+  "totalControls": 20,
+  "byRole": {
+    "primaria": 1,
+    "secundaria": 15,
+    "terciaria": 4,
+    "destrutiva": 0
+  },
+  "summary": {
+    "specificationStatus": {
+      "confirmed": 20,
+      "partial": 0,
+      "inferred": 0,
+      "unknown": 0,
+      "conflict": 0
+    },
+    "testCasesAutomationStatus": {
+      "ready": 19,
+      "blocked": 0,
+      "manual": 1,
+      "not-applicable": 0
+    },
+    "totalTestCases": 20
+  },
+  "controls": [
+    {
+      "id": "button-1",
+      "label": "Fechar diálogo",
+      "tipo": "ícone",
+      "papel": "terciária",
+      "acao": "Acionar Fechar diálogo",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Fechar diálogo de sincronização e restaurar foco no elemento abridor",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Fechar diálogo de sincronização e restaurar foco no elemento abridor",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Fechar diálogo'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Fechar diálogo",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-1",
+          "recommendedAssertions": [
+            "Elemento 'button-1' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (ícone, papel=terciária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_closeDriveSyncDialog)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_closeDriveSyncDialog",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-button-1",
+          "title": "Fechar diálogo — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Fechar diálogo'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Fechar diálogo de sincronização e restaurar foco no elemento abridor",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-1' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ref-a-local",
+      "label": "Local → nuvem",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Local → nuvem",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar direção de sincronização e invalidar prévia anterior",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Selecionar direção de sincronização e invalidar prévia anterior",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Local → nuvem'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Local → nuvem",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "ref-a-local",
+          "recommendedAssertions": [
+            "Elemento 'ref-a-local' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_onDriveSyncOptionsChanged)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_onDriveSyncOptionsChanged",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-ref-a-local",
+          "title": "Local → nuvem — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Local → nuvem'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Selecionar direção de sincronização e invalidar prévia anterior",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'ref-a-local' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ref-a-cloud",
+      "label": "Nuvem → local",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Nuvem → local",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar direção de sincronização e invalidar prévia anterior",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Selecionar direção de sincronização e invalidar prévia anterior",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Nuvem → local'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Nuvem → local",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "ref-a-cloud",
+          "recommendedAssertions": [
+            "Elemento 'ref-a-cloud' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_onDriveSyncOptionsChanged)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_onDriveSyncOptionsChanged",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-ref-a-cloud",
+          "title": "Nuvem → local — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Nuvem → local'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Selecionar direção de sincronização e invalidar prévia anterior",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'ref-a-cloud' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ref-a-hydrate",
+      "label": "Baixar arquivos online-only e mantê-los offline (usa espaço local)",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Baixar arquivos online-only e mantê-los offline (usa espaço local)",
+      "estado": "oculto",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Elemento presente no DOM em estado oculto/condicional",
+      "functionalSpec": {
+        "purpose": "Ativar hidratação offline durante sincronização Nuvem → local",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Ativar hidratação offline durante sincronização Nuvem → local",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Baixar arquivos online-only e mantê-los offline (usa espaço local)'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Baixar arquivos online-only e mantê-los offline (usa espaço local)",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "ref-a-hydrate",
+          "recommendedAssertions": [
+            "Elemento 'ref-a-hydrate' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=oculto)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_onDriveSyncOptionsChanged)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_onDriveSyncOptionsChanged",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-ref-a-hydrate",
+          "title": "Baixar arquivos online-only e mantê-los offline (usa espaço local) — validar visibilidade condicional",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Baixar arquivos online-only e mantê-los offline (usa espaço local)'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Ativar hidratação offline durante sincronização Nuvem → local",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'ref-a-hydrate' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "manual",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-2",
+      "label": "Analisar alterações",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Analisar alterações",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Gerar prévia de alterações (dry-run) antes de iniciar sincronização",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Gerar prévia de alterações (dry-run) antes de iniciar sincronização",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Analisar alterações'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'previewDriveSync' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Analisar alterações",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-2",
+          "recommendedAssertions": [
+            "Elemento 'button-2' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.previewDriveSync"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_previewDriveSync) + IPC 'previewDriveSync'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_previewDriveSync",
+        "ipcChannel": "previewDriveSync"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-button-2",
+          "title": "Analisar alterações — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Analisar alterações'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Gerar prévia de alterações (dry-run) antes de iniciar sincronização",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-2' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-3",
+      "label": "Fechar diálogo",
+      "tipo": "ícone",
+      "papel": "terciária",
+      "acao": "Acionar Fechar diálogo",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Fechar diálogo de sincronização e restaurar foco no elemento abridor",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Fechar diálogo de sincronização e restaurar foco no elemento abridor",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Fechar diálogo'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Fechar diálogo",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-3",
+          "recommendedAssertions": [
+            "Elemento 'button-3' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (ícone, papel=terciária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_closeDriveSyncDialog)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_closeDriveSyncDialog",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-button-3",
+          "title": "Fechar diálogo — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Fechar diálogo'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Fechar diálogo de sincronização e restaurar foco no elemento abridor",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-3' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ref-b-local",
+      "label": "Local → nuvem",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Local → nuvem",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar direção de sincronização e invalidar prévia anterior",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Selecionar direção de sincronização e invalidar prévia anterior",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Local → nuvem'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Local → nuvem",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "ref-b-local",
+          "recommendedAssertions": [
+            "Elemento 'ref-b-local' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_onDriveSyncOptionsChanged)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_onDriveSyncOptionsChanged",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-ref-b-local",
+          "title": "Local → nuvem — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Local → nuvem'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Selecionar direção de sincronização e invalidar prévia anterior",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'ref-b-local' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ref-b-cloud",
+      "label": "Nuvem → local",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Nuvem → local",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar direção de sincronização e invalidar prévia anterior",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Selecionar direção de sincronização e invalidar prévia anterior",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Nuvem → local'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Nuvem → local",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "ref-b-cloud",
+          "recommendedAssertions": [
+            "Elemento 'ref-b-cloud' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_onDriveSyncOptionsChanged)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_onDriveSyncOptionsChanged",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-ref-b-cloud",
+          "title": "Nuvem → local — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Nuvem → local'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Selecionar direção de sincronização e invalidar prévia anterior",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'ref-b-cloud' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-4",
+      "label": "Analisar alterações",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Analisar alterações",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Gerar prévia de alterações (dry-run) antes de iniciar sincronização",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Gerar prévia de alterações (dry-run) antes de iniciar sincronização",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Analisar alterações'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'previewDriveSync' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Analisar alterações",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-4",
+          "recommendedAssertions": [
+            "Elemento 'button-4' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.previewDriveSync"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_previewDriveSync) + IPC 'previewDriveSync'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_previewDriveSync",
+        "ipcChannel": "previewDriveSync"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-button-4",
+          "title": "Analisar alterações — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Analisar alterações'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Gerar prévia de alterações (dry-run) antes de iniciar sincronização",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-4' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "summary-5",
+      "label": "Ver itens e motivos",
+      "tipo": "menu",
+      "papel": "terciária",
+      "acao": "Acionar Ver itens e motivos",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Expandir/recolher lista detalhada de itens e motivos da prévia",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Expandir/recolher lista detalhada de itens e motivos da prévia",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Ver itens e motivos'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Ver itens e motivos",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "summary-5",
+          "recommendedAssertions": [
+            "Elemento 'summary-5' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (menu, papel=terciária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_renderDriveSyncPreview)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_renderDriveSyncPreview",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-summary-5",
+          "title": "Ver itens e motivos — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Ver itens e motivos'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Expandir/recolher lista detalhada de itens e motivos da prévia",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'summary-5' presente no DOM com papel 'terciária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-6",
+      "label": "Incluir pasta documentos na sincronização",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Incluir pasta documentos na sincronização",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Incluir ou excluir pasta/arquivo específico na árvore seletiva da prévia",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Incluir ou excluir pasta/arquivo específico na árvore seletiva da prévia",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Incluir pasta documentos na sincronização'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Incluir pasta documentos na sincronização",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-6",
+          "recommendedAssertions": [
+            "Elemento 'input-6' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_driveSyncExcludedSet)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_driveSyncExcludedSet",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-input-6",
+          "title": "Incluir pasta documentos na sincronização — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Incluir pasta documentos na sincronização'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Incluir ou excluir pasta/arquivo específico na árvore seletiva da prévia",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-6' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-7",
+      "label": "Incluir documentos/relatorio.pdf na sincronização",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Incluir documentos/relatorio.pdf na sincronização",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Incluir ou excluir pasta/arquivo específico na árvore seletiva da prévia",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Incluir ou excluir pasta/arquivo específico na árvore seletiva da prévia",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Incluir documentos/relatorio.pdf na sincronização'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Incluir documentos/relatorio.pdf na sincronização",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-7",
+          "recommendedAssertions": [
+            "Elemento 'input-7' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_driveSyncExcludedSet)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_driveSyncExcludedSet",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-input-7",
+          "title": "Incluir documentos/relatorio.pdf na sincronização — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Incluir documentos/relatorio.pdf na sincronização'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Incluir ou excluir pasta/arquivo específico na árvore seletiva da prévia",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-7' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input-8",
+      "label": "Incluir documentos/notas.txt na sincronização",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Incluir documentos/notas.txt na sincronização",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Incluir ou excluir pasta/arquivo específico na árvore seletiva da prévia",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Incluir ou excluir pasta/arquivo específico na árvore seletiva da prévia",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Incluir documentos/notas.txt na sincronização'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Incluir documentos/notas.txt na sincronização",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "input-8",
+          "recommendedAssertions": [
+            "Elemento 'input-8' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_driveSyncExcludedSet)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_driveSyncExcludedSet",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-input-8",
+          "title": "Incluir documentos/notas.txt na sincronização — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Incluir documentos/notas.txt na sincronização'",
+            "Alterar valor/seleção do campo"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Incluir ou excluir pasta/arquivo específico na árvore seletiva da prévia",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'input-8' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-9",
+      "label": "Enviar 42 item(ns)",
+      "tipo": "botão",
+      "papel": "primária",
+      "acao": "Acionar Enviar 42 item(ns)",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": "Feedback visual / toast de status após conclusão",
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Iniciar job de sincronização com os itens selecionados da prévia",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Iniciar job de sincronização com os itens selecionados da prévia",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Enviar 42 item(ns)'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "toast",
+          "success": "Feedback visual / toast de status após conclusão",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": "Estado ocupado/desabilitado durante IPC"
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'startDriveSyncJob' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Enviar 42 item(ns)",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-9",
+          "recommendedAssertions": [
+            "Elemento 'button-9' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.startDriveSyncJob"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=primária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_startDriveSyncJob) + IPC 'startDriveSyncJob'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_startDriveSyncJob",
+        "ipcChannel": "startDriveSyncJob"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-button-9",
+          "title": "Enviar 42 item(ns) — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "high",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Enviar 42 item(ns)'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Iniciar job de sincronização com os itens selecionados da prévia",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-9' presente no DOM com papel 'primária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-10",
+      "label": "Fechar diálogo",
+      "tipo": "ícone",
+      "papel": "terciária",
+      "acao": "Acionar Fechar diálogo",
+      "estado": "desabilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Fechar diálogo bloqueado enquanto sincronização está em andamento",
+        "preconditions": [
+          "Estado bloqueado ou operação em andamento"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Fechar diálogo bloqueado enquanto sincronização está em andamento",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Fechar diálogo",
+          "keyboardAccessible": false,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-10",
+          "recommendedAssertions": [
+            "Elemento 'button-10' presente no DOM com papel 'terciária'",
+            "disabled === true"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (ícone, papel=terciária, estado=desabilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_closeDriveSyncDialog)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_closeDriveSyncDialog",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-button-10",
+          "title": "Fechar diálogo — validar estado desabilitado",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Estado de bloqueio/execução ativo mantendo controle desabilitado"
+          ],
+          "steps": [
+            "Renderizar estado 'drive-sync-dialog'",
+            "Localizar controle 'Fechar diálogo'",
+            "Verificar atributo disabled/aria-disabled e tentar acionar"
+          ],
+          "expectedResults": [
+            "Controle permanece não-interativo e nenhuma mutação/IPC é disparada"
+          ],
+          "assertions": [
+            "Elemento 'button-10' presente no DOM com papel 'terciária'",
+            "disabled === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ref-c-local",
+      "label": "Local → nuvem",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Local → nuvem",
+      "estado": "desabilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar direção de sincronização e invalidar prévia anterior",
+        "preconditions": [
+          "Estado bloqueado ou operação em andamento"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Selecionar direção de sincronização e invalidar prévia anterior",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Local → nuvem",
+          "keyboardAccessible": false,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "ref-c-local",
+          "recommendedAssertions": [
+            "Elemento 'ref-c-local' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=desabilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_onDriveSyncOptionsChanged)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_onDriveSyncOptionsChanged",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-ref-c-local",
+          "title": "Local → nuvem — validar estado desabilitado",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Estado de bloqueio/execução ativo mantendo controle desabilitado"
+          ],
+          "steps": [
+            "Renderizar estado 'drive-sync-dialog'",
+            "Localizar controle 'Local → nuvem'",
+            "Verificar atributo disabled/aria-disabled e tentar acionar"
+          ],
+          "expectedResults": [
+            "Controle permanece não-interativo e nenhuma mutação/IPC é disparada"
+          ],
+          "assertions": [
+            "Elemento 'ref-c-local' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ref-c-cloud",
+      "label": "Nuvem → local",
+      "tipo": "input",
+      "papel": "secundária",
+      "acao": "Inserir/selecionar Nuvem → local",
+      "estado": "desabilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Selecionar direção de sincronização e invalidar prévia anterior",
+        "preconditions": [
+          "Estado bloqueado ou operação em andamento"
+        ],
+        "trigger": {
+          "event": "change",
+          "keyboard": "Space / Tab",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Selecionar direção de sincronização e invalidar prévia anterior",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "input",
+          "accessibleName": "Nuvem → local",
+          "keyboardAccessible": false,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "ref-c-cloud",
+          "recommendedAssertions": [
+            "Elemento 'ref-c-cloud' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "requiredMocks": [],
+          "requiresIntegration": false
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (input, papel=secundária, estado=desabilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_onDriveSyncOptionsChanged)"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_onDriveSyncOptionsChanged",
+        "ipcChannel": null
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-ref-c-cloud",
+          "title": "Nuvem → local — validar estado desabilitado",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Estado de bloqueio/execução ativo mantendo controle desabilitado"
+          ],
+          "steps": [
+            "Renderizar estado 'drive-sync-dialog'",
+            "Localizar controle 'Nuvem → local'",
+            "Verificar atributo disabled/aria-disabled e tentar acionar"
+          ],
+          "expectedResults": [
+            "Controle permanece não-interativo e nenhuma mutação/IPC é disparada"
+          ],
+          "assertions": [
+            "Elemento 'ref-c-cloud' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-11",
+      "label": "Analisar alterações",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Analisar alterações",
+      "estado": "desabilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Gerar prévia de alterações (dry-run) antes de iniciar sincronização",
+        "preconditions": [
+          "Estado bloqueado ou operação em andamento"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Gerar prévia de alterações (dry-run) antes de iniciar sincronização",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'previewDriveSync' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Analisar alterações",
+          "keyboardAccessible": false,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-11",
+          "recommendedAssertions": [
+            "Elemento 'button-11' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "requiredMocks": [
+            "window.teledrive.previewDriveSync"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=desabilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_previewDriveSync) + IPC 'previewDriveSync'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_previewDriveSync",
+        "ipcChannel": "previewDriveSync"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-button-11",
+          "title": "Analisar alterações — validar estado desabilitado",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Estado de bloqueio/execução ativo mantendo controle desabilitado"
+          ],
+          "steps": [
+            "Renderizar estado 'drive-sync-dialog'",
+            "Localizar controle 'Analisar alterações'",
+            "Verificar atributo disabled/aria-disabled e tentar acionar"
+          ],
+          "expectedResults": [
+            "Controle permanece não-interativo e nenhuma mutação/IPC é disparada"
+          ],
+          "assertions": [
+            "Elemento 'button-11' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-12",
+      "label": "Cancelar",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Cancelar",
+      "estado": "habilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Solicitar cancelamento cooperativo do job de sincronização ativo",
+        "preconditions": [
+          "Superfície ativa no desktop TeleVault"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Solicitar cancelamento cooperativo do job de sincronização ativo",
+        "stateChanges": [
+          "Atualiza estado local/IPC referente a 'Cancelar'"
+        ],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'cancelDriveSyncJob' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Cancelar",
+          "keyboardAccessible": true,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-12",
+          "recommendedAssertions": [
+            "Elemento 'button-12' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "requiredMocks": [
+            "window.teledrive.cancelDriveSyncJob"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=habilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_cancelDriveSyncJob) + IPC 'cancelDriveSyncJob'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_cancelDriveSyncJob",
+        "ipcChannel": "cancelDriveSyncJob"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-button-12",
+          "title": "Cancelar — validar acionamento e feedback",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Sessão autenticada e cofre desbloqueado quando aplicável"
+          ],
+          "steps": [
+            "Localizar controle 'Cancelar'",
+            "Acionar controle via clique ou teclado"
+          ],
+          "expectedResults": [
+            "Ação esperada executada: Solicitar cancelamento cooperativo do job de sincronização ativo",
+            "Atualiza estado/UI sem erros"
+          ],
+          "assertions": [
+            "Elemento 'button-12' presente no DOM com papel 'secundária'",
+            "Handler ou mudança de estado correspondente observado"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-13",
+      "label": "Cancelando…",
+      "tipo": "botão",
+      "papel": "secundária",
+      "acao": "Acionar Cancelando…",
+      "estado": "desabilitado",
+      "confirmacao": null,
+      "toast": null,
+      "atalho": null,
+      "observacoes": "Controle interativo extraído do DOM do protótipo",
+      "functionalSpec": {
+        "purpose": "Estado visual de cancelamento em curso (botão desabilitado)",
+        "preconditions": [
+          "Estado bloqueado ou operação em andamento"
+        ],
+        "trigger": {
+          "event": "click",
+          "keyboard": "Enter / Space",
+          "mouse": "click"
+        },
+        "expectedBehavior": "Estado visual de cancelamento em curso (botão desabilitado)",
+        "stateChanges": [],
+        "navigation": null,
+        "feedback": {
+          "type": "inline",
+          "success": "Estado atualizado na interface",
+          "error": "Banner inline ou toast de erro sem perda de dados",
+          "loading": null
+        },
+        "confirmation": {
+          "required": false,
+          "message": null,
+          "confirmAction": null,
+          "cancelAction": null
+        },
+        "sideEffects": [
+          "Invoca IPC 'cancelDriveSyncJob' via PreloadBridge"
+        ],
+        "failureScenarios": [
+          "IPC rejeitado ou timeout de rede MTProto; UI restaura estado anterior e exibe erro"
+        ],
+        "accessibility": {
+          "role": "button",
+          "accessibleName": "Cancelando…",
+          "keyboardAccessible": false,
+          "focusBehavior": "Foco visível via :focus-visible; diálogo restaura foco ao abridor ao fechar"
+        },
+        "testability": {
+          "automationId": "button-13",
+          "recommendedAssertions": [
+            "Elemento 'button-13' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "requiredMocks": [
+            "window.teledrive.cancelDriveSyncJob"
+          ],
+          "requiresIntegration": true
+        }
+      },
+      "specificationStatus": "confirmed",
+      "evidence": [
+        {
+          "source": "apps/desktop/prototypes/drive-sync-dialog/index.html",
+          "type": "PROTOTYPE",
+          "description": "Controle extraído do DOM do protótipo (botão, papel=secundária, estado=desabilitado)"
+        },
+        {
+          "source": "apps/desktop/renderer/modules/files-view.ts",
+          "type": "PRODUCTION",
+          "description": "Contrato verificado em files-view.ts (_cancelDriveSyncJob) + IPC 'cancelDriveSyncJob'"
+        }
+      ],
+      "ambiguities": [],
+      "productionMapping": {
+        "module": "files-view.ts",
+        "method": "_cancelDriveSyncJob",
+        "ipcChannel": "cancelDriveSyncJob"
+      },
+      "testCases": [
+        {
+          "id": "TC-drive-sync-dialog-button-13",
+          "title": "Cancelando… — validar estado desabilitado",
+          "type": "functional",
+          "priority": "medium",
+          "preconditions": [
+            "Tela/superfície 'drive-sync-dialog' carregada",
+            "Estado de bloqueio/execução ativo mantendo controle desabilitado"
+          ],
+          "steps": [
+            "Renderizar estado 'drive-sync-dialog'",
+            "Localizar controle 'Cancelando…'",
+            "Verificar atributo disabled/aria-disabled e tentar acionar"
+          ],
+          "expectedResults": [
+            "Controle permanece não-interativo e nenhuma mutação/IPC é disparada"
+          ],
+          "assertions": [
+            "Elemento 'button-13' presente no DOM com papel 'secundária'",
+            "disabled === true"
+          ],
+          "automationStatus": "ready",
+          "evidence": [
+            "apps/desktop/prototypes/drive-sync-dialog/index.html",
+            "apps/desktop/renderer/modules/files-view.ts"
+          ]
+        }
+      ]
+    }
+  ]
+}

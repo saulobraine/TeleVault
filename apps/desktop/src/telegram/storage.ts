@@ -39,6 +39,19 @@ import type {
 import { bigIntOf, CHANNEL_TITLE, CHANNEL_MARK, CHANNEL_MISSING_RE, FOLDER_CHANNEL_MARK, SESSION_REVOKED_RE } from './protocol';
 import { ensureNoAutoDelete } from './channel-ttl';
 import { UploadPartCheckpointStore } from './upload-part-checkpoint';
+import type { PartCheckpointKeyProvider } from './part-checkpoint-key';
+import { UploadPublicationJournal } from './upload-publication-journal';
+
+function mediaPresenceById(messages: readonly unknown[] | null | undefined): Map<string, boolean> {
+  const present = new Map<string, boolean>();
+  for (const message of messages || []) present.set(String((message as { id?: unknown })?.id), messageHasLiveMedia(message));
+  return present;
+}
+
+function messageHasLiveMedia(message: unknown): boolean {
+  const entry = message as { media?: unknown } | null | undefined;
+  return Boolean(entry?.media) && !(message instanceof Api.MessageEmpty);
+}
 
 async function getProfilePhotoDataUrl(client: TgClient): Promise<string | null> {
   if (typeof client.downloadProfilePhoto !== 'function') return null;
@@ -69,12 +82,14 @@ export class TelegramStorage {
   tuning: Tuning;
   onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
   _partCheckpointStore: UploadPartCheckpointStore | null;
+  _partCheckpointKeyProvider: import('./part-checkpoint-key').PartCheckpointKeyProvider | null;
+  _publicationJournal: UploadPublicationJournal | null;
   _botTokens?: string[];
   _bots?: Array<{ id: string; name: string; token: string }>;
   _botPool?: BotPool | null;
   _botSessionManager?: BotSessionManager | null;
 
-  constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, onAutoDeleteWarning }: TelegramStorageOptions) {
+  constructor({ apiId, apiHash, session, log, cacheDir, partCheckpointDir, partCheckpointKeyProvider, publicationJournalDir, onAutoDeleteWarning }: TelegramStorageOptions) {
     this.apiId = Number(apiId);
     this.apiHash = String(apiHash);
     this.log = log || (() => {});
@@ -107,12 +122,33 @@ export class TelegramStorage {
     this._mediaPool = null;
     this.tuning = DEFAULT_TUNING;
     this.onAutoDeleteWarning = onAutoDeleteWarning;
-    this._partCheckpointStore = partCheckpointDir ? new UploadPartCheckpointStore(partCheckpointDir) : null;
+    this._partCheckpointKeyProvider = null;
+    this._partCheckpointStore = null;
+    this.configurePartCheckpoint(partCheckpointDir ?? null, partCheckpointKeyProvider ?? null);
+    this._publicationJournal = publicationJournalDir ? new UploadPublicationJournal(publicationJournalDir) : null;
     this._instrumentRpc();
   }
 
   getDcId(): number | null {
     return this.client?.session?.dcId || null;
+  }
+
+  /** Lists confirmed publication IDs for conservative WebDAV checkpoint reconciliation. */
+  async listConfirmedPublications(): Promise<Array<{ operationId: string; msgId: number }>> {
+    const records = await this._publicationJournal?.listConfirmed() ?? [];
+    return records.flatMap((record) => record.msgId ? [{ operationId: record.operationId, msgId: record.msgId }] : []);
+  }
+
+  /** Reclaims abandoned atomic-write temp files without age-pruning recoverable records. */
+  async cleanupPersistenceArtifacts(): Promise<{ publicationTemps: number; partCheckpointTemps: number }> {
+    const [publicationTemps, partCheckpointTemps] = await Promise.all([
+      this._publicationJournal?.cleanupStaleTemporaryFiles() ?? 0,
+      this._partCheckpointStore?.cleanupStaleTemporaryFiles() ?? 0,
+    ]);
+    if (publicationTemps || partCheckpointTemps) {
+      this.log(`[storage:cleanup] temporários órfãos removidos publication=${publicationTemps} parts=${partCheckpointTemps}`);
+    }
+    return { publicationTemps, partCheckpointTemps };
   }
 
   /** Selectively invalidates a cached DC authKey in the active PersistentDcSession. */
@@ -150,9 +186,22 @@ export class TelegramStorage {
     void this._botSessionManager?.disposeAll();
   }
 
-  /** Configures the directory for intra-message upload part checkpoints (>= 10 MiB). */
-  setPartCheckpointDir(dir: string | null): void {
-    this._partCheckpointStore = dir ? new UploadPartCheckpointStore(dir) : null;
+  /**
+   * Configures the authenticated intra-message part checkpoint (>= 10 MiB).
+   * Directory and key provider always travel together: with either missing the
+   * feature is disabled, never half-wired.
+   */
+  configurePartCheckpoint(dir: string | null, keyProvider: PartCheckpointKeyProvider | null): void {
+    if (!dir || !keyProvider) {
+      this._partCheckpointKeyProvider = null;
+      this._partCheckpointStore = null;
+      return;
+    }
+    this._partCheckpointKeyProvider = keyProvider;
+    this._partCheckpointStore = new UploadPartCheckpointStore(dir, {
+      keyProvider,
+      log: (line) => this.log(line),
+    });
   }
 
   /** Instrumenta `client.invoke` (ver {@link instrumentRpc}). */
@@ -504,9 +553,16 @@ async forwardMessages(fromRef: ChatRef | null, ids: number[], toRef: ChatRef): P
   return ids.map((_, i) => (res[i] && res[i].id) || null);
 }
 
+// A3: the response is keyed by message id, never by array position. A
+// reordered or truncated answer used to flip live files to "deleted", and the
+// next folder sweep deleted the real Telegram messages.
 async messagesExist(ref: ChatRef, ids: number[]): Promise<boolean[]> {
-  const msgs = await this.client.getMessages(this._peerFor(ref), { ids });
-  return ids.map((_, i) => !!(msgs[i] && msgs[i].media && !(msgs[i] instanceof Api.MessageEmpty)));
+  const messages = await this.client.getMessages(this._peerFor(ref), { ids });
+  const existsById = mediaPresenceById(messages);
+  // An id absent from the answer is unknown, not deleted: false negatives
+  // (a truly deleted message read as alive) cost nothing; a false positive
+  // here wipes a user file.
+  return ids.map((id) => existsById.get(String(id)) !== false);
 }
 
 async channelExists(ref: ChatRef): Promise<boolean> {

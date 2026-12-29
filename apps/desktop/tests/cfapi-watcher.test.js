@@ -36,6 +36,23 @@ function rmrf(p) {
 /** Deterministic fs.watch substitute; disk operations remain real. */
 function createManualWatcher(root, onEvent, options = {}) {
   const callbacks = new Map();
+  let resolveRootScan = null;
+  let rootScanDone = false;
+  const rootNorm = root.replace(/\\/g, '/');
+  const markRootScanned = (dir) => {
+    if (dir.replace(/\\/g, '/') !== rootNorm) return;
+    rootScanDone = true;
+    const resolve = resolveRootScan;
+    resolveRootScan = null;
+    if (resolve) setImmediate(resolve);
+  };
+  const wrappedReaddir = async (dir, opts) => {
+    try {
+      return await fs.promises.readdir(dir, opts);
+    } finally {
+      markRootScanned(dir);
+    }
+  };
   const watcher = new SyncRootWatcher({
     syncRootPath: root,
     onEvent,
@@ -51,6 +68,7 @@ function createManualWatcher(root, onEvent, options = {}) {
       readdirSync: fs.readdirSync.bind(fs),
       readdir: options.readdir ?? fs.promises.readdir.bind(fs.promises),
       statSync: fs.statSync.bind(fs),
+      readdir: wrappedReaddir,
     },
     ...options,
   });
@@ -60,6 +78,19 @@ function createManualWatcher(root, onEvent, options = {}) {
       const callback = callbacks.get(dir.replace(/\\/g, '/'));
       assert.ok(callback, `no watcher attached to ${dir}`);
       callback(eventType, name);
+    },
+    async waitForRootScan(timeoutMs = 2000) {
+      if (rootScanDone) return;
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          resolveRootScan = null;
+          reject(new Error(`timeout waiting for initial scan of ${root}`));
+        }, timeoutMs);
+        resolveRootScan = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
     },
     callbacks,
   };
@@ -907,6 +938,7 @@ test('watcher: arquivo movido de fora para a raiz chega como create sem exigir r
   const manual = createManualWatcher(root, onEvent);
   t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
   manual.watcher.start();
+  await manual.waitForRootScan();
 
   const target = path.join(root, 'root.txt');
   fs.renameSync(source, target);
@@ -1078,12 +1110,16 @@ test('watcher: mover uma árvore externa descobre arquivos aninhados como create
   const manual = createManualWatcher(root, onEvent);
   t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(sourceDir); });
   manual.watcher.start();
+  await manual.waitForRootScan();
 
   const targetDir = path.join(root, 'Imported');
   fs.renameSync(sourceDir, targetDir);
   manual.notify(root, 'Imported');
   // Poll until both nested files have been discovered instead of a fixed 80ms:
   // a parallel suite can delay the watcher's recursive walk past that budget.
+  // ponytail: 2000ms estourou no CI (2044ms) em runner lento; 5000ms cobrem a
+  // janela sem mascarar perda de evento — a asserção continua exigindo os 2
+  // creates. Upgrade: aguardar o sinal de fim do walk em vez de poll.
   {
     const deadline = Date.now() + 5000;
     const found = () => events.filter((event) => event.kind === 'create').length >= 2;
@@ -1105,6 +1141,7 @@ test('watcher: notificações repetidas e anteriores à conclusão do move ainda
   const manual = createManualWatcher(root, onEvent);
   t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
   manual.watcher.start();
+  await manual.waitForRootScan();
 
   // Simula notification-before-rename seguida por outra notificação (com tipo
   // diferente) depois que o arquivo já está visível no destino.
@@ -1516,6 +1553,9 @@ test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eve
   watchCallbacks.get(root.replace(/\\/g, '/'))('rename', 'Imported');
   // Poll for the scan to emit both creates instead of a fixed sleep: under a
   // loaded parallel suite the recursive async walk can outlast 100ms.
+  // ponytail: 2000ms estourou no CI em runner lento; 5000ms cobrem a janela
+  // sem mascarar perda de evento (a asserção continua exigindo 2 creates e
+  // asyncReads >= 3). Upgrade: aguardar o fim do walk em vez de poll.
   {
     // ponytail: 5s ceiling is a generous bound, not a contract; the walk is
     // deterministic once it runs, so this only tolerates CI slowness.

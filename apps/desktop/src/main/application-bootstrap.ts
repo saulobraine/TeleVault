@@ -141,7 +141,9 @@ export class ApplicationBootstrap {
 
       // Diagnostics must exist before anything else can fail.
       const logDir = path.join(this._dataDir, 'logs');
-      this._logger = new FileLogger({ logDir, prefix: 'main', retentionDays: 3 });
+      // Retention comes from the logger's default (15 daily files); no
+      // per-caller override, so the window has one source of truth.
+      this._logger = new FileLogger({ logDir, prefix: 'main' });
       for (const line of this._earlyStartupLogs.splice(0)) this._log(line);
       try { this._clearStartupFallback(); } catch { /* fallback cleanup is best-effort */ }
       this._sweepStaleStartupDiagnostics();
@@ -345,6 +347,7 @@ export class ApplicationBootstrap {
     // Auto-mount after a restored login or a fresh unlock.
     engine.onLoggedIn = () => this._handleLoggedIn();
     this._engine = engine;
+    engine.startConnectivityMonitor?.();
 
     // A bare folder at a drive root is a bad SyncRoot: the installer registers
     // %APPDATA%\TeleVault, and a root-level folder is not what the shell or the
@@ -531,7 +534,7 @@ export class ApplicationBootstrap {
     if (!engine) return;
     if (engine.config.autoMount === false || engine.vaultStatus() !== 'desbloqueado') return;
     // Never run twice: CfApi and the letter mount are alternatives.
-    if (this._cfapi?.running || engine.mounter.letter) return;
+    if (this._cfapi?.running || engine.mounter.letter || engine._mountPromise || engine._isNativeStarting?.()) return;
 
     const mountPromise = observeStartupPromise('engine-mount', (line) => this._log(line), engine.mount(), 30_000);
     mountPromise.then(() => {

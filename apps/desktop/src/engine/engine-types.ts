@@ -3,6 +3,7 @@
 import type { VaultMeta } from '../crypto';
 import type { SavedChannel } from '../telegram';
 import type { IntegrityResult } from './integrity-checker';
+import type { LocalRootConfig } from '../local-sync/types';
 
 /** Structured multi-bot accelerator entry. */
 export interface BotConfigEntry {
@@ -56,6 +57,8 @@ export interface EngineConfig {
   botTokens?: string[];
   /** Structured accelerator bot entries with id, name, and token. */
   bots?: BotConfigEntry[];
+  /** Configured external local folders and drives synced under /Computadores/<host>/<name>. */
+  localRoots?: LocalRootConfig[];
   [key: string]: unknown;
 }
 
@@ -66,6 +69,28 @@ export interface NvmeCacheFileEntry {
   lastAccessMs: number;
   pinState: string;
   inSync: boolean;
+}
+
+/** Structured error returned by a context-menu operation. */
+export interface ContextActionError {
+  path?: string;
+  code?: string;
+  message: string;
+}
+
+/** Backward-compatible result contract shared by context action handlers. */
+export interface ContextActionResult {
+  ok: boolean;
+  accepted?: boolean;
+  action: string;
+  path: string;
+  itemType?: 'file' | 'dir';
+  processedCount?: number;
+  successCount?: number;
+  skippedCount?: number;
+  failedCount?: number;
+  errors?: Array<string | ContextActionError>;
+  operationId?: string;
 }
 
 /** Native Cloud Files runtime controller injected by the main process. */
@@ -82,9 +107,13 @@ export interface NativeMountController {
     maxCacheBytes: number;
     hydratedCount: number;
     hydratedFiles: NvmeCacheFileEntry[];
+    skippedCount?: number;
+    statsComplete?: boolean;
   }>;
   clearCache?(): Promise<{ evictedCount: number; freedBytes: number; mode?: string }>;
-  performFileAction?(action: 'pin' | 'dehydrate' | 'syncFolder', relPath: string): Promise<{ ok: boolean; action: string; path: string }>;
+  performFileAction?(action: 'pin' | 'dehydrate' | 'syncFolder', relPath: string): Promise<ContextActionResult & {
+    dehydratedCount?: number;
+  }>;
   status?(): { running?: boolean; pendingOps?: number };
 }
 
@@ -97,6 +126,7 @@ export interface EngineOptions {
   log?: (line: string) => void;
   onState?: (state: unknown) => void;
   canRememberKey?: boolean;
+  safeStorageProvider?: () => import('./part-checkpoint-wiring').CheckpointSafeStorage | null;
   getWindowMaximized?: () => boolean;
   onIntegrityEvent?: ((result: IntegrityResult) => void) | null;
   appVersion?: string;

@@ -32,6 +32,17 @@ namespace TeleVaultUI {
       this._dom.byId('queueSearch')?.addEventListener('input', () => this._renderImmediate());
       this._dom.byId('clearCompletedBtn')?.addEventListener('click', () => void this._clearHistory());
       this._dom.byId('pauseAllBtn')?.addEventListener('click', () => void this._togglePauseAll());
+      const uploadCard = this._dom.byId('sidebarUploadCard') as HTMLElement | null;
+      if (uploadCard) {
+        const navigate = (): void => this._dom.query('.nav[data-tela="transferencias"]')?.click();
+        uploadCard.addEventListener('click', navigate);
+        uploadCard.addEventListener('keydown', (event) => {
+          const keyboard = event as KeyboardEvent;
+          if (keyboard.key !== 'Enter' && keyboard.key !== ' ') return;
+          keyboard.preventDefault();
+          navigate();
+        });
+      }
     }
 
     onStateChange(state: RendererState): void {
@@ -56,6 +67,7 @@ namespace TeleVaultUI {
     }
 
     private async _clearHistory(): Promise<void> {
+      if (!confirm('Limpar o histórico de transferências concluídas? Esta ação não pode ser desfeita.')) return;
       const res = await this._ipc.call(this._dom.byId('clearCompletedBtn'), 'limparHistoricoTransferencias');
       if (res === null) return;
       this._tracker.clearLocal();
@@ -68,7 +80,7 @@ namespace TeleVaultUI {
     }
 
     private _isAllPaused(items: TransferActivityItem[]): boolean {
-      return items.length > 0 && items.every((item) => item.manualPaused === true);
+      return items.length > 0 && items.every((item) => item.manualPaused === true || item.paused === true || item.status === 'paused');
     }
 
     private _syncPauseAllControl(state: RendererState): void {
@@ -169,9 +181,10 @@ namespace TeleVaultUI {
       const localErrors = typeof this._tracker.errorHistory === 'function' ? this._tracker.errorHistory() : [];
       const seenErrorIds = new Set(activeErrors.map((e) => String(e.id ?? e.name ?? '')));
       const errors = [...activeErrors, ...localErrors.filter((e) => !seenErrorIds.has(String(e.id ?? e.name ?? '')))];
+      const paused = active.filter((item) => item.manualPaused === true || item.paused === true || item.status === 'paused');
 
-      this._renderHeaderCounts(state, active, history, uploads, downloads, errors);
-      const filtered = this._filterItems(active, history, uploads, downloads, errors);
+      this._renderHeaderCounts(state, active, history, uploads, downloads, errors, paused);
+      const filtered = this._filterItems(active, history, uploads, downloads, errors, paused);
       if (!filtered.length) {
         const empty = document.createElement('p');
         empty.className = 'empty-state';
@@ -194,6 +207,7 @@ namespace TeleVaultUI {
       uploads: TransferActivityItem[],
       downloads: TransferActivityItem[],
       errors: TransferActivityItem[],
+      paused: TransferActivityItem[],
     ): void {
       // ATIVAS = running work only (enviando !queued, or baixando in progress);
       // aguardando-cripto / queued-PUTs are admitted queue, shown separately.
@@ -212,6 +226,7 @@ namespace TeleVaultUI {
       this._dom.setText('ftDownloads', `Downloads (${downloads.length})`);
       this._dom.setText('ftCompleted', `Concluídas (${history.length})`);
       this._dom.setText('ftErrors', `Erros (${errors.length})`);
+      this._dom.setText('ftPaused', `Pausadas (${paused.length})`);
 
       const speed = Number(state.telemetry?.transferSpeedBps) || 0;
       const queued = Number(state.telemetry?.queuedUploads) || pending;
@@ -227,6 +242,7 @@ namespace TeleVaultUI {
       uploads: TransferActivityItem[],
       downloads: TransferActivityItem[],
       errors: TransferActivityItem[],
+      paused: TransferActivityItem[],
     ): Array<TransferActivityItem | TransferHistoryEntry> {
       const byTab: Record<string, Array<TransferActivityItem | TransferHistoryEntry>> = {
         all: [...active, ...history.slice().reverse()],
@@ -234,6 +250,7 @@ namespace TeleVaultUI {
         upload: uploads,
         download: downloads,
         error: errors,
+        paused,
       };
       const items = byTab[this._filter] || [];
       const searchEl = this._dom.byId<HTMLInputElement>('queueSearch');

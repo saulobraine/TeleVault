@@ -18,6 +18,8 @@ const {
   LARGE_MESSAGE_THRESHOLD_BYTES,
 } = require('../src/telegram/upload-part-checkpoint');
 
+const TEST_CHECKPOINT_KEY = { resolveKey: async () => ({ kid: 'cp-hmac-v2', key: Buffer.alloc(32, 0x5a) }) };
+
 async function makeAuthKey(fillByte) {
   const ak = new AuthKey();
   await ak.setKey(Buffer.alloc(256, fillByte));
@@ -110,6 +112,7 @@ test('UploadPartCheckpointStore persiste em lotes de 16 partes ou 1s, retoma e r
     flushPartInterval: 16,
     flushTimeMs: 1000,
     now: () => fakeNow,
+    keyProvider: TEST_CHECKPOINT_KEY,
   });
 
   try {
@@ -149,9 +152,9 @@ test('UploadPartCheckpointStore persiste em lotes de 16 partes ou 1s, retoma e r
       partBytes: 512 * 1024,
       contentSha256,
     });
-    assert.equal(resumed.size, 17);
-    assert.equal(resumed.has(0), true);
-    assert.equal(resumed.has(16), true);
+    assert.equal(resumed.completedParts.size, 17);
+    assert.equal(resumed.completedParts.has(0), true);
+    assert.equal(resumed.completedParts.has(16), true);
 
     await tracker.finish();
     assert.equal(await store.load('99887766'), null);
@@ -196,7 +199,7 @@ test('_uploadParts invalida checkpoint quando o arquivo muda durante o envio', a
   const original = crypto.randomBytes(10 * 1024 * 1024);
   fs.writeFileSync(filePath, original);
   const originalStat = await fs.promises.stat(filePath);
-  const storage = new TelegramStorage({ apiId: 12345, apiHash: 'hash', partCheckpointDir: checkpointDir, log: () => {} });
+  const storage = new TelegramStorage({ apiId: 12345, apiHash: 'hash', partCheckpointDir: checkpointDir, partCheckpointKeyProvider: TEST_CHECKPOINT_KEY, log: () => {} });
   let changed = false;
   storage._botPool = {
     laneCount: 1,
@@ -228,7 +231,7 @@ test('_uploadParts invalida checkpoint quando o arquivo muda durante o envio', a
 
 test('UploadPartCheckpointStore invalida e reinicia do zero quando contentSha256 muda', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-part-cp-inv-'));
-  const store = new UploadPartCheckpointStore(dir);
+  const store = new UploadPartCheckpointStore(dir, { keyProvider: TEST_CHECKPOINT_KEY });
 
   try {
     await store.save({
@@ -248,7 +251,8 @@ test('UploadPartCheckpointStore invalida e reinicia do zero quando contentSha256
       contentSha256: 'b'.repeat(64),
     });
 
-    assert.equal(resumed.size, 0, 'divergencia de contentSha256 deve reiniciar do zero');
+    assert.equal(resumed.completedParts.size, 0, 'divergencia de contentSha256 deve reiniciar do zero');
+    assert.equal(resumed.rejected, true);
     assert.equal(await store.load('fid-123'), null, 'checkpoint antigo deve ser removido');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -264,6 +268,7 @@ test('TelegramStorage.setBotTokens normaliza tokens e _uploadParts retoma mensag
     apiId: 12345,
     apiHash: 'hash',
     partCheckpointDir: dir,
+    partCheckpointKeyProvider: TEST_CHECKPOINT_KEY,
     log: () => {},
   });
   storage.setBotTokens([' botA ', 'botA', 'botB', '']);
@@ -328,6 +333,7 @@ test('_uploadParts rejeita mensagem acima de 4000 subpartes sem exceder 512 KiB'
     apiId: 12345,
     apiHash: 'hash',
     partCheckpointDir: path.join(dir, 'checkpoints'),
+    partCheckpointKeyProvider: TEST_CHECKPOINT_KEY,
     log: () => {},
   });
   const largeSize = Math.ceil(2.1 * 1024 ** 3);
@@ -363,7 +369,7 @@ test('deriveDeterministicFileId e UploadPartCheckpointStore isolam sessoes por o
   assert.notEqual(fidPrimaryDc2.toString(), fidBot1Dc2.toString(), 'ownerId diferente deve gerar fileId distinto');
   assert.notEqual(fidPrimaryDc2.toString(), fidPrimaryDc4.toString(), 'dcId diferente deve gerar fileId distinto');
 
-  const store = new UploadPartCheckpointStore(dir, { flushPartInterval: 1 });
+  const store = new UploadPartCheckpointStore(dir, { flushPartInterval: 1, keyProvider: TEST_CHECKPOINT_KEY });
   const tr = store.createTracker({
     fileId: fidPrimaryDc2.toString(),
     totalParts: 40,
@@ -383,7 +389,7 @@ test('deriveDeterministicFileId e UploadPartCheckpointStore isolam sessoes por o
     ownerId: 'primary',
     dcId: 2,
   });
-  assert.deepEqual([...sameScope], [0, 1]);
+  assert.deepEqual([...sameScope.completedParts], [0, 1]);
 
   const diffOwner = await store.prepareResume({
     fileId: fidPrimaryDc2.toString(),
@@ -393,7 +399,7 @@ test('deriveDeterministicFileId e UploadPartCheckpointStore isolam sessoes por o
     ownerId: 'bot-1',
     dcId: 2,
   });
-  assert.equal(diffOwner.size, 0, 'sessao de outro bot nao pode reaproveitar partes');
+  assert.equal(diffOwner.completedParts.size, 0, 'sessao de outro bot nao pode reaproveitar partes');
 
   const diffDc = await store.prepareResume({
     fileId: fidPrimaryDc2.toString(),
@@ -403,5 +409,5 @@ test('deriveDeterministicFileId e UploadPartCheckpointStore isolam sessoes por o
     ownerId: 'primary',
     dcId: 4,
   });
-  assert.equal(diffDc.size, 0, 'sessao de outro DC nao pode reaproveitar partes');
+  assert.equal(diffDc.completedParts.size, 0, 'sessao de outro DC nao pode reaproveitar partes');
 });

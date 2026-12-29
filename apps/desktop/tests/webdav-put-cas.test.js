@@ -302,9 +302,14 @@ test('PUT pós-commit: remove do checkpoint lançando ainda responde sucesso', a
   assert.equal(f.committedCount(), 1);
 });
 
-test('cancelamento no receive jornaliza partes do checkpoint stale mesmo sem deleteMessages no storage', async (t) => {
+test('cancelamento no receive preserva o checkpoint ja existente: nada e jornalizado nem apagado', async (t) => {
+  // Decisao do usuario (auditoria 2026-12): um PUT cancelado nao apaga partes
+  // ja enviadas. O checkpoint anterior (mesmo path) continua sendo a testemunha
+  // da retentativa; sem deleteMessages no storage, nada ia para o journal
+  // antes — agora nem a tentativa de jornalizar/apagar acontece.
   const stale = { v: 1, reqPath: '/doc.bin', parts: [{ partIndex: 0, msgId: 5, plainSize: 7, encSize: 7 }] };
   let orphanDeleteCalls = 0;
+  let checkpointRemoves = 0;
   const handlePut = loadPutWithFakes(t, {
     putReceive: {
       validatePutTarget: () => ({ ok: true, existing: null }),
@@ -313,8 +318,8 @@ test('cancelamento no receive jornaliza partes do checkpoint stale mesmo sem del
     },
     putUpload: {
       async uploadEncryptedParts() { throw new Error('nao-deve-chegar'); },
-      async rollbackUploadedParts() {},
-      createCheckpointStore: () => ({ async load() { return stale; }, async remove() {} }),
+      async rollbackUploadedParts() { throw new Error('nao-deve-apagar-parte-enviada'); },
+      createCheckpointStore: () => ({ async load() { return stale; }, async remove() { checkpointRemoves++; } }),
     },
     orphans: { async deleteOrphanParts(_storage, _index, _log, parts) { orphanDeleteCalls++; return parts; } },
     uploadCheckpoint: { checkpointPartsToIndexParts: (checkpoint) => checkpoint.parts },
@@ -323,8 +328,8 @@ test('cancelamento no receive jornaliza partes do checkpoint stale mesmo sem del
   const req = makeRequest({ 'content-length': '7' });
   const res = makeResponse();
   await assert.rejects(handlePut(ctx, req, res, '/doc.bin'), /cancelado/);
-  assert.equal(orphanDeleteCalls, 1, 'delecao do stale deve passar pelo caminho jornalizado');
+  assert.equal(orphanDeleteCalls, 0, 'cancelamento nao apaga parte de upload em andamento');
+  assert.equal(checkpointRemoves, 0, 'checkpoint existente e mantido para a proxima tentativa');
   const journalPath = path.join(ctx.tmpDir, 'checkpoints', 'orphan-deletes.json');
-  const journaled = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
-  assert.deepEqual(journaled.map((p) => p.msgId), [5], 'falha de delecao segue jornalizada para o reaper');
+  assert.equal(fs.existsSync(journalPath), false, 'nada vai para o journal de orfaos');
 });

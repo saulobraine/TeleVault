@@ -204,6 +204,28 @@ interface PendingFiles {
   checkedAt?: number;
 }
 
+interface MergeConflictSideState {
+  present: boolean;
+  path?: string;
+  nodeType?: 'file' | 'dir';
+  size?: number;
+  mtime?: number;
+}
+
+interface MergeConflictReviewState {
+  path: string;
+  kind: 'file' | 'dir' | 'meta';
+  type: string;
+  local: MergeConflictSideState;
+  remote: MergeConflictSideState;
+}
+
+interface MergeReviewState {
+  id: string;
+  capturedAt: number;
+  stale: boolean;
+}
+
 interface SyncState {
   rodando: boolean;
   progresso: SyncProgress | null;
@@ -215,16 +237,22 @@ interface SyncState {
   pastas: FolderInfo[];
   pastasCanais?: boolean;
   faltantesSync: PendingFiles | null;
+  /** Sanitized in-memory summary of blocked merge entries; never includes parts or keys. */
+  mergeConflicts?: MergeConflictReviewState[] | null;
+  /** Opaque review identity and local/base staleness; no fingerprints are exposed. */
+  mergeReview?: MergeReviewState | null;
   /** Per-folder sync errors by folder chave (sync-folder-errors contract).
    *  Null/absent on old payloads and when no folder has an error. */
   errosPorPasta?: Record<string, FolderSyncErrorInfo> | null;
 }
 
 /** One folder sync error from syncInfo.errosPorPasta. `code` is a closed-union
- *  producer token the renderer never renders or switches on; `message` is the
- *  producer's fixed catalog text and is displayed verbatim. */
+ *  producer token the renderer never renders or switches on; `kind` and
+ *  `retryable` carry explicit safe UI semantics; `message` is catalog text. */
 interface FolderSyncErrorInfo {
   code: string;
+  kind: 'conflict' | 'error';
+  retryable: boolean;
   message: string;
   at?: number;
   count?: number;
@@ -387,4 +415,70 @@ interface SaveOptionsResponse {
   botTokenCount?: number;
   botTokensMasked?: string[];
   bots?: MaskedBotEntry[];
+}
+
+declare namespace TeleVaultLocalRoots {
+  type DriveType = 'fixed' | 'removable' | 'network' | 'unknown';
+  type RootMode = 'backup' | 'mirror';
+  type RootState = 'idle' | 'scanning' | 'syncing' | 'paused' | 'disconnected' | 'error';
+
+  interface DriveInfo {
+    letter: string;
+    rootPath: string;
+    label: string;
+    totalBytes: number;
+    freeBytes: number;
+    driveType: DriveType;
+    isSystemDrive: boolean;
+  }
+
+  interface PickFolderResult {
+    canceled: boolean;
+    path?: string;
+  }
+
+  interface PreviewInput {
+    localPath: string;
+    mode: RootMode;
+    displayName?: string;
+  }
+
+  interface RootPreview {
+    normalizedPath: string;
+    isDrive: boolean;
+    isSystemDrive: boolean;
+    suggestedName: string;
+    remotePath: string;
+    exclusions: string[];
+    warnings: string[];
+    overlapWith?: string;
+  }
+
+  interface RootStatus {
+    id: string;
+    localPath: string;
+    displayName: string;
+    remotePath: string;
+    mode: RootMode;
+    isDrive: boolean;
+    isSystemDrive: boolean;
+    paused: boolean;
+    state: RootState;
+    exclusions: string[];
+    lastSyncAt?: number;
+    pendingCount: number;
+    error?: string;
+  }
+
+  interface AddRootInput {
+    localPath: string;
+    displayName?: string;
+    mode: RootMode;
+    customExclusions?: string[];
+  }
+
+  interface RemoveRootResult {
+    removed: boolean;
+    deletedRemote: boolean;
+  }
 }

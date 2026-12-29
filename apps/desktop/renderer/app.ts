@@ -32,6 +32,7 @@ class TeleVaultApp {
   private _ipc: TeleVaultUI.IpcClient;
   private _store: TeleVaultUI.StateStore;
   private _views: AppViews;
+  private _localRoots: TeleVaultUI.LocalRootsView;
   private _renderVersion = 0;
 
   constructor() {
@@ -40,23 +41,30 @@ class TeleVaultApp {
     this._ipc = new TeleVaultUI.IpcClient(window.api, this._dom, this._toast);
     this._store = new TeleVaultUI.StateStore(this._dom);
     this._views = this._createViews();
+    this._localRoots = new TeleVaultUI.LocalRootsView({ dom: this._dom, ipc: this._ipc, toast: this._toast });
   }
 
   private _createViews(): AppViews {
     const deps: RendererViewDeps = { dom: this._dom, ipc: this._ipc, toast: this._toast, store: this._store };
     const vault = new TeleVaultUI.VaultView(deps);
+    const files = new TeleVaultUI.FilesView(deps);
+    const sync = new TeleVaultUI.SyncView(deps, (folder) => {
+      const nav = this._dom.query('.nav[data-tela="arquivos"]');
+      if (nav) this._navigateTo(nav);
+      files.openDriveSyncForPaths([folder.path]);
+    });
     return {
       brand: new TeleVaultUI.BrandView(this._dom),
       auth: new TeleVaultUI.AuthView(deps),
       vault,
       drive: new TeleVaultUI.DriveView(deps),
       transfers: new TeleVaultUI.TransfersView(deps),
-      sync: new TeleVaultUI.SyncView(deps),
+      sync,
       options: new TeleVaultUI.OptionsView({ ...deps, onLogout: () => vault.resetAll() }),
       updates: new TeleVaultUI.UpdatesView(deps),
       logs: new TeleVaultUI.LogsView(deps),
       audit: new TeleVaultUI.AuditView(deps),
-      files: new TeleVaultUI.FilesView(deps),
+      files,
     };
   }
 
@@ -149,6 +157,7 @@ class TeleVaultApp {
     this._views.drive.bind();
     this._views.transfers.bind();
     this._views.sync.bind();
+    this._localRoots.bind();
     this._views.options.bind();
     this._views.updates.bind();
     this._views.logs.bind();
@@ -250,6 +259,7 @@ class TeleVaultApp {
       return;
     }
     if (action === 'logout') {
+      if (!confirm('Sair da conta? A unidade será desmontada. Os arquivos continuam no canal do Telegram.')) return;
       await this._ipc.call(null, 'sair');
     }
   }
@@ -273,8 +283,12 @@ class TeleVaultApp {
   }
 
   private _onScreenActivated(screen: string): void {
+    this._localRoots.setScreenActive(screen === 'sync');
     if (screen === 'opcoes') this._views.options.load();
-    if (screen === 'sync') this._views.sync.ensureChatsLoaded();
+    if (screen === 'sync') {
+      this._views.sync.ensureChatsLoaded();
+      this._localRoots.ensureLoaded();
+    }
     if (screen === 'auditoria') this._views.audit.load();
     if (screen === 'arquivos') void this._views.files.refresh();
   }

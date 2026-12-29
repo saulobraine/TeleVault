@@ -32,6 +32,12 @@ Você entra com a sua conta do Telegram, desbloqueia o cofre com uma chave mestr
 
 O produto publicado hoje é o app Windows x64. O repositório também guarda um cliente Android em evolução, contratos compartilhados entre as duas implementações e um espaço reservado para um núcleo em Rust.
 
+> **App Android — credenciais do Telegram:** o cliente usa TDLib real quando
+> `TELEGRAM_API_ID`/`TELEGRAM_API_HASH` estão em `apps/android/local.properties`,
+> no ambiente ou em `-PtelegramApiId/-PtelegramApiHash`; sem elas abre em modo
+> demo. Passo a passo em [`docs/android-telegram-credentials.md`](docs/android-telegram-credentials.md)
+> e modelo em `apps/android/local.properties.example`.
+
 ---
 
 ## Como funciona

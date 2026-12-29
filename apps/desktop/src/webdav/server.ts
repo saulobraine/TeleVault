@@ -10,6 +10,9 @@ import { clampMaxUploads, UploadPool } from './upload-pool';
 import { cleanupTempFiles as cleanupOrphanTempFiles } from './temp-files';
 import { deleteOrphanParts } from './orphans';
 import { OrphanDeleteJournal } from './orphan-journal';
+import { confirmPublishedIndexDeletes, pendingDeleteJournal, pendingPublicationTags } from './publication-deletes';
+import { UploadCheckpointStore } from './upload-checkpoint';
+import { reconcileConfirmedPublications } from './publication-reconciliation';
 import { createTracker } from './tracker';
 import { dispatchMethod } from './router';
 
@@ -26,6 +29,7 @@ import type {
   DriveServerCloseOptions,
   DriveServerOptions,
   ErrorLike,
+  IsCancelledFn,
   TransferControl,
   TransferEvent,
   TransferTracker,
@@ -65,6 +69,7 @@ export class DriveServer implements DriveContext {
   preserveReplacedParts: boolean;
   allowPartRetryPark: boolean;
   partRetryParkMs: number | undefined;
+  progressHeartbeatMs: number | undefined;
   downloadIdleTimeoutMs: number | undefined;
   downloadBackstopMs: number | undefined;
   token: string | null;
@@ -82,6 +87,8 @@ export class DriveServer implements DriveContext {
   server: http.Server | null;
   port: number;
   lastRequestAt: number;
+  waitForConnectivity: (isCancelled?: IsCancelledFn) => Promise<void>;
+  isConnectivityAvailable: () => boolean;
   /** Coalesced post-transfer cache reclaim (see requestCacheReclaim). */
   requestCacheReclaim?: (reason: 'upload' | 'download') => void;
   private _reclaimTimer: ReturnType<typeof setTimeout> | null;
@@ -108,10 +115,13 @@ export class DriveServer implements DriveContext {
     preserveReplacedParts,
     allowPartRetryPark,
     partRetryParkMs,
+    progressHeartbeatMs,
     downloadIdleTimeoutMs,
     downloadBackstopMs,
     reclaimDebounceMs,
     closeDrainTimeoutMs,
+    waitForConnectivity,
+    isConnectivityAvailable,
   }: DriveServerOptions) {
     this.index = index;
     this.hooks = hooks || {};
@@ -121,6 +131,7 @@ export class DriveServer implements DriveContext {
     this.preserveReplacedParts = preserveReplacedParts === true;
     this.allowPartRetryPark = allowPartRetryPark === true;
     this.partRetryParkMs = partRetryParkMs;
+    this.progressHeartbeatMs = progressHeartbeatMs;
     this.downloadIdleTimeoutMs = downloadIdleTimeoutMs;
     this.downloadBackstopMs = downloadBackstopMs;
     this.token = token || null;
@@ -145,6 +156,8 @@ export class DriveServer implements DriveContext {
     this.server = null;
     this.port = 0;
     this.lastRequestAt = 0;
+    this.waitForConnectivity = waitForConnectivity ?? (() => Promise.resolve());
+    this.isConnectivityAvailable = isConnectivityAvailable ?? (() => true);
     fs.mkdirSync(tmpDir, { recursive: true });
   }
 
@@ -203,18 +216,43 @@ export class DriveServer implements DriveContext {
     await this._discardJournaledOrphans(parts, failedParts);
   }
 
+  /**
+   * Releases the old parts of committed PUTs that were waiting for the index to
+   * be published. Called by the engine right after a confirmed publication; a
+   * failed or unconfirmed publication leaves them journaled (never deleted).
+   */
+  async confirmIndexPublication(): Promise<number> {
+    try {
+      return await confirmPublishedIndexDeletes(this, 'publicacao');
+    } catch (err) {
+      this.log('Não consegui liberar as partes antigas após a publicação:', (err as ErrorLike).message);
+      return 0;
+    }
+  }
+
   /** Replays journaled orphan deletions against the current index; failures stay journaled for the next sweep. */
   async sweepOrphanDeletes(): Promise<void> {
     try {
       await new OrphanDeleteJournal(this.checkpointDir, this.log).sweepOrphanTmpFiles();
+      await pendingDeleteJournal(this).sweepOrphanTmpFiles();
       const journaledParts = await new OrphanDeleteJournal(this.checkpointDir, this.log).load();
       if (!journaledParts.length) return;
-      if (!this.storage) {
-        this.log(`Varredura de órfãos adiada (storage indisponível); ${journaledParts.length} parte(s) retidas no journal.`);
+      // Partes que esperam a publicação do índice não são órfãs ainda: apagá-las
+      // antes deixaria o índice remoto apontando para mensagens inexistentes.
+      // Fail-closed: pendência ilegível = não apaga nada nesta varredura.
+      const pendingTags = await pendingPublicationTags(this);
+      if (pendingTags === null) {
+        this.log(`Varredura de órfãos adiada (journal de pendência de publicação ilegível); ${journaledParts.length} parte(s) retidas.`);
         return;
       }
-      const failedParts = await deleteOrphanParts(this.storage, this.index, this.log, journaledParts);
-      await this._discardJournaledOrphans(journaledParts, failedParts);
+      const sweepableParts = journaledParts.filter((part) => !pendingTags.has(partTag(part)));
+      if (!sweepableParts.length) return;
+      if (!this.storage) {
+        this.log(`Varredura de órfãos adiada (storage indisponível); ${sweepableParts.length} parte(s) retidas no journal.`);
+        return;
+      }
+      const failedParts = await deleteOrphanParts(this.storage, this.index, this.log, sweepableParts);
+      await this._discardJournaledOrphans(sweepableParts, failedParts);
       if (failedParts.length > 0) {
         this.log(`Varredura de órfãos: ${failedParts.length} parte(s) seguem retidas para a próxima varredura.`);
       }
@@ -328,9 +366,32 @@ export class DriveServer implements DriveContext {
 
   async start(preferredPort = 0): Promise<number> {
     const requestedPort = Number.isInteger(preferredPort) && preferredPort > 0 ? preferredPort : 0;
+    await this.reconcilePublicationJournals();
     const resolvedPort = await this._listenOnRequestedPort(requestedPort);
     await this.sweepOrphanDeletes();
     return resolvedPort;
+  }
+
+  /** Acknowledges only confirmed publications proven by a matching durable checkpoint or index entry. */
+  async reconcilePublicationJournals(): Promise<void> {
+    if (!this.storage?.listConfirmedPublications || !this.storage.completePublication) return;
+    try {
+      const checkpoints = await new UploadCheckpointStore(this.checkpointDir).listAll();
+      const result = await reconcileConfirmedPublications(
+        {
+          listConfirmedPublications: () => this.storage!.listConfirmedPublications!(),
+          completePublication: (publicationId) => this.storage!.completePublication!(publicationId),
+        },
+        checkpoints,
+        this.index.allNodes(),
+        this.log,
+      );
+      if (result.inspected) {
+        this.log(`[publication-reconcile] inspected=${result.inspected} acknowledged=${result.acknowledged} unmatched=${result.unmatched} failed=${result.failed}`);
+      }
+    } catch (error) {
+      this.log('[publication-reconcile] varredura adiada:', error instanceof Error ? error.message : String(error));
+    }
   }
 
   private async _listenOnRequestedPort(requestedPort: number): Promise<number> {

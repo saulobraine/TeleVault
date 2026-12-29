@@ -43,6 +43,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -104,9 +105,16 @@ fun LoginScreen(
     )
     val loginViewModel = if (realViewModel.effectivePort != null) realViewModel else viewModel
     val state by loginViewModel.uiState.collectAsStateWithLifecycle()
-    var phone by rememberSaveable { mutableStateOf("") }
-    var code by rememberSaveable { mutableStateOf("") }
-    var password2fa by rememberSaveable { mutableStateOf("") }
+    // Sessão persistida do TDLib: se o cliente já está autorizado (restart),
+    // entra direto no cofre. No modo demo (porta nula) é no-op.
+    LaunchedEffect(loginViewModel) { loginViewModel.restoreSessionIfAuthorized() }
+    // M1 (gate Fase 1): credenciais de login nunca em rememberSaveable — o
+    // saved-instance-state vai para o Bundle e e gravado em disco em process
+    // death, persistindo a senha 2FA em texto claro. `remember` morre com o
+    // processo e o usuario redigita (o TDLib so pede 2FA de novo apos login).
+    var phone by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var password2fa by remember { mutableStateOf("") }
     var qrExpanded by rememberSaveable { mutableStateOf(false) }
     var countryDial by rememberSaveable { mutableStateOf("+55") }
     var countryName by rememberSaveable { mutableStateOf("Brasil") }
@@ -254,17 +262,13 @@ private fun LoginCard(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        // Logo compacto
-        Box(
-            modifier = Modifier
-                .size(72.dp)
-                .clip(TeleVaultShapes.Large)
-                .background(TeleVaultColors.AccentCyan.copy(alpha = 0.12f))
-                .border(1.dp, TeleVaultColors.AccentCyan.copy(alpha = 0.35f), TeleVaultShapes.Large),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Default.CloudQueue, contentDescription = "TeleVault", tint = TeleVaultColors.AccentCyan, modifier = Modifier.size(34.dp))
-        }
+        // Hero: cadeado 64dp ciano (deltas §2 — sem tile de fundo).
+        Icon(
+            Icons.Default.Lock,
+            contentDescription = "TeleVault",
+            tint = TeleVaultColors.AccentCyan,
+            modifier = Modifier.size(64.dp),
+        )
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("TeleVault", style = TeleVaultTypography.HeadlineMedium, color = TeleVaultColors.OnBackground)
             Text(
@@ -304,15 +308,29 @@ private fun LoginCard(
                             enabled = phone.filter { it.isDigit() }.length >= 9,
                         )
                         OrDivider()
+                        val realPort = viewModel.effectivePort != null
+                        val qrState = state
+                        val qrVisible = qrExpanded ||
+                            qrState is LoginViewModel.UiState.QrWaiting ||
+                            qrState is LoginViewModel.UiState.RequestingQr
+                        // Com credenciais: QR real do TDLib (link tg://login?token=...).
+                        // Sem credenciais (demo): QR demonstrativo local.
                         TeleVaultButton(
-                            text = if (qrExpanded) "Ocultar QR Code" else "Entrar via QR Code",
-                            onClick = onToggleQr,
+                            text = if (qrVisible) "Ocultar QR Code" else "Entrar via QR Code",
+                            onClick = {
+                                if (!realPort) return@TeleVaultButton onToggleQr()
+                                if (qrState is LoginViewModel.UiState.QrWaiting) viewModel.cancelQr()
+                                else viewModel.startQrLogin()
+                            },
                             variant = ButtonVariant.Outline,
                             fullWidth = true,
                             leadingIcon = Icons.Default.QrCode2,
                         )
-                        AnimatedVisibility(visible = qrExpanded) {
-                            QrPanel()
+                        AnimatedVisibility(visible = qrVisible) {
+                            QrPanel(
+                                link = (qrState as? LoginViewModel.UiState.QrWaiting)?.link,
+                                requesting = qrState is LoginViewModel.UiState.RequestingQr,
+                            )
                         }
                     }
 
@@ -393,6 +411,18 @@ private fun LoginCard(
                         }
                     }
 
+                    is LoginViewModel.UiState.RequestingQr,
+                    is LoginViewModel.UiState.QrWaiting -> {
+                        // QR real do TDLib: o painel abaixo mostra o link
+                        // tg://login?token=... e aguarda a confirmação.
+                        Text("Entrar com QR Code", style = TeleVaultTypography.TitleMedium)
+                        Text(
+                            "Abra o Telegram no outro aparelho e confirme o login.",
+                            style = TeleVaultTypography.BodySmall,
+                            color = TeleVaultColors.OnBackgroundSecondary,
+                        )
+                    }
+
                     is LoginViewModel.UiState.Error -> {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -449,32 +479,51 @@ private fun LoginCard(
     }
 }
 
+/**
+ * QR de login. [link] != null → QR REAL do TDLib (`tg://login?token=...`,
+ * RequestQrCodeAuthentication); null → QR demonstrativo local (modo demo).
+ */
 @Composable
-private fun QrPanel() {
+private fun QrPanel(link: String? = null, requesting: Boolean = false) {
     var nonce by rememberSaveable { mutableIntStateOf(0) }
-    val payload = "televault://login?d=demo2026-$nonce"
-    val modules = remember(payload) { QrCodeGenerator.encode(payload) }
+    val payload = link ?: "televault://login?d=demo2026-$nonce"
+    val matrix = remember(payload) { ZxingQr.encode(payload) }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Área 280×280dp branca com QR 210dp centralizado (deltas §2).
         Box(
             modifier = Modifier
-                .size(240.dp)
+                .size(280.dp)
                 .clip(TeleVaultShapes.Medium)
                 .background(Color.White)
-                .border(1.dp, TeleVaultColors.Outline, TeleVaultShapes.Medium)
-                .padding(12.dp),
+                .padding(35.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            QrCodeView(modules, modifier = Modifier.fillMaxSize())
+            if (requesting) {
+                CircularProgressIndicator(color = TeleVaultColors.AccentCyan)
+            } else {
+                QrMatrixView(matrix, modifier = Modifier.size(210.dp))
+            }
         }
         Text(
-            "Telegram → Configurações → Dispositivos → Conectar dispositivo",
+            if (requesting) "Gerando código QR..."
+            else "Telegram → Configurações → Dispositivos → Conectar dispositivo",
             style = TeleVaultTypography.BodySmall,
             color = TeleVaultColors.OnBackgroundSecondary,
             textAlign = TextAlign.Center,
         )
+        if (link != null) {
+            Text(
+                "Aguardando confirmação no outro aparelho...",
+                style = TeleVaultTypography.MonoSmall,
+                color = TeleVaultColors.Success,
+                textAlign = TextAlign.Center,
+            )
+            return@Column
+        }
         Text(
             payload,
             style = TeleVaultTypography.MonoSmall,
@@ -487,43 +536,68 @@ private fun QrPanel() {
     }
 }
 
-@Composable
-private fun QrCodeView(modules: BooleanArray, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.semantics { contentDescription = "Código QR de login" }) {
-        val totalCells = 41f // 33 módulos + zona silenciosa de 4 por lado
-        val cell = size.minDimension / totalCells
-        val offsetX = (size.width - cell * totalCells) / 2f
-        val offsetY = (size.height - cell * totalCells) / 2f
-        for (row in 0 until 33) {
-            for (col in 0 until 33) {
-                if (modules[row * 33 + col]) {
-                    drawRect(
-                        color = Color.Black,
-                        topLeft = Offset(offsetX + (col + 4) * cell, offsetY + (row + 4) * cell),
-                        size = Size(cell, cell),
-                    )
-                }
+/** Run horizontal de módulos pretos numa linha do QR (M8). */
+private data class QrRun(val row: Int, val startCol: Int, val endCol: Int)
+
+/** Mescla módulos consecutivos em runs: ~44k células → ~2k retângulos (M8). */
+private fun qrRuns(matrix: com.google.zxing.common.BitMatrix): List<QrRun> {
+    val runs = ArrayList<QrRun>()
+    for (row in 0 until matrix.height) {
+        var col = 0
+        while (col < matrix.width) {
+            if (!matrix.get(col, row)) {
+                col++
+                continue
             }
+            var end = col
+            while (end < matrix.width && matrix.get(end, row)) end++
+            runs.add(QrRun(row, col, end))
+            col = end
+        }
+    }
+    return runs
+}
+
+/** Desenha o BitMatrix do ZXing por runs cacheados em `remember` (QR real, spec 01). */
+@Composable
+private fun QrMatrixView(matrix: com.google.zxing.common.BitMatrix, modifier: Modifier = Modifier) {
+    val runs = remember(matrix) { qrRuns(matrix) }
+    Canvas(modifier = modifier.semantics { contentDescription = "Código QR de login" }) {
+        val cols = matrix.width
+        val rows = matrix.height
+        val cell = size.minDimension / maxOf(cols, rows)
+        val offsetX = (size.width - cell * cols) / 2f
+        val offsetY = (size.height - cell * rows) / 2f
+        for (run in runs) {
+            drawRect(
+                color = Color.Black,
+                topLeft = Offset(offsetX + run.startCol * cell, offsetY + run.row * cell),
+                size = Size((run.endCol - run.startCol) * cell + 0.5f, cell + 0.5f),
+            )
         }
     }
 }
 
-private data class CountryOption(val name: String, val dial: String)
+private data class CountryOption(val name: String, val code: String, val dial: String)
 
 private val CountryOptions = listOf(
-    CountryOption("Brasil", "+55"),
-    CountryOption("Portugal", "+351"),
-    CountryOption("Estados Unidos", "+1"),
-    CountryOption("Alemanha", "+49"),
-    CountryOption("França", "+33"),
-    CountryOption("Espanha", "+34"),
-    CountryOption("Itália", "+39"),
-    CountryOption("Reino Unido", "+44"),
-    CountryOption("Argentina", "+54"),
-    CountryOption("México", "+52"),
-    CountryOption("Japão", "+81"),
-    CountryOption("Índia", "+91"),
+    CountryOption("Brasil", "BR", "+55"),
+    CountryOption("Portugal", "PT", "+351"),
+    CountryOption("Estados Unidos", "US", "+1"),
+    CountryOption("Alemanha", "DE", "+49"),
+    CountryOption("França", "FR", "+33"),
+    CountryOption("Espanha", "ES", "+34"),
+    CountryOption("Itália", "IT", "+39"),
+    CountryOption("Reino Unido", "GB", "+44"),
+    CountryOption("Argentina", "AR", "+54"),
+    CountryOption("México", "MX", "+52"),
+    CountryOption("Japão", "JP", "+81"),
+    CountryOption("Índia", "IN", "+91"),
 )
+
+/** Código ISO do país a partir do dial (chip país: "BR +55 ▾"). */
+private fun countryCodeFor(dial: String): String =
+    CountryOptions.firstOrNull { it.dial == dial }?.code ?: dial
 
 @Composable
 private fun CountryPhoneField(
@@ -536,11 +610,33 @@ private fun CountryPhoneField(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        TextButton(onClick = onPickCountry) {
-            Text("$countryName $countryDial", style = TeleVaultTypography.BodyMedium, color = MaterialTheme.colorScheme.primary)
-            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Escolher país", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+        // Chip país: pill 4×10dp, 11sp ciano @15% com borda ciano @50%.
+        // P1: mesmo padrão do TeleVaultFilterChip — alvo 48dp fora da pintura.
+        Row(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(TeleVaultShapes.Full)
+                .background(TeleVaultColors.AccentCyan.copy(alpha = 0.15f))
+                .border(1.dp, TeleVaultColors.AccentCyan.copy(alpha = 0.5f), TeleVaultShapes.Full)
+                .clickable(onClick = onPickCountry)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                "${countryCodeFor(countryDial)} $countryDial",
+                style = TeleVaultTypography.LabelSmall,
+                color = TeleVaultColors.AccentCyan,
+                maxLines = 1,
+            )
+            Icon(
+                Icons.Default.KeyboardArrowDown,
+                contentDescription = "Escolher país (${countryName})",
+                tint = TeleVaultColors.AccentCyan,
+                modifier = Modifier.size(16.dp),
+            )
         }
         TeleVaultTextField(
             modifier = Modifier.weight(1f),
@@ -554,17 +650,27 @@ private fun CountryPhoneField(
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun CountryPickerDialog(
     selectedDial: String,
     onSelect: (String, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        shape = TeleVaultShapes.Medium,
+    // Spec 01 / deltas §2: country picker em BottomSheet (radius 12dp topo, bg #181C23).
+    androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("País do número") },
-        text = {
+        containerColor = TeleVaultColors.Tonal1,
+        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = TeleVaultSpacing.ScreenPadding)
+                .padding(bottom = TeleVaultSpacing.ScreenPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("País do número", style = TeleVaultTypography.TitleMedium, color = TeleVaultColors.OnBackground)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -575,24 +681,32 @@ private fun CountryPickerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clickable { onSelect(option.dial, option.name) }
                             .padding(vertical = 12.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(option.name, style = TeleVaultTypography.BodyLarge, color = TeleVaultColors.OnBackground, modifier = Modifier.weight(1f))
+                        Text(
+                            option.name,
+                            style = TeleVaultTypography.BodyLarge,
+                            color = TeleVaultColors.OnBackground,
+                            modifier = Modifier.weight(1f),
+                        )
                         if (option.dial == selectedDial) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = "Selecionado", tint = TeleVaultColors.AccentCyan, modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Default.CheckCircle,
+                                contentDescription = "Selecionado",
+                                tint = TeleVaultColors.AccentCyan,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                         Text(option.dial, style = TeleVaultTypography.MonoSmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Fechar", style = TeleVaultTypography.LabelMedium) }
-        },
-    )
+        }
+    }
 }
 
 @Composable

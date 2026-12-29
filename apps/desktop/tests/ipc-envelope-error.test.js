@@ -106,3 +106,24 @@ test('getFileThumbnail passa pelo envelope: erro fora do try interno vira generi
   assert.equal(res.ok, false);
   assert.equal(res.error, 'Erro na operação.');
 });
+
+test('envelope preserva contagens e direcoes de acoes contextuais parciais sem expor campos arbitrarios', async () => {
+  const handlers = new Map();
+  const ipc = { handle: (channel, fn) => handlers.set(channel, fn) };
+  registerEnveloped(ipc, 'fileContextAction', async () => ({
+    ok: false,
+    action: 'syncFolder',
+    path: 'docs',
+    skippedCount: 2,
+    failedCount: 1,
+    directions: [{ direction: 'local-to-cloud', state: 'partial', conflicts: 2, errors: 1 }],
+    internalSecret: 'must-not-cross-ipc',
+  }), () => {});
+  const result = await handlers.get('fileContextAction')({});
+  assert.equal(result.ok, false);
+  assert.equal(result.data.action, 'syncFolder');
+  assert.equal(result.data.skippedCount, 2);
+  assert.equal(result.data.failedCount, 1);
+  assert.equal(result.data.directions[0].state, 'partial');
+  assert.equal('internalSecret' in result.data, false);
+});

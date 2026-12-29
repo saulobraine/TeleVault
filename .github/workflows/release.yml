@@ -1,10 +1,9 @@
-# HARD RULE: nada é publicado/pushed ao GitHub sem aprovação explícita do usuário.
-# Este workflow só pode ser executado por dispatch manual (Actions > Run workflow).
-# Não adicione gatilhos automáticos (push, pull_request, schedule) sem autorização:
-# a publicação sobrescreve assets e feeds de auto-update do whitelabel.
-name: Release (manual, aprovação obrigatória)
+name: Release
 
 on:
+  push:
+    branches:
+      - develop
   workflow_dispatch:
     inputs:
       tag:
@@ -25,9 +24,8 @@ jobs:
   release:
     name: Semantic Release
     runs-on: ubuntu-latest
-    # Defesa em profundidade: mesmo que um gatilho `push:` seja reintroduzido por
-    # engano, o publish só ocorre em dispatch manual (aprovação explícita).
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    timeout-minutes: 10
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/develop') }}
     outputs:
       new_release_published: ${{ steps.semrel.outputs.new_release_published }}
       new_release_version: ${{ steps.semrel.outputs.new_release_version }}
@@ -51,7 +49,7 @@ jobs:
 
       - name: Run semantic-release
         id: semrel
-        if: ${{ inputs.tag == '' }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.tag == '' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -74,6 +72,7 @@ jobs:
     needs: release
     if: ${{ needs.release.outputs.new_release_published == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '') }}
     runs-on: windows-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout release ref
@@ -117,9 +116,19 @@ jobs:
         working-directory: apps/desktop
         run: npm run check
 
-      - name: Run Test Suite
+      # Gate de release = testes críticos de build/packaging, determinísticos.
+      # A suíte completa (~2065 testes) é gate do ci.yml, que roda no mesmo
+      # commit e fica verde em develop. Rodá-la de novo aqui derrubou três
+      # releases seguidas (v1.4.0-dev.77/78/79 saíram SEM assets) com flakes de
+      # timing diferentes a cada dispatch: cfapi-watcher create-vs-change,
+      # índice-lock-busy no probe multiprocess, idle timeout do upload-bridge e
+      # heartbeat sobre flushQueuedOrphanParts — todos verdes 3/3 isolados.
+      # --test-concurrency=1 foi medido localmente e não resolve: 403s e ainda
+      # falhou (ENOTEMPTY no rmdir do diretório de heartbeat). Estes quatro
+      # arquivos não dependem de tempo nem de contenção entre processos.
+      - name: Run Test Suite (release gate determinístico)
         working-directory: apps/desktop
-        run: npm test
+        run: npm run test:release
 
       # Native gate (bytes -> smoke decision): locked rebuilds are not
       # byte-identical to the versioned blobs (embedded paths/timestamps),

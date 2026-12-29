@@ -19,8 +19,8 @@ export const CHUNK_SIZE = cryptoMod.ENC_BLOCK_SIZE; // 1 MiB per request (upload
 export const UPLOAD_CONCURRENCY = 2; // parts in flight at once (one shared, adaptive global gate — never N sockets -> AUTH_KEY_DUPLICATED)
 export const UPLOAD_MIN_INTERVAL_MS = 170; // floor of the adaptive interval between part starts (~6 starts/s -> ~3 MiB/s @512 KiB, the sustained ceiling)
 export const UPLOAD_START_INTERVAL_MS = 250; // starts a bit conservative; the gate speeds up on clean streaks toward the floor
-export const UPLOAD_MAX_INTERVAL_MS = 1000; // ceiling: a flood can slow us to ~0.5 MiB/s, never stall to ~0
-export const UPLOAD_FLOOD_INTERVAL_MS = 250; // right after a flood resume near the floor instead of parking at seconds-per-part
+export const UPLOAD_MAX_INTERVAL_MS = 8000; // ceiling: allow real backoff under sustained flood without starving completely
+export const UPLOAD_FLOOD_INTERVAL_MS = 500; // floor after a flood so retries never slam back at 250ms immediately
 export const UPLOAD_FLOOD_MARGIN_MS = 2500; // margin added to retry_after before the whole gate resumes
 export const UPLOAD_JITTER_MS = 100; // anti-burst jitter so retries never re-align
 export const UPLOAD_FLOOD_COOLDOWN_MS = 5000; // brief 1-worker regime after a flood; long enough to absorb the retry_after, short enough not to throttle for half a minute
@@ -167,6 +167,8 @@ export interface TgClient {
   checkAuthorization(): Promise<boolean>;
   sendCode(api: { apiId: number; apiHash: string }, phone: string): Promise<{ phoneCodeHash: string; isCodeViaApp: boolean }>;
   sendFile(peer: unknown, opts: Record<string, unknown>): Promise<TgMessage>;
+  uploadFile(opts: Record<string, unknown>): Promise<unknown>;
+  getResponseMessage(request: unknown, result: unknown, peer: unknown): Promise<TgMessage>;
   getMessages(peer: unknown, opts: Record<string, unknown>): Promise<TgMessage[]>;
   forwardMessages(peer: unknown, opts: Record<string, unknown>): Promise<TgMessage[]>;
   downloadMedia(msg: unknown, opts: Record<string, unknown>): Promise<Buffer>;
@@ -188,6 +190,8 @@ export interface TelegramStorageOptions {
   log?: (...args: unknown[]) => void;
   cacheDir?: string | null;
   partCheckpointDir?: string | null;
+  partCheckpointKeyProvider?: import('./part-checkpoint-key').PartCheckpointKeyProvider | null;
+  publicationJournalDir?: string | null;
   onAutoDeleteWarning?: (warning: AutoDeleteWarning) => void;
 }
 
@@ -232,6 +236,8 @@ export interface UploadState {
   floodMs: number;
   retries: number;
   lastBotName?: string;
+  /** Total upload size, used only for progress-fraction heartbeats. */
+  totalBytes?: number;
 }
 
 /** Context for a single parallel upload. */
@@ -248,6 +254,7 @@ export interface UploadCtx {
   isCancelled?: () => boolean;
   waitIfPaused?: () => Promise<void>;
   owner?: BotPoolEntry;
+  priority?: 'high' | 'normal';
 }
 
 /** Read state carried between chunk attempts. */
@@ -319,23 +326,8 @@ export function bigIntOf(v: string | number): bigInt.BigInteger {
   return typeof v === 'number' ? bigInt(v) : bigInt(String(v));
 }
 
-export function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-export function abortUploadError(): Error {
-  return Object.assign(new Error('Envio cancelado pelo cliente'), { code: 'ECONNABORTED' });
-}
-
-export async function sleepCancelable(ms: number, isCancelled?: () => boolean): Promise<void> {
-  if (!isCancelled) return sleep(ms);
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
-    if (isCancelled()) throw abortUploadError();
-    await sleep(Math.min(250, Math.max(1, until - Date.now())));
-  }
-  if (isCancelled()) throw abortUploadError();
-}
+export { abortUploadError, isAbortError, isRecoverableWaitError, isWaitTimeoutError, raceCancel, raceTimeout, sleep, sleepCancelable } from '../cancel';
+export type { CancellationCheck } from '../cancel';
 
 export function partCacheScope(ref: ChatRef | null | undefined): string {
   return ref ? `${ref.type}${ref.id || ''}` : 'tdc';

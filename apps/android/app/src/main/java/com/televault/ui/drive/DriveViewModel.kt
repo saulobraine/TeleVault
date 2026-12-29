@@ -16,7 +16,16 @@ import kotlinx.coroutines.launch
 /** DriveViewModel — navegação, busca, seleção e ordenação do Drive. */
 class DriveViewModel(
     private val sessionProvider: () -> VaultSession? = { VaultSessionRegistry.current },
+    private val portProvider: () -> com.televault.telegram.TelegramPort? = {
+        appContextRef?.let { ctx -> com.televault.telegram.TelegramPortFactory.create(ctx) }
+    },
+    private val autoCreateFolderChannels: () -> Boolean = { true },
 ) : ViewModel() {
+
+    companion object {
+        @Volatile
+        var appContextRef: android.content.Context? = null
+    }
 
     private fun session(): VaultSession? = runCatching { sessionProvider() }.getOrNull()
 
@@ -44,6 +53,8 @@ class DriveViewModel(
     data class State(
         val path: String = "",
         val items: List<DriveItem> = emptyList(),
+        /** Pastas reais da raiz do índice (Fase 3.6: sem DemoData no caminho real). */
+        val rootFolders: List<DriveItem> = emptyList(),
         val loading: Boolean = false,
         val refreshing: Boolean = false,
         val query: String = "",
@@ -61,8 +72,16 @@ class DriveViewModel(
             get() = if (path.isBlank()) listOf("Início") else listOf("Início") + path.split("/").filter { it.isNotBlank() }
     }
 
-    private val _state = MutableStateFlow(State())
+    private val _state = MutableStateFlow(State(rootFolders = rootFoldersOf()))
     val state: StateFlow<State> = _state.asStateFlow()
+
+    private fun rootFoldersOf(): List<DriveItem> =
+        nodesOf("").filter { it.kind == DriveKind.Folder }
+
+    /** Relê a árvore real do índice (pastas da raiz para o drawer/mover). */
+    fun refreshFromIndex() {
+        _state.update { it.copy(rootFolders = rootFoldersOf()) }
+    }
 
     // Teto de sessao (classe freeze): cache LRU de pastas visitadas.
     // Semantica: navegacao repete paths recentes; alem de 32 pastas o mais
@@ -84,7 +103,7 @@ class DriveViewModel(
         viewModelScope.launch {
             delay(350)
             val cached = folderCache.getOrPut(path) { nodesOf(path) }
-            _state.update { it.copy(path = path, items = cached, loading = false) }
+            _state.update { it.copy(path = path, items = cached, loading = false, rootFolders = rootFoldersOf()) }
         }
     }
 
@@ -106,7 +125,15 @@ class DriveViewModel(
         viewModelScope.launch {
             _state.update { it.copy(refreshing = true) }
             delay(900)
-            _state.update { it.copy(refreshing = false, toast = "Pasta atualizada") }
+            folderCache.clear()
+            _state.update {
+                it.copy(
+                    refreshing = false,
+                    items = nodesOf(it.path),
+                    rootFolders = rootFoldersOf(),
+                    toast = "Pasta atualizada",
+                )
+            }
         }
     }
 
@@ -163,6 +190,7 @@ class DriveViewModel(
             folderCache.remove(parent)
             val updated = nodesOf(parent)
             _state.update { it.copy(items = updated, toast = "Pasta \"$trimmed\" criada") }
+            linkFolderChannel(sess, full, trimmed)
             return
         }
         val newItem = DriveItem(
@@ -175,6 +203,21 @@ class DriveViewModel(
             val updated = it.items + newItem
             folderCache[it.path] = updated
             it.copy(items = updated, toast = "Pasta \"$trimmed\" criada")
+        }
+    }
+
+    /**
+     * Fase 3.3: com `autoCreateFolderChannels` ligado, criar pasta liga um
+     * canal novo no Telegram (`FolderChannelManager.ensureChannel`). Sem porta
+     * (modo demo) ou com a opção desligada é no-op — a pasta local funciona.
+     */
+    private fun linkFolderChannel(sess: VaultSession, path: String, title: String) {
+        if (!autoCreateFolderChannels()) return
+        viewModelScope.launch {
+            val port = runCatching { portProvider() }.getOrNull() ?: return@launch
+            runCatching {
+                com.televault.sync.FolderChannelManager(sess.index, { port }).ensureChannel(path, title)
+            }
         }
     }
 
@@ -230,6 +273,119 @@ class DriveViewModel(
                 selectedIds = emptySet(),
                 toast = "${it.selectedIds.size} item(ns) removido(s)",
             )
+        }
+    }
+
+    /**
+     * Move um item para [targetPath] (pasta destino, vazio = raiz).
+     * Espelha [rename]: usa o índice real quando houver sessão e o estado
+     * em memória no modo demo.
+     */
+    fun move(item: DriveItem, targetPath: String) {
+        val currentParent = _state.value.path
+        val destination = targetPath.trim('/')
+        if (destination == currentParent) {
+            _state.update { it.copy(toast = "O item já está nesta pasta") }
+            return
+        }
+        // A2: anti-ciclo — pasta não pode ir para si mesma nem para descendente.
+        if (item.kind == DriveKind.Folder && isSameOrDescendant(destination, folderPathOf(item, currentParent))) {
+            _state.update { it.copy(toast = "Não é possível mover uma pasta para dentro de si") }
+            return
+        }
+        val from = pathOf(item, currentParent)
+        val to = if (destination.isBlank()) "/${item.name}" else "/$destination/${item.name}"
+        val sess = session()
+        if (sess != null) {
+            runCatching { sess.index.move(from, to) }
+                .onFailure { e ->
+                    _state.update { it.copy(error = e.message ?: "Não foi possível mover") }
+                    return
+                }
+            folderCache.remove(currentParent)
+            folderCache.remove(destination)
+            _state.update {
+                it.copy(items = nodesOf(currentParent), toast = "${item.name} movido para ${destination.ifBlank { "Início" }}")
+            }
+            return
+        }
+        // Demo: remove da origem E insere na lista cacheada do destino (A2).
+        val moved = item.copy(id = to)
+        _state.update { state ->
+            val remaining = state.items.filterNot { current -> current.id == item.id }
+            folderCache[state.path] = remaining
+            val destinationItems = (folderCache[destination] ?: nodesOf(destination))
+                .filterNot { current -> current.id == moved.id } + moved
+            folderCache[destination] = destinationItems
+            state.copy(
+                items = remaining,
+                toast = "${item.name} movido para ${destination.ifBlank { "Início" }}",
+            )
+        }
+    }
+
+    /** Caminho absoluto do item (id absoluto ou relativo à pasta atual). */
+    private fun pathOf(item: DriveItem, currentParent: String): String =
+        item.id.takeIf { it.startsWith("/") }
+            ?: if (currentParent.isBlank()) "/${item.id}" else "/$currentParent/${item.id}"
+
+    /** Caminho da pasta em si (para o anti-ciclo de move). */
+    private fun folderPathOf(item: DriveItem, currentParent: String): String {
+        if (item.id.startsWith("/")) return item.id
+        return if (currentParent.isBlank()) item.name else "$currentParent/${item.name}"
+    }
+
+    /**
+     * `candidate` é igual ou descendente de `ancestor`? Ambos sem `/` nas pontas.
+     * Raiz (`""`) é ancestral de qualquer pasta.
+     */
+    private fun isSameOrDescendant(candidate: String, ancestor: String): Boolean {
+        val c = candidate.trim('/')
+        val a = ancestor.trim('/')
+        if (c == a) return true
+        if (a.isBlank()) return true
+        return c.startsWith("$a/")
+    }
+
+    /** Cria uma subpasta dentro de [parent] (menu contextual "Nova subpasta"). */
+    fun createSubfolder(parent: DriveItem, name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        val parentPath = if (parent.id.startsWith("/")) {
+            parent.id.trim('/')
+        } else if (_state.value.path.isBlank()) {
+            parent.name
+        } else {
+            "${_state.value.path}/${parent.name}"
+        }
+        val full = if (parentPath.isBlank()) "/$trimmed" else "/$parentPath/$trimmed"
+        val sess = session()
+        if (sess != null) {
+            runCatching { sess.index.mkdir(full) }
+                .onFailure { e ->
+                    _state.update { it.copy(error = e.message ?: "Não foi possível criar a pasta") }
+                    return
+                }
+            folderCache.remove(parentPath)
+            folderCache.remove(_state.value.path)
+            _state.update {
+                it.copy(items = nodesOf(it.path), toast = "Pasta \"$trimmed\" criada em ${parent.name}")
+            }
+            return
+        }
+        // A3 (demo): a pasta nasce no ALVO (parentPath), não na pasta visível.
+        val folder = DriveItem(
+            id = if (parentPath.isBlank()) "/$trimmed" else "/$parentPath/$trimmed",
+            name = trimmed,
+            kind = DriveKind.Folder,
+            modifiedAt = System.currentTimeMillis(),
+        )
+        _state.update { it ->
+            val targetItems = (folderCache[parentPath] ?: nodesOf(parentPath))
+                .filterNot { current -> current.id == folder.id } + folder
+            folderCache[parentPath] = targetItems
+            val visibleItems = if (parentPath == it.path) targetItems else it.items
+            it.copy(items = visibleItems, toast = "Pasta \"$trimmed\" criada em ${parent.name}")
         }
     }
 

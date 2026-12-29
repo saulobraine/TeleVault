@@ -10,7 +10,14 @@ name: CI
 
 on:
   push:
+    branches:
+      - develop
+      - main
   pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -27,6 +34,7 @@ jobs:
     # Cloud Files profile selection cannot pass on Linux. Test where the product runs,
     # same runner as release.yml.
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -69,7 +77,7 @@ jobs:
       # antes era só manual via npm run qa e nunca rodava no PR.
       - name: Run QA gate (static)
         working-directory: apps/desktop
-        run: node scripts/qa-gate.js
+        run: node scripts/qa-gate.js --static
 
       - name: Run test suite
         run: npm test
@@ -77,6 +85,7 @@ jobs:
   posix-upload-lock:
     name: POSIX upload-lock recovery (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -97,4 +106,4 @@ jobs:
       # Do not run the Windows-only CFAPI suite in this job.
       - name: Test upload publication and crash recovery
         working-directory: apps/desktop
-        run: node --test --test-force-exit tests/put-publication-intent.test.js tests/put-crash-process-e2e.test.js tests/send-media-random-id.test.js
+        run: node --test --test-force-exit --test-timeout=60000 tests/put-publication-intent.test.js tests/put-crash-process-e2e.test.js tests/send-media-random-id.test.js

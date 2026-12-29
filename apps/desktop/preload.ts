@@ -67,7 +67,16 @@ const INVOKE_CHANNELS = Object.freeze([
   'nvmeCacheClear',
   'fileContextAction',
   'openGithubProfile',
+  'openTelegramTwoStepHelp',
   'uploadArquivos',
+  'listLocalDrives',
+  'pickLocalFolder',
+  'previewLocalRoot',
+  'listLocalRoots',
+  'addLocalRoot',
+  'updateLocalRootMode',
+  'setLocalRootPaused',
+  'removeLocalRoot',
 ]);
 
 const EVENT_BINDINGS = Object.freeze({

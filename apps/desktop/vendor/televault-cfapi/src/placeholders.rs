@@ -17,8 +17,9 @@ use windows::Win32::Storage::CloudFilters::{
     CF_CONVERT_FLAG_MARK_IN_SYNC, CF_CREATE_FLAG_NONE, CF_DEHYDRATE_FLAG_NONE, CF_FS_METADATA,
     CF_HYDRATE_FLAG_NONE, CF_IN_SYNC_STATE_IN_SYNC, CF_IN_SYNC_STATE_NOT_IN_SYNC,
     CF_OPEN_FILE_FLAG_NONE, CF_PIN_STATE_EXCLUDED, CF_PIN_STATE_INHERIT, CF_PIN_STATE_PINNED,
-    CF_PIN_STATE_UNPINNED, CF_PLACEHOLDER_BASIC_INFO, CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC,
-    CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE, CF_PLACEHOLDER_CREATE_INFO, CF_PLACEHOLDER_INFO_BASIC,
+    CF_PIN_STATE_UNPINNED, CF_PLACEHOLDER_BASIC_INFO, CF_PLACEHOLDER_CREATE_FLAGS,
+    CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC, CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE,
+    CF_PLACEHOLDER_CREATE_INFO, CF_PLACEHOLDER_INFO_BASIC,
     CF_PLACEHOLDER_STATE_PARTIAL, CF_PLACEHOLDER_STATE_PLACEHOLDER, CF_SET_IN_SYNC_FLAG_NONE,
     CF_SET_PIN_FLAG_NONE, CF_UPDATE_FLAGS, CF_UPDATE_FLAG_DEHYDRATE,
     CF_UPDATE_FLAG_MARK_IN_SYNC, CF_UPDATE_FLAG_NONE,
@@ -392,6 +393,14 @@ fn resolve_item_path(root: &Path, rel: &str, allow_root: bool) -> Result<(PathBu
     Ok((full, canonical))
 }
 
+/// Create flags for remote-backed file placeholders (online-only or fetched batch).
+/// `MARK_IN_SYNC` is orthogonal to hydration state: dehydrated + IN_SYNC shows
+/// the blue cloud icon in Windows Explorer and allows quota dehydration.
+#[cfg(windows)]
+pub(crate) fn file_placeholder_create_flags() -> CF_PLACEHOLDER_CREATE_FLAGS {
+    CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE | CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC
+}
+
 /// Creates a file (or directory) placeholder and all parent directory placeholders.
 #[cfg(windows)]
 pub fn create_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
@@ -442,8 +451,8 @@ pub fn create_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
         FsMetadata: metadata,
         FileIdentity: identity_bytes.as_ptr().cast(),
         FileIdentityLength: identity_bytes.len() as u32,
-        // Never set MARK_IN_SYNC on an unhydrated online-only file placeholder.
-        Flags: CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE,
+        // Mark online-only file placeholders in sync so Explorer shows the blue cloud icon.
+        Flags: file_placeholder_create_flags(),
         ..Default::default()
     };
     let mut processed = 0u32;
@@ -462,10 +471,50 @@ pub fn create_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
     Ok(json!({ "created": true, "path": rel, "processed": processed }))
 }
 
+/// Outcome of a `convertFileToPlaceholder` request against a path on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceholderConversion {
+    /// The path was an ordinary loose file and has just become a placeholder.
+    Converted,
+    /// The path already is a placeholder: nothing is rewritten.
+    AlreadyPlaceholder,
+}
+
+impl PlaceholderConversion {
+    /// Decides from the on-disk CFAPI placeholder state whether a conversion is
+    /// needed. Reporting the existing state (instead of reconverting) is what
+    /// keeps "já em nuvem" truthful across restarts.
+    pub fn for_existing_path(is_placeholder: bool) -> Self {
+        if is_placeholder {
+            return Self::AlreadyPlaceholder;
+        }
+        Self::Converted
+    }
+
+    pub fn to_json(self, rel: &str) -> Value {
+        match self {
+            Self::Converted => json!({
+                "converted": true,
+                "alreadyPlaceholder": false,
+                "path": rel,
+            }),
+            Self::AlreadyPlaceholder => json!({
+                "converted": false,
+                "alreadyPlaceholder": true,
+                "path": rel,
+            }),
+        }
+    }
+}
+
 /// Converts an existing ordinary file into a CFAPI placeholder, keeping its
 /// bytes. Used when a file was written locally before a placeholder could be
 /// created: without the conversion it never becomes a cloud file and its
 /// Explorer status icon can never be correct.
+///
+/// A path that already is a placeholder is reported back untouched: rewriting
+/// it with MARK_IN_SYNC on every boot re-declared old files as freshly synced
+/// and drove a full re-upload of the same 848 files each session.
 #[cfg(windows)]
 pub fn convert_file_to_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
     let rel = field_string(cmd, "path")?;
@@ -476,6 +525,10 @@ pub fn convert_file_to_placeholder(root: &Path, cmd: &Value) -> Result<Value, St
     let is_dir = std::fs::metadata(&full).map(|m| m.is_dir()).unwrap_or(false);
     if is_dir {
         return Err("convertFileToPlaceholder refuses a directory".into());
+    }
+    let conversion = PlaceholderConversion::for_existing_path(is_cfapi_placeholder(&full)?);
+    if conversion == PlaceholderConversion::AlreadyPlaceholder {
+        return Ok(conversion.to_json(&rel));
     }
     let identity_bytes = identity.as_bytes();
     let handle = open_metadata_handle(&full)?;
@@ -492,7 +545,7 @@ pub fn convert_file_to_placeholder(root: &Path, cmd: &Value) -> Result<Value, St
         )
         .map_err(|e| format!("CfConvertToPlaceholder {}: {e}", full.display()))?;
     }
-    Ok(json!({ "converted": true, "path": rel }))
+    Ok(PlaceholderConversion::Converted.to_json(&rel))
 }
 
 #[cfg(windows)]
@@ -586,14 +639,63 @@ pub fn dehydrate_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> 
     Ok(json!({ "dehydrated": true, "path": rel }))
 }
 
+/// Microsoft `IO_REPARSE_TAG_CLOUD`..`IO_REPARSE_TAG_CLOUD_F` family.
+const IO_REPARSE_TAG_CLOUD_BASE: u32 = 0x9000_001A;
+const IO_REPARSE_TAG_CLOUD_VARIANT_MASK: u32 = 0x0000_F000;
+
+fn is_cloud_reparse_tag(tag: u32) -> bool {
+    (tag & !IO_REPARSE_TAG_CLOUD_VARIANT_MASK) == IO_REPARSE_TAG_CLOUD_BASE
+}
+
+fn is_allowed_cloud_reparse_entry(is_symlink: bool, reparse_tag: Option<u32>) -> bool {
+    !is_symlink && reparse_tag.is_some_and(is_cloud_reparse_tag)
+}
+
 #[cfg(windows)]
-fn collect_subtree(start: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String> {
+fn read_reparse_tag(path: &Path) -> Option<u32> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW};
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut find_data = WIN32_FIND_DATAW::default();
+    let handle = unsafe { FindFirstFileW(PCWSTR(wide.as_ptr()), &mut find_data) }.ok()?;
+    let _ = unsafe { FindClose(handle) };
+    Some(find_data.dwReserved0)
+}
+
+#[cfg(windows)]
+fn collect_subtree(start: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, usize), String> {
+    use std::os::windows::fs::MetadataExt;
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
     let mut dirs = Vec::new();
     let mut files = Vec::new();
+    let mut skipped_reparse_points = 0usize;
     let mut stack = vec![start.to_path_buf()];
+    let mut is_start = true;
     while let Some(current) = stack.pop() {
         let meta = std::fs::symlink_metadata(&current)
             .map_err(|e| format!("stat {}: {e}", current.display()))?;
+        let is_reparse_point = meta.file_type().is_symlink()
+            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        if is_reparse_point {
+            let is_allowed_cloud_entry = is_allowed_cloud_reparse_entry(
+                meta.file_type().is_symlink(),
+                read_reparse_tag(&current),
+            );
+            if !is_allowed_cloud_entry {
+                if is_start {
+                    return Err(format!(
+                        "refusing to process reparse-point root {}",
+                        current.display()
+                    ));
+                }
+                skipped_reparse_points += 1;
+                continue;
+            }
+        }
+        is_start = false;
         if !meta.is_dir() {
             files.push(current);
             continue;
@@ -606,7 +708,7 @@ fn collect_subtree(start: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String>
             stack.push(entry.path());
         }
     }
-    Ok((dirs, files))
+    Ok((dirs, files, skipped_reparse_points))
 }
 
 /// Recursively pins and hydrates a file or folder tree.
@@ -615,7 +717,7 @@ pub fn hydrate_recursive(root: &Path, cmd: &Value) -> Result<Value, String> {
     use std::os::windows::io::AsRawHandle;
     let rel = cmd.get("path").and_then(Value::as_str).unwrap_or("");
     let (target, _) = resolve_item_path(root, rel, true)?;
-    let (dirs, files) = collect_subtree(&target)?;
+    let (dirs, files, skipped_reparse_points) = collect_subtree(&target)?;
 
     for dir in &dirs {
         let handle = open_metadata_handle(dir)?;
@@ -651,6 +753,7 @@ pub fn hydrate_recursive(root: &Path, cmd: &Value) -> Result<Value, String> {
         "hydratedRecursive": true,
         "path": rel,
         "hydratedCount": hydrated_count,
+        "skippedCount": skipped_reparse_points,
         "errors": errors,
     }))
 }
@@ -662,7 +765,7 @@ pub fn dehydrate_recursive(root: &Path, cmd: &Value) -> Result<Value, String> {
     const ERROR_CLOUD_FILE_NOT_IN_SYNC: i32 = 0x8007_0179u32 as i32;
     let rel = cmd.get("path").and_then(Value::as_str).unwrap_or("");
     let (target, _) = resolve_item_path(root, rel, true)?;
-    let (dirs, files) = collect_subtree(&target)?;
+    let (dirs, files, skipped_reparse_points) = collect_subtree(&target)?;
 
     for dir in &dirs {
         let handle = open_metadata_handle(dir)?;
@@ -673,7 +776,7 @@ pub fn dehydrate_recursive(root: &Path, cmd: &Value) -> Result<Value, String> {
     }
 
     let mut dehydrated_count = 0usize;
-    let mut skipped_count = 0usize;
+    let mut skipped_count = skipped_reparse_points;
     let mut errors = Vec::new();
     for file_path in files {
         let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(&file_path) else {
@@ -1151,7 +1254,7 @@ fn collect_file_allocation_stat(root: &Path, file_path: &Path) -> Result<(u64, O
 pub fn get_disk_allocation_stats(root: &Path, cmd: &Value) -> Result<Value, String> {
     let rel = cmd.get("path").and_then(Value::as_str).unwrap_or("");
     let (target, _) = resolve_item_path(root, rel, true)?;
-    let (_, files) = collect_subtree(&target)?;
+    let (_, files, skipped_reparse_points) = collect_subtree(&target)?;
 
     let mut total_allocated_bytes = 0u64;
     let mut hydrated_files = Vec::new();
@@ -1168,12 +1271,59 @@ pub fn get_disk_allocation_stats(root: &Path, cmd: &Value) -> Result<Value, Stri
     Ok(json!({
         "totalAllocatedBytes": total_allocated_bytes,
         "hydratedFiles": hydrated_files,
+        "skippedCount": skipped_reparse_points,
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn convert_reports_already_placeholder_instead_of_reconverting_on_boot() {
+        let already = PlaceholderConversion::for_existing_path(true);
+        assert_eq!(already, PlaceholderConversion::AlreadyPlaceholder);
+        assert_eq!(
+            already.to_json("fotos/a.jpg"),
+            json!({
+                "converted": false,
+                "alreadyPlaceholder": true,
+                "path": "fotos/a.jpg",
+            })
+        );
+
+        let converted = PlaceholderConversion::for_existing_path(false);
+        assert_eq!(converted, PlaceholderConversion::Converted);
+        assert_eq!(
+            converted.to_json("fotos/a.jpg"),
+            json!({
+                "converted": true,
+                "alreadyPlaceholder": false,
+                "path": "fotos/a.jpg",
+            })
+        );
+    }
+
+    #[test]
+    fn convert_file_to_placeholder_checks_placeholder_state_before_rewriting() {
+        // CfConvertToPlaceholder digs into the CFAPI driver, which cannot be
+        // exercised off Windows; the guard only has to run before the call.
+        let source = include_str!("placeholders.rs");
+        let body_start = source
+            .find("pub fn convert_file_to_placeholder")
+            .expect("convert_file_to_placeholder must exist");
+        let body = &source[body_start..];
+        let guard = body
+            .find("is_cfapi_placeholder(&full)")
+            .expect("the converter must read the on-disk placeholder state");
+        let convert = body
+            .find("CfConvertToPlaceholder(")
+            .expect("the converter must still convert loose files");
+        assert!(
+            guard < convert,
+            "the placeholder guard must run before CfConvertToPlaceholder"
+        );
+    }
 
     #[test]
     fn fetch_placeholders_matches_standard_windows_wildcards_case_insensitively() {
@@ -1341,6 +1491,54 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn collect_subtree_walks_nested_directories_without_following_reparse_points() {
+        use std::os::windows::fs::symlink_file;
+
+        let root = std::env::temp_dir().join(format!(
+            "televault_subtree_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let nested = root.join("level-one").join("level-two");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(root.join("root.txt"), b"root").unwrap();
+        std::fs::write(nested.join("nested.txt"), b"nested").unwrap();
+
+        let outside = root.with_extension("outside");
+        std::fs::write(&outside, b"outside").unwrap();
+        let link_path = nested.join("outside-link.txt");
+        symlink_file(&outside, &link_path).expect("create reparse-point fixture");
+
+        let (dirs, files, skipped_count) = collect_subtree(&root).expect("collect nested subtree");
+        assert_eq!(
+            dirs.len(),
+            3,
+            "root and both nested directories are collected"
+        );
+        assert!(files.contains(&root.join("root.txt")));
+        assert!(files.contains(&nested.join("nested.txt")));
+        assert!(
+            !files.contains(&link_path),
+            "reparse-point links must not be followed"
+        );
+        assert_eq!(
+            skipped_count, 1,
+            "reparse-point descendants must be reported"
+        );
+        assert!(
+            collect_subtree(&link_path).is_err(),
+            "a reparse-point root must be rejected"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&outside);
+    }
+
     #[test]
     fn disk_allocation_stats_collects_real_allocation_size_for_temp_files() {
         let dir = std::env::temp_dir().join(format!(
@@ -1374,5 +1572,41 @@ mod tests {
     fn shell_notify_selects_dir_or_item_event_without_ambiguity() {
         assert_eq!(shell_notify_event_id(true), SHCNE_UPDATEDIR);
         assert_eq!(shell_notify_event_id(false), SHCNE_UPDATEITEM);
+    }
+
+    #[test]
+    fn classifies_cloud_reparse_tags_strictly() {
+        // IO_REPARSE_TAG_CLOUD and IO_REPARSE_TAG_CLOUD_1..CLOUD_F are allowed.
+        for variant in 0u32..=0xF {
+            let tag = 0x9000_001A | (variant << 12);
+            assert!(is_cloud_reparse_tag(tag), "expected cloud tag 0x{tag:08X} allowed");
+        }
+        // Symlink, mount point (junction), zero, and unrelated tags are rejected.
+        assert!(!is_cloud_reparse_tag(0xA000_000C)); // IO_REPARSE_TAG_SYMLINK
+        assert!(!is_cloud_reparse_tag(0xA000_0003)); // IO_REPARSE_TAG_MOUNT_POINT
+        assert!(!is_cloud_reparse_tag(0x0000_0000));
+        assert!(!is_cloud_reparse_tag(0x8000_001A));
+        assert!(!is_cloud_reparse_tag(0x9000_001B));
+    }
+
+    #[test]
+    fn allows_only_non_symlink_cloud_reparse_entries_for_subtree() {
+        assert!(is_allowed_cloud_reparse_entry(false, Some(0x9000_301A))); // CLOUD_3 (SyncRoot)
+        assert!(is_allowed_cloud_reparse_entry(false, Some(0x9000_601A))); // CLOUD_6 (dirs/files)
+        assert!(is_allowed_cloud_reparse_entry(false, Some(0x9000_001A))); // CLOUD base
+
+        assert!(!is_allowed_cloud_reparse_entry(true, Some(0x9000_601A))); // symlink flag wins
+        assert!(!is_allowed_cloud_reparse_entry(false, None)); // unreadable tag fails closed
+        assert!(!is_allowed_cloud_reparse_entry(false, Some(0xA000_000C))); // symlink tag
+        assert!(!is_allowed_cloud_reparse_entry(false, Some(0xA000_0003))); // junction / mount point
+        assert!(!is_allowed_cloud_reparse_entry(false, Some(0x9000_001B))); // unknown tag
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn file_placeholder_create_flags_include_supersede_and_mark_in_sync() {
+        let flags = file_placeholder_create_flags();
+        assert!(flags.contains(CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE));
+        assert!(flags.contains(CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC));
     }
 }
