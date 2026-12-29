@@ -171,6 +171,16 @@ async function createPipeline(t) {
     return absPath;
   };
 
+  /**
+   * Computes an event timestamp strictly after the written file's filesystem
+   * mtimeMs so coarse clock/NTFS granularity never exceeds LOCAL_EDIT_EPSILON_MS
+   * and triggers a spurious DEFERRED ('not-in-sync') during deterministic tests.
+   */
+  const eventAtFor = (absPath) => {
+    const mtimeMs = fs.existsSync(absPath) ? Math.ceil(fs.statSync(absPath).mtimeMs) : 0;
+    return Math.max(Date.now(), mtimeMs + 10);
+  };
+
   return {
     syncRootPath,
     index,
@@ -181,11 +191,12 @@ async function createPipeline(t) {
     logs,
     sendToSidecarMock,
     writeLocalFile,
+    eventAtFor,
   };
 }
 
 test('upload e2e L1: arquivo pequeno placeholder vai de not-in-sync para in-sync com indice atualizado', async (t) => {
-  const { bridge, index, telegram, stateCalls, writeLocalFile } = await createPipeline(t);
+  const { bridge, index, telegram, stateCalls, logs, writeLocalFile, eventAtFor } = await createPipeline(t);
   const content = Buffer.from('conteudo de teste nivel 1');
   const absPath = writeLocalFile('hello.txt', content);
 
@@ -193,10 +204,10 @@ test('upload e2e L1: arquivo pequeno placeholder vai de not-in-sync para in-sync
     kind: 'create',
     path: absPath,
     isPlaceholder: true,
-    at: Date.now(),
+    at: eventAtFor(absPath),
   });
 
-  assert.equal(result, 'in-sync');
+  assert.equal(result, 'in-sync', `esperado in-sync; logs:\n${logs.join('\n')}`);
   assert.equal(bridge.hasPendingPath(absPath), false, 'nao deve restar operacao pendente');
   assert.equal(telegram.uploads.length, 1, 'arquivo pequeno deve gerar 1 envio');
 
@@ -216,7 +227,7 @@ test('upload e2e L1: arquivo pequeno placeholder vai de not-in-sync para in-sync
 });
 
 test('upload e2e L1: arquivo multipart envia todas as partes e registra todas no indice', async (t) => {
-  const { bridge, index, telegram, stateCalls, writeLocalFile } = await createPipeline(t);
+  const { bridge, index, telegram, stateCalls, logs, writeLocalFile, eventAtFor } = await createPipeline(t);
   const payloadSize = Math.floor(1.5 * 1024 * 1024) + 1234;
   const payload = crypto.randomBytes(payloadSize);
   const absPath = writeLocalFile('big.bin', payload);
@@ -225,10 +236,10 @@ test('upload e2e L1: arquivo multipart envia todas as partes e registra todas no
     kind: 'create',
     path: absPath,
     isPlaceholder: true,
-    at: Date.now(),
+    at: eventAtFor(absPath),
   });
 
-  assert.equal(result, 'in-sync');
+  assert.equal(result, 'in-sync', `esperado in-sync; logs:\n${logs.join('\n')}`);
   assert.equal(bridge.hasPendingPath(absPath), false);
 
   const node = index.get('/big.bin');
@@ -250,17 +261,17 @@ test('upload e2e L1: arquivo multipart envia todas as partes e registra todas no
 });
 
 test('upload e2e L1: subpasta aninhada preserva caminho relativo (docs/2026/nota.txt)', async (t) => {
-  const { bridge, index, telegram, stateCalls, writeLocalFile } = await createPipeline(t);
+  const { bridge, index, telegram, stateCalls, logs, writeLocalFile, eventAtFor } = await createPipeline(t);
   const absPath = writeLocalFile('docs/2026/nota.txt', Buffer.from('nota aninhada'));
 
   const result = await bridge.handle({
     kind: 'create',
     path: absPath,
     isPlaceholder: true,
-    at: Date.now(),
+    at: eventAtFor(absPath),
   });
 
-  assert.equal(result, 'in-sync');
+  assert.equal(result, 'in-sync', `esperado in-sync; logs:\n${logs.join('\n')}`);
   assert.equal(telegram.uploads.length, 1);
   assert.ok(index.get('/docs/2026/nota.txt'), 'indice deve registrar o caminho completo aninhado');
   assert.deepEqual(
@@ -273,13 +284,14 @@ test('upload e2e L1: subpasta aninhada preserva caminho relativo (docs/2026/nota
 });
 
 test('upload e2e L1: rename e delete apos upload atualizam indice e estado sem reenvio fantasma', async (t) => {
-  const { bridge, index, telegram, tracker, writeLocalFile } = await createPipeline(t);
+  const { bridge, index, telegram, tracker, logs, writeLocalFile, eventAtFor } = await createPipeline(t);
   const oldPath = writeLocalFile('origem.txt', Buffer.from('move me'));
   const newPath = path.join(path.dirname(oldPath), 'destino.txt');
 
   assert.equal(
-    await bridge.handle({ kind: 'create', path: oldPath, isPlaceholder: true, at: Date.now() }),
+    await bridge.handle({ kind: 'create', path: oldPath, isPlaceholder: true, at: eventAtFor(oldPath) }),
     'in-sync',
+    `create falhou; logs:\n${logs.join('\n')}`,
   );
   const uploadsAfterCreate = telegram.uploads.length;
   const createdMsgIds = index.get('/origem.txt').parts.map((part) => part.msgId);
@@ -291,9 +303,10 @@ test('upload e2e L1: rename e delete apos upload atualizam indice e estado sem r
       fromPath: oldPath,
       path: newPath,
       isPlaceholder: true,
-      at: Date.now(),
+      at: eventAtFor(newPath),
     }),
     'in-sync',
+    `rename falhou; logs:\n${logs.join('\n')}`,
   );
   assert.equal(telegram.uploads.length, uploadsAfterCreate, 'rename nao pode reenviar bytes');
   assert.equal(index.get('/origem.txt'), null, 'caminho antigo deve sumir do indice');
@@ -302,8 +315,9 @@ test('upload e2e L1: rename e delete apos upload atualizam indice e estado sem r
 
   fs.rmSync(newPath);
   assert.equal(
-    await bridge.handle({ kind: 'delete', path: newPath, isPlaceholder: true, at: Date.now() }),
+    await bridge.handle({ kind: 'delete', path: newPath, isPlaceholder: true, at: eventAtFor(newPath) }),
     'in-sync',
+    `delete falhou; logs:\n${logs.join('\n')}`,
   );
   assert.equal(telegram.uploads.length, uploadsAfterCreate, 'delete nao pode disparar reenvio');
   assert.equal(index.get('/destino.txt'), null, 'arquivo deletado deve sumir do indice');
