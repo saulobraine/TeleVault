@@ -241,7 +241,11 @@ export async function scanDiskEntries(
     }
     entries.push(...resolved);
   }
-  entries.scanMeta = meta;
+  Object.defineProperty(entries, 'scanMeta', {
+    value: meta,
+    enumerable: false,
+    configurable: true,
+  });
   return entries;
 }
 
