@@ -145,7 +145,7 @@ describe('startup optimization', () => {
   it('createFolderStatusCallbacks treats CfSetInSyncState 0x80070178 as recoverable', async () => {
     const callbacks = createFolderStatusCallbacks(async () => {
       throw new Error('HRESULT 0x80070178: The file is not a cloud file');
-    });
+    }, undefined, 'C:\\FakeSyncRoot');
 
     await assert.doesNotReject(async () => {
       await callbacks.setInSyncState('C:\\FakeSyncRoot\\folder', true);

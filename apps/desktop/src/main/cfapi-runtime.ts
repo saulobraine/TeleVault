@@ -315,7 +315,9 @@ export class CfApiRuntime {
     const journalPath = resolveSyncJournalPath(this._engine.dataDir, this._cfg.syncRootPath);
     fs.mkdirSync(path.dirname(journalPath), { recursive: true });
     const journal = new SyncJournalStore(journalPath);
-    const folderStatus = new FolderStatusAggregator(createFolderStatusCallbacks(send, this._cfg.log));
+    const folderStatus = new FolderStatusAggregator(
+      createFolderStatusCallbacks(send, this._cfg.log, this._cfg.syncRootPath),
+    );
     const cacheSizeGB = Number((this._engine as { config?: { cacheSizeGB?: number } }).config?.cacheSizeGB ?? 10);
     const cacheEvictor = new CacheQuotaEvictor({
       cacheSizeGB,

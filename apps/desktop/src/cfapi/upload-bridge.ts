@@ -11,7 +11,7 @@ import { pipeline, Transform, type Readable } from 'node:stream';
 import http = require('node:http');
 import crypto = require('node:crypto');
 import { encryptedSizeForPlain } from '../crypto';
-import type { UploadBridge, PlaceholderStateApi, UploadConditions } from './sync-bridge';
+import { syncRelativePath, type UploadBridge, type PlaceholderStateApi, type UploadConditions } from './sync-bridge';
 
 export interface CfApiRemoteBridgeConfig {
   /** Absolute SyncRoot path (e.g. C:\TeleVault). */
@@ -293,14 +293,18 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
 
   /** CF_IN_SYNC_STATE_* for one placeholder; the sidecar owns the cldapi call. */
   async setInSyncState(absPath: string, state: number): Promise<void> {
+    const relPath = syncRelativePath(this._cfg.syncRootPath, absPath);
+    if (!relPath) {
+      throw new Error(`setInSyncState path must be inside SyncRoot: ${absPath}`);
+    }
     try {
-      await this._cfg.send({ action: 'setInSyncState', path: absPath, state });
+      await this._cfg.send({ action: 'setInSyncState', path: relPath, state });
     } catch (e) {
       // 0x80070178 (ERROR_NOT_A_CLOUD_FILE): path is no longer a placeholder,
       // which is not an error for us. Swallow it, surface everything else.
       const msg = e instanceof Error ? e.message : String(e);
       if (msg.includes('80070178') || /arquivo n[ãa]o [ée]/i.test(msg) || /not a cloud file/i.test(msg)) {
-        this._cfg.log?.('CfApi: setInSyncState ignorado (não é placeholder):', absPath, msg);
+        this._cfg.log?.('CfApi: setInSyncState ignorado (não é placeholder):', relPath, msg);
         return;
       }
       throw e;

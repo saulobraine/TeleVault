@@ -22,9 +22,44 @@ export function isNotACloudFileError(err: unknown): boolean {
   return msg.includes('80070178') || /arquivo n[ãa]o [ée]/i.test(msg) || /not a cloud file/i.test(msg);
 }
 
+function normalizeSyncRootPrefix(syncRootPath: string): string {
+  return syncRootPath.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+}
+
+function toSafeRelativePlaceholderPath(
+  folderPath: string,
+  syncRootPath: string | undefined,
+  allowRoot: boolean,
+): string {
+  const normalized = folderPath.replace(/\\/g, '/');
+  const looksAbsolute = normalized.includes(':') || normalized.startsWith('//') || normalized.startsWith('/');
+  if (syncRootPath && looksAbsolute) {
+    const root = normalizeSyncRootPrefix(syncRootPath);
+    const lower = normalized.replace(/\/+$/, '').toLowerCase();
+    if (lower === root) {
+      if (allowRoot) return '';
+      throw new Error(`placeholder path must be non-empty: ${folderPath}`);
+    }
+    if (!lower.startsWith(`${root}/`)) {
+      throw new Error(`placeholder path must be inside SyncRoot: ${folderPath}`);
+    }
+    const rel = normalized.slice(root.length + 1).replace(/^\/+|\/+$/g, '');
+    if (!rel && !allowRoot) throw new Error(`placeholder path must be non-empty: ${folderPath}`);
+    if (rel.includes(':')) throw new Error(`placeholder path must be a safe relative path: ${folderPath}`);
+    return rel;
+  }
+  if (folderPath.includes(':') || normalized.startsWith('//')) {
+    throw new Error(`placeholder path must be a safe relative path: ${folderPath}`);
+  }
+  const rel = normalized.replace(/^\/+|\/+$/g, '');
+  if (!rel && !allowRoot) throw new Error(`placeholder path must be non-empty: ${folderPath}`);
+  return rel;
+}
+
 export function createFolderStatusCallbacks(
   send: SidecarSender,
   log?: (...args: unknown[]) => void,
+  syncRootPath?: string,
 ): Pick<FolderStatusOptions, 'setInSyncState' | 'notifyShellItem'> {
   // FolderStatusAggregator fires these without awaiting, so an unhandled
   // rejection here reached the crash guard as UNHANDLED REJECTION
@@ -40,15 +75,17 @@ export function createFolderStatusCallbacks(
   };
   return {
     setInSyncState: async (folderPath, inSync) => {
+      const relPath = toSafeRelativePlaceholderPath(folderPath, syncRootPath, false);
       try {
-        await send({ action: 'setInSyncState', path: folderPath, state: inSync ? 1 : 2 });
+        await send({ action: 'setInSyncState', path: relPath, state: inSync ? 1 : 2 });
       } catch (err) {
         if (!isNotACloudFileError(err)) throw err;
-        warnOnce(folderPath.replace(/\\/g, '/'));
+        warnOnce(relPath);
       }
     },
     notifyShellItem: async (folderPath) => {
-      await send({ action: 'notifyShellItem', path: folderPath, isDir: true });
+      const relPath = toSafeRelativePlaceholderPath(folderPath, syncRootPath, true);
+      await send({ action: 'notifyShellItem', path: relPath, isDir: true });
     },
   };
 }
