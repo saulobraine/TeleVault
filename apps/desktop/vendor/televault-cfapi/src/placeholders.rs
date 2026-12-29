@@ -17,8 +17,9 @@ use windows::Win32::Storage::CloudFilters::{
     CF_CONVERT_FLAG_MARK_IN_SYNC, CF_CREATE_FLAG_NONE, CF_DEHYDRATE_FLAG_NONE, CF_FS_METADATA,
     CF_HYDRATE_FLAG_NONE, CF_IN_SYNC_STATE_IN_SYNC, CF_IN_SYNC_STATE_NOT_IN_SYNC,
     CF_OPEN_FILE_FLAG_NONE, CF_PIN_STATE_EXCLUDED, CF_PIN_STATE_INHERIT, CF_PIN_STATE_PINNED,
-    CF_PIN_STATE_UNPINNED, CF_PLACEHOLDER_BASIC_INFO, CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC,
-    CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE, CF_PLACEHOLDER_CREATE_INFO, CF_PLACEHOLDER_INFO_BASIC,
+    CF_PIN_STATE_UNPINNED, CF_PLACEHOLDER_BASIC_INFO, CF_PLACEHOLDER_CREATE_FLAGS,
+    CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC, CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE,
+    CF_PLACEHOLDER_CREATE_INFO, CF_PLACEHOLDER_INFO_BASIC,
     CF_PLACEHOLDER_STATE_PARTIAL, CF_PLACEHOLDER_STATE_PLACEHOLDER, CF_SET_IN_SYNC_FLAG_NONE,
     CF_SET_PIN_FLAG_NONE, CF_UPDATE_FLAGS, CF_UPDATE_FLAG_DEHYDRATE,
     CF_UPDATE_FLAG_MARK_IN_SYNC, CF_UPDATE_FLAG_NONE,
@@ -359,6 +360,14 @@ fn resolve_item_path(root: &Path, rel: &str, allow_root: bool) -> Result<(PathBu
     Ok((full, canonical))
 }
 
+/// Create flags for remote-backed file placeholders (online-only or fetched batch).
+/// `MARK_IN_SYNC` is orthogonal to hydration state: dehydrated + IN_SYNC shows
+/// the blue cloud icon in Windows Explorer and allows quota dehydration.
+#[cfg(windows)]
+pub(crate) fn file_placeholder_create_flags() -> CF_PLACEHOLDER_CREATE_FLAGS {
+    CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE | CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC
+}
+
 /// Creates a file (or directory) placeholder and all parent directory placeholders.
 #[cfg(windows)]
 pub fn create_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
@@ -409,8 +418,8 @@ pub fn create_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> {
         FsMetadata: metadata,
         FileIdentity: identity_bytes.as_ptr().cast(),
         FileIdentityLength: identity_bytes.len() as u32,
-        // Never set MARK_IN_SYNC on an unhydrated online-only file placeholder.
-        Flags: CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE,
+        // Mark online-only file placeholders in sync so Explorer shows the blue cloud icon.
+        Flags: file_placeholder_create_flags(),
         ..Default::default()
     };
     let mut processed = 0u32;
@@ -1490,5 +1499,13 @@ mod tests {
         assert!(!is_allowed_cloud_reparse_entry(false, Some(0xA000_000C))); // symlink tag
         assert!(!is_allowed_cloud_reparse_entry(false, Some(0xA000_0003))); // junction / mount point
         assert!(!is_allowed_cloud_reparse_entry(false, Some(0x9000_001B))); // unknown tag
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn file_placeholder_create_flags_include_supersede_and_mark_in_sync() {
+        let flags = file_placeholder_create_flags();
+        assert!(flags.contains(CF_PLACEHOLDER_CREATE_FLAG_SUPERSEDE));
+        assert!(flags.contains(CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC));
     }
 }

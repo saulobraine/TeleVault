@@ -68,6 +68,10 @@ export interface UploadBridge {
 /** cldapi state surface used by the bridge (implemented by the Rust sidecar). */
 export interface PlaceholderStateApi {
   setInSyncState(path: string, state: number): Promise<void>;
+  /** Converts a freshly uploaded ordinary file into an IN_SYNC placeholder keeping its bytes. */
+  convertFileToPlaceholder?(path: string): Promise<void>;
+  /** Notifies Windows Explorer to refresh the icon overlay for one item. */
+  notifyShellItem?(path: string): Promise<void>;
 }
 
 export interface SyncBridgeConfig {
@@ -441,7 +445,11 @@ export class CfApiSyncBridge {
       }
       // The forward may have been overtaken: only the newest owner goes green.
       if (this._isStale(paths, seq)) return 'not-in-sync';
-      if (shouldWritePlaceholderState) await this._writePlaceholder(finalPath, 'in-sync');
+      if (shouldWritePlaceholderState) {
+        await this._writePlaceholder(finalPath, 'in-sync');
+      } else if (event.kind === 'create' || event.kind === 'change') {
+        await this._convertUploadedOrdinaryFile(finalPath);
+      }
       this._cfg.tracker.mark(finalPath, 'in-sync', this._now());
       this._pendingOps.delete(startPath);
       return 'in-sync';
@@ -479,6 +487,27 @@ export class CfApiSyncBridge {
         return;
       }
       throw e;
+    }
+  }
+
+  /** Converts a confirmed-uploaded ordinary file into an IN_SYNC placeholder and refreshes its icon. */
+  private async _convertUploadedOrdinaryFile(path: string): Promise<void> {
+    const convert = this._cfg.placeholders.convertFileToPlaceholder;
+    if (typeof convert !== 'function') return;
+    try {
+      await convert.call(this._cfg.placeholders, path);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      this._cfg.log('CfApi sync: convertFileToPlaceholder pós-upload falhou:', path, msg);
+      return;
+    }
+    const notify = this._cfg.placeholders.notifyShellItem;
+    if (typeof notify !== 'function') return;
+    try {
+      await notify.call(this._cfg.placeholders, path);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      this._cfg.log('CfApi sync: notifyShellItem pós-upload falhou:', path, msg);
     }
   }
 
