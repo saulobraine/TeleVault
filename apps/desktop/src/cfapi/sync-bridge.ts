@@ -222,8 +222,20 @@ export class CfApiSyncBridge {
     if (isUploadEvent) {
       const existing = this._inFlightUploads.get(uploadKey);
       if (existing) {
+        // Record the latest event for replay after the active upload finishes,
+        // and advance the sequence so the older in-flight upload cannot write
+        // a false IN_SYNC over this newer edit. Return immediately instead of
+        // awaiting `existing` (which deadlocks callers awaiting the newer edit).
         this._dirtyWhileInFlight.set(uploadKey, event);
-        return existing;
+        const paths = touchedPaths(event);
+        const seq = ++this._seq;
+        for (const p of paths) {
+          this._pathSeq.delete(p);
+          this._pathSeq.set(p, seq);
+          this._indexVersionConflicts.delete(p);
+        }
+        this._prunePathSeq();
+        return 'not-in-sync';
       }
     }
     const paths = touchedPaths(event);

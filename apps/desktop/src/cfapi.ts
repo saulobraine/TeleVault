@@ -548,7 +548,8 @@ export class CfApiManager {
       return;
     }
     const now = this._nowMs();
-    const backoff = this._fetchPlaceholdersBackoff.get(key);
+    const backoffMap = (this._fetchPlaceholdersBackoff ??= new Map());
+    const backoff = backoffMap.get(key);
     if (backoff && now < backoff.until) {
       reply({ rpcReply: reqId, ok: false, error: backoff.error }, 'backoff');
       return;
@@ -588,14 +589,14 @@ export class CfApiManager {
           this._setCachedListing(key, entries, this._nowMs());
         }
         if (error) {
-          if (this._fetchPlaceholdersBackoff.size >= 512) {
-            const oldestKey = this._fetchPlaceholdersBackoff.keys().next().value;
-            if (oldestKey !== undefined) this._fetchPlaceholdersBackoff.delete(oldestKey);
+          if (backoffMap.size >= 512) {
+            const oldestKey = backoffMap.keys().next().value;
+            if (oldestKey !== undefined) backoffMap.delete(oldestKey);
           }
-          this._fetchPlaceholdersBackoff.set(key, { until: this._nowMs() + FETCH_ERROR_BACKOFF_MS, error });
+          backoffMap.set(key, { until: this._nowMs() + FETCH_ERROR_BACKOFF_MS, error });
           return;
         }
-        this._fetchPlaceholdersBackoff.delete(key);
+        backoffMap.delete(key);
       });
     }
     const { entries, error } = await inflight;
@@ -662,40 +663,42 @@ export class CfApiManager {
   private _sendDiskAllocationStatsSingleFlight(cmd: Record<string, unknown>): Promise<unknown> {
     const rawPath = typeof cmd.path === 'string' ? cmd.path : this.config.syncRootPath;
     const key = rawPath.replace(/\\/g, '/').toLocaleLowerCase('en-US');
-    const backoff = this._diskStatsBackoff.get(key);
+    const backoffMap = (this._diskStatsBackoff ??= new Map());
+    const inflightMap = (this._diskStatsInflight ??= new Map());
+    const backoff = backoffMap.get(key);
     if (backoff && Date.now() < backoff.until) {
       return Promise.reject(backoff.error);
     }
-    const existing = this._diskStatsInflight.get(key);
+    const existing = inflightMap.get(key);
     if (existing) return existing;
 
     const promise = this._sendCommandRaw(cmd).then(
       (result) => {
-        this._diskStatsBackoff.delete(key);
+        backoffMap.delete(key);
         return result;
       },
       (err: unknown) => {
         const error = err instanceof Error ? err : new Error(String(err));
         const now = Date.now();
-        for (const [entryKey, entry] of this._diskStatsBackoff) {
-          if (now >= entry.until) this._diskStatsBackoff.delete(entryKey);
+        for (const [entryKey, entry] of backoffMap) {
+          if (now >= entry.until) backoffMap.delete(entryKey);
         }
-        if (this._diskStatsBackoff.size >= 512) {
-          const oldestKey = this._diskStatsBackoff.keys().next().value;
-          if (oldestKey !== undefined) this._diskStatsBackoff.delete(oldestKey);
+        if (backoffMap.size >= 512) {
+          const oldestKey = backoffMap.keys().next().value;
+          if (oldestKey !== undefined) backoffMap.delete(oldestKey);
         }
-        this._diskStatsBackoff.set(key, {
+        backoffMap.set(key, {
           until: now + DISK_STATS_ERROR_BACKOFF_MS,
           error,
         });
         throw error;
       },
     ).finally(() => {
-      if (this._diskStatsInflight.get(key) === promise) {
-        this._diskStatsInflight.delete(key);
+      if (inflightMap.get(key) === promise) {
+        inflightMap.delete(key);
       }
     });
-    this._diskStatsInflight.set(key, promise);
+    inflightMap.set(key, promise);
     return promise;
   }
 

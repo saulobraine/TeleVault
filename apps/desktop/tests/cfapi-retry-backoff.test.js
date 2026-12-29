@@ -109,9 +109,9 @@ test('sync-bridge coalesces concurrent edits and replays once after in-flight up
   const [firstState, secondState, thirdState] = await Promise.all([first, second, third]);
   await secondDone;
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(firstState, 'in-sync');
-  assert.equal(secondState, 'in-sync');
-  assert.equal(thirdState, 'in-sync');
+  assert.equal(firstState, 'not-in-sync');
+  assert.equal(secondState, 'not-in-sync');
+  assert.equal(thirdState, 'not-in-sync');
   assert.equal(uploadCalls, 2);
   assert.equal(bridge.hasInFlightUpload('C:/TeleVault/doc.pdf'), false);
 });
