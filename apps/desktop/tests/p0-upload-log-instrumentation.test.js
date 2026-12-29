@@ -42,6 +42,13 @@ test('log parte: sucesso na 1a tentativa nao loga por parte (sem spam)', async (
   assert.equal(partLines(logs).length, 0);
 });
 
+test('log parte: flood em outra parte nao faz parte limpa na 1a tentativa logar conclusao', async () => {
+  const { storage, logs } = makeStorage(async () => true);
+  const state = { floods: 3, floodMs: 9000, retries: 0 };
+  await storage._sendPartWithRetry({ filePart: 4, fileTotalParts: 10 }, state);
+  assert.equal(partLines(logs).length, 0);
+});
+
 test('log parte: transiente em .message loga tentativa 1/8 classe transiente + conclusao', async () => {
   let attempts = 0;
   const { storage, logs } = makeStorage(async () => {

@@ -122,6 +122,21 @@ interface PendingOp {
 }
 
 /**
+ * Short-lived dedupe cache for files already confirmed to match the local index.
+ * Bounds memory and suppresses repeated identical skip logs within a window.
+ */
+const SKIP_CACHE_TTL_MS = 60_000;
+const SKIP_CACHE_MAX_ENTRIES = 2_000;
+const SKIP_LOG_WINDOW_MS = 5 * 60_000;
+
+interface CachedFingerprintSkip {
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly checkedAt: number;
+  readonly loggedAt: number;
+}
+
+/**
  * Sentinel returned by a forward step that intentionally did not ship anything
  * yet (file still open for writing). Distinct from `null`, which means the
  * operation succeeded with no destination (a delete).
@@ -146,6 +161,7 @@ export class CfApiSyncBridge {
   private readonly _pathSeq = new Map<string, number>();
   private readonly _pendingOps = new Map<string, PendingOp>();
   private readonly _indexVersionConflicts = new Set<string>();
+  private readonly _skipCache = new Map<string, CachedFingerprintSkip>();
 
   constructor(cfg: SyncBridgeConfig) {
     this._cfg = cfg;
@@ -188,18 +204,19 @@ export class CfApiSyncBridge {
         return this._writeConflictCopy(event.path, at);
       }
       const local = this._diskFingerprint(event.path);
+      if (!local) {
+        this._skipCache.delete(event.path);
+      }
       // Re-upload loop guard: the index already holds this exact version, so
       // there is nothing to send. Re-sending would delete the previous parts.
-      if (local && this._isIndexedWithSameFingerprint(event.path, local)) {
-        // Loud on purpose: without this line a wrong "in-sync" looks like a
-        // silent upload drop. Same size+mtime as the index means no new version.
-        this._cfg.log('CfApi sync: já no índice com mesma impressão digital, sem reenvio:', event.path);
+      if (local && this._shouldSkipAsIndexed(event.path, local)) {
         return event.path;
       }
       const conditions = event.expectedIndexVersion === undefined
         ? undefined
         : { expectedIndexVersion: event.expectedIndexVersion };
       const uploaded = await this._cfg.uploads.uploadFile(event.path, conditions);
+      this._skipCache.delete(event.path);
       await this._recordUploadBaseline(event.path, uploaded?.fileId ?? '', local);
       return event.path;
     });
@@ -215,6 +232,64 @@ export class CfApiSyncBridge {
       return { size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Deduplicates repeated re-evaluations for the same (path, size, mtimeMs)
+   * within a short TTL and suppresses duplicate skip logs within a window.
+   */
+  private _shouldSkipAsIndexed(absPath: string, local: { size: number; mtimeMs: number }): boolean {
+    const now = this._now();
+    const cached = this._skipCache.get(absPath);
+    const sameFingerprint = cached !== undefined
+      && cached.size === local.size
+      && cached.mtimeMs === local.mtimeMs;
+    if (sameFingerprint && now - cached.checkedAt < SKIP_CACHE_TTL_MS) {
+      if (now - cached.loggedAt >= SKIP_LOG_WINDOW_MS) {
+        this._logIndexedSkip(absPath);
+        this._recordSkipCache(absPath, { ...cached, loggedAt: now }, now);
+      }
+      return true;
+    }
+    this._skipCache.delete(absPath);
+    if (!this._isIndexedWithSameFingerprint(absPath, local)) return false;
+    const shouldLog = !sameFingerprint || now - cached.loggedAt >= SKIP_LOG_WINDOW_MS;
+    const loggedAt = shouldLog ? now : cached.loggedAt;
+    if (shouldLog) this._logIndexedSkip(absPath);
+    this._recordSkipCache(absPath, {
+      size: local.size,
+      mtimeMs: local.mtimeMs,
+      checkedAt: now,
+      loggedAt,
+    }, now);
+    return true;
+  }
+
+  private _logIndexedSkip(absPath: string): void {
+    // Loud on purpose on first occurrence (or after fingerprint change / window):
+    // without this line a wrong "in-sync" looks like a silent upload drop.
+    this._cfg.log('CfApi sync: já no índice com mesma impressão digital, sem reenvio:', absPath);
+  }
+
+  private _recordSkipCache(absPath: string, entry: CachedFingerprintSkip, now: number): void {
+    this._skipCache.delete(absPath);
+    if (this._skipCache.size >= SKIP_CACHE_MAX_ENTRIES) {
+      this._pruneSkipCache(now);
+    }
+    this._skipCache.set(absPath, entry);
+  }
+
+  private _pruneSkipCache(now: number): void {
+    for (const [cachedPath, entry] of this._skipCache) {
+      if (now - entry.checkedAt >= SKIP_CACHE_TTL_MS) {
+        this._skipCache.delete(cachedPath);
+      }
+    }
+    if (this._skipCache.size < SKIP_CACHE_MAX_ENTRIES) return;
+    const oldestKey = this._skipCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      this._skipCache.delete(oldestKey);
     }
   }
 
@@ -307,6 +382,7 @@ export class CfApiSyncBridge {
   private _handleDelete(event: LocalEvent, paths: string[], seq: number): Promise<SyncState> {
     return this._run(event, paths, seq, event.at || this._now(), async () => {
       await this._cfg.uploads.deleteFile(event.path);
+      this._skipCache.delete(event.path);
       this._cfg.tracker.forget(event.path);
       return null;
     });
@@ -316,6 +392,8 @@ export class CfApiSyncBridge {
     const from = event.fromPath ?? event.path;
     return this._run(event, paths, seq, event.at || this._now(), async () => {
       await this._cfg.uploads.renameFile(from, event.path);
+      this._skipCache.delete(from);
+      this._skipCache.delete(event.path);
       this._cfg.tracker.move(from, event.path);
       return event.path;
     });

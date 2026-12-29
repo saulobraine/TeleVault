@@ -44,7 +44,7 @@ function indexWith(entries) {
   };
 }
 
-function makeBridge({ files, localIndex, uploadBaseline }) {
+function makeBridge({ files, localIndex, uploadBaseline, log, now }) {
   const calls = [];
   const tracker = new SyncStateTracker();
   const bridge = new CfApiSyncBridge({
@@ -67,8 +67,8 @@ function makeBridge({ files, localIndex, uploadBaseline }) {
     },
     placeholders: { async setInSyncState(target, state) { calls.push(['state', target, state]); } },
     toCfInSyncState,
-    log: () => {},
-    now: () => 5000,
+    log: log || (() => {}),
+    now: now || (() => 5000),
     localIndex,
     uploadBaseline,
   });
@@ -215,4 +215,111 @@ test('PUT grava a linha de base no journal e o boot seguinte nao reenvia com mti
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('eventos repetidos para mesmo (path, mtimeMs, size) nao recalculam fingerprint nem repetem log de skip', async () => {
+  const files = { [FILE_PATH]: { mtimeMs: 1234.9, size: 4096 } };
+  let fingerprintLookups = 0;
+  const logs = [];
+  let clock = 10_000;
+  const { bridge, calls } = makeBridge({
+    files,
+    localIndex: {
+      fingerprintOf: (indexPath) => {
+        fingerprintLookups++;
+        return indexPath === '/foto.jpg' ? { size: 4096, mtimeMs: 1234 } : null;
+      },
+    },
+    log: (...args) => logs.push(args.join(' ')),
+    now: () => clock,
+  });
+
+  for (let i = 0; i < 4; i++) {
+    clock += 1_000;
+    const state = await bridge.handle({ kind: 'change', path: FILE_PATH, at: clock });
+    assert.equal(state, 'in-sync');
+  }
+
+  assert.equal(uploadCount(calls), 0, 'nenhum upload deve ocorrer');
+  assert.equal(fingerprintLookups, 1, 'cache curto deve evitar recalculo de fingerprint para mesmo (path, mtimeMs, size)');
+  const skipLogs = logs.filter((line) => line.includes('já no índice com mesma impressão digital'));
+  assert.equal(skipLogs.length, 1, 'log de skip deve ser emitido apenas uma vez dentro da janela');
+});
+
+test('apos expirar TTL do cache reavalia indice mas mantem supressao do log ate fim da janela', async () => {
+  const files = { [FILE_PATH]: { mtimeMs: 1234.9, size: 4096 } };
+  let fingerprintLookups = 0;
+  const logs = [];
+  let clock = 10_000;
+  const { bridge, calls } = makeBridge({
+    files,
+    localIndex: {
+      fingerprintOf: (indexPath) => {
+        fingerprintLookups++;
+        return indexPath === '/foto.jpg' ? { size: 4096, mtimeMs: 1234 } : null;
+      },
+    },
+    log: (...args) => logs.push(args.join(' ')),
+    now: () => clock,
+  });
+
+  await bridge.handle({ kind: 'change', path: FILE_PATH, at: clock });
+  // Passa o TTL do cache (60s), mas ainda dentro da janela de log (5min)
+  clock += 61_000;
+  await bridge.handle({ kind: 'change', path: FILE_PATH, at: clock });
+  // Passa a janela de log (5min)
+  clock += 5 * 60_000;
+  await bridge.handle({ kind: 'change', path: FILE_PATH, at: clock });
+
+  assert.equal(uploadCount(calls), 0);
+  assert.equal(fingerprintLookups, 3, 'apos TTL expirar o indice deve ser reavaliado');
+  const skipLogs = logs.filter((line) => line.includes('já no índice com mesma impressão digital'));
+  assert.equal(skipLogs.length, 2, 'log deve reaparecer somente apos a janela de supressao');
+});
+
+test('quando mtimeMs ou size muda o arquivo sai do cache e volta a ser avaliado', async () => {
+  const files = { [FILE_PATH]: { mtimeMs: 1234.9, size: 4096 } };
+  let fingerprintLookups = 0;
+  const logs = [];
+  let clock = 10_000;
+  let indexed = { size: 4096, mtimeMs: 1234 };
+  const { bridge, calls } = makeBridge({
+    files,
+    localIndex: {
+      fingerprintOf: (indexPath) => {
+        fingerprintLookups++;
+        return indexPath === '/foto.jpg' ? indexed : null;
+      },
+    },
+    log: (...args) => logs.push(args.join(' ')),
+    now: () => clock,
+  });
+
+  // 1) Skip inicial + cache populado
+  await bridge.handle({ kind: 'change', path: FILE_PATH, at: clock });
+  assert.equal(uploadCount(calls), 0);
+  assert.equal(fingerprintLookups, 1);
+
+  // 2) Mudanca de mtimeMs invalida cache imediatamente
+  clock += 1_000;
+  files[FILE_PATH] = { mtimeMs: 2000, size: 4096 };
+  await bridge.handle({ kind: 'change', path: FILE_PATH, at: clock });
+  assert.equal(uploadCount(calls), 1, 'mtimeMs diferente deve reavaliar e enviar');
+  assert.equal(fingerprintLookups, 2);
+
+  // 3) Novo fingerprint coincide com indice atualizado -> novo log permitido
+  indexed = { size: 4096, mtimeMs: 2000 };
+  clock += 1_000;
+  await bridge.handle({ kind: 'change', path: FILE_PATH, at: clock });
+  assert.equal(fingerprintLookups, 3);
+
+  // 4) Mudanca de size tambem invalida cache imediatamente
+  clock += 1_000;
+  files[FILE_PATH] = { mtimeMs: 2000, size: 8192 };
+  await bridge.handle({ kind: 'change', path: FILE_PATH, at: clock });
+  assert.equal(uploadCount(calls), 2, 'size diferente deve reavaliar e enviar');
+  assert.equal(fingerprintLookups, 4);
+
+  const skipLogs = logs.filter((line) => line.includes('já no índice com mesma impressão digital'));
+  assert.equal(skipLogs.length, 2, 'mudanca de fingerprint deve permitir novo log de skip');
 });

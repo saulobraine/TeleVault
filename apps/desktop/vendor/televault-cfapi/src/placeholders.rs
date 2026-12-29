@@ -597,6 +597,27 @@ pub fn dehydrate_placeholder(root: &Path, cmd: &Value) -> Result<Value, String> 
     Ok(json!({ "dehydrated": true, "path": rel }))
 }
 
+/// Microsoft `IO_REPARSE_TAG_CLOUD`..`IO_REPARSE_TAG_CLOUD_F` family.
+const IO_REPARSE_TAG_CLOUD_BASE: u32 = 0x9000_001A;
+const IO_REPARSE_TAG_CLOUD_VARIANT_MASK: u32 = 0x0000_F000;
+
+fn is_cloud_reparse_tag(tag: u32) -> bool {
+    (tag & !IO_REPARSE_TAG_CLOUD_VARIANT_MASK) == IO_REPARSE_TAG_CLOUD_BASE
+}
+
+#[cfg(windows)]
+fn read_reparse_tag(path: &Path) -> Option<u32> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW};
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut find_data = WIN32_FIND_DATAW::default();
+    let handle = unsafe { FindFirstFileW(PCWSTR(wide.as_ptr()), &mut find_data) }.ok()?;
+    let _ = unsafe { FindClose(handle) };
+    Some(find_data.dwReserved0)
+}
+
 #[cfg(windows)]
 fn collect_subtree(start: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, usize), String> {
     use std::os::windows::fs::MetadataExt;
@@ -614,14 +635,18 @@ fn collect_subtree(start: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, usize), 
             || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
         if is_reparse_point {
             if is_start {
-                return Err(format!(
-                    "refusing to process reparse-point root {}",
-                    current.display()
-                ));
+                let is_allowed_cloud_root = !meta.file_type().is_symlink()
+                    && read_reparse_tag(&current).is_some_and(is_cloud_reparse_tag);
+                if !is_allowed_cloud_root {
+                    return Err(format!(
+                        "refusing to process reparse-point root {}",
+                        current.display()
+                    ));
+                }
+            } else {
+                skipped_reparse_points += 1;
+                continue;
             }
-            is_start = false;
-            skipped_reparse_points += 1;
-            continue;
         }
         is_start = false;
         if !meta.is_dir() {
@@ -1432,5 +1457,20 @@ mod tests {
     fn shell_notify_selects_dir_or_item_event_without_ambiguity() {
         assert_eq!(shell_notify_event_id(true), SHCNE_UPDATEDIR);
         assert_eq!(shell_notify_event_id(false), SHCNE_UPDATEITEM);
+    }
+
+    #[test]
+    fn classifies_cloud_reparse_tags_strictly() {
+        // IO_REPARSE_TAG_CLOUD and IO_REPARSE_TAG_CLOUD_1..CLOUD_F are allowed.
+        for variant in 0u32..=0xF {
+            let tag = 0x9000_001A | (variant << 12);
+            assert!(is_cloud_reparse_tag(tag), "expected cloud tag 0x{tag:08X} allowed");
+        }
+        // Symlink, mount point (junction), zero, and unrelated tags are rejected.
+        assert!(!is_cloud_reparse_tag(0xA000_000C)); // IO_REPARSE_TAG_SYMLINK
+        assert!(!is_cloud_reparse_tag(0xA000_0003)); // IO_REPARSE_TAG_MOUNT_POINT
+        assert!(!is_cloud_reparse_tag(0x0000_0000));
+        assert!(!is_cloud_reparse_tag(0x8000_001A));
+        assert!(!is_cloud_reparse_tag(0x9000_001B));
     }
 }

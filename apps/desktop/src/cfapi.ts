@@ -44,8 +44,8 @@ const SYNC_ROOT_DISPLAY = 'TeleVault';
 export const FETCH_LISTING_CACHE_TTL_MS = 20_000;
 /** Limite de entradas no cache LRU de listagens normalizadas por diretório. */
 export const FETCH_LISTING_CACHE_MAX_ENTRIES = 256;
-/** Margem abaixo do watchdog de 2000ms do sidecar: replies após este prazo são descartados. */
-export const FETCH_RPC_DEADLINE_MS = 1800;
+/** Margem abaixo do watchdog de 5000ms do sidecar: replies após este prazo são descartados. */
+export const FETCH_RPC_DEADLINE_MS = 4500;
 
 /** What actually happened to each index entry during placeholder boot. */
 interface PlaceholderBootCounts {
@@ -90,6 +90,20 @@ export class CfApiManager {
     return typeof this._now === 'function' ? this._now() : Date.now();
   }
 
+  private _inflightMap(): Map<string, Promise<{ entries: unknown[]; error?: string }>> {
+    if (!(this._fetchPlaceholdersInflight instanceof Map)) {
+      this._fetchPlaceholdersInflight = new Map();
+    }
+    return this._fetchPlaceholdersInflight;
+  }
+
+  private _cacheMap(): Map<string, { at: number; entries: unknown[] }> {
+    if (!(this._fetchPlaceholdersCache instanceof Map)) {
+      this._fetchPlaceholdersCache = new Map();
+    }
+    return this._fetchPlaceholdersCache;
+  }
+
   /** Pre-warm root placeholder listing in memory before SyncRoot registration. */
   warmPlaceholderCache(): void {
     try {
@@ -110,13 +124,14 @@ export class CfApiManager {
 
   /** Invalidates cached placeholder listings for one directory (or all when omitted). */
   invalidatePlaceholderCache(dir?: string): void {
+    const cache = this._cacheMap();
     if (dir === undefined) {
-      this._fetchPlaceholdersCache.clear();
+      cache.clear();
       return;
     }
     const prefix = `${normalizeIndexDir(dir).toLocaleLowerCase('en-US')}|`;
-    for (const key of [...this._fetchPlaceholdersCache.keys()]) {
-      if (key.startsWith(prefix)) this._fetchPlaceholdersCache.delete(key);
+    for (const key of [...cache.keys()]) {
+      if (key.startsWith(prefix)) cache.delete(key);
     }
   }
 
@@ -130,33 +145,35 @@ export class CfApiManager {
     const currentRev = this._readIndexRevision();
     if (currentRev === null) return;
     if (this._lastIndexRevision != null && this._lastIndexRevision !== currentRev) {
-      this._fetchPlaceholdersCache.clear();
+      this._cacheMap().clear();
     }
     this._lastIndexRevision = currentRev;
   }
 
   private _getCachedListing(key: string): { at: number; entries: unknown[] } | null {
     this._syncCacheWithIndexRevision();
-    const cached = this._fetchPlaceholdersCache.get(key);
+    const cache = this._cacheMap();
+    const cached = cache.get(key);
     if (!cached) return null;
     if (this._nowMs() - cached.at >= FETCH_LISTING_CACHE_TTL_MS) {
-      this._fetchPlaceholdersCache.delete(key);
+      cache.delete(key);
       return null;
     }
     // Refresh recency (Map insertion order = LRU).
-    this._fetchPlaceholdersCache.delete(key);
-    this._fetchPlaceholdersCache.set(key, cached);
+    cache.delete(key);
+    cache.set(key, cached);
     return cached;
   }
 
   private _setCachedListing(key: string, entries: unknown[], at = this._nowMs()): void {
     this._syncCacheWithIndexRevision();
-    this._fetchPlaceholdersCache.delete(key);
-    this._fetchPlaceholdersCache.set(key, { at, entries });
-    while (this._fetchPlaceholdersCache.size > FETCH_LISTING_CACHE_MAX_ENTRIES) {
-      const oldestKey = this._fetchPlaceholdersCache.keys().next().value;
+    const cache = this._cacheMap();
+    cache.delete(key);
+    cache.set(key, { at, entries });
+    while (cache.size > FETCH_LISTING_CACHE_MAX_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
       if (oldestKey === undefined) break;
-      this._fetchPlaceholdersCache.delete(oldestKey);
+      cache.delete(oldestKey);
     }
   }
 
@@ -389,7 +406,8 @@ export class CfApiManager {
       reply({ rpcReply: reqId, ok: true, entries: cached.entries }, 'cache');
       return;
     }
-    let inflight = this._fetchPlaceholdersInflight.get(key);
+    const inflightMap = this._inflightMap();
+    let inflight = inflightMap.get(key);
     if (!inflight) {
       const startRev = this._readIndexRevision();
       inflight = (async () => {
@@ -414,10 +432,10 @@ export class CfApiManager {
         entries: [] as unknown[],
         error: err instanceof Error ? err.message : String(err),
       }));
-      this._fetchPlaceholdersInflight.set(key, inflight);
+      inflightMap.set(key, inflight);
       void inflight.then(({ entries, error }) => {
-        if (this._fetchPlaceholdersInflight.get(key) === inflight) {
-          this._fetchPlaceholdersInflight.delete(key);
+        if (inflightMap.get(key) === inflight) {
+          inflightMap.delete(key);
         }
         if (!error && (startRev === null || this._readIndexRevision() === startRev)) {
           this._setCachedListing(key, entries, this._nowMs());
@@ -564,8 +582,9 @@ export class CfApiManager {
     if (index > 0 && index % 10 === 0) {
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
-    if (this._fetchPlaceholdersInflight.size === 0) return;
-    await Promise.allSettled([...this._fetchPlaceholdersInflight.values()]);
+    const inflightMap = this._inflightMap();
+    if (inflightMap.size === 0) return;
+    await Promise.allSettled([...inflightMap.values()]);
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
 
