@@ -191,7 +191,7 @@ fun DriveScreen(
                     modifier = Modifier.width(240.dp),
                 ) {
                     FolderTree(
-                        rootItems = com.televault.ui.model.DemoData.rootItems,
+                        rootItems = state.rootFolders,
                         currentPath = state.path,
                         expanded = state.expandedFolders,
                         onToggle = viewModel::toggleFolderExpanded,
@@ -246,7 +246,7 @@ fun DriveScreen(
             Row(modifier = Modifier.fillMaxSize()) {
                 if (showRail) {
                     FolderTree(
-                        rootItems = com.televault.ui.model.DemoData.rootItems,
+                        rootItems = state.rootFolders,
                         currentPath = state.path,
                         expanded = state.expandedFolders,
                         onToggle = viewModel::toggleFolderExpanded,
@@ -342,6 +342,7 @@ fun DriveScreen(
                             onCopyLinkItem = { item -> copyLink(item) },
                             onNewSubfolderItem = { item, name -> newSubfolder(item, name) },
                             scrollResetKey = state.path + "|" + state.query + "|" + state.sort,
+                            rootFolders = state.rootFolders,
                         )
 
                         else -> DriveList(
@@ -373,6 +374,7 @@ fun DriveScreen(
                             onCopyLinkItem = { item -> copyLink(item) },
                             onNewSubfolderItem = { item, name -> newSubfolder(item, name) },
                             scrollResetKey = state.path + "|" + state.query + "|" + state.sort,
+                            rootFolders = state.rootFolders,
                         )
                     }
                     }
@@ -648,6 +650,7 @@ private fun DriveGrid(
     onCopyLinkItem: (DriveItem) -> Unit,
     onNewSubfolderItem: (DriveItem, String) -> Unit,
     scrollResetKey: String,
+    rootFolders: List<DriveItem> = emptyList(),
 ) {
     val gridState = rememberLazyGridState()
     LaunchedEffect(scrollResetKey) {
@@ -683,6 +686,7 @@ private fun DriveGrid(
                 onMoveItem = onMoveItem,
                 onCopyLinkItem = onCopyLinkItem,
                 onNewSubfolderItem = onNewSubfolderItem,
+                rootFolders = rootFolders,
             )
         }
     }
@@ -704,6 +708,7 @@ private fun GridCard(
     onMoveItem: (DriveItem, String) -> Unit,
     onCopyLinkItem: (DriveItem) -> Unit,
     onNewSubfolderItem: (DriveItem, String) -> Unit,
+    rootFolders: List<DriveItem> = emptyList(),
 ) {
     var renameOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
@@ -778,7 +783,7 @@ private fun GridCard(
         ItemInfoDialog(item = item, onDismiss = { infoOpen = false })
     }
     if (moveOpen) {
-        MoveDialog(item = item, onDismiss = { moveOpen = false }, onMove = { target -> moveOpen = false; onMoveItem(item, target) })
+        MoveDialog(item = item, rootFolders = rootFolders, onDismiss = { moveOpen = false }, onMove = { target -> moveOpen = false; onMoveItem(item, target) })
     }
     if (newSubfolderOpen) {
         TextPromptDialog(
@@ -810,6 +815,7 @@ private fun DriveList(
     onCopyLinkItem: (DriveItem) -> Unit,
     onNewSubfolderItem: (DriveItem, String) -> Unit,
     scrollResetKey: String,
+    rootFolders: List<DriveItem> = emptyList(),
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(scrollResetKey) {
@@ -829,6 +835,7 @@ private fun DriveList(
         items(items, key = { it.id }) { item ->
             ListRow(
                 item = item,
+                rootFolders = rootFolders,
                 selected = item.id in selected,
                 onClick = { onClick(item) },
                 onLongClick = { onLongClick(item) },
@@ -860,6 +867,7 @@ private fun ListRow(
     onMoveItem: (DriveItem, String) -> Unit,
     onCopyLinkItem: (DriveItem) -> Unit,
     onNewSubfolderItem: (DriveItem, String) -> Unit,
+    rootFolders: List<DriveItem> = emptyList(),
 ) {
     var renameOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
@@ -912,7 +920,7 @@ private fun ListRow(
         ItemInfoDialog(item = item, onDismiss = { infoOpen = false })
     }
     if (moveOpen) {
-        MoveDialog(item = item, onDismiss = { moveOpen = false }, onMove = { target -> moveOpen = false; onMoveItem(item, target) })
+        MoveDialog(item = item, rootFolders = rootFolders, onDismiss = { moveOpen = false }, onMove = { target -> moveOpen = false; onMoveItem(item, target) })
     }
     if (newSubfolderOpen) {
         TextPromptDialog(
@@ -985,14 +993,14 @@ private fun MenuItem(label: String, danger: Boolean = false, onClick: () -> Unit
 
 /** Dialog de Mover: escolhe a pasta destino entre as pastas raiz do Drive. */
 @Composable
-private fun MoveDialog(item: DriveItem, onDismiss: () -> Unit, onMove: (String) -> Unit) {
+private fun MoveDialog(item: DriveItem, rootFolders: List<DriveItem>, onDismiss: () -> Unit, onMove: (String) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Mover \"${item.name}\"") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 listOf("" to "Início").plus(
-                    com.televault.ui.model.DemoData.rootItems
+                    rootFolders
                         .filter { it.kind == DriveKind.Folder }
                         .map { it.name to it.name },
                 ).forEach { (path, label) ->

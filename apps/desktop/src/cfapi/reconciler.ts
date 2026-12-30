@@ -43,19 +43,31 @@ export interface ReconcilerOptions {
   placeholderOps: PlaceholderOps;
   suppressedPaths: SuppressedPaths;
   now?: () => number;
+  maxDeletes?: number;
+  maxDeleteRatio?: number;
+  log?: (...args: unknown[]) => void;
 }
+
+const DEFAULT_RECONCILE_MAX_DELETES = 25;
+const DEFAULT_RECONCILE_MAX_DELETE_RATIO = 0.10;
 
 export class CfApiReconciler {
   private readonly _journal: SyncJournalStore;
   private readonly _ops: PlaceholderOps;
   private readonly _suppressed: SuppressedPaths;
   private readonly _now: () => number;
+  private readonly _maxDeletes: number;
+  private readonly _maxDeleteRatio: number;
+  private readonly _log: (...args: unknown[]) => void;
 
   constructor(opts: ReconcilerOptions) {
     this._journal = opts.journal;
     this._ops = opts.placeholderOps;
     this._suppressed = opts.suppressedPaths;
     this._now = opts.now ?? (() => Date.now());
+    this._maxDeletes = opts.maxDeletes ?? DEFAULT_RECONCILE_MAX_DELETES;
+    this._maxDeleteRatio = opts.maxDeleteRatio ?? DEFAULT_RECONCILE_MAX_DELETE_RATIO;
+    this._log = opts.log ?? (() => {});
   }
 
   async reconcile(remoteEntries: RemoteEntry[]): Promise<void> {
@@ -77,15 +89,25 @@ export class CfApiReconciler {
       await this._reconcileRemoteEntry(remote, journalById, handledPaths);
     }
 
+    const inSyncCount = this._journal.list().filter((entry) => entry.inSync).length;
     const pendingDeletes = this._journal.list()
-      .filter((existing) => !handledPaths.has(existing.path)
+      .filter((existing) => existing.inSync
+        && !handledPaths.has(existing.path)
         && !(existing.remoteFileId && remoteById.has(existing.remoteFileId)))
       .sort((a, b) => {
         const depth = (value: string): number => value.split('/').filter(Boolean).length;
         return depth(b.path) - depth(a.path) || b.path.length - a.path.length;
       });
-    for (const existing of pendingDeletes) {
-      await this._handleRemoteDelete(existing);
+    const suspiciousEmptyRemote = remoteEntries.length === 0 && inSyncCount > 0;
+    const deleteRatio = inSyncCount > 0 ? pendingDeletes.length / inSyncCount : 0;
+    const exceedsThreshold = pendingDeletes.length > this._maxDeletes || deleteRatio > this._maxDeleteRatio;
+    if (suspiciousEmptyRemote || (pendingDeletes.length > 0 && exceedsThreshold)) {
+      const sample = pendingDeletes.slice(0, 5).map((entry) => entry.path).join(', ');
+      this._log(`[cfapi] Reconciler bloqueando ${pendingDeletes.length}/${inSyncCount} deleção(ões) remota(s) suspeita(s) (remoteEntries=${remoteEntries.length}, amostra: ${sample}).`);
+    } else {
+      for (const existing of pendingDeletes) {
+        await this._handleRemoteDelete(existing);
+      }
     }
 
     await this._journal.save();

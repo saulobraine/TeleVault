@@ -15,6 +15,16 @@ import {
 } from './drive-actions';
 import { handleUploadArquivos } from './upload-actions';
 import {
+  handleListLocalDrives,
+  handlePickLocalFolder,
+  handlePreviewLocalRoot,
+  handleListLocalRoots,
+  handleAddLocalRoot,
+  handleUpdateLocalRootMode,
+  handleSetLocalRootPaused,
+  handleRemoveLocalRoot,
+} from './local-sync-actions';
+import {
   type IpcContext,
   handleWinMinimize,
   handleWinMaximize,
@@ -347,6 +357,16 @@ export function setupIpcHandlers(
     handleFileContextAction(ctx, payload));
   register('uploadArquivos', async (items: unknown) =>
     handleUploadArquivos({ engine: ctx.engine }, items));
+
+  // Local folder / drive sync
+  register('listLocalDrives', async () => handleListLocalDrives());
+  register('pickLocalFolder', async () => handlePickLocalFolder(ctx));
+  register('previewLocalRoot', async (input: unknown) => handlePreviewLocalRoot(ctx, input));
+  register('listLocalRoots', async () => handleListLocalRoots(ctx));
+  register('addLocalRoot', async (input: unknown) => handleAddLocalRoot(ctx, input));
+  register('updateLocalRootMode', async (input: unknown) => handleUpdateLocalRootMode(ctx, input));
+  register('setLocalRootPaused', async (input: unknown) => handleSetLocalRootPaused(ctx, input));
+  register('removeLocalRoot', async (input: unknown) => handleRemoveLocalRoot(ctx, input));
 }
 
 async function handleEstado(ctx: IpcContext): Promise<ReturnType<Engine['state']>> {

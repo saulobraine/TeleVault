@@ -16,7 +16,16 @@ import kotlinx.coroutines.launch
 /** DriveViewModel — navegação, busca, seleção e ordenação do Drive. */
 class DriveViewModel(
     private val sessionProvider: () -> VaultSession? = { VaultSessionRegistry.current },
+    private val portProvider: () -> com.televault.telegram.TelegramPort? = {
+        appContextRef?.let { ctx -> com.televault.telegram.TelegramPortFactory.create(ctx) }
+    },
+    private val autoCreateFolderChannels: () -> Boolean = { true },
 ) : ViewModel() {
+
+    companion object {
+        @Volatile
+        var appContextRef: android.content.Context? = null
+    }
 
     private fun session(): VaultSession? = runCatching { sessionProvider() }.getOrNull()
 
@@ -44,6 +53,8 @@ class DriveViewModel(
     data class State(
         val path: String = "",
         val items: List<DriveItem> = emptyList(),
+        /** Pastas reais da raiz do índice (Fase 3.6: sem DemoData no caminho real). */
+        val rootFolders: List<DriveItem> = emptyList(),
         val loading: Boolean = false,
         val refreshing: Boolean = false,
         val query: String = "",
@@ -61,8 +72,16 @@ class DriveViewModel(
             get() = if (path.isBlank()) listOf("Início") else listOf("Início") + path.split("/").filter { it.isNotBlank() }
     }
 
-    private val _state = MutableStateFlow(State())
+    private val _state = MutableStateFlow(State(rootFolders = rootFoldersOf()))
     val state: StateFlow<State> = _state.asStateFlow()
+
+    private fun rootFoldersOf(): List<DriveItem> =
+        nodesOf("").filter { it.kind == DriveKind.Folder }
+
+    /** Relê a árvore real do índice (pastas da raiz para o drawer/mover). */
+    fun refreshFromIndex() {
+        _state.update { it.copy(rootFolders = rootFoldersOf()) }
+    }
 
     // Teto de sessao (classe freeze): cache LRU de pastas visitadas.
     // Semantica: navegacao repete paths recentes; alem de 32 pastas o mais
@@ -84,7 +103,7 @@ class DriveViewModel(
         viewModelScope.launch {
             delay(350)
             val cached = folderCache.getOrPut(path) { nodesOf(path) }
-            _state.update { it.copy(path = path, items = cached, loading = false) }
+            _state.update { it.copy(path = path, items = cached, loading = false, rootFolders = rootFoldersOf()) }
         }
     }
 
@@ -106,7 +125,15 @@ class DriveViewModel(
         viewModelScope.launch {
             _state.update { it.copy(refreshing = true) }
             delay(900)
-            _state.update { it.copy(refreshing = false, toast = "Pasta atualizada") }
+            folderCache.clear()
+            _state.update {
+                it.copy(
+                    refreshing = false,
+                    items = nodesOf(it.path),
+                    rootFolders = rootFoldersOf(),
+                    toast = "Pasta atualizada",
+                )
+            }
         }
     }
 
@@ -163,6 +190,7 @@ class DriveViewModel(
             folderCache.remove(parent)
             val updated = nodesOf(parent)
             _state.update { it.copy(items = updated, toast = "Pasta \"$trimmed\" criada") }
+            linkFolderChannel(sess, full, trimmed)
             return
         }
         val newItem = DriveItem(
@@ -175,6 +203,21 @@ class DriveViewModel(
             val updated = it.items + newItem
             folderCache[it.path] = updated
             it.copy(items = updated, toast = "Pasta \"$trimmed\" criada")
+        }
+    }
+
+    /**
+     * Fase 3.3: com `autoCreateFolderChannels` ligado, criar pasta liga um
+     * canal novo no Telegram (`FolderChannelManager.ensureChannel`). Sem porta
+     * (modo demo) ou com a opção desligada é no-op — a pasta local funciona.
+     */
+    private fun linkFolderChannel(sess: VaultSession, path: String, title: String) {
+        if (!autoCreateFolderChannels()) return
+        viewModelScope.launch {
+            val port = runCatching { portProvider() }.getOrNull() ?: return@launch
+            runCatching {
+                com.televault.sync.FolderChannelManager(sess.index, { port }).ensureChannel(path, title)
+            }
         }
     }
 

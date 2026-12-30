@@ -48,6 +48,12 @@ export interface CfApiConfig {
   onRenameCompleted?: (event: Extract<CfApiSidecarEvent, { event: 'renameCompleted' }>) => void;
   onHydrationProgress?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationProgress' }>) => void;
   onHydrationError?: (event: Extract<CfApiSidecarEvent, { event: 'hydrationError' }>) => void;
+  /**
+   * Registry shared with the SyncRoot watcher. Converting a loose file into a
+   * placeholder changes its attributes, which the watcher would otherwise read
+   * as a local create and re-upload on every boot.
+   */
+  suppressedPaths?: { suppress(relPath: string): void };
 }
 
 export interface CfApiProgressEvent {
@@ -315,4 +321,76 @@ export function buildPlaceholdersFromIndex(indexStore: TypedIndexStore): Placeho
   };
   walk('/');
   return result;
+}
+
+export interface DirectorySnapshotPayload {
+  directories: Record<string, FetchPlaceholderEntry[]>;
+  directoryCount: number;
+  entryCount: number;
+}
+
+/**
+ * Builds a complete directory-keyed listing snapshot for the CFAPI sidecar's
+ * in-memory cache so `fetchPlaceholders` never stalls behind Node uploads.
+ * Root is keyed as `""`; nested folders use forward slashes without leading/trailing `/`.
+ */
+export function buildDirectorySnapshotFromIndex(indexStore: TypedIndexStore): DirectorySnapshotPayload {
+  const directories: Record<string, FetchPlaceholderEntry[]> = {};
+  const visited = new Set<string>();
+  let entryCount = 0;
+
+  const walk = (dirPath: string): void => {
+    const key = dirPath.replace(/[\\/]+$/, '') || '/';
+    if (visited.has(key)) return;
+    visited.add(key);
+
+    const relKey = key === '/' ? '' : key.replace(/^\/+/, '');
+    const entries: FetchPlaceholderEntry[] = [];
+    const nodes = indexStore.list(key);
+    for (const node of nodes) {
+      const entry = toFetchPlaceholderEntry(node);
+      if (entry.name.length > 0) entries.push(entry);
+    }
+    directories[relKey] = entries;
+    entryCount += entries.length;
+
+    for (const node of nodes) {
+      if (node.type === 'dir') walk(node.path);
+    }
+  };
+
+  walk('/');
+  return {
+    directories,
+    directoryCount: Object.keys(directories).length,
+    entryCount,
+  };
+}
+
+/**
+ * Builds an incremental directory patch containing only the requested dirty
+ * directories so upload bursts send ~1 KB instead of the full tree snapshot.
+ */
+export function buildIncrementalDirectoryPatch(
+  indexStore: TypedIndexStore,
+  dirtyDirs: Iterable<string>,
+): DirectorySnapshotPayload {
+  const directories: Record<string, FetchPlaceholderEntry[]> = {};
+  let entryCount = 0;
+  for (const rawDir of dirtyDirs) {
+    const relKey = rawDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const storeKey = relKey ? `/${relKey}` : '/';
+    const entries: FetchPlaceholderEntry[] = [];
+    for (const node of indexStore.list(storeKey)) {
+      const entry = toFetchPlaceholderEntry(node);
+      if (entry.name.length > 0) entries.push(entry);
+    }
+    directories[relKey] = entries;
+    entryCount += entries.length;
+  }
+  return {
+    directories,
+    directoryCount: Object.keys(directories).length,
+    entryCount,
+  };
 }

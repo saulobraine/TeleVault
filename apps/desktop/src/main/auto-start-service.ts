@@ -104,6 +104,10 @@ export class AutoStartService {
   }
 
   private async _applyWin32(enabled: boolean): Promise<{ ok: boolean; error?: string }> {
+    if (process.env.PORTABLE_EXECUTABLE_DIR) {
+      this._log('autoStart Win32: ignorado no build portable (PORTABLE_EXECUTABLE_DIR definido).');
+      return { ok: false, error: 'Auto-início não é gravado no Registro em build portable.' };
+    }
     const exec = this._getExecFile();
     try {
       const key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run`;

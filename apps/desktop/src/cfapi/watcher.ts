@@ -267,6 +267,7 @@ export class SyncRootWatcher {
   private readonly _placeholderRetryMs: number;
   private readonly _recentFileEvents = new Map<string, { at: number; mtimeMs: number; size: number }>();
   private readonly _scanRetryTimers = new Map<string, NodeJS.Timeout>();
+  private readonly _baselineSnapshot = new Set<string>();
   private _started = false;
   private _sessionId = 0;
   private _activeReparseProbes = 0;
@@ -297,13 +298,55 @@ export class SyncRootWatcher {
     this._started = true;
     const sessionId = ++this._sessionId;
     const root = norm(this._opts.syncRootPath);
+    // The initial tree is the placeholder mirror, not new local data: seed,
+    // never emit. The tree is snapshotted before any watcher/scan starts so an
+    // arrival racing the bootstrap cannot pose as a known file (change instead
+    // of create), including in recursive mode and in nested subfolders.
+    this._captureBaseline(root);
     if (this._recursive) {
       this._watchRootRecursive(root, sessionId);
       return;
     }
     // The initial tree is the placeholder mirror, not new local data: seed,
-    // never emit. Async traversal keeps large trees off the main-thread sync I/O path.
+    // never emit. The traversal is async; per watched directory _watchDir does
+    // exactly one sync readdir right after the watch attaches to snapshot the
+    // baseline, so a file that arrives mid-scan is still classified as a create.
     void this._watchDir(root, 0, false, sessionId);
+  }
+
+  /**
+   * ponytail: sync tree walk at startup blocks on very large mirrors; upgrade
+   * path is an async snapshot plus a barrier before classification.
+   */
+  private _captureBaseline(root: string): void {
+    this._baselineSnapshot.clear();
+    this._captureBaselineDir(root, 0, this._opts.maxDepth ?? 32);
+  }
+
+  private _captureBaselineDir(dir: string, depth: number, maxDepth: number): void {
+    if (depth > maxDepth) return;
+    const read = this._fs.readdirSync;
+    if (typeof read !== 'function') return;
+    let entries: fs.Dirent[];
+    try {
+      entries = read(dir, { withFileTypes: true }) as fs.Dirent[];
+    } catch {
+      return;
+    }
+    for (const entry of entries) this._captureBaselineEntry(dir, entry, depth, maxDepth);
+  }
+
+  private _captureBaselineEntry(dir: string, entry: fs.Dirent, depth: number, maxDepth: number): void {
+    const full = path.posix.join(dir, entry.name);
+    const rel = this._rel(full);
+    if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) return;
+    if (entry.isSymbolicLink?.()) return;
+    if (entry.isDirectory()) {
+      this._captureBaselineDir(full, depth + 1, maxDepth);
+      return;
+    }
+    this._baselineSnapshot.add(full);
+    this._pairer.seed([full]);
   }
 
   private _watchRootRecursive(root: string, sessionId: number): void {
@@ -331,6 +374,7 @@ export class SyncRootWatcher {
     for (const t of this._arrivalTimers.values()) clearTimeout(t);
     this._arrivalTimers.clear();
     this._pairer.clearPending();
+    this._baselineSnapshot.clear();
     this._recentFileEvents.clear();
     // Waiters have not reserved a slot yet; wake them so stopped scans can drain.
     for (const waiter of this._reparseProbeWaiters.splice(0)) waiter.resolve(false);
@@ -405,6 +449,7 @@ export class SyncRootWatcher {
     }
     this._watchers.set(dir, watcher);
     this._depth.set(dir, depth);
+    const baselined = !emitExisting && this._captureDirBaseline(dir);
     let entries: fs.Dirent[];
     try {
       entries = await this._readDir(dir);
@@ -434,8 +479,42 @@ export class SyncRootWatcher {
         if (!this._isSessionActive(sessionId)) return;
         if (stat) await this._emitDiscoveredFile(full, stat, sessionId);
       }
+      // The pre-watch baseline already seeded every entry that existed when the
+      // watch attached. Skip seeding here so mid-scan arrivals stay unknown and
+      // entries removed or forgotten during the scan are not resurrected.
+      if (baselined) continue;
+      // Only entries present in the pre-start snapshot are baseline; anything
+      // newer (or with a pending raw event) must classify as create.
+      if (!this._baselineSnapshot.has(full) || this._debounceTimers.has(full)) continue;
       this._pairer.seed([full]);
     }
+  }
+
+  /**
+   * Snapshots the directory synchronously right after its watch attaches. The
+   * baseline is captured in the same tick as the watch, before the async scan
+   * can observe a racing arrival, so pre-existing files stay known while new
+   * arrivals are not seeded as baseline. ponytail: one sync readdir per watched
+   * directory at startup; upgrade path is an async baseline with a barrier.
+   */
+  private _captureDirBaseline(dir: string): boolean {
+    const read = this._fs.readdirSync;
+    if (typeof read !== 'function') return false;
+    let entries: fs.Dirent[];
+    try {
+      entries = read(dir, { withFileTypes: true }) as fs.Dirent[];
+    } catch {
+      return false;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) continue;
+      if (entry.isSymbolicLink?.()) continue;
+      const full = path.posix.join(dir, entry.name);
+      const rel = this._rel(full);
+      if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) continue;
+      this._pairer.seed([full]);
+    }
+    return true;
   }
 
   private _readDir(dir: string): Promise<fs.Dirent[]> {
@@ -446,6 +525,18 @@ export class SyncRootWatcher {
   private _stat(target: string): Promise<fs.Stats> {
     const stat = this._fs.stat ?? fs.promises.stat.bind(fs.promises);
     return stat(target);
+  }
+
+  private async _statClassify(
+    target: string,
+  ): Promise<{ status: 'exists'; stat: fs.Stats } | { status: 'missing' } | { status: 'error'; error: unknown }> {
+    try {
+      return { status: 'exists', stat: await this._stat(target) };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return { status: 'missing' };
+      return { status: 'error', error };
+    }
   }
 
   private async _isPlaceholderPath(full: string): Promise<boolean | null> {
@@ -635,12 +726,21 @@ export class SyncRootWatcher {
 
   private async _classify(full: string, sessionId: number): Promise<void> {
     const now = this._now();
-    const stat = await this._stat(full).catch(() => null);
+    const statResult = await this._statClassify(full);
     if (!this._isSessionActive(sessionId)) return;
+    if (statResult.status === 'error') {
+      const err = statResult.error as NodeJS.ErrnoException;
+      this._log('[WARN] CfApi watch: stat falhou (não é ENOENT), delete suprimido:', full, err?.code || '-', err?.message || String(statResult.error));
+      return;
+    }
+    const stat = statResult.status === 'exists' ? statResult.stat : null;
     if (stat && (await this._isReparsePoint(full, undefined, sessionId) || !this._isSessionActive(sessionId))) return;
 
     if (!stat) {
-      if (!this._recursive && !this._pairer.isKnown(full)) return;
+      if (!this._pairer.isKnown(full)) {
+        this._log('[WARN] CfApi watch: delete suprimido (caminho não conhecido):', full);
+        return;
+      }
       // Symmetric pairing: the arrival half of this move may already be held.
       const arrival = this._pairer.recordRemoval(full, now);
       if (arrival) {

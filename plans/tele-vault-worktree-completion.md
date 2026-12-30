@@ -758,3 +758,250 @@ Conclusão: a matriz CI Linux/Windows Node 22/24 tem uma execução integral ver
 - [!] Falha intermitente Node 24 no run `51083020487` permanece documentada; execução verde subsequente não apaga o resultado original.
 
 Nenhuma alteração de código, commit, push, tag ou release foi realizada nesta atualização.
+
+
+
+## Plano de execução detalhado — retomada em 24/12/2026
+
+> Fonte de verdade desta rodada. Worktree: fix/test-suite-concurrency-default. HEAD observado: 298df64902d1115ad7bbc77f587d5404f7a8605a. Código presente no working tree significa alteração existente, não implementação aprovada. Teste não executado permanece pendente. O histórico anterior foi preservado.
+
+### Estado inicial confirmado
+
+- [x] Repositório G:\projetos\teledrive.
+- [x] Branch fix/test-suite-concurrency-default.
+- [x] HEAD 298df64902d1115ad7bbc77f587d5404f7a8605a.
+- [x] Branch acompanha origin/fix/test-suite-concurrency-default no mesmo HEAD.
+- [x] Working tree não está limpa; há alterações rastreadas e não rastreadas. Preservar tudo.
+- [x] Diff stat ignorando EOL: 14 arquivos rastreados, 360 inserções e 41 remoções.
+- [x] Arquivos não rastreados inventariados: código de conectividade, testes, diagnósticos, planos, capturas visuais e referências Stitch.
+- [ ] Nenhum teste foi executado nesta retomada.
+- [ ] Nenhum arquivo foi staged; nenhum commit, push, PR ou merge foi realizado.
+- [ ] A base remota atual de DEVELOP ainda precisa ser confirmada antes do PR.
+
+### Regras de preservação
+
+- [ ] Ler AGENTS.md e instruções locais antes de editar.
+- [ ] Não usar git add ., git clean, git reset --hard, checkout destrutivo ou stash automático.
+- [ ] Não remover, mover ou sobrescrever arquivos não rastreados, imagens, capturas, referências Stitch ou planos paralelos.
+- [ ] Não encerrar processos Node de outras worktrees nem executar testes concorrentes sem confirmar isolamento.
+- [ ] Não tocar em outras worktrees, especialmente Rust, network-connectivity-resilience e sync.
+- [ ] Stage por caminhos explícitos e somente após revisão de escopo.
+- [ ] Não executar teste Telegram real, CFAPI sobre SyncRoot real ou upload real sem ambiente descartável e autorização.
+- [ ] PR deve ter base DEVELOP; não fazer push direto para DEVELOP nem merge sem autorização.
+
+### Etapa 1 — Triagem de escopo e propriedade dos arquivos
+
+- [x] Capturar branch, HEAD e status.
+- [x] Capturar diff stat ignorando alterações de EOL.
+- [x] Listar arquivos não rastreados.
+- [ ] Ler integralmente o diff de cada arquivo rastreado.
+- [ ] Ler cada novo arquivo de código e teste.
+- [ ] Comparar alterações com commits recentes e planos especializados.
+- [ ] Classificar arquivos por grupo: CFAPI, conectividade, Telegram/MTProto, WebDAV/PUT, renderer/UI, harness visual, documentação ou outro.
+- [ ] Identificar dependências e arquivos compartilhados.
+- [ ] Identificar autoria incerta/alterações concorrentes e mantê-las fora de commits.
+- [ ] Criar matriz arquivo → grupo → justificativa → teste → risco.
+- [ ] Definir commits separados e registrar o que ficará fora do PR.
+
+**Gate 1:** cada arquivo tem classificação e destino; nenhuma alteração alheia é descartada ou incluída por conveniência.
+
+### Etapa 2 — CFAPI watcher e lifecycle
+
+Arquivos observados: apps/desktop/src/cfapi/watcher.ts, apps/desktop/tests/cfapi-watcher.test.js e testes de lifecycle/CLI relacionados.
+
+- [ ] Revisar o diff completo e invariantes de sessão, watcher, probes, filas e semáforos.
+- [ ] Verificar limite global entre scans simultâneos.
+- [ ] Verificar handoff, cancelamento de waiters, stop/start e liberação em finally.
+- [ ] Verificar rename/move e sincronização de subpastas sem sleeps frágeis.
+- [ ] Garantir que sessões antigas não iniciem I/O após stop.
+- [ ] Garantir teardown de timers, watchers, handles e diretórios temporários em sucesso e falha.
+- [ ] Executar node --test apps/desktop/tests/cfapi-watcher.test.js.
+- [ ] Executar node --test apps/desktop/tests/cfapi-lifecycle.test.js.
+- [ ] Executar testes CLI/crash-resume individualmente.
+- [ ] Repetir testes de concorrência pelo menos 5 vezes, sequencialmente.
+- [ ] Registrar TAP, exit code, duração e flakes.
+
+**Gate 2:** concorrência limitada, cancelamento sem vazamento, lifecycle determinístico e nenhuma regressão de rename/move/crash-resume.
+
+### Etapa 3 — Monitor de conectividade e Engine
+
+Arquivos observados: apps/desktop/src/network/connectivity-monitor.ts, engine/engine-facade.ts e webdav/types.ts.
+
+- [ ] Ler o monitor integralmente; revisar timers, probes, timeouts, cancelamento e teardown.
+- [ ] Distinguir ausência de Internet, DNS, endpoint indisponível e erro transitório.
+- [ ] Confirmar que não há handles após stop().
+- [ ] Revisar ownership do ciclo de vida no Engine: start único, stop idempotente e shutdown.
+- [ ] Revisar contratos WebDAV de espera/disponibilidade/pausa e publicação.
+- [ ] Confirmar implementação em todos os adapters e fakes.
+- [ ] Garantir que offline impede novas partes, mas não finge cancelar RPC em voo.
+- [ ] Garantir que retomada revalida checkpoint.
+- [ ] Testar online → offline → online, DNS indisponível, timeout e shutdown com fakes determinísticos.
+- [ ] Confirmar que probe HTTP não equivale a disponibilidade Telegram/DC.
+
+**Gate 3:** ciclo de vida sem vazamento; pause/resume preserva identidade e não libera slot enquanto RPC antigo puder atuar.
+
+
+### Etapa 4 — Telegram/MTProto e publicação idempotente
+
+Arquivos observados: telegram/protocol.ts, bot-sessions.ts, storage.ts e implementação existente de send-media.ts.
+
+- [ ] Revisar adapters primary e bot lado a lado.
+- [ ] Confirmar que uploadFile/leitura de resposta não contornam a publicação idempotente.
+- [ ] Confirmar uso uniforme de SendMedia(randomId).
+- [ ] Validar tipos e compatibilidade com GramJS instalada.
+- [ ] Confirmar owner/account persistido antes do envio e imutável durante ambiguidade.
+- [ ] Confirmar que timeout/ECONNRESET após invoke mantém unknown e não gera novo ID.
+- [ ] Confirmar reconciliação de resposta tardia sem dupla contagem.
+- [ ] Executar testes send-media-random-id, put-publication-intent, crash-process e adapters, um comando por vez.
+- [ ] Revisar redaction de logs.
+- [ ] Manter deduplicação remota como gate separado; não declarar exactly-once com fakes.
+- [ ] Teste remoto somente em conta/canal descartável e com autorização.
+
+**Gate 4:** adapters preservam identidade e política fail-closed; testes locais passam; limitação remota documentada.
+
+### Etapa 5 — PUT/WebDAV, checkpoint e progresso
+
+Arquivos observados: webdav/types.ts, testes p0-put-active-send-progress, cli-syncjobs-crash-resume e módulos relacionados.
+
+- [ ] Revisar contrato de publicação e estados expostos ao PUT.
+- [ ] Desenhar a transação: receber → preparar → enviar → ACK → checkpoint → progresso → commit.
+- [ ] Confirmar que bytes só avançam após confirmação e persistência.
+- [ ] Verificar timeout ambíguo, desconexão PUT, cancelamento, restart e ACK tardio.
+- [ ] Garantir que waitForConnectivity não mascara erros permanentes nem espera infinitamente.
+- [ ] Garantir que pausa preserva checkpoints e partes remotas possivelmente confirmadas.
+- [ ] Confirmar retomada com mesmo fileId, índice, conteúdo, owner e randomId.
+- [ ] Verificar checkpoint legado e comportamento fail-closed.
+- [ ] Executar testes PUT/progresso/crash-resume individualmente.
+- [ ] Confirmar ausência de dupla contagem, perda de checkpoint e reenvio com nova identidade.
+
+**Gate 5:** rede intermitente e crash/restart preservam estado; progresso nunca contabiliza bytes não confirmados.
+
+### Etapa 6 — Renderer, visual capture e QA visual
+
+Arquivos observados: renderer/app.ts, style.css, scripts de captura, harness, .visual/ e stitch-ref/.
+
+- [ ] Determinar autoria/objetivo das mudanças; comparar protótipos e UI.
+- [ ] Revisar DOM/CSS, responsividade, acessibilidade, foco, teclado e estados vazios/erro/loading.
+- [ ] Revisar harness e teardown.
+- [ ] Classificar capturas e referências como fixtures ou artefatos temporários.
+- [ ] Confirmar que captura não acessa contas reais nem altera dados do usuário.
+- [ ] Executar node --test apps/desktop/tests/profile-options-sidebar-active.test.js.
+- [ ] Executar node --test apps/desktop/tests/visual-capture-harness.test.js.
+- [ ] Fazer captura comparativa apenas no ambiente configurado.
+- [ ] Promover G18 de N/A somente com regiões/frames Stitch válidos.
+- [ ] Justificar imagens/protótipos antes de incluí-los em commit de produção.
+
+**Gate 6:** UI funcional/acessível, harness verde, capturas reproduzíveis e fixtures classificadas.
+
+
+### Etapa 7 — Documentação e coerência dos planos
+
+- [ ] Revisar docs/diagnostics/upload-stall-flow-inventory.md contra o código atual.
+- [ ] Atualizar plans/upload-stall-remediation.md somente com evidência real, mantendo seu escopo MTProto/PUT.
+- [ ] Manter plans/worktree-cleanup-develop.md separado.
+- [ ] Classificar planos pr215-*, develop-post-merge-* e tele-vault-* como histórico, ativo ou obsoleto, sem apagar.
+- [ ] Atualizar este plano após cada gate com data, comando, resultado e arquivos.
+- [ ] Distinguir implementação presente, revisão, teste aprovado e validação externa.
+
+**Gate 7:** visão executiva consistente; planos paralelos preservados e não misturados no PR.
+
+### Etapa 8 — Validação sequencial completa
+
+Executar em janela sem concorrência de outras worktrees, um comando por vez. Confirmar scripts em package.json e instruções AGENTS.md antes de começar.
+
+- [ ] Registrar Node/npm, plataforma, HEAD e estado Git.
+- [ ] Executar cada teste focal das Etapas 2–6 isoladamente.
+- [ ] Repetir testes sensíveis à concorrência.
+- [ ] Executar npm run check.
+- [ ] Executar npm run compile.
+- [ ] Executar QA estático (npm run qa ou script de workspace confirmado).
+- [ ] Executar npm test e capturar resumo TAP integral.
+- [ ] Executar npm run test:rclone e capturar resumo TAP integral.
+- [ ] Executar npm run pack se exigido por AGENTS.md.
+- [ ] Executar git diff --check.
+- [ ] Auditar dependências runtime e completas; não aplicar upgrades automáticos incompatíveis.
+- [ ] Em falha, preservar log, reproduzir isoladamente, corrigir e repetir o teste afetado.
+- [ ] Não aprovar suíte sem resumo TAP/exit code confiável.
+- [ ] Registrar SKIP/N/A separadamente, nunca como PASS.
+
+**Gate 8:** todos os gates locais aplicáveis aprovados com evidência integral.
+
+### Etapa 9 — Validações externas e riscos residuais
+
+- [ ] CI hospedada no SHA final: Linux e Windows Node 22/24.
+- [ ] Investigar a falha intermitente Node 24 registrada no histórico.
+- [ ] E2E CFAPI somente em VM/SyncRoot isolado com SDK/WDK.
+- [ ] Telegram remoto somente em conta/canal descartável; provar contagem única após perda de ACK e restart.
+- [ ] FreeBSD/Rust nativo apenas em ambiente compatível.
+- [ ] Benchmark end-to-end em árvore representativa; microbenchmark lstat não é SLA.
+- [ ] Decidir remediação de dependências dev/build e EBADENGINE com compatibilidade Node 22/24.
+- [ ] Documentar limitações e impacto operacional.
+
+**Gate 9:** riscos externos testados ou aceitos explicitamente; sem alegações multiplataforma sem execução.
+
+### Etapa 10 — Revisão, commits e PR
+
+- [ ] Revisar diff integral por grupo e excluir arquivos de outros trabalhos.
+- [ ] Revisar EOL, arquivos gerados, segredos, logs e conteúdo sensível.
+- [ ] Justificar planos, capturas e fixtures incluídos.
+- [ ] Stage somente caminhos explícitos de um grupo.
+- [ ] Executar git diff --cached --check e revisar git diff --cached.
+- [ ] Criar commits Conventional Commits separados após gates.
+- [ ] Atualizar apenas a branch remota da feature.
+- [ ] Atualizar refs e confirmar SHA atual de DEVELOP.
+- [ ] Verificar PR existente para o mesmo head; atualizar em vez de duplicar.
+- [ ] Criar/atualizar PR com base explícita DEVELOP.
+- [ ] Incluir escopo, decisões, testes, CI e riscos residuais.
+- [ ] Confirmar URL, head, base e checks.
+- [ ] Não fazer merge sem autorização explícita.
+
+**Gate 10:** commits rastreáveis, PR para DEVELOP, CI conhecida e nenhuma alteração alheia incluída.
+
+### Matriz de rastreabilidade
+
+| Grupo | Arquivos observados | Estado nesta retomada | Próxima ação |
+|---|---|---|---|
+| CFAPI | watcher.ts, cfapi-watcher.test.js | Alterações presentes; revisão/testes pendentes | Etapa 2 |
+| Conectividade | connectivity-monitor.ts, engine-facade.ts | Arquivo/wiring presentes; lifecycle não validado | Etapa 3 |
+| Telegram | protocol.ts, bot-sessions.ts, storage.ts | Alterações presentes; adapters não comparados | Etapa 4 |
+| WebDAV/PUT | webdav/types.ts, testes P0/crash-resume | Alterações presentes; integração não validada | Etapa 5 |
+| Renderer/visual | app.ts, style.css, scripts/harness e fixtures | Alterações presentes; QA visual pendente | Etapa 6 |
+| Documentação | planos e diagnóstico | Vários documentos; vigência/escopo pendentes | Etapa 7 |
+
+### Log da retomada — 24/12/2026
+
+| Etapa | Evidência | Estado |
+|---|---|---|
+| 0 | Branch, HEAD, tracking e working tree consultados | Concluído |
+| 1 | Diff stat e untracked capturados | Concluído; classificação pendente |
+| 2–6 | Arquivos identificados; revisão integral/testes não executados | Pendente |
+| 7 | Plano canônico ampliado com etapas e gates | Concluído |
+| 8–10 | Nenhuma validação, commit, push ou PR nesta retomada | Pendente |
+
+### Atualização de execução — 24/12/2026 (baseline e primeira validação focada)
+
+**Evidências desta rodada:**
+- [x] AGENTS.md lido; regras TDD, check, testes, QA, preservação e worktrees confirmadas.
+- [x] Scripts reais do monorepo e workspace desktop conferidos.
+- [x] `npm run check`: exit 0.
+- [x] `node --test tests/cfapi-watcher.test.js` (cwd apps/desktop): 46 PASS / 0 FAIL / 0 SKIP; exit 0.
+- [x] `node --test tests/cli-syncjobs-crash-resume.test.js`: 3 PASS / 0 FAIL / 0 SKIP; exit 0.
+- [x] `node --test tests/p0-put-active-send-progress.test.js`: 1 PASS / 0 FAIL / 0 SKIP; exit 0.
+- [!] `npm test`: executor MCP falhou internamente em duas tentativas; não houve resumo TAP/exit code do processo. Resultado inconclusivo, não PASS nem FAIL.
+- [!] `npm run compile` e execução do novo teste de conectividade também ficaram sem resultado devido a falha interna subsequente do executor. Repetir quando a ferramenta estabilizar.
+- [x] Revisados os diffs de CFAPI watcher/testes, Engine facade, contratos WebDAV, adapters Telegram e alterações renderer/CSS/visual capture.
+- [x] Confirmado que ConnectivityMonitor não possui testes prévios e que os métodos start/stop não têm chamadores no código de produção; os novos contratos waitForConnectivity/isConnectivityAvailable ainda não estão conectados ao DriveServer/PUT.
+- [x] Criado `apps/desktop/tests/connectivity-monitor.test.js` com cenários de estado inicial desconhecido, limiar offline, recuperação e shutdown.
+- [ ] Teste novo de conectividade ainda não executado; TDD red/green não comprovado.
+- [ ] Integração do monitor no bootstrap, shutdown e boundaries PUT/GET pendente.
+- [ ] Revisão integral dos restantes diffs e classificação dos artefatos não rastreados pendente.
+
+**Decisão técnica:** a conectividade está atualmente apenas parcialmente implementada. O monitor é criado no Engine, mas não é iniciado no bootstrap nem parado no shutdown; os callbacks foram adicionados aos tipos, mas não chegam ao servidor nem às operações de transferência. Também foi corrigida a semântica de `isAvailable` para que o estado inicial `unknown` não seja considerado online, e `waitUntilAvailable` dispara uma probe quando necessário. Validar estas alterações com o novo teste antes de avançar.
+
+**Estado atualizado dos gates:**
+- Etapa 1: em andamento — revisão inicial de vários grupos feita, inventário e classificação final pendentes.
+- Etapa 2: testes focados iniciais verdes (46/46), revisão completa de lifecycle ainda pendente.
+- Etapa 3: implementação parcial; testes e integração pendentes.
+- Etapas 4–10: pendentes; não houve stage, commit, push, PR ou merge.
+
+**Próximo passo obrigatório:** restabelecer execução de comandos e concluir o ciclo TDD do ConnectivityMonitor. Em seguida integrar lifecycle e os gates de conectividade no transporte PUT/GET, com testes determinísticos.

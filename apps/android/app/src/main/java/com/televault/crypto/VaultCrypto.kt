@@ -51,6 +51,12 @@ object VaultCrypto {
         return cipher.doFinal(ct + tag)
     }
 
+    fun sealWithAad(key: ByteArray, iv: ByteArray, aad: ByteArray, plain: ByteArray): ByteArray =
+        seal(key, iv, aad, plain)
+
+    fun openWithAad(key: ByteArray, iv: ByteArray, aad: ByteArray, ct: ByteArray, tag: ByteArray): ByteArray =
+        open(key, iv, aad, ct, tag)
+
     private fun sealEnvelope(key: ByteArray, iv: ByteArray, aad: ByteArray, plain: ByteArray): Envelope {
         val out = seal(key, iv, aad, plain)
         val split = out.size - CryptoConstants.TAG_SIZE

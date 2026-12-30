@@ -54,18 +54,55 @@ sessão persistida, logout funcional, modo demo intacto sem credenciais.
 **Critério de saída:** cofre local real com os mesmos vetores do desktop;
 chave mestra só em memória; export/import TVKEY1 compatível.
 
-- [ ] 2.1 Unlock real (scrypt N=32768 + AES-GCM) contra índice `TVLT1`
-      (chave errada rejeita; certa abre sessão só em memória)
-- [ ] 2.2 Exportar/importar chave mestra `TVKEY1` compatível com o desktop
-      (arquivo gerado no Windows importa no Android e vice-versa)
-- [ ] 2.3 Trocar senha real (atual/nova/confirmar + força)
-- [ ] 2.4 Bloquear cofre / sessão (trava chaves; acesso exige desbloqueio)
-- [ ] 2.5 Biometria (`BiometricPrompt`) como gate local, nunca substituindo
-      a senha; auto-lock por inatividade (tempo configurável)
-- [ ] 2.6 Remover cofre: apaga índice local + sessão com confirmação
-      (remoto intacto até sync)
-- [ ] 2.7 Segredos sensíveis em Android Keystore (sem plaintext em disco)
-- [ ] 2.8 Testes de regressão de cripto/índice (vetores do desktop)
+> **Gate de QA fechado no head `0452185`:** Vektor PASS (248 testes / 52
+> classes / 0 falhas), Sentinel E2E PASS no emulador-5554 (prints em
+> `apps/android/prints/fase2/`, os 2 P1 de biometria e import TVKEY1
+> corrigidos), Watchtower aprovado e Verdict **APROVADO COM RESSALVAS**
+> (0 P0/P1). Mergeado em `develop` via PR #240.
+
+- [x] 2.1 Unlock real (scrypt N=32768 + AES-GCM) contra índice `TVLT1`
+      (chave errada rejeita; certa abre sessão só em memória) — `Vault.unlock`
+      confere keyCheck; `VaultSession` mantém a master key só em RAM;
+      `VaultViewModel.initialState()` = Locked quando há vault no disco.
+      Evidência: `VaultPhase2Test` (2.1×2), `VaultViewModelRealTest` (2.1).
+- [x] 2.2 Exportar/importar chave mestra `TVKEY1` compatível com o desktop
+      (arquivo gerado no Windows importa no Android e vice-versa) —
+      `VaultKeyExporter` (port de `src/crypto/key-exporter.ts`: envelope
+      plain/cifrado, AAD `televault:keyexport:v1`, kdf scrypt); sessão
+      exporta/importa e adota o vault. Evidência: `VaultKeyExporterTest` (6),
+      `VaultPhase2Test` (2.2), `VaultViewModelRealTest` (2.2).
+- [x] 2.3 Trocar senha real (atual/nova/confirmar + força) —
+      `VaultSession.changePassword`: confere senha atual, deriva nova chave
+      com salt novo, re-embrulha todas as fileKeys, grava novo vaultMeta com
+      rollback; VM valida força/confirmação. Evidência: `VaultPhase2Test` (2.3×2),
+      `VaultViewModelRealTest` (2.3), `VaultChangePasswordTest` (demo intacto).
+- [x] 2.4 Bloquear cofre / sessão (trava chaves; acesso exige desbloqueio) —
+      `VaultViewModel.lock()` → `VaultSessionRegistry.lockAndClear()` (zera
+      chave em RAM + solta SyncLocks); estado inicial volta a Locked e exige
+      senha. Evidência: `VaultViewModelRealTest` (2.4).
+- [x] 2.5 Biometria (`BiometricPrompt`) como gate local, nunca substituindo
+      a senha; auto-lock por inatividade (tempo configurável) — prompt na
+      `VaultScreen` (MainActivity → FragmentActivity) desbloqueia via chave
+      lembrada validada contra keyCheck; `AutoLockPolicy` + timer na tela
+      usando `autoLock/autoLockMinutes` dos Ajustes; `onUserActivity()` no
+      toque. Evidência: `AutoLockPolicyTest`, `VaultPhase2Test` (2.5),
+      `VaultReview2Test` (auto-lock entre telas e revalidação do desbloqueio)
+      e Sentinel E2E PASS no emulador (chave lembrada gravada no unlock por
+      senha, em chave não ancorada em auth, e falha visível na UI).
+- [x] 2.6 Remover cofre: apaga índice local + sessão com confirmação
+      (remoto intacto até sync) — `VaultSession.removeLocalVault()` apaga
+      `indice.json` + `parts/` e zera a chave; VM volta a NoVault.
+      Evidência: `VaultPhase2Test` (2.6), `VaultViewModelRealTest` (2.6).
+- [x] 2.7 Segredos sensíveis em Android Keystore (sem plaintext em disco) —
+      `AndroidKeystoreSecretStore` (AES-256-GCM, chave não exportável no
+      AndroidKeyStore, blob cifrado iv||ct||tag); índice e export nunca
+      contêm a master key. Evidência: `VaultPhase2Test` (2.7).
+- [x] 2.8 Testes de regressão de cripto/índice (vetores do desktop) —
+      `InteropTest` (vetores desktop: scrypt, blocos, envelopes) +
+      `VaultKeyExporterTest` (envelope TVKEY1 no shape do desktop) +
+      `VaultPhase2Test`; suíte completa `:app:testDebugUnitTest` 248 testes /
+      52 classes / 0 falhas; `:app:assembleDebug` OK; `VaultReview2Test`
+      cobre auto-lock entre telas, revalidação biométrica e import por seletor.
 
 ## Fase 3 — Sincronização real (REQUISITO CRUCIAL)
 
@@ -73,18 +110,43 @@ chave mestra só em memória; export/import TVKEY1 compatível.
 mídias faltantes, baixa/decifra e atualiza o índice; progresso real 0–100%;
 agendamento automático via WorkManager conforme Ajustes.
 
-- [ ] 3.1 Sync engine real: canais monitorados, listagem remota via
-      `TelegramPort`, detecção de mídias faltantes, gravação no índice TVLT1
-- [ ] 3.2 Progresso real do job (anel 0–100%, eventos/erros), pausar/retomar/cancelar
-- [ ] 3.3 `FolderChannelManager` + `FolderCycleWorker`: canal automático ao
-      criar pasta, pastas vinculadas listadas
-- [ ] 3.4 `WorkManager`: sync automático, intervalo (mín. 15 min), só Wi-Fi,
-      segundo plano com foreground service/notificação e isenção de bateria
-- [ ] 3.5 Persistir última sincronização / espaço remoto e refletir na UI
-- [ ] 3.6 Índice real como fonte única (Drive/SAF/Preview/Transfers/Audit)
-      — remover `DemoData` do caminho real, mantendo demo como opção explícita
-- [ ] 3.7 Conflitos de sync (download sob demanda, cache LRU, reconexão)
-- [ ] 3.8 Testes unitários (engine com fakes + TDD) e validação em aparelho
+- [x] 3.1 Sync engine real: canais monitorados, listagem remota via
+      `TelegramPort` (`scanMedia` no TDLib via `getChatHistory`), detecção de
+      mídias faltantes pelo `partTag`, gravação no índice TVLT1 com rollback em
+      falha. Evidência: `com.televault.sync.SyncEngineTest` (4 testes).
+- [x] 3.2 Progresso real do job (anel 0–100%, eventos/erros), pausar/retomar/cancelar
+      — `SyncEngine` emite 0..100 monotônico; `SyncRunControl` +
+      `SyncViewModel.pauseOrResume/cancelSync`; UI com botão Cancelar.
+      Evidência: `SyncRunControlTest`, `SyncViewModelRealTest`.
+- [x] 3.3 `FolderChannelManager` + `FolderCycleWorker`: canal automático ao
+      criar pasta, pastas vinculadas listadas (`FolderChannelManager.ensureChannel`
+      chamado pelo `DriveViewModel.createFolder`; ciclo de faltantes por pasta).
+      Evidência: `FolderChannelManagerTest`, `DriveFolderChannelTest`.
+- [x] 3.4 `WorkManager`: sync automático, intervalo (mín. 15 min), só Wi-Fi,
+      segundo plano com foreground service/notificação e config refletida dos
+      Ajustes (`SyncScheduler`/`SyncWorker`/`FolderCycleWorker`, `SyncPrefs`
+      clamp 15 min, `UNMETERED` quando só Wi-Fi, `ForegroundInfo`).
+      Evidência: `SyncWorkSpecTest`. (isenção de bateria: passo do usuário)
+- [x] 3.5 Persistir última sincronização / espaço remoto e refletir na UI
+      — `SyncStateStore` (`sync-state.json`) + `SyncViewModel.refreshFromIndex`.
+      Evidência: `SyncStateStoreTest`, `SyncViewModelRealTest`.
+- [x] 3.6 Índice real como fonte única (Drive/SAF/Preview/Transfers/Audit)
+      — `DemoData` fora do caminho real: Drive (árvore/mover leem `rootFolders`
+      do índice), Preview (nó real do índice; `DemoData` só sem sessão),
+      Transfers (fila real começa vazia), Audit já lia do índice.
+      Evidência: suíte 186 testes + `assembleDebug`.
+- [x] 3.7 Conflitos de sync (download sob demanda, cache LRU, reconexão)
+      — `PartCache` LRU com teto em bytes, `MediaFetcher` (cache→port),
+      reconexão `port.connect()` antes de escanear. Evidência: `PartCacheTest`.
+- [x] 3.8 Testes unitários (engine com fakes + TDD) e validação em aparelho
+      — Vektor PASS: `:app:testDebugUnitTest` 215 testes / 47 classes / 0 falhas
+      e `:app:assembleDebug` OK no head `34e12da`; Sentinel E2E PASS no
+      emulador-5554 em modo demo (sync na UI, pausar/retomar/cancelar,
+      agendamento refletido nos Ajustes, canais de pasta, persistência da
+      última sync, Drive lendo o índice — sem crash). Gate completo: Watchtower
+      aprovado e Verdict **APROVADO COM RESSALVAS** (0 P0/P1). Ressalva: os
+      casos S5/S7 dependem de conta real do Telegram (credenciais do usuário).
+      Mergeado em `develop` via PR #239.
 
 ## Fase 4 — Transferências reais (upload/download)
 

@@ -9,15 +9,29 @@ import * as cryptoMod from '../crypto';
 import type { IndexJson } from '../index-store';
 import { TelegramStorage } from './storage';
 import type { TgMessage, FindIndexResult } from './protocol';
+import type { IsCancelledFn } from '../webdav/types';
 import { ENC_INDEX_FILE_NAME, INDEX_FILE_NAME, CHANNEL_MARK, parseKdfTag } from './protocol';
 
 declare module './storage' {
   interface TelegramStorage {
+    _waitForConnectivity?: (isCancelled?: IsCancelledFn) => Promise<void>;
+    _lastIndexBackupCoalesced?: boolean;
     _uploadAndPinIndex(filePath: string, fileName: string, caption: string, oldMsgId?: number | null, operationId?: string): Promise<number>;
     backupIndex(json: IndexJson, tmpDir: string, masterKey?: Buffer | null, oldMsgId?: number | null): Promise<number>;
     _findLatestIndexMessage(): Promise<TgMessage | null>;
-    findLatestIndex(knownMsgId?: number | null, masterKey?: Buffer | null): Promise<FindIndexResult | null>;
+    findLatestIndex(knownMsgId?: number | null, masterKey?: Buffer | null, isCancelled?: IsCancelledFn): Promise<FindIndexResult | null>;
   }
+}
+
+const LAST_UPLOADED_SOURCE_HASH = new WeakMap<TelegramStorage, Map<string, { hash: string; msgId: number }>>();
+
+function getUploadedHashMap(storage: TelegramStorage): Map<string, { hash: string; msgId: number }> {
+  let map = LAST_UPLOADED_SOURCE_HASH.get(storage);
+  if (!map) {
+    map = new Map();
+    LAST_UPLOADED_SOURCE_HASH.set(storage, map);
+  }
+  return map;
 }
 
 async function hashPublicationPayload(filePath: string): Promise<string> {
@@ -34,13 +48,20 @@ TelegramStorage.prototype._uploadAndPinIndex = async function (this: TelegramSto
     const peerId = this.peer?.channelId?.toString() ?? 'unknown-peer';
     const stableOperationId = operationId ?? `index-backup:v1:${peerId}:${oldMsgId ?? 'none'}:${fileName}:${caption}:${await hashPublicationPayload(filePath)}`;
     const randomId = deriveSendMediaRandomId(stableOperationId, 0);
-    const { msgId } = await this.uploadFile(filePath, fileName, caption, undefined, undefined, undefined, undefined, randomId, 'primary');
+    const { msgId } = await this.uploadFile(
+      filePath, fileName, caption, undefined, undefined, undefined, undefined, randomId, 'primary', undefined, undefined, stableOperationId, 'high',
+    );
     try {
       await this.client.invoke(new Api.messages.UpdatePinnedMessage({ peer: this.peer!, id: msgId, silent: true }));
     } catch {}
     // Invariant: at most one index message in the channel. Delete the previous
     // one only after the new index is uploaded and pinned.
     if (oldMsgId && oldMsgId !== msgId) await this.deleteMessages([oldMsgId]).catch(() => {});
+    if (this._publicationJournal && typeof this.completePublication === 'function') {
+      await this.completePublication(stableOperationId).catch((error: unknown) => {
+        this.log(`[index-backup] completePublication pendente operationId=${stableOperationId} erro=${error instanceof Error ? error.message : String(error)}`);
+      });
+    }
     return msgId;
   } finally {
     await fs.promises.unlink(filePath).catch(() => {});
@@ -58,7 +79,21 @@ TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, j
   const stableJson: IndexJson = { ...json };
   delete stableJson.savedAt; // serializeIndex stamps Date.now() on every retry.
   const sourceHash = createHash('sha256').update(JSON.stringify(stableJson), 'utf8').digest('hex');
+  const keyFingerprint = masterKey
+    ? createHash('sha256').update(masterKey).digest('hex').slice(0, 12)
+    : null;
+  const modeLabel = masterKey ? 'enc' : 'plain';
+  const coalesceHash = `${sourceHash}:${keyFingerprint ? `enc:${keyFingerprint}` : 'plain'}`;
+  const uploadedHashes = getUploadedHashMap(this);
+  const previous = uploadedHashes.get(peerId);
+  if (oldMsgId && previous && previous.hash === coalesceHash && previous.msgId === oldMsgId) {
+    this._lastIndexBackupCoalesced = true;
+    this.log(`[index-backup] skip coalesced rev=${json.rev} msgId=${oldMsgId} hash=${sourceHash.slice(0, 12)} mode=${modeLabel}`);
+    return oldMsgId;
+  }
+  this._lastIndexBackupCoalesced = false;
   const operationId = `index-backup:v1:${peerId}:${oldMsgId ?? 'none'}:${sourceHash}`;
+  let msgId: number;
   if (masterKey) {
     const filePath = path.join(tmpDir, ENC_INDEX_FILE_NAME);
     const encrypted = await cryptoMod.encryptIndexPayloadAsync(masterKey, json);
@@ -68,12 +103,15 @@ TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, j
       const kdfTag = Buffer.from(JSON.stringify({ s: json.meta.vault.salt, p: json.meta.vault.scryptParams })).toString('base64url');
       caption += ` kdf:${kdfTag}`;
     }
-    return this._uploadAndPinIndex(filePath, ENC_INDEX_FILE_NAME, caption, oldMsgId, operationId);
+    msgId = await this._uploadAndPinIndex(filePath, ENC_INDEX_FILE_NAME, caption, oldMsgId, operationId);
+  } else {
+    const filePath = path.join(tmpDir, INDEX_FILE_NAME);
+    const payload = Buffer.from(JSON.stringify(json), 'utf8');
+    await fs.promises.writeFile(filePath, payload);
+    msgId = await this._uploadAndPinIndex(filePath, INDEX_FILE_NAME, `${CHANNEL_MARK} índice rev ${json.rev}`, oldMsgId, operationId);
   }
-  const filePath = path.join(tmpDir, INDEX_FILE_NAME);
-  const payload = Buffer.from(JSON.stringify(json), 'utf8');
-  await fs.promises.writeFile(filePath, payload);
-  return this._uploadAndPinIndex(filePath, INDEX_FILE_NAME, `${CHANNEL_MARK} índice rev ${json.rev}`, oldMsgId, operationId);
+  uploadedHashes.set(peerId, { hash: coalesceHash, msgId });
+  return msgId;
 };
 
 TelegramStorage.prototype._findLatestIndexMessage = async function (this: TelegramStorage): Promise<TgMessage | null> {
@@ -90,7 +128,7 @@ TelegramStorage.prototype._findLatestIndexMessage = async function (this: Telegr
   return best;
 };
 
-TelegramStorage.prototype.findLatestIndex = async function (this: TelegramStorage, knownMsgId?: number | null, masterKey?: Buffer | null): Promise<FindIndexResult | null> {
+TelegramStorage.prototype.findLatestIndex = async function (this: TelegramStorage, knownMsgId?: number | null, masterKey?: Buffer | null, isCancelled?: IsCancelledFn): Promise<FindIndexResult | null> {
   const best = await this._findLatestIndexMessage();
   if (!best) return null;
   if (knownMsgId && best.id === knownMsgId) return { msgId: best.id, same: true };
@@ -99,6 +137,7 @@ TelegramStorage.prototype.findLatestIndex = async function (this: TelegramStorag
   // once; if the payload is still unreadable, return null so callers degrade
   // gracefully (ambiguous / false) instead of throwing every sync cycle.
   for (let attempt = 0; attempt < 2; attempt++) {
+    await this._waitForConnectivity?.(isCancelled);
     const buf = Buffer.from(await this.client.downloadMedia(best, {}));
     if (cryptoMod.isEncryptedIndexPayload(buf)) {
       if (!masterKey) return { msgId: best.id, locked: true, rawBuf: buf, kdf };

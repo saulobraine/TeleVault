@@ -25,3 +25,19 @@ test('parâmetros padrão de recuperação evitam retorno agressivo à taxa máx
   assert.equal(tuning.decayFactor, DEFAULT_TUNING.decayFactor);
   assert.equal(tuning.decayEvery, DEFAULT_TUNING.decayEvery);
 });
+
+test('notifyFlood respeita floodIntervalMs menor que 500ms sem piso literal', () => {
+  let now = 0;
+  const limiter = new ChunkRateLimiter({
+    maxConcurrency: 2,
+    minIntervalMs: 50,
+    startIntervalMs: 50,
+    floodIntervalMs: 200,
+    increaseFactor: 2,
+    floodMarginMs: 0,
+    cooldownMs: 1000,
+    now: () => now,
+  });
+  limiter.notifyFlood(1);
+  assert.equal(limiter.currentIntervalMs, 200, 'nao deve elevar floodIntervalMs=200 para piso literal 500ms');
+});
