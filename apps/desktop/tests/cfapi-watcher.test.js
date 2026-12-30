@@ -903,7 +903,13 @@ test('watcher: arquivo movido de fora para a raiz chega como create sem exigir r
   const { events, onEvent } = collect();
   const manual = createManualWatcher(root, onEvent);
   t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
+  // Pre-existing sentinel proves the asynchronous initial scan has completed.
+  const sentinel = path.join(root, 'initial-scan-sentinel.txt');
+  fs.writeFileSync(sentinel, 'ready');
   manual.watcher.start();
+  const scanDeadline = Date.now() + 2000;
+  while (!manual.watcher._pairer.isKnown(sentinel) && Date.now() < scanDeadline) await sleep(5);
+  assert.equal(manual.watcher._pairer.isKnown(sentinel), true, 'initial root scan completed');
 
   const target = path.join(root, 'root.txt');
   fs.renameSync(source, target);
