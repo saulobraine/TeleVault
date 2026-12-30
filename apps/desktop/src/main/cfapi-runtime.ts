@@ -374,6 +374,7 @@ export class CfApiRuntime {
       getPlaceholder: (relPath) => this.getPlaceholderMetadata(relPath),
       hydratePlaceholder: (relPath) => this._hydrateSyncJobPlaceholder(relPath, send),
       getUploadProgress: (relPath) => this._getSyncJobUploadProgress(relPath),
+      getMaxConcurrent: () => clampTransfers(this._engine.config?.transfersSimultaneas),
       isSyncPaused: () => this._engine.config?.syncPaused === true,
       onFolderItemOutcome: (itemPath, token) => {
         const coordinator = this._engine.syncCoordinator;
