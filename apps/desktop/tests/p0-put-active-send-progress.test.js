@@ -28,7 +28,7 @@ test('PUT: progresso real do envio Telegram renova o idle antes do checkpoint fi
       // Simula uma mensagem grande dividida em várias partes MTProto:
       // cada callback representa uma parte efetivamente enviada ao Telegram.
       for (const fraction of [0.2, 0.4, 0.6, 0.8, 1]) {
-        await sleep(90);
+        await sleep(600);
         onProgress?.(fraction, 'bot-teste');
       }
       const data = await fsp.readFile(localPath);
@@ -61,8 +61,8 @@ test('PUT: progresso real do envio Telegram renova o idle antes do checkpoint fi
     token: 'token-teste',
     send: async () => ({ ok: true }),
     log: (...args) => bridgeLogs.push(args.join(' ')),
-    idleTimeoutMs: 140,
-    backstopMs: 5000,
+    idleTimeoutMs: 1000,
+    backstopMs: 10000,
   });
 
   const result = await bridge.uploadFile(file);

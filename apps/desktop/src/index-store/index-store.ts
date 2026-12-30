@@ -74,7 +74,7 @@ export class IndexLockBusyError extends Error {
   }
 }
 
-const DEFAULT_LOCK_TIMEOUT_MS = 100;
+const DEFAULT_LOCK_TIMEOUT_MS = 1000;
 const DEFAULT_LOCK_RETRY_INTERVAL_MS = 25;
 const DEFAULT_LOCK_STALE_MS = 30000;
 /** P2(2): timer-driven lock-busy reschedules stop after this many attempts;

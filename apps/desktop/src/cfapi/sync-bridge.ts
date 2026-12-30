@@ -259,7 +259,9 @@ export class CfApiSyncBridge {
       startPath,
       at,
     };
-    const shouldWritePlaceholderState = event.isPlaceholder !== false;
+    // deleteCompleted runs after Windows removes the local entry, so its metadata
+    // handle no longer exists. Skip CFAPI state writes and continue the remote DELETE.
+    const shouldWritePlaceholderState = event.kind !== 'delete' && event.isPlaceholder !== false;
     try {
       if (this._isStale(paths, seq)) return 'not-in-sync';
       if (shouldWritePlaceholderState) await this._writePlaceholder(startPath, 'not-in-sync');

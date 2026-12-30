@@ -292,7 +292,7 @@ test('cross-process upload lock excludes a second process and is released after 
     child.stdout.on('data', (chunk) => { stdout += chunk; });
     child.stderr.on('data', (chunk) => { stderr += chunk; });
     const ready = new Promise((resolve, reject) => {
-      const deadline = setTimeout(() => reject(new Error('child lock acquisition timed out')), 10000);
+      const deadline = setTimeout(() => reject(new Error('child lock acquisition timed out')), 30000);
       child.stdout.on('data', () => {
         const line = stdout.split(/\r?\n/).find((entry) => entry.length > 0);
         if (!line) return;

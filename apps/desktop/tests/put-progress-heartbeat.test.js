@@ -33,7 +33,7 @@ async function waitFor(predicate, label, timeoutMs = 5000) {
 function makeServer(t, { storage, maxUploads = 1, progressHeartbeatMs, ...extraOptions } = {}) {
   return (async () => {
     const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-put-hb-'));
-    t.after(async () => { await fsp.rm(dir, { recursive: true, force: true }); });
+    t.after(async () => { await fsp.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
     const index = new IndexStore(path.join(dir, 'indice.json'));
     index.load();
     const logs = [];
