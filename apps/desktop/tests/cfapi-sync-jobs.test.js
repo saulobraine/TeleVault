@@ -359,3 +359,41 @@ test('job cancellation stops future items, drains current item, and exposes canc
   assert.equal(getItem(job, 'one.txt').state, 'done');
   assert.equal(getItem(job, 'two.txt').state, 'cancelled');
 });
+
+test('local-to-cloud job uploads files concurrently up to configured transfer limit', async () => {
+  const localSnapshot = snapshot({
+    localEntries: [entry('parallel-a.txt'), entry('parallel-b.txt'), entry('parallel-c.txt')],
+    probes: [probe('parallel-a.txt'), probe('parallel-b.txt'), probe('parallel-c.txt')],
+  });
+  let active = 0;
+  let maximumActive = 0;
+  let releaseUploads;
+  const uploadGate = new Promise((resolve) => { releaseUploads = resolve; });
+  const startedUploads = [];
+  const service = new SyncJobService({
+    async getSnapshot() { return localSnapshot; },
+    async uploadLocal(path) {
+      active++;
+      maximumActive = Math.max(maximumActive, active);
+      startedUploads.push(path);
+      await uploadGate;
+      active--;
+      return { ok: true };
+    },
+    async getPlaceholder(path) { return localSnapshot.probes.find((item) => item.path === path) || null; },
+    async materializePlaceholder() {},
+    async hydratePlaceholder() {},
+    getMaxConcurrent: () => 2,
+  });
+  const preview = await service.preview({ direction: 'local-to-cloud', scope: { kind: 'all' } });
+  const started = await service.start(preview.planId, preview.planRevision);
+  assert.equal(started.status, 'started');
+  assert.ok(await waitFor(() => startedUploads.length === 2), 'two files should enter upload before either completes');
+  assert.equal(maximumActive, 2);
+  assert.equal(service.getStatus(started.jobId).items.filter((item) => item.state === 'running').length, 2);
+  releaseUploads();
+  assert.ok(await waitFor(() => service.getStatus(started.jobId).state === 'completed'));
+  assert.equal(maximumActive, 2);
+  assert.deepEqual(startedUploads.sort(), ['parallel-a.txt', 'parallel-b.txt', 'parallel-c.txt']);
+  assert.ok(service.getStatus(started.jobId).items.every((item) => item.state === 'done'));
+});
