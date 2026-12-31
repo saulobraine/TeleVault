@@ -827,7 +827,8 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 /* Transfers Rich Rows */
 .transf-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 /* transf-toolbar removido na Onda 4: zero uso no compilado. */
-.transf-filters { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 8px; background: rgba(49, 53, 61, 0.6); flex-wrap: wrap; }
+.transf-filters { display: flex; align-items: stretch; gap: 2px; padding: 3px; border-radius: 8px; background: rgba(49, 53, 61, 0.6); flex: 1 1 100%; width: 100%; min-width: 0; flex-wrap: nowrap; }
+.transf-filters .filter-tab { flex: 1 1 0; min-width: 0; justify-content: center; white-space: nowrap; padding-inline: 6px; }
 .filter-btn { background: transparent; border: 0; color: var(--suave); border-radius: 6px; padding: 5px 10px; font: 500 10.5px/14px "JetBrains Mono", Consolas, monospace; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 .filter-btn:hover { color: var(--texto); background: rgba(28, 32, 39, 0.6); }
 .filter-btn.active { background: var(--surface); color: var(--ciano); font-weight: 600; }
@@ -835,6 +836,8 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .badge-err-cnt { background: var(--erro-container); color: var(--erro); padding: 1px 5px; border-radius: 4px; opacity: 1; }
 
 .search-mini { position: relative; display: flex; align-items: center; }
+.card-header-bar:has(#filterTabs) { flex-wrap: wrap; }
+.card-header-bar:has(#filterTabs) .search-mini { margin-left: auto; }
 .search-mini svg { position: absolute; left: 8px; width: 13px; height: 13px; color: var(--suave); pointer-events: none; }
 .search-mini input { padding: 5px 8px 5px 26px; width: 155px; font-size: 11px; background: var(--surface); box-shadow: none; }
 .search-mini input:focus { width: 195px; }
