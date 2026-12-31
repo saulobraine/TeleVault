@@ -280,7 +280,7 @@ test('watcher: recursive scan rejects a junction before reading its target', asy
   }
 
   const { events, onEvent } = collect();
-  let reads = 0;
+  const readDirectories = [];
   const watcher = new SyncRootWatcher({
     syncRootPath: root,
     onEvent,
@@ -290,7 +290,7 @@ test('watcher: recursive scan rejects a junction before reading its target', asy
       readdirSync: fs.readdirSync.bind(fs),
       statSync: fs.statSync.bind(fs),
       async readdir(dir, options) {
-        reads++;
+        readDirectories.push(dir);
         return fs.promises.readdir(dir, options);
       },
       stat: fs.promises.stat.bind(fs.promises),
@@ -302,7 +302,7 @@ test('watcher: recursive scan rejects a junction before reading its target', asy
   watcher.start();
   await watcher._scanNewDirectory(junction, 1, watcher._sessionId);
 
-  assert.equal(reads, 0, 'recursive scan must reject the junction before readdir');
+  assert.equal(readDirectories.includes(junction), false, 'recursive scan must reject the junction before reading its target');
   assert.deepEqual(events, [], 'files outside the SyncRoot must never be discovered');
 });
 
@@ -1321,6 +1321,52 @@ test('bridge: retryPending reports retried only for ops actually attempted', asy
   assert.deepEqual(await bridge.retryPending(), { retried: 0, recovered: 0 });
 });
 
+test('watcher recursive baseline is async and preserves a concurrent create', async (t) => {
+  const root = tmpRoot();
+  const callbacks = new Map();
+  const events = [];
+  let signalRead;
+  const readStarted = new Promise((resolve) => { signalRead = resolve; });
+  let releaseRead;
+  const readGate = new Promise((resolve) => { releaseRead = resolve; });
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    recursive: true,
+    debounceMs: 5,
+    isPlaceholder: async () => false,
+    onEvent: (event) => events.push(event),
+    fsOps: {
+      watch(dir, _options, callback) {
+        callbacks.set(dir.replace(/\\/g, '/'), callback);
+        return { close() { callbacks.delete(dir.replace(/\\/g, '/')); } };
+      },
+      readdirSync() { throw new Error('recursive baseline must not use sync I/O'); },
+      statSync() { throw new Error('recursive baseline must not use sync stat'); },
+      async readdir(dir, options) {
+        signalRead();
+        await readGate;
+        return fs.promises.readdir(dir, options);
+      },
+      stat: fs.promises.stat.bind(fs.promises),
+      lstat: fs.promises.lstat.bind(fs.promises),
+    },
+  });
+  t.after(() => { releaseRead(); watcher.stop(); rmrf(root); });
+
+  watcher.start();
+  assert.equal(watcher.watching, 1, 'root watcher attaches before async baseline traversal');
+  await readStarted;
+  const target = path.join(root, 'created-during-baseline.txt');
+  fs.writeFileSync(target, 'new local data');
+  callbacks.get(root.replace(/\\/g, '/'))('rename', 'created-during-baseline.txt');
+  releaseRead();
+
+  const deadline = Date.now() + 2000;
+  while (events.length === 0 && Date.now() < deadline) await sleep(5);
+  assert.deepEqual(events.map((event) => event.kind), ['create']);
+  assert.equal(events[0].path, target.replace(/\\/g, '/'));
+});
+
 test('watcher win32: abre apenas 1 watch recursivo na raiz e faz zero readdirSync em subpastas placeholder', (t) => {
   const root = tmpRoot();
   fs.mkdirSync(path.join(root, 'ConservasBraine'), { recursive: true });
@@ -1360,7 +1406,7 @@ test('watcher win32: abre apenas 1 watch recursivo na raiz e faz zero readdirSyn
   assert.equal(watcher.watching, 1);
   assert.equal(watchCalls.length, 1);
   assert.equal(watchCalls[0].opts.recursive, true);
-  assert.deepEqual(readdirCalls, [root], 'somente o snapshot inicial da raiz pode usar readdirSync; subpastas placeholder não são percorridas');
+  assert.deepEqual(readdirCalls, [], 'recursive baseline must not use readdirSync on the main thread');
 });
 
 test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eventos dos filhos', async (t) => {
@@ -1417,7 +1463,7 @@ test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eve
     'Imported/root.txt',
   ]);
   assert.ok(asyncReads >= 3, `expected async tree reads, got ${asyncReads}`);
-  assert.equal(syncReads, 1, 'somente o snapshot inicial da raiz usa readdirSync; a descoberta da árvore movida deve permanecer assíncrona');
+  assert.equal(syncReads, 0, 'recursive baseline and moved-tree discovery must remain asynchronous');
 });
 
 test('watcher without placeholder probe fails closed and retries instead of emitting ordinary creates', async (t) => {

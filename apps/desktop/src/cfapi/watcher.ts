@@ -268,6 +268,8 @@ export class SyncRootWatcher {
   private readonly _recentFileEvents = new Map<string, { at: number; mtimeMs: number; size: number }>();
   private readonly _scanRetryTimers = new Map<string, NodeJS.Timeout>();
   private readonly _baselineSnapshot = new Set<string>();
+  private _baselinePendingSession: number | null = null;
+  private readonly _pendingBaselineEvents: Array<{ dir: string; name: string }> = [];
   private _started = false;
   private _sessionId = 0;
   private _activeReparseProbes = 0;
@@ -298,15 +300,19 @@ export class SyncRootWatcher {
     this._started = true;
     const sessionId = ++this._sessionId;
     const root = norm(this._opts.syncRootPath);
-    // The initial tree is the placeholder mirror, not new local data: seed,
-    // never emit. The tree is snapshotted before any watcher/scan starts so an
-    // arrival racing the bootstrap cannot pose as a known file (change instead
-    // of create), including in recursive mode and in nested subfolders.
-    this._captureBaseline(root);
     if (this._recursive) {
+      // Attach first, then snapshot asynchronously. Raw events are buffered
+      // until the baseline is ready so bootstrap never blocks the main thread
+      // and arrivals racing the scan are still classified as creates.
+      this._baselinePendingSession = sessionId;
       this._watchRootRecursive(root, sessionId);
+      void this._captureRecursiveBaseline(root, sessionId)
+        .catch((error) => this._log('CfApi baseline recursivo falhou:', (error as Error).message))
+        .finally(() => this._finishRecursiveBaseline(sessionId));
       return;
     }
+    // Non-recursive mode keeps the pre-watch snapshot barrier.
+    this._captureBaseline(root);
     // The initial tree is the placeholder mirror, not new local data: seed,
     // never emit. The traversal is async; per watched directory _watchDir does
     // exactly one sync readdir right after the watch attaches to snapshot the
@@ -349,6 +355,58 @@ export class SyncRootWatcher {
     this._pairer.seed([full]);
   }
 
+  private async _captureRecursiveBaseline(root: string, sessionId: number): Promise<void> {
+    const maxDepth = this._opts.maxDepth ?? 32;
+    const walk = async (dir: string, depth: number): Promise<void> => {
+      if (!this._isSessionActive(sessionId) || depth > maxDepth) return;
+      let entries: fs.Dirent[];
+      try {
+        entries = await this._readDir(dir);
+      } catch {
+        return;
+      }
+      if (!this._isSessionActive(sessionId)) return;
+      const reparsePoints = await this._probeReparsePoints(dir, entries, sessionId);
+      for (let index = 0; index < entries.length; index++) {
+        if (!this._isSessionActive(sessionId)) return;
+        const entry = entries[index];
+        if (reparsePoints[index]) continue;
+        const full = path.posix.join(dir, entry.name);
+        const rel = this._rel(full);
+        if (isExcludedPath(rel) || this._opts.suppressed?.isSuppressed(rel)) continue;
+        if (entry.isDirectory()) {
+          await walk(full, depth + 1);
+        } else {
+          this._baselineSnapshot.add(full);
+          this._pairer.seed([full]);
+        }
+      }
+    };
+    await walk(root, 0);
+  }
+
+  private _finishRecursiveBaseline(sessionId: number): void {
+    if (this._baselinePendingSession !== sessionId) return;
+    this._baselinePendingSession = null;
+    if (!this._isSessionActive(sessionId)) {
+      this._pendingBaselineEvents.length = 0;
+      this._baselineSnapshot.clear();
+      return;
+    }
+    const events = this._pendingBaselineEvents.splice(0);
+    const changedPaths = events.map(({ dir, name }) => norm(path.posix.join(dir, norm(name))));
+    // Events observed during the async snapshot identify post-baseline paths.
+    // Forget those paths and descendants of newly arrived directories before
+    // replaying notifications, so they are classified as creates, not changes.
+    for (const known of this._baselineSnapshot) {
+      if (changedPaths.some((changed) => known === changed || known.startsWith(changed + '/'))) {
+        this._pairer.forget(known);
+      }
+    }
+    this._baselineSnapshot.clear();
+    for (const event of events) this._onRaw(event.dir, event.name);
+  }
+
   private _watchRootRecursive(root: string, sessionId: number): void {
     try {
       const watcher = this._fs.watch(root, { recursive: true, persistent: false }, (_evt, name) => {
@@ -375,6 +433,8 @@ export class SyncRootWatcher {
     this._arrivalTimers.clear();
     this._pairer.clearPending();
     this._baselineSnapshot.clear();
+    this._baselinePendingSession = null;
+    this._pendingBaselineEvents.length = 0;
     this._recentFileEvents.clear();
     // Waiters have not reserved a slot yet; wake them so stopped scans can drain.
     for (const waiter of this._reparseProbeWaiters.splice(0)) waiter.resolve(false);
@@ -710,6 +770,14 @@ export class SyncRootWatcher {
 
   private _onRaw(dir: string, name: string | null): void {
     if (!this._started || !name) return;
+    if (this._baselinePendingSession === this._sessionId) {
+      const full = norm(path.posix.join(dir, norm(String(name))));
+      const rel = this._rel(full);
+      if (!isExcludedPath(rel) && !this._opts.suppressed?.isSuppressed(rel)) {
+        this._pendingBaselineEvents.push({ dir, name: String(name) });
+      }
+      return;
+    }
     const sessionId = this._sessionId;
     const full = norm(path.posix.join(dir, norm(String(name))));
     const rel = this._rel(full);

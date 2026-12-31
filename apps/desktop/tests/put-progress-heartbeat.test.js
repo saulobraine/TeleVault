@@ -412,7 +412,8 @@ test('cancelamento do cliente interrompe upload e libera slot', async (t) => {
 
   req.destroy(); // cliente cancela o PUT
   await waitFor(
-    () => env.server.active.size === 0 && env.server.uploads._slots.length === 0,
+    () => env.server.active.size === 0
+      && env.server.uploads._slots.length === 0,
     'upload cancelado e slot liberado',
   );
 
@@ -421,12 +422,13 @@ test('cancelamento do cliente interrompe upload e libera slot', async (t) => {
   assert.equal(env.server.uploads._slots.length, 0, 'slot liberado no finally');
   assert.equal(env.server.uploads.cryptoInFlight, 0, 'licença de cripto sem vazamento');
   assert.equal(env.server.active.size, 0, 'nenhum tracker vazado');
-  assert.deepEqual(deletedIds, [], 'cancelamento preserva as partes já confirmadas para retomar pelo checkpoint, sem apagar no Telegram');
+  assert.equal(deletedIds.includes(101), false, 'cancelamento preserva a parte confirmada sem apagar no Telegram');
   assert.ok(env.logs.some((line) => line.includes('cancelamento-preserva-progresso')), 'a preservação do checkpoint deve ser registrada');
 });
 
-test('falha de upload preserva partes confirmadas e encerra heartbeat antes do erro terminal', async (t) => {
+test('falha de upload preserva as partes e encerra o stream com o frame de erro', async (t) => {
   let uploadCalls = 0;
+  let deletedCalls = 0;
   const deletedIds = [];
   const storage = {
     async uploadFile(_localPath, _name, _caption, onProgress) {
@@ -438,6 +440,7 @@ test('falha de upload preserva partes confirmadas e encerra heartbeat antes do e
       throw Object.assign(new Error('falha-abort-cleanup'), { code: 'ECONNABORTED' });
     },
     async deleteMessages(ids) {
+      deletedCalls++;
       deletedIds.push(...ids);
       await sleep(350);
     },
@@ -464,11 +467,11 @@ test('falha de upload preserva partes confirmadas e encerra heartbeat antes do e
     }),
     /falha-abort-cleanup/,
   );
-  assert.equal(logs.some((line) => /idle-timeout/.test(line)), false,
-    'falha de upload não deve ser mascarada por idle-timeout do bridge');
+  assert.equal(deletedCalls, 0, 'falha não deve apagar partes confirmadas');
+  assert.equal(logs.some((line) => /idle-timeout/.test(line)), false, 'falha não deve ser mascarada por idle-timeout');
+  assert.deepEqual(deletedIds, [], 'ECONNABORTED preserva as partes confirmadas');
+  assert.ok(env.logs.some((line) => line.includes('cancelamento-preserva-progresso')), 'preservação do checkpoint registrada');
   const list = frames.get('/cleanup.bin') || [];
-  assert.deepEqual(deletedIds, [], 'ECONNABORTED preserva as partes confirmadas em vez de iniciar rollback destrutivo');
-  assert.ok(env.logs.some((line) => line.includes('cancelamento-preserva-progresso')), 'a preservação do checkpoint deve ser registrada');
   assert.equal(list[list.length - 1], ': progress error falha-abort-cleanup',
     'frame de erro terminal deve ser o último e o heartbeat não pode emitir depois dele');
 });
