@@ -294,3 +294,19 @@ QA local após a alteração: `npm test` 2.076 testes (2.073 aprovados, 0 falhas
 - A validação de integração deve preservar também as mudanças de `develop` recebidas depois do commit-base `87d8038`, em especial concorrência/configuração, upload/PUT, checkpoint e heartbeat. Não resolver conflitos escolhendo um lado inteiro.
 - Próxima sequência obrigatória: concluir baseline; integrar a base atual em uma operação reversível; reconciliar cada conflito por comportamento/contrato; executar testes focados de scheduler, BotPool, PUT, heartbeat, checkpoint v2, retry, publicação ambígua e tuning; executar `npm run check`, `npm run compile`, `npm test` e benchmark dedicado (o monorepo não define `npm run qa`; a tentativa retornou `Missing script`, portanto esse comando não é gate); inspecionar o diff completo; publicar atualização da PR; aguardar todos os checks; somente então fazer merge e validar o commit de `develop`.
 - Critério impeditivo: qualquer falha nova, perda de cobertura, divergência de checkpoint, mudança de afinidade bot/parte, regressão de concorrência ou evidência insuficiente bloqueia merge e remoção da worktree.
+
+## 14. Tentativa de integração e decisão de segurança — 2026-12-31
+
+Foi iniciada uma integração local reversível com `git merge --no-commit --no-ff origin/develop`. A simulação real confirmou sete conflitos; a operação foi **abortada** para não deixar a branch em estado intermediário nem escolher um lado sem reconciliação semântica. Nenhum arquivo de produção foi resolvido, nenhum merge commit foi criado e a branch voltou ao estado anterior.
+
+Os conflitos demonstram sobreposição de comportamentos que precisam coexistir:
+
+1. **BotPool:** o scheduler global com reservas duráveis por `flowId/partIndex` precisa coexistir com o limite local `maxInFlight` e espera cancelável de develop. A assinatura deve manter compatibilidade com os chamadores antigos e novos; fallback para primary também precisa adquirir/liberar a reserva correta.
+2. **Telegram upload:** preservar journal durável de publicação (randomId, fingerprint de owner/peer, recuperação de publicação pendente e confirmação), reserva global por bot/parte, afinidade do owner, `preferredReservationId`, `isMediaCommitAmbiguous`, fallback seguro, connectivity gate e prioridade de rate limit. IDs de publicação devem ser por parte (`fileId:part:index`), não compartilhados entre partes.
+3. **PUT dispatcher:** manter despacho concorrente de partes lógicas, `PartRetryGate` por parte, cancelamento e checkpoint por parte; incorporar espera de conectividade, persistência antes do ACK e limpeza do journal somente depois do commit durável do checkpoint.
+4. **UploadCheckpointStore:** preservar a enumeração de publicações pendentes para restaurar leases e também a quarentena de checkpoints corrompidos, sem apagar evidências.
+5. **Tuning:** manter `logicalPartConcurrency` e `downloadChunksPerBot`, ambos com defaults/clamps e independência de configurações documentadas.
+6. **Heartbeat:** preservar a asserção que proíbe heartbeat redundante entre frames reais frequentes, permitindo heartbeat após o último frame real enquanto o commit durável ainda está pendente.
+7. **Testes:** manter os casos de ambos os lados e acrescentar cobertura para concorrência global, restauração de reserva, journal pendente/confirmado, troca de owner, cancelamento, conectividade, prioridade e checkpoint.
+
+**Bloqueio atual:** não fazer push/merge da PR #273 até concluir essa reconciliação, executar `npm run check`, `npm run compile`, testes focados, suíte completa e CI pós-push. A worktree permanece isolada e preservada.
