@@ -76,6 +76,7 @@ export class DriveServer implements DriveContext {
   getMasterKey: () => Buffer | null;
   getVaultEpoch: () => number;
   getPartSizeMib: () => number;
+  getLogicalPartConcurrency: () => number;
   active: Map<string, TransferTracker>;
   _transferControls: Map<string, TransferControl>;
   _tmpInUse: Set<string>;
@@ -104,6 +105,7 @@ export class DriveServer implements DriveContext {
     getMasterKey,
     getVaultEpoch,
     getPartSizeMib,
+    getLogicalPartConcurrency,
     maxUploads,
     checkpointDir,
     preserveReplacedParts,
@@ -140,6 +142,7 @@ export class DriveServer implements DriveContext {
     this.getMasterKey = typeof getMasterKey === 'function' ? getMasterKey : () => null;
     this.getVaultEpoch = typeof getVaultEpoch === 'function' ? getVaultEpoch : () => 0;
     this.getPartSizeMib = typeof getPartSizeMib === 'function' ? getPartSizeMib : () => 20;
+    this.getLogicalPartConcurrency = typeof getLogicalPartConcurrency === 'function' ? getLogicalPartConcurrency : () => 1;
     this.active = new Map();
     this._transferControls = new Map();
     this._tmpInUse = new Set();

@@ -1,6 +1,7 @@
 // PUT phase 2: upload encrypted parts to Telegram with persistent checkpoint resume and rollback.
 import fs = require('node:fs');
 import path = require('node:path');
+import { createHash } from 'node:crypto';
 import * as cryptoMod from '../crypto';
 import { baseOf, partTag } from '../index-store';
 import type { IndexPart, ChatRef } from '../index-store';
@@ -11,6 +12,8 @@ import {
   checkpointPartsToIndexParts,
   type CheckpointPart,
   type UploadCheckpoint,
+  type PublicationJournalState,
+  type PendingPublicationOwner,
 } from './upload-checkpoint';
 import type { DriveContext, ErrorLike, IsCancelledFn, PartProgressState, PutPartMeta, PutState, TransferTracker, UploadSlot } from './types';
 import { rebaseTrackerToSent } from './tracker';
@@ -27,6 +30,24 @@ function lockedError(): Error {
 export function createCheckpointStore(ctx: DriveContext): UploadCheckpointStore {
   const dir = ctx.checkpointDir || path.join(ctx.tmpDir, 'checkpoints');
   return new UploadCheckpointStore(dir);
+}
+
+async function restoreUnresolvedSchedulerLeases(ctx: DriveContext, store: UploadCheckpointStore): Promise<void> {
+  const storage = ctx.storage as (typeof ctx.storage & { _botPoolFor?: () => { restoreReservation?: (ownerId: string, reservationId: string, flowId: string, partIndex: number) => void } }) | null;
+  if (!storage || typeof storage._botPoolFor !== 'function') return;
+  const unresolved = await store.listUnresolvedPublications();
+  if (!unresolved.length) return;
+  const botPool = storage._botPoolFor();
+  if (typeof botPool.restoreReservation !== 'function') return;
+  for (const checkpoint of unresolved) {
+    for (const publication of checkpoint.publications) {
+      const reservationId = publication.reservationId ?? `recovered-${createHash('sha256').update(`${checkpoint.fileId}:${publication.partIndex}`, 'utf8').digest('hex')}`;
+      if (!publication.reservationId) {
+        await store.updatePublication(checkpoint.reqPath, { ...publication, reservationId });
+      }
+      botPool.restoreReservation(publication.ownerId, reservationId, checkpoint.fileId, publication.partIndex);
+    }
+  }
 }
 
 async function readBlockChunk(handle: fs.promises.FileHandle, buf: Buffer, offset: number): Promise<number> {
@@ -107,13 +128,13 @@ async function reencryptPendingParts(
   state: PutState,
   targetFileId: string,
   targetFileKey: Buffer,
-  startIndex: number,
+  committedPartIndexes: ReadonlySet<number>,
   isCancelled: IsCancelledFn,
   log: (...args: unknown[]) => void,
 ): Promise<void> {
-  for (let i = startIndex; i < state.partsMeta.length; i++) {
+  for (const pt of state.partsMeta) {
+    if (committedPartIndexes.has(pt.partIndex)) continue;
     if (isCancelled()) throw abortError();
-    const pt = state.partsMeta[i];
     if (pt.plainSize === 0 || pt.encSize === 0) continue;
     await reencryptPartFile(pt.filePath, state.fileKey, state.fileId, targetFileKey, targetFileId, pt.partIndex, log);
   }
@@ -211,7 +232,7 @@ async function prepareResumeOrCleanStale(
     return;
   }
   try {
-    await reencryptPendingParts(state, existing.fileId, resumedKey, existing.parts.length, isCancelled, ctx.log);
+    await reencryptPendingParts(state, existing.fileId, resumedKey, new Set(existing.parts.map((part) => part.partIndex)), isCancelled, ctx.log);
   } catch (err) {
     resumedKey.fill(0);
     throw err;
@@ -220,39 +241,66 @@ async function prepareResumeOrCleanStale(
   state.fileId = existing.fileId;
   state.fileKey = resumedKey;
   state.wrappedKey = existing.wrappedKey;
-  state.uploadedParts = checkpointPartsToIndexParts(existing);
+  state.committedParts = new Map(existing.parts.map((part) => [part.partIndex, checkpointPartsToIndexParts({ ...existing, parts: [part] })[0]]));
+  state.publicationStates = new Map((existing.publications ?? []).map((publication) => [publication.partIndex, publication]));
+  state.pendingPublications = new Map((existing.publications ?? []).filter((publication) => publication.status !== 'committed').map((publication) => [publication.partIndex, { partIndex: publication.partIndex, ownerId: publication.ownerId, ...(publication.reservationId ? { reservationId: publication.reservationId } : {}) }]));
   state.pendingPublication = existing.pendingPublication;
   state.publicationState = existing.publicationState;
-  // A confirmed SendMedia response may have reached disk before the part list
-  // was committed. Promote that witness into the durable part list on restart.
-  const confirmed = state.publicationState;
-  if (confirmed?.status === 'confirmed' && confirmed.msgId && confirmed.partIndex === state.uploadedParts.length) {
+  syncUploadedParts(state);
+  // Promote every confirmed part independently; parallel workers may have committed out of order.
+  for (const confirmed of state.publicationStates.values()) {
+    if (confirmed.status !== 'confirmed' || !confirmed.msgId) continue;
     const meta = state.partsMeta[confirmed.partIndex];
     if (!meta) throw Object.assign(new Error('Journal confirmado aponta para uma parte inexistente.'), { code: 'ECHECKPOINTCORRUPT' });
-    const recoveredPart: IndexPart = { msgId: confirmed.msgId, size: meta.plainSize, encSize: meta.encSize };
-    if (state.ref) Object.assign(recoveredPart, { chat: state.ref, dono: true });
-    state.uploadedParts.push(recoveredPart);
+    const recoveredPart: CheckpointPart = { partIndex: confirmed.partIndex, msgId: confirmed.msgId, plainSize: meta.plainSize, encSize: meta.encSize, ...(state.ref ? { chat: state.ref } : {}) };
+    await store.commitPublication(reqPath, recoveredPart);
+    state.committedParts!.set(confirmed.partIndex, { msgId: confirmed.msgId, size: meta.plainSize, encSize: meta.encSize, ...(state.ref ? { chat: state.ref, dono: true } : {}) });
+    state.publicationStates.set(confirmed.partIndex, { ...confirmed, status: 'committed' });
     state.publicationState = { ...confirmed, status: 'committed' };
-    delete state.pendingPublication;
-    await store.save(buildCheckpointPayload(reqPath, state));
+    state.pendingPublications?.delete(confirmed.partIndex);
+    if (state.pendingPublication?.partIndex === confirmed.partIndex) delete state.pendingPublication;
+    if (state.pendingPublication?.partIndex === confirmed.partIndex) delete state.pendingPublication;
   }
+  syncUploadedParts(state);
 }
 
-function sumUploadedEncBytes(partsMeta: readonly PutPartMeta[], count: number): number {
+function sumCommittedEncBytes(state: PutState): number {
   let total = 0;
-  for (let i = 0; i < count && i < partsMeta.length; i++) {
-    total += partsMeta[i].encSize;
-  }
+  for (const partIndex of state.committedParts?.keys() ?? []) total += state.partsMeta[partIndex]?.encSize ?? 0;
   return total;
 }
 
-function toCheckpointParts(parts: readonly IndexPart[], partsMeta: readonly PutPartMeta[]): CheckpointPart[] {
-  return parts.map((part, idx) => {
+function aggregateUploadProgress(state: PutState): number {
+  let total = sumCommittedEncBytes(state);
+  for (const [partIndex, bytes] of state.partProgressBytes ?? []) {
+    if (state.committedParts?.has(partIndex)) continue;
+    total += Math.min(state.partsMeta[partIndex]?.encSize ?? 0, Math.max(0, bytes));
+  }
+  // SaveFilePart byte progress is not a durable publication. Keep the visible
+  // percentage below 100 until every logical part has a committed SendMedia
+  // and checkpoint record, so the final in-flight RPC cannot look complete.
+  const hasUncommittedParts = state.partsMeta.some((part) =>
+    part.encSize > 0 && !state.committedParts?.has(part.partIndex),
+  );
+  const ceiling = hasUncommittedParts ? Math.floor(state.totalEnc * 0.99) : state.totalEnc;
+  return Math.min(ceiling, state.totalEnc, total);
+}
+
+function syncUploadedParts(state: PutState): void {
+  const committed = state.committedParts ?? new Map<number, IndexPart>();
+  state.committedParts = committed;
+  state.uploadedParts = [...committed.entries()].sort(([left], [right]) => left - right).map(([, part]) => part);
+}
+
+function toCheckpointParts(state: PutState): CheckpointPart[] {
+  const committed = state.committedParts ?? new Map<number, IndexPart>();
+  return [...committed.entries()].sort(([left], [right]) => left - right).map(([partIndex, part]) => {
+    const meta = state.partsMeta[partIndex];
     const entry: CheckpointPart = {
-      partIndex: idx,
+      partIndex,
       msgId: part.msgId,
-      plainSize: part.size ?? partsMeta[idx]?.plainSize ?? 0,
-      encSize: part.encSize ?? partsMeta[idx]?.encSize ?? 0,
+      plainSize: part.size ?? meta?.plainSize ?? 0,
+      encSize: part.encSize ?? meta?.encSize ?? 0,
     };
     if (part.chat) entry.chat = part.chat;
     return entry;
@@ -260,8 +308,9 @@ function toCheckpointParts(parts: readonly IndexPart[], partsMeta: readonly PutP
 }
 
 function buildCheckpointPayload(reqPath: string, state: PutState): UploadCheckpoint {
+  const publications = [...(state.publicationStates?.values() ?? [])].sort((left, right) => left.partIndex - right.partIndex);
   return {
-    v: 1,
+    v: 2,
     publicationVersion: 1,
     reqPath,
     totalPlain: state.totalPlain,
@@ -270,7 +319,8 @@ function buildCheckpointPayload(reqPath: string, state: PutState): UploadCheckpo
     fileId: state.fileId,
     wrappedKey: state.wrappedKey!,
     ref: state.ref,
-    parts: toCheckpointParts(state.uploadedParts, state.partsMeta),
+    parts: toCheckpointParts(state),
+    publications,
     ...(state.pendingPublication ? { pendingPublication: { ...state.pendingPublication } } : {}),
     ...(state.publicationState ? { publicationState: { ...state.publicationState } } : {}),
   };
@@ -279,7 +329,7 @@ function buildCheckpointPayload(reqPath: string, state: PutState): UploadCheckpo
 type PartRetryOutcome = 'retry' | 'cancelled' | 'timeout';
 
 interface PartRetryGate {
-  pending: { partIndex: number; settle: (outcome: PartRetryOutcome) => void } | null;
+  pending: Map<number, { partIndex: number; settle: (outcome: PartRetryOutcome) => void }>;
 }
 
 // Below the CfApi bridge idle timeout (120s): a longer park would be cancelled
@@ -300,9 +350,8 @@ function registerUploadControl(ctx: DriveContext, tracker: TransferTracker, slot
       if (typeof isCancelled.cancel === 'function') isCancelled.cancel();
     },
     retryPart: (partIndex: number) => {
-      const pending = gate.pending;
-      if (!pending || pending.partIndex !== partIndex) return false;
-      gate.pending = null;
+      const pending = gate.pending.get(partIndex);
+      if (!pending) return false;
       pending.settle('retry');
       return true;
     },
@@ -328,6 +377,9 @@ async function runUploadWithSlot(
 
     const store = createCheckpointStore(ctx);
     releaseOperationLock = await store.acquireOperationLock(reqPath);
+    // Rehydrate every unresolved SendMedia lease before this PUT can enqueue
+    // a new logical part, preventing post-restart reuse of an ambiguous owner.
+    await restoreUnresolvedSchedulerLeases(ctx, store);
     state.ref = ctx.hooks.channelFor ? await ctx.hooks.channelFor(reqPath) : null;
     if (isCancelled()) throw abortError();
     await prepareResumeOrCleanStale(ctx, reqPath, state, store, masterKey, isCancelled);
@@ -358,9 +410,9 @@ async function runUploadWithSlot(
       tracker.speedBps = 0;
       ctx.onActivity();
     }
-    const partRetryGate: PartRetryGate = { pending: null };
+    const partRetryGate: PartRetryGate = { pending: new Map() };
     registerUploadControl(ctx, tracker, slot, isCancelled, partRetryGate);
-    const waitIfPaused = (): Promise<void> => slot.waitIfPaused(isCancelled);
+    const waitIfPaused = (cancelled: IsCancelledFn = isCancelled): Promise<void> => slot.waitIfPaused(cancelled);
     // Boreal window: stay 'queued' through prep (channelFor/checkpoint resume);
     // clear only at the send edge so telemetry never counts prep as active.
     // P4: send edge tambem limpa qualquer phase residual — a partir daqui e
@@ -453,7 +505,7 @@ export async function uploadEncryptedParts(
     tracker.total = state.totalEnc;
     // Fix %: o done da fase 1 (teto de preparação) NÃO é enviado — rebaseia
     // p/ o sent retomado (checkpoint) ou 0 antes do 1º set de envio.
-    rebaseTrackerToSent(tracker, sumUploadedEncBytes(state.partsMeta, state.uploadedParts.length));
+    rebaseTrackerToSent(tracker, sumCommittedEncBytes(state));
   }
   tracker.queued = true;
   tracker.partsState = initPartsState(state);
@@ -496,7 +548,7 @@ export async function uploadEncryptedParts(
 function initPartsState(state: PutState): PartProgressState[] {
   const totalParts = state.partsMeta.length;
   return state.partsMeta.map((pt, idx) => {
-    const resumed = state.uploadedParts[idx];
+    const resumed = state.committedParts?.get(pt.partIndex) ?? state.uploadedParts[idx];
     if (resumed) {
       return {
         partIndex: pt.partIndex,
@@ -539,7 +591,7 @@ function waitForPartRetry(
       settled = true;
       if (timer) clearTimeout(timer);
       if (offCancel) offCancel();
-      if (gate.pending && gate.pending.partIndex === partIndex) gate.pending = null;
+      if (gate.pending.get(partIndex)?.settle === settle) gate.pending.delete(partIndex);
       resolve(outcome);
     };
     const parkMs = ctx.partRetryParkMs && ctx.partRetryParkMs > 0 ? ctx.partRetryParkMs : PART_RETRY_PARK_MS_DEFAULT;
@@ -547,7 +599,8 @@ function waitForPartRetry(
     // (timeout). Com unref, o processo pode encerrar com o park pendente
     // e o runner cancela os testes seguintes (cancelledByParent).
     timer = setTimeout(() => settle('timeout'), parkMs);
-    gate.pending = { partIndex, settle };
+    if (gate.pending.has(partIndex)) { settle('cancelled'); return; }
+    gate.pending.set(partIndex, { partIndex, settle });
     if (typeof isCancelled.onCancel === 'function') {
       offCancel = isCancelled.onCancel(() => settle('cancelled'));
     }
@@ -577,35 +630,47 @@ async function sendOnePartWithRetryPark(
       ctx.onActivity();
     }
     try {
-      if (state.pendingPublication && state.pendingPublication.partIndex !== pt.partIndex) {
-        throw Object.assign(new Error('Identidade pendente de publicação não corresponde à próxima parte.'), { code: 'ECHECKPOINT' });
-      }
-      const preferredOwnerId = state.pendingPublication?.partIndex === pt.partIndex
-        ? state.pendingPublication.ownerId
-        : undefined;
+      const pending = state.pendingPublications?.get(pt.partIndex)
+        ?? (state.pendingPublication?.partIndex === pt.partIndex ? state.pendingPublication : undefined);
+      const preferredOwnerId = pending?.ownerId;
+      const preferredReservationId = pending?.reservationId;
       const randomId = deriveSendMediaRandomId(state.fileId, pt.partIndex);
-      const onOwnerSelected = async (ownerId: string): Promise<void> => {
-        state.pendingPublication = { partIndex: pt.partIndex, ownerId };
-        const previous = state.publicationState;
-        if (!previous || previous.partIndex !== pt.partIndex || previous.randomId !== randomId) {
-          state.publicationState = { status: 'prepared', partIndex: pt.partIndex, randomId, ownerId };
-        } else {
-          state.publicationState = { ...previous, ownerId };
+      const onOwnerSelected = async (ownerId: string, reservationId?: string): Promise<void> => {
+        const owner: PendingPublicationOwner = { partIndex: pt.partIndex, ownerId, ...(reservationId ? { reservationId } : {}) };
+        state.pendingPublications ??= new Map();
+        state.publicationStates ??= new Map();
+        state.pendingPublications.set(pt.partIndex, owner);
+        state.pendingPublication = owner;
+        const previous = state.publicationStates.get(pt.partIndex);
+        if (previous && previous.randomId && previous.randomId !== randomId) {
+          throw Object.assign(new Error('Identidade randomId divergente para a parte.'), { code: 'ECHECKPOINTTRANSITION' });
         }
-        await store.save(buildCheckpointPayload(reqPath, state));
+        if (previous && previous.ownerId !== ownerId && previous.status !== 'rejected') {
+          throw Object.assign(new Error('Owner divergente sem rejei??o RPC definitiva.'), { code: 'ECHECKPOINTTRANSITION' });
+        }
+        const publication: PublicationJournalState = previous?.status === 'rejected'
+          ? { status: 'prepared', partIndex: pt.partIndex, randomId, ownerId, ...(reservationId ? { reservationId } : {}) }
+          : previous
+            ? { ...previous, ownerId, ...(reservationId ? { reservationId } : {}) }
+            : { status: 'prepared', partIndex: pt.partIndex, randomId, ownerId, ...(reservationId ? { reservationId } : {}) };
+        state.publicationStates.set(pt.partIndex, publication);
+        state.publicationState = publication;
+        await store.updatePublication(reqPath, publication);
       };
-      const onPublicationState = async (status: 'sending' | 'unknown' | 'confirmed', msgId?: number): Promise<void> => {
-        const previous = state.publicationState;
-        if (!previous || previous.partIndex !== pt.partIndex || previous.randomId !== randomId) {
-          throw Object.assign(new Error('Journal de publicação ausente antes do RPC SendMedia.'), { code: 'ECHECKPOINT' });
+      const onPublicationState = async (status: 'sending' | 'unknown' | 'rejected' | 'confirmed', msgId?: number): Promise<void> => {
+        const previous = state.publicationStates?.get(pt.partIndex);
+        if (!previous || previous.randomId !== randomId) {
+          throw Object.assign(new Error('Journal de publica??o ausente antes do RPC SendMedia.'), { code: 'ECHECKPOINT' });
         }
-        state.publicationState = {
+        const publication: PublicationJournalState = {
           ...previous,
           status,
           ...(msgId !== undefined ? { msgId } : {}),
         };
-        if (status !== 'confirmed') delete state.publicationState.msgId;
-        await store.save(buildCheckpointPayload(reqPath, state));
+        if (status !== 'confirmed') delete publication.msgId;
+        await store.updatePublication(reqPath, publication);
+        state.publicationStates!.set(pt.partIndex, publication);
+        state.publicationState = publication;
       };
       return await ctx.storage!.uploadFile(
         pt.filePath,
@@ -616,7 +681,9 @@ async function sendOnePartWithRetryPark(
           if (partEntry) {
             partEntry.doneBytes = Math.min(pt.plainSize, Math.round(frac * pt.plainSize));
           }
-          tracker.set(sentBeforePart + Math.round(frac * pt.encSize));
+          state.partProgressBytes ??= new Map();
+          state.partProgressBytes.set(pt.partIndex, Math.round(frac * pt.encSize));
+          tracker.set(aggregateUploadProgress(state));
           // Callback do Telegram sinaliza subparte MTProto realmente enviada.
           // Não substitui progressAck: checkpoint só é confirmado após store.save.
           state.progressActivity?.(pt.partIndex, state.partsMeta.length, frac);
@@ -628,6 +695,9 @@ async function sendOnePartWithRetryPark(
         preferredOwnerId,
         onOwnerSelected,
         onPublicationState,
+        state.fileId,
+        preferredReservationId,
+        pt.partIndex,
       );
     } catch (err) {
       const errMsg = (err as ErrorLike).message || String(err);
@@ -658,73 +728,105 @@ async function sendPartsSequentially(
   store: UploadCheckpointStore,
   tracker: TransferTracker,
   isCancelled: IsCancelledFn,
-  waitIfPaused: () => Promise<void>,
+  waitIfPaused: (cancelled?: IsCancelledFn) => Promise<void>,
   gate: PartRetryGate,
 ): Promise<void> {
-  const startIndex = state.uploadedParts.length;
-  let sent = sumUploadedEncBytes(state.partsMeta, startIndex);
-  if (sent > 0) {
-    rebaseTrackerToSent(tracker, sent);
-  }
-  const partsState = tracker.partsState || initPartsState(state);
-  tracker.partsState = partsState;
-
-  for (let i = startIndex; i < state.partsMeta.length; i++) {
-    const pt = state.partsMeta[i];
-    const partEntry = partsState[i];
-    state.progressStage?.('paused');
-    await waitIfPaused();
-    state.progressStage?.('uploading');
-    if (isCancelled()) throw abortError();
-    if (ctx.getVaultEpoch() !== state.startEpoch || !ctx.getMasterKey()) throw lockedError();
-    if (pt.plainSize === 0 || pt.encSize === 0) continue;
-
-    const res = await sendOnePartWithRetryPark(ctx, reqPath, store, state, pt, partEntry, tracker, sent, isCancelled, waitIfPaused, gate);
-    sent += pt.encSize;
-    if (partEntry) {
-      partEntry.status = 'done';
-      partEntry.doneBytes = pt.plainSize;
-      partEntry.msgId = res.msgId;
-      ctx.onActivity();
-    }
-    ctx.log(`Parte ${pt.partIndex} enviada: msgId=${res.msgId} plain=${pt.plainSize} B enc=${pt.encSize} B`);
-    const publication = state.publicationState;
-    state.publicationState = {
-      status: 'committed',
-      partIndex: pt.partIndex,
-      randomId: publication?.partIndex === pt.partIndex ? publication.randomId : deriveSendMediaRandomId(state.fileId, pt.partIndex),
-      ownerId: publication?.partIndex === pt.partIndex ? publication.ownerId : state.pendingPublication?.ownerId ?? 'primary',
-      msgId: res.msgId,
+  syncUploadedParts(state);
+  tracker.set(sumCommittedEncBytes(state));
+  tracker.partsState = tracker.partsState || initPartsState(state);
+  const partsState = tracker.partsState;
+  let nextIndex = 0;
+  let firstError: unknown;
+  let failed = false;
+  const dispatchAbort = new AbortController();
+  const dispatchCancelled = (() => isCancelled() || dispatchAbort.signal.aborted) as IsCancelledFn;
+  dispatchCancelled.onCancel = (listener) => {
+    const disposeOriginal = isCancelled.onCancel?.(listener);
+    const onAbort = (): void => listener();
+    dispatchAbort.signal.addEventListener('abort', onAbort, { once: true });
+    return () => {
+      disposeOriginal?.();
+      dispatchAbort.signal.removeEventListener('abort', onAbort);
     };
-    delete state.pendingPublication;
-    const entry: IndexPart = { msgId: res.msgId, size: pt.plainSize, encSize: pt.encSize };
-    if (state.ref) Object.assign(entry, { chat: state.ref, dono: true });
-    state.uploadedParts.push(entry);
-    // H5: sem checkpoint persistido, a parte enviada fica sem testemunha e
-    // o retry a reenvia (duplicação/órfã). Falha de persistência interrompe
-    // o envio aqui — erro não-cancel, fora do rollback de handlePutFailure.
-    // R2 (#154): payload sem wrappedKey (estado parcial de teste/sem-confirmação
-    // de chave) não é erro de disco — rejeita com erro nomeado do save, nunca
-    // com TypeError interno de serializeCheckpoint vazando cru.
-    if (!state.wrappedKey) {
-      const named = new Error(`Não consegui salvar checkpoint da parte ${pt.partIndex} enviada para ${reqPath} (msgId=${res.msgId}): estado sem chave do arquivo (wrappedKey ausente).`);
-      ctx.log(`[put] checkpoint-save-falhou parte=${pt.partIndex} msgId=${res.msgId} path=${reqPath} code=ECHECKPOINT causa=${named.message}`);
-      throw Object.assign(named, { code: 'ECHECKPOINT' });
+  };
+  const pendingCount = state.partsMeta.filter((part) => !state.committedParts?.has(part.partIndex) && part.plainSize > 0 && part.encSize > 0).length;
+  const configured = Number(typeof ctx.getLogicalPartConcurrency === 'function' ? ctx.getLogicalPartConcurrency() : 1);
+  const concurrency = Math.max(1, Math.min(16, Number.isFinite(configured) ? Math.trunc(configured) : 1));
+  const workerCount = Math.min(concurrency, Math.max(1, pendingCount));
+
+  const worker = async (): Promise<void> => {
+    while (!failed) {
+      const index = nextIndex++;
+      if (index >= state.partsMeta.length) return;
+      const part = state.partsMeta[index];
+      if (state.committedParts?.has(part.partIndex) || part.plainSize === 0 || part.encSize === 0) continue;
+      try {
+        state.progressStage?.('paused');
+        await waitIfPaused(dispatchCancelled);
+        if (failed) return;
+        state.progressStage?.('uploading');
+        if (dispatchCancelled()) throw abortError();
+        if (ctx.getVaultEpoch() !== state.startEpoch || !ctx.getMasterKey()) throw lockedError();
+        const partEntry = partsState[part.partIndex];
+        const result = await sendOnePartWithRetryPark(
+          ctx, reqPath, store, state, part, partEntry, tracker,
+          sumCommittedEncBytes(state), dispatchCancelled, () => waitIfPaused(dispatchCancelled), gate,
+        );
+        const publication = state.publicationStates?.get(part.partIndex);
+        if (publication?.status !== 'confirmed' || publication.msgId !== result.msgId) {
+          const randomId = deriveSendMediaRandomId(state.fileId, part.partIndex);
+          const prepared: PublicationJournalState = publication
+            ? publication
+            : {
+              status: 'prepared', partIndex: part.partIndex, randomId,
+              ownerId: state.pendingPublications?.get(part.partIndex)?.ownerId ?? 'primary',
+            };
+          if (!publication) await store.updatePublication(reqPath, prepared);
+          const confirmed: PublicationJournalState = { ...prepared, status: 'confirmed', msgId: result.msgId };
+          await store.updatePublication(reqPath, confirmed);
+          state.publicationStates ??= new Map();
+          state.publicationStates.set(part.partIndex, confirmed);
+        }
+        const entry: IndexPart = { msgId: result.msgId, size: part.plainSize, encSize: part.encSize };
+        if (state.ref) Object.assign(entry, { chat: state.ref, dono: true });
+        await store.commitPublication(reqPath, {
+          partIndex: part.partIndex,
+          msgId: result.msgId,
+          plainSize: part.plainSize,
+          encSize: part.encSize,
+          ...(state.ref ? { chat: state.ref } : {}),
+        });
+        state.committedParts ??= new Map();
+        state.committedParts.set(part.partIndex, entry);
+        state.publicationStates!.set(part.partIndex, { ...state.publicationStates!.get(part.partIndex)!, status: 'committed' });
+        state.pendingPublications?.delete(part.partIndex);
+        if (state.pendingPublication?.partIndex === part.partIndex) delete state.pendingPublication;
+        if (state.publicationState?.partIndex === part.partIndex) state.publicationState = { ...state.publicationState, status: 'committed' };
+        state.partProgressBytes?.delete(part.partIndex);
+        syncUploadedParts(state);
+        if (partEntry) {
+          partEntry.status = 'done';
+          partEntry.doneBytes = part.plainSize;
+          partEntry.msgId = result.msgId;
+        }
+        tracker.set(aggregateUploadProgress(state));
+        ctx.onActivity();
+        ctx.log(`Parte ${part.partIndex} enviada: msgId=${result.msgId} plain=${part.plainSize} B enc=${part.encSize} B`);
+        state.progressAck?.(part.partIndex, state.partsMeta.length);
+      } catch (error) {
+        if (!failed) {
+          firstError = error;
+          failed = true;
+          dispatchAbort.abort();
+        }
+        return;
+      }
     }
-    try {
-      await store.save(buildCheckpointPayload(reqPath, state));
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      const code = (err as ErrorLike)?.code ?? 'ECHECKPOINT';
-      const named = new Error(`Não consegui salvar checkpoint da parte ${pt.partIndex} enviada para ${reqPath} (msgId=${res.msgId}): ${detail}`);
-      ctx.log(`[put] checkpoint-save-falhou parte=${pt.partIndex} msgId=${res.msgId} path=${reqPath} code=${String(code)} causa=${detail}`);
-      throw Object.assign(named, { code });
-    }
-    // Ressalva A (Watchtower): ack = parte PERSISTIDA. Só depois do save
-    // concluir o bridge renova o idle — save falho não renova nada.
-    // Ressalva B: handle por-request em state (nunca ctx compartilhado).
-    state.progressAck?.(pt.partIndex, state.partsMeta.length);
-  }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  if (failed) throw firstError;
+  syncUploadedParts(state);
 }
 
 function groupPartsByChat(

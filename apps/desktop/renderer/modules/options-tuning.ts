@@ -9,7 +9,8 @@ namespace TeleVaultUI {
 
   export const OPTIONS_TUNING_FIELDS: TuningFieldSpec[] = [
     { id: 'optLanes', key: 'uploadLanes', def: 2 },
-    { id: 'optPartSize', key: 'partSizeKib', def: 512 },
+  { id: 'optLogicalPartConcurrency', key: 'logicalPartConcurrency', def: 1 },
+      { id: 'optPartSize', key: 'partSizeKib', def: 512 },
     { id: 'optMinInterval', key: 'minIntervalMs', def: 170 },
     { id: 'optStartInterval', key: 'startIntervalMs', def: 250 },
     { id: 'optMaxInterval', key: 'maxIntervalMs', def: 1000 },
@@ -40,7 +41,7 @@ namespace TeleVaultUI {
   };
 
   export const OPTIONS_TUNING_GROUPS: Record<string, string[]> = {
-    envio: ['optLanes', 'optPartSize'],
+    envio: ['optLanes', 'optLogicalPartConcurrency', 'optPartSize'],
     cadencia: [
       'optMinInterval', 'optStartInterval', 'optMaxInterval', 'optFloodInterval', 'optFloodMargin',
       'optJitter', 'optCooldown', 'optIncreaseFactor', 'optDecayFactor', 'optDecayEvery', 'optPartSendTimeout',

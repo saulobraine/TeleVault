@@ -300,7 +300,8 @@ test('paridade dos espelhos de tuning: todo campo do main existe no renderer e n
   assert.deepEqual(derivePrewarm(100), { workers: 32, maxFiles: 800, maxQueue: 1600 });
   const expectedRanges = {
     uploadLanes: [1, 8],
-    partSizeKib: [64, 512],
+    logicalPartConcurrency: [1, 16],
+        partSizeKib: [64, 512],
     minIntervalMs: [0, 10000],
     startIntervalMs: [0, 10000],
     maxIntervalMs: [0, 60000],

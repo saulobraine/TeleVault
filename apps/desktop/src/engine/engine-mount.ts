@@ -47,6 +47,7 @@ export async function startDriveServer(engine: Engine): Promise<void> {
       return clampLogicalPartMib(raw);
     },
     maxUploads: clampTransfers(engine.config.transfersSimultaneas ?? (engine.config.tuning as Record<string, unknown> | undefined)?.transfers),
+    getLogicalPartConcurrency: () => engine.optionsManager._resolveConfigTuning(engine.config).logicalPartConcurrency,
     allowPartRetryPark: true,
     hooks: {
       channelFor: (p: string) => (pastasOn() ? pa.channelForPath(p) : null),

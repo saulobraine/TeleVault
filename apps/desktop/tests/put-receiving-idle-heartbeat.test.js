@@ -229,7 +229,14 @@ test('frames reais frequentes com intervalo curto não geram heartbeat entre ele
   assert.ok(result.fileId);
   assert.ok(frames.some((line) => /^: progress sending /.test(line)),
     `frames reais de activity esperados: ${JSON.stringify(frames)}`);
-  const queuedDuringUpload = frames.filter((line) => /^: progress queued uploading$/.test(line));
-  assert.deepEqual(queuedDuringUpload, [],
-    `frames reais a cada 10 ms cobrem a janela de 50 ms — sem heartbeat duplicado: ${JSON.stringify(frames)}`);
+  const lastRealProgressIndex = frames.reduce((last, line, index) =>
+    /^: progress sending /.test(line) ? index : last, -1);
+  const queuedBetweenRealFrames = frames.filter((line, index) =>
+    /^: progress queued uploading$/.test(line) && index < lastRealProgressIndex,
+  );
+  // A heartbeat after the final real byte frame is valid while the durable
+  // SendMedia/checkpoint commit is still pending; only a heartbeat interleaved
+  // between frequent real frames is redundant and should be suppressed.
+  assert.deepEqual(queuedBetweenRealFrames, [],
+    `frames reais a cada 10 ms cobrem a janela de 50 ms — sem heartbeat entre frames: ${JSON.stringify(frames)}`);
 });

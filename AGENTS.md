@@ -148,3 +148,7 @@ com o teto e o caminho de upgrade.
 - Não crie worktrees soltos em `G:/projetos/` ou em `Temp/`.
 - Floors do Maestri continuam gerenciados pelo próprio Maestri em
   `G:/projetos/.maestri/floors/` e não devem ser movidos manualmente.
+
+## 10. Execução integral de planos
+
+Quando o usuário solicitar executar/implementar um plano, siga a skill `.agents/skills/televault-plan-execution/SKILL.md`. Ela é a fonte única do protocolo de execução, checkpoints, autonomia, validação e encerramento; planos específicos devem referenciá-la em vez de duplicar essas diretivas.

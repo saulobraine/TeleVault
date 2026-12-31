@@ -47,7 +47,7 @@ export async function sendFileWithRandomId(
     message: typeof options.caption === 'string' ? options.caption : '',
     randomId: bigInt(randomId),
   });
-  const onPublicationState = options.onPublicationState as ((status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>) | undefined;
+  const onPublicationState = options.onPublicationState as ((status: 'sending' | 'unknown' | 'rejected' | 'confirmed', msgId?: number) => Promise<void>) | undefined;
   // Persist 'sending' before bytes of the RPC are handed to the transport.
   if (onPublicationState) await onPublicationState('sending');
   let result: unknown;
@@ -64,11 +64,24 @@ export async function sendFileWithRandomId(
     if (onPublicationState) await onPublicationState('confirmed', msgId);
     return response as Api.Message;
   } catch (error) {
-    // Once SendMedia has been invoked, even a local response-decoding failure
-    // cannot prove that Telegram did not commit the message.
-    const ambiguous = error instanceof Error ? error : new Error(String(error));
-    Object.assign(ambiguous, { isMediaCommitAmbiguous: true, randomId });
+    const detail = error as { errorMessage?: unknown; code?: unknown } | null;
+    // A typed Telegram RPC rejection is a definitive negative response: the
+    // server rejected this SendMedia and the owner may safely be replaced.
+    // Transport errors and local response-decoding failures remain ambiguous.
+    const rpcError = typeof detail?.errorMessage === 'string' ? detail.errorMessage.toUpperCase() : '';
+    // Telegram may report RANDOM_ID_DUPLICATE while the original SendMedia is
+    // still being processed (or after its update was missed). It is not proof
+    // that publication failed; keep the original owner/lease for reconciliation.
+    const ambiguousDuplicate = rpcError.includes('RANDOM_ID_DUPLICATE');
+    const definitiveRpcRejection = rpcError.length > 0 && !ambiguousDuplicate;
+    const failure = error instanceof Error ? error : new Error(String(error));
+    if (definitiveRpcRejection) {
+      if (onPublicationState) await onPublicationState('rejected');
+      Object.assign(failure, { isMediaCommitAmbiguous: false, randomId });
+      throw failure;
+    }
+    Object.assign(failure, { isMediaCommitAmbiguous: true, randomId });
     if (onPublicationState) await onPublicationState('unknown').catch(() => {});
-    throw ambiguous;
+    throw failure;
   }
 }

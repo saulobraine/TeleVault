@@ -4,6 +4,7 @@ import type { WriteStream } from 'node:fs';
 import type { IndexStore, IndexNode, IndexPart, ChatRef } from '../index-store';
 import type { BlockChunkEncryptor, EncryptedEnvelope } from '../crypto';
 import type { UploadPool } from './upload-pool';
+import type { PendingPublicationOwner, PublicationJournalState } from './upload-checkpoint';
 
 /** Error-like shape read from caught values and thrown objects. */
 export interface ErrorLike {
@@ -48,9 +49,11 @@ export interface WebdavStorage {
     waitIfPaused?: () => Promise<void>,
     randomId?: string,
     preferredOwnerId?: string,
-    onOwnerSelected?: (ownerId: string) => Promise<void>,
-    onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>,
-    publicationId?: string
+    onOwnerSelected?: (ownerId: string, reservationId?: string) => Promise<void>,
+    onPublicationState?: (status: 'sending' | 'unknown' | 'rejected' | 'confirmed', msgId?: number) => Promise<void>,
+    publicationId?: string,
+    preferredReservationId?: string,
+    partIndex?: number
   ): Promise<{ msgId: number; size: number }>;
   completePublication?(publicationId: string): Promise<void>;
   listConfirmedPublications?(): Promise<Array<{ operationId: string; msgId: number }>>;
@@ -98,6 +101,8 @@ export interface DriveServerOptions {
   getVaultEpoch?: () => number;
   /** Logical part size in MiB; one part = one Telegram message. */
   getPartSizeMib?: () => number;
+  /** Maximum logical Telegram messages dispatched concurrently by one PUT. */
+  getLogicalPartConcurrency?: () => number;
   maxUploads?: unknown;
   checkpointDir?: string;
   /** Headless CLI can defer deletion of old parts until encrypted index publication is confirmed. */
@@ -195,8 +200,12 @@ export interface PutState {
   fileKey: Buffer;
   wrappedKey: EncryptedEnvelope | null;
   /** Owner account durably selected for the next unconfirmed SendMedia. */
-  pendingPublication?: { partIndex: number; ownerId: string };
-  publicationState?: { status: 'prepared' | 'sending' | 'unknown' | 'confirmed' | 'committed'; partIndex: number; randomId: string; ownerId: string; msgId?: number };
+  pendingPublication?: { partIndex: number; ownerId: string; reservationId?: string };
+  publicationState?: { status: 'prepared' | 'sending' | 'unknown' | 'rejected' | 'confirmed' | 'committed'; partIndex: number; randomId?: string; ownerId: string; msgId?: number; reservationId?: string };
+  pendingPublications?: Map<number, PendingPublicationOwner>;
+  publicationStates?: Map<number, PublicationJournalState>;
+  committedParts?: Map<number, IndexPart>;
+  partProgressBytes?: Map<number, number>;
   startEpoch: number;
   partSizeMib: number;
   contentSha256: string;
@@ -275,6 +284,7 @@ export interface DriveContext {
    * changing this only affects new uploads.
    */
   getPartSizeMib: () => number;
+  getLogicalPartConcurrency: () => number;
   active: Map<string, TransferTracker>;
   _tmpInUse: Set<string>;
   uploads: UploadPool;

@@ -160,3 +160,12 @@ test('resolveTuning trata campo null ou vazio como ausente (volta ao padrão em 
   assert.equal(t.prewarmMaxFiles, 200, 'prewarmMaxFiles null deve voltar ao derivado, não a 0');
   assert.equal(t.prewarmBatch, 100, 'prewarmBatch null deve voltar ao padrão, não ao mínimo 1');
 });
+
+
+test('logicalPartConcurrency ? independente de transfers e uploadLanes e fica entre 1 e 16', () => {
+  assert.equal(DEFAULT_TUNING.logicalPartConcurrency, 1);
+  assert.equal(resolveTuning({ transfers: 12, uploadLanes: 8 }).logicalPartConcurrency, 1);
+  assert.equal(resolveTuning({ logicalPartConcurrency: 4, transfers: 12, uploadLanes: 8 }).logicalPartConcurrency, 4);
+  assert.equal(resolveTuning({ logicalPartConcurrency: 0 }).logicalPartConcurrency, 1);
+  assert.equal(resolveTuning({ logicalPartConcurrency: 99 }).logicalPartConcurrency, 16);
+});

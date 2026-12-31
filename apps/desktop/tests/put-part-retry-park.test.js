@@ -217,3 +217,40 @@ test('falha ao persistir a intenção de publicação impede SendMedia', async (
   assert.equal(attempts, 0, 'nenhum RPC de publicação pode ocorrer sem identidade durável');
   assert.equal(state.uploadedParts.length, 0, 'nenhuma parte foi enviada sem testemunha persistida');
 });
+
+
+test('retry-park keeps multiple part waiters independent and retries only requested indices', async (t) => {
+  const dir = tempDir(t);
+  const attempts = new Map();
+  const storage = {
+    async uploadFile(_path, _name, _caption, _progress, _ref, _cancelled, _wait, _randomId, _preferredOwnerId, onOwnerSelected, onPublicationState, _publicationId, _reservationId, partIndex) {
+      const count = (attempts.get(partIndex) || 0) + 1;
+      attempts.set(partIndex, count);
+      await onOwnerSelected(`bot-${partIndex}`);
+      if (count === 1 && partIndex < 2) throw new Error(`transient-${partIndex}`);
+      await onPublicationState('sending');
+      await onPublicationState('confirmed', 500 + partIndex);
+      return { msgId: 500 + partIndex, size: 16 };
+    },
+    async deleteMessages() {},
+  };
+  const ctx = makeCtx(dir, storage, { partRetryParkMs: 5000 });
+  ctx.getLogicalPartConcurrency = () => 2;
+  const state = makeState(dir, 3);
+  const isCancelled = makeCancelled();
+  const promise = uploadEncryptedParts(ctx, '/multi-park.bin', state, isCancelled);
+  await waitFor(() => {
+    const tracker = ctx.uploadTracker();
+    return tracker && tracker.partsState[0].status === 'error' && tracker.partsState[1].status === 'error';
+  }, 'two independent parked parts');
+  const tracker = ctx.uploadTracker();
+  const control = ctx.controls.get(tracker.id);
+  assert.equal(control.retryPart(2), false);
+  assert.equal(control.retryPart(0), true);
+  assert.equal(control.retryPart(1), true);
+  await promise;
+  assert.equal(attempts.get(0), 2);
+  assert.equal(attempts.get(1), 2);
+  assert.equal(attempts.get(2), 1);
+  assert.deepEqual(state.uploadedParts.map((part) => part.msgId), [500, 501, 502]);
+});

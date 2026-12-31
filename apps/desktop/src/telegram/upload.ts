@@ -2,6 +2,7 @@
 // Chunked upload pipeline: per-lane pacing, retries, parallel workers and media send.
 import fs = require('node:fs');
 import path = require('node:path');
+import { randomUUID } from 'node:crypto';
 import { Api } from 'telegram';
 import { CustomFile } from 'telegram/client/uploads';
 import { readBigIntFromBuffer, generateRandomBytes } from 'telegram/Helpers';
@@ -78,10 +79,10 @@ declare module './storage' {
     _sendPartWithRetry(partReq: unknown, state: UploadState, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void): Promise<void>;
     _runUploadWorker(ctx: UploadCtx): Promise<void>;
     _uploadParts(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
-    _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void, randomId?: string, onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>): Promise<TgMessage>;
-    _sendMediaHandleError(e: unknown, pool: MediaDcConnectionPool, isCancelled: (() => boolean) | undefined, attempt: number): Promise<void>;
+    _sendMedia(peer: unknown, handle: unknown, caption: string, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry, onProgress?: (p: number, botName?: string) => void, randomId?: string, onPublicationState?: (status: 'sending' | 'unknown' | 'rejected' | 'confirmed', msgId?: number) => Promise<void>): Promise<TgMessage>;
+    _sendMediaHandleError(e: unknown, pool: MediaDcConnectionPool, isCancelled: (() => boolean) | undefined, attempt: number, owner?: BotPoolEntry): Promise<void>;
     _tryParallelUpload(localPath: string, size: number, name: string, onProgress?: (p: number, botName?: string) => void, stats?: UploadStats | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, owner?: BotPoolEntry): Promise<unknown>;
-    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, randomId?: string, preferredOwnerId?: string, onOwnerSelected?: (ownerId: string) => Promise<void>, onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>): Promise<{ msgId: number; size: number }>;
+    uploadFile(localPath: string, displayName?: string, caption?: string, onProgress?: (p: number, botName?: string) => void, ref?: ChatRef | null, isCancelled?: () => boolean, waitIfPaused?: () => Promise<void>, randomId?: string, preferredOwnerId?: string, onOwnerSelected?: (ownerId: string, reservationId?: string) => Promise<void>, onPublicationState?: (status: 'sending' | 'unknown' | 'rejected' | 'confirmed', msgId?: number) => Promise<void>, publicationId?: string, preferredReservationId?: string): Promise<{ msgId: number; size: number }>;
   }
 }
 
@@ -506,7 +507,7 @@ TelegramStorage.prototype._sendMedia = async function (
   owner?: BotPoolEntry,
   onProgress?: (p: number, botName?: string) => void,
   randomId?: string,
-  onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>,
+  onPublicationState?: (status: 'sending' | 'unknown' | 'rejected' | 'confirmed', msgId?: number) => Promise<void>,
 ): Promise<TgMessage> {
   const pool = owner ? owner.pool : this._mediaPoolFor();
   const client = owner?.client ?? this.client;
@@ -532,7 +533,7 @@ TelegramStorage.prototype._sendMedia = async function (
         if (attempt > 0) this.log(`[upload:media] concluida apos ${attempt + 1} tentativas`);
         return msg;
       } catch (e) {
-        await this._sendMediaHandleError(e, pool, isCancelled, attempt);
+        await this._sendMediaHandleError(e, pool, isCancelled, attempt, owner);
       }
     }
   } finally {
@@ -546,6 +547,7 @@ TelegramStorage.prototype._sendMediaHandleError = async function (
   pool: MediaDcConnectionPool,
   isCancelled: (() => boolean) | undefined,
   attempt: number,
+  owner?: BotPoolEntry,
 ): Promise<void> {
   const err = e as { errorMessage?: string; seconds?: number; code?: string; message?: string };
   const crus = errorLogFields(e);
@@ -564,7 +566,8 @@ TelegramStorage.prototype._sendMediaHandleError = async function (
   }
   const isFlood = !!(err.seconds || err.code === '420');
   if (isFlood) {
-    pool.notifyFlood(err.seconds || 0);
+    if (owner) this._botPoolFor().reportFlood(owner.id, err.seconds || 0, pool);
+    else pool.notifyFlood(err.seconds || 0);
     if (attempt >= 5) {
       this.log(`[upload:media] tentativa ${attempt + 1}/6 classe=flood throw=teto ${crus}`);
       throw e;
@@ -625,9 +628,11 @@ TelegramStorage.prototype.uploadFile = async function (
   waitIfPaused?: () => Promise<void>,
   randomId?: string,
   preferredOwnerId?: string,
-  onOwnerSelected?: (ownerId: string) => Promise<void>,
-  onPublicationState?: (status: 'sending' | 'unknown' | 'confirmed', msgId?: number) => Promise<void>,
+  onOwnerSelected?: (ownerId: string, reservationId?: string) => Promise<void>,
+  onPublicationState?: (status: 'sending' | 'unknown' | 'rejected' | 'confirmed', msgId?: number) => Promise<void>,
   publicationId?: string,
+  preferredReservationId?: string,
+  partIndex = 0,
 ): Promise<{ msgId: number; size: number }> {
   // ponytail: WebdavStorage.uploadFile takes publicationId as its last optional
   // argument, but this owner-pool fallback has no publication ledger to look
@@ -645,10 +650,18 @@ TelegramStorage.prototype.uploadFile = async function (
   const stats: UploadStats = {};
   const t0 = Date.now();
   const botPool = this._botPoolFor();
-  const owner = await raceCancel(botPool.acquireEntry(preferredOwnerId, isCancelled), isCancelled);
+  const flowId = publicationId || randomId || `upload-${randomUUID()}`;
+  const owner = await raceCancel(botPool.acquireEntry(preferredOwnerId, isCancelled, flowId, partIndex, preferredReservationId), isCancelled);
 
+  let publicationAmbiguous = false;
+  const reportPublicationState = async (status: 'sending' | 'unknown' | 'rejected' | 'confirmed', msgId?: number): Promise<void> => {
+    if (!onPublicationState) return;
+    await onPublicationState(status, msgId);
+    publicationAmbiguous = status !== 'confirmed';
+  };
   const uploadViaOwner = async (entry: BotPoolEntry): Promise<TgMessage> => {
-    if (onOwnerSelected) await onOwnerSelected(entry.id);
+    const reservation = typeof botPool.reservationFor === 'function' ? botPool.reservationFor(entry) : undefined;
+    if (onOwnerSelected) await onOwnerSelected(entry.id, reservation?.reservationId);
     // Persist the selected account before any part upload or SendMedia RPC.
     // A retry of this operation must never rotate to another Telegram account.
     // Resolve o peer do bot ANTES das partes: subir 4000 chunks e só no fim
@@ -667,9 +680,9 @@ TelegramStorage.prototype.uploadFile = async function (
     if (isCancelled && isCancelled()) throw abortUploadError();
     if (!handle) {
       const fallbackFile = new CustomFile(name, size, localPath);
-      return this._sendMedia(targetPeer, fallbackFile, cap, isCancelled, waitIfPaused, entry, onProgress, randomId, onPublicationState);
+      return this._sendMedia(targetPeer, fallbackFile, cap, isCancelled, waitIfPaused, entry, onProgress, randomId, reportPublicationState);
     }
-    return this._sendMedia(targetPeer, handle, cap, isCancelled, waitIfPaused, entry, onProgress, randomId, onPublicationState);
+    return this._sendMedia(targetPeer, handle, cap, isCancelled, waitIfPaused, entry, onProgress, randomId, reportPublicationState);
   };
 
   const tMedia = Date.now();
@@ -678,15 +691,22 @@ TelegramStorage.prototype.uploadFile = async function (
   try {
     msg = await uploadViaOwner(owner);
   } catch (err) {
-    botPool.releaseEntry(owner);
     ownerReleased = true;
     const errText = extractTelegramErrorText(err);
+    const commitAmbiguous = (err as { isMediaCommitAmbiguous?: boolean } | null)?.isMediaCommitAmbiguous;
+    if (commitAmbiguous === true) publicationAmbiguous = true;
+    else if (commitAmbiguous === false) publicationAmbiguous = false;
+    if (publicationAmbiguous) {
+      botPool.releaseEntry(owner, true);
+      throw err;
+    }
+    botPool.releaseEntry(owner);
     if (owner.isPrimary || !BOT_ADMIN_ERR_RE.test(errText)) throw err;
     botPool.disableBot(owner.id, errText);
-    const primary = botPool.acquirePrimaryEntry();
+    const primary = await raceCancel(botPool.acquirePrimaryEntry(isCancelled, flowId, partIndex), isCancelled);
     try { msg = await uploadViaOwner(primary); } finally { botPool.releaseEntry(primary); }
   } finally {
-    if (!ownerReleased) botPool.releaseEntry(owner);
+    if (!ownerReleased) botPool.releaseEntry(owner, publicationAmbiguous);
   }
   const mediaMs = Date.now() - tMedia;
   const totalMs = Date.now() - t0;

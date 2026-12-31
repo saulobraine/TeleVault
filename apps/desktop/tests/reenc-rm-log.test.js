@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -10,6 +10,7 @@ const Module = require('node:module');
 const { encryptBlock, decryptBlock, generateFileKey, wrapFileKey } = require('../src/crypto.js');
 const { UploadCheckpointStore } = require('../src/webdav/upload-checkpoint.js');
 const { UploadPool } = require('../src/webdav/upload-pool.js');
+const { deriveSendMediaRandomId } = require('../src/telegram/send-media.js');
 
 function enospc() {
   return Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
@@ -100,9 +101,10 @@ function buildResumeEnv(t, { corruptPart1 = false } = {}) {
   };
   async function seedCheckpoint() {
     await store.save({
-      v: 1, publicationVersion: 1, reqPath: '/doc.bin', totalPlain: 32, partSizeMib: 1, contentSha256,
+      v: 2, publicationVersion: 1, reqPath: '/doc.bin', totalPlain: 32, partSizeMib: 1, contentSha256,
       fileId: fileIdA, wrappedKey: wrapFileKey(masterKey, keyA, fileIdA), ref: null,
       parts: [{ partIndex: 0, msgId: 55, plainSize: 16, encSize: enc0Size }],
+      publications: [{ status: 'prepared', partIndex: 1, randomId: deriveSendMediaRandomId(fileIdA, 1), ownerId: 'primary' }],
       pendingPublication: { partIndex: 1, ownerId: 'primary' },
     });
   }

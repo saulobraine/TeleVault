@@ -2,6 +2,10 @@ export const MIN_TRANSFERS = 1;
 export const MAX_TRANSFERS = 100;
 export const DEFAULT_TRANSFERS = 4;
 
+export const MIN_LOGICAL_PART_CONCURRENCY = 1;
+export const MAX_LOGICAL_PART_CONCURRENCY = 16;
+export const DEFAULT_LOGICAL_PART_CONCURRENCY = 1;
+
 export const MIN_LOGICAL_PART_MIB = 1;
 export const MAX_LOGICAL_PART_MIB = 1999;
 export const DEFAULT_LOGICAL_PART_MIB = 20;
@@ -12,6 +16,8 @@ export const DEFAULT_TUNING = {
   uploadLanes: 2,
   partSizeKib: 512,
   transfers: DEFAULT_TRANSFERS,
+  // Logical messages can run concurrently only across distinct globally reserved bots.
+  logicalPartConcurrency: DEFAULT_LOGICAL_PART_CONCURRENCY,
   logicalPartMib: DEFAULT_LOGICAL_PART_MIB,
   msgCacheTtlMs: 1800000,
   readParallelism: 4,
@@ -147,6 +153,7 @@ export function resolveTuning(raw: unknown): Tuning {
     uploadLanes: clamp(r.uploadLanes, 1, 8, DEFAULT_TUNING.uploadLanes),
     partSizeKib: Math.max(requestedKib, minRequiredKib),
     transfers,
+    logicalPartConcurrency: clamp(r.logicalPartConcurrency, MIN_LOGICAL_PART_CONCURRENCY, MAX_LOGICAL_PART_CONCURRENCY, DEFAULT_LOGICAL_PART_CONCURRENCY),
     logicalPartMib,
     msgCacheTtlMs: clamp(r.msgCacheTtlMs, 1000, Infinity, DEFAULT_TUNING.msgCacheTtlMs),
     readParallelism: clamp(r.readParallelism, 1, 16, DEFAULT_TUNING.readParallelism),

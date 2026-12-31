@@ -7,6 +7,8 @@ import type { PoolLane, SenderProvider } from './media-dc-pool';
 import type { TgClient, TgSender } from './protocol';
 import type { BotSessionManager, BotTgClient } from './bot-sessions';
 import { isRecoverableWaitError, raceCancel, type CancellationCheck } from '../cancel';
+import { createHash, randomUUID } from 'node:crypto';
+import { globalBotScheduler, type GlobalBotReservation, type GlobalBotScheduler } from './global-bot-scheduler';
 
 export interface BotPoolEntry {
   readonly id: string;
@@ -48,6 +50,8 @@ export interface BotPoolOptions {
   log?: (...args: unknown[]) => void;
   /** Bounds bot session creation / peer resolution waits (default 45s). */
   waitTimeoutMs?: number;
+  scheduler?: GlobalBotScheduler;
+  primaryIdentity?: string;
 }
 
 function normalizeBotInputs(bots?: readonly BotPoolInputEntry[], tokens?: readonly string[]): Array<{ id: string; name: string; token: string }> {
@@ -115,6 +119,10 @@ export class BotPool {
   private readonly _log: (...args: unknown[]) => void;
   private readonly _sessionManager?: BotSessionManager;
   private readonly _waitTimeoutMs: number;
+  private readonly _scheduler: GlobalBotScheduler;
+  private readonly _schedulerAliases = new Map<string, string>();
+  private readonly _reservations = new WeakMap<BotPoolEntry, GlobalBotReservation>();
+  private readonly _schedulerEnabled: boolean;
   private readonly _recoveries = new WeakMap<BotPoolEntry, Promise<void>>();
   private _rrCursor = 0;
 
@@ -137,6 +145,21 @@ export class BotPool {
     const botInputs = normalizeBotInputs(options.bots, options.tokens);
     const botEntries = botInputs.map((bot, index) => this._buildBotEntry(bot, index, options));
     this._entries = [...botEntries, this._primary];
+    this._scheduler = options.scheduler ?? globalBotScheduler;
+    const primarySession = options.primaryIdentity ?? (typeof options.primaryClient?.session?.save === 'function' ? options.primaryClient.session.save() : '');
+    // A process-wide scheduler must include the primary account too. If its stable
+    // session identity is unavailable, keep the legacy local pool rather than
+    // silently scheduling bots globally while leaving the primary uncoordinated.
+    this._schedulerEnabled = primarySession.length > 0;
+    if (this._schedulerEnabled) {
+      for (const entry of this._entries) {
+        const identity = entry.isPrimary ? (primarySession ? `primary-session:${primarySession}` : '') : `bot-token:${entry.token}`;
+        if (!identity) continue;
+        const alias = `${entry.isPrimary ? 'primary' : 'bot'}-${createHash('sha256').update(identity, 'utf8').digest('hex')}`;
+        this._schedulerAliases.set(entry.id, alias);
+        this._scheduler.registerBot({ id: alias, identity, enabled: !entry.isDisabled });
+      }
+    }
   }
 
   private _buildBotEntry(bot: { id: string; name: string; token: string }, index: number, options: BotPoolOptions): BotPoolEntry {
@@ -193,6 +216,8 @@ export class BotPool {
     if (!entry || entry.isPrimary) return;
     entry.isDisabled = true;
     entry.disabledReason = reason;
+    const alias = this._schedulerAliases.get(entry.id);
+    if (alias) this._scheduler.setBotEnabled(alias, false);
     this._sessionManager?.disableBot(entry.id, entry.name, reason);
   }
 
@@ -210,8 +235,8 @@ export class BotPool {
   }
 
   /** Acquires a worker entry, increments inFlight, and ensures bot session is ready. */
-  async acquireEntry(preferredId?: string, isCancelled?: CancellationCheck): Promise<BotPoolEntry> {
-    const selected = preferredId
+  async acquireEntry(preferredId?: string, isCancelled?: CancellationCheck, flowId = `upload-${randomUUID()}`, partIndex = 0, reservationId?: string): Promise<BotPoolEntry> {
+    let selected = preferredId
       ? this._entries.find((entry) => entry.id === preferredId)
       : this.selectBot();
     if (!selected) {
@@ -219,6 +244,31 @@ export class BotPool {
     }
     if (preferredId && selected.isDisabled) {
       throw Object.assign(new Error(`Conta Telegram da publicação está desabilitada: ${preferredId}`), { code: 'EUPLOADOWNERUNAVAILABLE' });
+    }
+    if (this._schedulerEnabled) {
+      const eligibleBotIds = preferredId
+        ? [this._schedulerAliases.get(preferredId)].filter((value): value is string => !!value)
+        : this._entries.filter((entry) => !entry.isDisabled).map((entry) => this._schedulerAliases.get(entry.id)).filter((value): value is string => !!value);
+      if (preferredId && eligibleBotIds.length === 0) {
+        throw Object.assign(new Error(`Identidade estável ausente para a conta Telegram: ${preferredId}`), { code: 'EUPLOADOWNERUNAVAILABLE' });
+      }
+      const selectedAlias = this._schedulerAliases.get(selected.id);
+      let reservation: GlobalBotReservation;
+      if (reservationId && selectedAlias) {
+        reservation = this._scheduler.restoreReservation({ reservationId, botId: selectedAlias, flowId, partIndex });
+      } else {
+        const controller = new AbortController();
+        const acquisition = this._scheduler.acquire({ flowId, partIndex, eligibleBotIds, signal: controller.signal });
+        try {
+          reservation = await raceCancel(acquisition, isCancelled);
+        } catch (error) {
+          controller.abort();
+          void acquisition.then((lateReservation) => this._scheduler.release(lateReservation), () => {});
+          throw error;
+        }
+      }
+      selected = this._entries.find((entry) => this._schedulerAliases.get(entry.id) === reservation.botId) ?? selected;
+      this._reservations.set(selected, reservation);
     }
     selected.inFlight += 1;
     if (selected.isPrimary || !selected.token || !this._sessionManager) return selected;
@@ -233,24 +283,51 @@ export class BotPool {
       return selected;
     } catch (err) {
       selected.inFlight = Math.max(0, selected.inFlight - 1);
+      const reservation = this._reservations.get(selected);
+      if (reservation) this._scheduler.release(reservation);
+      this._reservations.delete(selected);
       if (isRecoverableWaitError(err)) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       this.disableBot(selected.id, msg);
       if (preferredId) throw err;
-      this._primary.inFlight += 1;
-      return this._primary;
+      return this.acquireEntry('primary', isCancelled, flowId, partIndex);
     }
   }
 
-  /** Decrements inFlight on a previously acquired worker entry. */
-  releaseEntry(entry: BotPoolEntry): void {
+  /** Releases a lease only after publication is resolved; ambiguous callers retain it. */
+  releaseEntry(entry: BotPoolEntry, retainReservation = false): void {
     entry.inFlight = Math.max(0, entry.inFlight - 1);
+    if (retainReservation) return;
+    const reservation = this._reservations.get(entry);
+    if (reservation) {
+      this._scheduler.release(reservation);
+      this._reservations.delete(entry);
+    }
+  }
+
+  reservationFor(entry: BotPoolEntry): GlobalBotReservation | undefined {
+    return this._reservations.get(entry);
+  }
+
+  /** Restores an unresolved SendMedia lease from the durable checkpoint before dispatch. */
+  restoreReservation(ownerId: string, reservationId: string, flowId: string, partIndex: number): void {
+    if (!this._schedulerEnabled) return;
+    const entry = this._entries.find((candidate) => candidate.id === ownerId);
+    const alias = this._schedulerAliases.get(ownerId);
+    if (!entry || !alias) {
+      throw Object.assign(new Error(`Owner persistido indisponível para restaurar lease: ${ownerId}`), { code: 'EUPLOADOWNERUNAVAILABLE' });
+    }
+    const reservation = this._scheduler.restoreReservation({ reservationId, botId: alias, flowId, partIndex });
+    const current = this._reservations.get(entry);
+    if (current && current.reservationId !== reservationId) {
+      throw Object.assign(new Error(`Owner ${ownerId} já possui lease local divergente.`), { code: 'EBOTRESERVED' });
+    }
+    this._reservations.set(entry, reservation);
   }
 
   /** Acquires primary entry directly (e.g., on fallback) and increments its inFlight. */
-  acquirePrimaryEntry(): BotPoolEntry {
-    this._primary.inFlight += 1;
-    return this._primary;
+  async acquirePrimaryEntry(isCancelled?: CancellationCheck, flowId?: string, partIndex = 0): Promise<BotPoolEntry> {
+    return this.acquireEntry('primary', isCancelled, flowId, partIndex);
   }
 
   async acquire(bytes?: number, isCancelled?: CancellationCheck): Promise<BotLease> {
@@ -326,6 +403,8 @@ export class BotPool {
     entry.floods += 1;
     entry.rateLimitedUntil = this._now() + waitSeconds * 1000;
     (pool ?? entry.pool).notifyFlood(seconds);
+    const alias = this._schedulerAliases.get(entry.id);
+    if (alias) this._scheduler.reportFloodWait(alias, waitSeconds);
     this._log(`BotPool: ${entry.name} (${entry.id}) em FLOOD_WAIT (${waitSeconds}s), rotacionando para próximo worker livre.`);
   }
 }

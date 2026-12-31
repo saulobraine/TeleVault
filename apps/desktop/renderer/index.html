@@ -1574,7 +1574,7 @@
               <div>
                 <div class="flex-ico-gap8">
                   <b>Envio (upload)</b>
-                  <span class="badge-green-sm">2 AJUSTES</span>
+                  <span class="badge-green-sm">3 AJUSTES</span>
                 </div>
                 <small class="hint">Paralelismo e tamanho de bloco ao enviar arquivos para o Telegram.</small>
               </div>
@@ -1596,6 +1596,19 @@
                 </div>
               </div>
               <div class="calib-row">
+                <div class="calib-row-main">
+                  <div class="flex-ico-gap8">
+                    <b>Partes lógicas simultâneas</b>
+                    <span class="badge-green-sm">Sugerido: 1</span>
+                  </div>
+                  <small class="hint">Partes do mesmo arquivo enviadas em paralelo. Cada bot continua limitado a uma parte ativa; aumente somente com bots distintos e após validar o limite do Telegram.</small>
+                </div>
+                <div class="stepper-box stepper-pm">
+                  <button type="button" class="pm-btn" data-step="-1" data-target="optLogicalPartConcurrency" aria-label="Diminuir partes lógicas simultâneas">-</button>
+                  <input id="optLogicalPartConcurrency" type="number" min="1" max="16" step="1" value="1" aria-label="Partes lógicas simultâneas">
+                  <button type="button" class="pm-btn" data-step="1" data-target="optLogicalPartConcurrency" aria-label="Aumentar partes lógicas simultâneas">+</button>
+                </div>
+              </div>              <div class="calib-row">
                 <div class="calib-row-main">
                   <div class="flex-ico-gap8">
                     <b>Tamanho da parte</b>

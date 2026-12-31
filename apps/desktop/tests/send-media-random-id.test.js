@@ -107,6 +107,24 @@ test('journal registra sending antes do invoke e confirmed somente após a respo
   assert.deepEqual(states, ['sending', 'invoke', 'confirmed:87']);
 });
 
+test('SendMedia classifica rejeição RPC tipada como definitiva e permite fallback seguro', async () => {
+  const inputFile = new Api.InputFile({ id: bigInt('455'), parts: 1, name: 'part.bin', md5Checksum: '' });
+  const states = [];
+  const client = {
+    getInputEntity: async (peer) => peer,
+    invoke: async () => { throw Object.assign(new Error('CHAT_ADMIN_REQUIRED'), { errorMessage: 'CHAT_ADMIN_REQUIRED', code: 400 }); },
+    _getResponseMessage: () => ({ id: 1 }),
+  };
+  await assert.rejects(
+    sendFileWithRandomId(client, { channelId: bigInt('5') }, {
+      file: inputFile, forceDocument: true,
+      onPublicationState: async (status) => { states.push(status); },
+    }, '1234567890123456788'),
+    (error) => error.isMediaCommitAmbiguous === false && error.errorMessage === 'CHAT_ADMIN_REQUIRED',
+  );
+  assert.deepEqual(states, ['sending', 'rejected']);
+});
+
 test('SendMedia marca falha após invoke como resultado ambíguo', async () => {
   const inputFile = new Api.InputFile({ id: bigInt('456'), parts: 1, name: 'part.bin', md5Checksum: '' });
   const states = [];
@@ -121,6 +139,24 @@ test('SendMedia marca falha após invoke como resultado ambíguo', async () => {
       onPublicationState: async (status) => { states.push(status); },
     }, '1234567890123456789'),
     (error) => error.isMediaCommitAmbiguous === true && error.randomId === '1234567890123456789',
+  );
+  assert.deepEqual(states, ['sending', 'unknown']);
+});
+
+test('SendMedia keeps RANDOM_ID_DUPLICATE ambiguous and retains the original lease', async () => {
+  const inputFile = new Api.InputFile({ id: bigInt('457'), parts: 1, name: 'part.bin', md5Checksum: '' });
+  const states = [];
+  const client = {
+    getInputEntity: async (peer) => peer,
+    invoke: async () => { throw Object.assign(new Error('RANDOM_ID_DUPLICATE'), { errorMessage: 'RANDOM_ID_DUPLICATE', code: 400 }); },
+    _getResponseMessage: () => ({ id: 1 }),
+  };
+  await assert.rejects(
+    sendFileWithRandomId(client, { channelId: bigInt('5') }, {
+      file: inputFile, forceDocument: true,
+      onPublicationState: async (status) => { states.push(status); },
+    }, '1234567890123456787'),
+    (error) => error.isMediaCommitAmbiguous === true && error.randomId === '1234567890123456787',
   );
   assert.deepEqual(states, ['sending', 'unknown']);
 });
