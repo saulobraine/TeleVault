@@ -304,6 +304,7 @@ export function setupIpcHandlers(
   register('conversas', async () => handleConversas(ctx));
   register('salvarSync', async (opts: Record<string, unknown>) => handleSalvarSync(ctx, opts));
   register('sincronizar', async () => handleSincronizar(ctx));
+  register('sincronizarFaltantes', async () => handleSincronizarFaltantes(ctx));
   register('verificarFaltantesSync', async (opts?: Record<string, unknown>) => handleVerificarFaltantesSync(ctx, opts));
   register('buscarMudancas', async () => handleBuscarMudancas(ctx));
   register('reativarPasta', async (chave: string) => handleReativarPasta(ctx, chave));
@@ -502,6 +503,10 @@ async function handleSalvarSync(ctx: IpcContext, opts: Record<string, unknown>):
 
 async function handleSincronizar(ctx: IpcContext): Promise<ReturnType<Engine['sincronizar']>> {
   return ctx.engine.sincronizar();
+}
+
+async function handleSincronizarFaltantes(ctx: IpcContext): Promise<ReturnType<Engine['sincronizarFaltantes']>> {
+  return ctx.engine.sincronizarFaltantes();
 }
 
 async function handleVerificarFaltantesSync(ctx: IpcContext, opts?: Record<string, unknown>): Promise<ReturnType<Engine['verificarFaltantesSync']>> {

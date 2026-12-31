@@ -113,6 +113,7 @@ interface TeleVaultRendererApi {
   openDriveFolder?(path: string): Promise<ApiEnvelope<{ ok: boolean }>>;
   limparPrevias?(): Promise<ApiEnvelope<unknown>>;
   sincronizar?(): Promise<ApiEnvelope<unknown>>;
+  sincronizarFaltantes?(): Promise<ApiEnvelope<unknown>>;
   verificarIntegridade?(): Promise<ApiEnvelope<IntegrityResult>>;
   abrirDados(): void;
   winMinimize(): void;

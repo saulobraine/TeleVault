@@ -183,7 +183,7 @@ async function scanMissingInChat(
   const ck = chatRefKey(ref);
   let count = 0;
   let bytes = 0;
-  for await (const { msg, info } of tg.scanMedia(ref, chat.lastId || 0)) {
+  for await (const { msg, info } of tg.scanMedia(ref, 0)) {
     if (!info) continue;
     const key = `${ck}:${msg.id}`;
     if (known.has(key)) continue;
