@@ -320,7 +320,7 @@ export class OrphanDeleteJournal {
       try {
         return await operation();
       } finally {
-        stopHeartbeat();
+        await stopHeartbeat();
         await this._releaseJournalLock(lock);
       }
     } finally {
@@ -434,41 +434,44 @@ export class OrphanDeleteJournal {
    * at stale/4 so a legitimate long holder is never taken over. Cleanup is
    * in the caller's finally (stop BEFORE release — see _serialized).
    */
-  private _startJournalLockHeartbeat(handle: { lockPath: string; token: string }): () => void {
+  private _startJournalLockHeartbeat(handle: { lockPath: string; token: string }): () => Promise<void> {
+    /**
+     * Token heartbeat (P2-1): rewrite the held token with a fresh timestamp
+     * at stale/4 so a legitimate long holder is never taken over. Cleanup
+     * waits for an in-flight beat before releasing the owner token.
+     */
     const intervalMs = Math.max(1, Math.floor(this._lockStaleMs / 4));
-    // Reentrancy guard (criterion (b)): overlapping beats from a delayed
-    // tick write out of order and can leave an older timestamp last.
-    let beatInFlight = false;
+    // Keep the active promise to prevent overlapping beats and to let shutdown
+    // await a pending write before _releaseJournalLock reads the final token.
+    let beatInFlight: Promise<void> | null = null;
     const timer = setInterval(() => {
       if (beatInFlight) return;
-      beatInFlight = true;
-      void (async (): Promise<void> => {
+      const beat = (async (): Promise<void> => {
         try {
           const current = await fs.promises.readFile(handle.lockPath, 'utf8');
           if (current !== handle.token) return;
-          const fresh = `${handle.token.slice(0, handle.token.lastIndexOf(':') + 1)}${Date.now()}`;
-          // Rewrite IN PLACE (no unlink window): a contender must never
-          // observe "no lock" mid-beat and slip in. Same-length token, one
-          // writeFile, no create/delete race. Prefix (pid:uuid) stable.
+          const prefix = handle.token.slice(0, handle.token.lastIndexOf(':') + 1);
+          const fresh = `${prefix}${Date.now()}`;
+          // Rewrite in place: never expose an unlink window to contenders.
           await fs.promises.writeFile(handle.lockPath, fresh, { encoding: 'utf8', mode: 0o600 });
           handle.token = fresh;
-          // Second beat right away: two fresh timestamps back-to-back make
-          // the age check pass even if the contender reads mid-rewrite.
-          const freshest = `${handle.token.slice(0, handle.token.lastIndexOf(':') + 1)}${Date.now()}`;
+          // A second immediate write narrows the chance of a contender reading
+          // a partial token while the filesystem is under load.
+          const freshest = `${prefix}${Date.now()}`;
           await fs.promises.writeFile(handle.lockPath, freshest, { encoding: 'utf8', mode: 0o600 });
           handle.token = freshest;
         } catch {
-          // Best effort: a failed beat leaves the previous timestamp; the
-          // stale window (4 beats) absorbs transient fs hiccups.
-        } finally {
-          beatInFlight = false;
+          // Best effort: the stale window absorbs transient filesystem errors.
         }
       })();
+      beatInFlight = beat.finally(() => { beatInFlight = null; });
     }, intervalMs);
     if (typeof timer.unref === 'function') timer.unref();
-    return () => clearInterval(timer);
+    return async () => {
+      clearInterval(timer);
+      if (beatInFlight) await beatInFlight;
+    };
   }
-
   private async _renameWithRetry(tmpPath: string, targetPath: string): Promise<void> {
     const retryDelaysMs = [10, 30, 90, 180, 360];
     for (let attempt = 0; ; attempt++) {
