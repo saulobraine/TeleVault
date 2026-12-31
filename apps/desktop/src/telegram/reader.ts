@@ -244,10 +244,10 @@ TelegramStorage.prototype._fileLocation = function (this: TelegramStorage, msg: 
 
 TelegramStorage.prototype._handleChunkError = async function (this: TelegramStorage, err: unknown, attempt: number, state: ChunkState, isCancelled?: IsCancelledFn): Promise<void> {
   if (isCancelled?.()) throw abortUploadError();
-  const e = err as { errorMessage?: string; code?: string; newDc?: number; seconds?: number; message?: string };
-  const msg = e.errorMessage || '';
+  const e = err as { errorMessage?: string; message?: string; code?: string; newDc?: number; seconds?: number };
+  const msg = String(e.errorMessage || e.message || e.code || '').toUpperCase();
   if (e.code === 'ENOENT' || e.code === 'ECONNABORTED') throw err;
-  if (msg.startsWith('FILE_REFERENCE')) { state.refRefresh = true; return; }
+  if (/FILE_REFERENCE/.test(msg)) { state.refRefresh = true; return; }
   if (e.newDc || msg.startsWith('FILE_MIGRATE')) { state.dcId = e.newDc; return; }
   if (e.seconds) { await sleepCancelable(Math.min(e.seconds, 30) * 1000, isCancelled); return; }
   const networkError = /ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ENOTFOUND|ETIMEDOUT|EPIPE/i.test(String(e.code || ''))

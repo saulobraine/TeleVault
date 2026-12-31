@@ -16,6 +16,7 @@ namespace TeleVaultUI {
     private _pollInFlight = false;
     private _partSizeMib = DEFAULT_PART_SIZE_MIB;
     private _expandedIds = new Set<string>();
+    private _cancellingIds = new Set<string>();
 
     constructor({ dom, ipc, toast, store }: RendererViewDeps) {
       this._dom = dom;
@@ -238,8 +239,7 @@ namespace TeleVaultUI {
       this._dom.toggleHidden('pendingSyncPill', pending <= 0);
       this._dom.setText('transfConcurrencyLabel', `${state.transfersSimultaneas || 4} simultâneas`);
       this._dom.setText('ftAll', `Todas (${active.length + history.length})`);
-      // Badge counts only running uploads (mirrors telemetry activeUploads); queued
-      // PUTs stay visible in the Queued KPI below instead of inflating this tab.
+      // Keep active uploads and admitted queued PUTs explicit in the tab badge.
       const activeUploads = uploads.filter((a) => !a.queued).length;
       const queuedUploadItems = uploads.length - activeUploads;
       this._dom.setText('ftUploads', `Uploads (${activeUploads})`);
@@ -292,6 +292,7 @@ namespace TeleVaultUI {
     }
 
     private _renderRows(container: HTMLElement, items: Array<TransferActivityItem | TransferHistoryEntry>, state: RendererState): void {
+      const activeIds = new Set((state.activity || []).map((item) => String(item.id)));
       const cb: TransferRowCallbacks = {
         driveLetter: state.mounted?.letter || state.letter || 'T',
         partSizeMib: this._partSizeMib,
@@ -301,6 +302,7 @@ namespace TeleVaultUI {
         onCancel: (item) => void this._cancelTransfer(item),
         onToggleAccordion: (key, btn) => this._toggleAccordion(key, btn),
         onRetryPart: (item, part) => void this._retryPart(item, part),
+        canControl: (item) => item.id != null && activeIds.has(String(item.id)),
       };
       const frag = document.createDocumentFragment();
       const seen = new Set<string>();
@@ -368,14 +370,21 @@ namespace TeleVaultUI {
 
     private async _cancelTransfer(item: TransferActivityItem): Promise<void> {
       if (item.id == null) return;
-      const res = await this._ipc.call(null, 'cancelarTransferencia', String(item.id));
-      if (res === null) {
-        this._toast.show('Não foi possível cancelar esta transferência.', true);
-        return;
+      const id = String(item.id);
+      if (this._cancellingIds.has(id)) return;
+      this._cancellingIds.add(id);
+      try {
+        const res = await this._ipc.call(null, 'cancelarTransferencia', id);
+        if (res === null) {
+          this._toast.show('Não foi possível cancelar esta transferência.', true);
+          return;
+        }
+        this._tracker.markCancelled(item.id);
+        this._toast.show('Transferência cancelada.');
+        await this._pollState();
+      } finally {
+        this._cancellingIds.delete(id);
       }
-      this._tracker.markCancelled(item.id);
-      this._toast.show('Transferência cancelada.');
-      await this._pollState();
     }
 
     static formatDrivePath(item: TransferActivityItem | null, driveLetter?: string): string {
