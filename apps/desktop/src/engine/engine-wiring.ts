@@ -1,6 +1,6 @@
 'use strict';
 // Composition root: builds the Engine's collaborator instances and logger.
-import type { Tuning } from '../tuning';
+import { clampTransfers, type Tuning } from '../tuning';
 import type { Engine } from '../engine';
 import { VaultManager } from './vault-manager';
 import { IndexSyncCoordinator } from './index-sync-coordinator';
@@ -113,7 +113,11 @@ export function createOptionsManager(engine: Engine): OptionsManager {
     setTuning: (tuning) => applyTuningToTelegram(engine.tg, tuning),
     setBotTokens: (tokens) => engine.setBotTokens(tokens),
     setBots: (bots) => engine.setBots(bots),
-    onTransfersChange: () => { engine.vfsDrainer.notifyConcurrencyChange(); engine._onTransfersChanged?.(); },
+    onTransfersChange: () => {
+      engine.vfsDrainer.notifyConcurrencyChange();
+      engine.localSync?.notifyConcurrencyChange();
+      engine._onTransfersChanged?.();
+    },
     mount: (letter) => engine.mount(letter),
     unmount: () => engine.unmount(),
     startServer: () => engine._startServer(),
@@ -184,6 +188,7 @@ export function createLocalSyncManager(engine: Engine): LocalFolderSyncManager {
     dataDir: engine.dataDir,
     getProtectedRoots,
     isGloballyPaused: () => engine.config.syncPaused === true,
+    getMaxConcurrent: () => clampTransfers(engine.config.transfersSimultaneas),
     log: engine.log,
     onStateChange: () => engine._emit(),
   });
