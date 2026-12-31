@@ -10,6 +10,7 @@ import {
   resolveSafeRelativePath,
 } from './exclude-policy';
 import type { ExcludePolicy } from './exclude-policy';
+import { clampTransfers } from '../tuning';
 import { isValidComputersRemotePrefix } from './folder-store';
 import type { LocalRootStore } from './folder-store';
 import type {
@@ -55,7 +56,14 @@ interface RootRuntime {
   debounceTimer: ReturnType<typeof setTimeout> | null;
   retryTimer: ReturnType<typeof setTimeout> | null;
   inFlight: Promise<void> | null;
+  syncAbortController: AbortController | null;
   retries: Map<string, RetryEntry>;
+}
+
+interface UploadSlotWaiter {
+  signal: AbortSignal;
+  resolve: (release: (() => void) | null) => void;
+  onAbort: () => void;
 }
 
 export interface LocalFolderSyncManagerDeps {
@@ -75,6 +83,8 @@ export interface LocalFolderSyncManagerDeps {
   maxRetryAttempts?: number;
   circuitBreakerMinBaseline?: number;
   circuitBreakerDeleteRatio?: number;
+  /** Global upload ceiling shared by every configured local root. */
+  getMaxConcurrent?: () => number;
 }
 
 interface ScannedLocalFile {
@@ -196,6 +206,7 @@ function createEmptyRuntime(paused: boolean): RootRuntime {
     debounceTimer: null,
     retryTimer: null,
     inFlight: null,
+    syncAbortController: null,
     retries: new Map(),
   };
 }
@@ -229,6 +240,10 @@ export class LocalFolderSyncManager {
   private readonly _now: () => number;
   private readonly _runtimes = new Map<string, RootRuntime>();
   private readonly _journals = new Map<string, Map<string, LocalSyncJournalEntry>>();
+  private readonly _uploadSlotWaiters: UploadSlotWaiter[] = [];
+  private readonly _uploadBatches = new Set<() => void>();
+  private readonly _removingRoots = new Set<string>();
+  private _activeUploads = 0;
   private _started = false;
 
   constructor(deps: LocalFolderSyncManagerDeps) {
@@ -344,6 +359,7 @@ export class LocalFolderSyncManager {
     const pending: Promise<void>[] = [];
     for (const runtime of this._runtimes.values()) {
       this._teardownRuntimeTimers(runtime);
+      runtime.syncAbortController?.abort();
       if (runtime.inFlight) pending.push(runtime.inFlight);
     }
     await Promise.allSettled(pending);
@@ -382,6 +398,7 @@ export class LocalFolderSyncManager {
     const runtime = this._runtimeFor(updated);
     if (updated.paused) {
       this._teardownRuntimeTimers(runtime);
+      runtime.syncAbortController?.abort();
       runtime.state = 'paused';
       this._emitChange();
       return this._buildStatus(updated);
@@ -399,17 +416,26 @@ export class LocalFolderSyncManager {
   async removeRoot(input: RemoveLocalRootInput): Promise<RemoveLocalRootResult> {
     const target = this._deps.store.get(input.id);
     if (!target) throw new Error('Pasta local não encontrada.');
-    const deletedRemote = input.deleteRemote
-      ? await this._deleteRemotePrefixSafe(target.remotePath)
-      : false;
-    this._deps.store.remove(target.id);
     const runtime = this._runtimes.get(target.id);
-    if (runtime) this._teardownRuntimeTimers(runtime);
-    this._runtimes.delete(target.id);
-    this._journals.delete(target.id);
-    await this._fs.removeFile(this._journalFilePath(target.id)).catch(() => undefined);
-    this._emitChange();
-    return { removed: true, deletedRemote };
+    this._removingRoots.add(target.id);
+    try {
+      runtime?.syncAbortController?.abort();
+      if (runtime?.inFlight) await runtime.inFlight.catch(() => undefined);
+      const deletedRemote = input.deleteRemote
+        ? await this._deleteRemotePrefixSafe(target.remotePath)
+        : false;
+      this._deps.store.remove(target.id);
+      if (runtime) this._teardownRuntimeTimers(runtime);
+      this._runtimes.delete(target.id);
+      this._journals.delete(target.id);
+      await this._fs.removeFile(this._journalFilePath(target.id)).catch(() => undefined);
+      this._emitChange();
+      return { removed: true, deletedRemote };
+    } finally {
+      this._removingRoots.delete(target.id);
+      const currentRoot = this._deps.store.get(target.id);
+      if (this._started && currentRoot && !currentRoot.paused) void this.syncRoot(target.id);
+    }
   }
 
   private async _deleteRemotePrefixSafe(remotePath: string): Promise<boolean> {
@@ -457,15 +483,23 @@ export class LocalFolderSyncManager {
     const runtime = this._runtimeFor(root);
     if (runtime.inFlight) return runtime.inFlight;
     if (root.paused || this._deps.isGloballyPaused?.()) return Promise.resolve();
-    const task = this._runSyncCycle(root, runtime).finally(() => {
+    const controller = new AbortController();
+    runtime.syncAbortController = controller;
+    const task = this._runSyncCycle(root, runtime, controller.signal).finally(() => {
       runtime.inFlight = null;
-      this._armNextRetryTimer(root.id, runtime);
+      if (runtime.syncAbortController === controller) runtime.syncAbortController = null;
+      const currentRoot = this._deps.store.get(rootId);
+      if (controller.signal.aborted && this._started && currentRoot && !currentRoot.paused && !this._removingRoots.has(rootId)) {
+        void this.syncRoot(rootId);
+        return;
+      }
+      if (!controller.signal.aborted) this._armNextRetryTimer(root.id, runtime);
     });
     runtime.inFlight = task;
     return task;
   }
 
-  private async _runSyncCycle(root: LocalRootConfig, runtime: RootRuntime): Promise<void> {
+  private async _runSyncCycle(root: LocalRootConfig, runtime: RootRuntime, signal: AbortSignal): Promise<void> {
     const policy = this._policyFor(root);
     runtime.state = 'scanning';
     runtime.error = undefined;
@@ -483,7 +517,7 @@ export class LocalFolderSyncManager {
       const remoteFiles = await this._deps.remote.listFiles(root.remotePath);
       runtime.state = 'syncing';
       this._emitChange();
-      await this._applySyncDiff(root, runtime, journal, localFiles, remoteFiles, policy);
+      await this._applySyncDiff(root, runtime, journal, localFiles, remoteFiles, policy, signal);
       await this._saveJournal(root.id);
       runtime.lastSyncAt = this._now();
       runtime.state = 'idle';
@@ -613,10 +647,11 @@ export class LocalFolderSyncManager {
     localFiles: Map<string, ScannedLocalFile>,
     remoteFiles: readonly LocalSyncRemoteFile[],
     policy: ExcludePolicy,
+    signal: AbortSignal,
   ): Promise<void> {
     const remoteByKey = new Map(remoteFiles.map((file) => [pathKey(file.relativePath), file]));
-    await this._uploadLocalChanges(root, runtime, journal, localFiles, remoteByKey);
-    if (root.mode !== 'mirror') return;
+    await this._uploadLocalChanges(root, runtime, journal, localFiles, remoteByKey, signal);
+    if (signal.aborted || root.mode !== 'mirror') return;
     await this._propagateMirrorDeletes(root, journal, localFiles, remoteByKey);
     await this._downloadMirrorChanges(root, journal, localFiles, remoteByKey.values(), policy);
   }
@@ -627,8 +662,10 @@ export class LocalFolderSyncManager {
     journal: Map<string, LocalSyncJournalEntry>,
     localFiles: Map<string, ScannedLocalFile>,
     remoteByKey: Map<string, LocalSyncRemoteFile>,
+    signal: AbortSignal,
   ): Promise<void> {
     const now = this._now();
+    const pendingUploads: Array<[string, ScannedLocalFile]> = [];
     for (const [key, file] of localFiles.entries()) {
       const retry = runtime.retries.get(key);
       if (retry && retry.nextAttemptAt > now) continue;
@@ -639,7 +676,153 @@ export class LocalFolderSyncManager {
         runtime.retries.delete(key);
         continue;
       }
-      await this._uploadOne(root, runtime, journal, key, file);
+      pendingUploads.push([key, file]);
+    }
+    if (pendingUploads.length === 0 || signal.aborted) return;
+
+    const batchController = new AbortController();
+    const startedAt = Date.now();
+    let dispatchedUploads = 0;
+    const abortBatch = (): void => batchController.abort();
+    signal.addEventListener('abort', abortBatch, { once: true });
+
+    let nextIndex = 0;
+    let activeWorkers = 0;
+    let failed = false;
+    let firstError: unknown;
+    let completed = false;
+    let resolveBatch: () => void = () => undefined;
+    const batchDone = new Promise<void>((resolve) => { resolveBatch = resolve; });
+    const finishBatch = (): void => {
+      if (completed || activeWorkers > 0) return;
+      if (!failed && !batchController.signal.aborted && nextIndex < pendingUploads.length) return;
+      completed = true;
+      resolveBatch();
+    };
+
+    const runWorker = async (): Promise<void> => {
+      try {
+        while (!failed && !batchController.signal.aborted) {
+          if (activeWorkers > this._maxConcurrentUploads()) return;
+          const next = pendingUploads[nextIndex++];
+          if (!next) return;
+          const [key, file] = next;
+          const release = await this._acquireUploadSlot(batchController.signal);
+          if (!release) return;
+          try {
+            if (failed || batchController.signal.aborted) return;
+            dispatchedUploads += 1;
+            await this._uploadOne(root, runtime, journal, key, file);
+          } catch (error) {
+            if (!failed) {
+              failed = true;
+              firstError = error;
+              batchController.abort();
+            }
+            return;
+          } finally {
+            release();
+          }
+        }
+      } finally {
+        activeWorkers -= 1;
+        if (!failed && !batchController.signal.aborted) ensureWorkers();
+        finishBatch();
+      }
+    };
+
+    const ensureWorkers = (): void => {
+      if (failed || batchController.signal.aborted) {
+        finishBatch();
+        return;
+      }
+      const targetWorkers = Math.min(this._maxConcurrentUploads(), pendingUploads.length);
+      while (activeWorkers < targetWorkers && nextIndex < pendingUploads.length) {
+        activeWorkers += 1;
+        void runWorker();
+      }
+      finishBatch();
+    };
+
+    this._uploadBatches.add(ensureWorkers);
+    try {
+      ensureWorkers();
+      await batchDone;
+    } finally {
+      this._uploadBatches.delete(ensureWorkers);
+      signal.removeEventListener('abort', abortBatch);
+      this._log('[local-sync] lote de uploads finalizado', {
+        arquivos: pendingUploads.length,
+        despachados: dispatchedUploads,
+        limite: this._maxConcurrentUploads(),
+        ativos: this._activeUploads,
+        aguardandoSlot: this._uploadSlotWaiters.length,
+        duracaoMs: Math.max(0, Date.now() - startedAt),
+        resultado: failed ? 'falha' : batchController.signal.aborted ? 'cancelado' : 'concluido',
+      });
+    }
+    if (failed) throw firstError;
+  }
+
+  /** Wake active batches and FIFO slot waiters after a live transfer-limit change. */
+  notifyConcurrencyChange(): void {
+    for (const ensureWorkers of this._uploadBatches) ensureWorkers();
+    this._wakeUploadSlotWaiters();
+  }
+
+  private _maxConcurrentUploads(): number {
+    return clampTransfers(this._deps.getMaxConcurrent?.());
+  }
+
+  private async _acquireUploadSlot(signal: AbortSignal): Promise<(() => void) | null> {
+    if (signal.aborted) return null;
+    if (this._activeUploads < this._maxConcurrentUploads() && this._uploadSlotWaiters.length === 0) {
+      this._activeUploads += 1;
+      return this._createUploadSlotRelease();
+    }
+
+    return new Promise<(() => void) | null>((resolve) => {
+      const waiter: UploadSlotWaiter = {
+        signal,
+        resolve,
+        onAbort: () => {
+          const index = this._uploadSlotWaiters.indexOf(waiter);
+          if (index >= 0) this._uploadSlotWaiters.splice(index, 1);
+          signal.removeEventListener('abort', waiter.onAbort);
+          resolve(null);
+        },
+      };
+      this._uploadSlotWaiters.push(waiter);
+      signal.addEventListener('abort', waiter.onAbort, { once: true });
+      if (signal.aborted) waiter.onAbort();
+    });
+  }
+
+  private _createUploadSlotRelease(): () => void {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this._releaseUploadSlot();
+    };
+  }
+
+  private _releaseUploadSlot(): void {
+    this._activeUploads = Math.max(0, this._activeUploads - 1);
+    this._wakeUploadSlotWaiters();
+  }
+
+  private _wakeUploadSlotWaiters(): void {
+    while (this._uploadSlotWaiters.length > 0 && this._activeUploads < this._maxConcurrentUploads()) {
+      const next = this._uploadSlotWaiters.shift();
+      if (!next) return;
+      next.signal.removeEventListener('abort', next.onAbort);
+      if (next.signal.aborted) {
+        next.resolve(null);
+        continue;
+      }
+      this._activeUploads += 1;
+      next.resolve(this._createUploadSlotRelease());
     }
   }
 
