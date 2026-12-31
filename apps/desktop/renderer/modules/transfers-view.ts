@@ -240,7 +240,7 @@ namespace TeleVaultUI {
       // PUTs stay visible in the Queued KPI below instead of inflating this tab.
       const activeUploads = uploads.filter((a) => !a.queued).length;
       const queuedUploadItems = uploads.length - activeUploads;
-      this._dom.setText('ftUploads', queuedUploadItems > 0 ? `Uploads (${activeUploads} ativos · ${queuedUploadItems} na fila)` : `Uploads (${activeUploads})`);
+      this._dom.setText('ftUploads', `Uploads (${uploads.length})`);
       this._dom.setText('ftDownloads', `Downloads (${downloads.length})`);
       this._dom.setText('ftCompleted', `Concluídas (${history.length})`);
       this._dom.setText('ftErrors', `Erros (${errors.length})`);
