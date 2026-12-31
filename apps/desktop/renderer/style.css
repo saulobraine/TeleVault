@@ -839,8 +839,9 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .card-header-bar:has(#filterTabs) { flex-wrap: wrap; }
 .card-header-bar:has(#filterTabs) .search-mini { margin-left: auto; }
 .search-mini svg { position: absolute; left: 8px; width: 13px; height: 13px; color: var(--suave); pointer-events: none; }
-.search-mini input { padding: 5px 8px 5px 26px; width: 155px; font-size: 11px; background: var(--surface); box-shadow: none; }
-.search-mini input:focus { width: 195px; }
+.search-mini input { padding: 5px 8px 5px 26px; width: 155px; min-width: 155px; max-width: 155px; flex: 0 0 155px; font-size: 11px; background: var(--surface); box-shadow: none; }
+/* O foco não deve alterar dimensões nem destacar a cor deste filtro compacto. */
+.search-mini input:focus { width: 155px; min-width: 155px; max-width: 155px; background: var(--surface); box-shadow: none; }
 
 .transf-foot-left { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font: 500 10.5px/14px "JetBrains Mono", Consolas, monospace; color: var(--suave); }
 
@@ -1091,8 +1092,12 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 
 /* Drive-sync dialog: native <dialog> themed with the card/modal tokens. */
 #drive-sync-dialog {
-  width: 560px;
+  width: min(560px, calc(100vw - 32px));
   max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  box-sizing: border-box;
   padding: 0;
   border: 1px solid var(--outline-var);
   border-radius: var(--radius-lg);
@@ -1101,6 +1106,32 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
 }
 #drive-sync-dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
+#integrity-details-dialog {
+  width: min(640px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--outline-var);
+  border-radius: var(--radius-lg);
+  background: var(--low);
+  color: var(--texto);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
+}
+#integrity-details-dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
+#integrity-details-dialog .integrity-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  max-height: calc(100dvh - 34px);
+  padding: 16px;
+  overflow: auto;
+}
+.integrity-details-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.integrity-detail-item { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px; border: 1px solid var(--outline-var); border-left: 3px solid var(--erro); border-radius: var(--radius-md); background: var(--surface); }
+.integrity-detail-path { color: var(--texto); font-size: var(--fs-body-sm); overflow-wrap: anywhere; white-space: normal; }
+.integrity-detail-reason { margin: 0; color: var(--suave); font-size: var(--fs-body-sm); line-height: var(--lh-body-sm); overflow-wrap: anywhere; }
+.integrity-detail-meta { color: var(--outline); font-family: var(--font-mono); font-size: var(--fs-label-xs); }
 #sync-channel-details-dialog {
   width: 480px;
   max-width: calc(100vw - 32px);
@@ -1128,8 +1159,24 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
   flex-direction: column;
   gap: var(--space-md);
   padding: 16px;
-  max-height: calc(100vh - 48px);
+  min-width: 0;
+  max-height: calc(100vh - 34px);
+  max-height: calc(100dvh - 34px);
+  box-sizing: border-box;
+  overflow-x: hidden;
   overflow-y: auto;
+}
+#drive-sync-dialog .card-top {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+#drive-sync-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#drive-sync-dialog .drive-sync-panel {
+  min-width: 0;
+  box-sizing: border-box;
 }
 #drive-sync-dialog .drive-sync-direction {
   border: 1px solid var(--outline-var);
@@ -1817,8 +1864,8 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .subcard-account-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 12px; }
 .import-key-box { display: flex; flex-direction: column; gap: 8px; background: var(--lowest); border-radius: 8px; padding: 10px; }
 .bot-repeater-list { display: flex; flex-direction: column; gap: 8px; }
-.bot-repeater-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(220px, 2fr) auto; gap: 8px; align-items: center; }
 .bot-repeater-list + .actions-row { margin-top: 8px; }
+.bot-repeater-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(220px, 2fr) auto; gap: 8px; align-items: center; }
 .bot-repeater-row input { width: 100%; background: var(--lowest); color: var(--texto); border: 1px solid var(--outline-variant); border-radius: var(--radius-md); padding: 8px 10px; font-size: 12px; }
 .bot-repeater-row input:focus { outline: none; border-color: var(--ciano); box-shadow: inset 0 0 0 1.5px var(--ciano-container), 0 0 14px rgba(34, 225, 255, 0.16); }
 .bot-repeater-empty { margin: 2px 0; }
