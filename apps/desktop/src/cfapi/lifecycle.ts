@@ -4,7 +4,15 @@
 // touches Electron, the sidecar process, or a real SyncRoot.
 
 import { CfApiSyncBridge, joinSyncRoot } from './sync-bridge';
-import type { LocalEvent, LocalEventKind, PlaceholderStateApi, UploadBridge, WatchFs } from './sync-bridge';
+import type {
+  LocalEvent,
+  LocalEventKind,
+  LocalIndexLookup,
+  PlaceholderStateApi,
+  UploadBaselineSink,
+  UploadBridge,
+  WatchFs,
+} from './sync-bridge';
 import { SyncStateTracker, toCfInSyncState } from './sync-state';
 import { SyncRootWatcher } from './watcher';
 import type { SyncRootWatcherFsOps } from './watcher';
@@ -33,12 +41,19 @@ export interface CfApiLifecycleConfig {
   maxConcurrent?: number;
   isPlaceholder?: (filePath: string) => Promise<boolean | null>;
   suppressed?: { isSuppressed(relPath: string): boolean };
+  /** Index lookup that keeps an already-indexed file from being re-uploaded. */
+  localIndex?: LocalIndexLookup;
+  /** Journal baseline written after every successful upload. */
+  uploadBaseline?: UploadBaselineSink;
   /** Injectable watcher I/O for deterministic lifecycle tests. */
   watcherFsOps?: SyncRootWatcherFsOps;
 }
 
 // F4: hard cap for the dedup map (see _recordEvent sweep).
 const RECENT_EVENTS_MAX = 8192;
+const SERVICE_UNAVAILABLE_MAX_BACKOFF_MS = 60_000;
+const SERVICE_UNAVAILABLE_MAX_STREAK = 6;
+const UPLOAD_IN_PROGRESS_RETRY_MS = 1500;
 
 function resolveSyncPath(syncRootPath: string, candidatePath: string): string {
   const normalizedRoot = syncRootPath.replace(/[\\/]+$/, '').replace(/\\/g, '/');
@@ -81,6 +96,9 @@ export class CfApiLifecycle {
   private readonly _inFlight = new Set<Promise<unknown>>();
   private readonly _recentEvents = new Map<string, { kind: LocalEventKind; at: number; mtimeMs: number | null }>();
   private _retryTimer: ReturnType<typeof setInterval> | null = null;
+  private _fastRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private _serviceUnavailableStreak = 0;
+  private _serviceUnavailableUntil = 0;
   private _lastRetry: number | null = null;
   private _running = false;
   private _scanExclusive = false;
@@ -102,6 +120,10 @@ export class CfApiLifecycle {
       toCfInSyncState,
       log: cfg.log,
       now: cfg.now,
+      onServiceUnavailable: (retryAfterMs) => this._scheduleServiceUnavailableBackoff(retryAfterMs),
+      onUploadInProgress: () => this._scheduleFastRetry(UPLOAD_IN_PROGRESS_RETRY_MS),
+      localIndex: cfg.localIndex,
+      uploadBaseline: cfg.uploadBaseline,
     });
     this._watcher = new SyncRootWatcher({
       syncRootPath: cfg.syncRootPath,
@@ -141,6 +163,12 @@ export class CfApiLifecycle {
       clearInterval(this._retryTimer);
       this._retryTimer = null;
     }
+    if (this._fastRetryTimer) {
+      clearTimeout(this._fastRetryTimer);
+      this._fastRetryTimer = null;
+    }
+    this._serviceUnavailableStreak = 0;
+    this._serviceUnavailableUntil = 0;
     while (this._inFlight.size) await Promise.allSettled([...this._inFlight]);
   }
 
@@ -312,7 +340,13 @@ export class CfApiLifecycle {
   private _track(event: LocalEvent): Promise<boolean> {
     const task = this._bridge
       .handle(event)
-      .then((state) => state === 'in-sync')
+      .then((state) => {
+        if (state === 'in-sync') {
+          this._serviceUnavailableStreak = 0;
+          this._serviceUnavailableUntil = 0;
+        }
+        return state === 'in-sync';
+      })
       .catch((e: unknown) => {
         this._cfg.log('CfApi sync:', event.kind, event.path, (e as Error).message);
         return false;
@@ -330,7 +364,36 @@ export class CfApiLifecycle {
     return clampTransfers(raw);
   }
 
+  private _scheduleServiceUnavailableBackoff(retryAfterMs: number): void {
+    if (!this._running) return;
+    const now = (this._cfg.now ?? Date.now)();
+    // Increment the streak at most once per active backoff window so concurrent
+    // 503 responses in one burst do not jump straight to the 60s ceiling.
+    if (now >= this._serviceUnavailableUntil) {
+      this._serviceUnavailableStreak = Math.min(SERVICE_UNAVAILABLE_MAX_STREAK, this._serviceUnavailableStreak + 1);
+    }
+    const baseMs = Math.max(1000, Math.round(retryAfterMs));
+    const delayMs = Math.min(
+      SERVICE_UNAVAILABLE_MAX_BACKOFF_MS,
+      baseMs * Math.pow(2, Math.max(0, this._serviceUnavailableStreak - 1)),
+    );
+    this._serviceUnavailableUntil = Math.max(this._serviceUnavailableUntil, now + delayMs);
+    this._scheduleFastRetry(delayMs);
+  }
+
+  private _scheduleFastRetry(delayMs: number): void {
+    if (!this._running || this._fastRetryTimer) return;
+    const waitMs = Math.max(100, Math.round(delayMs));
+    this._fastRetryTimer = setTimeout(() => {
+      this._fastRetryTimer = null;
+      this._retry();
+    }, waitMs);
+    if (typeof this._fastRetryTimer.unref === 'function') this._fastRetryTimer.unref();
+  }
+
   private _drainWaiting(): void {
+    const now = (this._cfg.now ?? Date.now)();
+    if (this._serviceUnavailableUntil > now) return;
     while (this._running && !this._scanExclusive && this._waitingEvents.length > 0 && this._inFlight.size < this._maxConcurrent()) {
       const next = this._waitingEvents.shift()!;
       void this._track(next.event).then(next.resolve);
@@ -339,7 +402,12 @@ export class CfApiLifecycle {
 
   private _retry(): void {
     if (!this._running || this._scanExclusive || this._inFlight.size > 0) return;
-    this._lastRetry = (this._cfg.now ?? Date.now)();
+    const now = (this._cfg.now ?? Date.now)();
+    if (this._serviceUnavailableUntil > now) {
+      this._scheduleFastRetry(this._serviceUnavailableUntil - now);
+      return;
+    }
+    this._lastRetry = now;
     const task = this._bridge
       .retryPending()
       .then((result) => {

@@ -121,9 +121,11 @@ async function runProbeRound(baseDir, round) {
   }
   const savedCount = results.filter((result) => result.output.includes('SAVED')).length;
   const failedCount = results.filter((result) => result.output.includes('SAVE_FAILED')).length;
+  const lockBusyCount = results.filter((result) => result.output.includes('SAVE_FAILED index-lock-busy')).length;
   let outcome;
   if (tornJson) outcome = 'torn-json';
   else if (finalPaths.has('/a.txt') && finalPaths.has('/b.txt') && savedCount === 2) outcome = 'both-survived';
+  else if (lockBusyCount > 0) outcome = 'lock-busy-lost-update';
   else if (failedCount > 0) outcome = 'rename-failed-lost-update';
   else outcome = 'lost-update';
   return {

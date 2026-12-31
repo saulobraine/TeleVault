@@ -10,7 +10,6 @@ Object.defineProperty(exports, "__esModule", { value: true });
 // Output: one PNG per screen plus a manifest.json describing what was captured.
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require('playwright');
 const ROOT = path.resolve(__dirname, '..');
 const RENDERER = path.join(ROOT, 'renderer');
 const outArgIdx = process.argv.indexOf('--out');
@@ -109,7 +108,7 @@ function installFakeApi(state) {
             { name: 'backup.zip', path: '/backup.zip', type: 'file', size: 188_743_680, mtime: Date.now() },
         ],
     };
-    window.api = {
+    const base = {
         estado: async () => ({ ok: true, data: state }),
         opcoes: async () => ({
             ok: true,
@@ -184,19 +183,25 @@ function installFakeApi(state) {
         aoErro: () => { },
         aoIntegridade: () => { },
         aoAvisoPerfilAntigo: () => { },
+        aoAbrirArquivoNoTeleVault: () => { },
         rendererStartupReady: () => { },
     };
     // Anything the views call that we did not stub resolves to an empty success,
-    // so a missing stub cannot crash a screen.
+    // so a missing stub cannot crash a screen. Handlers ao* registram callback e
+    // por contrato devolvem undefined (sincrono), nao Promise.
+    window.api = base;
     window.api = new Proxy(window.api, {
         get(target, prop) {
             if (typeof prop === 'string' && prop in target)
                 return target[prop];
+            if (typeof prop === 'string' && /^ao[A-Z]/.test(prop))
+                return () => { };
             return async () => ({ ok: true, data: null });
         },
     });
 }
 async function main() {
+    const { chromium } = require('playwright');
     fs.mkdirSync(OUT_DIR, { recursive: true });
     fs.writeFileSync(path.join(OUT_DIR, 'manifest.json'), '[]');
     const browser = await chromium.launch({
@@ -373,7 +378,10 @@ async function main() {
         process.exitCode = 1;
     }
 }
-main().catch((err) => {
-    console.error('Falha na captura visual:', err instanceof Error ? err.message : String(err));
-    process.exit(2);
-});
+if (require.main === module) {
+    main().catch((err) => {
+        console.error('Falha na captura visual:', err instanceof Error ? err.message : String(err));
+        process.exit(2);
+    });
+}
+module.exports = { installFakeApi };

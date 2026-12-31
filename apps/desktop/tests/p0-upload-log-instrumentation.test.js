@@ -42,6 +42,13 @@ test('log parte: sucesso na 1a tentativa nao loga por parte (sem spam)', async (
   assert.equal(partLines(logs).length, 0);
 });
 
+test('log parte: flood em outra parte nao faz parte limpa na 1a tentativa logar conclusao', async () => {
+  const { storage, logs } = makeStorage(async () => true);
+  const state = { floods: 3, floodMs: 9000, retries: 0 };
+  await storage._sendPartWithRetry({ filePart: 4, fileTotalParts: 10 }, state);
+  assert.equal(partLines(logs).length, 0);
+});
+
 test('log parte: transiente em .message loga tentativa 1/8 classe transiente + conclusao', async () => {
   let attempts = 0;
   const { storage, logs } = makeStorage(async () => {
@@ -71,7 +78,7 @@ test('log parte: flood loga classe flood com retry_after e decisao de backoff', 
   const state = { floods: 0, floodMs: 0, retries: 0 };
   await storage._sendPartWithRetry({ filePart: 5, fileTotalParts: 10 }, state);
   const lines = partLines(logs);
-  assert.ok(lines.some((l) => /classe=flood/.test(l) && /retry_after=7s/.test(l) && /backoff 500ms/.test(l)), JSON.stringify(lines));
+  assert.ok(lines.some((l) => /classe=flood/.test(l) && /retry_after=7s/.test(l) && /backoff 7000ms/.test(l)), JSON.stringify(lines));
 });
 
 test('log parte: teto de floods lanca com linha de throw final nomeada', async () => {

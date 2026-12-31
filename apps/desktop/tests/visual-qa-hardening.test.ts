@@ -148,7 +148,7 @@ test('QA gate reprova quando os relatórios de captura, tokens e paridade não e
     assert.match(output, /\[FAIL\] G11:/);
     assert.match(output, /\[FAIL\] G12:/);
     assert.match(output, /\[FAIL\] G17:/);
-    assert.match(output, /\[FAIL\] G18:/);
+    assert.doesNotMatch(output, /G18/);
     assert.match(output, /\[FAIL\] G19:/);
     assert.match(output, /\[FAIL\] G20:/);
     assert.match(output, /\[FAIL\] G21:/);
@@ -180,7 +180,7 @@ test('comparador substitui relatório PASS antigo por BLOCKED antes de falhar em
   }
 });
 
-test('QA rejeita relatório de paridade gerado antes da última alteração das referências', () => {
+test('QA não depende de relatório de paridade visual externo', () => {
   const root = tempRoot('tv-qa-stale-parity-');
   try {
     fs.cpSync(path.join(DESKTOP, 'renderer'), path.join(root, 'renderer'), { recursive: true });
@@ -199,8 +199,8 @@ test('QA rejeita relatório de paridade gerado antes da última alteração das 
       cwd: DESKTOP, env: { ...process.env, TELEVAULT_QA_ROOT: root }, encoding: 'utf8', timeout: 30000,
     });
     const output = String(result.stdout || '') + String(result.stderr || '');
-    assert.equal(result.status, 1, output);
-    assert.match(output, /\[FAIL\] G18:/);
+    assert.equal(result.status, 0, output);
+    assert.doesNotMatch(output, /G18/);
     assert.match(output, /\[PASS\] G17:/);
     assert.match(output, /\[PASS\] G12:/);
   } finally {

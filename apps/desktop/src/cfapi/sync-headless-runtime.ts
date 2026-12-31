@@ -1020,7 +1020,14 @@ async function createHeadlessUploadRuntimeImpl(
       throw new HeadlessSyncBlockedError('headless-temp-not-safe-local');
     }
 
-    const tg = new TelegramStorage({ apiId: creds.apiId, apiHash: creds.apiHash, session: creds.session, log });
+    const tg = new TelegramStorage({
+      apiId: creds.apiId,
+      apiHash: creds.apiHash,
+      session: creds.session,
+      log,
+      publicationJournalDir: path.join(opts.dataDir, 'telegram-publications'),
+    });
+    await tg.cleanupPersistenceArtifacts().catch(() => {});
     let server: DriveServer | null = null;
     try {
       await tg.connect();

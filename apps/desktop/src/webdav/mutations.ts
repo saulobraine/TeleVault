@@ -44,9 +44,12 @@ export async function handleDelete(ctx: DriveContext, req: IncomingMessage, res:
     res.end('Telegram ainda conectando');
     return;
   }
+  const existedBefore = Boolean(ctx.index.get(reqPath));
   const keep = ctx.hooks.beforeDelete ? ctx.hooks.beforeDelete(reqPath) : false;
   const removed = ctx.index.remove(reqPath);
   if (!keep) await deleteRemovedPartsJournaled(ctx, removed);
+  const rev = typeof ctx.index.revision === 'function' ? ctx.index.revision() : '?';
+  ctx.log(`WebDAV DELETE concluído: ${reqPath} removido=${existedBefore ? 1 : 0} partes=${removed.length} keep=${Boolean(keep)} rev=${rev}`);
   res.writeHead(204);
   res.end();
 }

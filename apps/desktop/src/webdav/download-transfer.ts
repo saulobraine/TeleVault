@@ -158,7 +158,7 @@ export class DownloadTransferRegistry {
       const action = control[method];
       if (typeof action === 'function' && !action()) succeeded = false;
     }
-    session.tracker.paused = session.paused;
+    session.tracker.paused = session.paused || session.tracker.connectivityPaused === true;
     session.tracker.manualPaused = session.paused;
     session.tracker.speedBps = 0;
     return succeeded;
