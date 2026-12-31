@@ -79,12 +79,14 @@ test('badge: 2 ativos (!queued) + 18 queued renderiza separados e nunca soma 20'
     activity: uploads,
     transfersSimultaneas: 2,
     telemetry: { pendingSyncCount: 18, queuedUploads: 18, transferSpeedBps: 0 },
+    sync: { faltantesSync: { totalFaltantes: 235 } },
     mounted: { letter: 'T' },
   };
   view._renderHeaderCounts(state, uploads, [], uploads, [], [], []);
   const badge = byId('ftUploads').textContent;
   assert.equal(badge, 'Uploads (2)', 'rótulo mostra apenas a contagem de envios ativos; fila permanece no KPI separado');
-  assert.equal(byId('kpiTransfQueued').textContent, '18', 'KPI queued separado');
+  assert.equal(byId('kpiTransfQueued').textContent, '235', 'KPI mostra todos os arquivos faltantes, nao apenas PUTs admitidos');
+  assert.equal(byId('nPendingSync').textContent, '235 para sincronizar');
   assert.equal(byId('transfConcurrencyLabel').textContent, '2 simultâneas');
   assert.equal(byId('nActiveTransfers').textContent, '2 ativas', 'ATIVAS conta so trabalho em execucao');
   assert.equal(byId('kpiTransfActive').textContent, '2', 'KPI ativas idem');

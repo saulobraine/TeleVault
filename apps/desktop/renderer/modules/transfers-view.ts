@@ -231,7 +231,9 @@ namespace TeleVaultUI {
       // aguardando-cripto / queued-PUTs are admitted queue, shown separately.
       const runningActive = active.filter((a) => a.type !== 'enviando' || !a.queued);
       this._dom.setText('nActiveTransfers', `${runningActive.length} ativa${runningActive.length === 1 ? '' : 's'}`);
-      const pending = Math.max(0, Number(state.telemetry?.pendingSyncCount) || 0);
+      // Prefer the full missing-file scan; telemetry is only a pre-scan fallback.
+      const missingTotal = state.sync?.faltantesSync?.totalFaltantes;
+      const pending = Math.max(0, Number(missingTotal ?? state.telemetry?.pendingSyncCount) || 0);
       this._dom.setText('nPendingSync', `${pending} para sincronizar`);
       this._dom.toggleHidden('pendingSyncPill', pending <= 0);
       this._dom.setText('transfConcurrencyLabel', `${state.transfersSimultaneas || 4} simultâneas`);
@@ -247,11 +249,10 @@ namespace TeleVaultUI {
       this._dom.setText('ftPaused', `Pausadas (${paused.length})`);
 
       const speed = Number(state.telemetry?.transferSpeedBps) || 0;
-      const queued = Number(state.telemetry?.queuedUploads) || pending;
       this._dom.setText('kpiTransfActive', String(runningActive.length));
       this._dom.setText('kpiTransfSpeed', `${Formatters.bytes(speed)}/s`);
       this._dom.setText('kpiTransfDone', String(history.length));
-      this._dom.setText('kpiTransfQueued', String(Math.max(queued, queuedUploadItems)));
+      this._dom.setText('kpiTransfQueued', String(Math.max(pending, queuedUploadItems)));
     }
 
     private _filterItems(
