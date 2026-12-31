@@ -354,3 +354,21 @@ O pico nunca excedeu o limite global e o throughput ficou próximo do ganho line
 | Commit/PR | Branch publicada e PR #268 aberta; merge não realizado |
 
 **Nota de segurança operacional:** alterações anteriores da worktree foram preservadas e revisadas; nenhum arquivo da árvore principal ou de outras worktrees foi modificado.
+
+## 10. Consolidação direta em develop — 2026-12-31
+
+**Estado atual: base atual de develop integrada localmente; nenhum conflito de código. Houve somente conflito documental add/add, resolvido preservando a versão mais completa do plano da branch.**
+
+- `origin/develop`: `eccb25cb89e3db1c8862ad1fc1c366b9d52b5ed7` (após PRs #274 e #270).
+- Branch: `fix/local-folder-sync-upload-concurrency`, HEAD `22268f3`; worktree limpa.
+- A branch contém 7 commits exclusivos em relação a `develop`; diff: 6 arquivos, 1.290 inserções e 19 remoções.
+- A PR #268 foi mergeada na branch-pai `feat/local-folder-drive-sync`; a PR #269 também integrou a variante de sincronização local em `develop`. A comparação atual `git diff origin/develop...HEAD` mostra **somente este plano** (18 linhas adicionadas) e nenhuma diferença em `apps/desktop`; portanto, o código funcional desta worktree já está presente em `develop`. Não abrir uma PR de código duplicada; abrir uma PR documental para preservar o plano no repositório.
+- `git merge-tree --write-tree origin/develop HEAD`: árvore calculada sem conflitos de código.
+- Merge local real com `origin/develop`: sem conflitos em código; houve apenas conflito add/add no plano, resolvido mantendo a versão da branch, que continha o plano-base e a atualização de integração.
+- `npm run check`: PASS após o merge.
+- `npm run compile`: PASS após o merge.
+- `apps/desktop/tests/local-sync.test.js`: **39/39 PASS** após o merge.
+- Benchmark pós-merge `npx tsx scripts/bench-local-sync-concurrency.ts`: PASS; pico nunca excedeu o teto. Resultados: 1 raiz/12 arquivos — limite 1: 372,3 ms; 2: 185,7 ms (2,00x); 4: 93,0 ms (4,00x). 3 raízes/36 arquivos — limite 1: 1.116 ms; 2: 557,2 ms (2,00x); 4: 285,3 ms (3,91x).
+- QA da aplicação executado pelo workspace: `npm --workspace=apps/desktop run qa`: **21/21 PASS**, 0 falhas; 17/17 capturas visíveis, 0 erros de console/renderer e 252/252 tokens conformes.
+- A suíte completa pós-merge será validada pelo CI da nova PR antes de qualquer merge em `develop`.
+- Próximas etapas: integrar `origin/develop` de forma reversível; executar `npm run check`, `npm run compile`, suíte completa e benchmark; revisar diffs; criar PR diretamente para `develop`; aguardar CI verde; mergear; validar os fluxos de sincronização local em `develop`; remover a worktree somente quando estiver limpa e todo o conteúdo estiver integrado.
