@@ -61,3 +61,49 @@ Corrigir e repetir os gates. Não marcar critérios como aprovados sem evidênci
 - Não modificar branch principal, outras worktrees, protocolo Telegram, criptografia, estratégia de concorrência ou política de retry.
 - Manter TypeScript estrito, TDD e estilo do `AGENTS.md`.
 - Commits por fase concluída, com Conventional Commits em português.
+
+
+## Resultado final da execução — 31/12/2026
+
+**Status: concluído na worktree `worktrees/download-transfer-ui`.**
+
+### Entrega
+
+- Agregador por caminho e tamanho do arquivo, compartilhado entre GETs Range.
+- União de intervalos recebidos, sem dupla contagem de bytes sobrepostos.
+- Tracker com total do arquivo, progresso monotônico e controles compartilhados.
+- Sessões parciais expiram sem gerar conclusão; erros e cancelamentos não são sucesso.
+- Sessões ociosas são liberadas no encerramento do DriveServer.
+- Downloads pequenos são projetados imediatamente; a filtragem de thumbnail atual foi preservada.
+- O protocolo MTProto, a criptografia, a política de retry e a concorrência de leitura permaneceram inalterados.
+
+### Cobertura de regressão
+
+- Ranges sequenciais de 512 KiB para um arquivo de 1 MiB: um item e uma conclusão.
+- Ranges sobrepostos: bytes únicos, sem duplicação.
+- Ranges concorrentes e arquivos diferentes: sessões isoladas corretamente.
+- Range parcial: permanece ativo na janela de agregação e expira sem conclusão artificial.
+- Erro, cancelamento, abort do cliente e callback de conclusão com falha.
+- Pausa/retomada compartilhada, inclusive para um Range iniciado depois da pausa.
+- GET pequeno visível na projeção antes de atingir 8 MiB.
+
+### Gates finais
+
+| Gate | Resultado |
+|---|---|
+| `npm run check` | PASS — TypeScript main e renderer sem erros |
+| `npm test` | PASS — 2.054 testes, 2.051 aprovados, 0 falhas, 3 ignorados |
+| `npm run qa` | PASS — 22/22 critérios |
+| Validação de protótipos | PASS — 424 casos, 0 erros e 0 alertas |
+| Capturas visuais | PASS — 17/17 estados visíveis, 0 erros de console/renderer |
+| Paridade visual | PASS — 38/38 regiões e 252/252 tokens |
+
+### Commits
+
+1. `0664256 docs(plan): detalhar correção do rastreamento de downloads` — plano e critérios.
+2. `dc0c1d8 fix(download): agregar requisições Range por arquivo` — agregação, integração, projeção e testes de regressão.
+3. Este registro documenta a validação final; será commitado separadamente como fechamento da fase de validação.
+
+### Limites respeitados
+
+Somente a worktree desta correção foi alterada. A raiz, a branch principal, outras worktrees e arquivos preexistentes não relacionados permaneceram intocados.
