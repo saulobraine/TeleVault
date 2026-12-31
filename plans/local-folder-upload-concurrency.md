@@ -1,9 +1,9 @@
 # Plano de correção — concorrência global de uploads em pastas locais
 
-**Data:** 31/12/2026  
-**Status:** Concluído; Pull Request #268 aberta para revisão  
-**Prioridade:** Crítica  
-**Escopo:** Sincronização de pastas adicionadas fora do SyncRoot e pastas adicionadas em caminhos personalizados  
+**Data:** 31/12/2026
+**Status:** Concluído; Pull Request #268 aberta para revisão
+**Prioridade:** Crítica
+**Escopo:** Sincronização de pastas adicionadas fora do SyncRoot e pastas adicionadas em caminhos personalizados
 **Branch de implementação observada anteriormente:** `fix/local-folder-sync-upload-concurrency`
 
 ## 1. Objetivo
