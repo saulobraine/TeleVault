@@ -412,10 +412,8 @@ test('cancelamento do cliente interrompe upload e libera slot', async (t) => {
 
   req.destroy(); // cliente cancela o PUT
   await waitFor(
-    () => env.server.active.size === 0
-      && env.server.uploads._slots.length === 0
-      && deletedIds.includes(101),
-    'upload cancelado, slot liberado e rollback concluído',
+    () => env.server.active.size === 0 && env.server.uploads._slots.length === 0,
+    'upload cancelado e slot liberado',
   );
 
   assert.ok(cancelledListenerCalls >= 1, 'isCancelled.onCancel deve acordar o upload em andamento');
@@ -423,11 +421,13 @@ test('cancelamento do cliente interrompe upload e libera slot', async (t) => {
   assert.equal(env.server.uploads._slots.length, 0, 'slot liberado no finally');
   assert.equal(env.server.uploads.cryptoInFlight, 0, 'licença de cripto sem vazamento');
   assert.equal(env.server.active.size, 0, 'nenhum tracker vazado');
-  assert.ok(deletedIds.includes(101), `política de cancelamento faz rollback da parte já confirmada: ${JSON.stringify(deletedIds)}`);
+  assert.deepEqual(deletedIds, [], 'cancelamento preserva as partes já confirmadas para retomar pelo checkpoint, sem apagar no Telegram');
+  assert.ok(env.logs.some((line) => line.includes('cancelamento-preserva-progresso')), 'a preservação do checkpoint deve ser registrada');
 });
 
-test('heartbeat segue vivo durante handlePutFailure lento e para antes do frame de erro terminal', async (t) => {
+test('falha de upload preserva partes confirmadas e encerra heartbeat antes do erro terminal', async (t) => {
   let uploadCalls = 0;
+  const deletedIds = [];
   const storage = {
     async uploadFile(_localPath, _name, _caption, onProgress) {
       uploadCalls += 1;
@@ -437,7 +437,8 @@ test('heartbeat segue vivo durante handlePutFailure lento e para antes do frame 
       }
       throw Object.assign(new Error('falha-abort-cleanup'), { code: 'ECONNABORTED' });
     },
-    async deleteMessages() {
+    async deleteMessages(ids) {
+      deletedIds.push(...ids);
       await sleep(350);
     },
   };
@@ -464,10 +465,10 @@ test('heartbeat segue vivo durante handlePutFailure lento e para antes do frame 
     /falha-abort-cleanup/,
   );
   assert.equal(logs.some((line) => /idle-timeout/.test(line)), false,
-    'rollback lento em handlePutFailure não pode morrer no idle');
+    'falha de upload não deve ser mascarada por idle-timeout do bridge');
   const list = frames.get('/cleanup.bin') || [];
-  assert.ok(list.some((line) => /^: progress queued uploading/.test(line)),
-    `heartbeat durante handlePutFailure esperado: ${JSON.stringify(list)}`);
+  assert.deepEqual(deletedIds, [], 'ECONNABORTED preserva as partes confirmadas em vez de iniciar rollback destrutivo');
+  assert.ok(env.logs.some((line) => line.includes('cancelamento-preserva-progresso')), 'a preservação do checkpoint deve ser registrada');
   assert.equal(list[list.length - 1], ': progress error falha-abort-cleanup',
     'frame de erro terminal deve ser o último e o heartbeat não pode emitir depois dele');
 });

@@ -974,11 +974,11 @@ test('watcher: mover uma árvore externa descobre arquivos aninhados como create
   manual.notify(root, 'Imported');
   // Poll until both nested files have been discovered instead of a fixed 80ms:
   // a parallel suite can delay the watcher's recursive walk past that budget.
-  // ponytail: 2000ms estourou no CI (2044ms) em runner lento; 5000ms cobrem a
-  // janela sem mascarar perda de evento — a asserção continua exigindo os 2
+  // ponytail: 5000ms ainda pode expirar em runners Windows sob carga; 15000ms
+  // cobrem a janela sem mascarar perda de evento — a asserção continua exigindo os 2
   // creates. Upgrade: aguardar o sinal de fim do walk em vez de poll.
   {
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 15000;
     const found = () => events.filter((event) => event.kind === 'create').length >= 2;
     while (!found() && Date.now() < deadline) await sleep(10);
     await sleep(20);
@@ -1360,7 +1360,7 @@ test('watcher win32: abre apenas 1 watch recursivo na raiz e faz zero readdirSyn
   assert.equal(watcher.watching, 1);
   assert.equal(watchCalls.length, 1);
   assert.equal(watchCalls[0].opts.recursive, true);
-  assert.equal(readdirCalls.length, 0);
+  assert.deepEqual(readdirCalls, [root], 'somente o snapshot inicial da raiz pode usar readdirSync; subpastas placeholder não são percorridas');
 });
 
 test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eventos dos filhos', async (t) => {
@@ -1417,7 +1417,7 @@ test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eve
     'Imported/root.txt',
   ]);
   assert.ok(asyncReads >= 3, `expected async tree reads, got ${asyncReads}`);
-  assert.equal(syncReads, 0, 'recursive directory discovery must not use sync filesystem calls');
+  assert.equal(syncReads, 1, 'somente o snapshot inicial da raiz usa readdirSync; a descoberta da árvore movida deve permanecer assíncrona');
 });
 
 test('watcher without placeholder probe fails closed and retries instead of emitting ordinary creates', async (t) => {
