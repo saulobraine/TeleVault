@@ -1818,6 +1818,7 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .import-key-box { display: flex; flex-direction: column; gap: 8px; background: var(--lowest); border-radius: 8px; padding: 10px; }
 .bot-repeater-list { display: flex; flex-direction: column; gap: 8px; }
 .bot-repeater-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(220px, 2fr) auto; gap: 8px; align-items: center; }
+.bot-repeater-list + .actions-row { margin-top: 8px; }
 .bot-repeater-row input { width: 100%; background: var(--lowest); color: var(--texto); border: 1px solid var(--outline-variant); border-radius: var(--radius-md); padding: 8px 10px; font-size: 12px; }
 .bot-repeater-row input:focus { outline: none; border-color: var(--ciano); box-shadow: inset 0 0 0 1.5px var(--ciano-container), 0 0 14px rgba(34, 225, 255, 0.16); }
 .bot-repeater-empty { margin: 2px 0; }
