@@ -1920,7 +1920,7 @@
               <div>
                 <div class="flex-ico-gap8">
                   <b>Leitura (download)</b>
-                  <span class="badge-green-sm">3 AJUSTES</span>
+                  <span class="badge-green-sm">4 AJUSTES</span>
                 </div>
                 <small class="hint">Downloads simultâneos e tempo de vida das referências de mensagem.</small>
               </div>
@@ -1939,6 +1939,20 @@
                   <button type="button" class="pm-btn" data-step="-1" data-target="optReadParallelism" aria-label="Diminuir paralelismo de leitura">−</button>
                   <input id="optReadParallelism" type="number" min="1" max="16" step="1" value="4" aria-label="Paralelismo de leitura">
                   <button type="button" class="pm-btn" data-step="1" data-target="optReadParallelism" aria-label="Aumentar paralelismo de leitura">+</button>
+                </div>
+              </div>
+              <div class="calib-row">
+                <div class="calib-row-main">
+                  <div class="flex-ico-gap8">
+                    <b>Chunks simultâneos por bot</b>
+                    <span class="badge-green-sm">Sugerido: 2</span>
+                  </div>
+                  <small class="hint">Limite de downloads simultâneos atribuídos a cada bot. O paralelismo total continua limitado pelo paralelismo de leitura.</small>
+                </div>
+                <div class="stepper-box stepper-pm">
+                  <button type="button" class="pm-btn" data-step="-1" data-target="optDownloadChunksPerBot" aria-label="Diminuir chunks simultâneos por bot">−</button>
+                  <input id="optDownloadChunksPerBot" type="number" min="1" max="16" step="1" value="2" aria-label="Chunks simultâneos por bot">
+                  <button type="button" class="pm-btn" data-step="1" data-target="optDownloadChunksPerBot" aria-label="Aumentar chunks simultâneos por bot">+</button>
                 </div>
               </div>
               <div class="calib-row">

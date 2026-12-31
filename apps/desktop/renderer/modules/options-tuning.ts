@@ -22,6 +22,7 @@ namespace TeleVaultUI {
     { id: 'optDecayEvery', key: 'decayEvery', def: 24 },
     { id: 'optPartSendTimeout', key: 'partSendTimeoutMs', def: 45, scale: 1000 },
     { id: 'optReadParallelism', key: 'readParallelism', def: 4 },
+    { id: 'optDownloadChunksPerBot', key: 'downloadChunksPerBot', def: 2 },
     { id: 'optWriteParallelism', key: 'writeParallelism', def: 4 },
     { id: 'optMsgCacheTtl', key: 'msgCacheTtlMs', def: 30, scale: 60000 },
     // Espelham derivePrewarm(4) de src/tuning.ts: 2x transfers simultâneas (8 workers, 200/400).
@@ -45,7 +46,7 @@ namespace TeleVaultUI {
       'optMinInterval', 'optStartInterval', 'optMaxInterval', 'optFloodInterval', 'optFloodMargin',
       'optJitter', 'optCooldown', 'optIncreaseFactor', 'optDecayFactor', 'optDecayEvery', 'optPartSendTimeout',
     ],
-    leitura: ['optReadParallelism', 'optWriteParallelism', 'optMsgCacheTtl'],
+    leitura: ['optReadParallelism', 'optDownloadChunksPerBot', 'optWriteParallelism', 'optMsgCacheTtl'],
     prewarm: ['optPrewarmWorkers', 'optPrewarmMaxFiles', 'optPrewarmMaxQueue', 'optPrewarmBatch'],
     limites: ['optUploadLimitKib', 'optDownloadLimitKib'],
   };

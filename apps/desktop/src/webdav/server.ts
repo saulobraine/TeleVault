@@ -14,6 +14,7 @@ import { confirmPublishedIndexDeletes, pendingDeleteJournal, pendingPublicationT
 import { UploadCheckpointStore } from './upload-checkpoint';
 import { reconcileConfirmedPublications } from './publication-reconciliation';
 import { createTracker } from './tracker';
+import { flushIdleDownloadTransfers } from './download-transfer';
 import { dispatchMethod } from './router';
 
 /** Quiet window after the last transfer before the cache is re-evaluated. */
@@ -433,6 +434,7 @@ export class DriveServer implements DriveContext {
       srv.close(() => resolve());
     });
     srv.closeIdleConnections();
+    flushIdleDownloadTransfers(this);
 
     if (this.active.size > 0) {
       const drainMs = resolveCloseDrainMs(options?.drainTimeoutMs, this._closeDrainMs);
