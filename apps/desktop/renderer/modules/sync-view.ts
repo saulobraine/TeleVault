@@ -9,6 +9,7 @@ namespace TeleVaultUI {
     private _store: StateStore;
     private _chats: ChatInfo[] | null;
     private _initialChats: ChatInfo[] | null;
+    private _pendingFiles: PendingFiles | null;
     private _foldersSignature: string;
     private _onRecoverFolder?: (folder: FolderInfo) => void;
 
@@ -19,6 +20,7 @@ namespace TeleVaultUI {
       this._store = store;
       this._chats = null;
       this._initialChats = null;
+      this._pendingFiles = null;
       this._foldersSignature = '';
       this._onRecoverFolder = onRecoverFolder;
     }
@@ -50,7 +52,7 @@ namespace TeleVaultUI {
       this._dom.byId('btnSyncNow')!.onclick = () => this._syncNow();
       this._dom.byId('btnReviewSyncConflicts')?.addEventListener('click', () => this._reviewFirstConflict());
       this._dom.byId('btnCheckPending')!.onclick = () => this._checkPending();
-      this._dom.byId('btnSyncPending')!.onclick = () => this._dom.byId('btnSyncNow')!.click();
+      this._dom.byId('btnSyncPending')!.onclick = () => this._syncPending();
       this._dom.byId('btnFetchChanges')!.onclick = () => this._fetchChanges();
       this._dom.byId('btnCreateFolderChannel')!.onclick = () => this._createFolderChannel();
       this._dom.byId('btnCopySyncPath')!.onclick = () => this._copySyncPath();
@@ -64,7 +66,8 @@ namespace TeleVaultUI {
       if (!state.sync) return;
       this._renderSyncStatus(state.sync);
       this._renderFolders(state.sync.pastas || [], state.sync);
-      this._renderPendingFiles(state.sync.faltantesSync, state.sync.rodando, (state.telemetry && state.telemetry.transferSpeedBps) || 0);
+      this._pendingFiles = state.sync.faltantesSync || null;
+      this._renderPendingFiles(this._pendingFiles, state.sync.rodando, (state.telemetry && state.telemetry.transferSpeedBps) || 0);
     }
 
     ensureChatsLoaded(): void {
@@ -155,11 +158,13 @@ namespace TeleVaultUI {
 
     private _renderPendingFiles(fsData: PendingFiles | null | undefined, syncRunning: boolean | null | undefined, rateBps = 0): void {
       const btn = this._dom.byId<HTMLButtonElement>('btnSyncPending');
-      if (btn) btn.disabled = !!syncRunning;
+      if (btn) btn.disabled = !!syncRunning || !fsData || (Number(fsData.totalFaltantes) || 0) === 0;
+      const checkBtn = this._dom.byId<HTMLButtonElement>('btnCheckPending');
+      if (checkBtn) checkBtn.disabled = !!syncRunning;
       const list = this._dom.byId('pendingSyncList');
       if (!list) return;
       if (!fsData) {
-        this._dom.setText('pendingSyncBadge', '0 faltantes (0 B)');
+        this._dom.setText('pendingSyncBadge', 'Não verificado');
         this._dom.setText('pendingSyncSummary', 'Nenhuma verificação executada ainda.');
         list.replaceChildren(this._emptyParagraph('Clique em "Verificar agora" para listar arquivos ainda não indexados.'));
         return;
@@ -380,8 +385,20 @@ namespace TeleVaultUI {
       const st = this._store.state;
       const running = st && st.sync && st.sync.rodando;
       const rate = (st && st.telemetry && st.telemetry.transferSpeedBps) || 0;
+      this._pendingFiles = res;
       this._renderPendingFiles(res, running, rate);
       this._toast.show(res.totalFaltantes ? `${res.totalFaltantes} arquivo(s) faltante(s) encontrado(s).` : 'Nenhum arquivo faltante.');
+    }
+
+    private async _syncPending(): Promise<void> {
+      const pending = this._pendingFiles || this._store.state?.sync?.faltantesSync;
+      if (!pending) return this._toast.show('Verifique os arquivos faltantes antes de sincronizar.', true);
+      if (!(Number(pending.totalFaltantes) > 0)) return this._toast.show('Não há arquivos faltantes para sincronizar.');
+      const result = await this._ipc.call<number>(this._dom.byId('btnSyncPending'), 'sincronizarFaltantes');
+      if (result !== null) {
+        this._pendingFiles = null;
+        this._toast.show(`Sincronização dos faltantes concluída: ${result} arquivo(s) novo(s).`);
+      }
     }
 
     private async _fetchChanges(): Promise<void> {

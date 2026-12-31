@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path = require('node:path');
 import brand = require('../brand');
 import { keyOf, norm } from '../index-store';
-import { importChats as importarConversas, listMissingMedia as listarFaltantes } from '../sync';
+import { chatRefKey, importChats as importarConversas, listMissingMedia as listarFaltantes } from '../sync';
 import { mergeIndex } from '../index-store/merge';
 import { indexDocumentFingerprint } from '../index-store/version';
 import type { MergeConflict, MetaConflict } from '../index-store/merge';
@@ -141,6 +141,7 @@ export class IndexSyncCoordinator {
   syncProgress: Record<string, unknown> | null;
   lastCheckAt: number | null;
   missingMedia: Record<string, unknown> | null;
+  private _missingRewind: Map<string, number> | null;
   mergeBlocked: { paths: string[]; at: number } | null;
   mergeConflictDetails: MergeConflictReviewItem[] | null;
   private _mergeReviewSnapshot: MergeReviewSnapshot | null;
@@ -155,6 +156,7 @@ export class IndexSyncCoordinator {
     this.syncProgress = null;
     this.lastCheckAt = null;
     this.missingMedia = null;
+    this._missingRewind = null;
     this.mergeBlocked = null;
     this.mergeConflictDetails = null;
     this._mergeReviewSnapshot = null;
@@ -744,6 +746,7 @@ export class IndexSyncCoordinator {
       return 0;
     }
     await this.fetchChanges().catch((e) => this.deps.log('Não consegui buscar mudanças:', (e as Error).message));
+    this._applyMissingRewind();
     if (this.deps.getConfig().pastasCanais === true) {
       await this.runFolderCycle(true).catch((e) => this.deps.log('Pastas:', (e as { errorMessage?: string }).errorMessage || (e as Error).message));
     }
@@ -751,6 +754,8 @@ export class IndexSyncCoordinator {
       .filter((c) => c.on)
       .map((c) => ({ ...c, title: c.title || 'Conversa' }));
     if (!chats.length) {
+      this.missingMedia = null;
+      this._missingRewind = null;
       const liveMeta = this.deps.index.liveMeta();
       liveMeta.sync = liveMeta.sync || {};
       liveMeta.sync.ultimo = Date.now();
@@ -770,9 +775,51 @@ export class IndexSyncCoordinator {
     liveMeta.sync = liveMeta.sync || {};
     liveMeta.sync.ultimo = Date.now();
     this.missingMedia = null;
+    this._missingRewind = null;
     this.deps.index.changed();
     this.deps.log(`Sincronização concluída: ${count} arquivo(s) novo(s) na unidade (pasta Telegram).`);
     return count;
+  }
+
+  private _applyMissingRewind(): void {
+    if (!this._missingRewind?.size) return;
+    const meta = this.deps.index.liveMeta();
+    for (const chat of Object.values((meta.sync?.chats || {}) as Record<string, SyncChatEntry>)) {
+      if (!chat.ref) continue;
+      const rewindTo = this._missingRewind.get(chatRefKey(chat.ref));
+      if (rewindTo !== undefined) {
+        const current = Number(chat.lastId) || 0;
+        chat.lastId = current > 0 ? Math.min(current, rewindTo) : rewindTo;
+      }
+    }
+    for (const folder of Object.values((meta.pastas || {}) as Record<string, FolderChannelEntry>)) {
+      if (!folder?.ref) continue;
+      const rewindTo = this._missingRewind.get(chatRefKey(folder.ref));
+      if (rewindTo !== undefined) {
+        const current = Number(folder.lastId) || 0;
+        folder.lastId = current > 0 ? Math.min(current, rewindTo) : rewindTo;
+      }
+    }
+    this._missingRewind = null;
+    this.deps.index.changed();
+  }
+
+  syncMissingNow(): Promise<number> {
+    if (this.syncPromise) return Promise.reject(new Error('A sincronização já está em andamento.'));
+    if (this.deps.getConfig().syncPaused === true) return Promise.reject(new Error('Retome a sincronização antes de buscar arquivos faltantes.'));
+    if (!this.deps.getTg()) return Promise.reject(new Error('Conecte ao Telegram primeiro.'));
+    if (!this.missingMedia) return Promise.reject(new Error('Verifique os arquivos faltantes antes de sincronizar.'));
+    const items = Array.isArray(this.missingMedia.itens) ? this.missingMedia.itens as Array<{ peerKey?: string; msgId?: number }> : [];
+    if (!items.length) return Promise.resolve(0);
+    const rewind = new Map<string, number>();
+    for (const item of items) {
+      if (!item.peerKey || !Number.isInteger(item.msgId) || Number(item.msgId) < 1) continue;
+      const cursor = Number(item.msgId) - 1;
+      rewind.set(item.peerKey, Math.min(rewind.get(item.peerKey) ?? Number.MAX_SAFE_INTEGER, cursor));
+    }
+    if (!rewind.size) return Promise.reject(new Error('A verificação não retornou referências válidas para os arquivos.'));
+    this._missingRewind = rewind;
+    return this.syncNow();
   }
 
   syncNow(): Promise<number> {

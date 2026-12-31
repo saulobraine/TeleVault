@@ -39,6 +39,7 @@ const INVOKE_CHANNELS = Object.freeze([
   'conversas',
   'salvarSync',
   'sincronizar',
+  'sincronizarFaltantes',
   'verificarFaltantesSync',
   'buscarMudancas',
   'reativarPasta',
