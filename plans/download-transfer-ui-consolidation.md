@@ -1,0 +1,63 @@
+# Plano: consolidar downloads por arquivo na área de transferências
+
+## Objetivo
+
+Corrigir a visualização de downloads WebDAV para que uma transferência de arquivo seja representada por um único item coerente, com bytes e percentual reais, sem multiplicar entradas de conclusão por requisições Range pequenas.
+
+## Diagnóstico confirmado
+
+- `streamDownload()` cria um tracker por requisição HTTP GET, com total igual ao tamanho do Range solicitado, não ao tamanho integral do arquivo.
+- O renderer recebe esses trackers como operações independentes; requisições Range de 512 KiB podem, portanto, gerar várias entradas concluídas.
+- `projectVisibleActivity()` suprime downloads até que `done >= 8 MiB`, escondendo downloads pequenos e requisições Range menores da aba Downloads.
+- O histórico do engine só suprime eventos de thumbnail pequeno; outros Ranges concluídos são mantidos individualmente.
+- A UI já sabe renderizar um item de download com percentual, mas a identidade e o total são por GET, não por arquivo.
+
+## Fase 1 — regressão e contrato de agregação
+
+1. Adicionar testes que reproduzam GETs Range sequenciais e concorrentes para o mesmo arquivo.
+2. Definir o contrato: um item ativo por caminho, total igual ao tamanho do arquivo, progresso baseado em bytes únicos efetivamente entregues, e no máximo um evento de conclusão quando a cobertura do arquivo alcançar 100%.
+3. Downloads parciais/incompletos não devem virar conclusão artificial.
+4. Arquivos diferentes permanecem transferências independentes.
+
+## Fase 2 — agregador de downloads no WebDAV
+
+1. Implementar um componente pequeno e testável para agregar intervalos por caminho.
+2. Unir intervalos recebidos sem contar bytes sobrepostos duas vezes.
+3. Reutilizar o mesmo tracker entre requisições Range simultâneas/sequenciais dentro da janela de atividade.
+4. Encerrar/limpar a sessão em sucesso integral, erro, cancelamento, desconexão e expiração por inatividade.
+5. Preservar pause/resume/cancel e os timeouts atuais de cada requisição; não alterar MTProto, retries, criptografia ou concorrência de leitura.
+
+## Fase 3 — integração e projeção
+
+1. Fazer `streamDownload()` registrar início/fim de cada intervalo no agregador, atualizando o progresso por bytes únicos.
+2. Projetar downloads ativos independentemente do limite de 8 MiB; thumbnails devem ser filtradas por identidade de thumbnail, não por tamanho de transferência.
+3. Emitir um único evento concluído por arquivo somente quando todos os bytes do arquivo tiverem sido entregues.
+4. Preservar falhas no histórico de erros e impedir que intervalos parciais sejam classificados como concluídos.
+5. Manter uploads e eventos existentes sem regressão.
+
+## Fase 4 — validação
+
+Cobrir: arquivo pequeno; arquivo grande; Range único completo; vários Ranges sequenciais; Ranges concorrentes; intervalos sobrepostos; downloads simultâneos de caminhos diferentes; parcial interrompido; erro; cancelamento; pausa/retomada; thumbnails; histórico; upload.
+
+Executar na worktree:
+- `npm run check`
+- `npm test`
+- `npm run qa`
+
+Corrigir e repetir os gates. Não marcar critérios como aprovados sem evidência.
+
+## Critérios de aceite
+
+- A aba Downloads mostra imediatamente um item por arquivo em andamento, inclusive abaixo de 8 MiB.
+- O item mostra progresso monotônico e correto: bytes únicos recebidos / tamanho integral do arquivo.
+- Ranges de 512 KiB do mesmo arquivo não geram linhas separadas nem conclusões artificiais.
+- Há uma única conclusão quando a cobertura integral do arquivo termina.
+- Parcial, erro, cancelamento e timeout não são apresentados como sucesso.
+- Downloads independentes e uploads continuam isolados e funcionais.
+
+## Restrições
+
+- Alterar somente esta worktree.
+- Não modificar branch principal, outras worktrees, protocolo Telegram, criptografia, estratégia de concorrência ou política de retry.
+- Manter TypeScript estrito, TDD e estilo do `AGENTS.md`.
+- Commits por fase concluída, com Conventional Commits em português.
