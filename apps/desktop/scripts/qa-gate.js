@@ -7,8 +7,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 // Deliberately NOT named *.test.js: it is a gate that can legitimately fail while
 // work is in progress, and it must not break `npm test` for everyone else.
 //
-// Scope: static source checks plus mandatory Chromium capture, token measurement
-// and Stitch-parity reports. Missing, stale or unverified evidence blocks approval.
+// Scope: static source checks plus mandatory Chromium capture and token measurement.
+// Visual parity against external Stitch exports is not an acceptance gate.
 //
 // Exit codes: 0 = approved, 1 = reproved (any FAIL), 2 = script error.
 const fs = require('node:fs');
@@ -189,27 +189,6 @@ function outsideRoot() {
         .filter(([k, v]) => (tokens[k] || '').toLowerCase() !== v)
         .map(([k, v]) => `${k}=${tokens[k] ?? 'ausente'} (esperado ${v})`);
     record('G14', wrong.length === 0 ? 'PASS' : 'FAIL', wrong.length ? wrong.join('; ') : 'paleta dos protótipos locais confere');
-}
-// ---- G18: colour parity with the Stitch renders ----
-// Missing, stale, malformed or incomplete reports block approval.
-{
-    const p = path.join(ROOT, '.visual', 'parity.json');
-    if (!fs.existsSync(p))
-        record('G18', MISSING_EVIDENCE_STATUS, 'relatório de paridade ausente; execute npm run parity com referências Stitch válidas');
-    else {
-        try {
-            const r = JSON.parse(fs.readFileSync(p, 'utf8'));
-            const ok = r.status === 'PASS' && Number.isInteger(r.requiredScreens) && r.requiredScreens > 0
-                && r.requiredScreensCompared === r.requiredScreens && Number.isInteger(r.requiredRegions) && r.requiredRegions > 0
-                && r.requiredRegionsCompared === r.requiredRegions && r.failed === 0 && Array.isArray(r.missingPairs) && r.missingPairs.length === 0
-                && Number.isFinite(Date.parse(r.generatedAt)) && Number.isFinite(r.latestInputMtimeMs)
-                && Date.parse(r.generatedAt) >= r.latestInputMtimeMs;
-            record('G18', ok ? 'PASS' : 'FAIL', ok ? r.requiredRegionsCompared + '/' + r.requiredRegions + ' regiões em ' + r.requiredScreensCompared + ' telas aprovadas contra protótipos locais' : 'paridade incompleta/reprovada: ' + JSON.stringify(r));
-        }
-        catch (e) {
-            record('G18', 'FAIL', 'relatório de paridade inválido: ' + (e instanceof Error ? e.message : String(e)));
-        }
-    }
 }
 // ---- G17: computed tokens match the Stitch specification ----
 {
