@@ -83,7 +83,7 @@ test('badge: 2 ativos (!queued) + 18 queued renderiza separados e nunca soma 20'
   };
   view._renderHeaderCounts(state, uploads, [], uploads, [], [], []);
   const badge = byId('ftUploads').textContent;
-  assert.equal(badge, 'Uploads (2 ativos · 18 na fila)');
+  assert.equal(badge, 'Uploads (2)', 'rótulo mostra apenas a contagem de envios ativos; fila permanece no KPI separado');
   assert.equal(byId('kpiTransfQueued').textContent, '18', 'KPI queued separado');
   assert.equal(byId('transfConcurrencyLabel').textContent, '2 simultâneas');
   assert.equal(byId('nActiveTransfers').textContent, '2 ativas', 'ATIVAS conta so trabalho em execucao');
