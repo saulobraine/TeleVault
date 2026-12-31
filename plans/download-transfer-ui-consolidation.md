@@ -106,4 +106,4 @@ Corrigir e repetir os gates. Não marcar critérios como aprovados sem evidênci
 
 ### Limites respeitados
 
-Somente a worktree desta correção foi alterada. A raiz, a branch principal, outras worktrees e arquivos preexistentes não relacionados permaneceram intocados.
+Nenhuma operação desta execução escreveu na raiz ou em outras worktrees. No fechamento, o status da raiz mostrou uma alteração adicional em `apps/desktop/tests/cfapi-watcher.test.js` e alterações em outras worktrees que não constavam no inventário inicial; foram preservadas sem intervenção. A branch principal não foi alterada por esta execução.
