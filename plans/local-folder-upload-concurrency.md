@@ -369,6 +369,6 @@ O pico nunca excedeu o limite global e o throughput ficou próximo do ganho line
 - `npm run compile`: PASS após o merge.
 - `apps/desktop/tests/local-sync.test.js`: **39/39 PASS** após o merge.
 - Benchmark pós-merge `npx tsx scripts/bench-local-sync-concurrency.ts`: PASS; pico nunca excedeu o teto. Resultados: 1 raiz/12 arquivos — limite 1: 372,3 ms; 2: 185,7 ms (2,00x); 4: 93,0 ms (4,00x). 3 raízes/36 arquivos — limite 1: 1.116 ms; 2: 557,2 ms (2,00x); 4: 285,3 ms (3,91x).
-- QA da aplicação deve ser executado pelo workspace: `npm --workspace=apps/desktop run qa` (o script não existe no package raiz).
+- QA da aplicação executado pelo workspace: `npm --workspace=apps/desktop run qa`: **21/21 PASS**, 0 falhas; 17/17 capturas visíveis, 0 erros de console/renderer e 252/252 tokens conformes.
 - A suíte completa pós-merge será validada pelo CI da nova PR antes de qualquer merge em `develop`.
 - Próximas etapas: integrar `origin/develop` de forma reversível; executar `npm run check`, `npm run compile`, suíte completa e benchmark; revisar diffs; criar PR diretamente para `develop`; aguardar CI verde; mergear; validar os fluxos de sincronização local em `develop`; remover a worktree somente quando estiver limpa e todo o conteúdo estiver integrado.
