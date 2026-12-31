@@ -841,8 +841,9 @@ input:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--ciano-container)
 .card-header-bar:has(#filterTabs) { flex-wrap: wrap; }
 .card-header-bar:has(#filterTabs) .search-mini { margin-left: auto; }
 .search-mini svg { position: absolute; left: 8px; width: 13px; height: 13px; color: var(--suave); pointer-events: none; }
-.search-mini input { padding: 5px 8px 5px 26px; width: 155px; font-size: 11px; background: var(--surface); box-shadow: none; }
-.search-mini input:focus { width: 195px; }
+.search-mini input { padding: 5px 8px 5px 26px; width: 155px; min-width: 155px; max-width: 155px; flex: 0 0 155px; font-size: 11px; background: var(--surface); box-shadow: none; }
+/* Keep the compact search field visually stable on focus. */
+.search-mini input:focus { width: 155px; min-width: 155px; max-width: 155px; background: var(--surface); box-shadow: none; }
 
 .transf-foot-left { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font: 500 10.5px/14px "JetBrains Mono", Consolas, monospace; color: var(--suave); }
 
