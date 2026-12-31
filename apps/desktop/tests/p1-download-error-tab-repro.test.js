@@ -52,8 +52,8 @@ async function makeServer(t, readRange) {
   t.after(async () => { await fsp.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
   const idx = new IndexStore(path.join(dir, 'indice.json'));
   idx.load();
-  // >8MiB so projectVisibleActivity exposes the download (smaller
-  // 'baixando' items are thumbnail noise and filtered out there).
+  // Fixture grande para exercitar progresso e falha após vários blocos; a
+  // projeção de downloads agora também inclui arquivos pequenos.
   const payload = crypto.randomBytes(9 * 1024 * 1024);
   idx.putFile('/dl.bin', { size: payload.length, parts: [{ msgId: 9, size: payload.length }], fileId: 'fdl', wrappedKey: null, mtime: Date.now() });
   const storage = {
@@ -117,10 +117,8 @@ test('download concluido (GET real) NAO entra em Erros', async (t) => {
 
 test('download com falha real do storage entra em Erros, nao em Concluidas', async (t) => {
   const { srv, port, completed, activityTicks } = await makeServer(t, async function* (_part, s, e) {
-    // >8MiB delivered before failing, so the projection exposes the item
-    // to the renderer before the failure (same visibility rule as above).
-    // Honours the slice: fails at 9MiB into a 9MiB+1MiB range... payload is
-    // 9MiB total, so fail after 8.5MiB — still above the 8MiB visibility gate.
+    // Entrega vários MiB antes de falhar para garantir que a projeção
+    // publique progresso intermediário antes do erro real.
     const chunk = Buffer.alloc(512 * 1024, 0x61);
     let sent = 0;
     while (sent < 8.5 * 1024 * 1024) {
