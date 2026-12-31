@@ -107,3 +107,35 @@ Corrigir e repetir os gates. Não marcar critérios como aprovados sem evidênci
 ### Limites respeitados
 
 Nenhuma operação desta execução escreveu na raiz ou em outras worktrees. No fechamento, o status da raiz mostrou uma alteração adicional em `apps/desktop/tests/cfapi-watcher.test.js` e alterações em outras worktrees que não constavam no inventário inicial; foram preservadas sem intervenção. A branch principal não foi alterada por esta execução.
+
+
+## Revisão complementar baseada na QA — 31/12/2026
+
+### Achado corrigido
+
+A revisão do ciclo de vida das sessões encontrou uma lacuna que os gates gerais não detectavam: quando uma sessão ficava marcada como falha/cancelada e ainda havia outros GETs Range em voo, um novo GET para o mesmo arquivo podia finalizar e desregistrar o tracker antigo prematuramente.
+
+Correção aplicada:
+- Uma sessão falha/cancelada com requests em voo é retirada da chave reutilizável, mas continua registrada em `server.active` até que todos os seus requests antigos terminem.
+- A nova tentativa recebe uma sessão/tracker independente.
+- A finalização da sessão antiga só remove a chave do registry se ela ainda apontar para a própria sessão, evitando apagar uma sessão de retry criada para o mesmo arquivo.
+
+Regressões adicionadas:
+- Novo GET após cancelamento preserva o tracker anterior até o settle do Range antigo.
+- Novo GET após falha preserva outros Ranges antigos em voo; a falha permanece no histórico e o retry pode concluir separadamente.
+
+### Revalidação após a correção
+
+| Gate | Resultado |
+|---|---|
+| `npm run check` | PASS |
+| Testes direcionados de download/histórico/cache | PASS — 40/40 antes da ampliação; 11/11 testes de agregação após a ampliação |
+| `npm test` | PASS — 2.055 testes, 2.052 aprovados, 0 falhas, 3 ignorados |
+| `npm run qa` | PASS — 22/22 critérios |
+| Validação de protótipos | PASS — 424 casos, 0 erros, 0 alertas |
+| Capturas visuais | PASS — 17/17, 0 erros de console/renderer |
+| Paridade visual | PASS — 38/38 regiões e 252/252 tokens |
+
+### Observação de escopo QA
+
+O gate visual/aceitação de 22 critérios valida a interface e a conformidade dos protótipos, mas não exercita por si só o ciclo de vida concorrente das sessões Range. Por isso, a regressão foi coberta com testes unitários dedicados ao registry e executada também na suíte integral.

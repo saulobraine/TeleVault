@@ -69,7 +69,10 @@ export class DownloadTransferRegistry {
     const key = `${filePath.toLowerCase()}\u0000${total}`;
     let session = this._sessions.get(key);
     if (session?.cancelled || session?.failed) {
-      this._finalize(session);
+      // Retire a sessão encerrada da chave reutilizável, mas não remova seu
+      // tracker enquanto ainda houver GETs antigos liquidando seus sockets.
+      if (session.activeRequests === 0) this._finalize(session);
+      else if (this._sessions.get(key) === session) this._sessions.delete(key);
       session = undefined;
     }
     if (!session) session = this._createSession(key, filePath, name, total);
@@ -189,7 +192,7 @@ export class DownloadTransferRegistry {
     if (session.finalized) return;
     session.finalized = true;
     if (session.timer) clearTimeout(session.timer);
-    this._sessions.delete(session.key);
+    if (this._sessions.get(session.key) === session) this._sessions.delete(session.key);
     const finishedAt = Date.now();
     try {
       if (!session.failed && !session.cancelled && session.total > 0 && session.tracker.done >= session.total) {

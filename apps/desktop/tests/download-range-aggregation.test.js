@@ -213,7 +213,7 @@ test('pause de um download agregado continua aplicado a um GET Range que entra d
 });
 
 
-test('novo GET apos cancelamento inicia uma sessão independente sem herdar o cancelamento', () => {
+test('novo GET apos cancelamento preserva o tracker antigo ate liquidar o Range anterior', () => {
   const context = createContext();
   const registry = new DownloadTransferRegistry(context, 20);
   const cancelled = registry.begin('/cancel-retry.bin', 'cancel-retry.bin', 1024);
@@ -222,11 +222,34 @@ test('novo GET apos cancelamento inicia uma sessão independente sem herdar o ca
 
   const retry = registry.begin('/cancel-retry.bin', 'cancel-retry.bin', 1024);
   assert.notEqual(retry.tracker.id, cancelled.tracker.id);
+  assert.equal(context.active.size, 2, 'a tentativa antiga ainda esta em voo e nao pode desaparecer do tracker');
   cancelled.finish();
+  assert.equal(context.active.size, 1, 'o tracker antigo sai somente depois que o Range antigo termina');
   retry.report(0, 1024);
   retry.finish();
   assert.equal(context.completed.length, 1);
   assert.equal(context.completed[0].id, retry.tracker.id);
+  assert.equal(context.active.size, 0);
+});
+
+test('novo GET apos falha nao remove trackers de outros Ranges antigos ainda em voo', () => {
+  const context = createContext();
+  const registry = new DownloadTransferRegistry(context, 20);
+  const failed = registry.begin('/failed-retry.bin', 'failed-retry.bin', 1024);
+  const pending = registry.begin('/failed-retry.bin', 'failed-retry.bin', 1024);
+  failed.finish(new Error('ECONNRESET'));
+
+  const retry = registry.begin('/failed-retry.bin', 'failed-retry.bin', 1024);
+  assert.notEqual(retry.tracker.id, failed.tracker.id);
+  assert.equal(context.active.size, 2, 'tracker falho com outro Range ativo deve permanecer visivel ate liquidar');
+  pending.finish();
+  assert.equal(context.active.size, 1);
+  assert.equal(context.errors.length, 1);
+  retry.report(0, 1024);
+  retry.finish();
+  assert.equal(context.completed.length, 1);
+  assert.equal(context.completed[0].id, retry.tracker.id);
+  assert.equal(context.active.size, 0);
 });
 
 
