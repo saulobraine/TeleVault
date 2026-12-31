@@ -85,7 +85,8 @@ export class TelegramStorage {
   _partCheckpointKeyProvider: import('./part-checkpoint-key').PartCheckpointKeyProvider | null;
   _publicationJournal: UploadPublicationJournal | null;
   _botTokens?: string[];
-  _bots?: Array<{ id: string; name: string; token: string }>;
+  _bots?: Array<{ id: string; name: string; token: string; enabled?: boolean; disabledReason?: string; disabledAt?: number; disabledSource?: 'manual' | 'automatic' }>;
+  onBotDisabled?: (botId: string, reason: string) => void;
   _botPool?: BotPool | null;
   _botSessionManager?: BotSessionManager | null;
 
@@ -173,17 +174,27 @@ export class TelegramStorage {
     void this._botSessionManager?.disposeAll();
   }
 
-  /** Configures structured accelerator bots (id, name, token) and resets the BotPool. */
-  setBots(bots: readonly { id: string; name: string; token: string }[]): void {
+  /** Updates bot configuration without invalidating leases already held by transfers. */
+  setBots(bots: readonly { id: string; name: string; token: string; enabled?: boolean; disabledReason?: string; disabledAt?: number; disabledSource?: 'manual' | 'automatic' }[]): void {
+    const previous = new Map((this._bots ?? []).map((bot) => [bot.id, bot]));
     const clean = (bots || []).filter((b) => b && typeof b.token === 'string' && b.token.trim().length > 0);
     this._bots = clean.map((b, idx) => ({
       id: b.id || `bot-${idx + 1}`,
       name: b.name?.trim() || `Bot ${idx + 1}`,
       token: b.token.trim(),
+      enabled: b.enabled !== false,
+      ...(b.disabledReason ? { disabledReason: b.disabledReason } : {}),
+      ...(b.disabledAt ? { disabledAt: b.disabledAt } : {}),
+      ...(b.disabledSource ? { disabledSource: b.disabledSource } : {}),
     }));
     this._botTokens = this._bots.map((b) => b.token);
-    this._botPool = null;
-    void this._botSessionManager?.disposeAll();
+    this._botPool?.configureBots(this._bots);
+    for (const bot of this._bots) {
+      const old = previous.get(bot.id);
+      if (bot.enabled !== false && old && (old.enabled === false || old.token !== bot.token)) {
+        void this.validateBot(bot.id);
+      }
+    }
   }
 
   /**

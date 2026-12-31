@@ -54,6 +54,39 @@ test('publication journal survives restart and confirms/acknowledges the same op
   }
 });
 
+test('rejeição explícita de autorização retorna publicação ao estado preparado para migração', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-publication-rejected-'));
+  try {
+    const journal = new UploadPublicationJournal(dir);
+    const pending = await journal.prepare('rejected-op', 'bot-a', '123456789');
+    const sending = await journal.markSending(pending);
+    const rejected = await journal.markRejected(sending);
+    const migrated = await journal.changeOwner(rejected, 'primary');
+    assert.equal(migrated.ownerId, 'primary');
+    assert.equal(migrated.publicationStatus, 'prepared');
+    assert.equal(migrated.randomId, pending.randomId);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('journal bloqueia migração de owner após envio ambíguo e preserva identidade', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-publication-ambiguous-'));
+  try {
+    const journal = new UploadPublicationJournal(dir);
+    const pending = await journal.prepare('ambiguous-op', 'bot-a', '123456789');
+    const sending = await journal.markSending(pending);
+    const unknown = await journal.markUnknown(sending);
+    await assert.rejects(() => journal.changeOwner(unknown, 'primary'), (error) => error.code === 'EPUBLICATIONAMBIGUOUS');
+    const reloaded = await journal.load('ambiguous-op');
+    assert.equal(reloaded.ownerId, 'bot-a');
+    assert.equal(reloaded.randomId, '123456789');
+    assert.equal(reloaded.publicationStatus, 'unknown');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('uploadFile após reinício devolve msgId confirmado sem nova chamada Telegram', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-publication-restart-'));
   try {
@@ -330,12 +363,14 @@ test('uploadFile generates positive 63-bit randomId, tolerates ::dckeys rotation
     };
     const botOwner = { id: 'bot-1', name: 'Bot 1', token: 'tok', isPrimary: false, client: { session: { dcId: 4 } }, pool: { laneCount: 1 } };
     storage._botSessionManagerFor = () => ({ getOrCreateSession: async () => ({}), resolvePeerForBot: async () => ({}) });
+    let botDisabled = false;
+    const replacementBot = { id: 'bot-2', name: 'Bot 2', token: 'tok-2', isPrimary: false, client: { session: { dcId: 5 } }, pool: { laneCount: 1 } };
     storage._botPoolFor = () => ({
-      acquireEntry: async () => botOwner,
+      acquireEntry: async () => botDisabled ? replacementBot : botOwner,
       releaseEntry: () => {},
       primaryEntry: () => primaryOwner,
       acquirePrimaryEntry: () => primaryOwner,
-      disableBot: () => {},
+      disableBot: () => { botDisabled = true; },
     });
     let parallelCalls = 0;
     storage._tryParallelUpload = async (_lp, _sz, _n, _op, _st, _ic, _wip, owner) => {
@@ -347,7 +382,7 @@ test('uploadFile generates positive 63-bit randomId, tolerates ::dckeys rotation
     storage._sendMedia = async (_peer, _handle, _cap, _ic, _wip, owner, _op, randomId) => {
       sendCalls += 1;
       recordedRandomId = randomId;
-      if (!owner.isPrimary) throw Object.assign(new Error('CHAT_ADMIN_REQUIRED'), { errorMessage: 'CHAT_ADMIN_REQUIRED' });
+      if (owner.id === 'bot-1') throw Object.assign(new Error('CHAT_ADMIN_REQUIRED'), { errorMessage: 'CHAT_ADMIN_REQUIRED' });
       return { id: 901 };
     };
     const fallbackRes = await storage.uploadFile(filePath, 'big.bin', '', undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'fallback-op');
@@ -358,8 +393,8 @@ test('uploadFile generates positive 63-bit randomId, tolerates ::dckeys rotation
     assert.ok(BigInt(recordedRandomId) < (1n << 63n));
     assert.deepEqual(removedCheckpoints, [{ fileId: 'bot-handle', ownerId: 'bot-1', dcId: 4 }]);
     const stored = await journal.load('fallback-op');
-    assert.equal(stored.ownerId, 'primary');
-    assert.deepEqual(stored.partCheckpoint, { fileId: 'primary-handle', ownerId: 'primary', dcId: 2 });
+    assert.equal(stored.ownerId, 'bot-2');
+    assert.deepEqual(stored.partCheckpoint, { fileId: 'bot-handle', ownerId: 'bot-2', dcId: 5 });
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -375,4 +410,27 @@ test('reconciliação usa partIndex explícito quando array de partes não é de
   ]);
   assert.equal(result.acknowledged, 1);
   assert.deepEqual(removed, ['file-sparse:part:3']);
+});
+
+test('changeOwner é single-flight por operação e persiste apenas uma migração concorrente', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-publication-owner-flight-'));
+  try {
+    const journal = new UploadPublicationJournal(dir);
+    const prepared = await journal.prepare('operation-owner-flight', 'bot-a', '123456789');
+    await journal.attachPartCheckpoint(prepared, { fileId: 'file-a', ownerId: 'bot-a', dcId: 2 });
+    const record = await journal.load('operation-owner-flight');
+    const [first, second] = await Promise.all([
+      journal.changeOwner(record, 'bot-b'),
+      journal.changeOwner(record, 'bot-c'),
+    ]);
+    assert.equal(first.ownerId, 'bot-b');
+    assert.equal(second.ownerId, 'bot-b');
+    assert.equal(first.ownerFingerprint, second.ownerFingerprint);
+    assert.equal(first.partCheckpoint, undefined);
+    const persisted = await journal.load('operation-owner-flight');
+    assert.equal(persisted.ownerId, 'bot-b');
+    assert.equal(persisted.partCheckpoint, undefined);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });

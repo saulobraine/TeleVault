@@ -60,14 +60,37 @@ async function drainBody(res: http.IncomingMessage): Promise<void> {
   });
 }
 
+export class DriveServerHttpError extends Error {
+  readonly statusCode: number;
+  readonly retryAfterMs: number | undefined;
+
+  constructor(statusCode: number, method: string, remotePath: string, retryAfterMs?: number) {
+    super(`DriveServer respondeu ${statusCode} em ${method} ${remotePath}.`);
+    this.name = 'DriveServerHttpError';
+    this.statusCode = statusCode;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+function retryAfterMilliseconds(res: http.IncomingMessage): number | undefined {
+  const raw = res.headers['retry-after'];
+  if (typeof raw !== 'string') return undefined;
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.min(24 * 60 * 60 * 1000, Math.ceil(seconds * 1000));
+  const date = Date.parse(raw);
+  if (!Number.isFinite(date)) return undefined;
+  return Math.min(24 * 60 * 60 * 1000, Math.max(0, date - Date.now()));
+}
+
 async function ensureStatusOk(res: http.IncomingMessage, method: string, remotePath: string): Promise<void> {
   const status = res.statusCode ?? 0;
   if (status >= 200 && status < 300) {
     await drainBody(res);
     return;
   }
+  const retryAfterMs = retryAfterMilliseconds(res);
   await drainBody(res);
-  throw new Error(`DriveServer respondeu ${status} em ${method} ${remotePath}.`);
+  throw new DriveServerHttpError(status, method, remotePath, retryAfterMs);
 }
 
 async function ensureParentCollections(
@@ -83,29 +106,39 @@ async function ensureParentCollections(
     await drainBody(res);
     if (status >= 200 && status < 300) continue;
     if (status === 405 || status === 409) continue;
-    throw new Error(`DriveServer respondeu ${status} em MKCOL ${current}.`);
+    throw new DriveServerHttpError(status, 'MKCOL', current, retryAfterMilliseconds(res));
   }
 }
 
-async function writeResponseToFile(res: http.IncomingMessage, localPath: string, mtimeMs: number): Promise<void> {
+async function writeResponseToFile(res: http.IncomingMessage, localPath: string, mtimeMs: number, expectedSize?: number): Promise<void> {
   const status = res.statusCode ?? 0;
   if (status < 200 || status >= 300) {
+    const retryAfterMs = retryAfterMilliseconds(res);
     await drainBody(res);
-    throw new Error(`DriveServer respondeu ${status} ao baixar ${localPath}.`);
+    throw new DriveServerHttpError(status, 'GET', localPath, retryAfterMs);
   }
   await fs.promises.mkdir(path.dirname(localPath), { recursive: true });
   const tempPath = `${localPath}.${process.pid}.${Date.now()}.tvtmp`;
-  await new Promise<void>((resolve, reject) => {
-    const out = fs.createWriteStream(tempPath);
-    pipeline(res, out, (err) => {
-      if (err) {
-        reject(err);
-        return;
-      }
-      resolve();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const out = fs.createWriteStream(tempPath);
+      pipeline(res, out, (err) => {
+        if (err) {
+          reject(err);
+          return;
+        }
+        resolve();
+      });
     });
-  });
-  await fs.promises.rename(tempPath, localPath);
+    const downloaded = await fs.promises.stat(tempPath);
+    if (expectedSize !== undefined && downloaded.size !== expectedSize) {
+      throw Object.assign(new Error(`Download incompleto: tamanho ${downloaded.size}/${expectedSize} bytes em ${localPath}.`), { code: 'EDOWNLOADINCOMPLETE', retryable: true });
+    }
+    await fs.promises.rename(tempPath, localPath);
+  } catch (error) {
+    await fs.promises.rm(tempPath, { force: true }).catch(() => {});
+    throw error;
+  }
   if (mtimeMs > 0) {
     const date = new Date(mtimeMs);
     await fs.promises.utimes(localPath, date, date).catch(() => undefined);
@@ -160,11 +193,11 @@ export class WebDavLocalSyncRemoteClient implements LocalSyncRemoteClient {
     await ensureStatusOk(res, 'PUT', normalized);
   }
 
-  async downloadFile(remotePath: string, localPath: string, mtimeMs: number): Promise<void> {
+  async downloadFile(remotePath: string, localPath: string, mtimeMs: number, expectedSize?: number): Promise<void> {
     const endpoint = this._requireEndpoint();
     const normalized = normalizeRemotePath(remotePath);
     const res = await requestHttp(endpoint, 'GET', normalized);
-    await writeResponseToFile(res, localPath, mtimeMs);
+    await writeResponseToFile(res, localPath, mtimeMs, expectedSize);
   }
 
   async deleteFile(remotePath: string): Promise<void> {

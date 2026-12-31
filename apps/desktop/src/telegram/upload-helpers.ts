@@ -115,6 +115,9 @@ export async function acquireOwnerLane(
   isCancelled?: CancellationCheck,
 ): Promise<import('./bot-pool').BotLease> {
   if (!owner) return raceCancel(botPool.acquire(bytes, isCancelled), isCancelled);
+  if (owner.isDisabled) {
+    throw Object.assign(new Error(`Conta Telegram desativada durante a operação: ${owner.id}`), { code: 'EUPLOADOWNERUNAVAILABLE' });
+  }
   const pool = owner.pool;
   const lane = await raceCancel(pool.acquire(bytes, isCancelled), isCancelled);
   return { bot: owner, lane, pool };

@@ -378,12 +378,21 @@ interface MaskedBotEntry {
   name: string;
   tokenMasked: string;
   hasToken: boolean;
+  enabled: boolean;
+  disabledReason?: string;
+  disabledAt?: number;
+  disabledSource?: 'manual' | 'automatic';
+  healthStatus?: 'healthy' | 'limited' | 'validating' | 'unavailable' | 'invalid' | 'disabled';
+  rateLimitedUntil?: number;
+  inFlight?: number;
+  floods?: number;
 }
 
 interface BotSubmitEntry {
   id: string;
   name: string;
   token: string;
+  enabled: boolean;
 }
 
 interface OptionsPayload {

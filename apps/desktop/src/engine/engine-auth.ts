@@ -121,7 +121,29 @@ export function createTelegramClient(engine: Engine, session?: string): void {
   // Resolve through OptionsManager so legacy upload-recovery defaults are migrated and persisted before the first MTProto upload.
   engine.tg.tuning = engine.optionsManager._resolveConfigTuning(engine.config);
   engine.tg._botTokens = Array.isArray(engine.config.botTokens) ? [...engine.config.botTokens] : [];
-  engine.tg._bots = Array.isArray(engine.config.bots) ? engine.config.bots.map((b) => ({ ...b })) : undefined;
+  const configuredBots = Array.isArray(engine.config.bots) && engine.config.bots.length
+    ? engine.config.bots.map((bot) => ({ ...bot, enabled: bot.enabled !== false }))
+    : engine.tg._botTokens.map((token, index) => ({ id: `bot-${index + 1}`, name: `Bot ${index + 1}`, token, enabled: true }));
+  engine.config.bots = configuredBots;
+  engine.tg._bots = configuredBots.length ? configuredBots.map((bot) => ({ ...bot })) : undefined;
+  engine.tg.onBotDisabled = (botId, reason) => {
+    const bot = engine.config.bots?.find((item) => item.id === botId);
+    if (!bot || bot.enabled === false) return;
+    bot.enabled = false;
+    bot.disabledReason = reason.replace(/\b\d{5,}:[A-Za-z0-9_-]{10,}\b/g, '[token]').slice(0, 500);
+    bot.disabledAt = Date.now();
+    bot.disabledSource = 'automatic';
+    const runtimeBot = engine.tg?._bots?.find((item) => item.id === botId);
+    if (runtimeBot) {
+      runtimeBot.enabled = false;
+      runtimeBot.disabledReason = bot.disabledReason;
+      runtimeBot.disabledAt = bot.disabledAt;
+      runtimeBot.disabledSource = 'automatic';
+    }
+    engine.saveConfig(engine.config);
+    engine.log(`[bots] conta ${bot.name} desativada automaticamente: ${bot.disabledReason}`);
+    engine._emit();
+  };
   syncPartCheckpointWiring(engine);
 }
 

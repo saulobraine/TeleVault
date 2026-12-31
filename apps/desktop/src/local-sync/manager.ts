@@ -25,6 +25,7 @@ import type {
   LocalSyncJournalSnapshot,
   LocalSyncRemoteClient,
   LocalSyncRemoteFile,
+  LocalSyncRetryEntry,
   PreviewLocalRootInput,
   RemoveLocalRootInput,
   RemoveLocalRootResult,
@@ -42,11 +43,7 @@ export type LocalRootWatchFactory = (
   onError: (error: unknown) => void,
 ) => LocalRootWatcherHandle;
 
-export interface RetryEntry {
-  relativePath: string;
-  attempts: number;
-  nextAttemptAt: number;
-}
+export interface RetryEntry extends LocalSyncRetryEntry {}
 
 interface RootRuntime {
   state: LocalRootRuntimeState;
@@ -216,6 +213,21 @@ function computeBackoffMs(attempts: number, baseMs: number, maxMs: number): numb
   return Math.min(maxMs, raw);
 }
 
+function isRetryableRemoteError(error: unknown): boolean {
+  const record = error as { statusCode?: unknown; status?: unknown; code?: unknown; retryable?: unknown } | null;
+  const status = Number(record?.statusCode ?? record?.status ?? 0);
+  const code = String(record?.code ?? '').toUpperCase();
+  return record?.retryable === true
+    || ['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN', 'EPIPE', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)
+    || status === 408 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+}
+
+function isPermanentRemoteFileError(error: unknown): boolean {
+  const record = error as { statusCode?: unknown; status?: unknown } | null;
+  const status = Number(record?.statusCode ?? record?.status ?? 0);
+  return status === 400 || status === 404 || status === 413 || status === 415 || status === 422;
+}
+
 function shouldTripDeleteCircuitBreaker(
   baselineCount: number,
   pendingDeleteCount: number,
@@ -278,8 +290,23 @@ export class LocalFolderSyncManager {
         if (!entry || typeof entry.relativePath !== 'string') continue;
         map.set(pathKey(entry.relativePath), entry);
       }
-    } catch {
-      // First run or unreadable journal starts empty.
+      const runtime = this._runtimes.get(rootId);
+      for (const [key, retry] of Object.entries(parsed.retries ?? {})) {
+        if (!retry || typeof retry.relativePath !== 'string' || !Number.isSafeInteger(retry.attempts) || retry.attempts < 1 || !Number.isFinite(retry.nextAttemptAt)) continue;
+        runtime?.retries.set(key, {
+          relativePath: retry.relativePath,
+          attempts: retry.attempts,
+          nextAttemptAt: retry.nextAttemptAt,
+          ...(retry.kind === 'permanent' ? { kind: 'permanent' as const } : { kind: 'transient' as const }),
+          ...(typeof retry.reason === 'string' ? { reason: retry.reason.slice(0, 500) } : {}),
+          ...(Number.isFinite(retry.size) ? { size: retry.size } : {}),
+          ...(Number.isFinite(retry.mtimeMs) ? { mtimeMs: retry.mtimeMs } : {}),
+        });
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        throw Object.assign(new Error(`Journal de sincronização local inválido ou inacessível; sincronização bloqueada para preservar o estado: ${rootId}.`, { cause: error }), { code: 'ELOCALSYNCJOURNAL' });
+      }
     }
     this._journals.set(rootId, map);
     return map;
@@ -289,7 +316,11 @@ export class LocalFolderSyncManager {
     const map = this._journals.get(rootId);
     if (!map) return;
     const file = this._journalFilePath(rootId);
-    const snapshot: LocalSyncJournalSnapshot = { entries: Object.fromEntries(map.entries()) };
+    const runtime = this._runtimes.get(rootId);
+    const snapshot: LocalSyncJournalSnapshot = {
+      entries: Object.fromEntries(map.entries()),
+      retries: runtime ? Object.fromEntries(runtime.retries.entries()) : {},
+    };
     await this._fs.mkdir(path.dirname(file));
     await this._fs.writeFile(file, Buffer.from(JSON.stringify(snapshot, null, 2), 'utf8'));
   }
@@ -653,7 +684,7 @@ export class LocalFolderSyncManager {
     await this._uploadLocalChanges(root, runtime, journal, localFiles, remoteByKey, signal);
     if (signal.aborted || root.mode !== 'mirror') return;
     await this._propagateMirrorDeletes(root, journal, localFiles, remoteByKey);
-    await this._downloadMirrorChanges(root, journal, localFiles, remoteByKey.values(), policy);
+    await this._downloadMirrorChanges(root, runtime, journal, localFiles, remoteByKey.values(), policy);
   }
 
   private async _uploadLocalChanges(
@@ -667,7 +698,11 @@ export class LocalFolderSyncManager {
     const now = this._now();
     const pendingUploads: Array<[string, ScannedLocalFile]> = [];
     for (const [key, file] of localFiles.entries()) {
-      const retry = runtime.retries.get(key);
+      let retry = runtime.retries.get(key);
+      if (retry && retry.size !== undefined && (retry.size !== file.size || retry.mtimeMs !== file.mtimeMs)) {
+        runtime.retries.delete(key);
+        retry = undefined;
+      }
       if (retry && retry.nextAttemptAt > now) continue;
       const remote = remoteByKey.get(key);
       const changed = !remote || remote.size !== file.size || Math.trunc(remote.mtimeMs) < Math.trunc(file.mtimeMs);
@@ -843,30 +878,59 @@ export class LocalFolderSyncManager {
       journal.set(key, { relativePath: file.relativePath, size: file.size, mtimeMs: file.mtimeMs });
       runtime.retries.delete(key);
     } catch (error) {
-      if (!isLockedFileError(error)) throw error;
-      this._recordRetry(runtime, key, file.relativePath);
+      if (isLockedFileError(error) || isRetryableRemoteError(error)) {
+        this._recordRetry(runtime, key, file.relativePath, (error as { retryAfterMs?: number })?.retryAfterMs, file.size, file.mtimeMs, error instanceof Error ? error.message : String(error));
+        this._log('[local-sync] arquivo mantido pendente após falha transitória', { arquivo: file.relativePath, status: (error as { statusCode?: number })?.statusCode ?? null });
+        return;
+      }
+      if (isPermanentRemoteFileError(error)) {
+        this._recordPermanentFailure(runtime, key, file.relativePath, error, file.size, file.mtimeMs);
+        return;
+      }
+      throw error;
     }
   }
 
-  private _recordRetry(runtime: RootRuntime, key: string, relativePath: string): void {
+  private _recordRetry(runtime: RootRuntime, key: string, relativePath: string, retryAfterMs?: number, size?: number, mtimeMs?: number, reason?: string): void {
     const maxAttempts = this._deps.maxRetryAttempts ?? DEFAULT_MAX_RETRY_ATTEMPTS;
     const previous = runtime.retries.get(key);
     const attempts = (previous?.attempts ?? 0) + 1;
+    const cappedAttempts = Math.min(attempts, maxAttempts);
     if (attempts > maxAttempts) {
-      runtime.retries.delete(key);
-      this._log('[local-sync] retry esgotado para arquivo travado:', relativePath);
-      return;
+      this._log('[local-sync] limite de tentativas atingido; arquivo permanece pendente:', relativePath);
     }
-    const delayMs = computeBackoffMs(
-      attempts,
+    const backoffMs = computeBackoffMs(
+      cappedAttempts,
       this._deps.retryBaseMs ?? DEFAULT_RETRY_BASE_MS,
       this._deps.retryMaxMs ?? DEFAULT_RETRY_MAX_MS,
     );
+    const jitterMs = Math.floor(Math.random() * Math.max(1, Math.min(1000, backoffMs * 0.2)));
+    const delayMs = Math.max(backoffMs + jitterMs, Math.min(Number(retryAfterMs) || 0, 24 * 60 * 60 * 1000));
+    runtime.retries.set(key, {
+      relativePath,
+      attempts: cappedAttempts,
+      nextAttemptAt: this._now() + delayMs,
+      kind: 'transient',
+      ...(reason ? { reason: reason.replace(/\b\d{5,}:[A-Za-z0-9_-]{10,}\b/g, '[token]').slice(0, 500) } : {}),
+      ...(size !== undefined ? { size } : {}),
+      ...(mtimeMs !== undefined ? { mtimeMs } : {}),
+    });
+  }
+
+  private _recordPermanentFailure(runtime: RootRuntime, key: string, relativePath: string, error: unknown, size?: number, mtimeMs?: number): void {
+    const previous = runtime.retries.get(key);
+    const attempts = Math.min((previous?.attempts ?? 0) + 1, this._deps.maxRetryAttempts ?? DEFAULT_MAX_RETRY_ATTEMPTS);
+    const reason = (error instanceof Error ? error.message : String(error)).replace(/\b\d{5,}:[A-Za-z0-9_-]{10,}\b/g, '[token]').slice(0, 500);
     runtime.retries.set(key, {
       relativePath,
       attempts,
-      nextAttemptAt: this._now() + delayMs,
+      nextAttemptAt: this._now() + 5 * 60 * 1000,
+      kind: 'permanent',
+      reason,
+      ...(size !== undefined ? { size } : {}),
+      ...(mtimeMs !== undefined ? { mtimeMs } : {}),
     });
+    this._log('[local-sync] falha permanente isolada; arquivo permanece pendente', { arquivo: relativePath, motivo: reason });
   }
 
   private _armNextRetryTimer(rootId: string, runtime: RootRuntime): void {
@@ -920,6 +984,7 @@ export class LocalFolderSyncManager {
 
   private async _downloadMirrorChanges(
     root: LocalRootConfig,
+    runtime: RootRuntime,
     journal: Map<string, LocalSyncJournalEntry>,
     localFiles: Map<string, ScannedLocalFile>,
     remoteFiles: Iterable<LocalSyncRemoteFile>,
@@ -929,11 +994,31 @@ export class LocalFolderSyncManager {
       const localPath = resolveSafeLocalDownloadPath(root.localPath, remote.relativePath);
       if (policy.isExcluded(localPath, remote.relativePath)) continue;
       const key = pathKey(remote.relativePath);
+      let retry = runtime.retries.get(key);
+      if (retry && retry.size !== undefined && (retry.size !== remote.size || retry.mtimeMs !== remote.mtimeMs)) {
+        runtime.retries.delete(key);
+        retry = undefined;
+      }
+      if (retry && retry.nextAttemptAt > this._now()) continue;
       const local = localFiles.get(key);
       const shouldDownload = !local || Math.trunc(remote.mtimeMs) > Math.trunc(local.mtimeMs);
       if (!shouldDownload) continue;
-      await this._deps.remote.downloadFile(joinRemotePath(root.remotePath, remote.relativePath), localPath, remote.mtimeMs);
-      journal.set(key, { relativePath: remote.relativePath, size: remote.size, mtimeMs: remote.mtimeMs });
+      try {
+        await this._deps.remote.downloadFile(joinRemotePath(root.remotePath, remote.relativePath), localPath, remote.mtimeMs, remote.size);
+        journal.set(key, { relativePath: remote.relativePath, size: remote.size, mtimeMs: remote.mtimeMs });
+        runtime.retries.delete(key);
+      } catch (error) {
+        if (isRetryableRemoteError(error)) {
+          this._recordRetry(runtime, key, remote.relativePath, (error as { retryAfterMs?: number })?.retryAfterMs, remote.size, remote.mtimeMs, error instanceof Error ? error.message : String(error));
+          this._log('[local-sync] download mantido pendente após falha transitória', { arquivo: remote.relativePath, status: (error as { statusCode?: number })?.statusCode ?? null });
+          continue;
+        }
+        if (isPermanentRemoteFileError(error)) {
+          this._recordPermanentFailure(runtime, key, remote.relativePath, error, remote.size, remote.mtimeMs);
+          continue;
+        }
+        throw error;
+      }
     }
   }
 }

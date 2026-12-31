@@ -21,6 +21,24 @@ export interface MaskedBotEntry {
   name: string;
   tokenMasked: string;
   hasToken: boolean;
+  enabled: boolean;
+  disabledReason?: string;
+  disabledAt?: number;
+  disabledSource?: 'manual' | 'automatic';
+  healthStatus?: 'healthy' | 'limited' | 'validating' | 'unavailable' | 'invalid' | 'disabled';
+  rateLimitedUntil?: number;
+  inFlight?: number;
+  floods?: number;
+}
+
+export interface BotPoolRuntimeStatus {
+  id: string;
+  healthStatus: 'healthy' | 'limited' | 'validating' | 'unavailable' | 'disabled';
+  rateLimitedUntil?: number;
+  inFlight: number;
+  floods: number;
+  disabledReason?: string;
+  lastError?: string;
 }
 
 export interface RuntimeOptions {
@@ -52,6 +70,7 @@ interface OptionsManagerDeps {
   setTuning?: (tuning: Tuning) => void;
   setBotTokens?: (tokens: string[]) => void;
   setBots?: (bots: BotConfigEntry[]) => void;
+  getBotPoolStatus?: () => BotPoolRuntimeStatus[];
   onTransfersChange?: () => void;
   mount: (letter?: string) => Promise<unknown>;
   unmount: () => Promise<void>;
@@ -99,9 +118,13 @@ function resolveStoredBots(cfg: EngineConfig): BotConfigEntry[] {
         id: typeof b.id === 'string' && b.id.trim() ? b.id.trim() : `bot-${idx + 1}`,
         name: typeof b.name === 'string' && b.name.trim() ? b.name.trim() : `Bot ${idx + 1}`,
         token: b.token.trim(),
+        enabled: b.enabled !== false,
+        ...(b.disabledReason ? { disabledReason: b.disabledReason } : {}),
+        ...(b.disabledAt ? { disabledAt: b.disabledAt } : {}),
+        ...(b.disabledSource ? { disabledSource: b.disabledSource } : {}),
       }));
   }
-  return normalizeBotTokens(cfg.botTokens).map((token, idx) => ({ id: `bot-${idx + 1}`, name: `Bot ${idx + 1}`, token }));
+  return normalizeBotTokens(cfg.botTokens).map((token, idx) => ({ id: `bot-${idx + 1}`, name: `Bot ${idx + 1}`, token, enabled: true }));
 }
 
 function mergeSubmittedBots(existing: BotConfigEntry[], raw: unknown): BotConfigEntry[] {
@@ -110,7 +133,7 @@ function mergeSubmittedBots(existing: BotConfigEntry[], raw: unknown): BotConfig
   const seenTokens = new Set<string>();
   const out: BotConfigEntry[] = [];
   for (let i = 0; i < raw.length; i++) {
-    const item = raw[i] as { id?: unknown; name?: unknown; token?: unknown } | null;
+    const item = raw[i] as { id?: unknown; name?: unknown; token?: unknown; enabled?: unknown } | null;
     if (!item || typeof item !== 'object') continue;
     const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `bot-${i + 1}`;
     const prev = byId.get(id);
@@ -119,7 +142,16 @@ function mergeSubmittedBots(existing: BotConfigEntry[], raw: unknown): BotConfig
     if (!token || seenTokens.has(token)) continue;
     seenTokens.add(token);
     const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : (prev?.name || `Bot ${out.length + 1}`);
-    out.push({ id, name, token });
+    const enabled = typeof item.enabled === 'boolean' ? item.enabled : (prev?.enabled !== false);
+    const changed = enabled !== (prev?.enabled !== false);
+    out.push({
+      id, name, token, enabled,
+      ...(enabled ? {} : {
+        disabledReason: changed ? 'Desativada manualmente' : (prev?.disabledReason || 'Desativada manualmente'),
+        disabledAt: changed ? Date.now() : prev?.disabledAt,
+        disabledSource: changed ? 'manual' : (prev?.disabledSource || 'manual'),
+      }),
+    });
   }
   return out;
 }
@@ -195,6 +227,7 @@ export class OptionsManager {
     const resolvedTuning = this._resolveConfigTuning(cfg);
     const bots = resolveStoredBots(cfg);
     const botTokens = bots.map((b) => b.token);
+    const runtimeById = new Map((this.deps.getBotPoolStatus?.() ?? []).map((status) => [status.id, status]));
     return {
       autoMount: cfg.autoMount !== false,
       autoStart: cfg.autoStart === true,
@@ -214,7 +247,28 @@ export class OptionsManager {
       tuning: toSerializableTuning(resolvedTuning),
       botTokenCount: botTokens.length,
       botTokensMasked: botTokens.map(maskBotToken),
-      bots: bots.map((b) => ({ id: b.id, name: b.name, tokenMasked: maskBotToken(b.token), hasToken: true })),
+      bots: bots.map((b) => {
+        const runtime = runtimeById.get(b.id);
+        const enabled = b.enabled !== false;
+        const healthStatus = !enabled
+          ? (b.disabledSource === 'automatic' ? 'invalid' : 'disabled')
+          : (runtime?.healthStatus === 'disabled' ? 'invalid' : (runtime?.healthStatus ?? 'healthy'));
+        const disabledReason = b.disabledReason || runtime?.disabledReason || runtime?.lastError;
+        return {
+          id: b.id,
+          name: b.name,
+          tokenMasked: maskBotToken(b.token),
+          hasToken: true,
+          enabled,
+          healthStatus,
+          inFlight: runtime?.inFlight ?? 0,
+          floods: runtime?.floods ?? 0,
+          ...(runtime?.rateLimitedUntil ? { rateLimitedUntil: runtime.rateLimitedUntil } : {}),
+          ...(disabledReason ? { disabledReason } : {}),
+          ...(b.disabledAt ? { disabledAt: b.disabledAt } : {}),
+          ...(b.disabledSource ? { disabledSource: b.disabledSource } : {}),
+        };
+      }),
     };
   }
 

@@ -138,7 +138,7 @@ export interface LocalSyncRemoteFile {
 export interface LocalSyncRemoteClient {
   listFiles(remotePrefix: string): Promise<LocalSyncRemoteFile[]>;
   uploadFile(remotePath: string, localPath: string, size: number, mtimeMs: number): Promise<void>;
-  downloadFile(remotePath: string, localPath: string, mtimeMs: number): Promise<void>;
+  downloadFile(remotePath: string, localPath: string, mtimeMs: number, expectedSize?: number): Promise<void>;
   deleteFile(remotePath: string): Promise<void>;
   deletePrefix(remotePrefix: string): Promise<boolean>;
 }
@@ -149,6 +149,17 @@ export interface LocalSyncJournalEntry {
   mtimeMs: number;
 }
 
+export interface LocalSyncRetryEntry {
+  relativePath: string;
+  attempts: number;
+  nextAttemptAt: number;
+  kind?: 'transient' | 'permanent';
+  reason?: string;
+  size?: number;
+  mtimeMs?: number;
+}
+
 export interface LocalSyncJournalSnapshot {
   entries: Record<string, LocalSyncJournalEntry>;
+  retries?: Record<string, LocalSyncRetryEntry>;
 }

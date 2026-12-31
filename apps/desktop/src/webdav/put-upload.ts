@@ -548,8 +548,30 @@ function isRetryableConnectivityFailure(error: unknown): boolean {
   return /network is unreachable|host is unreachable|connection reset|connection refused|socket hang up|timed out|timeout|temporary failure in name resolution/i.test(String(failure.message || ''));
 }
 
+export function isTransientUploadServerError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const failure = error as { statusCode?: unknown; status?: unknown; code?: unknown; errorMessage?: unknown; isMediaCommitAmbiguous?: unknown };
+  if (failure.isMediaCommitAmbiguous === true) return false;
+  const applicationCode = String(failure.code ?? '').toUpperCase();
+  if (applicationCode === 'EUPLOADOWNERUNAVAILABLE') return false;
+  const status = Number(failure.statusCode ?? failure.status ?? failure.code ?? 0);
+  if (status >= 500 && status <= 599) return true;
+  return /INTERNAL_SERVER_ERROR|SERVER_ERROR|RPC_CALL_FAIL/i.test(String(failure.errorMessage ?? ''));
+}
+
+async function waitTransientRetry(ms: number, isCancelled: IsCancelledFn): Promise<void> {
+  if (isCancelled()) throw abortError();
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => { offCancel?.(); resolve(); }, ms);
+    const offCancel = typeof isCancelled.onCancel === 'function'
+      ? isCancelled.onCancel(() => { clearTimeout(timer); reject(abortError()); })
+      : null;
+  });
+}
+
 function canParkPartRetry(ctx: DriveContext, state: PutState, isCancelled: IsCancelledFn, error: unknown): boolean {
-  if ((error as { isMediaCommitAmbiguous?: boolean } | null)?.isMediaCommitAmbiguous) return false;
+  const failure = error as { isMediaCommitAmbiguous?: boolean; code?: unknown } | null;
+  if (failure?.isMediaCommitAmbiguous || failure?.code === 'EUPLOADOWNERUNAVAILABLE') return false;
   if (ctx.allowPartRetryPark !== true) return false;
   if (isCancelled()) return false;
   if (ctx.getVaultEpoch() !== state.startEpoch || !ctx.getMasterKey()) return false;
@@ -601,6 +623,7 @@ async function sendOnePartWithRetryPark(
   slot: UploadSlot,
 ): Promise<{ msgId: number; size: number }> {
   const partName = `${state.fileId}.p${pt.partIndex}.bin`;
+  let serverRetries = 0;
   for (;;) {
     state.progressStage?.('uploading');
     if (partEntry) {
@@ -692,6 +715,25 @@ async function sendOnePartWithRetryPark(
           ctx.onActivity();
         }
         continue;
+      }
+      if (isTransientUploadServerError(err)) {
+        serverRetries += 1;
+        if (serverRetries <= 8) {
+          const retryAfterMs = Math.min(60_000, Math.max(0, Number((err as { retryAfterMs?: number })?.retryAfterMs) || 0));
+          const backoffMs = Math.min(15_000, 500 * (2 ** (serverRetries - 1))) + Math.floor(Math.random() * 250);
+          const delayMs = Math.max(backoffMs, retryAfterMs);
+          ctx.log(`[put] parte=${pt.partIndex} uploadId=${tracker.id} HTTP 5xx tentativa=${serverRetries}/8 decisao=retry-automatico espera=${delayMs}ms erro=${errMsg}`);
+          if (partEntry) {
+            partEntry.status = 'pending';
+            delete partEntry.error;
+            ctx.onActivity();
+          }
+          await waitTransientRetry(delayMs, isCancelled);
+          await waitIfPaused();
+          continue;
+        }
+        ctx.log(`[put] parte=${pt.partIndex} uploadId=${tracker.id} HTTP 5xx decisao=pendente-apos-limite tentativas=${serverRetries} erro=${errMsg}`);
+        throw err;
       }
       if (!canParkPartRetry(ctx, state, isCancelled, err)) {
         ctx.log(`[put] parte=${pt.partIndex} uploadId=${tracker.id} decisao=throw-sem-park erro=${errMsg}`);
