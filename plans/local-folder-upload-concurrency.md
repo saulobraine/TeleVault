@@ -280,6 +280,14 @@ Executar os testes antes da implementação e verificar que falham pelo motivo c
 - Teste de regressão executado contra a versão de `manager.ts` do HEAD (temporariamente restaurada e depois reposta): falhou pelo motivo correto, com apenas 1 upload iniciado quando o teste exigia 2; o arquivo de wiring e a implementação experimental foram restaurados e recompilados.
 - Observação: o baseline não é uma árvore limpa, pois a worktree já continha a implementação experimental; o teste temporário contra o HEAD confirmou a regressão original.
 
+### Fase 1 — testes de regressão (concluída)
+
+- Foram adicionados testes para limites 1, 2 e 4; orçamento agregado entre raízes; justiça FIFO; aumento dinâmico; falha fatal com drenagem; pausa/stop com cancelamento de espera; e retry de arquivo bloqueado sem bloquear arquivos saudáveis.
+- Prova vermelho: contra o código original, o teste de uma raiz iniciou somente 1 upload em vez de 2. Contra a tentativa experimental, os testes de aumento dinâmico, pausa e stop falharam (3 falhas comportamentais específicas).
+- Após a implementação experimental existente, os 11 testes focados passaram.
+- `npm run check` passou; `npm run qa` passou depois de gerar os artefatos de visual/tokens/paridade ausentes (22/22 critérios).
+- A suíte completa registrou 1 falha intermitente fora do escopo (`cfapi-periodic-scan.test.js`); o teste isolado passou na repetição. Reexecutar a suíte completa na validação final.
+
 ## 9. Registro de execução
 
 | Item | Estado |
