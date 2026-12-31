@@ -273,3 +273,24 @@ Foi corrigida a classificação de `RANDOM_ID_DUPLICATE`: o erro agora mantém a
 QA local após a alteração: `npm test` 2.076 testes (2.073 aprovados, 0 falhas, 3 ignorados); `npm run check` PASS; `npm run qa` PASS (22/22); `npm run benchmark:logical-parts` PASS; `git diff --check` PASS.
 
 **Não encerrar como 100% concluído:** ainda faltam reconciliação durável `UpdateMessageID`/`updates.getDifference`, verificação de integridade do conteúdo remoto (hash + autenticação GCM), persistência do cooldown FLOOD_WAIT, coordenação entre processos independentes e validação de carga/resposta tardia contra Telegram real autorizado. O default de concorrência permanece 1.
+
+## 13. Integração com develop — auditoria de 2026-12-31
+
+**Estado: bloqueado para merge até reconciliar os conflitos sem regressões.**
+
+- Base remota atualizada: `origin/develop` em `592f99893a8952dbe193b94e7b0eb15635d206f3`.
+- Branch desta worktree: `feat/multi-bot-part-upload`, HEAD `ab9d9df`; worktree limpa antes da validação.
+- PR aberta: #273, direcionada a `develop`; checks da versão atual da PR (Node 22, Node 24 e Linux) passaram, mas GitHub informa `CONFLICTING`.
+- Simulação somente de leitura com `git merge-tree --write-tree origin/develop HEAD` identificou conflitos de conteúdo em:
+  - `apps/desktop/src/telegram/bot-pool.ts`
+  - `apps/desktop/src/telegram/upload.ts`
+  - `apps/desktop/src/tuning.ts`
+  - `apps/desktop/src/webdav/put-upload.ts`
+  - `apps/desktop/src/webdav/upload-checkpoint.ts`
+  - `apps/desktop/tests/put-receiving-idle-heartbeat.test.js`
+  - `apps/desktop/tests/tuning.test.js`
+- Os demais arquivos da PR foram auto-mergeáveis na simulação. Nenhum merge/rebase foi iniciado nesta etapa.
+- `npm run check` concluiu sem erro e iniciou a suíte completa `npm test`; a execução da suíte ainda está em andamento, portanto não há resultado de baseline completo registrado.
+- A validação de integração deve preservar também as mudanças de `develop` recebidas depois do commit-base `87d8038`, em especial concorrência/configuração, upload/PUT, checkpoint e heartbeat. Não resolver conflitos escolhendo um lado inteiro.
+- Próxima sequência obrigatória: concluir baseline; integrar a base atual em uma operação reversível; reconciliar cada conflito por comportamento/contrato; executar testes focados de scheduler, BotPool, PUT, heartbeat, checkpoint v2, retry, publicação ambígua e tuning; executar `npm run check`, `npm test`, `npm run qa` e benchmark; inspecionar o diff completo; publicar atualização da PR; aguardar todos os checks; somente então fazer merge e validar o commit de `develop`.
+- Critério impeditivo: qualquer falha nova, perda de cobertura, divergência de checkpoint, mudança de afinidade bot/parte, regressão de concorrência ou evidência insuficiente bloqueia merge e remoção da worktree.

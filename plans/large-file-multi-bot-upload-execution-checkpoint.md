@@ -66,3 +66,28 @@ O teste usa o pipeline real de recepção/criptografia e dispatcher com transpor
 - Não elevar default de concorrência acima de 1 sem benchmark real autorizado.
 - Para habilitar distribuição em uso normal, configurar `Partes lógicas simultâneas` para 2 ou mais e garantir que os bots distintos tenham permissão para publicar no mesmo destino/canal.
 
+## Atualização de integração — 2026-12-31
+
+**PR #273:** aberta para `develop`; os checks da versão enviada (Node 22, Node 24 e Linux) passaram, mas a PR está marcada como `CONFLICTING`.
+
+**Base atual:** `origin/develop` = `592f99893a8952dbe193b94e7b0eb15635d206f3`. HEAD da worktree = `ab9d9df`. Worktree estava limpa antes da atualização documental deste checkpoint.
+
+**Conflitos identificados por simulação de merge, sem alterar o índice ou arquivos:**
+- `apps/desktop/src/telegram/bot-pool.ts`
+- `apps/desktop/src/telegram/upload.ts`
+- `apps/desktop/src/tuning.ts`
+- `apps/desktop/src/webdav/put-upload.ts`
+- `apps/desktop/src/webdav/upload-checkpoint.ts`
+- `apps/desktop/tests/put-receiving-idle-heartbeat.test.js`
+- `apps/desktop/tests/tuning.test.js`
+
+**Baseline local antes de integrar develop:**
+- `npm run check`: PASS.
+- `npm test`: 2.071 aprovados, 3 ignorados e 2 falhas de orçamento de desempenho:
+  1. `cfapi-headless-perf.test.js`: 13k dry-run em 2.378,7 ms excedeu o limite de escala calculado a partir de 1k (18,3 ms).
+  2. `cli-qa-upload.test.js`: upload sintético >2 GiB levou 191.200 ms, acima do orçamento de 180.000 ms.
+- As falhas ocorreram sem alterações funcionais nesta execução; não foram corrigidos nem enfraquecidos os testes. Precisam ser reavaliadas isoladamente e em condições controladas antes de declarar os gates verdes.
+- A suíte completa, portanto, **não está verde** e a PR não pode ser integrada ainda.
+
+**Próxima etapa:** diagnosticar os dois testes de desempenho sem relaxar critérios, executar os testes focados do scheduler/BotPool/PUT/checkpoint e reconciliar os sete conflitos preservando as alterações posteriores de develop. Depois repetir check, suíte completa, QA e benchmark; publicar atualização da PR e aguardar CI verde antes de qualquer merge.
+
