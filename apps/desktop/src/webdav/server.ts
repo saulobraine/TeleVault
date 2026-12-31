@@ -83,6 +83,7 @@ export class DriveServer implements DriveContext {
   getPartSizeMib: () => number;
   active: Map<string, TransferTracker>;
   _transferControls: Map<string, TransferControl>;
+  private _cancelledTransferIds: Set<string>;
   _tmpInUse: Set<string>;
   uploads: UploadPool;
   server: http.Server | null;
@@ -151,6 +152,7 @@ export class DriveServer implements DriveContext {
     this.getPartSizeMib = typeof getPartSizeMib === 'function' ? getPartSizeMib : () => 20;
     this.active = new Map();
     this._transferControls = new Map();
+    this._cancelledTransferIds = new Set();
     this._tmpInUse = new Set();
     this.uploads = new UploadPool(clampMaxUploads(maxUploads), () => this.onActivity());
     this.uploads.log = (...args: unknown[]) => this.log(...args);
@@ -285,6 +287,7 @@ export class DriveServer implements DriveContext {
   }
 
   registerTransferControl(id: string, control: TransferControl): void {
+    this._cancelledTransferIds.delete(id);
     this._transferControls.set(id, control);
   }
 
@@ -301,10 +304,21 @@ export class DriveServer implements DriveContext {
   }
 
   cancelTransfer(id: string): boolean {
+    if (this._cancelledTransferIds.has(id)) return true;
     const ctrl = this._transferControls.get(id);
     if (!ctrl || typeof ctrl.cancel !== 'function') return false;
-    ctrl.cancel();
-    return true;
+    this._cancelledTransferIds.add(id);
+    if (this._cancelledTransferIds.size > 256) {
+      const oldest = this._cancelledTransferIds.values().next().value;
+      if (oldest !== undefined) this._cancelledTransferIds.delete(oldest);
+    }
+    try {
+      ctrl.cancel();
+      return true;
+    } catch (error) {
+      this._cancelledTransferIds.delete(id);
+      throw error;
+    }
   }
 
   retryTransferPart(id: string, partIndex: number): boolean {

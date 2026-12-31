@@ -12,6 +12,7 @@ namespace TeleVaultUI {
     onCancel: (item: TransferActivityItem) => void;
     onToggleAccordion: (key: string, btn: HTMLButtonElement) => void;
     onRetryPart: (item: TransferActivityItem, part: ResolvedPartItem) => void;
+    canControl?: (item: TransferActivityItem) => boolean;
   }
 
   export function formatWorkerBadgeLabel(botName?: string | null): string {
@@ -195,7 +196,7 @@ namespace TeleVaultUI {
     row.append(label, size, makeSpan(chunkText, 'mono-xs text-cyan'));
     if (part.msgId != null) row.append(makeSpan(`msg #${part.msgId}`, 'mono-xs text-muted'));
     row.append(makeSpan(statusMeta.text, statusMeta.cls));
-    if (part.status === 'error') {
+    if (part.status === 'error' && (!cb.canControl || cb.canControl(item))) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn-retry-part';
@@ -259,7 +260,7 @@ namespace TeleVaultUI {
     right.className = 'tr-right';
     const act = document.createElement('div');
     act.className = 'tr-actions';
-    act.append(
+    if (!cb.canControl || cb.canControl(item)) act.append(
       item.manualPaused
         ? buildIconBtn('Retomar transferência', Icons.play('ico-15'), () => cb.onTogglePause(item, false))
         : buildIconBtn('Pausar transferência', Icons.pause(), () => cb.onTogglePause(item, true)),
