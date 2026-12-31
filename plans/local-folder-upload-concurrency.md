@@ -288,18 +288,61 @@ Executar os testes antes da implementação e verificar que falham pelo motivo c
 - `npm run check` passou; `npm run qa` passou depois de gerar os artefatos de visual/tokens/paridade ausentes (22/22 critérios).
 - A suíte completa registrou 1 falha intermitente fora do escopo (`cfapi-periodic-scan.test.js`); o teste isolado passou na repetição. Reexecutar a suíte completa na validação final.
 
+### Fase 2 — scheduler global (implementada)
+
+- Orçamento global FIFO compartilhado pela instância do manager; a reserva é contabilizada antes de iniciar `remote.uploadFile()`.
+- O limite é obtido dinamicamente de `transfersSimultaneas` e normalizado com `clampTransfers()`.
+- Waiters carregam `AbortSignal`, são removidos da fila ao cancelar e não liberam slots de operações já em voo.
+- Mudanças de configuração notificam o scheduler e os batches ativos; crescimento e redução do limite são cobertos por testes.
+
+### Fase 3 — despacho concorrente (implementada)
+
+- `_uploadLocalChanges()` seleciona apenas arquivos alterados e retries elegíveis, então alimenta workers limitados ao teto atual.
+- Falha fatal cancela novos despachos daquele batch, drena uploads já iniciados e propaga o primeiro erro; outras raízes não são canceladas.
+- Arquivos bloqueados mantêm retry individual e não interrompem arquivos saudáveis.
+- Journal continua sendo atualizado por arquivo após sucesso confirmado e salvo após a drenagem do batch.
+- Pausa, stop e remoção cancelam waiters; remoção aguarda uploads ativos antes de apagar o prefixo remoto.
+- Logs agregados registram quantidade, despachados, limite, ativos, fila, duração e resultado, sem caminhos ou conteúdo local.
+
+### Fase 4 — integração dos caminhos (implementada)
+
+- `createLocalSyncManager()` injeta `clampTransfers(engine.config.transfersSimultaneas)`.
+- `OptionsManager.onTransfersChange` notifica o manager para expandir/reduzir workers em batches ativos.
+- Teste de integração cria raízes personalizadas pelo IPC `handleAddLocalRoot` e comprova uploads simultâneos no mesmo manager; as raízes fora do SyncRoot também passam pelo mesmo `LocalRootStore`/manager.
+
+### Fase 5 — integridade e regressões (concluída; gates aprovados)
+
+- Cobertura focada inclui sucesso concorrente, journal, falha com drenagem, retry EBUSY, limite dinâmico, FIFO, pause, stop, remoção e isolamento entre raízes.
+- Os testes existentes de backup/mirror e proteção de caminhos permanecem na suíte completa.
+- A suíte completa passou na validação final: 2.218 testes, 2.212 aprovados, 6 ignorados, 0 falhas. Uma execução anterior apresentou falha isolada/intermitente em `cfapi-periodic-scan.test.js`; repetição focada passou.
+
+### Fase 6 — benchmark e observabilidade (implementada)
+
+Benchmark sintético determinístico (`npm run bench:local-sync`), com 25 ms por upload, 12 arquivos por raiz:
+
+| Raízes | Arquivos | Limite | Pico ativo | Duração | Speedup |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 12 | 1 | 1 | 383,0 ms | 1,00x |
+| 1 | 12 | 2 | 2 | 190,1 ms | 2,01x |
+| 1 | 12 | 4 | 4 | 94,4 ms | 4,06x |
+| 3 | 36 | 1 | 1 | 1.148,6 ms | 1,00x |
+| 3 | 36 | 2 | 2 | 570,2 ms | 2,01x |
+| 3 | 36 | 4 | 4 | 284,7 ms | 4,03x |
+
+O pico nunca excedeu o limite global e o throughput ficou próximo do ganho linear esperado. O benchmark usa fakes e mede concorrência do subsistema de arquivos, não transporte/chunks MTProto.
+
 ## 9. Registro de execução
 
 | Item | Estado |
 |---|---|
-| Ponto de serialização em `_uploadLocalChanges()` | Identificado; correção experimental preservada para validação |
-| Necessidade de orçamento global entre raízes | Identificada |
-| Fonte de configuração `transfersSimultaneas` | Existente |
-| Ligação exata de ambos os fluxos reportados | Em validação na Fase 0 |
-| Testes de regressão | Dois testes experimentais presentes; ampliação TDD pendente |
-| Scheduler global | Implementação experimental presente; revisão de cancelamento/justiça pendente |
-| Integração dos dois caminhos | Pendente |
-| Validação completa | Pendente |
-| Commit/PR | Pendente |
+| Ponto de serialização em `_uploadLocalChanges()` | Corrigido e coberto por regressão |
+| Necessidade de orçamento global entre raízes | Implementada com fila FIFO |
+| Fonte de configuração `transfersSimultaneas` | Injetada e normalizada com `clampTransfers()` |
+| Ligação exata de ambos os fluxos reportados | Confirmada: ambos usam `LocalFolderSyncManager` |
+| Testes de regressão | 14 testes focados; cenários de limite, falha, IPC e ciclo de vida cobertos |
+| Scheduler global | Implementado; cancelamento e justiça cobertos |
+| Integração dos dois caminhos | Coberta por teste IPC e manager |
+| Validação completa | `npm run check`, `npm test`, `npm run qa` (22/22) e `git diff --check` aprovados |
+| Commit/PR | Commits de fases em andamento; push/PR pendentes |
 
-**Nota de segurança operacional:** o trabalho anterior encontrou uma árvore de trabalho isolada e dependências locais inconsistentes (Node/Electron/TypeScript). Antes de retomar a implementação, verificar novamente o estado do repositório e das worktrees; não reutilizar nem descartar alterações não verificadas. O bloqueio de dependências deve ser resolvido ou reproduzido em ambiente limpo antes de atribuir falhas de validação ao código da correção.
+**Nota de segurança operacional:** alterações anteriores da worktree foram preservadas e revisadas; nenhum arquivo da árvore principal ou de outras worktrees foi modificado.
