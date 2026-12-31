@@ -83,11 +83,14 @@ O teste usa o pipeline real de recepção/criptografia e dispatcher com transpor
 
 **Baseline local antes de integrar develop:**
 - `npm run check`: PASS.
-- `npm test`: 2.071 aprovados, 3 ignorados e 2 falhas de orçamento de desempenho:
+- Testes focados de scheduler/BotPool/PUT/checkpoint/tuning: **82/82 PASS**.
+- `npm test` com concorrência 4: 2.071 aprovados, 3 ignorados e 2 falhas de orçamento de desempenho sob carga concorrente:
   1. `cfapi-headless-perf.test.js`: 13k dry-run em 2.378,7 ms excedeu o limite de escala calculado a partir de 1k (18,3 ms).
   2. `cli-qa-upload.test.js`: upload sintético >2 GiB levou 191.200 ms, acima do orçamento de 180.000 ms.
-- As falhas ocorreram sem alterações funcionais nesta execução; não foram corrigidos nem enfraquecidos os testes. Precisam ser reavaliadas isoladamente e em condições controladas antes de declarar os gates verdes.
-- A suíte completa, portanto, **não está verde** e a PR não pode ser integrada ainda.
+- Os dois testes de orçamento passaram isoladamente: CFAPI 1/1 em 421,6 ms; upload sintético >2 GiB 1/1 em 20.769 ms.
+- Suíte integral serial: 2.072 aprovados, 3 ignorados e 1 falha em `p0-put-active-send-progress.test.js` por idle timeout de 1 s. O mesmo teste passou **5/5 execuções isoladas** imediatamente depois; não alterar o teste nem ampliar o timeout para mascarar o resultado.
+- `npm run qa` não existe no monorepo (retornou `Missing script`). Usar os scripts disponíveis: `npm run check`, `npm run compile`, `npm test` e benchmark dedicado.
+- A suíte completa não está 100% verde localmente; não integrar até a reconciliação, repetição dos gates e CI demonstrarem ausência de regressões.
 
-**Próxima etapa:** diagnosticar os dois testes de desempenho sem relaxar critérios, executar os testes focados do scheduler/BotPool/PUT/checkpoint e reconciliar os sete conflitos preservando as alterações posteriores de develop. Depois repetir check, suíte completa, QA e benchmark; publicar atualização da PR e aguardar CI verde antes de qualquer merge.
+**Próxima etapa:** integrar a base atual de develop em operação reversível, reconciliar os sete conflitos preservando as alterações posteriores, executar `npm run check`, `npm run compile`, os testes focados e a suíte integral. Investigar a flutuação do teste de progresso sem enfraquecê-lo. Publicar atualização da PR e aguardar CI verde antes de qualquer merge.
 
