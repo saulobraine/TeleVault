@@ -20,7 +20,7 @@ import {
   type CancellationCheck,
 } from '../cancel';
 
-export type BotTgClient = Pick<TgClient, 'disconnect' | 'getSender' | 'sendFile' | 'invoke'> & {
+export type BotTgClient = Pick<TgClient, 'disconnect' | 'getSender' | 'sendFile' | 'invoke' | 'invokeWithSender' | 'getMessages'> & {
   session?: { dcId?: number; save?: () => string };
   getInputEntity?: (entity: unknown) => Promise<unknown>;
   uploadFile: (opts: Record<string, unknown>) => Promise<unknown>;
@@ -98,6 +98,8 @@ function adaptBotClient(raw: TelegramClient): BotTgClient {
     disconnect: () => raw.disconnect(),
     getInputEntity: (e: unknown) => raw.getInputEntity(e as never),
     invoke: (req: unknown) => raw.invoke(req as Parameters<TelegramClient['invoke']>[0]),
+    invokeWithSender: (req: unknown, sender: unknown) => raw.invokeWithSender(req as Parameters<TelegramClient['invokeWithSender']>[0], sender as Parameters<TelegramClient['invokeWithSender']>[1]),
+    getMessages: async (peer: unknown, opts: Record<string, unknown>) => (await raw.getMessages(peer as never, opts as never)).map(toTgMessage),
     sendFile: async (peer: unknown, opts: Record<string, unknown>) => {
       const randomId = opts.randomId;
       if (typeof randomId === 'string') {
@@ -244,6 +246,7 @@ export class BotSessionManager {
     primaryPeer: unknown,
     isCancelled?: CancellationCheck,
     timeoutMs?: number,
+    requireOwnPeer = false,
   ): Promise<unknown> {
     if (!primaryPeer) return primaryPeer;
     const key = peerCacheKey(primaryPeer);
@@ -304,6 +307,7 @@ export class BotSessionManager {
         this._rethrowIfInterrupted(err, isCancelled);
       }
     }
+    if (requireOwnPeer) throw Object.assign(new Error('CHANNEL_PRIVATE: bot não conseguiu resolver o canal com a própria sessão.'), { code: 'EBOTPEERUNRESOLVED' });
     return primaryPeer;
   }
 

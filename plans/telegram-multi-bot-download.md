@@ -1,6 +1,6 @@
-﻿# Plano: downloads multibot por chunks MTProto
+# Plano: downloads multibot por chunks MTProto
 
-**Status:** planejamento tÃ©cnico
+**Status:** implementacao concluida em codigo; QA automatizada aprovada. Validacao Telegram real pendente.
 **Escopo:** motor de leitura MTProto, distribuiÃ§Ã£o de chunks entre bots e integraÃ§Ã£o com o download WebDAV jÃ¡ consolidado.
 **Base de referÃªncia:** branch `fix/download-transfer-ui` (commit `4ac0192`).
 **Arquitetura relacionada:** implementaÃ§Ã£o de upload multibot em `.worktrees/multi-bot-part-upload` (branch `feat/multi-bot-part-upload`), ainda com alteraÃ§Ãµes nÃ£o commitadas na inspeÃ§Ã£o inicial de 31/12/2026.
@@ -266,3 +266,51 @@ A funcionalidade sÃ³ serÃ¡ considerada concluÃ­da quando:
 - Alterar semÃ¢ntica de indexaÃ§Ã£o ou publicaÃ§Ã£o no Telegram.
 - Reescrever o sistema de cache sem evidÃªncia de necessidade.
 - Exibir cada chunk/bot como transferÃªncia independente na interface.
+
+## 14. Registro da implementação — 31/12/2026
+
+### Implementado
+
+- O adaptador de sessão de bot agora expõe `getMessages` e `invokeWithSender`, permitindo resolver metadados e executar GetFile/CDN pela sessão que recebeu o lease.
+- `_getChunk()` passou a reservar o slot do limitador global antes de adquirir o bot. Cada chunk seleciona um owner independente por least-busy/round-robin e executa a leitura integral (metadados, GetFile e CDN) na sessão desse owner.
+- Para canais, a mensagem e o `fileReference` são obtidos pela própria sessão do bot. O caminho de download exige peer resolvido com identidade do bot; não reutiliza silenciosamente o accessHash da conta principal. A API de resolução mantém o fallback anterior para consumidores de upload.
+- Bots sem acesso ao canal ou com sessão inválida são desabilitados para a rotação de leitura; a conta principal permanece como fallback.
+- FLOOD_WAIT de bot aplica cooldown ao owner correspondente e o chunk pode ser retomado por outro owner. Falhas transitórias de transporte tentam recuperar a sessão do bot.
+- CDN, descriptografia AES-CTR e fallback GetFile sem CDN agora usam o client do owner do chunk.
+- `BotPool.acquireEntry()` aceita limite de in-flight por owner e aguarda slot disponível, mantendo a semântica anterior quando o limite não é informado. A aquisição respeita a capacidade também no fallback para a conta principal.
+- O limitador global de downloads cobre metadados + GetFile + CDN, evitando que filas de arquivos adquiram leases antecipadamente e excedam o orçamento de leitura.
+- `ChunkRateLimiter` aceita alteração dinâmica de concorrência sem interromper chunks ativos; o engine propaga `readParallelism` e mantém o limite agregado de banda.
+- Novo tuning `downloadChunksPerBot` (padrão 2, faixa 1–16), persistido junto aos demais tunings e exposto na seção Leitura das opções. O paralelismo global continua limitado por `readParallelism`.
+- A interface e o tracker WebDAV continuam consolidados por arquivo; não foi introduzido tracker por bot ou chunk.
+
+### Testes adicionados
+
+- `download-multibot.test.js`: distribuição de chunks de um mesmo arquivo entre sessões distintas; integração por `readRange()` com ordem dos buffers; fallback quando bot não tem acesso; isolamento de FLOOD_WAIT; capacidade máxima por bot.
+- `chunk-rate-limiter-cancel.test.js`: atualização dinâmica do orçamento global sem interromper operações em andamento.
+- `options-view-tuning.test.js`: espelho do novo tuning, default e faixa HTML.
+
+### Validação executada nesta etapa
+
+- `npm run check`: aprovado.
+- `npm run compile`: aprovado.
+- Testes direcionados de downloads multibot, BotSessionManager/BotPool, tuning e ChunkRateLimiter: 31 aprovados, 0 falhas.
+
+### Limitação de validação externa
+
+A prova de distribuição entre sessões foi executada com clients MTProto simulados, incluindo sessões independentes, peer próprio, GetFile concorrente e erros de acesso/FLOOD_WAIT. Não foi executado teste com bots reais e canal de produção nesta sessão; essa validação depende de tokens e de bots efetivamente administradores do canal de armazenamento. A implementação falha de forma conservadora para bot sem acesso e mantém fallback pela conta principal.
+
+A validação completa da suíte e QA do repositório ainda deve ser registrada antes do encerramento.
+## 15. Validacao final - 31/12/2026
+
+- npm run check: PASS.
+- npm run compile: PASS.
+- npm run qa: PASS, 22/22 criterios; 424 casos de prototipos, 0 erros e 0 alertas; 17/17 capturas; 38/38 regioes; 252/252 tokens.
+- npm test: PASS, 2061 aprovados, 0 falhas, 3 ignorados (2064 no total).
+- Testes direcionados: distribuicao concorrente por sessoes diferentes; readRange com ordem dos bytes; CDN usando a sessao proprietaria; single-flight de chunks sobrepostos; fallback de acesso; FLOOD_WAIT isolado; slots por bot; tuning e limite global dinamico.
+- git diff --check: PASS.
+
+### Limite externo remanescente
+
+A suite comprova o contrato de transporte com clients MTProto independentes simulados, mas nao executa uma transferencia contra um canal Telegram de producao. Essa verificacao requer tokens de bots ativos e permissao de leitura no canal real. Sem essas credenciais/ambiente, nao e correto afirmar ganho de throughput real de rede. Em runtime, bots sem acesso sao desabilitados e a conta principal permanece como fallback.
+
+**Resultado:** implementacao e gates automatizados concluidos. Validacao de rede real e benchmark com contas Telegram ativas ficam como verificacao operacional externa, sem bloquear o caminho single-account.

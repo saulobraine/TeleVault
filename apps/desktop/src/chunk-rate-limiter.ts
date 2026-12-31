@@ -47,7 +47,7 @@ export interface ChunkRateLimiterStats {
 }
 
 export class ChunkRateLimiter {
-  private readonly _maxConcurrency: number;
+  private _maxConcurrency: number;
   private readonly _minIntervalMs: number;
   private readonly _maxIntervalMs: number;
   private readonly _floodIntervalMs: number;
@@ -104,6 +104,14 @@ export class ChunkRateLimiter {
 
   setByteLimitKibPerSec(limitKibPerSec: number): void {
     this._byteBucket?.setLimitKibPerSec(limitKibPerSec);
+  }
+
+  /** Updates the global concurrency budget without interrupting active chunks. */
+  setMaxConcurrency(maxConcurrency: number): void {
+    const value = Number(maxConcurrency);
+    if (!Number.isFinite(value)) return;
+    this._maxConcurrency = Math.max(1, Math.min(100, Math.floor(value)));
+    while (this._active < this._limitNow() && this._waiters.length > 0) this._wakeNext();
   }
 
   get currentConcurrency(): number {
