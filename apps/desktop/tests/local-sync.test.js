@@ -710,6 +710,147 @@ test('manager retries a locked file without blocking healthy files in the same b
   await manager.stop();
 });
 
+test('manager reduces active batch dispatch when the transfer limit decreases', async () => {
+  const { store } = createStore();
+  const root = store.add({ localPath: 'D:\\DynamicDown', mode: 'backup' });
+  const files = Object.fromEntries(Array.from({ length: 5 }, (_unused, index) => [
+    'D:\\DynamicDown\\' + index + '.txt', { size: index + 1, mtimeMs: 1000 },
+  ]));
+  const fakeFs = createFakeFs(['D:\\DynamicDown'], files);
+  const remote = createFakeRemote([]);
+  const releases = Array.from({ length: 5 }, () => {
+    let resolve;
+    const promise = new Promise((done) => { resolve = done; });
+    return { promise, resolve };
+  });
+  let active = 0;
+  let maximumActive = 0;
+  const started = [];
+  remote.uploadFile = async (remotePath, localPath, size, mtimeMs) => {
+    const index = Number(localPath.split('\\').pop().replace('.txt', ''));
+    active++;
+    maximumActive = Math.max(maximumActive, active);
+    started.push(localPath);
+    await releases[index].promise;
+    active--;
+    remote.uploads.push({ remotePath, localPath, size, mtimeMs });
+  };
+  let limit = 3;
+  const manager = new LocalFolderSyncManager({
+    store, remote, dataDir: 'C:\\data', getProtectedRoots: () => ['C:\\data'],
+    fsAdapter: fakeFs, watchFactory: () => ({ close() {} }), getMaxConcurrent: () => limit,
+  });
+
+  const syncing = manager.syncRoot(root.id);
+  const deadline = Date.now() + 1000;
+  while (started.length < 3 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(started.length, 3);
+  limit = 1;
+  manager.notifyConcurrencyChange();
+  releases[0].resolve();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(started.length, 3, 'lowering the ceiling must not dispatch while an existing upload occupies the new budget');
+  releases[1].resolve();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(started.length, 3);
+  releases[2].resolve();
+  const fourthDeadline = Date.now() + 1000;
+  while (started.length < 4 && Date.now() < fourthDeadline) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(started.length, 4);
+  assert.equal(active, 1);
+  releases[3].resolve();
+  const fifthDeadline = Date.now() + 1000;
+  while (started.length < 5 && Date.now() < fifthDeadline) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(started.length, 5);
+  assert.equal(active, 1);
+  releases[4].resolve();
+  await syncing;
+  assert.equal(remote.uploads.length, 5);
+  assert.equal(maximumActive, 3, 'only uploads already in flight may remain above the reduced ceiling');
+});
+
+test('manager removal cancels queued uploads without releasing active upload slots early', async () => {
+  const { store } = createStore();
+  const root = store.add({ localPath: 'D:\\Removing', mode: 'backup' });
+  const files = Object.fromEntries(Array.from({ length: 4 }, (_unused, index) => [
+    'D:\\Removing\\' + index + '.txt', { size: index + 1, mtimeMs: 1000 },
+  ]));
+  const fakeFs = createFakeFs(['D:\\Removing', 'C:\\data\\local-sync'], files);
+  const remote = createFakeRemote([]);
+  const started = [];
+  let active = 0;
+  let releaseUploads;
+  const gate = new Promise((resolve) => { releaseUploads = resolve; });
+  remote.uploadFile = async (remotePath, localPath, size, mtimeMs) => {
+    active++;
+    started.push(localPath);
+    await gate;
+    active--;
+    remote.uploads.push({ remotePath, localPath, size, mtimeMs });
+  };
+  remote.deletePrefix = async () => {
+    assert.equal(active, 0, 'remote prefix deletion must wait for active uploads to drain');
+    return true;
+  };
+  const manager = new LocalFolderSyncManager({
+    store, remote, dataDir: 'C:\\data', getProtectedRoots: () => ['C:\\data'],
+    fsAdapter: fakeFs, watchFactory: () => ({ close() {} }), getMaxConcurrent: () => 2,
+  });
+
+  manager.start();
+  const syncing = manager.syncRoot(root.id);
+  const deadline = Date.now() + 1000;
+  while (started.length < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(started.length, 2);
+  const removing = manager.removeRoot({ id: root.id, deleteRemote: true });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(started.length, 2, 'removal must wait for active uploads without dispatching queued files');
+  releaseUploads();
+  const [, removed] = await Promise.all([syncing, removing]);
+  assert.equal(removed.deletedRemote, true);
+  assert.equal(started.length, 2);
+  assert.equal(store.list().length, 0);
+});
+
+test('IPC-added custom local roots use the shared concurrent upload manager', async () => {
+  const { store } = createStore();
+  const fakeFs = createFakeFs(['D:\\IpcCustom', 'E:\\IpcExternal'], {
+    'D:\\IpcCustom\\one.txt': { size: 5, mtimeMs: 1000 },
+    'D:\\IpcCustom\\two.txt': { size: 6, mtimeMs: 1000 },
+    'E:\\IpcExternal\\three.txt': { size: 7, mtimeMs: 1000 },
+  });
+  const remote = createFakeRemote([]);
+  let active = 0;
+  let maximumActive = 0;
+  const started = [];
+  let releaseUploads;
+  const gate = new Promise((resolve) => { releaseUploads = resolve; });
+  remote.uploadFile = async (remotePath, localPath, size, mtimeMs) => {
+    active++;
+    maximumActive = Math.max(maximumActive, active);
+    started.push(localPath);
+    await gate;
+    active--;
+    remote.uploads.push({ remotePath, localPath, size, mtimeMs });
+  };
+  const manager = new LocalFolderSyncManager({
+    store, remote, dataDir: 'C:\\data', getProtectedRoots: () => ['C:\\data'],
+    fsAdapter: fakeFs, watchFactory: () => ({ close() {} }), getMaxConcurrent: () => 2,
+  });
+  const context = { engine: { localSync: manager } };
+  const customRoot = await handleAddLocalRoot(context, { localPath: 'D:\\IpcCustom', mode: 'backup' });
+  const externalRoot = await handleAddLocalRoot(context, { localPath: 'E:\\IpcExternal', mode: 'backup' });
+
+  const syncing = Promise.all([manager.syncRoot(customRoot.id), manager.syncRoot(externalRoot.id)]);
+  const deadline = Date.now() + 1000;
+  while (started.length < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(started.length, 2, 'IPC-added custom roots must dispatch concurrently');
+  assert.equal(maximumActive, 2);
+  releaseUploads();
+  await syncing;
+  assert.equal(remote.uploads.length, 3);
+});
+
 test('manager mirror mode propagates single delete and downloads newer remote file', async () => {
   const { store } = createStore();
   const root = store.add({ localPath: 'D:\\Mirror', mode: 'mirror' });
