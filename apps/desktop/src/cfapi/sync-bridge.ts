@@ -83,10 +83,43 @@ export interface SyncBridgeConfig {
   toCfInSyncState(state: SyncState): number;
   log: (...args: unknown[]) => void;
   now?: () => number;
+  /** Called when DriveServer answers 503 with Retry-After (ms). */
+  onServiceUnavailable?: (retryAfterMs: number) => void;
+  /** Called when DriveServer reports an active upload lock (EUPLOADINPROGRESS). */
+  onUploadInProgress?: (path: string) => void;
   /** Present in production: stops a file already in the index from being re-sent. */
   localIndex?: LocalIndexLookup;
   /** Present in production: persists the uploaded baseline into the sync journal. */
   uploadBaseline?: UploadBaselineSink;
+  /** Circuit-breaker ceiling for delete events inside `deleteWindowMs`. */
+  maxDeletesPerWindow?: number;
+  /** Sliding window length (ms) for delete circuit-breaker. */
+  deleteWindowMs?: number;
+  /** Cooldown latch duration (ms) after the delete circuit-breaker trips. */
+  deleteBreakerCooldownMs?: number;
+}
+
+function normalizePathKey(targetPath: string): string {
+  const normalized = targetPath.replace(/\\/g, '/');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+export function isServiceUnavailableError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as { code?: unknown; httpStatus?: unknown };
+  return candidate.code === 'ESERVICEUNAVAILABLE' || candidate.httpStatus === 503;
+}
+
+export function readRetryAfterMs(error: unknown, fallbackMs = 1000): number {
+  if (!error || typeof error !== 'object') return fallbackMs;
+  const value = Number((error as { retryAfterMs?: unknown }).retryAfterMs);
+  if (!Number.isFinite(value) || value <= 0) return fallbackMs;
+  return Math.round(value);
+}
+
+export function isUploadInProgressError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  return (error as { code?: unknown }).code === 'EUPLOADINPROGRESS';
 }
 
 /**
@@ -134,6 +167,9 @@ const SKIP_CACHE_MAX_ENTRIES = 2_000;
 const SKIP_LOG_WINDOW_MS = 5 * 60_000;
 /** Hard cap on per-path sequence tracking to prevent unbounded growth in long sessions. */
 export const PATH_SEQ_MAX_ENTRIES = 10_000;
+export const DEFAULT_MAX_DELETES_PER_WINDOW = 50;
+export const DEFAULT_DELETE_WINDOW_MS = 30_000;
+export const DEFAULT_DELETE_BREAKER_COOLDOWN_MS = 5 * 60_000;
 
 interface CachedFingerprintSkip {
   readonly size: number;
@@ -166,16 +202,36 @@ export class CfApiSyncBridge {
   private _seq = 0;
   private readonly _pathSeq = new Map<string, number>();
   private readonly _pendingOps = new Map<string, PendingOp>();
+  private readonly _inFlightUploads = new Map<string, Promise<SyncState>>();
+  private readonly _dirtyWhileInFlight = new Map<string, LocalEvent>();
   private readonly _indexVersionConflicts = new Set<string>();
   private readonly _skipCache = new Map<string, CachedFingerprintSkip>();
+  private readonly _deleteTimestamps: number[] = [];
+  private readonly _maxDeletesPerWindow: number;
+  private readonly _deleteWindowMs: number;
+  private readonly _deleteBreakerCooldownMs: number;
+  private _deleteBreakerUntil = 0;
 
   constructor(cfg: SyncBridgeConfig) {
     this._cfg = cfg;
     this._now = cfg.now ?? (() => Date.now());
+    this._maxDeletesPerWindow = Math.max(1, Math.floor(cfg.maxDeletesPerWindow ?? DEFAULT_MAX_DELETES_PER_WINDOW));
+    this._deleteWindowMs = Math.max(1, Math.floor(cfg.deleteWindowMs ?? DEFAULT_DELETE_WINDOW_MS));
+    this._deleteBreakerCooldownMs = Math.max(1, Math.floor(cfg.deleteBreakerCooldownMs ?? DEFAULT_DELETE_BREAKER_COOLDOWN_MS));
+  }
+
+  /** Explicitly resets a tripped delete circuit-breaker and clears its window. */
+  resetDeleteBreaker(): void {
+    this._deleteBreakerUntil = 0;
+    this._deleteTimestamps.length = 0;
   }
 
   hasPendingPath(path: string): boolean {
     return this._pendingOps.has(path);
+  }
+
+  hasInFlightUpload(path: string): boolean {
+    return this._inFlightUploads.has(normalizePathKey(path));
   }
 
   consumeIndexVersionConflict(path: string): boolean {
@@ -184,6 +240,27 @@ export class CfApiSyncBridge {
 
   async handle(event: LocalEvent): Promise<SyncState> {
     if (isExcludedPath(event.path)) return 'in-sync';
+    const isUploadEvent = event.kind === 'create' || event.kind === 'change';
+    const uploadKey = normalizePathKey(event.path);
+    if (isUploadEvent) {
+      const existing = this._inFlightUploads.get(uploadKey);
+      if (existing) {
+        // Record the latest event for replay after the active upload finishes,
+        // and advance the sequence so the older in-flight upload cannot write
+        // a false IN_SYNC over this newer edit. Return immediately instead of
+        // awaiting `existing` (which deadlocks callers awaiting the newer edit).
+        this._dirtyWhileInFlight.set(uploadKey, event);
+        const paths = touchedPaths(event);
+        const seq = ++this._seq;
+        for (const p of paths) {
+          this._pathSeq.delete(p);
+          this._pathSeq.set(p, seq);
+          this._indexVersionConflicts.delete(p);
+        }
+        this._prunePathSeq();
+        return 'not-in-sync';
+      }
+    }
     const paths = touchedPaths(event);
     const seq = ++this._seq;
     for (const p of paths) {
@@ -194,7 +271,20 @@ export class CfApiSyncBridge {
     this._prunePathSeq();
     if (event.kind === 'rename') return this._handleRename(event, paths, seq);
     if (event.kind === 'delete') return this._handleDelete(event, paths, seq);
-    return this._handleUpload(event, paths, seq);
+    const task = this._handleUpload(event, paths, seq);
+    this._inFlightUploads.set(uploadKey, task);
+    try {
+      return await task;
+    } finally {
+      if (this._inFlightUploads.get(uploadKey) === task) {
+        this._inFlightUploads.delete(uploadKey);
+      }
+      const followUp = this._dirtyWhileInFlight.get(uploadKey);
+      if (followUp && !this._inFlightUploads.has(uploadKey)) {
+        this._dirtyWhileInFlight.delete(uploadKey);
+        void this.handle(followUp);
+      }
+    }
   }
 
   private _prunePathSeq(): void {
@@ -396,8 +486,38 @@ export class CfApiSyncBridge {
     return action === 'noop' ? 'upload' : action;
   }
 
+  private _allowDelete(absPath: string, now: number): boolean {
+    if (now < this._deleteBreakerUntil) {
+      this._cfg.log(
+        `[WARN] CfApi sync: circuit-breaker de delete em cooldown (${this._deleteBreakerUntil - now}ms restantes), bloqueando delete:`,
+        absPath,
+      );
+      return false;
+    }
+    const cutoff = now - this._deleteWindowMs;
+    while (this._deleteTimestamps.length > 0 && this._deleteTimestamps[0] <= cutoff) {
+      this._deleteTimestamps.shift();
+    }
+    if (this._deleteTimestamps.length >= this._maxDeletesPerWindow) {
+      this._deleteBreakerUntil = now + this._deleteBreakerCooldownMs;
+      this._cfg.log(
+        `[WARN] CfApi sync: circuit-breaker de delete acionado (${this._deleteTimestamps.length}/${this._maxDeletesPerWindow} em ${this._deleteWindowMs}ms; cooldown ${this._deleteBreakerCooldownMs}ms), bloqueando delete:`,
+        absPath,
+      );
+      return false;
+    }
+    this._deleteTimestamps.push(now);
+    return true;
+  }
+
   private _handleDelete(event: LocalEvent, paths: string[], seq: number): Promise<SyncState> {
-    return this._run(event, paths, seq, event.at || this._now(), async () => {
+    if (this._isStale(paths, seq)) return Promise.resolve('not-in-sync');
+    const now = this._now();
+    if (!this._allowDelete(event.path, now)) {
+      return Promise.resolve('not-in-sync');
+    }
+    this._cfg.log('CfApi sync: processando delete:', event.path);
+    return this._run(event, paths, seq, event.at || now, async () => {
       await this._cfg.uploads.deleteFile(event.path);
       this._skipCache.delete(event.path);
       this._cfg.tracker.forget(event.path);
@@ -439,7 +559,9 @@ export class CfApiSyncBridge {
       startPath,
       at,
     };
-    const shouldWritePlaceholderState = event.isPlaceholder !== false;
+    // deleteCompleted runs after Windows removes the local entry, so its metadata
+    // handle no longer exists. Skip CFAPI state writes and continue the remote DELETE.
+    const shouldWritePlaceholderState = event.kind !== 'delete' && event.isPlaceholder !== false;
     try {
       if (this._isStale(paths, seq)) return 'not-in-sync';
       if (shouldWritePlaceholderState) await this._writePlaceholder(startPath, 'not-in-sync');
@@ -467,6 +589,14 @@ export class CfApiSyncBridge {
       this._pendingOps.delete(startPath);
       return 'in-sync';
     } catch (e) {
+      if (isUploadInProgressError(e)) {
+        if (!this._isStale(paths, seq)) {
+          this._cfg.tracker.mark(startPath, 'not-in-sync', this._now());
+          this._pendingOps.set(startPath, op);
+          this._cfg.onUploadInProgress?.(event.path);
+        }
+        return 'not-in-sync';
+      }
       const code = e && typeof e === 'object' && 'code' in e ? String((e as { code?: unknown }).code) : '';
       const httpStatus = e && typeof e === 'object' && 'httpStatus' in e ? String((e as { httpStatus?: unknown }).httpStatus) : '';
       const indexVersionConflict = event.expectedIndexVersion !== undefined && code === 'EINDEXVERSIONCONFLICT';
@@ -481,6 +611,9 @@ export class CfApiSyncBridge {
         } else {
           this._pendingOps.set(startPath, op);
         }
+      }
+      if (isServiceUnavailableError(e)) {
+        this._cfg.onServiceUnavailable?.(readRetryAfterMs(e));
       }
       return 'not-in-sync';
     }

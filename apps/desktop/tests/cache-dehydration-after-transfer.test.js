@@ -155,10 +155,12 @@ test('without a hook the reclaim is a silent no-op', async () => {
 test('upload and download both trigger the reclaim, and upload only when committed', () => {
   const root = path.join(__dirname, '..');
   const put = fs.readFileSync(path.join(root, 'src/webdav/put.ts'), 'utf8');
-  const download = fs.readFileSync(path.join(root, 'src/webdav/download.ts'), 'utf8');
+  const download = fs.readFileSync(path.join(root, 'src/webdav/download-transfer.ts'), 'utf8');
+  const downloadEntry = fs.readFileSync(path.join(root, 'src/webdav/download.ts'), 'utf8');
   const runtime = fs.readFileSync(path.join(root, 'src/main/cfapi-runtime.ts'), 'utf8');
   assert.match(put, /requestCacheReclaim\?\.\('upload'\)/, 'uploads ask for a reclaim');
   assert.match(download, /requestCacheReclaim\?\.\('download'\)/, 'downloads ask for a reclaim');
+  assert.match(downloadEntry, /downloadTransferRegistry/, 'GET requests use the logical download registry');
   assert.match(put, /if \(indexCommitted\)/, 'only a committed upload counts its original in the budget');
   assert.match(runtime, /setCacheReclaimHook/, 'the runtime wires the hook to the evictor');
 });

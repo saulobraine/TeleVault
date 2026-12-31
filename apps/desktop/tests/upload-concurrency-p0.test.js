@@ -44,7 +44,7 @@ async function waitFor(predicate, label, ms = 5000) {
 function makeServer(t, maxUploads, gate) {
   return (async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'tv-p0cap-'));
-    t.after(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+    t.after(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
     const idx = new IndexStore(path.join(dir, 'indice.json'));
     idx.load();
     let current = 0; let peak = 0; let nextMsgId = 1;
@@ -104,7 +104,7 @@ test('P0 QA (a): limite=3, 50 PUTs — pico <=3 sempre', async (t) => {
 test('P0 QA (b): limite=1 serializa FIFO sem vazamento', async (t) => {
   const order = [];
   const dir = await mkdtemp(path.join(tmpdir(), 'tv-p0fifo-'));
-  t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
   const idx = new IndexStore(path.join(dir, 'indice.json')); idx.load();
   let seq = 0;
   const storage = {
@@ -236,24 +236,25 @@ test('P0 leak: cancel do waiter enfileirado nao vaza tracker recvAt em server.ac
 
 test('P0 Vektor (i): falha intercalada de storage libera slot; retry adquire slot novo sem double-release', async (t) => {
   let calls = 0; let peak = 0; let current = 0; let failNextForOdd = true;
-  let batch2Gate = null;
+  let retryBatchArrivals = 0;
+  let releaseRetryBatch;
+  let retryBatchGate = null;
   const dir = await mkdtemp(path.join(tmpdir(), 'tv-p0fail-'));
-  t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
   const idx = new IndexStore(path.join(dir, 'indice.json')); idx.load();
   let msg = 100;
   const storage = {
     async uploadFile() {
       const n = ++calls;
       current++; if (current > peak) peak = current;
-      try {
-        if (batch2Gate) {
-          await batch2Gate;
-        } else {
-          await new Promise((r) => setTimeout(r, 10));
-        }
-      } finally {
-        current--;
+      if (retryBatchGate) {
+        retryBatchArrivals++;
+        if (retryBatchArrivals === 2) releaseRetryBatch();
+        await retryBatchGate;
+      } else {
+        await new Promise((r) => setTimeout(r, 10));
       }
+      current--;
       if (failNextForOdd && n % 2 === 1) throw new Error(`falha simulada ${n}`);
       return { msgId: ++msg, size: 4 };
     },
@@ -275,17 +276,14 @@ test('P0 Vektor (i): falha intercalada de storage libera slot; retry adquire slo
   assert.equal(srv.active.size, 0, 'trackers limpos apos falhas');
   // Lote novo apos drenar: slot estava livre de verdade (sem vazamento).
   failNextForOdd = false; peak = 0;
-  let releaseBatch2;
-  batch2Gate = new Promise((r) => { releaseBatch2 = r; });
-  const batch2Promise = Promise.all([0, 1, 2, 3].map((i) =>
+  // Mantem os dois primeiros retries em voo ate ambos adquirirem um slot.
+  // Isso torna deterministica a prova de saturacao em runners rapidos.
+  retryBatchGate = new Promise((resolve) => { releaseRetryBatch = resolve; });
+  const codes2Promise = Promise.all([0, 1, 2, 3].map((i) =>
     putRequest(port, 'tok', `/retry-${i}.bin`, Buffer.from(`r${i}`))));
-  try {
-    await waitFor(() => current === 2, 'lote novo satura os 2 slots');
-    assert.equal(peak, 2, 'lote novo satura o limite sem exceder');
-  } finally {
-    releaseBatch2();
-  }
-  const codes2 = await batch2Promise;
+  await waitFor(() => retryBatchArrivals === 2, 'dois uploads do retry adquiriram slots');
+  releaseRetryBatch();
+  const codes2 = await codes2Promise;
   assert.ok(codes2.every((c) => c >= 200 && c < 300), 'retry/lote novo completa apos falhas');
   assert.equal(peak, 2, 'lote novo satura o limite sem exceder');
   const slot = await srv.uploads.acquire();
@@ -295,7 +293,7 @@ test('P0 Vektor (i): falha intercalada de storage libera slot; retry adquire slo
 test('P0 Vektor (ii): limite=1 ordem de inicio == ordem de submissao e pico==1 explicito', async (t) => {
   const startOrder = [];
   const dir = await mkdtemp(path.join(tmpdir(), 'tv-p0fifo2-'));
-  t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
   const idx = new IndexStore(path.join(dir, 'indice.json')); idx.load();
   let current = 0; let peak = 0; let seq = 0;
   const storage = {
@@ -335,7 +333,7 @@ test('P0 redesenho: limite=2 cripto<=4, apos cifra so 2 enviando e resto pausado
   let releaseSend;
   let sendGateCount = 0;
   const dir = await mkdtemp(path.join(tmpdir(), 'tv-p0redesign-'));
-  t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
   const idx = new IndexStore(path.join(dir, 'indice.json')); idx.load();
   let currentSend = 0; let peakSend = 0; let msg = 1;
   const sendGate = new Promise((r) => { releaseSend = r; });
@@ -415,7 +413,7 @@ test('P0 redesenho: subir limite acorda pausados; baixar so pausa novos', async 
 
 test('P0 cenario C: cancel ENQUANTO PAUSADO pos-cripto remove waiter, untrack 1x, envio nunca inicia', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tv-p0c-'));
-  t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
   const idx = new IndexStore(path.join(dir, 'indice.json')); idx.load();
   let sendGateResolve; const sendGate = new Promise((r) => { sendGateResolve = r; });
   let uploadStarts = 0; let msg = 1;
@@ -485,7 +483,7 @@ test('P0 cenario C: cancel ENQUANTO PAUSADO pos-cripto remove waiter, untrack 1x
 
 test('P0 Onyx C1: abort truncado durante a cifra assenta o PUT (untrack 1x, cripto 0, active vazio)', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tv-p0c1-'));
-  t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
   const idx = new IndexStore(path.join(dir, 'indice.json')); idx.load();
   const storage = {
     async uploadFile() { return { msgId: 1, size: 4 }; },
@@ -520,7 +518,7 @@ test('Boreal window: queued=true ate channelFor resolver (prep segue Na fila)', 
   let resolveChannel;
   const channelGate = new Promise((r) => { resolveChannel = r; });
   const dir = await mkdtemp(path.join(tmpdir(), 'tv-boreal-'));
-  t.after(async () => { await rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
   const idx = new IndexStore(path.join(dir, 'indice.json')); idx.load();
   const storage = {
     async uploadFile() { return { msgId: 42, size: 4 }; },

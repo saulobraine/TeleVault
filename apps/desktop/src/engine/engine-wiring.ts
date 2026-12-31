@@ -92,6 +92,7 @@ function applyTuningToTelegram(tg: Engine['tg'], tuning: Tuning): void {
   tg._uploadByteBucket?.setLimitKibPerSec(tuning.uploadLimitKibPerSec);
   tg._mediaPool?.setUploadLimitKibPerSec?.(tuning.uploadLimitKibPerSec);
   tg._downloadLimiter?.setByteLimitKibPerSec?.(tuning.downloadLimitKibPerSec);
+  tg._downloadLimiter?.setMaxConcurrency?.(tuning.readParallelism);
 }
 
 /** Builds the runtime options manager bound to an Engine. */

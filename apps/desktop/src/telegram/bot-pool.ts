@@ -6,7 +6,7 @@ import { MediaDcConnectionPool } from './media-dc-pool';
 import type { PoolLane, SenderProvider } from './media-dc-pool';
 import type { TgClient, TgSender } from './protocol';
 import type { BotSessionManager, BotTgClient } from './bot-sessions';
-import { isRecoverableWaitError, raceCancel, type CancellationCheck } from '../cancel';
+import { isRecoverableWaitError, raceCancel, sleepCancelable, type CancellationCheck } from '../cancel';
 
 export interface BotPoolEntry {
   readonly id: string;
@@ -210,10 +210,27 @@ export class BotPool {
   }
 
   /** Acquires a worker entry, increments inFlight, and ensures bot session is ready. */
-  async acquireEntry(preferredId?: string, isCancelled?: CancellationCheck): Promise<BotPoolEntry> {
-    const selected = preferredId
-      ? this._entries.find((entry) => entry.id === preferredId)
-      : this.selectBot();
+  async acquireEntry(preferredId?: string, isCancelled?: CancellationCheck, maxInFlight = Number.POSITIVE_INFINITY): Promise<BotPoolEntry> {
+    const capacity = Number.isFinite(maxInFlight) ? Math.max(1, Math.floor(maxInFlight)) : Number.POSITIVE_INFINITY;
+    let selected: BotPoolEntry | undefined;
+    if (preferredId) {
+      selected = this._entries.find((entry) => entry.id === preferredId);
+      while (selected && selected.inFlight >= capacity) await sleepCancelable(25, isCancelled);
+    } else if (Number.isFinite(capacity)) {
+      while (!selected) {
+        const now = this._now();
+        const available = this._entries.filter((entry) => !entry.isDisabled && entry.rateLimitedUntil <= now && entry.inFlight < capacity);
+        if (available.length) {
+          const picked = pickLeastBusyRoundRobin(this._entries, new Set(available), this._rrCursor);
+          selected = picked.entry;
+          this._rrCursor = picked.nextCursor;
+          break;
+        }
+        await sleepCancelable(25, isCancelled);
+      }
+    } else {
+      selected = this.selectBot();
+    }
     if (!selected) {
       throw Object.assign(new Error(`Conta Telegram da publicação não está configurada: ${preferredId}`), { code: 'EUPLOADOWNERUNAVAILABLE' });
     }
@@ -237,6 +254,7 @@ export class BotPool {
       const msg = err instanceof Error ? err.message : String(err);
       this.disableBot(selected.id, msg);
       if (preferredId) throw err;
+      while (this._primary.inFlight >= capacity) await sleepCancelable(25, isCancelled);
       this._primary.inFlight += 1;
       return this._primary;
     }

@@ -724,6 +724,20 @@ test('listMissingMedia e Engine.verifyMissingSync identificam mídias novas e ig
   assert.equal(engineRes.totalFaltantes, 1);
   assert.equal(engineRes.totalBytes, 2500);
   assert.equal(engine.state().sync.faltantesSync.totalFaltantes, 1);
+
+  // A verificacao padrao precisa incluir a lista completa, sem truncar em 200 itens por conversa.
+  const manyMissingTg = {
+    async *scanMedia() {
+      for (let id = 1001; id <= 1235; id++) {
+        yield { msg: { id, date: 1700000000 + id }, info: { name: `missing-${id}.bin`, size: 10, mime: 'application/octet-stream' } };
+      }
+    },
+  };
+  const allMissing = await listMissingMedia(manyMissingTg, engine.index, [
+    { key: 'many', title: 'Arquivos pendentes', ref: refSelf, lastId: 0 },
+  ]);
+  assert.equal(allMissing.totalFaltantes, 235);
+  assert.equal(allMissing.itens.length, 235);
 });
 
 test('verifyIntegrity não gera falsos positivos para arquivos sincronizados em claro e valida cifrados', async (t) => {

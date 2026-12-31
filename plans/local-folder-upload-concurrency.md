@@ -357,14 +357,17 @@ O pico nunca excedeu o limite global e o throughput ficou próximo do ganho line
 
 ## 10. Consolidação direta em develop — 2026-12-31
 
-**Estado atual: candidata à integração, sem conflitos detectados.**
+**Estado atual: base atual de develop integrada localmente; nenhum conflito de código. Houve somente conflito documental add/add, resolvido preservando a versão mais completa do plano da branch.**
 
 - `origin/develop`: `eccb25cb89e3db1c8862ad1fc1c366b9d52b5ed7` (após PRs #274 e #270).
 - Branch: `fix/local-folder-sync-upload-concurrency`, HEAD `22268f3`; worktree limpa.
 - A branch contém 7 commits exclusivos em relação a `develop`; diff: 6 arquivos, 1.290 inserções e 19 remoções.
 - A PR #268 foi mergeada na branch-pai `feat/local-folder-drive-sync`, mas essa branch-pai foi integrada anteriormente pela PR #259. Portanto, as alterações posteriores da #268 ainda não estão em `develop`; é necessária uma nova PR diretamente para `develop`.
-- `git merge-tree --write-tree origin/develop HEAD`: árvore calculada sem conflitos.
-- `npm run check`: PASS.
-- `apps/desktop/tests/local-sync.test.js`: **39/39 PASS**.
+- `git merge-tree --write-tree origin/develop HEAD`: árvore calculada sem conflitos de código.
+- Merge local real com `origin/develop`: sem conflitos em código; houve apenas conflito add/add no plano, resolvido mantendo a versão da branch, que continha o plano-base e a atualização de integração.
+- `npm run check`: PASS após o merge.
+- `npm run compile`: PASS após o merge.
+- `apps/desktop/tests/local-sync.test.js`: **39/39 PASS** após o merge.
 - O plano anterior registra benchmark com teto global respeitado e ganho próximo do linear; repetir após integrar a base atual.
+- A suíte completa pós-merge será validada pelo CI da nova PR antes de qualquer merge em `develop`.
 - Próximas etapas: integrar `origin/develop` de forma reversível; executar `npm run check`, `npm run compile`, suíte completa e benchmark; revisar diffs; criar PR diretamente para `develop`; aguardar CI verde; mergear; validar os fluxos de sincronização local em `develop`; remover a worktree somente quando estiver limpa e todo o conteúdo estiver integrado.

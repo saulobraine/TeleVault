@@ -89,6 +89,24 @@ namespace TeleVaultUI {
       const items = this._pausableItems(state);
       const allPaused = this._isAllPaused(items);
       this._dom.setText('pauseAllLabel', allPaused ? 'Retomar tudo' : 'Pausar tudo');
+      const icon = document.getElementById('pauseAllIcon') as SVGSVGElement | null;
+      if (icon) {
+        icon.replaceChildren();
+        if (allPaused) {
+          const play = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          play.setAttribute('d', 'M8 5v14l11-7z');
+          icon.appendChild(play);
+        } else {
+          for (const x of [6, 14]) {
+            const bar = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+            bar.setAttribute('x', String(x));
+            bar.setAttribute('y', '4');
+            bar.setAttribute('width', '4');
+            bar.setAttribute('height', '16');
+            icon.appendChild(bar);
+          }
+        }
+      }
       btn.setAttribute('aria-pressed', String(allPaused));
       btn.disabled = items.length === 0;
     }
@@ -213,7 +231,9 @@ namespace TeleVaultUI {
       // aguardando-cripto / queued-PUTs are admitted queue, shown separately.
       const runningActive = active.filter((a) => a.type !== 'enviando' || !a.queued);
       this._dom.setText('nActiveTransfers', `${runningActive.length} ativa${runningActive.length === 1 ? '' : 's'}`);
-      const pending = Math.max(0, Number(state.telemetry?.pendingSyncCount) || 0);
+      // Prefer the full missing-file scan; telemetry is only a pre-scan fallback.
+      const missingTotal = state.sync?.faltantesSync?.totalFaltantes;
+      const pending = Math.max(0, Number(missingTotal ?? state.telemetry?.pendingSyncCount) || 0);
       this._dom.setText('nPendingSync', `${pending} para sincronizar`);
       this._dom.toggleHidden('pendingSyncPill', pending <= 0);
       this._dom.setText('transfConcurrencyLabel', `${state.transfersSimultaneas || 4} simultâneas`);
@@ -222,18 +242,17 @@ namespace TeleVaultUI {
       // PUTs stay visible in the Queued KPI below instead of inflating this tab.
       const activeUploads = uploads.filter((a) => !a.queued).length;
       const queuedUploadItems = uploads.length - activeUploads;
-      this._dom.setText('ftUploads', queuedUploadItems > 0 ? `Uploads (${activeUploads} ativos · ${queuedUploadItems} na fila)` : `Uploads (${activeUploads})`);
+      this._dom.setText('ftUploads', `Uploads (${activeUploads})`);
       this._dom.setText('ftDownloads', `Downloads (${downloads.length})`);
       this._dom.setText('ftCompleted', `Concluídas (${history.length})`);
       this._dom.setText('ftErrors', `Erros (${errors.length})`);
       this._dom.setText('ftPaused', `Pausadas (${paused.length})`);
 
       const speed = Number(state.telemetry?.transferSpeedBps) || 0;
-      const queued = Number(state.telemetry?.queuedUploads) || pending;
       this._dom.setText('kpiTransfActive', String(runningActive.length));
       this._dom.setText('kpiTransfSpeed', `${Formatters.bytes(speed)}/s`);
       this._dom.setText('kpiTransfDone', String(history.length));
-      this._dom.setText('kpiTransfQueued', String(Math.max(queued, queuedUploadItems)));
+      this._dom.setText('kpiTransfQueued', String(Math.max(pending, queuedUploadItems)));
     }
 
     private _filterItems(

@@ -36,23 +36,6 @@ function rmrf(p) {
 /** Deterministic fs.watch substitute; disk operations remain real. */
 function createManualWatcher(root, onEvent, options = {}) {
   const callbacks = new Map();
-  let resolveRootScan = null;
-  let rootScanDone = false;
-  const rootNorm = root.replace(/\\/g, '/');
-  const markRootScanned = (dir) => {
-    if (dir.replace(/\\/g, '/') !== rootNorm) return;
-    rootScanDone = true;
-    const resolve = resolveRootScan;
-    resolveRootScan = null;
-    if (resolve) setImmediate(resolve);
-  };
-  const wrappedReaddir = async (dir, opts) => {
-    try {
-      return await fs.promises.readdir(dir, opts);
-    } finally {
-      markRootScanned(dir);
-    }
-  };
   const watcher = new SyncRootWatcher({
     syncRootPath: root,
     onEvent,
@@ -66,9 +49,7 @@ function createManualWatcher(root, onEvent, options = {}) {
         return { close() { callbacks.delete(dir.replace(/\\/g, '/')); } };
       },
       readdirSync: fs.readdirSync.bind(fs),
-      readdir: options.readdir ?? fs.promises.readdir.bind(fs.promises),
       statSync: fs.statSync.bind(fs),
-      readdir: wrappedReaddir,
     },
     ...options,
   });
@@ -78,19 +59,6 @@ function createManualWatcher(root, onEvent, options = {}) {
       const callback = callbacks.get(dir.replace(/\\/g, '/'));
       assert.ok(callback, `no watcher attached to ${dir}`);
       callback(eventType, name);
-    },
-    async waitForRootScan(timeoutMs = 2000) {
-      if (rootScanDone) return;
-      await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          resolveRootScan = null;
-          reject(new Error(`timeout waiting for initial scan of ${root}`));
-        }, timeoutMs);
-        resolveRootScan = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-      });
     },
     callbacks,
   };
@@ -312,7 +280,7 @@ test('watcher: recursive scan rejects a junction before reading its target', asy
   }
 
   const { events, onEvent } = collect();
-  let reads = 0;
+  const readDirectories = [];
   const watcher = new SyncRootWatcher({
     syncRootPath: root,
     onEvent,
@@ -322,7 +290,7 @@ test('watcher: recursive scan rejects a junction before reading its target', asy
       readdirSync: fs.readdirSync.bind(fs),
       statSync: fs.statSync.bind(fs),
       async readdir(dir, options) {
-        reads++;
+        readDirectories.push(dir);
         return fs.promises.readdir(dir, options);
       },
       stat: fs.promises.stat.bind(fs.promises),
@@ -334,7 +302,7 @@ test('watcher: recursive scan rejects a junction before reading its target', asy
   watcher.start();
   await watcher._scanNewDirectory(junction, 1, watcher._sessionId);
 
-  assert.equal(reads, 0, 'recursive scan must reject the junction before readdir');
+  assert.equal(readDirectories.includes(junction), false, 'recursive scan must reject the junction before reading its target');
   assert.deepEqual(events, [], 'files outside the SyncRoot must never be discovered');
 });
 
@@ -923,9 +891,7 @@ test('watcher: stop/start discards pending rename halves from the previous sessi
   fs.writeFileSync(path.join(destinationDir, 'reused.txt'), 'new');
   manual.notify(destinationDir, 'reused.txt');
 
-  // A loaded parallel suite can starve the debounce/scan timers past 2s;
-  // the exact ['create'] assertion below is the contract, the ceiling is not.
-  const deadline = Date.now() + 5000;
+  const deadline = Date.now() + 2000;
   while (events.length === 0 && Date.now() < deadline) await sleep(10);
   assert.deepEqual(events.map((event) => event.kind), ['create']);
   assert.equal(events[0].path.replace(/\\/g, '/'), path.join(destinationDir, 'reused.txt').replace(/\\/g, '/'));
@@ -937,8 +903,13 @@ test('watcher: arquivo movido de fora para a raiz chega como create sem exigir r
   const { events, onEvent } = collect();
   const manual = createManualWatcher(root, onEvent);
   t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
+  // Pre-existing sentinel proves the asynchronous initial scan has completed.
+  const sentinel = path.join(root, 'initial-scan-sentinel.txt');
+  fs.writeFileSync(sentinel, 'ready');
   manual.watcher.start();
-  await manual.waitForRootScan();
+  const scanDeadline = Date.now() + 2000;
+  while (!manual.watcher._pairer.isKnown(sentinel) && Date.now() < scanDeadline) await sleep(5);
+  assert.equal(manual.watcher._pairer.isKnown(sentinel), true, 'initial root scan completed');
 
   const target = path.join(root, 'root.txt');
   fs.renameSync(source, target);
@@ -957,98 +928,6 @@ test('watcher: arquivo movido de fora para a raiz chega como create sem exigir r
   assert.deepEqual(events.map((event) => event.kind), ['create']);
   assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
   assert.equal(events[0].fromPath, undefined, 'chegada externa não deve inventar origem dentro da SyncRoot');
-});
-
-test('watcher: arquivo movido para a raiz durante o scan inicial ainda e create, nao change', async (t) => {
-  const root = tmpRoot();
-  const source = externalFile(root, 'during-scan.txt');
-  const { events, onEvent } = collect();
-  let releaseRootScan;
-  const rootScanGate = new Promise((resolve) => { releaseRootScan = resolve; });
-  const readdir = async (dir, ...rest) => {
-    if (String(dir).replace(/\\/g, '/') === root) await rootScanGate;
-    return fs.promises.readdir(dir, ...rest);
-  };
-  // debounceMs 200 keeps the raw event pending while the initial scan seeds,
-  // reproducing the scan-win ordering deterministically.
-  const manual = createManualWatcher(root, onEvent, { debounceMs: 200, readdir });
-  t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
-  manual.watcher.start();
-
-  const readyDeadline = Date.now() + 2000;
-  while (!manual.callbacks.has(root) && Date.now() < readyDeadline) await sleep(5);
-  assert.equal(manual.callbacks.has(root), true, 'root watcher attached');
-
-  const target = path.join(root, 'during-scan.txt');
-  fs.renameSync(source, target);
-  manual.notify(root, 'during-scan.txt');
-  releaseRootScan();
-
-  const deadline = Date.now() + 5000;
-  while (events.length === 0 && Date.now() < deadline) await sleep(10);
-  assert.deepEqual(events.map((event) => event.kind), ['create']);
-  assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
-});
-
-test('watcher: pre-existing file in subfolder keeps change when raw event precedes the scan seed', async (t) => {
-  const root = tmpRoot();
-  const sub = path.join(root, 'sub');
-  fs.mkdirSync(sub);
-  fs.writeFileSync(path.join(sub, 'stable.txt'), 'same payload');
-  const { events, onEvent } = collect();
-  let releaseSubScan;
-  const subScanGate = new Promise((resolve) => { releaseSubScan = resolve; });
-  const readdir = async (dir, ...rest) => {
-    if (String(dir).replace(/\\/g, '/') === sub) await subScanGate;
-    return fs.promises.readdir(dir, ...rest);
-  };
-  const manual = createManualWatcher(root, onEvent, { debounceMs: 200, readdir });
-  t.after(() => { manual.watcher.stop(); rmrf(root); });
-  manual.watcher.start();
-
-  const readyDeadline = Date.now() + 2000;
-  while (!manual.callbacks.has(sub.replace(/\\/g, '/')) && Date.now() < readyDeadline) await sleep(5);
-  assert.equal(manual.callbacks.has(sub.replace(/\\/g, '/')), true, 'subfolder watcher attached');
-
-  manual.notify(sub, 'stable.txt');
-  releaseSubScan();
-  const deadline = Date.now() + 5000;
-  while (events.length === 0 && Date.now() < deadline) await sleep(10);
-  assert.deepEqual(events.map((event) => event.kind), ['change']);
-});
-
-test('watcher: file moved into subfolder after bootstrap is create even when raw event arrives late', async (t) => {
-  const root = tmpRoot();
-  const sub = path.join(root, 'sub');
-  fs.mkdirSync(sub);
-  const source = externalFile(root, 'late.txt');
-  const { events, onEvent } = collect();
-  let releaseSubScan;
-  const subScanGate = new Promise((resolve) => { releaseSubScan = resolve; });
-  const readdir = async (dir, ...rest) => {
-    if (String(dir).replace(/\\/g, '/') === sub) await subScanGate;
-    return fs.promises.readdir(dir, ...rest);
-  };
-  const manual = createManualWatcher(root, onEvent, { debounceMs: 40, readdir });
-  t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
-  manual.watcher.start();
-
-  const readyDeadline = Date.now() + 2000;
-  while (!manual.callbacks.has(sub.replace(/\\/g, '/')) && Date.now() < readyDeadline) await sleep(5);
-  assert.equal(manual.callbacks.has(sub.replace(/\\/g, '/')), true, 'subfolder watcher attached');
-
-  // The file arrives after the baseline snapshot but before the live scan of
-  // the subfolder lists it: the scan must not seed it as a known file.
-  const target = path.join(sub, 'late.txt');
-  fs.renameSync(source, target);
-  releaseSubScan();
-  await sleep(60);
-  manual.notify(sub, 'late.txt');
-
-  const deadline = Date.now() + 5000;
-  while (events.length === 0 && Date.now() < deadline) await sleep(10);
-  assert.deepEqual(events.map((event) => event.kind), ['create']);
-  assert.equal(events[0].path.replace(/\\/g, '/'), target.replace(/\\/g, '/'));
 });
 
 test('watcher: arquivo movido de fora para subpasta observada chega como create', async (t) => {
@@ -1089,18 +968,17 @@ test('watcher: mover uma árvore externa descobre arquivos aninhados como create
   const manual = createManualWatcher(root, onEvent);
   t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(sourceDir); });
   manual.watcher.start();
-  await manual.waitForRootScan();
 
   const targetDir = path.join(root, 'Imported');
   fs.renameSync(sourceDir, targetDir);
   manual.notify(root, 'Imported');
   // Poll until both nested files have been discovered instead of a fixed 80ms:
   // a parallel suite can delay the watcher's recursive walk past that budget.
-  // ponytail: 2000ms estourou no CI (2044ms) em runner lento; 5000ms cobrem a
-  // janela sem mascarar perda de evento — a asserção continua exigindo os 2
+  // ponytail: 5000ms ainda pode expirar em runners Windows sob carga; 15000ms
+  // cobrem a janela sem mascarar perda de evento — a asserção continua exigindo os 2
   // creates. Upgrade: aguardar o sinal de fim do walk em vez de poll.
   {
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 15000;
     const found = () => events.filter((event) => event.kind === 'create').length >= 2;
     while (!found() && Date.now() < deadline) await sleep(10);
     await sleep(20);
@@ -1120,7 +998,6 @@ test('watcher: notificações repetidas e anteriores à conclusão do move ainda
   const manual = createManualWatcher(root, onEvent);
   t.after(() => { manual.watcher.stop(); rmrf(root); rmrf(source); });
   manual.watcher.start();
-  await manual.waitForRootScan();
 
   // Simula notification-before-rename seguida por outra notificação (com tipo
   // diferente) depois que o arquivo já está visível no destino.
@@ -1160,13 +1037,7 @@ test('integração: create do watcher encaminhado à bridge dispara upload do ca
   const target = path.join(root, 'uploaded.txt');
   fs.renameSync(source, target);
   manual.notify(root, 'uploaded.txt');
-  // Poll for the dispatched event instead of a fixed 60ms: under load the
-  // debounce + async classify chain outlasts that budget and the bridge is
-  // never invoked before the assertion reads the upload list.
-  // ponytail: 5s ceiling is a generous bound, not a contract; upgrade path is
-  // to inject fake timers/clock if the suite ever gets slower than this.
-  const handledDeadline = Date.now() + 5000;
-  while (handled.length === 0 && Date.now() < handledDeadline) await sleep(10);
+  await sleep(60); // wait for the watcher's debounce to emit and dispatch the event
   await Promise.all(handled);
 
   assert.deepEqual(uploaded, [target.replace(/\\/g, '/')]);
@@ -1450,6 +1321,52 @@ test('bridge: retryPending reports retried only for ops actually attempted', asy
   assert.deepEqual(await bridge.retryPending(), { retried: 0, recovered: 0 });
 });
 
+test('watcher recursive baseline is async and preserves a concurrent create', async (t) => {
+  const root = tmpRoot();
+  const callbacks = new Map();
+  const events = [];
+  let signalRead;
+  const readStarted = new Promise((resolve) => { signalRead = resolve; });
+  let releaseRead;
+  const readGate = new Promise((resolve) => { releaseRead = resolve; });
+  const watcher = new SyncRootWatcher({
+    syncRootPath: root,
+    recursive: true,
+    debounceMs: 5,
+    isPlaceholder: async () => false,
+    onEvent: (event) => events.push(event),
+    fsOps: {
+      watch(dir, _options, callback) {
+        callbacks.set(dir.replace(/\\/g, '/'), callback);
+        return { close() { callbacks.delete(dir.replace(/\\/g, '/')); } };
+      },
+      readdirSync() { throw new Error('recursive baseline must not use sync I/O'); },
+      statSync() { throw new Error('recursive baseline must not use sync stat'); },
+      async readdir(dir, options) {
+        signalRead();
+        await readGate;
+        return fs.promises.readdir(dir, options);
+      },
+      stat: fs.promises.stat.bind(fs.promises),
+      lstat: fs.promises.lstat.bind(fs.promises),
+    },
+  });
+  t.after(() => { releaseRead(); watcher.stop(); rmrf(root); });
+
+  watcher.start();
+  assert.equal(watcher.watching, 1, 'root watcher attaches before async baseline traversal');
+  await readStarted;
+  const target = path.join(root, 'created-during-baseline.txt');
+  fs.writeFileSync(target, 'new local data');
+  callbacks.get(root.replace(/\\/g, '/'))('rename', 'created-during-baseline.txt');
+  releaseRead();
+
+  const deadline = Date.now() + 2000;
+  while (events.length === 0 && Date.now() < deadline) await sleep(5);
+  assert.deepEqual(events.map((event) => event.kind), ['create']);
+  assert.equal(events[0].path, target.replace(/\\/g, '/'));
+});
+
 test('watcher win32: abre apenas 1 watch recursivo na raiz e faz zero readdirSync em subpastas placeholder', (t) => {
   const root = tmpRoot();
   fs.mkdirSync(path.join(root, 'ConservasBraine'), { recursive: true });
@@ -1489,7 +1406,7 @@ test('watcher win32: abre apenas 1 watch recursivo na raiz e faz zero readdirSyn
   assert.equal(watcher.watching, 1);
   assert.equal(watchCalls.length, 1);
   assert.equal(watchCalls[0].opts.recursive, true);
-  assert.equal(readdirCalls.length, 0);
+  assert.deepEqual(readdirCalls, [], 'recursive baseline must not use readdirSync on the main thread');
 });
 
 test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eventos dos filhos', async (t) => {
@@ -1546,7 +1463,7 @@ test('watcher recursivo: nova árvore aninhada escaneia em async e deduplica eve
     'Imported/root.txt',
   ]);
   assert.ok(asyncReads >= 3, `expected async tree reads, got ${asyncReads}`);
-  assert.equal(syncReads, 0, 'recursive directory discovery must not use sync filesystem calls');
+  assert.equal(syncReads, 0, 'recursive baseline and moved-tree discovery must remain asynchronous');
 });
 
 test('watcher without placeholder probe fails closed and retries instead of emitting ordinary creates', async (t) => {

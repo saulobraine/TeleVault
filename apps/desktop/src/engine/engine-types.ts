@@ -115,6 +115,7 @@ export interface NativeMountController {
     dehydratedCount?: number;
   }>;
   status?(): { running?: boolean; pendingOps?: number };
+  onRemotePathUpdated?(remotePath: string): void;
 }
 
 /** Constructor options for {@link Engine}. */

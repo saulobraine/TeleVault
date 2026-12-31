@@ -191,7 +191,7 @@ export function projectVisibleActivity(
   if (!server) return [];
   const currentThumb = miniaturas?.atual ? String(miniaturas.atual).split('/').pop() : null;
   return [...(server.active?.values() || [])]
-    .filter((a) => a.type !== 'baixando' || (a.name !== currentThumb && (a.done as number || 0) >= 8 * 1024 * 1024))
+    .filter((a) => a.type !== 'baixando' || a.name !== currentThumb)
     .map((a) => {
       const projected: VisibleActivityItem = {
         id: a.id || '',

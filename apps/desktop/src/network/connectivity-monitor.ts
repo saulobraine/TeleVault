@@ -128,7 +128,7 @@ export class ConnectivityMonitor {
   }
 
   get isAvailable(): boolean {
-    return this._snapshot.state !== 'offline' && this._snapshot.state !== 'stopped';
+    return this._snapshot.state === 'online' || this._snapshot.state === 'unstable';
   }
 
   get pendingWaiters(): number {
@@ -172,6 +172,7 @@ export class ConnectivityMonitor {
     if (isCancelled?.()) throw abortError();
     if (this._stopped) throw Object.assign(new Error('Monitor de conectividade encerrado.'), { code: 'ENETDOWN' });
     if (this.isAvailable) return;
+    void this.checkNow();
     await new Promise<void>((resolve, reject) => {
       let settled = false;
       let offCancel: (() => void) | null = null;

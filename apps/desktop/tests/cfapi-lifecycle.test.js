@@ -123,6 +123,41 @@ test('confirmed CFAPI placeholder still receives NOT_IN_SYNC and IN_SYNC state t
   }
 });
 
+test('delete after local removal skips placeholder metadata handles and retries the remote DELETE', async () => {
+  const root = tmpRoot();
+  const fakes = makeFakes();
+  let placeholderWrites = 0;
+  const placeholders = {
+    async setInSyncState() {
+      placeholderWrites++;
+      throw new Error('open metadata handle: file not found');
+    },
+  };
+  const life = makeLifecycle(root, fakes, { placeholders, retryIntervalMs: 60_000 });
+  const target = path.join(root, 'removed-folder', 'track.mp3').replace(/\\/g, '/');
+  fakes.fail.remove.add(target);
+  life.start();
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, 'local data');
+    fs.rmSync(path.dirname(target), { recursive: true, force: true });
+
+    await life.handleSidecarEvent({ event: 'deleteCompleted', path: target });
+    assert.equal(placeholderWrites, 0, 'delete must not open a metadata handle for an already removed path');
+    assert.equal(fakes.calls.remove.length, 0, 'first remote delete is configured to fail');
+    assert.equal(life.status().pendingOps, 1, 'failed remote delete must remain pending');
+
+    fakes.fail.remove.delete(target);
+    assert.equal(await life.retryPendingPath(target), true, 'retry should replay the delete and recover');
+    assert.deepEqual(fakes.calls.remove, [target]);
+    assert.equal(placeholderWrites, 0, 'retry must also skip placeholder state writes');
+    assert.equal(life.status().pendingOps, 0);
+  } finally {
+    await life.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('lifecycle reports a conditional PUT version conflict without scheduling an unsafe retry', async () => {
   const root = tmpRoot();
   const fakes = makeFakes();

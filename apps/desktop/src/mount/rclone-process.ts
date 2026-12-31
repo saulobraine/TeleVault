@@ -1,10 +1,16 @@
 'use strict';
 // Spawns rclone and reacts to its stdout/stderr and exit.
 import { spawn, type ChildProcess } from 'node:child_process';
+import { registerChildProcess, unregisterChildProcess } from '../main/child-process-registry';
 import type { MounterHost, RcloneState } from './types';
 
 export function spawnRcloneProcess(host: MounterHost, args: string[]): RcloneState {
-  const proc: ChildProcess = spawn(host.rclonePath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc: ChildProcess = spawn(host.rclonePath, args, {
+    detached: false,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  registerChildProcess(proc);
   host.proc = proc;
   const state: RcloneState = { proc, lastErr: '', exited: false, wakePoll: null };
   const onData = (chunk: Buffer): void => handleRcloneOutput(host, chunk, state);
@@ -32,6 +38,7 @@ export function handleRcloneOutput(host: MounterHost, chunk: Buffer | string, st
 }
 
 export function handleRcloneExit(host: MounterHost, proc: ChildProcess, code: number | null, state: RcloneState): void {
+  unregisterChildProcess(proc);
   state.exited = true;
   if (state.wakePoll) {
     const wake = state.wakePoll;

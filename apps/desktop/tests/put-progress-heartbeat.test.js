@@ -30,14 +30,10 @@ async function waitFor(predicate, label, timeoutMs = 5000) {
   throw new Error(`timeout waiting for ${label}`);
 }
 
-async function rmDirWithRetry(dir) {
-  await fsp.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-}
-
 function makeServer(t, { storage, maxUploads = 1, progressHeartbeatMs, ...extraOptions } = {}) {
   return (async () => {
     const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-put-hb-'));
-    t.after(async () => { await rmDirWithRetry(dir); });
+    t.after(async () => { await fsp.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
     const index = new IndexStore(path.join(dir, 'indice.json'));
     index.load();
     const logs = [];
@@ -56,19 +52,16 @@ function makeServer(t, { storage, maxUploads = 1, progressHeartbeatMs, ...extraO
     if (progressHeartbeatMs !== undefined) options.progressHeartbeatMs = progressHeartbeatMs;
     const server = new DriveServer(options);
     const port = await server.start(0);
-    t.after(async () => {
-      try { server._server?.closeAllConnections?.(); } catch {}
-      await server.close().catch(() => {});
-      await waitFor(() => server.active.size === 0, 'server active drain', 2000).catch(() => {});
-    });
+    t.after(async () => { await server.close().catch(() => {}); });
     return { server, port, dir, logs };
   })();
 }
 
-function makeRoot(_t, dir) {
+function makeRoot(t, dir) {
   return (async () => {
     const root = path.join(dir, 'root');
     await fsp.mkdir(root, { recursive: true });
+    t.after(async () => { await fsp.rm(root, { recursive: true, force: true }).catch(() => {}); });
     return root;
   })();
 }
@@ -429,13 +422,14 @@ test('cancelamento do cliente interrompe upload e libera slot', async (t) => {
   assert.equal(env.server.uploads._slots.length, 0, 'slot liberado no finally');
   assert.equal(env.server.uploads.cryptoInFlight, 0, 'licença de cripto sem vazamento');
   assert.equal(env.server.active.size, 0, 'nenhum tracker vazado');
-  assert.equal(deletedIds.includes(101), false,
-    `política de preservação: cancelamento não apaga a parte já confirmada: ${JSON.stringify(deletedIds)}`);
+  assert.equal(deletedIds.includes(101), false, 'cancelamento preserva a parte confirmada sem apagar no Telegram');
+  assert.ok(env.logs.some((line) => line.includes('cancelamento-preserva-progresso')), 'a preservação do checkpoint deve ser registrada');
 });
 
-test('cancelamento preserva as partes e o heartbeat para antes do frame de erro terminal', async (t) => {
+test('falha de upload preserva as partes e encerra o stream com o frame de erro', async (t) => {
   let uploadCalls = 0;
   let deletedCalls = 0;
+  const deletedIds = [];
   const storage = {
     async uploadFile(_localPath, _name, _caption, onProgress) {
       uploadCalls += 1;
@@ -445,8 +439,9 @@ test('cancelamento preserva as partes e o heartbeat para antes do frame de erro 
       }
       throw Object.assign(new Error('falha-abort-cleanup'), { code: 'ECONNABORTED' });
     },
-    async deleteMessages() {
-      deletedCalls += 1;
+    async deleteMessages(ids) {
+      deletedCalls++;
+      deletedIds.push(...ids);
       await sleep(350);
     },
   };
@@ -472,11 +467,11 @@ test('cancelamento preserva as partes e o heartbeat para antes do frame de erro 
     }),
     /falha-abort-cleanup/,
   );
-  assert.equal(logs.some((line) => /idle-timeout/.test(line)), false,
-    'rollback lento em handlePutFailure não pode morrer no idle');
+  assert.equal(deletedCalls, 0, 'falha não deve apagar partes confirmadas');
+  assert.equal(logs.some((line) => /idle-timeout/.test(line)), false, 'falha não deve ser mascarada por idle-timeout');
+  assert.deepEqual(deletedIds, [], 'ECONNABORTED preserva as partes confirmadas');
+  assert.ok(env.logs.some((line) => line.includes('cancelamento-preserva-progresso')), 'preservação do checkpoint registrada');
   const list = frames.get('/cleanup.bin') || [];
-  assert.equal(deletedCalls, 0,
-    'política de preservação: a falha não apaga as partes já enviadas');
   assert.equal(list[list.length - 1], ': progress error falha-abort-cleanup',
     'frame de erro terminal deve ser o último e o heartbeat não pode emitir depois dele');
 });

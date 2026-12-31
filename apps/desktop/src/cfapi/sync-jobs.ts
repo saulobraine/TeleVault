@@ -122,6 +122,8 @@ export interface SyncJobServiceAdapters {
   /** Uses the CFAPI hydrate command; this is called only when request.hydrate === true. */
   readonly hydratePlaceholder: (relativePath: string) => Promise<void>;
   readonly getUploadProgress?: (relativePath: string) => Promise<SyncJobUploadProgress | null>;
+  /** Maximum number of items a job may process concurrently. Defaults to one for standalone adapters. */
+  readonly getMaxConcurrent?: () => number;
   /** Global pause gate for opening jobs; absent/false keeps current flow. */
   readonly isSyncPaused?: () => boolean;
   /** Per-item sync outcome for the coordinator folder-error registry; a null token means success. */
@@ -258,6 +260,8 @@ export class SyncJobService {
   private readonly _plans = new Map<string, StoredPlan>();
   private readonly _jobs = new Map<string, MutableJob>();
   private readonly _pathLocks = new Set<string>();
+  /** SyncRoot snapshots use an exclusive lifecycle scan; uploads remain parallel after each item is validated. */
+  private _revalidationTail: Promise<void> = Promise.resolve();
   private _planRevision = 0;
   private _activeJobId: string | null = null;
   private _starting = false;
@@ -464,8 +468,6 @@ export class SyncJobService {
 
   private async _run(job: MutableJob, plan: SyncPlan): Promise<void> {
     job.state = job.cancelRequested ? 'cancelling' : 'running';
-    // Revalidation normalization is cached per snapshot object (see
-    // _revalidatePlannedItem); a fresh snapshot is still fetched per item.
     const revalidation: RunRevalidationState = {
       expectedByPath: lowercasePathMap(plan.items),
       eligiblePaths: job.items.filter((candidate) => candidate.state === 'queued').map((candidate) => candidate.path),
@@ -473,53 +475,25 @@ export class SyncJobService {
       actualByPath: null,
     };
     this._touch(job);
-    for (const item of job.items) {
-      if (item.state !== 'queued') continue;
-      if (job.cancelRequested || this._stopping) {
-        this._markQueuedCancelled(job);
-        break;
+    const eligibleItems = job.items.filter((item) => item.state === 'queued');
+    const configured = Number(this._deps.getMaxConcurrent?.() ?? 1);
+    const concurrency = Number.isFinite(configured) ? Math.max(1, Math.min(100, Math.floor(configured))) : 1;
+    let nextItemIndex = 0;
+    const takeNextItem = (): MutableJobItem | null => {
+      while (nextItemIndex < eligibleItems.length) {
+        const item = eligibleItems[nextItemIndex++];
+        if (item.state === 'queued') return item;
       }
-      const key = item.path.toLowerCase();
-      if (this._pathLocks.has(key)) {
-        item.state = 'failed';
-        item.error = 'path-busy';
-        this._touch(job);
-        continue;
-      }
-      this._pathLocks.add(key);
-      job.currentPath = item.path;
-      item.state = 'running';
-      item.attempts = 1;
-      this._touch(job);
-      this._log(`[sync] item-start job=${job.jobId} path=${item.path} dir=${job.direction}`);
-      try {
-        if (job.direction === 'local-to-cloud') await this._runLocalUpload(job, item, plan, revalidation);
-        if (job.direction !== 'local-to-cloud') await this._runCloudDownload(job, item, plan, revalidation);
-      } catch (error) {
-        item.state = 'failed';
-        item.error = safeErrorCode(error);
-        this._log(`[sync] item-failed job=${job.jobId} path=${item.path} error=${item.error}`);
-        this._touch(job);
-      } finally {
-        this._pathLocks.delete(key);
-        job.currentPath = null;
-        if (item.state === 'failed') {
-          this._deps.onFolderItemOutcome?.(item.path, item.error || 'job-failed');
-        }
-        if (isSuccessfulItemState(item.state)) {
-          this._deps.onFolderItemOutcome?.(item.path, null);
-        }
-        this._touch(job);
-      }
-    }
+      return null;
+    };
+    await Promise.all(Array.from(
+      { length: Math.min(concurrency, Math.max(1, eligibleItems.length)) },
+      () => this._runWorker(job, plan, revalidation, takeNextItem),
+    ));
     const successes = job.items.filter((item) => isSuccessfulItemState(item.state)).length;
     this._log(`[sync] job-items-done job=${job.jobId} ok=${successes} total=${job.items.length}`);
     if (job.cancelRequested || this._stopping) {
       this._markQueuedCancelled(job);
-      // Decisao Watchtower (opcao b): cancel tem precedencia sobre completed.
-      // cancel() expoe 'cancelling' prometendo paralisacao; mesmo com todos os
-      // itens done (ultimo concluiu cooperativo em voo), o estado final e
-      // 'cancelled' — a intencao do usuario registrada, sem mentir completed.
       job.state = 'cancelled';
     }
     if (!job.cancelRequested && !this._stopping) {
@@ -530,7 +504,66 @@ export class SyncJobService {
     this._touch(job);
   }
 
+  private async _runWorker(job: MutableJob, plan: SyncPlan, revalidation: RunRevalidationState, takeNextItem: () => MutableJobItem | null): Promise<void> {
+    while (!job.cancelRequested && !this._stopping) {
+      const item = takeNextItem();
+      if (!item) return;
+      await this._runJobItem(job, item, plan, revalidation);
+    }
+  }
+
+  private async _runJobItem(job: MutableJob, item: MutableJobItem, plan: SyncPlan, revalidation: RunRevalidationState): Promise<void> {
+    const key = item.path.toLowerCase();
+    if (this._pathLocks.has(key)) {
+      item.state = 'failed';
+      item.error = 'path-busy';
+      this._touch(job);
+      return;
+    }
+    this._pathLocks.add(key);
+    item.state = 'running';
+    item.attempts = 1;
+    this._setCurrentPath(job, item.path);
+    this._touch(job);
+    this._log(`[sync] item-start job=${job.jobId} path=${item.path} dir=${job.direction}`);
+    try {
+      if (job.direction === 'local-to-cloud') await this._runLocalUpload(job, item, plan, revalidation);
+      if (job.direction !== 'local-to-cloud') await this._runCloudDownload(job, item, plan, revalidation);
+    } catch (error) {
+      item.state = 'failed';
+      item.error = safeErrorCode(error);
+      this._log(`[sync] item-failed job=${job.jobId} path=${item.path} error=${item.error}`);
+      this._touch(job);
+    } finally {
+      this._pathLocks.delete(key);
+      this._setCurrentPath(job, null);
+      if (item.state === 'failed') this._deps.onFolderItemOutcome?.(item.path, item.error || 'job-failed');
+      if (isSuccessfulItemState(item.state)) this._deps.onFolderItemOutcome?.(item.path, null);
+      this._touch(job);
+    }
+  }
+
+  private _setCurrentPath(job: MutableJob, path: string | null): void {
+    if (path !== null) {
+      if (job.currentPath === null) job.currentPath = path;
+      return;
+    }
+    job.currentPath = job.items.find((item) => item.state === 'running' || item.state === 'retrying')?.path || null;
+  }
+
   private async _revalidatePlannedItem(job: MutableJob, item: MutableJobItem, plan: SyncPlan, revalidation: RunRevalidationState): Promise<boolean> {
+    const previous = this._revalidationTail;
+    let release: () => void = () => {};
+    this._revalidationTail = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    try {
+      return await this._revalidatePlannedItemExclusive(job, item, plan, revalidation);
+    } finally {
+      release();
+    }
+  }
+
+  private async _revalidatePlannedItemExclusive(job: MutableJob, item: MutableJobItem, plan: SyncPlan, revalidation: RunRevalidationState): Promise<boolean> {
     // Fresh snapshot per item, so mid-job edits still conflict exactly as before;
     // only the planner normalization is reused, and only while the adapter keeps
     // returning the same snapshot object. A changed object recomputes from a

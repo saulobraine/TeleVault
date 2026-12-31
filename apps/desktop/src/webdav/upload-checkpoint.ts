@@ -241,9 +241,11 @@ export function checkpointPartsToIndexParts(checkpoint: UploadCheckpoint): Index
 /** Atomic JSON persistence for resumable chunked WebDAV uploads. */
 export class UploadCheckpointStore {
   readonly checkpointDir: string;
+  private readonly _log: (line: string) => void;
 
-  constructor(checkpointDir: string) {
+  constructor(checkpointDir: string, log: (line: string) => void = () => {}) {
     this.checkpointDir = checkpointDir;
+    this._log = log;
   }
 
   filePathFor(reqPath: string): string {
@@ -268,20 +270,37 @@ export class UploadCheckpointStore {
     try {
       parsed = JSON.parse(raw) as unknown;
     } catch (cause) {
-      const error = Object.assign(new Error(`Checkpoint de upload corrompido: ${targetPath}`), {
-        code: 'ECHECKPOINTCORRUPT',
-        cause,
-      });
-      throw error;
+      await this._quarantineCorrupt(targetPath, 'corrompido (JSON inválido)', cause);
+      return null;
     }
 
     const checkpoint = parseCheckpoint(parsed);
     if (!checkpoint) {
-      throw Object.assign(new Error(`Checkpoint de upload inválido: ${targetPath}`), {
-        code: 'ECHECKPOINTCORRUPT',
-      });
+      await this._quarantineCorrupt(targetPath, 'inválido (schema incompatível)');
+      return null;
     }
     return checkpoint;
+  }
+
+  private async _quarantineCorrupt(targetPath: string, reason: string, cause?: unknown): Promise<void> {
+    const quarantinePath = `${targetPath}.corrupt-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+    try {
+      await fs.promises.rename(targetPath, quarantinePath);
+      this._log(`[WARN] Checkpoint de upload ${reason}; movido para quarentena: ${quarantinePath}`);
+      return;
+    } catch (renameErr) {
+      if ((renameErr as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+    }
+    try {
+      await fs.promises.rm(targetPath, { force: true });
+      this._log(`[WARN] Checkpoint de upload ${reason}; removido após falha de rename: ${targetPath}`);
+    } catch {
+      const error = Object.assign(new Error(`Checkpoint de upload ${reason} e não pôde ser isolado: ${targetPath}`), {
+        code: 'ECHECKPOINTCORRUPT',
+        ...(cause !== undefined ? { cause } : {}),
+      });
+      throw error;
+    }
   }
 
   async save(checkpoint: UploadCheckpoint): Promise<void> {

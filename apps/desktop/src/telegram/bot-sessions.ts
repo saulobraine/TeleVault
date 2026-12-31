@@ -20,7 +20,7 @@ import {
   type CancellationCheck,
 } from '../cancel';
 
-export type BotTgClient = Pick<TgClient, 'disconnect' | 'getSender' | 'sendFile' | 'invoke'> & {
+export type BotTgClient = Pick<TgClient, 'disconnect' | 'getSender' | 'sendFile' | 'invoke' | 'invokeWithSender' | 'getMessages'> & {
   session?: { dcId?: number; save?: () => string };
   getInputEntity?: (entity: unknown) => Promise<unknown>;
   uploadFile: (opts: Record<string, unknown>) => Promise<unknown>;
@@ -98,6 +98,10 @@ function adaptBotClient(raw: TelegramClient): BotTgClient {
     disconnect: () => raw.disconnect(),
     getInputEntity: (e: unknown) => raw.getInputEntity(e as never),
     invoke: (req: unknown) => raw.invoke(req as Parameters<TelegramClient['invoke']>[0]),
+    invokeWithSender: (req: unknown, sender: unknown) => raw.invokeWithSender(req as Parameters<TelegramClient['invokeWithSender']>[0], sender as Parameters<TelegramClient['invokeWithSender']>[1]),
+    getMessages: async (peer: unknown, opts: Record<string, unknown>) => (await raw.getMessages(peer as never, opts as never)).map(toTgMessage),
+    uploadFile: (opts: Record<string, unknown>) => raw.uploadFile(opts as never),
+    getResponseMessage: async (request: unknown, result: unknown, peer: unknown) => toTgMessage(await raw._getResponseMessage(request as never, result as never, peer as never) as Api.Message),
     sendFile: async (peer: unknown, opts: Record<string, unknown>) => {
       const randomId = opts.randomId;
       if (typeof randomId === 'string') {
@@ -108,8 +112,6 @@ function adaptBotClient(raw: TelegramClient): BotTgClient {
       return toTgMessage(await raw.sendFile(peer as never, opts as never));
     },
     getSender: (dcId?: number) => raw.getSender(dcId as number) as Promise<ReturnType<TgClient['getSender']> extends Promise<infer R> ? R : never>,
-    uploadFile: (opts: Record<string, unknown>) => raw.uploadFile(opts as never),
-    getResponseMessage: async (request: unknown, result: unknown, peer: unknown) => toTgMessage(await raw._getResponseMessage(request as never, result as never, peer as never) as Api.Message),
   };
 }
 
@@ -244,6 +246,7 @@ export class BotSessionManager {
     primaryPeer: unknown,
     isCancelled?: CancellationCheck,
     timeoutMs?: number,
+    requireOwnPeer = false,
   ): Promise<unknown> {
     if (!primaryPeer) return primaryPeer;
     const key = peerCacheKey(primaryPeer);
@@ -255,10 +258,7 @@ export class BotSessionManager {
 
     const bounded = <T>(promise: Promise<T>, label: string): Promise<T> =>
       raceCancel(raceTimeout(promise, timeoutMs ?? 0, label), isCancelled);
-    const client = session.client as TgClient & {
-      getInputEntity?: (entity: unknown) => Promise<unknown>;
-      invoke?: (req: unknown) => Promise<{ chats?: unknown[] }>;
-    };
+    const client: BotTgClient = session.client;
     if (typeof client.getInputEntity === 'function') {
       const targets: unknown[] = [`-100${channelId}`, new Api.PeerChannel({ channelId: bigInt(channelId) })];
       for (const target of targets) {
@@ -304,6 +304,7 @@ export class BotSessionManager {
         this._rethrowIfInterrupted(err, isCancelled);
       }
     }
+    if (requireOwnPeer) throw Object.assign(new Error('CHANNEL_PRIVATE: bot não conseguiu resolver o canal com a própria sessão.'), { code: 'EBOTPEERUNRESOLVED' });
     return primaryPeer;
   }
 
