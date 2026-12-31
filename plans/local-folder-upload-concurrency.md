@@ -1,7 +1,7 @@
 # Plano de correção — concorrência global de uploads em pastas locais
 
 **Data:** 31/12/2026  
-**Status:** Em execução na worktree `worktrees/local-folder-sync-upload-concurrency`  
+**Status:** Concluído; Pull Request #268 aberta para revisão  
 **Prioridade:** Crítica  
 **Escopo:** Sincronização de pastas adicionadas fora do SyncRoot e pastas adicionadas em caminhos personalizados  
 **Branch de implementação observada anteriormente:** `fix/local-folder-sync-upload-concurrency`
@@ -316,7 +316,7 @@ Executar os testes antes da implementação e verificar que falham pelo motivo c
 - Os testes existentes de backup/mirror e proteção de caminhos permanecem na suíte completa.
 - A suíte completa passou na validação final: 2.218 testes, 2.212 aprovados, 6 ignorados, 0 falhas. Uma execução anterior apresentou falha isolada/intermitente em `cfapi-periodic-scan.test.js`; repetição focada passou.
 
-### Fase 6 — benchmark e observabilidade (implementada)
+### Fase 6 — benchmark e observabilidade (concluída)
 
 Benchmark sintético determinístico (`npm run bench:local-sync`), com 25 ms por upload, 12 arquivos por raiz:
 
@@ -331,6 +331,14 @@ Benchmark sintético determinístico (`npm run bench:local-sync`), com 25 ms por
 
 O pico nunca excedeu o limite global e o throughput ficou próximo do ganho linear esperado. O benchmark usa fakes e mede concorrência do subsistema de arquivos, não transporte/chunks MTProto.
 
+### Fase 7 — entrega (concluída)
+
+- Branch publicada: `fix/local-folder-sync-upload-concurrency`.
+- Base da PR: `feat/local-folder-drive-sync` (HEAD de origem `8a628704`).
+- Pull Request: https://github.com/saulobraine/TeleVault/pull/268.
+- Cinco commits de fase foram publicados; o commit final de documentação registra esta entrega.
+- Nenhum merge foi executado automaticamente.
+
 ## 9. Registro de execução
 
 | Item | Estado |
@@ -343,6 +351,6 @@ O pico nunca excedeu o limite global e o throughput ficou próximo do ganho line
 | Scheduler global | Implementado; cancelamento e justiça cobertos |
 | Integração dos dois caminhos | Coberta por teste IPC e manager |
 | Validação completa | `npm run check`, `npm test`, `npm run qa` (22/22) e `git diff --check` aprovados |
-| Commit/PR | Commits de fases em andamento; push/PR pendentes |
+| Commit/PR | Branch publicada e PR #268 aberta; merge não realizado |
 
 **Nota de segurança operacional:** alterações anteriores da worktree foram preservadas e revisadas; nenhum arquivo da árvore principal ou de outras worktrees foi modificado.
