@@ -278,9 +278,9 @@ QA local após a alteração: `npm test` 2.076 testes (2.073 aprovados, 0 falhas
 
 **Estado: bloqueado para merge até reconciliar os conflitos sem regressões.**
 
-- Base remota atualizada: `origin/develop` em `592f99893a8952dbe193b94e7b0eb15635d206f3`.
-- Branch desta worktree: `feat/multi-bot-part-upload`, HEAD `ab9d9df`; worktree limpa antes da validação.
-- PR aberta: #273, direcionada a `develop`; checks da versão atual da PR (Node 22, Node 24 e Linux) passaram, mas GitHub informa `CONFLICTING`.
+- Base remota atualizada: `origin/develop` em `eccb25cb89e3db1c8862ad1fc1c366b9d52b5ed7` (após os merges das PRs #274 e #270).
+- Branch desta worktree: `feat/multi-bot-part-upload`, HEAD `ea7e465`; worktree limpa após os commits documentais de diagnóstico.
+- PR aberta: #273, direcionada a `develop`; checks da versão remota anterior passaram, mas GitHub continua informando `CONFLICTING`.
 - Simulação somente de leitura com `git merge-tree --write-tree origin/develop HEAD` identificou conflitos de conteúdo em:
   - `apps/desktop/src/telegram/bot-pool.ts`
   - `apps/desktop/src/telegram/upload.ts`

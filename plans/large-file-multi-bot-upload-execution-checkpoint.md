@@ -70,7 +70,7 @@ O teste usa o pipeline real de recepção/criptografia e dispatcher com transpor
 
 **PR #273:** aberta para `develop`; os checks da versão enviada (Node 22, Node 24 e Linux) passaram, mas a PR está marcada como `CONFLICTING`.
 
-**Base atual:** `origin/develop` = `592f99893a8952dbe193b94e7b0eb15635d206f3`. HEAD da worktree = `ab9d9df`. Worktree estava limpa antes da atualização documental deste checkpoint.
+**Base atual:** `origin/develop` = `eccb25cb89e3db1c8862ad1fc1c366b9d52b5ed7` (após os merges #274 e #270). HEAD da worktree = `ea7e465`, com os commits documentais de diagnóstico. A tentativa reversível de merge foi abortada após confirmar os sete conflitos; a branch voltou ao estado limpo.
 
 **Conflitos identificados por simulação de merge, sem alterar o índice ou arquivos:**
 - `apps/desktop/src/telegram/bot-pool.ts`
