@@ -89,6 +89,24 @@ namespace TeleVaultUI {
       const items = this._pausableItems(state);
       const allPaused = this._isAllPaused(items);
       this._dom.setText('pauseAllLabel', allPaused ? 'Retomar tudo' : 'Pausar tudo');
+      const icon = document.getElementById('pauseAllIcon') as SVGSVGElement | null;
+      if (icon) {
+        icon.replaceChildren();
+        if (allPaused) {
+          const play = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          play.setAttribute('d', 'M8 5v14l11-7z');
+          icon.appendChild(play);
+        } else {
+          for (const x of [6, 14]) {
+            const bar = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+            bar.setAttribute('x', String(x));
+            bar.setAttribute('y', '4');
+            bar.setAttribute('width', '4');
+            bar.setAttribute('height', '16');
+            icon.appendChild(bar);
+          }
+        }
+      }
       btn.setAttribute('aria-pressed', String(allPaused));
       btn.disabled = items.length === 0;
     }
