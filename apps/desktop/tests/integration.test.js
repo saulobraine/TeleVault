@@ -216,18 +216,20 @@ test('WebDAV responde 423 ao PUT e ao GET cifrado com o cofre bloqueado', async 
   assert.deepEqual(storage.reads, []);
 });
 
-test('WebDAV aborta o PUT durante o envio sem deixar partes no DC nem índice sujo', async (t) => {
+// Decisao do usuario (auditoria 2026-12): abortar o PUT NAO apaga as partes
+// ja enviadas — elas ficam para a retentativa retomar da proxima parte.
+test('WebDAV aborta o PUT durante o envio e preserva a parte ja enviada sem sujar o indice', async (t) => {
   const { index, storage, url } = await startDrive(t);
   const route = '/abortado.bin';
   const body = randomBytes(2 * block); // recebido por inteiro, sobe em 1 parte
 
   const started = Promise.withResolvers();
   const gate = Promise.withResolvers();
-  const deleted = Promise.withResolvers();
   const uploadFile = storage.uploadFile.bind(storage);
-  const deleteMessages = storage.deleteMessages.bind(storage);
+  const deletedIds = [];
   storage.uploadFile = async (...args) => { started.resolve(); await gate.promise; return uploadFile(...args); };
-  storage.deleteMessages = async (ids, ref) => { const r = await deleteMessages(ids, ref); deleted.resolve(); return r; };
+  const deleteMessages = storage.deleteMessages.bind(storage);
+  storage.deleteMessages = async (ids, ref) => { deletedIds.push(...ids); return deleteMessages(ids, ref); };
 
   const u = new URL(url);
   const req = http.request({
@@ -238,12 +240,17 @@ test('WebDAV aborta o PUT durante o envio sem deixar partes no DC nem índice su
   req.end(body);
 
   await started.promise; // o servidor já recebeu tudo e está na fase de ENVIO
-  req.destroy(); // cliente desiste (rclone) — o servidor precisa parar e limpar
+  req.destroy(); // cliente desiste (rclone)
   await new Promise((r) => setTimeout(r, 100)); // deixa o servidor observar o close
   gate.resolve();
+  // Espera o servidor assentar o cancelamento (upload concluído + checkpoint).
+  for (let i = 0; i < 60 && storage.messages.size === 0; i++) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  await new Promise((r) => setTimeout(r, 100));
 
-  await deleted.promise; // o handler apagou as partes já enviadas no DC
-  assert.equal(storage.messages.size, 0, 'não deve sobrar parte no DC');
+  assert.deepEqual(deletedIds, [], 'nenhuma parte ja enviada e apagada no aborto');
+  assert.equal(storage.messages.size, 1, 'a parte ja aceita pelo Telegram fica para a retentativa');
   assert.equal(index.get(route), null, 'índice não pode ficar sujo');
 });
 

@@ -75,7 +75,7 @@ export interface UploadPartCheckpointOptions {
 export interface PartCheckpointTracker {
   markCompleted(partIndex: number): Promise<void>;
   flush(): Promise<void>;
-  finish(): Promise<void>;
+  finish(retain?: boolean): Promise<void>;
 }
 
 function sha256Hex(value: string): string {
@@ -312,6 +312,28 @@ export class UploadPartCheckpointStore {
     await fs.promises.rm(this.filePathFor(fileId, ownerId, dcId), { force: true });
   }
 
+  /** Remove only abandoned atomic-write temp files; persisted checkpoints are never age-pruned. */
+  async cleanupStaleTemporaryFiles(maxAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
+    let entries: import('node:fs').Dirent[];
+    try {
+      entries = await fs.promises.readdir(this.checkpointDir, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return 0;
+      throw error;
+    }
+    const cutoff = this.now() - Math.max(0, maxAgeMs);
+    let removed = 0;
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.tmp') || !entry.name.includes('.part-cp.json.')) continue;
+      const target = path.join(this.checkpointDir, entry.name);
+      const stat = await fs.promises.stat(target).catch(() => null);
+      if (!stat || stat.mtimeMs > cutoff) continue;
+      await fs.promises.rm(target, { force: true });
+      removed++;
+    }
+    return removed;
+  }
+
   private matchesTarget(checkpoint: UploadPartCheckpoint, target: PartCheckpointTarget): boolean {
     return checkpoint.fileId === target.fileId &&
       checkpoint.totalParts === target.totalParts &&
@@ -388,7 +410,11 @@ export class UploadPartCheckpointStore {
       }
     };
 
-    const finish = async (): Promise<void> => {
+    const finish = async (retain = false): Promise<void> => {
+      if (retain) {
+        await flush();
+        return;
+      }
       pendingSinceFlush = 0;
       await this.remove(initial.fileId, initial.ownerId, initial.dcId);
     };

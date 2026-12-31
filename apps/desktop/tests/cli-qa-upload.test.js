@@ -108,7 +108,41 @@ function makeTemp(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test('upload sintético >2 GiB cifra todas as partes, limpa checkpoint e registra vazão', async (t) => {
+test('upload multi-parte rápido cifra todas as partes, limpa checkpoint e valida bytes cifrados', async () => {
+  const dir = makeTemp('tv-cli-qa-fast-multi-');
+  const masterKey = crypto.randomBytes(32);
+  const storage = createFakeStorage(masterKey, { discard: true });
+  const deps = makeDeps(dir, storage, masterKey, 1);
+  const srcFile = path.join(dir, 'multi.bin');
+  const totalPlain = 3 * 1024 ** 2 + 17 * 1024;
+  try {
+    fs.writeFileSync(srcFile, crypto.randomBytes(totalPlain));
+    const result = await executeCommand(
+      { command: 'upload', localPath: srcFile, remotePath: '/vps/multi.bin' },
+      deps,
+    );
+    const partPlainSizes = [1024 ** 2, 1024 ** 2, 1024 ** 2, 17 * 1024];
+    const expectedUploaded = partPlainSizes.reduce(
+      (sum, plainSize) => sum + encryptedSizeForPlain(plainSize),
+      0,
+    );
+    assert.equal(result.size, totalPlain);
+    assert.equal(result.parts, partPlainSizes.length);
+    assert.equal(storage.uploadCalls, partPlainSizes.length);
+    assert.equal(storage.uploadedBytes, expectedUploaded);
+    const node = deps.index.get('/vps/multi.bin');
+    assert.ok(node && node.fileId && node.wrappedKey);
+    assert.equal(node.parts.length, partPlainSizes.length);
+    assert.equal(await deps.checkpointStore.load('/vps/multi.bin'), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test(
+  'upload sintético >2 GiB cifra todas as partes, limpa checkpoint e registra vazão',
+  { skip: process.env.TV_QA_HEAVY === '1' ? false : 'defina TV_QA_HEAVY=1 para executar o upload real >2 GiB' },
+  async (t) => {
   const dir = makeTemp('tv-cli-qa-big-');
   const masterKey = crypto.randomBytes(32);
   const storage = createFakeStorage(masterKey, { discard: true });

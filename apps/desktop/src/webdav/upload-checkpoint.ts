@@ -241,9 +241,11 @@ export function checkpointPartsToIndexParts(checkpoint: UploadCheckpoint): Index
 /** Atomic JSON persistence for resumable chunked WebDAV uploads. */
 export class UploadCheckpointStore {
   readonly checkpointDir: string;
+  private readonly _log: (line: string) => void;
 
-  constructor(checkpointDir: string) {
+  constructor(checkpointDir: string, log: (line: string) => void = () => {}) {
     this.checkpointDir = checkpointDir;
+    this._log = log;
   }
 
   filePathFor(reqPath: string): string {
@@ -268,20 +270,37 @@ export class UploadCheckpointStore {
     try {
       parsed = JSON.parse(raw) as unknown;
     } catch (cause) {
-      const error = Object.assign(new Error(`Checkpoint de upload corrompido: ${targetPath}`), {
-        code: 'ECHECKPOINTCORRUPT',
-        cause,
-      });
-      throw error;
+      await this._quarantineCorrupt(targetPath, 'corrompido (JSON inválido)', cause);
+      return null;
     }
 
     const checkpoint = parseCheckpoint(parsed);
     if (!checkpoint) {
-      throw Object.assign(new Error(`Checkpoint de upload inválido: ${targetPath}`), {
-        code: 'ECHECKPOINTCORRUPT',
-      });
+      await this._quarantineCorrupt(targetPath, 'inválido (schema incompatível)');
+      return null;
     }
     return checkpoint;
+  }
+
+  private async _quarantineCorrupt(targetPath: string, reason: string, cause?: unknown): Promise<void> {
+    const quarantinePath = `${targetPath}.corrupt-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+    try {
+      await fs.promises.rename(targetPath, quarantinePath);
+      this._log(`[WARN] Checkpoint de upload ${reason}; movido para quarentena: ${quarantinePath}`);
+      return;
+    } catch (renameErr) {
+      if ((renameErr as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+    }
+    try {
+      await fs.promises.rm(targetPath, { force: true });
+      this._log(`[WARN] Checkpoint de upload ${reason}; removido após falha de rename: ${targetPath}`);
+    } catch {
+      const error = Object.assign(new Error(`Checkpoint de upload ${reason} e não pôde ser isolado: ${targetPath}`), {
+        code: 'ECHECKPOINTCORRUPT',
+        ...(cause !== undefined ? { cause } : {}),
+      });
+      throw error;
+    }
   }
 
   async save(checkpoint: UploadCheckpoint): Promise<void> {
@@ -311,6 +330,37 @@ export class UploadCheckpointStore {
 
   async remove(reqPath: string): Promise<void> {
     await fs.promises.rm(this.filePathFor(reqPath), { force: true });
+  }
+
+  /** Enumerates valid persisted checkpoints without modifying malformed or unknown files. */
+  async listAll(): Promise<UploadCheckpoint[]> {
+    let entries: import('node:fs').Dirent[];
+    try {
+      entries = await fs.promises.readdir(this.checkpointDir, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return [];
+      throw error;
+    }
+    const checkpoints: UploadCheckpoint[] = [];
+    for (const entry of entries) {
+      const checkpoint = await this._readListedCheckpoint(entry);
+      if (checkpoint) checkpoints.push(checkpoint);
+    }
+    return checkpoints;
+  }
+
+  private async _readListedCheckpoint(entry: import('node:fs').Dirent): Promise<UploadCheckpoint | null> {
+    if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) return null;
+    try {
+      const filePath = path.join(this.checkpointDir, entry.name);
+      const raw = JSON.parse(await fs.promises.readFile(filePath, 'utf8')) as unknown;
+      const checkpoint = parseCheckpoint(raw);
+      if (!checkpoint || this.filePathFor(checkpoint.reqPath) !== filePath) return null;
+      return checkpoint;
+    } catch {
+      // Invalid checkpoints are intentionally left untouched for diagnosis.
+      return null;
+    }
   }
 
   validateMatch(checkpoint: UploadCheckpoint, target: CheckpointMatchTarget): Buffer | null {

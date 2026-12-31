@@ -81,14 +81,51 @@ async function bootstrapNormalApp(): Promise<void> {
       require('./scripts/flood-probe').run();
       return;
     }
+    const { acquireGlobalInstanceLock } =
+      require('./src/main/global-instance-lock') as typeof import('./src/main/global-instance-lock');
+
+    let pendingSecondInstanceFocus = false;
+    let secondInstanceFocusHandler: (() => void) | null = null;
+    const onSecondInstance = (): void => {
+      if (secondInstanceFocusHandler) {
+        secondInstanceFocusHandler();
+        return;
+      }
+      pendingSecondInstanceFocus = true;
+    };
+
     const hasLock = measureStartupSync('single-instance-lock', startupLog, () => app.requestSingleInstanceLock());
-    logStartupEvent(startupLog, 'entrypoint', 'end', entrypointStartedAt);
+    if (hasLock) {
+      app.on('second-instance', onSecondInstance);
+    }
     if (!hasLock) {
+      logStartupEvent(startupLog, 'entrypoint', 'end', entrypointStartedAt);
+      try {
+        const fs = require('node:fs') as typeof import('node:fs');
+        const latestLockPath = path.join(
+          app.getPath('userData'),
+          'logs',
+          'startup-lock-latest.log',
+        );
+        try { fs.rmSync(latestLockPath, { force: true }); } catch { /* best-effort overwrite */ }
+        startupFallback.archiveAndClear(latestLockPath);
+      } catch {
+        // Retain the fallback diagnostics if Electron cannot provide the profile path.
+      }
+      app.quit();
+      process.exit(0);
+      return;
+    }
+
+    const globalLock = measureStartupSync('global-instance-lock', startupLog, () => acquireGlobalInstanceLock());
+    logStartupEvent(startupLog, 'entrypoint', 'end', entrypointStartedAt);
+    if (!globalLock.acquired) {
+      startupLog(`[startup] global-instance-lock denied holderPid=${globalLock.holderPid ?? 'unknown'}`);
       try {
         startupFallback.archiveAndClear(path.join(
           app.getPath('userData'),
           'logs',
-          `startup-lock-${process.pid}.log`,
+          `startup-global-lock-${process.pid}.log`,
         ));
       } catch {
         // Retain the fallback diagnostics if Electron cannot provide the profile path.
@@ -97,7 +134,20 @@ async function bootstrapNormalApp(): Promise<void> {
       process.exit(0);
       return;
     }
-    const bootstrap = new ApplicationBootstrap(__dirname, Engine, earlyStartupLogs, startupFallback.clear, startupFallback.log);
+
+    const bootstrap = new ApplicationBootstrap(
+      __dirname,
+      Engine,
+      earlyStartupLogs,
+      startupFallback.clear,
+      startupFallback.log,
+      (handler: () => void) => {
+        secondInstanceFocusHandler = handler;
+        if (!pendingSecondInstanceFocus) return;
+        pendingSecondInstanceFocus = false;
+        handler();
+      },
+    );
     void bootstrap.start();
   }
 

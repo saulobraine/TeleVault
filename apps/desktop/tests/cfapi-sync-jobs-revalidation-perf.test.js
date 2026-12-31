@@ -140,7 +140,8 @@ test('revalidation parity: snapshot que lança bloqueia todos sem despachar', as
 });
 
 test('escala 13k: snapshot fresco por item com normalização reusada por objeto', async (t) => {
-  const count = 13000;
+  const fullScale = process.env.TV_PERF === '1';
+  const count = fullScale ? 13000 : 1300;
   const rels = Array.from({ length: count }, (_unused, index) => `folder-${Math.floor(index / 100)}/file-${index}.txt`);
   const snapshot = {
     syncRootPath: ROOT,
@@ -170,10 +171,10 @@ test('escala 13k: snapshot fresco por item com normalização reusada por objeto
     while (Date.now() < deadline) {
       job = jobs.getStatus(started.jobId);
       if (job && !['queued', 'running', 'cancelling'].includes(job.state)) break;
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await new Promise((resolve) => setTimeout(resolve, 5));
     }
     const elapsedMs = performance.now() - startedAt;
-    t.diagnostic(`scale=13000 execution=${elapsedMs.toFixed(1)}ms snapshotCalls=${snapshotCalls} uploads=${uploads.length} state=${job && job.state}`);
+    t.diagnostic(`scale=${count} full=${fullScale} execution=${elapsedMs.toFixed(1)}ms snapshotCalls=${snapshotCalls} uploads=${uploads.length} state=${job && job.state}`);
     assert.equal(job.state, 'completed', JSON.stringify(job && job.items && job.items.slice(0, 3)));
     assert.equal(uploads.length, count / 10);
     // Fresh snapshot per item (preview + start validation + one per eligible item);

@@ -297,3 +297,62 @@ test('log completo: linhas nomeadas de cripto/envio/publish caem no arquivo diar
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('FileLogger preserva televault-startup-diagnostics-* alem do limite de contagem dentro da retencao', () => {
+  const dir = tempDir('tv-diag-preserve-');
+  const now = new Date(2026, 11, 4, 12, 0, 0);
+  try {
+    const writeFile = (name, ageMs) => {
+      const file = path.join(dir, name);
+      fs.writeFileSync(file, 'diag\n');
+      const when = new Date(now.getTime() - ageMs);
+      fs.utimesSync(file, when, when);
+    };
+    for (let i = 1; i <= 5; i += 1) {
+      writeFile(`televault-startup-diagnostics-${i}.log`, i * 1000);
+      writeFile(`startup-diagnostics-${i}.log`, i * 1000);
+    }
+
+    new FileLogger({
+      logDir: dir,
+      prefix: 'main',
+      retentionDays: 7,
+      maxDiagnosticFiles: 2,
+      now: () => now,
+    });
+
+    for (let i = 1; i <= 5; i += 1) {
+      assert.equal(
+        fs.existsSync(path.join(dir, `televault-startup-diagnostics-${i}.log`)),
+        true,
+        `televault-startup-diagnostics-${i}.log deve ser preservado dentro da retencao`,
+      );
+    }
+    const remainingCapped = fs.readdirSync(dir).filter((name) => name.startsWith('startup-diagnostics-'));
+    assert.equal(remainingCapped.length, 2, 'startup-diagnostics-* continua limitado por maxDiagnosticFiles');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('FileLogger _resolveInitialFile retoma parte parcial e avanca para .1/.2 quando cheia', () => {
+  const dir = tempDir('tv-resolve-initial-');
+  const now = new Date(2026, 11, 4, 12, 0, 0);
+  const maxFileBytes = 1024;
+  try {
+    const base = path.join(dir, 'main-2026-12-04.log');
+    const part1 = path.join(dir, 'main-2026-12-04.1.log');
+    const part2 = path.join(dir, 'main-2026-12-04.2.log');
+
+    fs.writeFileSync(base, 'a'.repeat(maxFileBytes));
+    fs.writeFileSync(part1, 'b'.repeat(200));
+    const resumed = new FileLogger({ logDir: dir, prefix: 'main', maxFileBytes, now: () => now });
+    assert.equal(resumed.file, part1, 'deve retomar a parte existente abaixo de maxFileBytes');
+
+    fs.writeFileSync(part1, 'b'.repeat(maxFileBytes));
+    const rolled = new FileLogger({ logDir: dir, prefix: 'main', maxFileBytes, now: () => now });
+    assert.equal(rolled.file, part2, 'deve avancar para .2.log quando base e .1.log estao cheios');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

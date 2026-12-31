@@ -27,6 +27,10 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Ole::ReleaseStgMedium;
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
+    KEY_READ, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
+};
 use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows::Win32::UI::Shell::{
     DragQueryFileW, IContextMenu_Vtbl, IInitializeWithItem_Vtbl, IShellExtInit_Vtbl, IShellItem,
@@ -406,8 +410,174 @@ unsafe extern "system" fn cm_initialize(
     result.unwrap_or(E_FAIL)
 }
 
+const SYNC_ROOT_MANAGER_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager";
+const TELEVAULT_SYNC_ROOT_PREFIX: &str = "TeleVault!";
+const TELEVAULT_SYNC_ROOT_SUFFIX: &str = "!TeleVaultSyncRoot";
+
+struct OwnedRegKey(HKEY);
+
+impl Drop for OwnedRegKey {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = RegCloseKey(self.0);
+            }
+        }
+    }
+}
+
+fn normalize_windows_path(raw: &str) -> String {
+    let trimmed = raw.trim().replace('/', "\\");
+    let without_prefix = if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
+        rest
+    } else if let Some(rest) = trimmed.strip_prefix(r"\?\") {
+        rest
+    } else {
+        trimmed.as_str()
+    };
+    let mut normalized = without_prefix.to_lowercase();
+    while normalized.ends_with('\\') {
+        let bytes = normalized.as_bytes();
+        if bytes.len() == 3 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+            break;
+        }
+        normalized.pop();
+    }
+    normalized
+}
+
+/// Returns true only when `selected_path` is equal to `sync_root` or strictly inside it
+/// on a directory segment boundary (case-insensitive).
+pub fn is_path_within_sync_root(selected_path: &str, sync_root: &str) -> bool {
+    let root = normalize_windows_path(sync_root);
+    let path = normalize_windows_path(selected_path);
+    if root.is_empty() || path.is_empty() {
+        return false;
+    }
+    if path == root {
+        return true;
+    }
+    if root.ends_with('\\') {
+        return path.starts_with(&root);
+    }
+    path.starts_with(&root) && path.as_bytes().get(root.len()) == Some(&b'\\')
+}
+
+/// Returns true when `selected_path` falls inside at least one registered TeleVault SyncRoot.
+pub fn is_path_within_any_sync_root(selected_path: &str, sync_roots: &[String]) -> bool {
+    sync_roots
+        .iter()
+        .any(|root| is_path_within_sync_root(selected_path, root))
+}
+
+fn read_televault_sync_roots() -> Vec<String> {
+    let mut roots = Vec::new();
+    let manager_path = wide(SYNC_ROOT_MANAGER_KEY);
+    let mut manager_raw = HKEY::default();
+    let opened = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR::from_raw(manager_path.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &mut manager_raw,
+        )
+    };
+    if opened.is_err() || manager_raw.is_invalid() {
+        return roots;
+    }
+    let manager_key = OwnedRegKey(manager_raw);
+
+    let mut index = 0u32;
+    loop {
+        let mut name_buf = [0u16; 512];
+        let mut name_len = name_buf.len() as u32;
+        let enum_status = unsafe {
+            RegEnumKeyExW(
+                manager_key.0,
+                index,
+                Some(PWSTR::from_raw(name_buf.as_mut_ptr())),
+                &mut name_len,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        if enum_status.is_err() {
+            break;
+        }
+        index = index.saturating_add(1);
+        let subkey_name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+        if !subkey_name.starts_with(TELEVAULT_SYNC_ROOT_PREFIX)
+            || !subkey_name.ends_with(TELEVAULT_SYNC_ROOT_SUFFIX)
+        {
+            continue;
+        }
+        let user_roots_path = wide(&format!(r"{subkey_name}\UserSyncRoots"));
+        let mut user_roots_raw = HKEY::default();
+        let opened_roots = unsafe {
+            RegOpenKeyExW(
+                manager_key.0,
+                PCWSTR::from_raw(user_roots_path.as_ptr()),
+                Some(0),
+                KEY_READ,
+                &mut user_roots_raw,
+            )
+        };
+        if opened_roots.is_err() || user_roots_raw.is_invalid() {
+            continue;
+        }
+        let user_roots_key = OwnedRegKey(user_roots_raw);
+
+        let mut value_index = 0u32;
+        loop {
+            let mut val_name = [0u16; 512];
+            let mut val_name_len = val_name.len() as u32;
+            let mut val_type = 0u32;
+            let mut data = [0u8; 2048];
+            let mut data_len = data.len() as u32;
+            let val_status = unsafe {
+                RegEnumValueW(
+                    user_roots_key.0,
+                    value_index,
+                    Some(PWSTR::from_raw(val_name.as_mut_ptr())),
+                    &mut val_name_len,
+                    None,
+                    Some(&mut val_type),
+                    Some(data.as_mut_ptr()),
+                    Some(&mut data_len),
+                )
+            };
+            if val_status.is_err() {
+                break;
+            }
+            value_index = value_index.saturating_add(1);
+            let kind = REG_VALUE_TYPE(val_type);
+            if kind != REG_SZ && kind != REG_EXPAND_SZ {
+                continue;
+            }
+            let byte_len = (data_len as usize).min(data.len());
+            let u16_count = byte_len / 2;
+            let mut utf16 = Vec::with_capacity(u16_count);
+            for chunk in data[..u16_count * 2].chunks_exact(2) {
+                let code_unit = u16::from_le_bytes([chunk[0], chunk[1]]);
+                if code_unit == 0 {
+                    break;
+                }
+                utf16.push(code_unit);
+            }
+            let root_path = String::from_utf16_lossy(&utf16);
+            if !root_path.trim().is_empty() {
+                roots.push(root_path);
+            }
+        }
+    }
+    roots
+}
+
 unsafe extern "system" fn cm_query_context_menu(
-    _this: *mut c_void,
+    this: *mut c_void,
     hmenu: HMENU,
     index_menu: u32,
     id_cmd_first: u32,
@@ -417,6 +587,21 @@ unsafe extern "system" fn cm_query_context_menu(
     let result = std::panic::catch_unwind(|| unsafe {
         if (u_flags & 0x000F) == 0x0001 {
             // CMF_DEFAULTONLY
+            return make_success_hresult(0);
+        }
+        if this.is_null() {
+            return make_success_hresult(0);
+        }
+        let me = &*(ContextMenuExt::from_menu_ptr(this));
+        let selected = match me.selected_path.lock() {
+            Ok(guard) => match guard.as_deref() {
+                Some(path) => path.to_string(),
+                None => return make_success_hresult(0),
+            },
+            Err(_) => return make_success_hresult(0),
+        };
+        let sync_roots = read_televault_sync_roots();
+        if !is_path_within_any_sync_root(&selected, &sync_roots) {
             return make_success_hresult(0);
         }
         let submenu = match CreatePopupMenu() {
@@ -1200,5 +1385,46 @@ mod tests {
         assert_eq!(hr, S_OK);
         let nul_pos = full_wide.iter().position(|&c| c == 0).unwrap();
         assert_eq!(String::from_utf16_lossy(&full_wide[..nul_pos]), "Liberar espaço");
+    }
+
+    #[test]
+    fn sync_root_scope_matches_exact_nested_case_slash_and_extended_prefix() {
+        let root = r"C:\Users\admin\AppData\Roaming\TeleVault\SyncRoot";
+        assert!(is_path_within_sync_root(root, root));
+        assert!(is_path_within_sync_root(
+            r"C:\Users\admin\AppData\Roaming\TeleVault\SyncRoot\Docs\report.pdf",
+            root,
+        ));
+        assert!(is_path_within_sync_root(
+            r"c:\users\admin\appdata\roaming\televault\syncroot\doc.txt",
+            root,
+        ));
+        assert!(is_path_within_sync_root(
+            "C:/Users/admin/AppData/Roaming/TeleVault/SyncRoot/Docs/report.pdf",
+            &format!("{root}\\"),
+        ));
+        assert!(is_path_within_sync_root(
+            r"\\?\C:\Users\admin\AppData\Roaming\TeleVault\SyncRoot\Docs\report.pdf",
+            root,
+        ));
+        assert!(is_path_within_sync_root(
+            r"\?\C:\Users\admin\AppData\Roaming\TeleVault\SyncRoot\Docs\report.pdf",
+            root,
+        ));
+        assert!(is_path_within_sync_root(r"C:\SyncRoot\file.txt", r"C:\"));
+    }
+
+    #[test]
+    fn sync_root_scope_rejects_sibling_prefix_outside_and_empty_paths() {
+        let root = r"C:\Users\admin\AppData\Roaming\TeleVault\SyncRoot";
+        assert!(!is_path_within_sync_root(
+            r"C:\Users\admin\AppData\Roaming\TeleVault\SyncRoot2\doc.txt",
+            root,
+        ));
+        assert!(!is_path_within_sync_root(r"C:\Temp\doc.txt", root));
+        assert!(!is_path_within_sync_root("", root));
+        assert!(!is_path_within_sync_root(root, ""));
+        assert!(!is_path_within_any_sync_root(r"C:\Temp\doc.txt", &[root.to_string()]));
+        assert!(!is_path_within_any_sync_root(root, &[]));
     }
 }

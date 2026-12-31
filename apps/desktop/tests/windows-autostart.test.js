@@ -82,6 +82,24 @@ test('_applyWin32 formats reg add without double backslashes and quotes paths wi
   }
 });
 
+test('_applyWin32 refuses to write HKCU Run when PORTABLE_EXECUTABLE_DIR is set', async () => {
+  const calls = [];
+  const service = makeWin32Service(async (file, args) => {
+    calls.push({ file, args });
+    return { stdout: '' };
+  });
+  const origPortableDir = process.env.PORTABLE_EXECUTABLE_DIR;
+  process.env.PORTABLE_EXECUTABLE_DIR = 'D:\\Portable\\TeleVault';
+  try {
+    const res = await service._applyWin32(true);
+    assert.equal(res.ok, false);
+    assert.equal(calls.length, 0);
+  } finally {
+    if (origPortableDir === undefined) delete process.env.PORTABLE_EXECUTABLE_DIR;
+    else process.env.PORTABLE_EXECUTABLE_DIR = origPortableDir;
+  }
+});
+
 test('_getWin32State detects StartupApproved blocked vs allowed states', async () => {
   let approvedOutput = null;
   let runEnabled = true;

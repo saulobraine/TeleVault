@@ -114,3 +114,30 @@ test('variantes de caixa e separadores Windows compartilham o mesmo fetchPlaceho
   assert.equal(replies.length, 2);
   assert.ok(replies.every((reply) => reply.ok === true));
 });
+
+test('single-flight coalescing funciona em instancia Object.create sem Maps nem _now inicializados', async () => {
+  let listCalls = 0;
+  const manager = Object.create(CfApiManager.prototype);
+  const replies = [];
+  manager.config = {
+    syncRootPath: 'C:\\SyncRoot',
+    log: () => {},
+    indexStore: {
+      list: () => {
+        listCalls += 1;
+        return Array.from({ length: 2050 }, (_, i) => ({ path: `/Docs/file-${i}.bin`, type: 'file', size: i }));
+      },
+    },
+    driveServer: { port: 0, token: '' },
+  };
+  manager.writeSidecarMessage = (payload) => replies.push(payload);
+
+  manager.handleFetchPlaceholdersRpc(rpcMsg(1, 'Docs', '*'));
+  manager.handleFetchPlaceholdersRpc(rpcMsg(2, 'Docs', '*'));
+  await flush(80);
+
+  assert.equal(listCalls, 1, `list() chamado ${listCalls}x (esperado 1)`);
+  assert.equal(replies.length, 2);
+  assert.deepEqual(replies.map((r) => r.rpcReply), [1, 2]);
+  assert.ok(replies.every((r) => r.ok === true && r.entries.length === 2050));
+});

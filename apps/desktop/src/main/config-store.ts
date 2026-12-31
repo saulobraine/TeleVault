@@ -4,6 +4,7 @@
 import fs = require('node:fs');
 import path = require('node:path');
 import { app } from 'electron';
+import { normalizeStoredLocalRoots } from '../local-sync/folder-store';
 
 export interface ConfigStore {
   file: string;
@@ -123,6 +124,7 @@ function normalizeTuningRateLimits(value: unknown): unknown {
 function normalizeConfigValue(key: string, value: unknown): unknown {
   if (RATE_LIMIT_KEYS.has(key)) return normalizeRateLimitKib(value);
   if (key === 'tuning') return normalizeTuningRateLimits(value);
+  if (key === 'localRoots') return normalizeStoredLocalRoots(value);
   return value;
 }
 

@@ -67,7 +67,23 @@ test('boot: novo/modificado/movido/removido local entram sozinhos na fila apos d
 
   // Journal (last-known synced view): edited.txt + moved-from.txt known,
   // deleted.txt known but gone from disk, moved-to.txt unknown locally.
+  // Keep 8 stable synced files on disk + journal so 1 delete (1/11 = 9.1%)
+  // stays under the production 10% boot circuit-breaker.
   const journal = new SyncJournalStore(path.join(root, 'journal.json'));
+  const stableNodes = [];
+  for (let i = 1; i <= 8; i++) {
+    const name = `stable-${i}.txt`;
+    const filePath = path.join(root, name);
+    fs.writeFileSync(filePath, 'ok');
+    const stat = fs.statSync(filePath);
+    const mtimeMs = Math.trunc(stat.mtimeMs);
+    journal.upsert({
+      path: name, type: 'file', remoteFileId: `rs-${i}`, size: stat.size, remoteMtimeMs: mtimeMs,
+      localFileId: `loc-stable-${i}`, lastUsn: 0, localMtimeMs: mtimeMs, pinState: 'unspecified',
+      hydrated: true, inSync: true, lastError: null, conflictOrigin: null,
+    });
+    stableNodes.push([`/${name}`, { path: `/${name}`, type: 'file', fileId: `rs-${i}`, size: stat.size, mtime: mtimeMs }]);
+  }
   journal.upsert({
     path: 'edited.txt', type: 'file', remoteFileId: 'r1', size: 5, remoteMtimeMs: 100,
     localFileId: 'loc-edited', lastUsn: 0, localMtimeMs: 100, pinState: 'unspecified',
@@ -88,6 +104,7 @@ test('boot: novo/modificado/movido/removido local entram sozinhos na fila apos d
   // Remote index knows edited/moved-from/deleted, not new/moved-to.
   const indexStore = {
     nodes: new Map([
+      ...stableNodes,
       ['/edited.txt', { path: '/edited.txt', type: 'file', fileId: 'r1', size: 5, mtime: 100 }],
       ['/moved-from.txt', { path: '/moved-from.txt', type: 'file', fileId: 'r2', size: 13, mtime: 100 }],
       ['/deleted.txt', { path: '/deleted.txt', type: 'file', fileId: 'r3', size: 7, mtime: 100 }],
@@ -101,8 +118,12 @@ test('boot: novo/modificado/movido/removido local entram sozinhos na fila apos d
 
   const send = async (cmd) => {
     if (cmd.action === 'getPlaceholderInfo') {
+      const rel = String(cmd.path).replace(/\\/g, '/');
+      if (!fs.existsSync(path.join(root, rel))) {
+        return { exists: false };
+      }
       // moved-to carries the journal localFileId of moved-from (rename proof).
-      if (String(cmd.path).replace(/\\/g, '/') === 'moved-to.txt') {
+      if (rel === 'moved-to.txt') {
         return { exists: true, isPlaceholder: false, hydrated: true, fileId: 'loc-moved' };
       }
       return { exists: true, isPlaceholder: false, hydrated: true };
