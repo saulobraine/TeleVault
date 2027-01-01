@@ -37,12 +37,61 @@ import {
   SLOW_PART_MS, PART_SEND_TIMEOUT_MS, PROGRESS_HEARTBEAT_MS, partLabel, deriveDeterministicFileId,
   sendPartWithTimeout, acquireOwnerLane, releaseOwnerLane, resolveOwnerPeer,
   extractTelegramErrorText, describeTelegramError, prefetchNextSlice, takeSlice, waitPausedCancelable,
-  startProgressHeartbeat,
+  startProgressHeartbeat, observeSlowPhase,
 } from './upload-helpers';
 import { normalizePartSizeKib, VALID_PART_SIZES_KIB } from '../tuning';
 
 const PREFETCH_BUFFERS = new WeakMap<UploadCtx, Map<number, Promise<Buffer>>>();
 const PART_RESUME_STATE = new WeakMap<UploadCtx, { completed: Set<number>; tracker: PartCheckpointTracker | null }>();
+interface ActivePartRpc {
+  startedAtMs: number;
+  pending: boolean;
+}
+
+const ACTIVE_PART_RPC_LIMIT = 4096;
+const ACTIVE_PART_RPCS = new Map<string, Map<string, ActivePartRpc>>();
+let activePartRpcCount = 0;
+
+function updateActivePartRpc(
+  transportKey: string,
+  rpcId: string,
+  event: 'started' | 'pending' | 'timeout' | 'settled' | 'settled-after-timeout' | 'settled-after-abandon',
+  nowMs: number,
+): { count: number; oldestAgeMs: number } {
+  let transport = ACTIVE_PART_RPCS.get(transportKey);
+  if (event === 'started') {
+    if (activePartRpcCount < ACTIVE_PART_RPC_LIMIT) {
+      if (!transport) {
+        transport = new Map();
+        ACTIVE_PART_RPCS.set(transportKey, transport);
+      }
+      transport.set(rpcId, { startedAtMs: nowMs, pending: false });
+      activePartRpcCount += 1;
+    }
+  } else if (transport) {
+    const record = transport.get(rpcId);
+    if (event === 'pending' && record) {
+      record.pending = true;
+    } else if (
+      (event === 'settled' || event === 'settled-after-timeout' || event === 'settled-after-abandon')
+      && record
+    ) {
+      transport.delete(rpcId);
+      activePartRpcCount = Math.max(0, activePartRpcCount - 1);
+      if (transport.size === 0) ACTIVE_PART_RPCS.delete(transportKey);
+    }
+  }
+  transport = ACTIVE_PART_RPCS.get(transportKey);
+  if (!transport || transport.size === 0) return { count: 0, oldestAgeMs: 0 };
+  let oldestStartedAt = nowMs;
+  for (const record of transport.values()) {
+    if (record.startedAtMs < oldestStartedAt) oldestStartedAt = record.startedAtMs;
+  }
+  return {
+    count: transport.size,
+    oldestAgeMs: Math.max(0, nowMs - oldestStartedAt),
+  };
+}
 
 export const FLOOD_WAIT_MAX_MS = 60_000;
 export const PART_RETRY_BASE_MS = 500;
@@ -434,14 +483,62 @@ TelegramStorage.prototype._sendPartWithRetry = async function (
           lease = { bot: primary, lane: await primary.pool.acquire(partBytes, isCancelled, 'high'), pool: primary.pool };
         } else {
           releaseDirectPool = Boolean(owner);
-          lease = await acquireOwnerLane(botPool, owner, partBytes, isCancelled);
+          lease = await observeSlowPhase(
+            () => acquireOwnerLane(botPool, owner, partBytes, isCancelled),
+            (observation) => this.log(
+              `[upload:phase] phase=lane-acquire event=${observation.event} op=${state.correlationId ?? 'unknown'} part=${partLabel(partReq)} bytes=${partBytes ?? 0} owner=${owner?.id ?? 'auto'} dc=${(owner?.client as { session?: { dcId?: number } } | undefined)?.session?.dcId ?? this.getDcId() ?? 0} elapsedMs=${Math.round(observation.elapsedMs)} outcome=${observation.outcome ?? 'pending'}`,
+            ),
+          );
         }
         if (state.error) throw state.error;
         if (isCancelled && isCancelled()) throw abortUploadError();
-        const sender = await raceCancel(botPool.senderFor(lease, isCancelled), isCancelled);
+        const sender = await observeSlowPhase(
+          () => raceCancel(botPool.senderFor(lease as BotLease, isCancelled), isCancelled),
+          (observation) => this.log(
+            `[upload:phase] phase=sender-resolve event=${observation.event} op=${state.correlationId ?? 'unknown'} part=${partLabel(partReq)} owner=${lease?.bot.id ?? 'unknown'} dc=${(lease?.bot.client as { session?: { dcId?: number } } | undefined)?.session?.dcId ?? this.getDcId() ?? 0} lane=${lease?.lane.index ?? '?'} elapsedMs=${Math.round(observation.elapsedMs)} outcome=${observation.outcome ?? 'pending'}`,
+          ),
+        );
         const tSend = Date.now();
         const timeoutMs = Math.max(10, Number(this.tuning.partSendTimeoutMs) || PART_SEND_TIMEOUT_MS);
-        await sendPartWithTimeout(sender, partReq, timeoutMs, isCancelled);
+        const request = partReq as { className?: unknown; constructor?: { name?: unknown } };
+        const method = typeof request?.className === 'string'
+          ? request.className
+          : typeof request?.constructor?.name === 'string' ? request.constructor.name : 'upload.SaveFilePart';
+        const dcId = (lease.bot.client as { session?: { dcId?: number } } | undefined)?.session?.dcId ?? this.getDcId() ?? 0;
+        const ownerId = lease.bot.id;
+        const laneIndex = lease.lane.index;
+        const attempt = retries + state.floods + 1;
+        const transportKey = `${ownerId}:dc${dcId}`;
+        const rpcId = crypto.randomUUID();
+        let rpcPendingLogged = false;
+        await sendPartWithTimeout(
+          sender,
+          partReq,
+          timeoutMs,
+          isCancelled,
+          (observation) => {
+            const snapshot = updateActivePartRpc(
+              transportKey,
+              rpcId,
+              observation.event,
+              Number(process.hrtime.bigint()) / 1_000_000,
+            );
+            const fields = `op=${state.correlationId ?? 'unknown'} method=${method} part=${partLabel(partReq)} bytes=${partBytes ?? 0} owner=${ownerId} dc=${dcId} lane=${laneIndex} attempt=${attempt} elapsedMs=${Math.round(observation.elapsedMs)} pendingRpcCount=${snapshot.count} oldestRpcAgeMs=${Math.round(snapshot.oldestAgeMs)} outcome=${observation.outcome ?? 'pending'}`;
+            if (observation.event === 'pending') {
+              rpcPendingLogged = true;
+              this.log(`[upload:rpc] event=pending ${fields}`);
+            } else if (observation.event === 'timeout') {
+              this.log(`[upload:rpc] event=timeout ${fields}`);
+            } else if (
+              observation.event === 'settled-after-timeout'
+              || observation.event === 'settled-after-abandon'
+              || (observation.event === 'settled' && rpcPendingLogged)
+            ) {
+              this.log(`[upload:rpc] event=${observation.event} ${fields}`);
+            }
+          },
+          Math.min(SLOW_PART_MS, Math.max(10, Math.floor(timeoutMs / 2))),
+        );
         const sendMs = Date.now() - tSend;
         state.lastBotName = lease.bot.name;
         botPool.reportSuccess(lease.bot.id, lease.pool);
@@ -573,7 +670,13 @@ TelegramStorage.prototype._runUploadWorker = async function (this: TelegramStora
       }
       const currentRead = takeSlice(this, ctx, prefetched, partIdx);
       prefetchNextSlice(this, ctx, prefetched, partIdx + 1);
-      const bytes = await currentRead;
+      const expectedBytes = Math.min(ctx.partSize, ctx.size - partIdx * ctx.partSize);
+      const bytes = await observeSlowPhase(
+        () => currentRead,
+        (observation) => this.log(
+          `[upload:phase] phase=local-read event=${observation.event} op=${ctx.state.correlationId ?? 'unknown'} part=${partIdx}/${ctx.partCount} bytes=${expectedBytes} owner=${ctx.owner?.id ?? 'auto'} elapsedMs=${Math.round(observation.elapsedMs)} outcome=${observation.outcome ?? 'pending'}`,
+        ),
+      );
       if (ctx.waitIfPaused) await waitPausedCancelable(ctx.waitIfPaused, ctx.isCancelled);
       if (ctx.isCancelled && ctx.isCancelled()) throw abortUploadError();
       const req = ctx.isLarge
@@ -666,7 +769,7 @@ TelegramStorage.prototype._uploadParts = async function (
       ? cpStore!.createTracker({ fileId: fileId.toString(), totalParts: partCount, partBytes: partSize, contentSha256, ownerId, dcId, completedParts: completed })
       : null;
 
-    state = { uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0, lastBotName: owner?.name, totalBytes: size };
+    state = { uploaded: 0, next: 0, error: null, floods: 0, floodMs: 0, retries: 0, correlationId: crypto.randomUUID(), lastBotName: owner?.name, totalBytes: size };
     ctx = { fh, localPath, size, partSize, partCount, fileId, isLarge, state, onProgress, isCancelled, waitIfPaused, owner, priority };
     if (tracker) PART_RESUME_STATE.set(ctx, { completed, tracker });
     await Promise.allSettled(Array.from({ length: workerCount }, () => this._runUploadWorker(ctx!)));

@@ -47,6 +47,9 @@ test('_sendPartWithRetry retenta a mesma parte no timeout com recuperacao de tra
   assert.equal(released, 2);
   assert.equal(state.error, null);
   assert.ok(logs.some((line) => line.includes('decisao=retry-recover')));
+  assert.ok(logs.some((line) => line.includes('[upload:rpc]') && line.includes('event=pending') && line.includes('pendingRpcCount=1')), 'slow in-flight RPC and per-transport pending count must be observable before timeout');
+  assert.ok(logs.some((line) => line.includes('[upload:rpc]') && line.includes('event=timeout') && line.includes('pendingRpcCount=1')), 'local timeout must be logged separately while the underlying RPC remains pending');
+  assert.ok(logs.some((line) => line.includes('[upload:rpc]') && line.includes('event=settled-after-timeout') && line.includes('owner=primary') && line.includes('lane=0') && line.includes('pendingRpcCount=0')), 'late underlying RPC settlement must retain original owner/lane and drain the pending counter');
 });
 
 test('_sendPartWithRetry impede novo RPC de worker que aguardava lane quando o teto de timeouts publica state.error', async () => {

@@ -44,29 +44,128 @@ export function deriveDeterministicFileId(
   return readBigIntFromBuffer(digest, true, true);
 }
 
+export interface PartSendObservation {
+  event: 'started' | 'pending' | 'timeout' | 'settled' | 'settled-after-timeout' | 'settled-after-abandon';
+  elapsedMs: number;
+  outcome?: 'ok' | 'error';
+}
+
+export interface UploadPhaseObservation {
+  event: 'pending' | 'settled';
+  elapsedMs: number;
+  outcome?: 'ok' | 'error';
+}
+
+/** Logs only waits that exceed the threshold; fast-path operations stay silent. */
+export async function observeSlowPhase<T>(
+  task: () => Promise<T>,
+  observe: (observation: UploadPhaseObservation) => void,
+  slowMs: number = SLOW_PART_MS,
+  now: () => number = () => Number(process.hrtime.bigint()) / 1_000_000,
+): Promise<T> {
+  const startedAt = now();
+  let settled = false;
+  let pendingLogged = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const emit = (event: UploadPhaseObservation['event'], outcome?: UploadPhaseObservation['outcome']): void => {
+    try {
+      observe({ event, elapsedMs: Math.max(0, now() - startedAt), outcome });
+    } catch {
+      // Observability must never alter upload behavior.
+    }
+  };
+  if (slowMs > 0) {
+    timer = setTimeout(() => {
+      if (settled) return;
+      pendingLogged = true;
+      emit('pending');
+    }, slowMs);
+  }
+  try {
+    const result = await task();
+    settled = true;
+    if (pendingLogged) emit('settled', 'ok');
+    return result;
+  } catch (error) {
+    settled = true;
+    if (pendingLogged) emit('settled', 'error');
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export function sendPartWithTimeout(
   sender: { send: (req: unknown) => Promise<unknown> },
   partReq: unknown,
   timeoutMs: number,
   isCancelled?: CancellationCheck,
+  observe?: (observation: PartSendObservation) => void,
+  slowMs: number = SLOW_PART_MS,
+  now: () => number = () => Number(process.hrtime.bigint()) / 1_000_000,
 ): Promise<unknown> {
   if (isCancelledNow(isCancelled)) {
     return Promise.reject(abortUploadError());
   }
-  const sendPromise = sender.send(partReq);
-  // Ensure a late rejection from an abandoned RPC never surfaces unhandled.
-  const abandoned = sendPromise.then(() => undefined, () => undefined);
+  const startedAt = now();
+  let settled = false;
+  let timedOut = false;
+  let abandoned = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let slowTimer: ReturnType<typeof setTimeout> | null = null;
   let disposeCancel = (): void => {};
+  const emit = (event: PartSendObservation['event'], outcome?: PartSendObservation['outcome']): void => {
+    if (!observe) return;
+    try {
+      observe({ event, elapsedMs: Math.max(0, now() - startedAt), outcome });
+    } catch {
+      // Observability must never alter upload behavior.
+    }
+  };
+  emit('started');
+  let sendPromise: Promise<unknown>;
+  try {
+    sendPromise = sender.send(partReq);
+  } catch (error) {
+    sendPromise = Promise.reject(error);
+  }
+  const observedSend = sendPromise.then(
+    (result) => {
+      settled = true;
+      if (slowTimer) clearTimeout(slowTimer);
+      if (timedOut) emit('settled-after-timeout', 'ok');
+      else if (abandoned) emit('settled-after-abandon', 'ok');
+      else emit('settled', 'ok');
+      return result;
+    },
+    (error) => {
+      settled = true;
+      if (slowTimer) clearTimeout(slowTimer);
+      if (timedOut) emit('settled-after-timeout', 'error');
+      else if (abandoned) emit('settled-after-abandon', 'error');
+      else emit('settled', 'error');
+      throw error;
+    },
+  );
+  // Attach a rejection handler immediately: a timed-out/cancelled RPC may settle later.
+  const abandonedSend = observedSend.then(() => undefined, () => undefined);
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
+      timedOut = true;
+      emit('timeout');
       const err = new Error(`ETIMEDOUT: timeout ao enviar parte (${timeoutMs}ms)`) as PartTimeoutError;
       err.code = 'ETIMEDOUT';
       err.isPartTimeout = true;
       reject(err);
     }, timeoutMs);
   });
-  const racers: Array<Promise<unknown>> = [sendPromise, timeoutPromise];
+  if (slowMs > 0) {
+    slowTimer = setTimeout(() => {
+      if (settled || timedOut || abandoned) return;
+      emit('pending');
+    }, slowMs);
+  }
+  const racers: Array<Promise<unknown>> = [observedSend, timeoutPromise];
   if (typeof isCancelled === 'function') {
     const cancelPromise = new Promise<never>((_resolve, reject) => {
       disposeCancel = onCancelled(isCancelled, () => reject(abortUploadError()));
@@ -76,8 +175,10 @@ export function sendPartWithTimeout(
   }
   return Promise.race(racers).finally(() => {
     if (timer) clearTimeout(timer);
+    if (slowTimer) clearTimeout(slowTimer);
     disposeCancel();
-    void abandoned;
+    if (!settled && !timedOut) abandoned = true;
+    void abandonedSend;
   });
 }
 
