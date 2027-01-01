@@ -55,6 +55,9 @@ function makeEl(id, tagName = 'div', initialClass = '') {
       this.children.push(child);
       return child;
     },
+    append(...children) {
+      for (const child of children) this.appendChild(child);
+    },
     replaceChildren(...nodes) {
       this.children = [];
       for (const node of nodes) {
@@ -66,13 +69,17 @@ function makeEl(id, tagName = 'div', initialClass = '') {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
     },
+    click() {
+      for (const listener of listeners.get('click') || []) listener();
+      if (typeof this.onclick === 'function') this.onclick();
+    },
     closest() {
       return null;
     },
   };
 }
 
-function createDriveHarness({ mountResponse = { ok: true, data: true } } = {}) {
+function createDriveHarness({ mountResponse = { ok: true, data: true }, verifyResult = { ok: true } } = {}) {
   const ids = new Map([
     ['driveHero', makeEl('driveHero', 'div', 'drive-card')],
     ['driveTitle', makeEl('driveTitle', 'h1')],
@@ -108,6 +115,10 @@ function createDriveHarness({ mountResponse = { ok: true, data: true } } = {}) {
     ['optPartitionLabel', makeEl('optPartitionLabel', 'span')],
     ['driveBar', makeEl('driveBar', 'i')],
     ['integrityResult', makeEl('integrityResult', 'p', 'info-inline hidden')],
+    ['integrity-details-dialog', Object.assign(makeEl('integrity-details-dialog', 'dialog'), { opened: false, showModal() { this.opened = true; }, close() { this.opened = false; } })],
+    ['integrity-details-list', makeEl('integrity-details-list', 'ul')],
+    ['btnCloseIntegrityDetails', makeEl('btnCloseIntegrityDetails', 'button')],
+    ['btnCloseIntegrityDetailsFooter', makeEl('btnCloseIntegrityDetailsFooter', 'button')],
   ]);
 
   const doc = {
@@ -151,7 +162,7 @@ function createDriveHarness({ mountResponse = { ok: true, data: true } } = {}) {
       return { ok: true, data: true };
     },
     instalarWinfsp: async () => ({ ok: true, data: true }),
-    verificarIntegridade: async () => ({ ok: true, data: { ok: true } }),
+    verificarIntegridade: async () => ({ ok: true, data: verifyResult }),
   };
 
   const win = { TeleVaultUI: null };
@@ -183,7 +194,7 @@ function createDriveHarness({ mountResponse = { ok: true, data: true } } = {}) {
   const view = new DriveView({ dom, ipc, toast, store });
   view.bind();
 
-  return { view, store, ids, ipcCalls, toasts };
+  return { view, store, ids, ipcCalls, toasts, dom };
 }
 
 function baseState(overrides = {}) {
@@ -335,7 +346,7 @@ test('DriveView _mount usa resposta IPC montar para toast em modo cfapi mesmo co
 
   assert.equal(ipcCalls.some((c) => c.method === 'montar'), true);
   assert.equal(toasts.length, 1);
-  assert.equal(toasts[0].message, `Pasta nativa conectada em ${syncPath}.`);
+  assert.equal(toasts[0].message, 'TeleVault conectado ao Windows Explorer.');
   assert.doesNotMatch(toasts[0].message, /Unidade montada em/i);
 });
 
@@ -364,4 +375,35 @@ test('DriveView _mount usa resposta IPC montar para toast em modo rclone com let
   assert.equal(ipcCalls.some((c) => c.method === 'montar'), true);
   assert.equal(toasts.length, 1);
   assert.equal(toasts[0].message, 'Unidade montada em U:');
+});
+
+test('DriveView mostra os motivos e caminhos das divergências no popup de integridade', async () => {
+  const { ids, toasts, dom } = createDriveHarness({
+    verifyResult: {
+      ok: false,
+      checkedAt: 1735689600000,
+      remoteChecked: true,
+      errors: [
+        { path: '/Fotos/ferias.jpg', msgId: 812, reason: 'Mensagem 812 ausente no Telegram.' },
+        { path: '/Docs/relatorio.pdf', reason: 'Metadados criptográficos (fileId/wrappedKey) ausentes.' },
+      ],
+    },
+  });
+
+  assert.ok(dom.byId('integrity-details-dialog'));
+  assert.ok(dom.byId('integrity-details-list'));
+  await ids.get('btnVerifyIntegrity').onclick();
+
+  const dialog = ids.get('integrity-details-dialog');
+  const details = ids.get('integrity-details-list').children;
+  assert.equal(dialog.opened, true);
+  assert.equal(details.length, 2);
+  assert.equal(details[0].children[0].textContent, '/Fotos/ferias.jpg');
+  assert.match(details[0].children[1].textContent, /Mensagem 812 ausente no Telegram/);
+  assert.equal(details[1].children[0].textContent, '/Docs/relatorio.pdf');
+  assert.match(details[1].children[1].textContent, /Metadados criptográficos/);
+  assert.equal(toasts.at(-1).message, 'Divergência encontrada na verificação!');
+
+  ids.get('btnCloseIntegrityDetails').click();
+  assert.equal(dialog.opened, false);
 });

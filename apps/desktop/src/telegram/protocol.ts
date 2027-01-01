@@ -261,7 +261,10 @@ export interface UploadCtx {
 
 /** Read state carried between chunk attempts. */
 export interface ChunkState {
+  /** Forces a metadata lookup after Telegram rejects a cached file reference. */
   refRefresh?: boolean;
+  /** Bounded number of metadata refreshes attempted for this chunk. */
+  refRefreshAttempts?: number;
   dcId?: number;
   [key: string]: unknown;
 }

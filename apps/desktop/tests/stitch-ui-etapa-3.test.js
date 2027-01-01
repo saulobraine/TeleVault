@@ -525,8 +525,8 @@ test('Sincronizar: filtros So os meus / Desmarcar todos / busca, caminho CFAPI e
   harness.doc.querySelector('.nav[data-tela="sync"]').click();
   await new Promise((r) => setImmediate(r));
 
-  // Caminho CFAPI sem regredir para T:\
-  assert.match(harness.byId.get('syncDrivePath').textContent, /Users\\Baggute\\TeleVault/);
+  // O caminho absoluto da raiz CFAPI não deve aparecer na interface.
+  assert.equal(harness.byId.get('syncDrivePath').textContent, 'em TeleVault');
   // Zero emojis em itens pendentes
   assert.doesNotMatch(harness.byId.get('pendingSyncList').textContent, /[\u{1F300}-\u{1FAFF}⚡]/u);
 

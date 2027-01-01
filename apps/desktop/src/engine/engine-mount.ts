@@ -181,7 +181,7 @@ export async function mountDriveImpl(engine: Engine, letter?: string): Promise<u
     }
     engine.status = 'montado';
     engine.localSync?.start();
-    engine.log(`Pasta sincronizada montada em ${engine._nativeMount.syncRootPath} (modo nativo).`);
+    engine.log('Pasta sincronizada montada em TeleVault (modo nativo).');
     engine._emit();
     schedulePostMountVfsDrain(engine);
     return engine.state();
@@ -196,7 +196,7 @@ export async function mountDriveImpl(engine: Engine, letter?: string): Promise<u
     if (started) {
       engine.status = 'montado';
       engine.localSync?.start();
-      engine.log(`Pasta sincronizada montada em ${engine._nativeMount.syncRootPath} (modo nativo).`);
+      engine.log('Pasta sincronizada montada em TeleVault (modo nativo).');
       engine._emit();
       return engine.state();
     }

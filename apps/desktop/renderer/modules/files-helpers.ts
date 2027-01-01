@@ -70,7 +70,7 @@ namespace TeleVaultUI {
     return roots;
   }
 
-  export function resolveFilesRootLabel(state: RendererState | null): string {
+  export function resolveFilesRootPath(state: RendererState | null): string {
     const mounted = state?.mounted;
     if (mounted?.mode === 'cfapi' && mounted.mountPath) return mounted.mountPath;
     if (state?.mountMode === 'cfapi' && state.syncRootPath) return state.syncRootPath;
@@ -78,7 +78,19 @@ namespace TeleVaultUI {
     return `${letter}:\\`;
   }
 
+  export function resolveFilesRootLabel(state: RendererState | null): string {
+    const mounted = state?.mounted;
+    return mounted?.mode === 'cfapi' || state?.mountMode === 'cfapi' ? 'TeleVault' : resolveFilesRootPath(state);
+  }
+
   export function formatFilesDisplayPath(state: RendererState | null, relPath: string): string {
+    const root = resolveFilesRootPath(state);
+    const cleaned = relPath.split('/').filter(Boolean).join('\\');
+    if (!cleaned) return root;
+    return root.endsWith('\\') ? `${root}${cleaned}` : `${root}\\${cleaned}`;
+  }
+
+  export function formatFilesLabelPath(state: RendererState | null, relPath: string): string {
     const root = resolveFilesRootLabel(state);
     const cleaned = relPath.split('/').filter(Boolean).join('\\');
     if (!cleaned) return root;

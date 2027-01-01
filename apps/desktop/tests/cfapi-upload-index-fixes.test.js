@@ -191,6 +191,25 @@ test('fix 2: sem oldMsgId nenhum delete é emitido (primeira publicação)', asy
   }
 });
 
+test('fix 2: backupIndex pode adiar a remoção do índice anterior até a confirmação externa', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-idx-backup-defer-'));
+  const events = [];
+  const storage = Object.create(TelegramStorage.prototype);
+  storage.peer = { id: 1 };
+  storage.client = { invoke: async () => { events.push('pin'); return {}; } };
+  storage.uploadFile = async () => { events.push('upload'); return { msgId: 702 }; };
+  storage.deleteMessages = async () => { events.push('delete'); };
+  try {
+    const msgId = await TelegramStorage.prototype.backupIndex.call(
+      storage, { rev: 2, files: {} }, tmpDir, null, 690, { deferPreviousDelete: true },
+    );
+    assert.equal(msgId, 702);
+    assert.deepEqual(events, ['upload', 'pin'], 'o índice anterior permanece até o chamador confirmar a publicação');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // 3) findLatestIndex: buffer truncado -> null (sem SyntaxError); cifrado sem key -> locked
 // ---------------------------------------------------------------------------
@@ -230,6 +249,37 @@ test('fix 3: buffer cifrado sem masterKey ainda retorna { locked: true }', async
   assert.equal(result.locked, true, 'deve sinalizar locked');
   assert.equal(result.msgId, 500);
   assert.ok(Buffer.isBuffer(result.rawBuf), 'deve devolver o buffer cifrado para destravar');
+});
+
+test('fix 3: findLatestIndex recupera o ID conhecido quando a busca por nome omite o índice', async () => {
+  const storage = Object.create(TelegramStorage.prototype);
+  storage.peer = { id: 1 };
+  storage._findLatestIndexMessage = async () => null;
+  const known = {
+    id: 500,
+    message: 'índice rev 9',
+    media: { document: { attributes: [{ fileName: 'televault-index.bin' }] } },
+  };
+  storage.client = {
+    async getMessages(_peer, options) {
+      assert.deepEqual(options, { ids: [500] }, 'consulta o identificador exato salvo no checkpoint');
+      return [known];
+    },
+  };
+  const result = await TelegramStorage.prototype.findLatestIndex.call(storage, 500, null);
+  assert.deepEqual(result, { msgId: 500, same: true }, 'mensagem conhecida e validada pelo nome do índice');
+});
+
+test('fix 3: índice encontrado abaixo do checkpoint não é aceito quando o ID conhecido sumiu', async () => {
+  const { storage } = indexStorage('índice rev 8', Buffer.from('{"rev":8,"files":{}}', 'utf8'));
+  storage._findLatestIndexMessage = async () => ({
+    id: 499,
+    message: 'índice rev 8',
+    media: { document: { attributes: [{ fileName: 'televault-index.bin' }] } },
+  });
+  storage.client.getMessages = async () => [];
+  const result = await TelegramStorage.prototype.findLatestIndex.call(storage, 500, null);
+  assert.equal(result, null, 'não pode devolver o índice antigo como se fosse o checkpoint atual');
 });
 
 // ---------------------------------------------------------------------------

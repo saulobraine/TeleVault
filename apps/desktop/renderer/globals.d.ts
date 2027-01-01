@@ -156,6 +156,7 @@ interface TransferHistoryEntry extends TransferSnapshot {
 
 interface IntegrityError {
   path?: string;
+  msgId?: number;
   reason?: string;
 }
 

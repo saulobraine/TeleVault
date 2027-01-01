@@ -358,8 +358,8 @@ export class ApplicationBootstrap {
     if (configuredRoot !== config.syncRootPath) {
       this._log(
         config.syncRootPath
-          ? `syncRootPath inválido (${String(config.syncRootPath)}); usando ${configuredRoot}`
-          : `syncRootPath inicializado: ${configuredRoot}`,
+          ? 'Pasta sincronizada inválida; usando a pasta padrão do TeleVault.'
+          : 'Pasta sincronizada inicializada: TeleVault',
       );
       config.syncRootPath = configuredRoot;
       saveConfigFn(config);

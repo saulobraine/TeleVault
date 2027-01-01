@@ -8,6 +8,48 @@ const path = require('node:path');
 
 const { runBackupNow } = require('../src/engine/engine-ops');
 
+test('runBackupNow preserva o índice anterior quando a publicação nova não pode ser confirmada', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-backup-unconfirmed-'));
+  const calls = { deleted: [], writeBase: [], saved: 0, log: [] };
+  const engine = {
+    _serial: (fn) => fn(),
+    _backupTimer: null,
+    _backingUp: false,
+    _vaultEpoch: 1,
+    _masterKey: Buffer.alloc(32, 4),
+    dataDir: dir,
+    config: { lastBackupMsgId: 100 },
+    index: { toJSON: () => ({ rev: 4, nodes: [], meta: {} }), revision: () => 4 },
+    tg: {
+      peer: {},
+      async backupIndex(_json, _tmp, _key, oldMsgId, options) {
+        assert.equal(oldMsgId, 100);
+        assert.deepEqual(options, { deferPreviousDelete: true });
+        return 101;
+      },
+      async findLatestIndex() { return null; },
+      async deleteMessages(ids) { calls.deleted.push(ids); },
+    },
+    async _syncBeforeBackup() { return true; },
+    saveConfig() { calls.saved++; },
+    log: (...args) => calls.log.push(args.join(' ')),
+    syncCoordinator: {
+      writeBase(json) { calls.writeBase.push(json); },
+      applyRemote() {},
+    },
+  };
+  try {
+    await runBackupNow(engine);
+    assert.equal(engine.config.lastBackupMsgId, 100, 'checkpoint anterior não avança sem read-after-write');
+    assert.equal(calls.saved, 0, 'config não é persistida como se o novo índice estivesse confirmado');
+    assert.deepEqual(calls.deleted, [], 'índice remoto anterior permanece intacto');
+    assert.equal(calls.writeBase.length, 0, 'base local não avança sem confirmação remota');
+    assert.ok(calls.log.some((line) => /checkpoint e índice anterior preservados/.test(line)));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('runBackupNow verifica pos-publish e mescla indice de outro escritor em vez de sobrescrever', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-backup-cas-'));
   const otherJson = { rev: 9, nodes: [{ path: '/other.txt', type: 'file', size: 3, mtime: 50, parts: [] }], meta: {} };
@@ -167,10 +209,12 @@ test('teto vence e persiste: sucesso nomeado limpa a pendencia sem rearme', asyn
   engine.dataDir = require('node:os').tmpdir();
   engine.config = { lastBackupMsgId: 100 };
   engine.index = { rev: 9, revision: function () { return this.rev; }, toJSON: () => ({ rev: 9, nodes: [], meta: {} }) };
+  const deleted = [];
   engine.tg = {
     peer: {},
     async backupIndex() { return 101; },
     async findLatestIndex(id) { return { msgId: id, same: true }; },
+    async deleteMessages(ids) { deleted.push(ids); },
   };
   Object.defineProperty(engine, '_masterKey', { value: Buffer.alloc(32, 2), writable: true, configurable: true });
   Object.defineProperty(engine, '_vaultEpoch', { value: 1, writable: true, configurable: true });
@@ -187,6 +231,7 @@ test('teto vence e persiste: sucesso nomeado limpa a pendencia sem rearme', asyn
   await new Promise((r) => setTimeout(r, 30));
   assert.ok(logs.some((l) => /Índice salvo/.test(l)), `salvamento nomeado: ${JSON.stringify(logs)}`);
   assert.ok(logs.some((l) => /persisted=true/.test(l)), 'persistido nomeado');
+  assert.deepEqual(deleted, [[100]], 'índice anterior só é removido após confirmação do novo ID');
   assert.equal(engine._backupPendingSince, null, 'pendencia limpa apos salvar');
 });
 

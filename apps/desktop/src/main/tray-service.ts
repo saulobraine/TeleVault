@@ -66,7 +66,7 @@ export class TrayService {
   private _tooltipText(): string {
     const base = `${brand.appName} — ${this._statusLabel()}`;
     if (!this.status.mounted || !this._isNative() || !this.status.syncRootPath) return base;
-    return `${base} (${this.status.syncRootPath})`;
+    return `${base} (TeleVault)`;
   }
 
   private _toggleActionLabel(): string {
@@ -91,7 +91,7 @@ export class TrayService {
       { label: `Status: ${this._statusLabel()}`, enabled: false },
     ];
     if (this._isNative() && this.status.syncRootPath) {
-      items.push({ label: `Pasta: ${this.status.syncRootPath}`, enabled: false });
+      items.push({ label: 'Pasta: TeleVault', enabled: false });
     }
     items.push(
       { type: 'separator' },

@@ -16,8 +16,8 @@ declare module './storage' {
   interface TelegramStorage {
     _waitForConnectivity?: (isCancelled?: IsCancelledFn) => Promise<void>;
     _lastIndexBackupCoalesced?: boolean;
-    _uploadAndPinIndex(filePath: string, fileName: string, caption: string, oldMsgId?: number | null, operationId?: string): Promise<number>;
-    backupIndex(json: IndexJson, tmpDir: string, masterKey?: Buffer | null, oldMsgId?: number | null): Promise<number>;
+    _uploadAndPinIndex(filePath: string, fileName: string, caption: string, oldMsgId?: number | null, operationId?: string, deletePrevious?: boolean): Promise<number>;
+    backupIndex(json: IndexJson, tmpDir: string, masterKey?: Buffer | null, oldMsgId?: number | null, options?: { deferPreviousDelete?: boolean }): Promise<number>;
     _findLatestIndexMessage(): Promise<TgMessage | null>;
     findLatestIndex(knownMsgId?: number | null, masterKey?: Buffer | null, isCancelled?: IsCancelledFn): Promise<FindIndexResult | null>;
   }
@@ -40,7 +40,13 @@ async function hashPublicationPayload(filePath: string): Promise<string> {
   return hash.digest('hex');
 }
 
-TelegramStorage.prototype._uploadAndPinIndex = async function (this: TelegramStorage, filePath: string, fileName: string, caption: string, oldMsgId?: number | null, operationId?: string): Promise<number> {
+function isIndexMessage(message: TgMessage | null | undefined): message is TgMessage {
+  if (!message) return false;
+  const name = message.media?.document?.attributes?.find((attribute) => attribute.fileName)?.fileName;
+  return name === ENC_INDEX_FILE_NAME || name === INDEX_FILE_NAME;
+}
+
+TelegramStorage.prototype._uploadAndPinIndex = async function (this: TelegramStorage, filePath: string, fileName: string, caption: string, oldMsgId?: number | null, operationId?: string, deletePrevious = true): Promise<number> {
   try {
     // The previous message ID stays unchanged until the caller commits the new
     // backup ID. Together with peer + payload hash it gives crash retries the
@@ -56,7 +62,7 @@ TelegramStorage.prototype._uploadAndPinIndex = async function (this: TelegramSto
     } catch {}
     // Invariant: at most one index message in the channel. Delete the previous
     // one only after the new index is uploaded and pinned.
-    if (oldMsgId && oldMsgId !== msgId) await this.deleteMessages([oldMsgId]).catch(() => {});
+    if (deletePrevious && oldMsgId && oldMsgId !== msgId) await this.deleteMessages([oldMsgId]).catch(() => {});
     if (this._publicationJournal && typeof this.completePublication === 'function') {
       await this.completePublication(stableOperationId).catch((error: unknown) => {
         this.log(`[index-backup] completePublication pendente operationId=${stableOperationId} erro=${error instanceof Error ? error.message : String(error)}`);
@@ -68,7 +74,7 @@ TelegramStorage.prototype._uploadAndPinIndex = async function (this: TelegramSto
   }
 };
 
-TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, json: IndexJson, tmpDir: string, masterKey?: Buffer | null, oldMsgId?: number | null): Promise<number> {
+TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, json: IndexJson, tmpDir: string, masterKey?: Buffer | null, oldMsgId?: number | null, options?: { deferPreviousDelete?: boolean }): Promise<number> {
   if (json?.meta?.vault && !masterKey) {
     throw new Error('Recusado backup em texto claro com cofre configurado (masterKey ausente).');
   }
@@ -103,12 +109,12 @@ TelegramStorage.prototype.backupIndex = async function (this: TelegramStorage, j
       const kdfTag = Buffer.from(JSON.stringify({ s: json.meta.vault.salt, p: json.meta.vault.scryptParams })).toString('base64url');
       caption += ` kdf:${kdfTag}`;
     }
-    msgId = await this._uploadAndPinIndex(filePath, ENC_INDEX_FILE_NAME, caption, oldMsgId, operationId);
+    msgId = await this._uploadAndPinIndex(filePath, ENC_INDEX_FILE_NAME, caption, oldMsgId, operationId, options?.deferPreviousDelete !== true);
   } else {
     const filePath = path.join(tmpDir, INDEX_FILE_NAME);
     const payload = Buffer.from(JSON.stringify(json), 'utf8');
     await fs.promises.writeFile(filePath, payload);
-    msgId = await this._uploadAndPinIndex(filePath, INDEX_FILE_NAME, `${CHANNEL_MARK} índice rev ${json.rev}`, oldMsgId, operationId);
+    msgId = await this._uploadAndPinIndex(filePath, INDEX_FILE_NAME, `${CHANNEL_MARK} índice rev ${json.rev}`, oldMsgId, operationId, options?.deferPreviousDelete !== true);
   }
   uploadedHashes.set(peerId, { hash: coalesceHash, msgId });
   return msgId;
@@ -129,7 +135,14 @@ TelegramStorage.prototype._findLatestIndexMessage = async function (this: Telegr
 };
 
 TelegramStorage.prototype.findLatestIndex = async function (this: TelegramStorage, knownMsgId?: number | null, masterKey?: Buffer | null, isCancelled?: IsCancelledFn): Promise<FindIndexResult | null> {
-  const best = await this._findLatestIndexMessage();
+  let best = await this._findLatestIndexMessage();
+  const knownId = Number(knownMsgId);
+  if (Number.isSafeInteger(knownId) && knownId > 0 && (!best || best.id < knownId)) {
+    const knownMessages = await this.client.getMessages(this.peer, { ids: [knownId] }).catch(() => []);
+    const known = knownMessages.find((message) => message.id === knownId && isIndexMessage(message));
+    if (known) best = known;
+    else if (best) return null;
+  }
   if (!best) return null;
   if (knownMsgId && best.id === knownMsgId) return { msgId: best.id, same: true };
   const kdf = parseKdfTag(best.message);

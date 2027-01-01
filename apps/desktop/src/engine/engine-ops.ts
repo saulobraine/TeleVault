@@ -166,7 +166,7 @@ async function executeBackupPass(engine: Engine): Promise<void> {
     const oldMsgId = engine.config.lastBackupMsgId;
     const json = engine.index.toJSON();
     // backupIndex deletes the previous index message after pinning the new one.
-    const newMsgId = await engine.tg!.backupIndex(json, path.join(engine.dataDir, 'temp'), key, oldMsgId);
+    const newMsgId = await engine.tg!.backupIndex(json, path.join(engine.dataDir, 'temp'), key, oldMsgId, { deferPreviousDelete: true });
     if (epoch !== engine._vaultEpoch || engine._masterKey !== key || !engine._masterKey) {
       engine.log('Backup abortado após upload: estado do cofre mudou durante a publicação.');
       return;
@@ -190,6 +190,10 @@ async function executeBackupPass(engine: Engine): Promise<void> {
       engine.log('Conflito de publicação: índice mais novo está bloqueado e não pôde ser mesclado; backup local não registrado como remoto.');
       return;
     }
+    if (!verify || !verify.same || verify.msgId !== newMsgId) {
+      engine.log('Publicação não confirmada: o índice recém-publicado não pôde ser relido no Telegram; checkpoint e índice anterior preservados para nova tentativa.');
+      return;
+    }
     engine.config.lastBackupMsgId = newMsgId;
     engine.saveConfig(engine.config);
     engine.syncCoordinator.writeBase(json);
@@ -207,6 +211,13 @@ async function executeBackupPass(engine: Engine): Promise<void> {
       await engine.server?.confirmIndexPublication?.();
     } catch (e) {
       engine.log('Não consegui liberar as partes antigas do índice publicado:', (e as Error).message);
+    }
+    if (oldMsgId && oldMsgId !== newMsgId) {
+      try {
+        await engine.tg!.deleteMessages([oldMsgId]);
+      } catch (error) {
+        engine.log('Índice novo confirmado, mas não foi possível remover o índice anterior:', (error as Error).message);
+      }
     }
   } finally {
     engine._backingUp = false;

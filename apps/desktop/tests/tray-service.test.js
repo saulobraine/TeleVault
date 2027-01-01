@@ -122,9 +122,10 @@ test('TrayService em modo cfapi exibe status nativo, pasta sincronizada e acoes 
   tray.setStatus({ mounted: true, mode: 'cfapi', syncRootPath: syncPath });
 
   assert.match(state.tooltip, /TeleVault — Sincronizado \(Nativo\)/);
-  assert.ok(state.tooltip.includes(syncPath), 'tooltip deve incluir caminho da pasta sincronizada');
+  assert.ok(state.tooltip.includes('(TeleVault)'), 'tooltip deve mostrar apenas o nome da pasta sincronizada');
+  assert.equal(state.tooltip.includes(syncPath), false);
   assert.ok(state.template.some((item) => item.label === 'Status: Sincronizado (Nativo)' && item.enabled === false));
-  assert.ok(state.template.some((item) => item.label === `Pasta: ${syncPath}` && item.enabled === false));
+  assert.ok(state.template.some((item) => item.label === 'Pasta: TeleVault' && item.enabled === false));
 
   const disconnectItem = state.template.find((item) => item.label === 'Desconectar');
   assert.ok(disconnectItem, 'deve exibir acao Desconectar em modo cfapi conectado');
@@ -140,7 +141,7 @@ test('TrayService em modo cfapi exibe status nativo, pasta sincronizada e acoes 
   tray.setStatus({ mounted: false, mode: 'cfapi', syncRootPath: syncPath });
   assert.equal(state.tooltip, 'TeleVault — Desconectado (Nativo)');
   assert.ok(state.template.some((item) => item.label === 'Status: Desconectado (Nativo)' && item.enabled === false));
-  assert.ok(state.template.some((item) => item.label === `Pasta: ${syncPath}` && item.enabled === false));
+  assert.ok(state.template.some((item) => item.label === 'Pasta: TeleVault' && item.enabled === false));
 
   const connectItem = state.template.find((item) => item.label === 'Conectar');
   assert.ok(connectItem, 'deve exibir acao Conectar em modo cfapi desconectado');

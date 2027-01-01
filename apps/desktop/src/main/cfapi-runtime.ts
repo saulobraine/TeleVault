@@ -418,7 +418,7 @@ export class CfApiRuntime {
         else coordinator.recordFolderToken(chave, token);
       },
     });
-    this._cfg.log(`CfApi ativo: observando ${this._cfg.syncRootPath}`);
+    this._cfg.log('CfApi ativo: observando TeleVault.');
     this._periodicScanner = new PeriodicLocalScanner({
       syncRootPath: this._cfg.syncRootPath,
       intervalMs: this._cfg.periodicScanIntervalMs,
