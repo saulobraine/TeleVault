@@ -12,10 +12,8 @@ test('sidebar: ordem final sem Cofre/Opcoes', () => {
   assert.deepEqual(navLabels, ['Unidade', 'Arquivos', 'Transferências', 'Sincronizar', 'Registro', 'Auditoria']);
 });
 
-test('sidebar: sem data-tela desbloquear/opcoes; kbd 4/5 nao renumerados', () => {
-  assert.ok(!html.includes('data-tela="desbloquear"'));
-  assert.ok(!html.includes('data-tela="opcoes"'));
-  assert.ok(html.includes('>⌘4</span>') && html.includes('>⌘5</span>'));
+test('sidebar: sem atalhos de teclado nos menus', () => {
+  assert.ok(!html.includes('nav-kbd'));
 });
 
 test('cofre bloqueado: card de desbloqueio vive em screenDrive, sem screenUnlock', () => {

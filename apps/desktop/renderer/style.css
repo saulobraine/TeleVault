@@ -397,9 +397,7 @@ nav { display: flex; flex-direction: column; gap: 4px; }
 }
 .nav-ico { width: 17px; height: 17px; flex: none; }
 .nav-label { flex: 1; }
-.nav-kbd { font: 500 10px/12px "JetBrains Mono", Consolas, monospace; opacity: 0.45; }
 .nav:hover { background: var(--surface); color: var(--texto); }
-.nav:hover .nav-kbd { opacity: 0.9; }
 .nav.active {
   background: var(--surface);
   color: var(--ciano);
