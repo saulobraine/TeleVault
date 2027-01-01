@@ -34,7 +34,7 @@ A correção legítima é ajustar somente o mock para ecoar o `knownMsgId` receb
 3. Confirmar o contrato de `FindIndexResult.msgId` e o retorno real de `findLatestIndex()`. **Concluída.**
 4. Corrigir o mock para retornar o ID confirmado, sem enfraquecer asserções. **Concluída.**
 5. Executar compilação e teste direcionado. **Concluída:** após atualizar a base com o merge da PR #286, TypeScript compilou e o teste direcionado passou (1/1).
-6. Executar suíte integral e QA; corrigir todas as falhas até aprovação. **QA após incorporar a PR #286 aprovado:** 21/21 gates; protótipos 424/424; tokens 252/252; capturas 17/17; 0 erros de console/renderer. A suíte integral sobre a base atualizada está em execução; a suíte anterior teve 2.335 pass, 0 fail, 6 skips.
+6. Executar suíte integral e QA; corrigir todas as falhas até aprovação. **Concluída:** na base atualizada, 2.335 pass, 0 fail, 6 skips; QA 21/21; protótipos 424/424; tokens 252/252; capturas 17/17; 0 erros de console/renderer.
 7. Atualizar a PR e acompanhar Node 22, Node 24 e Linux até todos verdes. **Pendente:** aguarda push desta correção e nova execução do CI.
 8. Integrar somente com CI verde e mergeabilidade limpa. **Pendente.**
 9. Validar os fluxos críticos pós-merge e remover a worktree/branch somente sem arquivos exclusivos ou alterações locais. **Pendente.**
@@ -49,8 +49,15 @@ A correção legítima é ajustar somente o mock para ecoar o `knownMsgId` receb
 
 ## Evidências
 
-- CI inicial da PR #283: Node 22 e Node 24 falharam no teste de acompanhamento; Linux passou.\n- Após a correção, a PR foi atualizada e a base `develop` mais recente (merge da PR #286, SHA `af91d84`) foi incorporada por merge commit `chore(sync): atualizar base da PR #283 com develop`, sem conflitos.
-- Reprodução local antes da correção: teste direcionado falhou (`100 !== 101`).\n- Após corrigir o fixture para refletir `FindIndexResult.msgId`, compilação e teste direcionado passaram (1/1), também após integrar a base `af91d84`.\n- `npm run qa` executado após a integração da PR #286: 21/21 gates aprovados, 424/424 casos de protótipo, 252/252 tokens, 17/17 capturas e 0 erros de console/renderer.\n- QA visual inicialmente detectou o fixture `driveSyncState()` em modo `rclone`, embora o controle de Drive Sync seja corretamente restrito ao modo CFAPI. O fixture foi ajustado para simular uma montagem CFAPI, sem alterar o gate nem a lógica de produção.\n- Após o ajuste do fixture, `npm run visual` capturou 17/17 estados e `npm run qa` aprovou 21/21 gates, 424/424 casos de protótipo e 252/252 tokens, sem erros de console/renderer.\n- Suíte integral após a correção: 2.335 pass, 0 fail, 6 skips (job `6fec539e43ca`).
+- CI inicial da PR #283: Node 22 e Node 24 falharam no teste de acompanhamento; Linux passou.
+- Após a correção, a PR foi atualizada e a base `develop` mais recente (merge da PR #286, SHA `af91d84`) foi incorporada por merge commit `chore(sync): atualizar base da PR #283 com develop`, sem conflitos.
+- Reprodução local antes da correção: teste direcionado falhou (`100 !== 101`).
+- Após corrigir o fixture para refletir `FindIndexResult.msgId`, compilação e teste direcionado passaram (1/1), também após integrar a base `af91d84`.
+- `npm run qa` executado após a integração da PR #286: 21/21 gates aprovados, 424/424 casos de protótipo, 252/252 tokens, 17/17 capturas e 0 erros de console/renderer.
+- QA visual inicialmente detectou o fixture `driveSyncState()` em modo `rclone`, embora o controle de Drive Sync seja corretamente restrito ao modo CFAPI. O fixture foi ajustado para simular uma montagem CFAPI, sem alterar o gate nem a lógica de produção.
+- Após o ajuste do fixture, `npm run visual` capturou 17/17 estados e `npm run qa` aprovou 21/21 gates, 424/424 casos de protótipo e 252/252 tokens, sem erros de console/renderer.
+- Suíte integral antes da atualização da base: 2.335 pass, 0 fail, 6 skips (job 6fec539e43ca).
+- Suíte integral após incorporar develop com a PR #286: 2.335 pass, 0 fail, 6 skips (job local b47ee7790750).
 - Contrato: `FindIndexResult.msgId` é obrigatório em `apps/desktop/src/telegram/protocol.ts`.
 - Implementação: `findLatestIndex()` retorna `msgId` ao produzir `same: true`.
 
