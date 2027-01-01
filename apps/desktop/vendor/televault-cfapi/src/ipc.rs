@@ -333,7 +333,12 @@ mod tests {
             )
         });
 
-        std::thread::sleep(Duration::from_millis(30));
+        for _ in 0..1_000 {
+            if !sink.lines.lock().unwrap().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let sent = sink.lines.lock().unwrap().clone();
         assert_eq!(sent.len(), 1);
         let req_id = sent[0]["reqId"].as_u64().expect("reqId emitted");

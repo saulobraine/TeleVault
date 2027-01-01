@@ -9,7 +9,7 @@ import type { IndexPart, ChatRef } from '../index-store';
 import { TelegramStorage } from './storage';
 import type { TgMessage, ChunkState, CryptoContext } from './protocol';
 import type { IsCancelledFn } from '../webdav/types';
-import { CHUNK_SIZE, abortUploadError, sleep, sleepCancelable, partCacheScope, SESSION_REVOKED_RE, TRANSIENT_NET_RE } from './protocol';
+import { CHUNK_SIZE, abortUploadError, sleepCancelable, partCacheScope, SESSION_REVOKED_RE, TRANSIENT_NET_RE } from './protocol';
 import { ChunkRateLimiter } from '../chunk-rate-limiter';
 import { ByteTokenBucket } from '../byte-token-bucket';
 import { DEFAULT_TUNING } from '../tuning';
@@ -34,6 +34,23 @@ interface CdnRedirectShape {
 }
 
 const botMessageCaches = new WeakMap<TelegramStorage, Map<string, { msg: TgMessage; at: number }>>();
+const pendingMessageRefreshes = new WeakMap<TelegramStorage, Map<string, Promise<TgMessage>>>();
+const MAX_REFERENCE_REFRESHES = 2;
+
+function validateChunkBytes(bytes: Buffer, part: IndexPart, offset: number): Buffer {
+  const total = Number(part.encSize || part.size || 0);
+  if (bytes.length > CHUNK_SIZE || (total > offset && bytes.length !== Math.min(CHUNK_SIZE, total - offset))) {
+    throw Object.assign(
+      new Error('Telegram retornou intervalo incompleto: ' + bytes.length + ' bytes no offset ' + offset),
+      { code: 'ETRUNCATED' },
+    );
+  }
+  return bytes;
+}
+function isFileReferenceError(error: unknown): boolean {
+  const value = error as { errorMessage?: string; message?: string };
+  return /FILE_REFERENCE_(?:EXPIRED|INVALID|EMPTY)|FILE_REFERENCE/i.test(String(value?.errorMessage || value?.message || error));
+}
 
 declare module './storage' {
   interface TelegramStorage {
@@ -137,17 +154,28 @@ async function* readPlainRange(
 TelegramStorage.prototype._getMessage = async function (this: TelegramStorage, part: IndexPart, fresh: boolean): Promise<TgMessage> {
   const ref = part.chat;
   const msgId = part.msgId;
-  const cacheKey = `${partCacheScope(ref)}:${msgId}`;
+  const cacheKey = partCacheScope(ref) + ':' + msgId;
   const cached = this._msgCache.get(cacheKey);
   if (!fresh && cached && Date.now() - cached.at < (this.tuning ?? DEFAULT_TUNING).msgCacheTtlMs) return cached.msg;
-  const [msg] = await this.client.getMessages(this._peerFor(ref), { ids: [msgId] });
-  if (!msg || !msg.media || !(msg.media.document || msg.media.photo)) {
-    throw Object.assign(new Error(`Mensagem ${msgId} nÃ£o encontrada (foi apagada no Telegram?)`), { code: 'ENOENT' });
-  }
-  this._msgCache.set(cacheKey, { msg, at: Date.now() });
-  return msg;
-};
 
+  if (fresh) this._msgCache.delete(cacheKey);
+  let pending = pendingMessageRefreshes.get(this);
+  if (!pending) { pending = new Map(); pendingMessageRefreshes.set(this, pending); }
+  const pendingKey = fresh ? cacheKey + ':fresh' : cacheKey;
+  const inFlight = pending.get(pendingKey);
+  if (inFlight) return inFlight;
+  const refresh = (async (): Promise<TgMessage> => {
+    const [msg] = await this.client.getMessages(this._peerFor(ref), { ids: [msgId] });
+    if (!msg || msg.id !== msgId || !msg.media || !(msg.media.document || msg.media.photo)) {
+      throw Object.assign(new Error('Mensagem ' + msgId + ' não encontrada ou sem mídia no Telegram'), { code: 'ENOENT' });
+    }
+    this._msgCache.set(cacheKey, { msg, at: Date.now() });
+    return msg;
+  })();
+  pending.set(pendingKey, refresh);
+  try { return await refresh; }
+  finally { if (pending.get(pendingKey) === refresh) pending.delete(pendingKey); }
+};
 const MAX_CACHED_THUMBNAIL_BYTES = 256 * 1024;
 const thumbnailBytesCache = new Map<string, { data: Buffer; mime: string; at: number }>();
 const THUMBNAIL_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -245,13 +273,24 @@ TelegramStorage.prototype._fileLocation = function (this: TelegramStorage, msg: 
 
 TelegramStorage.prototype._handleChunkError = async function (this: TelegramStorage, err: unknown, attempt: number, state: ChunkState, isCancelled?: IsCancelledFn): Promise<void> {
   if (isCancelled?.()) throw abortUploadError();
-  const e = err as { errorMessage?: string; message?: string; code?: string; newDc?: number; seconds?: number };
-  const msg = String(e.errorMessage || e.message || e.code || '').toUpperCase();
+
+  const e = err as { errorMessage?: string; code?: string; newDc?: number; seconds?: number; message?: string };
+  const msg = e.errorMessage || e.message || '';
   if (e.code === 'ENOENT' || e.code === 'ECONNABORTED') throw err;
-  if (/FILE_REFERENCE/.test(msg)) { state.refRefresh = true; return; }
-  if (e.newDc || msg.startsWith('FILE_MIGRATE')) { state.dcId = e.newDc; return; }
-  if (e.seconds) { await sleepCancelable(Math.min(e.seconds, 30) * 1000, isCancelled); return; }
-  const networkError = /ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ENOTFOUND|ETIMEDOUT|EPIPE/i.test(String(e.code || ''))
+  if (isFileReferenceError(err)) {
+    const refreshes = Number(state.refRefreshAttempts || 0) + 1;
+    state.refRefreshAttempts = refreshes;
+    state.refRefresh = true;
+    if (refreshes > MAX_REFERENCE_REFRESHES) {
+      throw Object.assign(new Error('Telegram rejeitou a referência após ' + MAX_REFERENCE_REFRESHES + ' renovações'), { code: 'FILE_REFERENCE_REFRESH_EXHAUSTED', cause: err });
+    }
+    return;
+  }
+  const migratedDc = Number(e.newDc || msg.match(/FILE_MIGRATE_(\d+)/)?.[1] || 0);
+  if (migratedDc > 0) { state.dcId = migratedDc; return; }
+  const floodSeconds = Number(e.seconds || msg.match(/FLOOD_WAIT_(\d+)/)?.[1] || 0);
+  if (floodSeconds > 0) { await sleepCancelable(floodSeconds * 1000, isCancelled); return; }
+  const networkError = /ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ENOTFOUND|ETIMEDOUT|EPIPE|ETRUNCATED/i.test(String(e.code || ''))
     || /socket hang up|timed out|timeout|network is unreachable|connection reset/i.test(String(e.message || msg));
   if (networkError && attempt < 6) {
     await sleepCancelable(Math.min(500 * (attempt + 1), 3000), isCancelled);
@@ -259,10 +298,9 @@ TelegramStorage.prototype._handleChunkError = async function (this: TelegramStor
     await this._waitForConnectivity?.(isCancelled);
     return;
   }
-  if (attempt < 4) { await sleep(500 * (attempt + 1)); return; }
+  if (attempt < 4) { await sleepCancelable(500 * (attempt + 1), isCancelled); return; }
   throw err;
 };
-
 function isCdnRedirect(res: unknown): res is CdnRedirectShape {
   if (res instanceof Api.upload.FileCdnRedirect) return true;
   if (!res || typeof res !== 'object') return false;
@@ -327,6 +365,8 @@ TelegramStorage.prototype._downloadLimiterFor = function (this: TelegramStorage)
 };
 
 TelegramStorage.prototype._getChunk = async function (this: TelegramStorage, part: IndexPart, offset: number, state: ChunkState, isCancelled?: IsCancelledFn): Promise<Buffer> {
+  const chunkState: ChunkState = { ...state, refRefresh: false, refRefreshAttempts: 0 };
+  const correlationId = crypto.randomUUID();
   const limiter = this._downloadLimiterFor();
   const botPool = this._botPoolFor();
   let cdnSupported = true;
@@ -335,6 +375,7 @@ TelegramStorage.prototype._getChunk = async function (this: TelegramStorage, par
     if (isCancelled?.()) throw abortUploadError();
     await this._waitForConnectivity?.(isCancelled);
     let entry: import('./bot-pool').BotPoolEntry | undefined;
+    this.log(JSON.stringify({ event: 'telegram.chunk.attempt', correlationId, msgId: part.msgId, offset, attempt: attempt + 1, refresh: chunkState.refRefresh === true }));
     try {
       // Reserve the global read slot before a bot lease. This bounds the whole
       // operation (metadata + GetFile + CDN), not only the final RPC, and keeps
@@ -345,7 +386,9 @@ TelegramStorage.prototype._getChunk = async function (this: TelegramStorage, par
           const client = (entry.isPrimary ? this.client : entry.client ?? this.client) as TelegramStorage['client'];
           let msg: TgMessage;
           if (entry.isPrimary || part.chat?.type !== 'channel') {
-            msg = await this._getMessage(part, attempt > 0 && !!state.refRefresh);
+            const fresh = attempt > 0 && !!chunkState.refRefresh;
+            msg = await this._getMessage(part, fresh);
+            if (fresh) chunkState.refRefresh = false;
           } else {
             const manager = this._botSessionManagerFor();
             const session = await manager.getOrCreateSession({
@@ -360,24 +403,37 @@ TelegramStorage.prototype._getChunk = async function (this: TelegramStorage, par
               botMessageCaches.set(this, cache);
             }
             const cached = cache.get(cacheKey);
-            const fresh = attempt > 0 && !!state.refRefresh;
+            const fresh = attempt > 0 && !!chunkState.refRefresh;
             const ttl = Number(this.tuning?.msgCacheTtlMs) || DEFAULT_TUNING.msgCacheTtlMs;
             if (!fresh && cached && Date.now() - cached.at < ttl) {
               msg = cached.msg;
             } else {
-              const peer = await manager.resolvePeerForBot(session, this._peerFor(part.chat), isCancelled, undefined, true);
-              const [botMessage] = await session.client.getMessages(peer, { ids: [part.msgId] });
-              if (!botMessage || !botMessage.media || !(botMessage.media.document || botMessage.media.photo)) {
-                throw Object.assign(new Error(`Mensagem ${part.msgId} indisponÃ­vel para ${entry.name}.`), { code: 'ENOENT' });
+
+              const pendingKey = 'bot:' + cacheKey;
+              let pending = pendingMessageRefreshes.get(this);
+              if (!pending) { pending = new Map(); pendingMessageRefreshes.set(this, pending); }
+              let refresh = pending.get(pendingKey);
+              if (!refresh) {
+                refresh = (async (): Promise<TgMessage> => {
+                  const peer = await manager.resolvePeerForBot(session, this._peerFor(part.chat), isCancelled, undefined, true);
+                  const [botMessage] = await session.client.getMessages(peer, { ids: [part.msgId] });
+                  if (!botMessage || botMessage.id !== part.msgId || !botMessage.media || !(botMessage.media.document || botMessage.media.photo)) {
+                    throw Object.assign(new Error('Mensagem ' + part.msgId + ' indisponível para ' + entry!.name), { code: 'ENOENT' });
+                  }
+                  cache!.set(cacheKey, { msg: botMessage, at: Date.now() });
+                  while (cache!.size > 512) cache!.delete(cache!.keys().next().value!);
+                  return botMessage;
+                })();
+                pending.set(pendingKey, refresh);
               }
-              msg = botMessage;
-              cache.set(cacheKey, { msg, at: Date.now() });
-              while (cache.size > 512) cache.delete(cache.keys().next().value!);
+              try { msg = await refresh; }
+              finally { if (pending.get(pendingKey) === refresh) pending.delete(pendingKey); }
             }
           }
 
+          if (chunkState.refRefresh) chunkState.refRefresh = false;
           const { dcId: docDc, loc } = this._fileLocation(msg, part);
-          const sender = await client.getSender(state.dcId || docDc);
+          const sender = await client.getSender(chunkState.dcId || docDc);
           const res = await client.invokeWithSender(new Api.upload.GetFile({
             location: loc,
             offset: bigInt(offset),
@@ -387,7 +443,7 @@ TelegramStorage.prototype._getChunk = async function (this: TelegramStorage, par
           }), sender);
           if (isCdnRedirect(res)) {
             try {
-              return await fetchCdnChunk(client, res, offset);
+              return validateChunkBytes(await fetchCdnChunk(client, res, offset), part, offset);
             } catch {
               cdnSupported = false;
               const fallbackRes = await client.invokeWithSender(new Api.upload.GetFile({
@@ -397,10 +453,10 @@ TelegramStorage.prototype._getChunk = async function (this: TelegramStorage, par
                 precise: false,
                 cdnSupported: false,
               }), sender) as { bytes: Uint8Array };
-              return Buffer.from(fallbackRes.bytes);
+              return validateChunkBytes(Buffer.from(fallbackRes.bytes), part, offset);
             }
           }
-          return Buffer.from((res as { bytes: Uint8Array }).bytes);
+          return validateChunkBytes(Buffer.from((res as { bytes: Uint8Array }).bytes), part, offset);
         } finally {
           if (entry) botPool.releaseEntry(entry);
         }
@@ -410,6 +466,7 @@ TelegramStorage.prototype._getChunk = async function (this: TelegramStorage, par
       return buf;
     } catch (e) {
       lastError = e;
+      if (isFileReferenceError(e)) this.log(JSON.stringify({ event: 'telegram.reference.refresh', correlationId, msgId: part.msgId, offset, attempt: attempt + 1, account: entry?.name || 'primary', result: 'requested' }));
       const err = e as { seconds?: number; code?: string; errorMessage?: string; message?: string };
       const text = String(err?.errorMessage || err?.message || e);
       if (entry && !entry.isPrimary && (/CHAT_ADMIN_REQUIRED|CHANNEL_PRIVATE|CHANNEL_INVALID|PEER_ID_INVALID|USER_BANNED_IN_CHANNEL/i.test(text) || SESSION_REVOKED_RE.test(text) || isPermanentBotAuthError(e))) {
@@ -432,7 +489,7 @@ TelegramStorage.prototype._getChunk = async function (this: TelegramStorage, par
         if (entry && !entry.isPrimary) { botPool.reportFlood(entry.id, floodSeconds, entry.pool); continue; }
         limiter.notifyFlood(floodSeconds);
       }
-      await this._handleChunkError(e, attempt, state, isCancelled);
+      await this._handleChunkError(e, attempt, chunkState, isCancelled);
     }
   }
   throw lastError instanceof Error ? lastError : new Error('Falha ao baixar trecho');

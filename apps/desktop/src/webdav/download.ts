@@ -325,6 +325,51 @@ function serveDirectoryHtml(ctx: DriveContext, req: IncomingMessage, res: Server
   res.end(req.method === 'HEAD' ? '' : `<!doctype html><meta charset="utf-8"><h3>${escapeXml(node.path)}</h3><ul>${items}</ul>`);
 }
 
+async function readHydrationRange(
+  ctx: DriveContext,
+  node: IndexNode,
+  start: number,
+  end: number,
+  fileKey: Buffer | null,
+  startEpoch: number,
+  cancelled: import('./types').IsCancelledFn,
+): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let partStart = 0;
+  let received = 0;
+  for (let i = 0; i < (node.parts || []).length; i++) {
+    const part = node.parts![i];
+    const partEnd = partStart + (part.size || 0) - 1;
+    if (partEnd >= start && partStart <= end) {
+      if (cancelled()) throw Object.assign(new Error('Hidratação cancelada'), { code: 'ECONNABORTED' });
+      if (node.wrappedKey && (ctx.getVaultEpoch() !== startEpoch || !ctx.getMasterKey())) {
+        throw Object.assign(new Error('Cofre bloqueado durante leitura'), { code: 'ELOCKED' });
+      }
+      const sliceStart = Math.max(start, partStart) - partStart;
+      const sliceEnd = Math.min(end, partEnd) - partStart;
+      const cryptoCtx: ReadCryptoContext | null = fileKey
+        ? { fileKey, fileId: node.fileId as string, partIndex: i }
+        : null;
+      for await (const chunk of ctx.storage!.readRange(part, sliceStart, sliceEnd, cryptoCtx, cancelled)) {
+        chunks.push(Buffer.from(chunk));
+        received += chunk.length;
+      }
+    }
+    partStart += part.size || 0;
+  }
+  const expected = end - start + 1;
+  if (received !== expected) {
+    throw Object.assign(new Error('Leitura incompleta do DriveServer: recebidos ' + received + ' de ' + expected + ' bytes'), { code: 'EINCOMPLETE' });
+  }
+  return Buffer.concat(chunks, expected);
+}
+
+function hydrationErrorCode(error: unknown): string {
+  const code = String((error as { code?: unknown })?.code || '');
+  if (/^(?:ENOENT|ELOCKED|EACCES|FILE_REFERENCE_REFRESH_EXHAUSTED|FLOOD_WAIT)/i.test(code)) return code.slice(0, 64);
+  if (/^(?:ECONN|ETIMEDOUT|EPIPE|EHOST|ENET|EAI_)/i.test(code)) return 'TELEGRAM_TRANSPORT';
+  return code ? code.slice(0, 64) : 'HYDRATION_FAILED';
+}
 export async function handleGet(ctx: DriveContext, req: IncomingMessage, res: ServerResponse, reqPath: string): Promise<void> {
   const node = ctx.index.get(reqPath);
   if (!node) { res.writeHead(404); res.end(); return; }
@@ -347,8 +392,42 @@ export async function handleGet(ctx: DriveContext, req: IncomingMessage, res: Se
       res.end('Telegram ainda conectando');
       return;
     }
+    if (req.method === 'HEAD' || size === 0) {
+      res.writeHead(rangeInfo.status, buildDownloadHeaders(node, size, rangeInfo));
+      res.end();
+      return;
+    }
+    // Cloud Files requests bounded 512-KiB ranges. Buffer only this authenticated
+    // internal request so an upstream Telegram failure can still become a valid
+    // structured HTTP response before headers are committed.
+    if (req.headers['x-televault-hydration'] === '1') {
+      const length = rangeInfo.end - rangeInfo.start + 1;
+      if (length > 1024 * 1024) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ code: 'RANGE_TOO_LARGE', error: 'Intervalo de hidratação excede o limite' }));
+        return;
+      }
+      try {
+        const bytes = await readHydrationRange(
+          ctx, node, rangeInfo.start, rangeInfo.end, keyRes.fileKey, startEpoch,
+          () => req.aborted || res.destroyed,
+        );
+        res.writeHead(rangeInfo.status, buildDownloadHeaders(node, size, rangeInfo));
+        res.end(bytes);
+      } catch (error) {
+        const code = hydrationErrorCode(error);
+        const status = code === 'ENOENT' ? 404 : code === 'EACCES' ? 403 : code === 'ELOCKED' ? 423 : 502;
+        const message = error instanceof Error ? error.message.slice(0, 512) : 'Falha na hidratação';
+        ctx.log('Falha de hidratação', node.path, code, message);
+        if (!res.destroyed && !res.headersSent) {
+          const body = Buffer.from(JSON.stringify({ code, error: message }));
+          res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': body.length, Connection: 'close' });
+          res.end(body);
+        }
+      }
+      return;
+    }
     res.writeHead(rangeInfo.status, buildDownloadHeaders(node, size, rangeInfo));
-    if (req.method === 'HEAD' || size === 0) { res.end(); return; }
     await streamDownload(ctx, res, node, rangeInfo.start, rangeInfo.end, keyRes.fileKey, startEpoch);
   } finally {
     if (keyRes.fileKey) keyRes.fileKey.fill(0);
