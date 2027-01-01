@@ -35,9 +35,9 @@ A correção legítima é ajustar somente o mock para ecoar o `knownMsgId` receb
 4. Corrigir o mock para retornar o ID confirmado, sem enfraquecer asserções. **Concluída.**
 5. Executar compilação e teste direcionado. **Concluída:** após atualizar a base com o merge da PR #286, TypeScript compilou e o teste direcionado passou (1/1).
 6. Executar suíte integral e QA após incorporar a PR #285; **Concluída:** 2.336 pass, 0 fail, 6 skips; QA 21/21; protótipos 424/424; tokens 252/252; capturas 17/17; 0 erros de console/renderer.
-7. Atualizar a PR e acompanhar Node 22, Node 24 e Linux até todos verdes. **Pendente:** aguarda push desta correção e nova execução do CI.
-8. Integrar somente com CI verde e mergeabilidade limpa. **Pendente.**
-9. Validar os fluxos críticos pós-merge e remover a worktree/branch somente sem arquivos exclusivos ou alterações locais. **Pendente.**
+7. Atualizar a PR e acompanhar Node 22, Node 24 e Linux até todos verdes. **Concluída:** CI da PR #283 aprovado nos três jobs.
+8. Integrar somente com CI verde e mergeabilidade limpa. **Concluída:** PR #283 integrada em `develop` pelo merge `b5f80489` em 01/01/2027.
+9. Validar os fluxos críticos pós-merge. **Concluída:** CI pós-merge aprovado; revisão complementar identificou e corrigiu a apresentação visual do popup de divergências nesta alteração subsequente.
 
 ## Critérios de aceitação
 
@@ -71,4 +71,13 @@ A alteração limita-se ao fixture de teste e a este plano. Se o teste continuar
 ## Registro de integracao da PR #285
 
 A PR #285 foi integrada em develop (merge SHA 73a1c4b5) e incorporada nesta branch por merge commit chore(sync): integrar atualização de sincronização local. Os arquivos globals.d.ts e index.html foram auto-mergeados sem conflito. A suite completa e a QA estao sendo repetidas sobre a base atualizada.
-\n
+
+## Revisão complementar do popup de divergências
+
+- A PR #283 já está integrada em `develop` (merge `b5f80489`); esta revisão é uma correção complementar e não altera a lógica de sincronização/backup.
+- O popup `#integrity-details-dialog` recebeu o mesmo acabamento dos diálogos nativos do aplicativo: superfície, borda, raio, sombra e backdrop.
+- A lista de divergências agora apresenta cartões com caminho, motivo e ID do Telegram, quebra palavras/caminhos longos e possui rolagem própria limitada em altura.
+- O corpo do diálogo também rola quando necessário e o layout adapta largura e espaçamento em telas estreitas.
+- Foi adicionado teste de regressão para os seletores de tema, cartões, rolagem e breakpoint responsivo, além do teste existente que verifica os detalhes exibidos.
+- Validação complementar: `npm run check` aprovado; `npm run compile` aprovado; `node --test --test-force-exit tests/drive-view.test.js` aprovado (7/7); `npm run tokens` aprovado (252/252); `npm run visual` aprovado (17/17 capturas); `npm run qa` aprovado (21/21 gates, 424/424 protótipos, zero erros de console/renderer); `git diff --check` aprovado.
+- A suíte integral `npm test` foi iniciada, mas permaneceu sem encerrar após os testes de flood do H2; a execução local não foi considerada aprovada. A CI da PR complementar será acompanhada para validar a suíte em ambiente limpo.

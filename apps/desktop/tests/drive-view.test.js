@@ -10,6 +10,7 @@ const ROOT = path.resolve(__dirname, '..');
 const DOM_JS = fs.readFileSync(path.join(ROOT, 'renderer', 'modules', 'dom.js'), 'utf8');
 const STORE_JS = fs.readFileSync(path.join(ROOT, 'renderer', 'modules', 'state-store.js'), 'utf8');
 const DRIVE_JS = fs.readFileSync(path.join(ROOT, 'renderer', 'modules', 'drive-view.js'), 'utf8');
+const STYLE_CSS = fs.readFileSync(path.join(ROOT, 'renderer', 'style.css'), 'utf8');
 
 function makeClassList(initial = '') {
   const set = new Set(String(initial).split(/\s+/).filter(Boolean));
@@ -375,6 +376,15 @@ test('DriveView _mount usa resposta IPC montar para toast em modo rclone com let
   assert.equal(ipcCalls.some((c) => c.method === 'montar'), true);
   assert.equal(toasts.length, 1);
   assert.equal(toasts[0].message, 'Unidade montada em U:');
+});
+
+test('popup de integridade possui tema, cartões de divergência e rolagem responsiva', () => {
+  assert.match(STYLE_CSS, /#integrity-details-dialog\s*\{/);
+  assert.match(STYLE_CSS, /#integrity-details-dialog::backdrop/);
+  assert.match(STYLE_CSS, /#integrity-details-dialog \.integrity-details-body\s*\{[\s\S]*?overflow-y:\s*auto/);
+  assert.match(STYLE_CSS, /#integrity-details-dialog \.integrity-details-list\s*\{[\s\S]*?max-height:/);
+  assert.match(STYLE_CSS, /#integrity-details-dialog \.integrity-detail-item\s*\{/);
+  assert.match(STYLE_CSS, /@media\s*\(max-width:\s*520px\)/);
 });
 
 test('DriveView mostra os motivos e caminhos das divergências no popup de integridade', async () => {
