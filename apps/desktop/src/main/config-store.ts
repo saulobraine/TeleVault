@@ -76,6 +76,10 @@ interface StoredBotEntry {
   id: string;
   name: string;
   token: string;
+  enabled: boolean;
+  disabledReason?: string;
+  disabledAt?: number;
+  disabledSource?: 'manual' | 'automatic';
 }
 
 function normalizeStoredBots(raw: unknown): StoredBotEntry[] {
@@ -90,7 +94,13 @@ function normalizeStoredBots(raw: unknown): StoredBotEntry[] {
     seen.add(token);
     const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `bot-${out.length + 1}`;
     const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : `Bot ${out.length + 1}`;
-    out.push({ id, name, token });
+    const enabled = item.enabled !== false;
+    const disabledSource = item.disabledSource === 'automatic' || item.disabledSource === 'manual'
+      ? item.disabledSource
+      : (enabled ? undefined : 'manual');
+    const disabledReason = typeof item.disabledReason === 'string' ? item.disabledReason.slice(0, 500) : undefined;
+    const disabledAt = Number.isFinite(Number(item.disabledAt)) ? Number(item.disabledAt) : undefined;
+    out.push({ id, name, token, enabled, ...(disabledReason ? { disabledReason } : {}), ...(disabledAt ? { disabledAt } : {}), ...(disabledSource ? { disabledSource } : {}) });
   }
   return out;
 }
@@ -129,7 +139,7 @@ function normalizeConfigValue(key: string, value: unknown): unknown {
 }
 
 function migrateLegacyBotTokens(tokens: string[]): StoredBotEntry[] {
-  return tokens.map((token, idx) => ({ id: `bot-${idx + 1}`, name: `Bot ${idx + 1}`, token }));
+  return tokens.map((token, idx) => ({ id: `bot-${idx + 1}`, name: `Bot ${idx + 1}`, token, enabled: true }));
 }
 
 export function loadConfig(file: string): ConfigStore {

@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const { OptionsManager } = require('../src/engine/options-manager');
 
-function createManager(status = 'conectado', initialConfig = { autoMount: false, receberPreRelease: false, atualizacaoAutomatica: true }) {
+function createManager(status = 'conectado', initialConfig = { autoMount: false, receberPreRelease: false, atualizacaoAutomatica: true }, botPoolStatus = []) {
   const calls = { receberPreRelease: [], atualizacaoAutomatica: [], startServer: 0, mount: 0, saved: 0 };
   let cfg = { ...initialConfig };
   const manager = new OptionsManager({
@@ -18,6 +18,7 @@ function createManager(status = 'conectado', initialConfig = { autoMount: false,
     getMounter: () => ({}),
     getStatus: () => status,
     getVaultStatus: () => 'desbloqueado',
+    getBotPoolStatus: () => botPoolStatus,
     hasApi: () => true,
     setMiniaturas: () => {},
     setReceberPreRelease: (enabled) => { calls.receberPreRelease.push(enabled); },
@@ -94,4 +95,22 @@ test('OptionsManager preserva parâmetros de recuperação personalizados', () =
   assert.equal(options.tuning.decayEvery, 18);
   assert.equal(getConfig().uploadRecoveryPolicyVersion, undefined);
   assert.equal(calls.saved, 0);
+});
+
+test('OptionsManager expõe saúde operacional do pool sem revelar tokens', () => {
+  const { manager } = createManager('conectado', {
+    autoMount: false,
+    receberPreRelease: false,
+    atualizacaoAutomatica: true,
+    bots: [{ id: 'bot-a', name: 'Bot A', token: '123456:SECRET', enabled: true }],
+  }, [{ id: 'bot-a', healthStatus: 'limited', rateLimitedUntil: Date.now() + 12_000, inFlight: 2, floods: 3 }]);
+
+  const options = manager.read();
+  assert.equal(options.bots[0].healthStatus, 'limited');
+  assert.equal(options.bots[0].inFlight, 2);
+  assert.equal(options.bots[0].floods, 3);
+  assert.ok(options.bots[0].rateLimitedUntil > Date.now());
+  assert.equal(Object.hasOwn(options.bots[0], 'token'), false);
+  assert.notEqual(options.bots[0].tokenMasked, '123456:SECRET');
+  assert.match(options.bots[0].tokenMasked, /\.\.\./);
 });

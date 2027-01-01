@@ -11,6 +11,7 @@ import type { TgClient, TgMessage, TgUser } from './protocol';
 import { MediaDcConnectionPool } from './media-dc-pool';
 import type { ByteTokenBucket } from '../byte-token-bucket';
 import brand = require('../brand');
+import { isPermanentBotAuthError } from './bot-errors';
 import {
   isAbortError,
   isCancelledNow,
@@ -45,9 +46,10 @@ export interface BotSessionManagerOptions {
   log?: (...args: unknown[]) => void;
   createSession?: BotSessionFactory;
   uploadByteBucket?: ByteTokenBucket;
+  onBotDisabled?: (botId: string, reason: string) => void;
 }
 
-export const BOT_ADMIN_ERR_RE = /CHAT_ADMIN_REQUIRED|CHANNEL_PRIVATE|CHANNEL_INVALID|PEER_ID_INVALID/i;
+export const BOT_ADMIN_ERR_RE = /CHAT_ADMIN_REQUIRED|CHANNEL_PRIVATE|CHANNEL_INVALID|PEER_ID_INVALID|USER_BANNED_IN_CHANNEL/i;
 
 function extractChannelId(peer: unknown): string | null {
   if (!peer || typeof peer !== 'object') return null;
@@ -170,10 +172,26 @@ export class BotSessionManager {
     return this._disabled.has(id);
   }
 
+  isValidating(token: string): boolean {
+    return this._sessions.has(token) && !this._resolved.has(token);
+  }
+
+  enableBot(id: string): void {
+    this._disabled.delete(id);
+  }
+
   disableBot(id: string, name: string, reason: string): void {
     if (this._disabled.has(id)) return;
     this._disabled.set(id, reason);
-    this._log(`Bot ${name} precisa ser administrador do canal privado (${reason}). Desabilitado nesta sessão.`);
+    try {
+      this._opts.onBotDisabled?.(id, reason);
+    } catch (persistError) {
+      this._log(`Falha ao persistir desativação automática de ${name}: ${persistError instanceof Error ? persistError.message : String(persistError)}`);
+    }
+    const message = BOT_ADMIN_ERR_RE.test(reason)
+      ? `Bot ${name} precisa ser administrador do canal privado (${reason}). Desabilitado.`
+      : `Bot ${name} desabilitado automaticamente: ${reason}.`;
+    this._log(message);
   }
 
   async getOrCreateSession(
@@ -207,7 +225,7 @@ export class BotSessionManager {
       if (isAbortError(err) || !stillCurrent) throw err;
       const reason = (err as { errorMessage?: string; message?: string })?.errorMessage
         || (err instanceof Error ? err.message : String(err));
-      this.disableBot(bot.id, bot.name, reason);
+      if (isPermanentBotAuthError(err) || BOT_ADMIN_ERR_RE.test(reason)) this.disableBot(bot.id, bot.name, reason);
       throw err;
     });
 

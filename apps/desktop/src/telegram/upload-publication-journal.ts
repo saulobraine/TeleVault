@@ -18,6 +18,7 @@ export interface PublicationRecord {
   ownerFingerprint: string;
   peerFingerprint: string;
   state: 'pending' | 'confirmed';
+  publicationStatus?: 'prepared' | 'sending' | 'unknown' | 'confirmed';
   msgId?: number;
   partCheckpoint?: PublicationPartCheckpointRef;
   updatedAt: number;
@@ -58,6 +59,7 @@ function parseRecord(value: unknown): PublicationRecord | null {
   if (typeof value.ownerId !== 'string' || !value.ownerId) return null;
   if (!isSha256Hex(value.ownerFingerprint) || !isSha256Hex(value.peerFingerprint)) return null;
   if (value.state !== 'pending' && value.state !== 'confirmed') return null;
+  if (value.publicationStatus !== undefined && !['prepared', 'sending', 'unknown', 'confirmed'].includes(String(value.publicationStatus))) return null;
   if (value.state === 'confirmed' && (!Number.isSafeInteger(value.msgId) || (value.msgId as number) < 1)) return null;
   if (value.updatedAt !== undefined && (typeof value.updatedAt !== 'number' || !Number.isFinite(value.updatedAt))) return null;
   const partCheckpoint = parsePartCheckpointRef(value.partCheckpoint);
@@ -70,6 +72,7 @@ function parseRecord(value: unknown): PublicationRecord | null {
     ownerFingerprint: value.ownerFingerprint,
     peerFingerprint: value.peerFingerprint,
     state: value.state,
+    ...(value.publicationStatus ? { publicationStatus: value.publicationStatus as PublicationRecord['publicationStatus'] } : {}),
     ...(value.state === 'confirmed' ? { msgId: value.msgId as number } : {}),
     ...(partCheckpoint ? { partCheckpoint } : {}),
     updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : 0,
@@ -78,6 +81,7 @@ function parseRecord(value: unknown): PublicationRecord | null {
 
 export class UploadPublicationJournal {
   private readonly preparing = new Map<string, Promise<PublicationRecord>>();
+  private readonly changingOwners = new Map<string, Promise<PublicationRecord>>();
 
   constructor(readonly directory: string, private readonly now: () => number = Date.now) {}
 
@@ -138,6 +142,7 @@ export class UploadPublicationJournal {
       ownerFingerprint,
       peerFingerprint,
       state: 'pending',
+      publicationStatus: 'prepared',
       updatedAt: this.now(),
     };
     await this.save(record);
@@ -149,9 +154,53 @@ export class UploadPublicationJournal {
     ownerId: string,
     ownerFingerprint = sha256Hex(ownerId),
   ): Promise<PublicationRecord> {
+    const active = this.changingOwners.get(record.operationId);
+    if (active) return active;
+    const pending = this._changeOwner(record, ownerId, ownerFingerprint);
+    this.changingOwners.set(record.operationId, pending);
+    try {
+      return await pending;
+    } finally {
+      if (this.changingOwners.get(record.operationId) === pending) this.changingOwners.delete(record.operationId);
+    }
+  }
+
+  private async _changeOwner(
+    record: PublicationRecord,
+    ownerId: string,
+    ownerFingerprint = sha256Hex(ownerId),
+  ): Promise<PublicationRecord> {
     if (record.state !== 'pending') throw new Error('Não é permitido trocar o owner de uma publicação confirmada.');
-    const updated: PublicationRecord = { ...record, ownerId, ownerFingerprint, updatedAt: this.now() };
+    if (record.publicationStatus !== 'prepared') {
+      throw Object.assign(new Error('Publicação já pode ter sido enviada; owner não pode ser migrado sem reconciliação.'), { code: 'EPUBLICATIONAMBIGUOUS', isMediaCommitAmbiguous: true });
+    }
+    const updated: PublicationRecord = { ...record, ownerId, ownerFingerprint, publicationStatus: 'prepared', updatedAt: this.now() };
     delete updated.partCheckpoint;
+    await this.save(updated);
+    return updated;
+  }
+
+  async markSending(record: PublicationRecord): Promise<PublicationRecord> {
+    if (record.state !== 'pending' || record.publicationStatus === 'unknown') {
+      throw Object.assign(new Error('Estado de publicação não permite iniciar novo envio.'), { code: 'EPUBLICATIONAMBIGUOUS', isMediaCommitAmbiguous: true });
+    }
+    const updated: PublicationRecord = { ...record, publicationStatus: 'sending', updatedAt: this.now() };
+    await this.save(updated);
+    return updated;
+  }
+
+  async markRejected(record: PublicationRecord): Promise<PublicationRecord> {
+    if (record.state !== 'pending' || record.publicationStatus !== 'sending') {
+      throw Object.assign(new Error('Rejeição não comprova estado recuperável da publicação.'), { code: 'EPUBLICATIONAMBIGUOUS', isMediaCommitAmbiguous: true });
+    }
+    const updated: PublicationRecord = { ...record, publicationStatus: 'prepared', updatedAt: this.now() };
+    await this.save(updated);
+    return updated;
+  }
+
+  async markUnknown(record: PublicationRecord): Promise<PublicationRecord> {
+    if (record.state !== 'pending') return record;
+    const updated: PublicationRecord = { ...record, publicationStatus: 'unknown', updatedAt: this.now() };
     await this.save(updated);
     return updated;
   }
@@ -175,7 +224,7 @@ export class UploadPublicationJournal {
       throw new Error(`Publicação já confirmada com msgId diferente (${current.msgId} !== ${msgId}): ${record.operationId}`);
     }
     if (current?.state === 'confirmed' && current.msgId === msgId) return current;
-    const updated: PublicationRecord = { ...record, state: 'confirmed', msgId, updatedAt: this.now() };
+    const updated: PublicationRecord = { ...record, state: 'confirmed', publicationStatus: 'confirmed', msgId, updatedAt: this.now() };
     await this.save(updated);
     return updated;
   }

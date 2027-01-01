@@ -28,7 +28,7 @@ function makeStorage({ botEntry, primaryEntry, tryParallelImpl }) {
   storage.peer = { channelId: '555' };
   const disabled = [];
   storage._botPool = {
-    acquireEntry: async () => botEntry,
+    acquireEntry: async () => disabled.length > 0 ? primaryEntry : botEntry,
     acquirePrimaryEntry: () => primaryEntry,
     releaseEntry: () => {},
     disableBot: (id) => { disabled.push(id); },

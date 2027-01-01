@@ -5,12 +5,13 @@
 import { MediaDcConnectionPool } from './media-dc-pool';
 import type { PoolLane, SenderProvider } from './media-dc-pool';
 import type { TgClient, TgSender } from './protocol';
-import type { BotSessionManager, BotTgClient } from './bot-sessions';
+import { BOT_ADMIN_ERR_RE, type BotSessionManager, type BotTgClient } from './bot-sessions';
 import { isRecoverableWaitError, raceCancel, sleepCancelable, type CancellationCheck } from '../cancel';
+import { getFloodWaitSeconds, isPermanentBotAuthError } from './bot-errors';
 
 export interface BotPoolEntry {
   readonly id: string;
-  readonly name: string;
+  name: string;
   readonly token: string | null;
   readonly isPrimary: boolean;
   pool: MediaDcConnectionPool;
@@ -20,12 +21,16 @@ export interface BotPoolEntry {
   floods: number;
   isDisabled?: boolean;
   disabledReason?: string;
+  lastError?: string;
+  unavailableUntil?: number;
 }
 
 export interface BotPoolInputEntry {
   id?: string;
   name?: string;
   token: string;
+  enabled?: boolean;
+  disabledReason?: string;
 }
 
 export interface BotLease {
@@ -50,9 +55,9 @@ export interface BotPoolOptions {
   waitTimeoutMs?: number;
 }
 
-function normalizeBotInputs(bots?: readonly BotPoolInputEntry[], tokens?: readonly string[]): Array<{ id: string; name: string; token: string }> {
+function normalizeBotInputs(bots?: readonly BotPoolInputEntry[], tokens?: readonly string[]): Array<{ id: string; name: string; token: string; enabled?: boolean; disabledReason?: string }> {
   const seen = new Set<string>();
-  const clean: Array<{ id: string; name: string; token: string }> = [];
+  const clean: Array<{ id: string; name: string; token: string; enabled?: boolean; disabledReason?: string }> = [];
   if (Array.isArray(bots) && bots.length > 0) {
     for (let i = 0; i < bots.length; i++) {
       const raw = bots[i];
@@ -61,7 +66,7 @@ function normalizeBotInputs(bots?: readonly BotPoolInputEntry[], tokens?: readon
       seen.add(token);
       const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `bot-${clean.length + 1}`;
       const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : `Bot ${clean.length + 1}`;
-      clean.push({ id, name, token });
+      clean.push({ id, name, token, enabled: raw.enabled !== false, disabledReason: raw.disabledReason });
     }
     return clean;
   }
@@ -114,11 +119,13 @@ export class BotPool {
   private readonly _now: () => number;
   private readonly _log: (...args: unknown[]) => void;
   private readonly _sessionManager?: BotSessionManager;
+  private readonly _options: BotPoolOptions;
   private readonly _waitTimeoutMs: number;
   private readonly _recoveries = new WeakMap<BotPoolEntry, Promise<void>>();
   private _rrCursor = 0;
 
   constructor(options: BotPoolOptions) {
+    this._options = options;
     this._now = options.now ?? Date.now;
     this._log = options.log ?? (() => {});
     this._sessionManager = options.sessionManager;
@@ -139,7 +146,7 @@ export class BotPool {
     this._entries = [...botEntries, this._primary];
   }
 
-  private _buildBotEntry(bot: { id: string; name: string; token: string }, index: number, options: BotPoolOptions): BotPoolEntry {
+  private _buildBotEntry(bot: { id: string; name: string; token: string; enabled?: boolean; disabledReason?: string }, index: number, options: BotPoolOptions): BotPoolEntry {
     const pool = options.createBotPool
       ? options.createBotPool(bot.token, index)
       : (this._sessionManager ? options.primaryPool : this._defaultPoolForBot(bot.token, index, options));
@@ -152,7 +159,8 @@ export class BotPool {
       rateLimitedUntil: 0,
       inFlight: 0,
       floods: 0,
-      isDisabled: this._sessionManager?.isBotDisabled(bot.id) ?? false,
+      isDisabled: bot.enabled === false || (this._sessionManager?.isBotDisabled(bot.id) ?? false),
+      disabledReason: bot.disabledReason,
     };
   }
 
@@ -188,12 +196,49 @@ export class BotPool {
     return this._primary;
   }
 
+  enableBot(botId: string): void {
+    const entry = this._entries.find((item) => item.id === botId);
+    if (!entry || entry.isPrimary) return;
+    this._sessionManager?.enableBot(botId);
+    entry.isDisabled = false;
+    delete entry.disabledReason;
+    delete entry.lastError;
+    delete entry.unavailableUntil;
+  }
+
   disableBot(botId: string, reason: string): void {
     const entry = this._entries.find((item) => item.id === botId);
     if (!entry || entry.isPrimary) return;
     entry.isDisabled = true;
     entry.disabledReason = reason;
+    entry.lastError = undefined;
+    entry.unavailableUntil = undefined;
     this._sessionManager?.disableBot(entry.id, entry.name, reason);
+  }
+
+  /** Applies account toggles while preserving objects held by active leases. */
+  configureBots(bots: readonly BotPoolInputEntry[]): void {
+    const current = new Map(this._entries.filter((entry) => !entry.isPrimary).map((entry) => [entry.id, entry]));
+    const next = normalizeBotInputs(bots);
+    const configured = next.map((bot, index) => {
+      const previous = current.get(bot.id);
+      if (previous && previous.token === bot.token) {
+        previous.name = bot.name;
+        if (bot.enabled !== false) this._sessionManager?.enableBot(bot.id);
+        previous.isDisabled = bot.enabled === false || (this._sessionManager?.isBotDisabled(bot.id) ?? false);
+        previous.disabledReason = bot.disabledReason;
+        return previous;
+      }
+      if (bot.enabled !== false) this._sessionManager?.enableBot(bot.id);
+      return this._buildBotEntry(bot, index, this._options);
+    });
+    const retained = new Set(configured);
+    for (const entry of current.values()) {
+      if (retained.has(entry)) continue;
+      entry.isDisabled = true;
+      entry.disabledReason = 'Conta removida ou credencial substituída';
+    }
+    this._entries.splice(0, this._entries.length, ...configured, this._primary);
   }
 
   /** Selects least-busy healthy worker (bots + primary) with round-robin tie-break, or soonest recovery. */
@@ -215,8 +260,14 @@ export class BotPool {
     let selected: BotPoolEntry | undefined;
     if (preferredId) {
       selected = this._entries.find((entry) => entry.id === preferredId);
-      while (selected && selected.inFlight >= capacity) await sleepCancelable(25, isCancelled);
-    } else if (Number.isFinite(capacity)) {
+      if (selected?.isDisabled) {
+        throw Object.assign(new Error(`Conta Telegram da publicação está desabilitada: ${preferredId}`), { code: 'EUPLOADOWNERUNAVAILABLE' });
+      }
+      if (selected && selected.rateLimitedUntil > this._now()) {
+        throw Object.assign(new Error(`Conta Telegram ${preferredId} limitada por FLOOD_WAIT até ${new Date(selected.rateLimitedUntil).toISOString()}.`), { code: 'EUPLOADOWNERUNAVAILABLE', retryAfterMs: selected.rateLimitedUntil - this._now() });
+      }
+      while (selected && selected.inFlight >= capacity && !selected.isDisabled) await sleepCancelable(25, isCancelled);
+    } else {
       while (!selected) {
         const now = this._now();
         const available = this._entries.filter((entry) => !entry.isDisabled && entry.rateLimitedUntil <= now && entry.inFlight < capacity);
@@ -226,10 +277,13 @@ export class BotPool {
           this._rrCursor = picked.nextCursor;
           break;
         }
-        await sleepCancelable(25, isCancelled);
+        const capacityAvailable = this._entries.filter((entry) => !entry.isDisabled && entry.inFlight < capacity);
+        const soonest = capacityAvailable.reduce((value, entry) => Math.min(value, entry.rateLimitedUntil), Number.POSITIVE_INFINITY);
+        const waitMs = capacityAvailable.length > 0 && Number.isFinite(soonest) && soonest > now
+          ? Math.min(soonest - now, 60_000)
+          : 25;
+        await sleepCancelable(Math.max(1, waitMs), isCancelled);
       }
-    } else {
-      selected = this.selectBot();
     }
     if (!selected) {
       throw Object.assign(new Error(`Conta Telegram da publicação não está configurada: ${preferredId}`), { code: 'EUPLOADOWNERUNAVAILABLE' });
@@ -247,12 +301,31 @@ export class BotPool {
       }, isCancelled, this._waitTimeoutMs);
       selected.client = session.client;
       selected.pool = session.pool;
+      selected.lastError = undefined;
+      selected.unavailableUntil = undefined;
       return selected;
     } catch (err) {
       selected.inFlight = Math.max(0, selected.inFlight - 1);
       if (isRecoverableWaitError(err)) throw err;
+      if (getFloodWaitSeconds(err) > 0) {
+        const seconds = getFloodWaitSeconds(err) || 5;
+        this.reportFlood(selected.id, seconds);
+        if (preferredId) throw err;
+        const now = this._now();
+        const alternatives = this._entries.filter((entry) => !entry.isDisabled && entry.id !== selected!.id && entry.rateLimitedUntil <= now && entry.inFlight < capacity);
+        if (!alternatives.length) throw err;
+        const botAlternatives = alternatives.filter((entry) => !entry.isPrimary);
+        const candidates = botAlternatives.length ? botAlternatives : alternatives;
+        const picked = pickLeastBusyRoundRobin(this._entries, new Set(candidates), this._rrCursor);
+        this._rrCursor = picked.nextCursor;
+        return this.acquireEntry(picked.entry.id, isCancelled, capacity);
+      }
       const msg = err instanceof Error ? err.message : String(err);
-      this.disableBot(selected.id, msg);
+      if (isPermanentBotAuthError(err) || BOT_ADMIN_ERR_RE.test(msg)) this.disableBot(selected.id, msg);
+      else {
+        selected.lastError = msg;
+        selected.unavailableUntil = this._now() + 30_000;
+      }
       if (preferredId) throw err;
       while (this._primary.inFlight >= capacity) await sleepCancelable(25, isCancelled);
       this._primary.inFlight += 1;
@@ -269,6 +342,22 @@ export class BotPool {
   acquirePrimaryEntry(): BotPoolEntry {
     this._primary.inFlight += 1;
     return this._primary;
+  }
+
+  /**
+   * Prefer a different healthy auxiliary account when replacing a failed owner.
+   * The primary account is the final fallback, not the first choice after a
+   * permanent auxiliary-account failure.
+   */
+  async acquireReplacementEntry(excludedId: string, isCancelled?: CancellationCheck, maxInFlight = Number.POSITIVE_INFINITY): Promise<BotPoolEntry> {
+    const now = this._now();
+    const candidates = this._entries
+      .filter((entry) => !entry.isPrimary && entry.id !== excludedId && !entry.isDisabled && entry.rateLimitedUntil <= now)
+      .sort((a, b) => a.inFlight - b.inFlight);
+    if (candidates.length > 0) {
+      return this.acquireEntry(candidates[0].id, isCancelled, maxInFlight);
+    }
+    return this.acquireEntry(undefined, isCancelled, maxInFlight);
   }
 
   async acquire(bytes?: number, isCancelled?: CancellationCheck): Promise<BotLease> {
@@ -337,12 +426,46 @@ export class BotPool {
     (pool ?? entry.pool).notifySuccess();
   }
 
+  getStatusSnapshot(): Array<{
+    id: string;
+    name: string;
+    healthStatus: 'healthy' | 'limited' | 'validating' | 'unavailable' | 'disabled';
+    rateLimitedUntil?: number;
+    inFlight: number;
+    floods: number;
+    disabledReason?: string;
+    lastError?: string;
+  }> {
+    const now = this._now();
+    return this._entries.filter((entry) => !entry.isPrimary).map((entry) => {
+      const healthStatus = entry.isDisabled
+        ? 'disabled'
+        : (entry.rateLimitedUntil > now
+          ? 'limited'
+          : (entry.unavailableUntil && entry.unavailableUntil > now
+            ? 'unavailable'
+            : (entry.token && this._sessionManager?.isValidating(entry.token) ? 'validating' : 'healthy')));
+      return {
+        id: entry.id,
+        name: entry.name,
+        healthStatus,
+        ...(entry.rateLimitedUntil > now ? { rateLimitedUntil: entry.rateLimitedUntil } : {}),
+        inFlight: entry.inFlight,
+        floods: entry.floods,
+        ...(entry.disabledReason ? { disabledReason: entry.disabledReason } : {}),
+        ...(entry.unavailableUntil && entry.unavailableUntil > now && entry.lastError ? { lastError: entry.lastError } : {}),
+      };
+    });
+  }
+
   reportFlood(botId: string, seconds = 0, pool?: MediaDcConnectionPool): void {
     const entry = this._entries.find((item) => item.id === botId);
     if (!entry) return;
     const waitSeconds = Math.max(1, seconds || 5);
     entry.floods += 1;
     entry.rateLimitedUntil = this._now() + waitSeconds * 1000;
+    entry.lastError = undefined;
+    entry.unavailableUntil = undefined;
     (pool ?? entry.pool).notifyFlood(seconds);
     this._log(`BotPool: ${entry.name} (${entry.id}) em FLOOD_WAIT (${waitSeconds}s), rotacionando para próximo worker livre.`);
   }

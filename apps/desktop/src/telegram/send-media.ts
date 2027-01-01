@@ -22,6 +22,12 @@ export function deriveSendMediaRandomId(operationId: string, partIndex: number):
  * Sends an already uploaded InputFile or a CustomFile using an explicit,
  * caller-persisted messages.SendMedia.randomId. GramJS sendFile does not expose it.
  */
+function isDefinitiveSendRejection(error: unknown): boolean {
+  const record = error as { errorMessage?: unknown; code?: unknown; message?: unknown } | null;
+  const text = `${record?.errorMessage ?? ''} ${record?.code ?? ''} ${record?.message ?? ''}`;
+  return String(record?.code ?? '') === '420' || /FLOOD_WAIT[_ ]\d+|CHAT_ADMIN_REQUIRED|CHANNEL_PRIVATE|CHANNEL_INVALID|PEER_ID_INVALID|USER_BANNED_IN_CHANNEL|BOT_TOKEN_INVALID|ACCESS_TOKEN_INVALID|SESSION_REVOKED|USER_DEACTIVATED/i.test(text);
+}
+
 export async function sendFileWithRandomId(
   client: TelegramClient,
   peer: unknown,
@@ -64,8 +70,9 @@ export async function sendFileWithRandomId(
     if (onPublicationState) await onPublicationState('confirmed', msgId);
     return response as Api.Message;
   } catch (error) {
-    // Once SendMedia has been invoked, even a local response-decoding failure
-    // cannot prove that Telegram did not commit the message.
+    // Explicit Telegram authorization/peer rejections prove the RPC was not committed.
+    if (isDefinitiveSendRejection(error)) throw error;
+    // Any other failure after SendMedia was invoked is ambiguous; preserve the journal.
     const ambiguous = error instanceof Error ? error : new Error(String(error));
     Object.assign(ambiguous, { isMediaCommitAmbiguous: true, randomId });
     if (onPublicationState) await onPublicationState('unknown').catch(() => {});

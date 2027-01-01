@@ -10,6 +10,10 @@ export interface BotConfigEntry {
   id: string;
   name: string;
   token: string;
+  enabled?: boolean;
+  disabledReason?: string;
+  disabledAt?: number;
+  disabledSource?: 'manual' | 'automatic';
 }
 
 /** Persisted application configuration. */

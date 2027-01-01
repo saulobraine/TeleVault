@@ -67,7 +67,7 @@ test('BotSessionManager cria sessao TgClient + pool separada por bot (nunca usa 
   assert.deepEqual(disconnected, ['111:AAA', '222:BBB']);
 });
 
-test('uploadFile isola FLOOD_WAIT entre bots e faz fallback seguro para conta principal em CHAT_ADMIN_REQUIRED', async (t) => {
+test('uploadFile isola FLOOD_WAIT entre bots e migra CHAT_ADMIN_REQUIRED para outro bot saudavel', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-bot-sess-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const localFile = path.join(dir, 'doc.bin');
@@ -145,17 +145,18 @@ test('uploadFile isola FLOOD_WAIT entre bots e faz fallback seguro para conta pr
     { id: 'bot-2', name: 'Bot Saudavel', token: '222:BBB' },
   ]);
 
-  // First upload picks bot-1 -> CHAT_ADMIN_REQUIRED on sendFile -> disables bot-1 and falls back to primary!
+  // First upload picks bot-1 -> CHAT_ADMIN_REQUIRED disables it and migrates to bot-2.
   const res1 = await storage.uploadFile(localFile, 'doc.bin', 'cap-1');
-  assert.equal(res1.msgId, 777);
-  assert.deepEqual(primarySends, ['cap-1']);
+  assert.equal(res1.msgId, 888);
+  assert.deepEqual(primarySends, []);
+  assert.deepEqual(bot2Sends, ['cap-1']);
   assert.ok(logs.some((l) => /Bot Sem Permissao/.test(l) && /administrador/i.test(l)));
   assert.equal(storage._botPool.entries().find((e) => e.id === 'bot-1').isDisabled, true);
 
   // Second upload must skip disabled bot-1 and use bot-2!
   const res2 = await storage.uploadFile(localFile, 'doc.bin', 'cap-2');
   assert.equal(res2.msgId, 888);
-  assert.deepEqual(bot2Sends, ['cap-2']);
+  assert.deepEqual(bot2Sends, ['cap-1', 'cap-2']);
 
   // FLOOD_WAIT on bot-2 only cools bot-2; primary stays free
   storage._botPool.reportFlood('bot-2', 30);

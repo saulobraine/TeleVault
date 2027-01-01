@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 // Read path: message cache, file locations, chunk retries and decrypted range streaming.
 import crypto = require('node:crypto');
 import { Api } from 'telegram';
@@ -14,6 +14,7 @@ import { ChunkRateLimiter } from '../chunk-rate-limiter';
 import { ByteTokenBucket } from '../byte-token-bucket';
 import { DEFAULT_TUNING } from '../tuning';
 import { findPeIconRegion, selectLargestPhoto } from './media-info';
+import { getFloodWaitSeconds, isPermanentBotAuthError } from './bot-errors';
 import {
   type ReadAheadEntry,
   READ_AHEAD_TTL_MS,
@@ -141,7 +142,7 @@ TelegramStorage.prototype._getMessage = async function (this: TelegramStorage, p
   if (!fresh && cached && Date.now() - cached.at < (this.tuning ?? DEFAULT_TUNING).msgCacheTtlMs) return cached.msg;
   const [msg] = await this.client.getMessages(this._peerFor(ref), { ids: [msgId] });
   if (!msg || !msg.media || !(msg.media.document || msg.media.photo)) {
-    throw Object.assign(new Error(`Mensagem ${msgId} não encontrada (foi apagada no Telegram?)`), { code: 'ENOENT' });
+    throw Object.assign(new Error(`Mensagem ${msgId} nÃ£o encontrada (foi apagada no Telegram?)`), { code: 'ENOENT' });
   }
   this._msgCache.set(cacheKey, { msg, at: Date.now() });
   return msg;
@@ -367,7 +368,7 @@ TelegramStorage.prototype._getChunk = async function (this: TelegramStorage, par
               const peer = await manager.resolvePeerForBot(session, this._peerFor(part.chat), isCancelled, undefined, true);
               const [botMessage] = await session.client.getMessages(peer, { ids: [part.msgId] });
               if (!botMessage || !botMessage.media || !(botMessage.media.document || botMessage.media.photo)) {
-                throw Object.assign(new Error(`Mensagem ${part.msgId} indisponível para ${entry.name}.`), { code: 'ENOENT' });
+                throw Object.assign(new Error(`Mensagem ${part.msgId} indisponÃ­vel para ${entry.name}.`), { code: 'ENOENT' });
               }
               msg = botMessage;
               cache.set(cacheKey, { msg, at: Date.now() });
@@ -411,18 +412,25 @@ TelegramStorage.prototype._getChunk = async function (this: TelegramStorage, par
       lastError = e;
       const err = e as { seconds?: number; code?: string; errorMessage?: string; message?: string };
       const text = String(err?.errorMessage || err?.message || e);
-      if (entry && !entry.isPrimary && (/CHAT_ADMIN_REQUIRED|CHANNEL_PRIVATE|CHANNEL_INVALID|PEER_ID_INVALID|USER_BANNED_IN_CHANNEL/i.test(text) || SESSION_REVOKED_RE.test(text))) {
+      if (entry && !entry.isPrimary && (/CHAT_ADMIN_REQUIRED|CHANNEL_PRIVATE|CHANNEL_INVALID|PEER_ID_INVALID|USER_BANNED_IN_CHANNEL/i.test(text) || SESSION_REVOKED_RE.test(text) || isPermanentBotAuthError(e))) {
         botPool.disableBot(entry.id, text);
         this.log('Download: ' + entry.name + ' sem acesso ou sess?o inv?lida; removido da rota??o de leitura.');
         continue;
       }
       if (entry && !entry.isPrimary && TRANSIENT_NET_RE.test(text)) {
         try { await botPool.recoverAfterTimeout(entry, isCancelled, Number(this.tuning?.partSendTimeoutMs) || 45_000); continue; }
-        catch { botPool.disableBot(entry.id, text); continue; }
+        catch (recoveryError) {
+          if (isPermanentBotAuthError(recoveryError)) {
+            botPool.disableBot(entry.id, text);
+            continue;
+          }
+          throw recoveryError;
+        }
       }
-      if (err && (err.seconds || err.code === '420')) {
-        if (entry && !entry.isPrimary) { botPool.reportFlood(entry.id, err.seconds || 0, entry.pool); continue; }
-        limiter.notifyFlood(err.seconds || 0);
+      const floodSeconds = getFloodWaitSeconds(e);
+      if (floodSeconds > 0) {
+        if (entry && !entry.isPrimary) { botPool.reportFlood(entry.id, floodSeconds, entry.pool); continue; }
+        limiter.notifyFlood(floodSeconds);
       }
       await this._handleChunkError(e, attempt, state, isCancelled);
     }

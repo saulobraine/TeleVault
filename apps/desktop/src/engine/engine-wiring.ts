@@ -114,6 +114,7 @@ export function createOptionsManager(engine: Engine): OptionsManager {
     setTuning: (tuning) => applyTuningToTelegram(engine.tg, tuning),
     setBotTokens: (tokens) => engine.setBotTokens(tokens),
     setBots: (bots) => engine.setBots(bots),
+    getBotPoolStatus: () => engine.tg?._botPool?.getStatusSnapshot?.() ?? [],
     onTransfersChange: () => {
       engine.vfsDrainer.notifyConcurrencyChange();
       engine.localSync?.notifyConcurrencyChange();
