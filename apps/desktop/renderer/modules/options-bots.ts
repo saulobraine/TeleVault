@@ -6,6 +6,13 @@ namespace TeleVaultUI {
     token: string;
     tokenMasked: string;
     hasToken: boolean;
+    enabled: boolean;
+    disabledReason?: string;
+    disabledSource?: 'manual' | 'automatic';
+    healthStatus?: 'healthy' | 'limited' | 'validating' | 'unavailable' | 'invalid' | 'disabled';
+    rateLimitedUntil?: number;
+    inFlight?: number;
+    floods?: number;
   }
 
   export function createEmptyBotRow(existingCount: number): BotRepeaterRowState {
@@ -16,6 +23,10 @@ namespace TeleVaultUI {
       token: '',
       tokenMasked: '',
       hasToken: false,
+      enabled: true,
+      healthStatus: 'healthy',
+      inFlight: 0,
+      floods: 0,
     };
   }
 
@@ -30,6 +41,13 @@ namespace TeleVaultUI {
         token: '',
         tokenMasked: b.tokenMasked || '',
         hasToken: b.hasToken !== false,
+        enabled: b.enabled !== false,
+        disabledReason: b.disabledReason,
+        disabledSource: b.disabledSource,
+        healthStatus: b.healthStatus,
+        rateLimitedUntil: b.rateLimitedUntil,
+        inFlight: b.inFlight ?? 0,
+        floods: b.floods ?? 0,
       }));
     }
     if (Array.isArray(maskedFallback) && maskedFallback.length > 0) {
@@ -39,6 +57,10 @@ namespace TeleVaultUI {
         token: '',
         tokenMasked: masked,
         hasToken: true,
+        enabled: true,
+        healthStatus: 'healthy',
+        inFlight: 0,
+        floods: 0,
       }));
     }
     return [];
@@ -52,10 +74,27 @@ namespace TeleVaultUI {
   ): void {
     const safeCount = Math.max(0, Number(count) || (Array.isArray(bots) ? bots.length : 0));
     const list = Array.isArray(bots) && bots.length > 0
-      ? bots.map((b) => `${b.name} (${b.tokenMasked})`)
+      ? bots.map((b) => {
+        const limitedUntil = b.rateLimitedUntil ? ` até ${new Date(b.rateLimitedUntil).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : '';
+        const state = b.enabled === false
+          ? (b.disabledSource === 'automatic' ? 'desativado automaticamente' : 'desativado manualmente')
+          : b.healthStatus === 'limited' ? `limitado${limitedUntil}`
+            : b.healthStatus === 'validating' ? 'validando'
+              : b.healthStatus === 'unavailable' ? 'indisponível'
+                : b.healthStatus === 'invalid' ? 'inválido' : 'saudável';
+        const activity = (b.inFlight ?? 0) > 0 ? `; ${b.inFlight} transferência(s)` : '';
+        const reason = b.disabledReason ? `: ${b.disabledReason}` : '';
+        return `${b.name} (${b.tokenMasked}) — ${state}${activity}${reason}`;
+      })
       : (Array.isArray(masked) ? masked : []);
+    const enabledCount = Array.isArray(bots) ? bots.filter((bot) => bot.enabled !== false).length : safeCount;
+    const limitedCount = Array.isArray(bots) ? bots.filter((bot) => bot.healthStatus === 'limited').length : 0;
+    const unavailableCount = Array.isArray(bots) ? bots.filter((bot) => bot.healthStatus === 'unavailable' || bot.healthStatus === 'invalid').length : 0;
+    const inFlightCount = Array.isArray(bots) ? bots.reduce((sum, bot) => sum + (Number(bot.inFlight) || 0), 0) : 0;
     dom.setText('optBotTokensBadge', safeCount === 1 ? '1 bot' : `${safeCount} bots`);
-    dom.setText('optBotTokensStatus', safeCount === 0 ? 'Nenhum bot configurado' : `${safeCount} configurado(s): ${list.join(', ')}`);
+    dom.setText('optBotTokensStatus', safeCount === 0
+      ? 'Nenhum bot configurado'
+      : `${safeCount} configurado(s), ${enabledCount} habilitado(s), ${limitedCount} limitado(s), ${unavailableCount} com problema(s), ${inFlightCount} transferência(s) em andamento: ${list.join(', ')}`);
   }
 
   export function renderBotRepeaterList(
@@ -96,6 +135,38 @@ namespace TeleVaultUI {
       tokenInp.setAttribute('aria-label', `Token do bot ${index + 1}`);
       tokenInp.addEventListener('input', () => { row.token = tokenInp.value; });
 
+      const enabledLabel = document.createElement('label');
+      enabledLabel.className = 'bot-enabled-control';
+      const enabledInp = document.createElement('input');
+      enabledInp.type = 'checkbox';
+      enabledInp.checked = row.enabled;
+      enabledInp.setAttribute('aria-label', `${row.enabled ? 'Desativar' : 'Ativar'} ${row.name || `bot ${index + 1}`}`);
+      const enabledText = document.createElement('span');
+      enabledText.textContent = row.enabled ? 'Conta ativa' : 'Conta desativada';
+      const healthText = document.createElement('span');
+      healthText.className = 'bot-health-status';
+      healthText.textContent = row.enabled
+        ? (row.healthStatus === 'limited' ? 'Limitada' : row.healthStatus === 'validating' ? 'Validando' : row.healthStatus === 'unavailable' ? 'Indisponível' : row.healthStatus === 'invalid' ? 'Inválida' : 'Saudável')
+        : ((row.inFlight ?? 0) > 0 ? `Migrando ${row.inFlight} transferência(s)` : row.disabledSource === 'automatic' ? 'Inválida' : 'Desativada');
+      healthText.title = (row.inFlight ?? 0) > 0 && !row.enabled
+        ? 'As operações em andamento serão migradas para outra conta saudável.'
+        : (row.disabledReason || '');
+      enabledInp.addEventListener('change', () => {
+        row.enabled = enabledInp.checked;
+        row.healthStatus = row.enabled ? 'validating' : 'disabled';
+        row.disabledSource = row.enabled ? undefined : 'manual';
+        row.disabledReason = row.enabled ? undefined : 'Desativada manualmente';
+        enabledInp.setAttribute('aria-label', `${row.enabled ? 'Desativar' : 'Ativar'} ${row.name || `bot ${index + 1}`}`);
+        enabledText.textContent = row.enabled ? 'Conta ativa' : 'Conta desativada';
+        healthText.textContent = row.enabled
+          ? 'Aguardando validação'
+          : ((row.inFlight ?? 0) > 0 ? `Migrando ${row.inFlight} transferência(s)` : 'Desativada');
+        healthText.title = !row.enabled && (row.inFlight ?? 0) > 0
+          ? 'As operações em andamento serão migradas para outra conta saudável.'
+          : (row.disabledReason || '');
+      });
+      enabledLabel.append(enabledInp, enabledText, healthText);
+
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
       removeBtn.className = 'sec bot-remove-btn';
@@ -103,7 +174,7 @@ namespace TeleVaultUI {
       removeBtn.setAttribute('aria-label', `Remover bot ${row.name || index + 1}`);
       removeBtn.addEventListener('click', () => onRemove(index));
 
-      wrap.append(nameInp, tokenInp, removeBtn);
+      wrap.append(nameInp, tokenInp, enabledLabel, removeBtn);
       frag.appendChild(wrap);
     });
     host.replaceChildren(frag);

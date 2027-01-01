@@ -183,7 +183,7 @@ async function scanMissingInChat(
   const ck = chatRefKey(ref);
   let count = 0;
   let bytes = 0;
-  for await (const { msg, info } of tg.scanMedia(ref, chat.lastId || 0)) {
+  for await (const { msg, info } of tg.scanMedia(ref, 0)) {
     if (!info) continue;
     const key = `${ck}:${msg.id}`;
     if (known.has(key)) continue;
@@ -213,7 +213,12 @@ export async function listMissingMedia(
   options: ScanMissingOptions = {},
 ): Promise<{ totalFaltantes: number; totalBytes: number; itens: MissingItem[]; checkedAt: number }> {
   const known = collectKnownPartKeys(index);
-  const limit = Math.max(1, Number(options.maxPorConversa) || 200);
+  // Sem limite por padrao: a verificacao deve incluir todos os arquivos ausentes.
+  // Um limite so e aplicado quando solicitado explicitamente.
+  const requestedLimit = Number(options.maxPorConversa);
+  const limit = Number.isFinite(requestedLimit) && requestedLimit > 0
+    ? Math.floor(requestedLimit)
+    : Number.POSITIVE_INFINITY;
   const items: MissingItem[] = [];
   let totalBytes = 0;
   for (const chat of chats || []) {

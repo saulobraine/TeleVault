@@ -3,12 +3,17 @@
 import type { VaultMeta } from '../crypto';
 import type { SavedChannel } from '../telegram';
 import type { IntegrityResult } from './integrity-checker';
+import type { LocalRootConfig } from '../local-sync/types';
 
 /** Structured multi-bot accelerator entry. */
 export interface BotConfigEntry {
   id: string;
   name: string;
   token: string;
+  enabled?: boolean;
+  disabledReason?: string;
+  disabledAt?: number;
+  disabledSource?: 'manual' | 'automatic';
 }
 
 /** Persisted application configuration. */
@@ -56,6 +61,8 @@ export interface EngineConfig {
   botTokens?: string[];
   /** Structured accelerator bot entries with id, name, and token. */
   bots?: BotConfigEntry[];
+  /** Configured external local folders and drives synced under /Computadores/<host>/<name>. */
+  localRoots?: LocalRootConfig[];
   [key: string]: unknown;
 }
 
@@ -112,6 +119,7 @@ export interface NativeMountController {
     dehydratedCount?: number;
   }>;
   status?(): { running?: boolean; pendingOps?: number };
+  onRemotePathUpdated?(remotePath: string): void;
 }
 
 /** Constructor options for {@link Engine}. */

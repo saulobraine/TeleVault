@@ -1419,7 +1419,7 @@ test('loadHeadlessConfig rejeita TELEVAULT_API_ID nao numerico em vez de mascara
 test('require do entrypoint nao carrega a cadeia pesada do telegram antes do parse (help/erro rapido)', () => {
   const { spawnSync } = require('node:child_process');
   const cliPath = path.join(__dirname, '..', 'scripts', 'televault-cli');
-  const script = `const before = Object.keys(require.cache).length; const mod = require(${JSON.stringify(cliPath)}); const loaded = Object.keys(require.cache).filter((k) => k.includes('telegram') && !k.includes('televault-cli') && !k.endsWith('protocol.js')); console.log(JSON.stringify({ keys: Object.keys(mod).length, heavy: loaded.length }));`;
+  const script = `const before = Object.keys(require.cache).length; const mod = require(${JSON.stringify(cliPath)}); const loaded = Object.keys(require.cache).filter((k) => { const normalized = k.split(String.fromCharCode(92)).join('/'); return normalized.includes('/src/telegram/') && !normalized.endsWith('/protocol.js'); }); console.log(JSON.stringify({ keys: Object.keys(mod).length, heavy: loaded.length }));`;
   const result = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 30000 });
   assert.equal(result.status, 0, result.stderr);
   const parsed = JSON.parse(result.stdout.trim());

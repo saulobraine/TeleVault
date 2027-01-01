@@ -33,10 +33,12 @@ import { IndexSyncCoordinator } from './index-sync-coordinator';
 import type { SyncDialogEntry } from './index-sync-coordinator';
 import { IntegrityChecker } from './integrity-checker';
 import { ConnectivityMonitor } from '../network/connectivity-monitor';
+import { getRpcHealth } from '../telegram/rpc-logger';
 import type { IntegrityResult } from './integrity-checker';
 import { OptionsManager } from './options-manager';
 import type { RuntimeOptions } from './options-manager';
-import { createLogger, createVaultManager, createSyncCoordinator, createOptionsManager } from './engine-wiring';
+import { createLogger, createVaultManager, createSyncCoordinator, createOptionsManager, createLocalSyncManager, startMemoryTelemetryLogger } from './engine-wiring';
+import type { LocalFolderSyncManager } from '../local-sync/manager';
 import { normalizePhone } from './engine-helpers';
 import type { BotConfigEntry, EngineConfig, EngineOptions, EngineUser, NativeMountController, QrPayload, QrCancel, UpdateController, UpdateStatus } from './engine-types';
 import {
@@ -105,9 +107,11 @@ export class Engine {
   vaultManager: VaultManager;
   syncCoordinator: IndexSyncCoordinator;
   optionsManager: OptionsManager;
+  localSync: LocalFolderSyncManager;
 
   user: EngineUser | null;
   _mountPromise: Promise<unknown> | null;
+  _autoMountPromise: Promise<void> | null;
   _resumePromise: Promise<boolean> | null;
   _indexLoadPromise: Promise<void> | null;
   _postMountStabilizationMs?: number;
@@ -116,6 +120,9 @@ export class Engine {
   _backupDeadlineTimer: ReturnType<typeof setTimeout> | null;
   _backupPendingSince: number | null;
   _backupWatchdogFired: boolean;
+  _backupQueuePromise: Promise<void> | null;
+  _backupDirty: boolean;
+  _backupBackoffStep: number;
   _backingUp: boolean;
   _parando: boolean;
   _transferHistory: TransferEvent[];
@@ -169,6 +176,7 @@ export class Engine {
   _tSync: ReturnType<typeof setInterval> | null;
   _tPastas: ReturnType<typeof setInterval> | null;
   _tActivity: ReturnType<typeof setInterval> | null;
+  _stopMemoryTelemetry?: () => void;
   _letters: string[];
   token = '';
   onLoggedIn: (() => void | Promise<void>) | null;
@@ -196,8 +204,15 @@ export class Engine {
     this.onState = options.onState || (() => {});
     this.logLines = [];
     this.log = createLogger(this, options.log);
+    this._stopMemoryTelemetry = startMemoryTelemetryLogger(this.log);
     this.connectivityMonitor = new ConnectivityMonitor({
       log: this.log,
+      hasRecentTransportActivity: () => {
+        const client = this.tg?.client;
+        if (!client || typeof client !== 'object') return false;
+        const health = getRpcHealth(client);
+        return health.lastRpcOkAt !== null && Date.now() - health.lastRpcOkAt < 10_000;
+      },
       onStateChange: (snapshot) => {
         const telegramSession = this.tg && (this.status === 'conectado' || this.status === 'montado') ? 'connected' : 'unavailable';
         this.log(`[network] internet=${snapshot.state} telegramSession=${telegramSession}`);
@@ -209,12 +224,16 @@ export class Engine {
     this.server = null;
     this.user = null;
     this._mountPromise = null;
+    this._autoMountPromise = null;
     this._resumePromise = null;
     this._indexLoadPromise = null;
     this._backupTimer = null;
     this._backupDeadlineTimer = null;
     this._backupPendingSince = null;
     this._backupWatchdogFired = false;
+    this._backupQueuePromise = null;
+    this._backupDirty = false;
+    this._backupBackoffStep = 0;
     this._backingUp = false;
     this._parando = false;
     this._transferHistory = [];
@@ -270,6 +289,7 @@ export class Engine {
     this.vaultManager = createVaultManager(this);
     this.syncCoordinator = createSyncCoordinator(this);
     this.optionsManager = createOptionsManager(this);
+    this.localSync = createLocalSyncManager(this);
 
     this.index.load((stage, event, elapsedMs) => {
       this.log(`[startup] stage=${stage} event=${event} elapsedMs=${elapsedMs.toFixed(1)}`);
@@ -390,10 +410,21 @@ export class Engine {
   _gerenciarTickerAtividade(): void { manageActivityTicker(this); }
   _tickActivity(): void { tickActivity(this); }
   async _triggerAutoMount(): Promise<void> {
+    if (this._autoMountPromise) return this._autoMountPromise;
+    if (this._mountPromise) {
+      await this._mountPromise;
+      return;
+    }
     if (!this.onLoggedIn || this.vaultStatus() !== 'desbloqueado' || this.mounter.letter || this._isNativeMounted()) return;
     if (this.status === 'conectado' || (this.status === 'reconectando' && this.config.session && this._api())) {
-      await this._startServer();
-      await this.onLoggedIn();
+      const pending = (async (): Promise<void> => {
+        await this._startServer();
+        await this.onLoggedIn!();
+      })();
+      this._autoMountPromise = pending.finally(() => {
+        if (this._autoMountPromise === pending) this._autoMountPromise = null;
+      });
+      return this._autoMountPromise;
     }
   }
   _recordTransferComplete(item: TransferEvent | null): void { recordTransferComplete(this, item); }
@@ -496,13 +527,16 @@ export class Engine {
   setBotTokens(tokens: string[]): void {
     const next = Array.isArray(tokens) ? [...tokens] : [];
     this.config.botTokens = next;
-    if (this.tg) { this.tg._botTokens = next; this.tg._botPool = null; }
+    if (this.tg) {
+      this.tg._botTokens = next;
+      if (!this.tg._bots) this.tg._botPool = null;
+    }
   }
   setBots(bots: BotConfigEntry[]): void {
     const next = Array.isArray(bots) ? bots.map((b) => ({ ...b })) : [];
     this.config.bots = next;
     this.config.botTokens = next.map((b) => b.token);
-    if (this.tg) { this.tg._bots = next; this.tg._botTokens = [...this.config.botTokens]; this.tg._botPool = null; }
+    if (this.tg) this.tg.setBots(next);
   }
   setCacheSize(gb: unknown): void { this.config.cacheSizeGB = Math.max(1, Math.min(500, Number(gb) || 10)); this.saveConfig(this.config); this._emit(); }
   setTransfersSimultaneas(n: unknown): number { return setSimultaneousTransfers(this, n); }
@@ -522,11 +556,22 @@ export class Engine {
    * saves either: after a ceiling fire the ceiling re-arms from the next
    * pending change, bounding saves to at most one per ceiling window.
    */
-  _scheduleBackup(): void {
+  private _backupQuietDelayMs(forRetry = false): number {
+    if (forRetry) {
+      const schedule = [30_000, 60_000, 120_000, 300_000];
+      const step = Number.isFinite(this._backupBackoffStep) ? this._backupBackoffStep : 0;
+      const idx = Math.min(schedule.length - 1, Math.max(0, step));
+      return schedule[idx];
+    }
+    const activeBurst = Boolean(this.server?.active && this.server.active.size > 0);
+    return activeBurst ? 60_000 : 30_000;
+  }
+
+  _scheduleBackup(forRetry = false): void {
     // ABSOLUTE ceiling (ceiling-arm diagnostic 05:01 boot): the deadline is
     // armed ONCE per pending window, at the FIRST changed() of that window,
     // and NEVER re-armed by later changed() calls — residual trickle only
-    // re-arms the 30s quiet timer. (The defensive clear below only runs when
+    // re-arms the quiet timer. (The defensive clear below only runs when
     // pending was somehow reset while a stale deadline timer survived; it
     // cannot extend an already-armed window.)
     if (this._backupPendingSince === null) {
@@ -536,10 +581,10 @@ export class Engine {
       // Minimal arming telemetry (ceiling diagnostic #112): the dispatch
       // line proves firing, but only this line proves ARMING — with both,
       // the next session distinguishes never-armed (no line), armed-never-
-      // fired (loop/timer), and fired-not-resolved (serial queue) without
+      // fired (loop/timer), and fired-not-resolved (backup queue) without
       // estimating from receipt/upload timestamps.
       this.log(`[backup] armed rev=${this.index.revision()} pendingSince=${this._backupPendingSince} deadlineMs=${BACKUP_MAX_DEFER_MS}`);
-    } else if (Date.now() - this._backupPendingSince >= BACKUP_MAX_DEFER_MS && !this._backupWatchdogFired) {
+    } else if (!forRetry && Date.now() - this._backupPendingSince >= BACKUP_MAX_DEFER_MS && !this._backupWatchdogFired) {
       // Overdue watchdog (ceiling runtime diagnostic): past the ceiling the
       // NEXT changed() fires immediately instead of re-arming the quiet
       // timer — guarantees a named save attempt within one residual change
@@ -552,15 +597,14 @@ export class Engine {
       return;
     }
     if (this._backupTimer) clearTimeout(this._backupTimer);
-    this._backupTimer = setTimeout(() => this._runScheduledBackup('quiet'), 30000);
+    const delayMs = this._backupQuietDelayMs(forRetry);
+    this._backupTimer = setTimeout(() => this._runScheduledBackup('quiet'), delayMs);
   }
 
   private _runScheduledBackup(cause: 'quiet' | 'ceiling'): void {
-    // Name the DISPATCH itself (before the serial queue): backupNow()
-    // resolves only after engine._serial runs it, and the queue can sit
-    // behind long uploads — without this line a fired ceiling is
-    // indistinguishable from a never-fired one in the daily log
-    // (diagnostic 05:10:04 ceiling, no line by 05:10:52).
+    // Name the DISPATCH itself (before the backup lock): backupNow() uses an
+    // exclusive backup queue decoupled from engine._serial so it never sits
+    // behind long sync jobs.
     this.log(`[backup] dispatch cause=${cause} rev=${this.index.revision()} pendingSince=${this._backupPendingSince}`);
     // Clear ONLY the handles that fired this dispatch (captured by value):
     // a residual changed() during the backup arms NEW timers in these
@@ -575,10 +619,7 @@ export class Engine {
     // Pending is cleared ONLY when the backup actually persisted (rev
     // unchanged after resolve AND 'Índice salvo' — runBackupNow now names
     // every skip). runBackupNow resolves void on skip too, so resolve alone
-    // is not proof: gate on lastBackupMsgId advancing OR logName check via
-    // rev stability + backingUp completion is fragile; instead track the
-    // persisted rev: writeBase/config advance only on real save. We use
-    // the config marker: lastBackupMsgId changes only on success.
+    // is not proof: gate on lastBackupMsgId advancing.
     const pendingRev = this.index.revision();
     const pendingSince = this._backupPendingSince;
     const beforeMsgId = (this.config as { lastBackupMsgId?: unknown }).lastBackupMsgId;
@@ -586,10 +627,12 @@ export class Engine {
       () => {
         const afterMsgId = (this.config as { lastBackupMsgId?: unknown }).lastBackupMsgId;
         const persisted = afterMsgId !== beforeMsgId;
-        this.log(`[backup] scheduled cause=${cause} persisted=${persisted} rev=${pendingRev}`);
-        if (persisted && this.index.revision() === pendingRev) {
+        const coalesced = Boolean((this.tg as { _lastIndexBackupCoalesced?: boolean } | null)?._lastIndexBackupCoalesced);
+        this.log(`[backup] scheduled cause=${cause} persisted=${persisted} coalesced=${coalesced} rev=${pendingRev}`);
+        if ((persisted || coalesced) && this.index.revision() === pendingRev) {
           this._backupPendingSince = null;
           this._backupWatchdogFired = false;
+          this._backupBackoffStep = 0;
         } else if (this.index.revision() !== pendingRev) {
           // New conclusions landed WHILE this backup ran (rev advanced
           // past pendingRev). The residual changed() already armed fresh
@@ -604,10 +647,10 @@ export class Engine {
             this._scheduleBackup();
           }
         } else if (this._backupPendingSince !== null) {
-          // Skip/failure/conflict: keep pending and re-arm (ANVIL fix):
-          // without this a skip forgotten the ceiling forever.
+          // Skip/failure/conflict: keep pending and re-arm with exponential backoff.
           this._backupPendingSince = pendingSince;
-          this._scheduleBackup();
+          this._backupBackoffStep = Math.min(3, (this._backupBackoffStep || 0) + 1);
+          this._scheduleBackup(true);
         }
       },
       (e) => {
@@ -621,7 +664,8 @@ export class Engine {
           }
         } else if (this._backupPendingSince !== null) {
           this._backupPendingSince = pendingSince;
-          this._scheduleBackup();
+          this._backupBackoffStep = Math.min(3, (this._backupBackoffStep || 0) + 1);
+          this._scheduleBackup(true);
         }
       },
     );
@@ -629,7 +673,11 @@ export class Engine {
   _syncBeforeBackup(key: Buffer): Promise<boolean> { return syncBeforeBackup(this, key); }
   backupNow(): Promise<void> { return runBackupNow(this); }
   logout(): Promise<void> { return logoutSession(this); }
-  shutdown(): Promise<void> { return shutdownEngine(this); }
+  shutdown(): Promise<void> {
+    this._stopMemoryTelemetry?.();
+    this._stopMemoryTelemetry = undefined;
+    return shutdownEngine(this);
+  }
   _collectTelemetry(): TelemetrySnapshot { return collectEngineTelemetry(this); }
   _atividadeVisivel(): VisibleActivityItem[] { return projectVisibleActivity(this.server, this.miniaturas); }
   _visibleActivity(): VisibleActivityItem[] { return projectVisibleActivity(this.server, this.miniaturas); }

@@ -78,9 +78,24 @@ fun VaultScreen(
     viewModel: VaultViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var showRemoveDialog by rememberSaveable { mutableStateOf(false) }
     var showChangePassword by rememberSaveable { mutableStateOf(false) }
+
+    // DIVERGE-2 (Sentinel): o botão Importar precisa de um seletor de arquivo
+    // real (SAF/GetContent) — antes chamava importKey() sem argumento e caía
+    // sempre em "Selecione um arquivo TVKEY1".
+    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val text = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()
+        if (text.isNullOrBlank()) viewModel.importFailed("Não foi possível ler o arquivo selecionado")
+        else viewModel.importKey(text)
+    }
 
     LaunchedEffect(state.successMessage, state.error) {
         val msg = state.successMessage ?: state.error
@@ -89,6 +104,9 @@ fun VaultScreen(
             viewModel.consumeMessage()
         }
     }
+
+    // Fase 2.5 (A2): o monitor de auto-lock vive na Activity (global), não
+    // nesta tela — o cofre também trava em Drive/Transfers/Ajustes.
 
     Scaffold(
         containerColor = TeleVaultColors.Background,
@@ -107,6 +125,7 @@ fun VaultScreen(
     ) { padding ->
         Column(
             modifier = Modifier
+
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
@@ -125,7 +144,7 @@ fun VaultScreen(
                     onLock = viewModel::lock,
                     onChangePassword = { showChangePassword = true },
                     onExport = viewModel::exportKey,
-                    onImport = viewModel::importKey,
+                    onImport = { importLauncher.launch("*/*") },
                     onBiometric = viewModel::setBiometric,
                     onRemove = { showRemoveDialog = true },
                 )
@@ -263,6 +282,7 @@ private fun CreateVaultCard(viewModel: VaultViewModel, state: VaultViewModel.Sta
 
 @Composable
 private fun UnlockCard(viewModel: VaultViewModel, state: VaultViewModel.State) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var password by rememberSaveable { mutableStateOf("") }
     var visible by rememberSaveable { mutableStateOf(false) }
 
@@ -296,7 +316,16 @@ private fun UnlockCard(viewModel: VaultViewModel, state: VaultViewModel.State) {
             if (state.biometricEnabled) {
                 TeleVaultButton(
                     text = "Usar biometria",
-                    onClick = { viewModel.unlock("biometric") },
+                    onClick = {
+                        // Sentinel/A1: sem biometria cadastrada, avisa em vez de no-op.
+                        val manager = androidx.biometric.BiometricManager.from(context)
+                        val can = manager.canAuthenticate(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                        if (can != androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS) {
+                            viewModel.importFailed("Biometria não cadastrada neste aparelho — use a senha")
+                        } else {
+                            requestBiometric(context) { viewModel.unlockWithBiometric(keystoreSecretStore(context)) }
+                        }
+                    },
                     variant = ButtonVariant.Outline,
                     fullWidth = true,
                     leadingIcon = Icons.Default.Fingerprint,
@@ -530,3 +559,33 @@ private fun ChangePasswordDialog(
     )
 }
 
+/**
+ * Fase 2.5: o BiometricPrompt é o gate LOCAL de conveniência — em caso de
+ * sucesso, a chave lembrada no Android Keystore (2.7) desbloqueia o cofre;
+ * nunca substitui a senha (sem chave lembrada, o fluxo pede a senha).
+ */
+private fun requestBiometric(
+    context: android.content.Context,
+    onSuccess: () -> Unit,
+) {
+    val activity = context as? androidx.fragment.app.FragmentActivity ?: return
+    val prompt = androidx.biometric.BiometricPrompt(
+        activity,
+        androidx.core.content.ContextCompat.getMainExecutor(activity),
+        object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) {
+                onSuccess()
+            }
+        },
+    )
+    val info = androidx.biometric.BiometricPrompt.PromptInfo.Builder()
+        .setTitle("Desbloquear o cofre")
+        .setSubtitle("Use a biometria para acessar a chave lembrada")
+        .setNegativeButtonText("Usar senha")
+        .build()
+    prompt.authenticate(info)
+}
+
+/** Fase 2.7: segredo lembrado vive cifrado pelo Android Keystore (nunca em claro). */
+private fun keystoreSecretStore(context: android.content.Context): com.televault.vault.SecretStore =
+    com.televault.vault.AndroidKeystoreSecretStore(java.io.File(context.filesDir, "keystore"))

@@ -104,6 +104,13 @@ test('derivePrewarm deriva workers, arquivos e fila de transfersSimultaneas (2x 
   assert.deepEqual(derivePrewarm(undefined), { workers: 8, maxFiles: 200, maxQueue: 400 }, 'sem transfers, usa o padrão 4');
 });
 
+test('downloadChunksPerBot tem default seguro e clamp independente do paralelismo global', () => {
+  assert.equal(DEFAULT_TUNING.downloadChunksPerBot, 2);
+  assert.equal(resolveTuning({ downloadChunksPerBot: 0 }).downloadChunksPerBot, 1);
+  assert.equal(resolveTuning({ downloadChunksPerBot: 99 }).downloadChunksPerBot, 16);
+  assert.equal(resolveTuning({ downloadChunksPerBot: null }).downloadChunksPerBot, 2);
+});
+
 test('resolveTuning sem prewarm explícito segue transfersSimultaneas e DEFAULT_TUNING espelha derivePrewarm(4)', () => {
   assert.equal(DEFAULT_TUNING.prewarmWorkers, 8);
   assert.equal(DEFAULT_TUNING.prewarmMaxFiles, 200);

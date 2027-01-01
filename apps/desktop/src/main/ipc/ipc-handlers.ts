@@ -15,6 +15,16 @@ import {
 } from './drive-actions';
 import { handleUploadArquivos } from './upload-actions';
 import {
+  handleListLocalDrives,
+  handlePickLocalFolder,
+  handlePreviewLocalRoot,
+  handleListLocalRoots,
+  handleAddLocalRoot,
+  handleUpdateLocalRootMode,
+  handleSetLocalRootPaused,
+  handleRemoveLocalRoot,
+} from './local-sync-actions';
+import {
   type IpcContext,
   handleWinMinimize,
   handleWinMaximize,
@@ -294,6 +304,7 @@ export function setupIpcHandlers(
   register('conversas', async () => handleConversas(ctx));
   register('salvarSync', async (opts: Record<string, unknown>) => handleSalvarSync(ctx, opts));
   register('sincronizar', async () => handleSincronizar(ctx));
+  register('sincronizarFaltantes', async () => handleSincronizarFaltantes(ctx));
   register('verificarFaltantesSync', async (opts?: Record<string, unknown>) => handleVerificarFaltantesSync(ctx, opts));
   register('buscarMudancas', async () => handleBuscarMudancas(ctx));
   register('reativarPasta', async (chave: string) => handleReativarPasta(ctx, chave));
@@ -347,6 +358,16 @@ export function setupIpcHandlers(
     handleFileContextAction(ctx, payload));
   register('uploadArquivos', async (items: unknown) =>
     handleUploadArquivos({ engine: ctx.engine }, items));
+
+  // Local folder / drive sync
+  register('listLocalDrives', async () => handleListLocalDrives());
+  register('pickLocalFolder', async () => handlePickLocalFolder(ctx));
+  register('previewLocalRoot', async (input: unknown) => handlePreviewLocalRoot(ctx, input));
+  register('listLocalRoots', async () => handleListLocalRoots(ctx));
+  register('addLocalRoot', async (input: unknown) => handleAddLocalRoot(ctx, input));
+  register('updateLocalRootMode', async (input: unknown) => handleUpdateLocalRootMode(ctx, input));
+  register('setLocalRootPaused', async (input: unknown) => handleSetLocalRootPaused(ctx, input));
+  register('removeLocalRoot', async (input: unknown) => handleRemoveLocalRoot(ctx, input));
 }
 
 async function handleEstado(ctx: IpcContext): Promise<ReturnType<Engine['state']>> {
@@ -482,6 +503,10 @@ async function handleSalvarSync(ctx: IpcContext, opts: Record<string, unknown>):
 
 async function handleSincronizar(ctx: IpcContext): Promise<ReturnType<Engine['sincronizar']>> {
   return ctx.engine.sincronizar();
+}
+
+async function handleSincronizarFaltantes(ctx: IpcContext): Promise<ReturnType<Engine['sincronizarFaltantes']>> {
+  return ctx.engine.sincronizarFaltantes();
 }
 
 async function handleVerificarFaltantesSync(ctx: IpcContext, opts?: Record<string, unknown>): Promise<ReturnType<Engine['verificarFaltantesSync']>> {

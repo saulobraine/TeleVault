@@ -8,6 +8,7 @@ import { MIME_BY_EXT } from './constants';
 import { encodeHref, escapeXml, formatEtag } from './xml';
 import { parseByteRange } from './range';
 import type { DriveContext, ErrorLike, RangeInfo, ReadCryptoContext, TransferTracker } from './types';
+import { downloadTransferRegistry } from './download-transfer';
 
 function resolveFileKey(ctx: DriveContext, res: ServerResponse, node: IndexNode): { ok: true; fileKey: Buffer | null } | { ok: false } {
   if (!node.wrappedKey) return { ok: true, fileKey: null };
@@ -74,8 +75,8 @@ function nextWithIdle<T>(iterator: AsyncIterator<T>, idleMs: number, pathName: s
         new Error(`Download ${pathName}: tempo esgotado — sem progresso há ${Math.round(idleMs / 1000)}s (idle timeout)`),
         { code: 'EDLIDLE' },
       );
-      // Force the generator closed so its finally/runUpload unwinds and
-      // the tracker is removed by streamDownload's finally. Fire-and-forget:
+      // Force the generator closed so its finally unwinds and the Range
+      // request settles in streamDownload's finally. Fire-and-forget:
       // the stall error settles the race first; return() may itself hang on
       // a never-settling source, so it must not block rejection.
       void iterator.return?.(err).catch(() => {});
@@ -110,6 +111,16 @@ function waitForDrainOrClose(res: ServerResponse): Promise<void> {
   });
 }
 
+interface DownloadStreamState {
+  aborted: boolean;
+  fileKey: Buffer | null;
+  startEpoch: number;
+  tracker: TransferTracker;
+  report: (start: number, endExclusive: number) => void;
+  waitIfPaused: () => Promise<void>;
+  connectivityCancelled?: import('./types').IsCancelledFn;
+}
+
 function buildDownloadHeaders(node: IndexNode, size: number, rangeInfo: RangeInfo): OutgoingHttpHeaders {
   const ext = path.extname(node.path).toLowerCase();
   const headers: OutgoingHttpHeaders = {
@@ -132,7 +143,8 @@ async function streamPartSlice(
   part: IndexPart,
   partIndex: number,
   slice: { s: number; e: number },
-  state: { aborted: boolean; fileKey: Buffer | null; startEpoch: number; tracker: TransferTracker; waitIfPaused: () => Promise<void> }
+  state: DownloadStreamState,
+  fileOffset: number,
 ): Promise<void> {
   const cryptoCtx: ReadCryptoContext | null = state.fileKey
     ? { fileKey: state.fileKey, fileId: node.fileId as string, partIndex }
@@ -144,18 +156,21 @@ async function streamPartSlice(
   const idleMs = ctx.downloadIdleTimeoutMs && ctx.downloadIdleTimeoutMs > 0
     ? ctx.downloadIdleTimeoutMs
     : DOWNLOAD_IDLE_TIMEOUT_MS;
-  const iterator = ctx.storage!.readRange(part, slice.s, slice.e, cryptoCtx)[Symbol.asyncIterator]();
+  const iterator = ctx.storage!.readRange(part, slice.s, slice.e, cryptoCtx, state.connectivityCancelled)[Symbol.asyncIterator]();
+  let received = 0;
   for (;;) {
+    await state.waitIfPaused();
+    if (state.aborted) break;
     const { done, value: buf } = await nextWithIdle(iterator, idleMs, node.path);
     if (done) break;
-    await state.waitIfPaused();
     if (state.aborted) break;
     if (node.wrappedKey && (ctx.getVaultEpoch() !== state.startEpoch || !ctx.getMasterKey())) {
       state.aborted = true;
       res.destroy(Object.assign(new Error('Cofre bloqueado durante leitura'), { code: 'ELOCKED' }));
       break;
     }
-    state.tracker.set(state.tracker.done + buf.length);
+    state.report(fileOffset + received, fileOffset + received + buf.length);
+    received += buf.length;
     if (Date.now() - (state.tracker.warning || 0) > 1000) {
       state.tracker.warning = Date.now();
       ctx.onActivity();
@@ -183,7 +198,9 @@ async function streamDownload(
   fileKey: Buffer | null,
   startEpoch: number
 ): Promise<void> {
-  const tracker = ctx._track('baixando', baseOf(node.path), end - start + 1, node.path);
+  const download = downloadTransferRegistry(ctx).begin(node.path, baseOf(node.path), node.size || 0);
+  const tracker = download.tracker;
+  let failure: Error | null = null;
   // Total cap (R1): armed from the first byte of the range, never re-armed
   // by progress — only the idle re-arms. Cleared when the download settles.
   const capMs = downloadBackstopTimeoutMs(
@@ -191,13 +208,18 @@ async function streamDownload(
     end - start + 1,
     ctx.downloadIdleTimeoutMs && ctx.downloadIdleTimeoutMs > 0 ? ctx.downloadIdleTimeoutMs : DOWNLOAD_IDLE_TIMEOUT_MS,
   );
+  const cancelConnectivityWaiters = (): void => {
+    for (const cancel of [...connectivityCancelListeners]) cancel();
+  };
   const capTimer = setTimeout(() => {
+    failure = totalCapError(node.path, capMs);
     state.aborted = true;
     wake();
+    cancelConnectivityWaiters();
     // Name the kill in the tracker + log BEFORE destroying the socket:
     // res.destroy(err) alone aborts the client silently (no server-side
     // record), unlike the idle path which throws through the catch below.
-    tracker.error = totalCapError(node.path, capMs).message;
+    tracker.error = failure.message;
     ctx.onActivity();
     ctx.log('Falha ao ler', node.path, tracker.error);
     if (!res.destroyed && !res.writableEnded) res.destroy();
@@ -205,6 +227,13 @@ async function streamDownload(
   if (typeof capTimer.unref === 'function') capTimer.unref();
   let paused = false;
   const resumeResolvers: Array<() => void> = [];
+  const connectivityCancelListeners = new Set<() => void>();
+  const connectivityCancelled = Object.assign(() => state.aborted, {
+    onCancel: (listener: () => void): (() => void) => {
+      connectivityCancelListeners.add(listener);
+      return () => connectivityCancelListeners.delete(listener);
+    },
+  });
   const wake = (): void => {
     const list = resumeResolvers.splice(0);
     for (const fn of list) fn();
@@ -214,16 +243,25 @@ async function streamDownload(
     fileKey,
     startEpoch,
     tracker,
-    waitIfPaused: (): Promise<void> => {
-      if (!paused || state.aborted) return Promise.resolve();
-      return new Promise<void>((resolve) => resumeResolvers.push(resolve));
+    report: (rangeStart: number, rangeEnd: number): void => download.report(rangeStart, rangeEnd),
+    connectivityCancelled,
+    waitIfPaused: async (): Promise<void> => {
+      const connectivityPaused = ctx.isConnectivityAvailable?.() === false;
+      if (connectivityPaused) { tracker.connectivityPaused = true; tracker.paused = true; tracker.speedBps = 0; ctx.onActivity(); }
+      try { await ctx.waitForConnectivity?.(connectivityCancelled); }
+      finally {
+        if (connectivityPaused) { tracker.connectivityPaused = false; tracker.paused = paused; tracker.manualPaused = paused; ctx.onActivity(); }
+      }
+      if (!paused || state.aborted) return;
+      await new Promise<void>((resolve) => resumeResolvers.push(resolve));
     },
   };
   res.on('close', () => {
     state.aborted = true;
     wake();
+    cancelConnectivityWaiters();
   });
-  ctx.registerTransferControl(tracker.id, {
+  download.attachControl({
     pause: () => {
       if (paused) return true;
       paused = true;
@@ -236,8 +274,8 @@ async function streamDownload(
     resume: () => {
       if (!paused) return true;
       paused = false;
-      tracker.paused = false;
       tracker.manualPaused = false;
+      tracker.paused = tracker.connectivityPaused === true;
       wake();
       ctx.onActivity();
       return true;
@@ -245,6 +283,7 @@ async function streamDownload(
     cancel: () => {
       state.aborted = true;
       wake();
+      cancelConnectivityWaiters();
       if (!res.destroyed && !res.writableEnded) res.destroy();
     },
   });
@@ -256,42 +295,25 @@ async function streamDownload(
       const partEnd = partStart + (part.size || 0) - 1;
       if (partEnd >= start && partStart <= end) {
         const slice = { s: Math.max(start, partStart) - partStart, e: Math.min(end, partEnd) - partStart };
-        await streamPartSlice(ctx, res, node, part, i, slice, state);
+        await streamPartSlice(ctx, res, node, part, i, slice, state, partStart + slice.s);
       }
       partStart += part.size || 0;
     }
     if (state.aborted) return;
     ctx.log(`Download ${node.path} bytes=${end - start + 1} range=${start}-${end} partes=${parts.length}`);
     res.end();
-    ctx.onTransferComplete({
-      id: tracker.id,
-      type: 'concluído',
-      direction: 'download',
-      name: tracker.name,
-      path: node.path,
-      done: tracker.done || (end - start + 1),
-      total: end - start + 1,
-      started: tracker.started,
-      finishedAt: Date.now(),
-      ts: Date.now(),
-    });
-    // A download adds bytes to the local cache, so re-evaluate the budget too.
-    try {
-      ctx.requestCacheReclaim?.('download');
-    } catch {
-      // Never let space accounting fail a completed read.
-    }
   } catch (e) {
     // Parity with put-upload.ts:297 — record the failure on the tracker
     // BEFORE _untrack so the renderer routes this download to Erros
     // (hasSnapshotError) instead of Concluídas.
-    tracker.error = e instanceof Error ? e.message : String(e);
+    failure = e instanceof Error ? e : new Error(String(e));
+    tracker.error = failure.message;
     ctx.onActivity();
     ctx.log('Falha ao ler', node.path, (e as ErrorLike).message);
-    res.destroy(e instanceof Error ? e : new Error(String(e)));
+    res.destroy(failure);
   } finally {
     clearTimeout(capTimer);
-    ctx._untrack(tracker);
+    download.finish(failure, state.aborted && !failure);
   }
 }
 

@@ -124,7 +124,7 @@ test('3) retorno 0x80070178 em CfSetInSyncState garante zero unhandledRejection'
     for (const err of errors) {
       const callbacks = createFolderStatusCallbacks(async () => {
         throw err;
-      });
+      }, undefined, 'C:/TeleVaultTest');
       await assert.doesNotReject(() => callbacks.setInSyncState('C:/TeleVaultTest/pasta', true));
     }
     await new Promise((resolve) => setImmediate(resolve));

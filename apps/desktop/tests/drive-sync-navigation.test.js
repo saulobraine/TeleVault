@@ -415,7 +415,7 @@ test('painel: erro do job aparece só no card da pasta afetada, retentar abre o 
   const { view, byId } = loadFilesView();
   const docs = { chave: 'k1', path: '/Docs', title: 'Docs', arquivos: 3, bytes: 10 };
   const fotos = { chave: 'k2', path: '/Fotos', title: 'Fotos', arquivos: 1, bytes: 5 };
-  view._lastState = { sync: { pastas: [docs, fotos] }, vault: { status: 'desbloqueado' } };
+  view._lastState = { mountMode: 'cfapi', mounted: { mode: 'cfapi' }, sync: { pastas: [docs, fotos] }, vault: { status: 'desbloqueado' } };
   view._currentDir = '/Docs';
   view._entries = [];
   view._renderFolderTree();

@@ -29,9 +29,10 @@ function createUploadSlot(): UploadSlot {
     slot.paused = paused;
     slot.manualPaused = manualPaused;
     if (slot.tracker) {
-      slot.tracker.paused = paused;
+      const effectivePaused = paused || slot.tracker.connectivityPaused === true;
+      slot.tracker.paused = effectivePaused;
       slot.tracker.manualPaused = manualPaused;
-      if (paused) slot.tracker.speedBps = 0;
+      if (effectivePaused) slot.tracker.speedBps = 0;
     }
     if (!paused) {
       const list = slot._resumeResolvers.splice(0);

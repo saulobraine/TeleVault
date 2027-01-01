@@ -379,12 +379,21 @@ interface MaskedBotEntry {
   name: string;
   tokenMasked: string;
   hasToken: boolean;
+  enabled: boolean;
+  disabledReason?: string;
+  disabledAt?: number;
+  disabledSource?: 'manual' | 'automatic';
+  healthStatus?: 'healthy' | 'limited' | 'validating' | 'unavailable' | 'invalid' | 'disabled';
+  rateLimitedUntil?: number;
+  inFlight?: number;
+  floods?: number;
 }
 
 interface BotSubmitEntry {
   id: string;
   name: string;
   token: string;
+  enabled: boolean;
 }
 
 interface OptionsPayload {
@@ -416,4 +425,70 @@ interface SaveOptionsResponse {
   botTokenCount?: number;
   botTokensMasked?: string[];
   bots?: MaskedBotEntry[];
+}
+
+declare namespace TeleVaultLocalRoots {
+  type DriveType = 'fixed' | 'removable' | 'network' | 'unknown';
+  type RootMode = 'backup' | 'mirror';
+  type RootState = 'idle' | 'scanning' | 'syncing' | 'paused' | 'disconnected' | 'error';
+
+  interface DriveInfo {
+    letter: string;
+    rootPath: string;
+    label: string;
+    totalBytes: number;
+    freeBytes: number;
+    driveType: DriveType;
+    isSystemDrive: boolean;
+  }
+
+  interface PickFolderResult {
+    canceled: boolean;
+    path?: string;
+  }
+
+  interface PreviewInput {
+    localPath: string;
+    mode: RootMode;
+    displayName?: string;
+  }
+
+  interface RootPreview {
+    normalizedPath: string;
+    isDrive: boolean;
+    isSystemDrive: boolean;
+    suggestedName: string;
+    remotePath: string;
+    exclusions: string[];
+    warnings: string[];
+    overlapWith?: string;
+  }
+
+  interface RootStatus {
+    id: string;
+    localPath: string;
+    displayName: string;
+    remotePath: string;
+    mode: RootMode;
+    isDrive: boolean;
+    isSystemDrive: boolean;
+    paused: boolean;
+    state: RootState;
+    exclusions: string[];
+    lastSyncAt?: number;
+    pendingCount: number;
+    error?: string;
+  }
+
+  interface AddRootInput {
+    localPath: string;
+    displayName?: string;
+    mode: RootMode;
+    customExclusions?: string[];
+  }
+
+  interface RemoveRootResult {
+    removed: boolean;
+    deletedRemote: boolean;
+  }
 }

@@ -61,8 +61,16 @@ test('fix 1: no timeout o ReadStream de origem é destruído (fd não vaza)', as
   const { port } = stuck.address();
 
   let destroyCalls = 0;
-  // A stream that never produces data: the PUT stalls until the timer aborts it.
-  const source = new Readable({ read() {} });
+  let emitted = 0;
+  // Emit 2 chunks so progressTap arms idleTimer (tapChunks >= 2), then stall.
+  const source = new Readable({
+    read() {
+      if (emitted < 2) {
+        emitted += 1;
+        this.push(Buffer.alloc(16, emitted));
+      }
+    },
+  });
   const originalDestroy = source.destroy.bind(source);
   source.destroy = (...args) => { destroyCalls += 1; return originalDestroy(...args); };
 
@@ -72,16 +80,12 @@ test('fix 1: no timeout o ReadStream de origem é destruído (fd não vaza)', as
     token: 'tok',
     send: async () => ({ ok: true }),
     log: () => {},
-    // A streaming body is bounded by INACTIVITY, so the stale-writer case injects
-    // a short idle window. idleTimeoutMs is the knob that aborts a stalled PUT.
     idleTimeoutMs: 200,
-    backstopMs: 20_000,
+    backstopMs: 5_000,
   });
 
   let error = null;
   try {
-    // openStream supplies the body directly; no on-disk file or stat is needed.
-    // A stream that never emits is a stalled transfer: the idle timer aborts it.
     await bridge.uploadFile('C:\\Sync\\big.bin', {
       openStream: async () => ({ size: 1000, stream: source }),
     });
@@ -92,9 +96,47 @@ test('fix 1: no timeout o ReadStream de origem é destruído (fd não vaza)', as
     await new Promise((resolve) => stuck.close(resolve));
   }
 
-  assert.ok(error, 'upload deve falhar por timeout');
+  assert.ok(error, 'upload deve falhar por idle timeout');
   assert.match(String(error.message), /tempo esgotado/i);
   assert.ok(destroyCalls >= 1, 'o stream de origem deve ser destruído no timeout');
+  assert.equal(source.destroyed, true, 'o stream de origem deve ficar destruído');
+});
+
+test('fix 1: antes do 2o chunk o backstopMs encerra o PUT travado e destrói o stream', async () => {
+  const stuck = http.createServer(() => {});
+  await new Promise((resolve) => stuck.listen(0, '127.0.0.1', resolve));
+  const { port } = stuck.address();
+
+  let destroyCalls = 0;
+  const source = new Readable({ read() {} });
+  const originalDestroy = source.destroy.bind(source);
+  source.destroy = (...args) => { destroyCalls += 1; return originalDestroy(...args); };
+
+  const bridge = new CfApiRemoteBridge({
+    syncRootPath: 'C:\\Sync',
+    baseUrl: `http://127.0.0.1:${port}`,
+    token: 'tok',
+    send: async () => ({ ok: true }),
+    log: () => {},
+    idleTimeoutMs: 5_000,
+    backstopMs: 300,
+  });
+
+  let error = null;
+  try {
+    await bridge.uploadFile('C:\\Sync\\stalled-prebyte.bin', {
+      openStream: async () => ({ size: 1000, stream: source }),
+    });
+  } catch (e) {
+    error = e;
+  } finally {
+    stuck.closeAllConnections();
+    await new Promise((resolve) => stuck.close(resolve));
+  }
+
+  assert.ok(error, 'upload pré-chunk deve falhar pelo backstop');
+  assert.match(String(error.message), /limite total/i);
+  assert.ok(destroyCalls >= 1, 'o stream de origem deve ser destruído no backstop');
   assert.equal(source.destroyed, true, 'o stream de origem deve ficar destruído');
 });
 

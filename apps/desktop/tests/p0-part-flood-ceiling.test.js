@@ -89,8 +89,11 @@ test('Fase2 H2: flood via code 420 sem seconds tambem respeita o teto', async ()
 test('Fase2 H2: fonte do ramo flood tem teto e sleep cancelavel (contrato)', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'telegram', 'upload.ts'), 'utf8');
   const sendPartRetryIdx = src.indexOf('TelegramStorage.prototype._sendPartWithRetry');
-  const floodStart = src.indexOf("err?.seconds || err?.code === '420'", sendPartRetryIdx);
-  const floodBranch = src.slice(floodStart, src.indexOf('continue;', floodStart) + 9);
-  assert.match(floodBranch, /floods\s*>=|floods\s*>/);
-  assert.match(floodBranch, /sleepCancelable/);
+  const floodStart = src.indexOf('const floodWaitSeconds = getFloodWaitSeconds(err);', sendPartRetryIdx);
+  assert.notEqual(floodStart, -1, 'o ramo deve usar o classificador comum de FLOOD_WAIT');
+  const transientStart = src.indexOf('if (isTransientPartError(err))', floodStart);
+  const floodBranch = src.slice(floodStart, transientStart === -1 ? undefined : transientStart);
+  assert.match(floodBranch, /state\.floods\s*\+\+/);
+  assert.match(floodBranch, /state\.floods\s*>=\s*8/);
+  assert.match(floodBranch, /sleepCancelable\(waitMs,\s*isCancelled\)/);
 });

@@ -2,6 +2,10 @@ export const MIN_TRANSFERS = 1;
 export const MAX_TRANSFERS = 100;
 export const DEFAULT_TRANSFERS = 4;
 
+export const MIN_DOWNLOAD_CHUNKS_PER_BOT = 1;
+export const MAX_DOWNLOAD_CHUNKS_PER_BOT = 16;
+export const DEFAULT_DOWNLOAD_CHUNKS_PER_BOT = 2;
+
 export const MIN_LOGICAL_PART_MIB = 1;
 export const MAX_LOGICAL_PART_MIB = 1999;
 export const DEFAULT_LOGICAL_PART_MIB = 20;
@@ -15,6 +19,7 @@ export const DEFAULT_TUNING = {
   logicalPartMib: DEFAULT_LOGICAL_PART_MIB,
   msgCacheTtlMs: 1800000,
   readParallelism: 4,
+  downloadChunksPerBot: DEFAULT_DOWNLOAD_CHUNKS_PER_BOT,
   writeParallelism: 4,
   // Espelham derivePrewarm(DEFAULT_TRANSFERS): 4 transfers => 8 workers, 200/400.
   prewarmMaxFiles: 200,
@@ -23,8 +28,8 @@ export const DEFAULT_TUNING = {
   prewarmBatch: 100,
   minIntervalMs: 170,
   startIntervalMs: 250,
-  maxIntervalMs: 1000,
-  floodIntervalMs: 250,
+  maxIntervalMs: 8000,
+  floodIntervalMs: 500,
   floodMarginMs: 2500,
   jitterMs: 100,
   cooldownMs: 5000,
@@ -150,6 +155,7 @@ export function resolveTuning(raw: unknown): Tuning {
     logicalPartMib,
     msgCacheTtlMs: clamp(r.msgCacheTtlMs, 1000, Infinity, DEFAULT_TUNING.msgCacheTtlMs),
     readParallelism: clamp(r.readParallelism, 1, 16, DEFAULT_TUNING.readParallelism),
+    downloadChunksPerBot: clamp(r.downloadChunksPerBot, MIN_DOWNLOAD_CHUNKS_PER_BOT, MAX_DOWNLOAD_CHUNKS_PER_BOT, DEFAULT_DOWNLOAD_CHUNKS_PER_BOT),
     writeParallelism: clamp(r.writeParallelism, 1, 16, DEFAULT_TUNING.writeParallelism),
     prewarmMaxFiles,
     prewarmMaxQueue,

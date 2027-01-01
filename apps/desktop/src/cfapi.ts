@@ -5,7 +5,10 @@ import fs = require('fs');
 import path = require('path');
 import { spawn, ChildProcess } from 'child_process';
 import {
+  buildDirectorySnapshotFromIndex,
+  buildIncrementalDirectoryPatch,
   buildPlaceholdersFromIndex,
+  classifyDiskPlaceholder,
   matchesWildcardPattern,
   normalizeIndexDir,
   parseSidecarEvent,
@@ -24,6 +27,11 @@ import type {
 } from './cfapi/protocol';
 import { hydrateRangeFromDriveServer } from './cfapi/hydrate-range';
 import { SHELL_EXT_CLSIDS } from './cfapi/shell-ext-registrar';
+import {
+  killChildProcessSync,
+  registerChildProcess,
+  unregisterChildProcess,
+} from './main/child-process-registry';
 
 export { matchesWildcardPattern };
 export type {
@@ -39,12 +47,41 @@ const SYNC_ROOT_ID = 'TeleVaultSyncRoot';
 const SYNC_ROOT_DISPLAY = 'TeleVault';
 
 /** Manages Cloud Files API synchronization root and placeholders. */
-/** TTL do cache de listagem do fetchPlaceholders: casa com o watchdog do sidecar. */
-export const FETCH_LISTING_CACHE_TTL_MS = 2000;
+/** TTL do cache de listagem do fetchPlaceholders: evita re-varredura em rajadas do Explorer. */
+export const FETCH_LISTING_CACHE_TTL_MS = 20_000;
+/** Limite de entradas no cache LRU de listagens normalizadas por diretório. */
+export const FETCH_LISTING_CACHE_MAX_ENTRIES = 256;
+/** Margem abaixo do watchdog de 15000ms do sidecar: replies após este prazo são descartados. */
+export const FETCH_RPC_DEADLINE_MS = 14_500;
+/** Debounce curto para coalescer rajadas de atualização de revisão ao empurrar o snapshot ao sidecar. */
+export const DIRECTORY_SNAPSHOT_DEBOUNCE_MS = 250;
+/** Acima deste limite de pastas sujas acumuladas, cai para snapshot completo. */
+export const DIRECTORY_SNAPSHOT_MAX_DIRTY_DIRS = 256;
+
+/** What actually happened to each index entry during placeholder boot. */
+interface PlaceholderBootCounts {
+  created: number;
+  converted: number;
+  already: number;
+}
+/** Backoff curto após erro em fetchPlaceholders para evitar empilhamento de listagens. */
+export const FETCH_ERROR_BACKOFF_MS = 1000;
+/** Backoff curto após timeout/erro em getDiskAllocationStats para evitar empilhamento de RPCs. */
+export const DISK_STATS_ERROR_BACKOFF_MS = 5000;
 
 export class CfApiManager {
   private _fetchPlaceholdersInflight = new Map<string, Promise<{ entries: unknown[]; error?: string }>>();
   private _fetchPlaceholdersCache = new Map<string, { at: number; entries: unknown[] }>();
+  private _fetchPlaceholdersBackoff = new Map<string, { until: number; error: string }>();
+  private _diskStatsInflight = new Map<string, Promise<unknown>>();
+  private _diskStatsBackoff = new Map<string, { until: number; error: Error }>();
+  private _lastIndexRevision: number | null = null;
+  private _lastSentSnapshotRevision: number | null = null;
+  private _snapshotSyncTimer: NodeJS.Timeout | null = null;
+  private _dirtySnapshotDirs: Set<string> | null = null;
+  private _snapshotForceFull = false;
+  private _hasSentFullSnapshot = false;
+  private readonly _now: () => number;
   private readonly config: CfApiConfig;
   private sidecar: ChildProcess | null = null;
   private readonly pendingRequests = new Map<number, {
@@ -56,8 +93,9 @@ export class CfApiManager {
   private isReady = false;
   private stdoutBuffer = '';
 
-  constructor(config: CfApiConfig) {
+  constructor(config: CfApiConfig & { now?: () => number }) {
     this.config = config;
+    this._now = config.now ?? Date.now;
   }
 
   /** Start sidecar and register SyncRoot. */
@@ -65,24 +103,197 @@ export class CfApiManager {
     await this.launchSidecar();
     await this.waitForReady(5000);
     this.warmPlaceholderCache();
+    await this.pushDirectorySnapshot();
     await this.registerSyncRoot();
     this.warmPlaceholderCache();
     this.config.log('CfApi manager started, SyncRoot registered');
   }
 
+  private _nowMs(): number {
+    // Support Object.create(CfApiManager.prototype) fixtures that bypass the constructor.
+    return typeof this._now === 'function' ? this._now() : Date.now();
+  }
+
+  private _inflightMap(): Map<string, Promise<{ entries: unknown[]; error?: string }>> {
+    if (!(this._fetchPlaceholdersInflight instanceof Map)) {
+      this._fetchPlaceholdersInflight = new Map();
+    }
+    return this._fetchPlaceholdersInflight;
+  }
+
+  private _cacheMap(): Map<string, { at: number; entries: unknown[] }> {
+    if (!(this._fetchPlaceholdersCache instanceof Map)) {
+      this._fetchPlaceholdersCache = new Map();
+    }
+    return this._fetchPlaceholdersCache;
+  }
+
   /** Pre-warm root placeholder listing in memory before SyncRoot registration. */
   warmPlaceholderCache(): void {
     try {
+      const startRev = this._readIndexRevision();
       const nodes = this.config.indexStore.list('/');
       const entries = nodes
         .map(toFetchPlaceholderEntry)
         .filter((entry) => entry.name.length > 0) as unknown[];
-      const now = Date.now();
+      if (startRev !== null && this._readIndexRevision() !== startRev) return;
+      const now = this._nowMs();
       for (const key of ['|', '|*', '/|', '/|*']) {
-        this._fetchPlaceholdersCache.set(key, { at: now, entries });
+        this._setCachedListing(key, entries, now);
       }
     } catch {
       // Best-effort warmup; live RPCs will still query indexStore if needed.
+    }
+  }
+
+  /** Invalidates cached placeholder listings for one directory (or all when omitted). */
+  invalidatePlaceholderCache(dir?: string): void {
+    const cache = this._cacheMap();
+    if (dir === undefined) {
+      cache.clear();
+      return;
+    }
+    const prefix = `${normalizeIndexDir(dir).toLocaleLowerCase('en-US')}|`;
+    for (const key of [...cache.keys()]) {
+      if (key.startsWith(prefix)) cache.delete(key);
+    }
+  }
+
+  private _readIndexRevision(): number | null {
+    const store = this.config.indexStore as { revision?: () => number };
+    return typeof store.revision === 'function' ? store.revision() : null;
+  }
+
+  private _dirtyDirsSet(): Set<string> {
+    if (!(this._dirtySnapshotDirs instanceof Set)) {
+      this._dirtySnapshotDirs = new Set();
+    }
+    return this._dirtySnapshotDirs;
+  }
+
+  /** Marks one directory dirty for an incremental sidecar patch (or forces a full snapshot when omitted). */
+  markSnapshotDirDirty(dir?: string): void {
+    if (dir === undefined) {
+      this._snapshotForceFull = true;
+      return;
+    }
+    const trimmed = dir.replace(/\\/g, '/').trim();
+    const cleaned = trimmed === '.' || trimmed === './' ? '' : trimmed;
+    const relKey = normalizeIndexDir(cleaned).replace(/^\/+/, '');
+    const dirty = this._dirtyDirsSet();
+    dirty.add(relKey);
+    if (dirty.size > DIRECTORY_SNAPSHOT_MAX_DIRTY_DIRS) {
+      this._snapshotForceFull = true;
+    }
+  }
+
+  /** Clears stale 20s cache entries whenever IndexStore mutates (local or remote). */
+  private _syncCacheWithIndexRevision(): void {
+    const currentRev = this._readIndexRevision();
+    if (currentRev === null) return;
+    if (this._lastIndexRevision != null && this._lastIndexRevision !== currentRev) {
+      this._cacheMap().clear();
+      if (this._dirtyDirsSet().size === 0) {
+        this._snapshotForceFull = true;
+      }
+      this.scheduleDirectorySnapshotSync();
+    }
+    this._lastIndexRevision = currentRev;
+  }
+
+  /** Pushes either the initial/full directory snapshot or an incremental patch for dirty dirs. */
+  async pushDirectorySnapshot(): Promise<boolean> {
+    if (!this.canWriteToSidecar()) return false;
+    const revision = this._readIndexRevision() ?? 0;
+    const dirty = this._dirtyDirsSet();
+    const shouldSendFull = !this._hasSentFullSnapshot
+      || this._snapshotForceFull === true
+      || dirty.size > DIRECTORY_SNAPSHOT_MAX_DIRTY_DIRS;
+    if (!shouldSendFull && dirty.size === 0) {
+      return false;
+    }
+    if (
+      shouldSendFull
+      && this._hasSentFullSnapshot
+      && !this._snapshotForceFull
+      && this._lastSentSnapshotRevision != null
+      && revision > 0
+      && revision <= this._lastSentSnapshotRevision
+    ) {
+      return false;
+    }
+    const targetDirs = shouldSendFull ? null : [...dirty];
+    const replace = targetDirs === null;
+    try {
+      const snapshot = replace
+        ? buildDirectorySnapshotFromIndex(this.config.indexStore)
+        : buildIncrementalDirectoryPatch(this.config.indexStore, targetDirs);
+      await this.sendCommand({
+        action: 'updateDirectoryIndex',
+        revision,
+        replace,
+        directories: snapshot.directories,
+      });
+      this._lastSentSnapshotRevision = revision;
+      if (replace) {
+        this._hasSentFullSnapshot = true;
+        this._snapshotForceFull = false;
+        dirty.clear();
+      } else {
+        for (const d of targetDirs) dirty.delete(d);
+      }
+      this.config.log(
+        `[cfapi] Snapshot de diretórios enviado ao sidecar (${replace ? 'completo' : 'incremental'}): rev=${revision}, dirs=${snapshot.directoryCount}, entradas=${snapshot.entryCount}`,
+      );
+      return true;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.config.log(`[cfapi] Falha ao enviar snapshot de diretórios (fallback RPC ativo): ${message}`);
+      return false;
+    }
+  }
+
+  /** Schedules a debounced snapshot push after index mutations (safe for bursts and Object.create fixtures). */
+  scheduleDirectorySnapshotSync(delayMs = DIRECTORY_SNAPSHOT_DEBOUNCE_MS): void {
+    if (!this.canWriteToSidecar()) return;
+    if (this._snapshotSyncTimer) clearTimeout(this._snapshotSyncTimer);
+    this._snapshotSyncTimer = setTimeout(() => {
+      this._snapshotSyncTimer = null;
+      void this.pushDirectorySnapshot();
+    }, delayMs);
+    this._snapshotSyncTimer.unref?.();
+  }
+
+  private _clearSnapshotSyncTimer(): void {
+    if (!this._snapshotSyncTimer) return;
+    clearTimeout(this._snapshotSyncTimer);
+    this._snapshotSyncTimer = null;
+  }
+
+  private _getCachedListing(key: string): { at: number; entries: unknown[] } | null {
+    this._syncCacheWithIndexRevision();
+    const cache = this._cacheMap();
+    const cached = cache.get(key);
+    if (!cached) return null;
+    if (this._nowMs() - cached.at >= FETCH_LISTING_CACHE_TTL_MS) {
+      cache.delete(key);
+      return null;
+    }
+    // Refresh recency (Map insertion order = LRU).
+    cache.delete(key);
+    cache.set(key, cached);
+    return cached;
+  }
+
+  private _setCachedListing(key: string, entries: unknown[], at = this._nowMs()): void {
+    this._syncCacheWithIndexRevision();
+    const cache = this._cacheMap();
+    cache.delete(key);
+    cache.set(key, { at, entries });
+    while (cache.size > FETCH_LISTING_CACHE_MAX_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      cache.delete(oldestKey);
     }
   }
 
@@ -100,6 +311,7 @@ export class CfApiManager {
 
   /** Closes a read-only sidecar without issuing a CFAPI disconnect or unregister command. */
   async shutdownReadOnly(): Promise<void> {
+    this._clearSnapshotSyncTimer();
     const proc = this.sidecar;
     if (proc) {
       await new Promise<void>((resolve) => {
@@ -117,9 +329,20 @@ export class CfApiManager {
         proc.once('exit', done);
         try { proc.stdin?.end(); } catch { done(); }
       });
+      unregisterChildProcess(proc);
       this.sidecar = null;
     }
     this.isReady = false;
+  }
+
+  /** Force-kill the sidecar process tree without waiting for graceful IPC shutdown. */
+  forceKillSidecar(): void {
+    const proc = this.sidecar;
+    this.sidecar = null;
+    this.isReady = false;
+    if (!proc) return;
+    unregisterChildProcess(proc);
+    killChildProcessSync(proc);
   }
 
   /** Launch televault-cfapi.exe sidecar process. */
@@ -128,16 +351,22 @@ export class CfApiManager {
     if (!fs.existsSync(exePath)) {
       throw new Error(`Sidecar not found: ${exePath}`);
     }
-    const env = { ...process.env };
+    const env: NodeJS.ProcessEnv = { ...process.env, TELEVAULT_PARENT_PID: String(process.pid) };
     if (readOnly) env.TELEVAULT_CFAPI_READ_ONLY = '1';
     else delete env.TELEVAULT_CFAPI_READ_ONLY;
-    const proc = spawn(exePath, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env });
+    const proc = spawn(exePath, [], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: false,
+      windowsHide: true,
+      env,
+    });
     this.attachSidecarListeners(proc);
   }
 
   /** Attach stdout, stderr, stdin error, and lifecycle listeners to a sidecar process. */
   attachSidecarListeners(proc: ChildProcess): void {
     this.sidecar = proc;
+    registerChildProcess(proc);
     proc.stdout?.on('data', (data: Buffer) => this.handleSidecarMessage(data));
     proc.stderr?.on('data', (data: Buffer) => this.handleSidecarStderr(data));
     proc.stdin?.on('error', (err: NodeJS.ErrnoException) => {
@@ -146,13 +375,16 @@ export class CfApiManager {
       this.rejectAllPending(`Sidecar stdin error (${code}): ${err.message}`);
     });
     proc.on('exit', (code, signal) => {
+      unregisterChildProcess(proc);
       this.config.log(`CfApi sidecar exited with code ${code}${signal ? ` (signal ${signal})` : ''}`);
       this.rejectAllPending(`Sidecar exited with code ${code ?? 'null'}`);
     });
     proc.on('close', (code) => {
+      unregisterChildProcess(proc);
       this.rejectAllPending(`Sidecar closed with code ${code ?? 'null'}`);
     });
     proc.on('error', (err) => {
+      unregisterChildProcess(proc);
       this.config.log(`CfApi sidecar error: ${err.message}`);
       this.rejectAllPending(`Sidecar error: ${err.message}`);
     });
@@ -290,9 +522,13 @@ export class CfApiManager {
    */
   private async _handleFetchPlaceholdersRpcDebounced(msg: Record<string, unknown>): Promise<void> {
     const reqId = msg.reqId;
-    const startedAt = Date.now();
+    const startedAt = this._nowMs();
     const reply = (payload: Record<string, unknown>, source: string): void => {
-      const elapsedMs = Date.now() - startedAt;
+      const elapsedMs = this._nowMs() - startedAt;
+      if (elapsedMs >= FETCH_RPC_DEADLINE_MS) {
+        this.config.log('[cfapi] fetchPlaceholders deadline excedido elapsedMs=' + elapsedMs + ' reqId=' + String(reqId) + ' source=' + source + '; reply descartado');
+        return;
+      }
       if (elapsedMs >= 250) {
         const count = Array.isArray(payload.entries) ? payload.entries.length : 0;
         this.config.log('[cfapi] fetchPlaceholders lento elapsedMs=' + elapsedMs + ' source=' + source + ' entries=' + count);
@@ -304,15 +540,24 @@ export class CfApiManager {
     const normalizedDir = normalizeIndexDir(msg.dir).toLocaleLowerCase('en-US');
     const normalizedPattern = typeof msg.pattern === 'string' ? msg.pattern.trim().toLocaleLowerCase('en-US') : '';
     const key = normalizedDir + '|' + normalizedPattern;
-    // Cache TTL curto (watchdog do Explorer): rajada de dirs distintos
-    // dentro de 2s reutiliza a listagem em vez de re-listar sob contenção.
-    const cached = this._fetchPlaceholdersCache.get(key);
-    if (cached && Date.now() - cached.at < FETCH_LISTING_CACHE_TTL_MS) {
+    // Cache LRU com TTL longo: rajadas de dirs distintos reutilizam a listagem
+    // em vez de re-listar sob contenção. Invalidado em mutações por dir e via revision() do IndexStore.
+    const cached = this._getCachedListing(key);
+    if (cached) {
       reply({ rpcReply: reqId, ok: true, entries: cached.entries }, 'cache');
       return;
     }
-    let inflight = this._fetchPlaceholdersInflight.get(key);
+    const now = this._nowMs();
+    const backoffMap = (this._fetchPlaceholdersBackoff ??= new Map());
+    const backoff = backoffMap.get(key);
+    if (backoff && now < backoff.until) {
+      reply({ rpcReply: reqId, ok: false, error: backoff.error }, 'backoff');
+      return;
+    }
+    const inflightMap = this._inflightMap();
+    let inflight = inflightMap.get(key);
     if (!inflight) {
+      const startRev = this._readIndexRevision();
       inflight = (async () => {
         const targetDir = normalizeIndexDir(msg.dir);
         const nodes = this.config.indexStore.list(targetDir);
@@ -335,12 +580,23 @@ export class CfApiManager {
         entries: [] as unknown[],
         error: err instanceof Error ? err.message : String(err),
       }));
-      this._fetchPlaceholdersInflight.set(key, inflight);
+      inflightMap.set(key, inflight);
       void inflight.then(({ entries, error }) => {
-        if (this._fetchPlaceholdersInflight.get(key) === inflight) {
-          this._fetchPlaceholdersInflight.delete(key);
+        if (inflightMap.get(key) === inflight) {
+          inflightMap.delete(key);
         }
-        if (!error) this._fetchPlaceholdersCache.set(key, { at: Date.now(), entries });
+        if (!error && (startRev === null || this._readIndexRevision() === startRev)) {
+          this._setCachedListing(key, entries, this._nowMs());
+        }
+        if (error) {
+          if (backoffMap.size >= 512) {
+            const oldestKey = backoffMap.keys().next().value;
+            if (oldestKey !== undefined) backoffMap.delete(oldestKey);
+          }
+          backoffMap.set(key, { until: this._nowMs() + FETCH_ERROR_BACKOFF_MS, error });
+          return;
+        }
+        backoffMap.delete(key);
       });
     }
     const { entries, error } = await inflight;
@@ -366,6 +622,7 @@ export class CfApiManager {
   }
 
   private dispatchSidecarEvent(event: CfApiSidecarEvent): void {
+    this._invalidateCacheForEvent(event);
     this.config.onEvent?.(event);
     if (event.event === 'fileClosed') { this.config.onFileClosed?.(event); return; }
     if (event.event === 'dehydrateCompleted') { this.config.onDehydrateCompleted?.(event); return; }
@@ -375,8 +632,94 @@ export class CfApiManager {
     this.config.onHydrationError?.(event);
   }
 
+  /** Invalidates cache and marks dirty snapshot dirs for a remote upload path and all its ancestors. */
+  notifyRemotePathChanged(remotePath: string): void {
+    const cleaned = remotePath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!cleaned) return;
+    const segments = cleaned.split('/').filter(Boolean);
+    if (segments.some((segment) => segment === '.' || segment === '..')) return;
+    const parentSegments = segments.slice(0, -1);
+    for (let i = parentSegments.length; i >= 1; i--) {
+      const ancestor = parentSegments.slice(0, i).join('/');
+      this.invalidatePlaceholderCache(ancestor);
+      this.markSnapshotDirDirty(ancestor);
+    }
+    this.invalidatePlaceholderCache('');
+    this.markSnapshotDirDirty('');
+    this.scheduleDirectorySnapshotSync();
+  }
+
+  private _invalidateCacheForEvent(event: CfApiSidecarEvent): void {
+    if (event.event !== 'fileClosed' && event.event !== 'deleteCompleted' && event.event !== 'renameCompleted') return;
+    if ('path' in event && typeof event.path === 'string') {
+      const dir = path.posix.dirname(event.path.replace(/\\/g, '/'));
+      this.invalidatePlaceholderCache(dir);
+      this.markSnapshotDirDirty(dir);
+    }
+    if ('oldPath' in event && typeof event.oldPath === 'string') {
+      const dir = path.posix.dirname(event.oldPath.replace(/\\/g, '/'));
+      this.invalidatePlaceholderCache(dir);
+      this.markSnapshotDirDirty(dir);
+    }
+    if ('fromPath' in event && typeof event.fromPath === 'string') {
+      const dir = path.posix.dirname(event.fromPath.replace(/\\/g, '/'));
+      this.invalidatePlaceholderCache(dir);
+      this.markSnapshotDirDirty(dir);
+    }
+    this.scheduleDirectorySnapshotSync();
+  }
+
   /** Send command to sidecar and wait for response. Public so the runtime can forward in-sync state. */
   sendCommand(cmd: Record<string, unknown>): Promise<unknown> {
+    if (cmd.action === 'getDiskAllocationStats') {
+      return this._sendDiskAllocationStatsSingleFlight(cmd);
+    }
+    return this._sendCommandRaw(cmd);
+  }
+
+  private _sendDiskAllocationStatsSingleFlight(cmd: Record<string, unknown>): Promise<unknown> {
+    const rawPath = typeof cmd.path === 'string' ? cmd.path : this.config.syncRootPath;
+    const key = rawPath.replace(/\\/g, '/').toLocaleLowerCase('en-US');
+    const backoffMap = (this._diskStatsBackoff ??= new Map());
+    const inflightMap = (this._diskStatsInflight ??= new Map());
+    const backoff = backoffMap.get(key);
+    if (backoff && Date.now() < backoff.until) {
+      return Promise.reject(backoff.error);
+    }
+    const existing = inflightMap.get(key);
+    if (existing) return existing;
+
+    const promise = this._sendCommandRaw(cmd).then(
+      (result) => {
+        backoffMap.delete(key);
+        return result;
+      },
+      (err: unknown) => {
+        const error = err instanceof Error ? err : new Error(String(err));
+        const now = Date.now();
+        for (const [entryKey, entry] of backoffMap) {
+          if (now >= entry.until) backoffMap.delete(entryKey);
+        }
+        if (backoffMap.size >= 512) {
+          const oldestKey = backoffMap.keys().next().value;
+          if (oldestKey !== undefined) backoffMap.delete(oldestKey);
+        }
+        backoffMap.set(key, {
+          until: now + DISK_STATS_ERROR_BACKOFF_MS,
+          error,
+        });
+        throw error;
+      },
+    ).finally(() => {
+      if (inflightMap.get(key) === promise) {
+        inflightMap.delete(key);
+      }
+    });
+    inflightMap.set(key, promise);
+    return promise;
+  }
+
+  private _sendCommandRaw(cmd: Record<string, unknown>): Promise<unknown> {
     return new Promise((resolve, reject) => {
       if (!this.canWriteToSidecar()) {
         reject(new Error('Sidecar not connected'));
@@ -449,64 +792,139 @@ export class CfApiManager {
    */
   async createPlaceholdersFromIndex(): Promise<void> {
     const placeholders = buildPlaceholdersFromIndex(this.config.indexStore);
-    const rootPath = this.config.syncRootPath;
-    const existsAsync = async (relPath: string): Promise<boolean> => {
+    const counts: PlaceholderBootCounts = { created: 0, converted: 0, already: 0 };
+    const failures: string[] = [];
+    const dirSnapshotCache = new Map<string, Set<string> | null>();
+    for (let i = 0; i < placeholders.length; i++) {
+      await this.yieldForInflightRpc(i);
+      await this.placeSingleIndexedEntry(placeholders[i], counts, failures, dirSnapshotCache);
+    }
+    const failed = placeholders.length - counts.created - counts.converted - counts.already;
+    this.config.log(
+      `Placeholders: ${counts.created} criado(s), ${counts.converted} convertido(s) de arquivo solto, ${counts.already} já em nuvem`
+      + `${failed ? `, ${failed} falharam` : ''} (total ${placeholders.length}).`,
+    );
+    if (failures.length) this.config.log(`Falhas: ${failures.join(' | ')}`);
+  }
+
+  /** Yields the event loop so reconciliation stays decoupled from the hot RPC queue. */
+  private async yieldForInflightRpc(index: number): Promise<void> {
+    if (index > 0 && index % 10 === 0) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    const inflightMap = this._inflightMap();
+    if (inflightMap.size === 0) return;
+    await Promise.allSettled([...inflightMap.values()]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+
+  /** A directory always needs its placeholder chain; a file may already exist on
+   *  disk either as an existing cloud placeholder (nothing to do) or as a plain
+   *  loose file, which is CONVERTED (bytes kept) so Windows can track its state.
+   *  Uses a per-directory readdir snapshot to avoid 15k individual fs.access calls. */
+  private async placeSingleIndexedEntry(
+    ph: PlaceholderInfo,
+    counts: PlaceholderBootCounts,
+    failures: string[],
+    dirSnapshotCache?: Map<string, Set<string> | null>,
+  ): Promise<void> {
+    const onDisk = ph.isDir ? false : await this.existsInSyncRoot(ph.path, dirSnapshotCache);
+    if (!onDisk) {
+      await this.createIndexedPlaceholder(ph, counts, failures);
+      return;
+    }
+    if (await this.isAlreadyCloudPlaceholder(ph)) {
+      counts.already++;
+      return;
+    }
+    await this.convertIndexedLooseFile(ph, counts, failures);
+  }
+
+  private async existsInSyncRoot(
+    relPath: string,
+    dirSnapshotCache?: Map<string, Set<string> | null>,
+  ): Promise<boolean> {
+    const fullPath = path.join(this.config.syncRootPath, relPath);
+    if (!dirSnapshotCache) {
       try {
-        await fs.promises.access(path.join(rootPath, relPath));
+        await fs.promises.access(fullPath);
         return true;
       } catch {
         return false;
       }
-    };
-    let created = 0;
-    let converted = 0;
-    let already = 0;
-    const failures: string[] = [];
-    for (let i = 0; i < placeholders.length; i++) {
-      if (i > 0 && i % 25 === 0) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
-      if (this._fetchPlaceholdersInflight.size > 0) {
-        await Promise.allSettled([...this._fetchPlaceholdersInflight.values()]);
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
-      const ph = placeholders[i];
-      // A directory always needs its placeholder chain; a file may already exist
-      // on disk as a plain file, in which case it is CONVERTED (bytes kept) so
-      // Windows can track and icon its state.
-      if (!ph.isDir) {
-        const onDisk = await existsAsync(ph.path);
-        if (onDisk) {
-          try {
-            await this.sendCommand(toConvertPlaceholderCommand(ph));
-            converted++;
-            continue;
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            // 0x80070178 means it is already a cloud file: not a failure.
-            if (/80070178|not a cloud file|não é um arquivo em nuvem/i.test(msg)) {
-              already++;
-              continue;
-            }
-            if (failures.length < 5) failures.push(`${ph.path}: ${msg}`);
-            continue;
-          }
-        }
-      }
-      try {
-        await this.createPlaceholder(ph);
-        created++;
-      } catch (err) {
-        // Keep the first few messages; a thousand identical lines help nobody.
-        if (failures.length < 5) failures.push(`${ph.path}: ${err instanceof Error ? err.message : String(err)}`);
-      }
     }
-    const failed = placeholders.length - created - converted - already;
-    this.config.log(
-      `Placeholders: ${created} criado(s), ${converted} convertido(s) de arquivo solto, ${already} já em nuvem`
-      + `${failed ? `, ${failed} falharam` : ''} (total ${placeholders.length}).`,
-    );
-    if (failures.length) this.config.log(`Falhas: ${failures.join(' | ')}`);
+    const parentDir = path.dirname(fullPath);
+    const parentKey = process.platform === 'win32' ? parentDir.toLowerCase() : parentDir;
+    let names = dirSnapshotCache.get(parentKey);
+    if (names === undefined) {
+      try {
+        const entries = await fs.promises.readdir(parentDir);
+        names = new Set(entries.map((name) => (process.platform === 'win32' ? name.toLowerCase() : name)));
+      } catch {
+        names = null;
+      }
+      dirSnapshotCache.set(parentKey, names);
+    }
+    if (names === null) return false;
+    const baseName = path.basename(fullPath);
+    return names.has(process.platform === 'win32' ? baseName.toLowerCase() : baseName);
+  }
+
+  /** Asks the sidecar for the CFAPI state instead of guessing from fs.access:
+   *  an existing entry may already be a placeholder, and converting it again
+   *  every boot is what kept "já em nuvem" at 0 and refilled Telegram. */
+  private async isAlreadyCloudPlaceholder(ph: PlaceholderInfo): Promise<boolean> {
+    const info = await this.sendCommand({ action: 'getPlaceholderInfo', path: ph.path })
+      .catch(() => null) as { isPlaceholder?: boolean } | null;
+    const state = classifyDiskPlaceholder(ph, () => true, () => info?.isPlaceholder === true);
+    return state === 'placeholder';
+  }
+
+  private async createIndexedPlaceholder(
+    ph: PlaceholderInfo,
+    counts: PlaceholderBootCounts,
+    failures: string[],
+  ): Promise<void> {
+    try {
+      await this.createPlaceholder(ph);
+      counts.created++;
+    } catch (err) {
+      this.recordPlaceholderFailure(failures, ph.path, err);
+    }
+  }
+
+  private async convertIndexedLooseFile(
+    ph: PlaceholderInfo,
+    counts: PlaceholderBootCounts,
+    failures: string[],
+  ): Promise<void> {
+    // Suppress BEFORE the command: the conversion rewrites attributes on a
+    // path the index already owns, and the watcher may report it as a local
+    // create the moment the sidecar touches it. Suppressing after the await
+    // left that window open.
+    this.config.suppressedPaths?.suppress(ph.path);
+    try {
+      const reply = await this.sendCommand(toConvertPlaceholderCommand(ph)) as { alreadyPlaceholder?: boolean } | null;
+      if (reply?.alreadyPlaceholder === true) {
+        counts.already++;
+        return;
+      }
+      counts.converted++;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      // 0x80070178 means it is already a cloud file: not a failure.
+      if (/80070178|not a cloud file|não é um arquivo em nuvem/i.test(msg)) {
+        counts.already++;
+        return;
+      }
+      this.recordPlaceholderFailure(failures, ph.path, msg);
+    }
+  }
+
+  /** Keep the first few messages; a thousand identical lines help nobody. */
+  private recordPlaceholderFailure(failures: string[], relPath: string, error: unknown): void {
+    if (failures.length >= 5) return;
+    failures.push(`${relPath}: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   private async createPlaceholder(ph: PlaceholderInfo): Promise<void> {
@@ -558,6 +976,7 @@ export class CfApiManager {
 
   /** Shutdown the callback connection and sidecar; the OS registration persists. */
   async shutdown(): Promise<void> {
+    this._clearSnapshotSyncTimer();
     if (this.sidecar) {
       try {
         await this.disconnectSyncRoot();
@@ -565,6 +984,7 @@ export class CfApiManager {
         this.config.log('Error disconnecting SyncRoot:', (e as Error).message);
       }
       this.sidecar.kill();
+      unregisterChildProcess(this.sidecar);
       this.sidecar = null;
     }
     this.isReady = false;

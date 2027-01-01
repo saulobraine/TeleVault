@@ -61,7 +61,9 @@ test('DriveServer respeita estritamente maxUploads e setMaxUploads dinâmico', a
     async uploadFile() {
       currentActive++;
       if (currentActive > peakActive) peakActive = currentActive;
-      await new Promise((r) => setTimeout(r, 40));
+      // Janela deliberada para que os PUTs concorrentes atravessem a fase
+      // de admissão mesmo em runners Windows sob carga.
+      await new Promise((r) => setTimeout(r, 180));
       currentActive--;
       return { msgId: nextMsgId++, size: 4 };
     },

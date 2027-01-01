@@ -16,6 +16,7 @@ namespace TeleVaultUI {
     private _pollInFlight = false;
     private _partSizeMib = DEFAULT_PART_SIZE_MIB;
     private _expandedIds = new Set<string>();
+    private _cancellingIds = new Set<string>();
 
     constructor({ dom, ipc, toast, store }: RendererViewDeps) {
       this._dom = dom;
@@ -231,30 +232,27 @@ namespace TeleVaultUI {
       // aguardando-cripto / queued-PUTs are admitted queue, shown separately.
       const runningActive = active.filter((a) => a.type !== 'enviando' || !a.queued);
       this._dom.setText('nActiveTransfers', `${runningActive.length} ativa${runningActive.length === 1 ? '' : 's'}`);
-      const pending = Math.max(0, Number(state.telemetry?.pendingSyncCount) || 0);
+      // Prefer the full missing-file scan; telemetry is only a pre-scan fallback.
+      const missingTotal = state.sync?.faltantesSync?.totalFaltantes;
+      const pending = Math.max(0, Number(missingTotal ?? state.telemetry?.pendingSyncCount) || 0);
       this._dom.setText('nPendingSync', `${pending} para sincronizar`);
       this._dom.toggleHidden('pendingSyncPill', pending <= 0);
       this._dom.setText('transfConcurrencyLabel', `${state.transfersSimultaneas || 4} simultâneas`);
       this._dom.setText('ftAll', `Todas (${active.length + history.length})`);
-      // Badge counts only running uploads (mirrors telemetry activeUploads); queued
-      // PUTs stay visible in the Queued KPI below instead of inflating this tab.
+      // Keep active uploads and admitted queued PUTs explicit in the tab badge.
       const activeUploads = uploads.filter((a) => !a.queued).length;
       const queuedUploadItems = uploads.length - activeUploads;
-      const uploadsLabel = queuedUploadItems > 0
-        ? `Uploads (${activeUploads} ativos · ${queuedUploadItems} na fila)`
-        : `Uploads (${activeUploads})`;
-      this._dom.setText('ftUploads', uploadsLabel);
+      this._dom.setText('ftUploads', `Uploads (${activeUploads})`);
       this._dom.setText('ftDownloads', `Downloads (${downloads.length})`);
       this._dom.setText('ftCompleted', `Concluídas (${history.length})`);
       this._dom.setText('ftErrors', `Erros (${errors.length})`);
       this._dom.setText('ftPaused', `Pausadas (${paused.length})`);
 
       const speed = Number(state.telemetry?.transferSpeedBps) || 0;
-      const queued = Number(state.telemetry?.queuedUploads) || pending;
       this._dom.setText('kpiTransfActive', String(runningActive.length));
       this._dom.setText('kpiTransfSpeed', `${Formatters.bytes(speed)}/s`);
       this._dom.setText('kpiTransfDone', String(history.length));
-      this._dom.setText('kpiTransfQueued', String(Math.max(queued, queuedUploadItems)));
+      this._dom.setText('kpiTransfQueued', String(Math.max(pending, queuedUploadItems)));
     }
 
     private _filterItems(
@@ -294,6 +292,7 @@ namespace TeleVaultUI {
     }
 
     private _renderRows(container: HTMLElement, items: Array<TransferActivityItem | TransferHistoryEntry>, state: RendererState): void {
+      const activeIds = new Set((state.activity || []).map((item) => String(item.id)));
       const cb: TransferRowCallbacks = {
         driveLetter: state.mounted?.letter || state.letter || 'T',
         partSizeMib: this._partSizeMib,
@@ -303,6 +302,7 @@ namespace TeleVaultUI {
         onCancel: (item) => void this._cancelTransfer(item),
         onToggleAccordion: (key, btn) => this._toggleAccordion(key, btn),
         onRetryPart: (item, part) => void this._retryPart(item, part),
+        canControl: (item) => item.id != null && activeIds.has(String(item.id)),
       };
       const frag = document.createDocumentFragment();
       const seen = new Set<string>();
@@ -370,14 +370,21 @@ namespace TeleVaultUI {
 
     private async _cancelTransfer(item: TransferActivityItem): Promise<void> {
       if (item.id == null) return;
-      const res = await this._ipc.call(null, 'cancelarTransferencia', String(item.id));
-      if (res === null) {
-        this._toast.show('Não foi possível cancelar esta transferência.', true);
-        return;
+      const id = String(item.id);
+      if (this._cancellingIds.has(id)) return;
+      this._cancellingIds.add(id);
+      try {
+        const res = await this._ipc.call(null, 'cancelarTransferencia', id);
+        if (res === null) {
+          this._toast.show('Não foi possível cancelar esta transferência.', true);
+          return;
+        }
+        this._tracker.markCancelled(item.id);
+        this._toast.show('Transferência cancelada.');
+        await this._pollState();
+      } finally {
+        this._cancellingIds.delete(id);
       }
-      this._tracker.markCancelled(item.id);
-      this._toast.show('Transferência cancelada.');
-      await this._pollState();
     }
 
     static formatDrivePath(item: TransferActivityItem | null, driveLetter?: string): string {

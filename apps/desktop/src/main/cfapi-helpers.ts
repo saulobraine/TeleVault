@@ -22,9 +22,44 @@ export function isNotACloudFileError(err: unknown): boolean {
   return msg.includes('80070178') || /arquivo n[ãa]o [ée]/i.test(msg) || /not a cloud file/i.test(msg);
 }
 
+function normalizeSyncRootPrefix(syncRootPath: string): string {
+  return syncRootPath.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+}
+
+function toSafeRelativePlaceholderPath(
+  folderPath: string,
+  syncRootPath: string | undefined,
+  allowRoot: boolean,
+): string {
+  const normalized = folderPath.replace(/\\/g, '/');
+  const looksAbsolute = normalized.includes(':') || normalized.startsWith('//') || normalized.startsWith('/');
+  if (syncRootPath && looksAbsolute) {
+    const root = normalizeSyncRootPrefix(syncRootPath);
+    const lower = normalized.replace(/\/+$/, '').toLowerCase();
+    if (lower === root) {
+      if (allowRoot) return '';
+      throw new Error(`placeholder path must be non-empty: ${folderPath}`);
+    }
+    if (!lower.startsWith(`${root}/`)) {
+      throw new Error(`placeholder path must be inside SyncRoot: ${folderPath}`);
+    }
+    const rel = normalized.slice(root.length + 1).replace(/^\/+|\/+$/g, '');
+    if (!rel && !allowRoot) throw new Error(`placeholder path must be non-empty: ${folderPath}`);
+    if (rel.includes(':')) throw new Error(`placeholder path must be a safe relative path: ${folderPath}`);
+    return rel;
+  }
+  if (folderPath.includes(':') || normalized.startsWith('//')) {
+    throw new Error(`placeholder path must be a safe relative path: ${folderPath}`);
+  }
+  const rel = normalized.replace(/^\/+|\/+$/g, '');
+  if (!rel && !allowRoot) throw new Error(`placeholder path must be non-empty: ${folderPath}`);
+  return rel;
+}
+
 export function createFolderStatusCallbacks(
   send: SidecarSender,
   log?: (...args: unknown[]) => void,
+  syncRootPath?: string,
 ): Pick<FolderStatusOptions, 'setInSyncState' | 'notifyShellItem'> {
   // FolderStatusAggregator fires these without awaiting, so an unhandled
   // rejection here reached the crash guard as UNHANDLED REJECTION
@@ -40,15 +75,17 @@ export function createFolderStatusCallbacks(
   };
   return {
     setInSyncState: async (folderPath, inSync) => {
+      const relPath = toSafeRelativePlaceholderPath(folderPath, syncRootPath, false);
       try {
-        await send({ action: 'setInSyncState', path: folderPath, state: inSync ? 1 : 2 });
+        await send({ action: 'setInSyncState', path: relPath, state: inSync ? 1 : 2 });
       } catch (err) {
         if (!isNotACloudFileError(err)) throw err;
-        warnOnce(folderPath.replace(/\\/g, '/'));
+        warnOnce(relPath);
       }
     },
     notifyShellItem: async (folderPath) => {
-      await send({ action: 'notifyShellItem', path: folderPath, isDir: true });
+      const relPath = toSafeRelativePlaceholderPath(folderPath, syncRootPath, true);
+      await send({ action: 'notifyShellItem', path: relPath, isDir: true });
     },
   };
 }
@@ -125,16 +162,45 @@ function normalizePinState(label: string | undefined, fallback: PinState | undef
   return 'pinned';
 }
 
+const DISK_STATS_ERROR_LOG_COOLDOWN_MS = 60_000;
+const diskStatsErrorState = new Map<string, { lastLoggedAt: number; suppressed: number; lastMessage: string }>();
+
+function logDiskStatsErrorRateLimited(
+  syncRootPath: string,
+  message: string,
+  log?: (...args: unknown[]) => void,
+): void {
+  if (!log) return;
+  const now = Date.now();
+  const key = syncRootPath.toLowerCase();
+  const state = diskStatsErrorState.get(key);
+  if (state && state.lastMessage === message && now - state.lastLoggedAt < DISK_STATS_ERROR_LOG_COOLDOWN_MS) {
+    state.suppressed++;
+    return;
+  }
+  const suppressedSuffix = state && state.suppressed > 0 ? ` (${state.suppressed} ocorrência(s) suprimida(s))` : '';
+  diskStatsErrorState.set(key, { lastLoggedAt: now, suppressed: 0, lastMessage: message });
+  log(`[cache] getDiskAllocationStats falhou; cota desabilitada e nada será evictado: ${message}${suppressedSuffix}`);
+}
+
+/** Resets rate-limit state for deterministic unit tests. */
+export function resetDiskStatsErrorLogState(): void {
+  diskStatsErrorState.clear();
+}
+
 export async function collectEvictableEntries(
   syncRootPath: string,
   journal: SyncJournalStore,
   send: SidecarSender,
   log?: (...args: unknown[]) => void,
 ): Promise<EvictableEntry[]> {
-  const res = await send({ action: 'getDiskAllocationStats', path: syncRootPath }).catch((err: unknown) => {
-    // This silence is why nothing was ever evicted: a failed RPC produced an
-    // empty candidate list with no trace anywhere in the log.
-    log?.('[cache] getDiskAllocationStats falhou; nada será evictado:', (err as Error)?.message ?? String(err));
+  let failedWithError = false;
+  // Query the SyncRoot itself with relative path '' (sidecar dispatch_disk_allocation_stats
+  // resolves '' against the registered root without passing the absolute reparse-point root).
+  const res = await send({ action: 'getDiskAllocationStats', path: '' }).catch((err: unknown) => {
+    failedWithError = true;
+    const message = (err as Error)?.message ?? String(err);
+    logDiskStatsErrorRateLimited(syncRootPath, message, log);
     return null;
   }) as {
     totalAllocatedBytes?: number;
@@ -147,8 +213,11 @@ export async function collectEvictableEntries(
     && Number.isSafeInteger(rawSkippedCount)
     && rawSkippedCount >= 0;
   const skippedCount = hasValidSkippedCount ? rawSkippedCount : 0;
-  if (!res) log?.('[cache] sem resposta de getDiskAllocationStats; cota não avaliada.');
-  else if (!hasValidSkippedCount) log?.(`[cache] completude do inventário desconhecida: skippedCount ausente ou inválido; ${stats.length} arquivo(s) hidratado(s) reportado(s).`);
+  if (!res) {
+    if (!failedWithError) {
+      logDiskStatsErrorRateLimited(syncRootPath, 'sem resposta de getDiskAllocationStats; cota desabilitada.', log);
+    }
+  } else if (!hasValidSkippedCount) log?.(`[cache] completude do inventário desconhecida: skippedCount ausente ou inválido; ${stats.length} arquivo(s) hidratado(s) reportado(s).`);
   else if (skippedCount > 0) log?.(`[cache] inventário parcial: ${skippedCount} reparse point(s) ignorado(s); ${stats.length} arquivo(s) hidratado(s) reportado(s).`);
   else log?.(`[cache] ${stats.length} arquivo(s) hidratado(s) reportado(s) pelo sidecar.`);
   return stats.map((stat) => {
@@ -327,7 +396,7 @@ export async function getSidecarCacheStats(
   if (!send) {
     return { mode: 'cfapi', totalAllocatedBytes: 0, maxCacheBytes, hydratedCount: 0, hydratedFiles: [], skippedCount: 0, statsComplete: false };
   }
-  const res = await send({ action: 'getDiskAllocationStats', path: syncRootPath }).catch(() => null) as {
+  const res = await send({ action: 'getDiskAllocationStats', path: '' }).catch(() => null) as {
     totalAllocatedBytes?: number;
     hydratedFiles?: Array<{ path: string; allocatedBytes: number; lastAccessMs: number; pinState: string; inSync: boolean }>;
     skippedCount?: number;
@@ -396,12 +465,20 @@ export async function runBackgroundBootDiscovery(deps: BootDiscoveryRuntimeDeps)
   try {
     const usnSource = createSidecarUsnSource(deps.syncRootPath, deps.send);
     const diskEntries = await scanDiskEntries(deps.syncRootPath, deps.send);
+    const diskScanComplete = diskEntries.scanMeta?.complete !== false;
+    if (!diskScanComplete) {
+      deps.log(
+        `[cfapi] Scan de disco parcial no boot (skippedDirs=${diskEntries.scanMeta?.skippedDirs ?? 0}, skippedFiles=${diskEntries.scanMeta?.skippedFiles ?? 0}); deleções locais serão bloqueadas.`,
+      );
+    }
     deps.onDiskSnapshot?.(diskEntries);
     const remoteEntries = buildRemoteEntriesFromIndex(deps.indexStore);
     await runBootDiscovery({
       journal: deps.journal,
       remoteEntries,
       diskEntries,
+      diskScanComplete,
+      log: deps.log,
       usnSource,
       onLocalCreate: async (rawRel) => {
         const relPath = normalizeRelPath(rawRel);
@@ -436,6 +513,23 @@ export async function runBackgroundBootDiscovery(deps: BootDiscoveryRuntimeDeps)
       onLocalDelete: async (rawRel) => {
         const relPath = normalizeRelPath(rawRel);
         if (!relPath) return;
+        const absPath = path.join(deps.syncRootPath, relPath);
+        try {
+          await fs.promises.lstat(absPath);
+          deps.log(`[cfapi] Ignorando delete local falso: ${relPath} (arquivo ainda existe no disco)`);
+          return;
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (code !== 'ENOENT') {
+            deps.log(`[cfapi] Ignorando delete local falso: ${relPath} (erro ao validar disco: ${String(code || err)})`);
+            return;
+          }
+        }
+        const info = await deps.send({ action: 'getPlaceholderInfo', path: relPath }).catch(() => null) as { exists?: unknown } | null;
+        if (info?.exists !== false) {
+          deps.log(`[cfapi] Ignorando delete local falso: ${relPath} (probe placeholder inconclusivo ou existente: exists=${String(info?.exists)})`);
+          return;
+        }
         deps.folderStatus?.removeFile(relPath);
         await deps.forwardEvent({ event: 'deleteCompleted', path: relPath });
       },

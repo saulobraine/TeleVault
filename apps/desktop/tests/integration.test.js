@@ -216,18 +216,20 @@ test('WebDAV responde 423 ao PUT e ao GET cifrado com o cofre bloqueado', async 
   assert.deepEqual(storage.reads, []);
 });
 
-test('WebDAV aborta o PUT durante o envio sem deixar partes no DC nem índice sujo', async (t) => {
+// Decisao do usuario (auditoria 2026-12): abortar o PUT NAO apaga as partes
+// ja enviadas — elas ficam para a retentativa retomar da proxima parte.
+test('WebDAV aborta o PUT durante o envio e preserva a parte ja enviada sem sujar o indice', async (t) => {
   const { index, storage, url } = await startDrive(t);
   const route = '/abortado.bin';
   const body = randomBytes(2 * block); // recebido por inteiro, sobe em 1 parte
 
   const started = Promise.withResolvers();
   const gate = Promise.withResolvers();
-  const deleted = Promise.withResolvers();
   const uploadFile = storage.uploadFile.bind(storage);
-  const deleteMessages = storage.deleteMessages.bind(storage);
+  const deletedIds = [];
   storage.uploadFile = async (...args) => { started.resolve(); await gate.promise; return uploadFile(...args); };
-  storage.deleteMessages = async (ids, ref) => { const r = await deleteMessages(ids, ref); deleted.resolve(); return r; };
+  const deleteMessages = storage.deleteMessages.bind(storage);
+  storage.deleteMessages = async (ids, ref) => { deletedIds.push(...ids); return deleteMessages(ids, ref); };
 
   const u = new URL(url);
   const req = http.request({
@@ -238,12 +240,17 @@ test('WebDAV aborta o PUT durante o envio sem deixar partes no DC nem índice su
   req.end(body);
 
   await started.promise; // o servidor já recebeu tudo e está na fase de ENVIO
-  req.destroy(); // cliente desiste (rclone) — o servidor precisa parar e limpar
+  req.destroy(); // cliente desiste (rclone)
   await new Promise((r) => setTimeout(r, 100)); // deixa o servidor observar o close
   gate.resolve();
+  // Espera o servidor assentar o cancelamento (upload concluído + checkpoint).
+  for (let i = 0; i < 60 && storage.messages.size === 0; i++) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  await new Promise((r) => setTimeout(r, 100));
 
-  await deleted.promise; // o handler apagou as partes já enviadas no DC
-  assert.equal(storage.messages.size, 0, 'não deve sobrar parte no DC');
+  assert.deepEqual(deletedIds, [], 'nenhuma parte ja enviada e apagada no aborto');
+  assert.equal(storage.messages.size, 1, 'a parte ja aceita pelo Telegram fica para a retentativa');
   assert.equal(index.get(route), null, 'índice não pode ficar sujo');
 });
 
@@ -717,6 +724,43 @@ test('listMissingMedia e Engine.verifyMissingSync identificam mídias novas e ig
   assert.equal(engineRes.totalFaltantes, 1);
   assert.equal(engineRes.totalBytes, 2500);
   assert.equal(engine.state().sync.faltantesSync.totalFaltantes, 1);
+
+  // A verificacao padrao precisa incluir a lista completa, sem truncar em 200 itens por conversa.
+  const manyMissingTg = {
+    async *scanMedia() {
+      for (let id = 1001; id <= 1235; id++) {
+        yield { msg: { id, date: 1700000000 + id }, info: { name: `missing-${id}.bin`, size: 10, mime: 'application/octet-stream' } };
+      }
+    },
+  };
+  const allMissing = await listMissingMedia(manyMissingTg, engine.index, [
+    { key: 'many', title: 'Arquivos pendentes', ref: refSelf, lastId: 0 },
+  ]);
+  assert.equal(allMissing.totalFaltantes, 235);
+  assert.equal(allMissing.itens.length, 235);
+});
+
+test('sincronizarFaltantes busca mídias antigas mesmo quando o cursor da conversa já avançou', async (t) => {
+  const engine = await startEngine(t);
+  const ref = { type: 'self' };
+  const minIds = [];
+  const fakeTg = {
+    async *scanMedia(_ref, minId) {
+      minIds.push(minId);
+      if (minId < 12) yield { msg: { id: 12, date: 1700000020 }, info: { name: 'arquivo_antigo.pdf', size: 2500, mime: 'application/pdf' } };
+    },
+  };
+  engine.tg = fakeTg;
+  engine.saveSync({ conversas: [{ key: 'self', title: 'Mensagens Salvas', kind: 'salvas', ref, on: true, lastId: 50 }] });
+
+  const pending = await engine.verifyMissingSync();
+  assert.equal(pending.totalFaltantes, 1);
+  assert.equal(minIds[0], 0, 'a verificação deve examinar o histórico, não apenas mensagens posteriores ao cursor');
+
+  const imported = await engine.sincronizarFaltantes();
+  assert.equal(imported, 1);
+  assert.equal(minIds[1], 11, 'a sincronização deve voltar ao ponto anterior à mídia faltante');
+  assert.equal(engine.index.stats().files, 1);
 });
 
 test('sincronizarFaltantes busca mídias antigas mesmo quando o cursor da conversa já avançou', async (t) => {

@@ -11,7 +11,7 @@ import { pipeline, Transform, type Readable } from 'node:stream';
 import http = require('node:http');
 import crypto = require('node:crypto');
 import { encryptedSizeForPlain } from '../crypto';
-import type { UploadBridge, PlaceholderStateApi, UploadConditions } from './sync-bridge';
+import { syncRelativePath, type UploadBridge, type PlaceholderStateApi, type UploadConditions } from './sync-bridge';
 
 export interface CfApiRemoteBridgeConfig {
   /** Absolute SyncRoot path (e.g. C:\TeleVault). */
@@ -73,9 +73,41 @@ function stableFileId(remotePath: string): string {
   return crypto.createHash('sha256').update(remotePath).digest('hex').slice(0, 32);
 }
 
+const RETRY_AFTER_DEFAULT_MS = 1000;
+const RETRY_AFTER_MIN_MS = 100;
+const RETRY_AFTER_MAX_MS = 300_000;
+
+/** Parses an HTTP Retry-After header (delta-seconds or HTTP-date) into clamped ms. */
+export function parseRetryAfterMs(headerValue: unknown, nowMs: number = Date.now()): number | undefined {
+  const raw = Array.isArray(headerValue) ? headerValue[0] : headerValue;
+  if (typeof raw !== 'string' && typeof raw !== 'number') return undefined;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (!Number.isFinite(seconds) || seconds < 0) return undefined;
+    return Math.min(RETRY_AFTER_MAX_MS, Math.max(RETRY_AFTER_MIN_MS, Math.round(seconds * 1000)));
+  }
+  const targetMs = Date.parse(trimmed);
+  if (!Number.isFinite(targetMs)) return undefined;
+  return Math.min(RETRY_AFTER_MAX_MS, Math.max(RETRY_AFTER_MIN_MS, targetMs - nowMs));
+}
+
+/** True when a DriveServer error body describes an active upload lock. */
+export function isUploadInProgressBody(body: string | undefined): boolean {
+  if (!body) return false;
+  return /j[áa] existe uma publica[çc][ãa]o ativa|EUPLOADINPROGRESS/i.test(body);
+}
+
 /** Maps the statuses that need their own message; everything else is generic. */
-function assertOk(status: number, method: string, remotePath: string): void {
+function assertOk(status: number, method: string, remotePath: string, headers?: http.IncomingHttpHeaders, body?: string): void {
   if (status >= 200 && status < 300) return;
+  if ((status === 409 || status === 423 || status === 500) && isUploadInProgressBody(body)) {
+    throw Object.assign(
+      new Error(`DriveServer informou publicação ativa (${status}) em ${method} ${remotePath}.`),
+      { code: 'EUPLOADINPROGRESS', httpStatus: status },
+    );
+  }
   if (status === 401) {
     throw new Error('DriveServer recusou a requisição (401): token WebDAV inválido ou expirado.');
   }
@@ -84,6 +116,13 @@ function assertOk(status: number, method: string, remotePath: string): void {
   }
   if (status === 412) {
     throw Object.assign(new Error(`DriveServer recusou ${method} ${remotePath} (412): versão do índice mudou durante a operação.`), { code: 'EINDEXVERSIONCONFLICT' });
+  }
+  if (status === 503) {
+    const retryAfterMs = parseRetryAfterMs(headers?.['retry-after']) ?? RETRY_AFTER_DEFAULT_MS;
+    throw Object.assign(
+      new Error(`DriveServer indisponível (503) ao executar ${method} ${remotePath}; tentar novamente em ${retryAfterMs}ms.`),
+      { code: 'ESERVICEUNAVAILABLE', httpStatus: 503, retryAfterMs },
+    );
   }
   if (status === 507) {
     throw new Error(`DriveServer sem espaço (507) ao enviar ${remotePath}.`);
@@ -253,14 +292,14 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
       headers,
       contentLength: size,
     });
-    assertOk(res.status, 'PUT', remote);
+    assertOk(res.status, 'PUT', remote, res.headers, res.body);
     return { fileId: stableFileId(remote), encSize: encryptedSizeForPlain(size), size };
   }
 
   async deleteFile(absPath: string): Promise<void> {
     const remote = toRemotePath(this._cfg.syncRootPath, absPath);
     const res = await this._send('DELETE', remote);
-    assertOk(res.status, 'DELETE', remote);
+    assertOk(res.status, 'DELETE', remote, res.headers, res.body);
   }
 
   async renameFile(from: string, to: string): Promise<void> {
@@ -271,7 +310,7 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
     const res = await this._send('MOVE', fromRemote, {
       headers: { Destination: destination, Overwrite: 'T' },
     });
-    assertOk(res.status, 'MOVE', fromRemote);
+    assertOk(res.status, 'MOVE', fromRemote, res.headers, res.body);
   }
 
   /**
@@ -287,24 +326,46 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
       headers: { 'Content-Length': size },
       contentLength: size,
     });
-    assertOk(res.status, 'PUT', remote);
+    assertOk(res.status, 'PUT', remote, res.headers, res.body);
     return { fileId: stableFileId(remote), encSize: encryptedSizeForPlain(size), size };
   }
 
   /** CF_IN_SYNC_STATE_* for one placeholder; the sidecar owns the cldapi call. */
   async setInSyncState(absPath: string, state: number): Promise<void> {
+    const relPath = syncRelativePath(this._cfg.syncRootPath, absPath);
+    if (!relPath) {
+      throw new Error(`setInSyncState path must be inside SyncRoot: ${absPath}`);
+    }
     try {
-      await this._cfg.send({ action: 'setInSyncState', path: absPath, state });
+      await this._cfg.send({ action: 'setInSyncState', path: relPath, state });
     } catch (e) {
       // 0x80070178 (ERROR_NOT_A_CLOUD_FILE): path is no longer a placeholder,
       // which is not an error for us. Swallow it, surface everything else.
       const msg = e instanceof Error ? e.message : String(e);
       if (msg.includes('80070178') || /arquivo n[ãa]o [ée]/i.test(msg) || /not a cloud file/i.test(msg)) {
-        this._cfg.log?.('CfApi: setInSyncState ignorado (não é placeholder):', absPath, msg);
+        this._cfg.log?.('CfApi: setInSyncState ignorado (não é placeholder):', relPath, msg);
         return;
       }
       throw e;
     }
+  }
+
+  /** Converts an ordinary local file into a hydrated IN_SYNC CFAPI placeholder. */
+  async convertFileToPlaceholder(absPath: string): Promise<void> {
+    const relPath = syncRelativePath(this._cfg.syncRootPath, absPath);
+    if (!relPath) {
+      throw new Error(`convertFileToPlaceholder path must be inside SyncRoot: ${absPath}`);
+    }
+    await this._cfg.send({ action: 'convertFileToPlaceholder', path: relPath });
+  }
+
+  /** Refreshes the Windows Explorer shell icon overlay for one SyncRoot item. */
+  async notifyShellItem(absPath: string): Promise<void> {
+    const relPath = syncRelativePath(this._cfg.syncRootPath, absPath);
+    if (!relPath) {
+      throw new Error(`notifyShellItem path must be inside SyncRoot: ${absPath}`);
+    }
+    await this._cfg.send({ action: 'notifyShellItem', path: relPath, isDir: false });
   }
 
   private async _statMtimeMs(absPath: string): Promise<number | undefined> {
@@ -357,7 +418,7 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
         }
         throw new Error(`DriveServer respondeu ${raced.status} ao verificar MKCOL ${current}.`);
       }
-      assertOk(created.status, 'MKCOL', current);
+      assertOk(created.status, 'MKCOL', current, created.headers, created.body);
     }
   }
 
@@ -468,7 +529,13 @@ export class CfApiRemoteBridge implements UploadBridge, PlaceholderStateApi {
           const progressDecoder = new StringDecoder('utf8');
           const applyProgressScan = (scan: ProgressScan): void => {
             progressTail = scan.tail;
-            if (scan.error) fail(scan.error);
+            if (scan.error) {
+              if (isUploadInProgressBody(scan.error.message)) {
+                fail(Object.assign(scan.error, { code: 'EUPLOADINPROGRESS' }));
+                return;
+              }
+              fail(scan.error);
+            }
           };
           res.on('data', (chunk: Buffer) => {
             if (settled) return;

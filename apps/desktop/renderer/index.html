@@ -105,7 +105,6 @@
             <circle cx="17" cy="17" r="1"/>
           </svg>
           <span class="nav-label">Unidade</span>
-          <span class="nav-kbd">⌘1</span>
         </button>
         <button class="nav" data-tela="arquivos">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -129,7 +128,6 @@
             <path d="M16 16h5v5"/>
           </svg>
           <span class="nav-label">Sincronizar</span>
-          <span class="nav-kbd">⌘2</span>
         </button>
         <button class="nav" data-tela="registro">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -137,7 +135,6 @@
             <line x1="12" y1="19" x2="20" y2="19"/>
           </svg>
           <span class="nav-label">Registro</span>
-          <span class="nav-kbd">⌘4</span>
         </button>
         <button class="nav" data-tela="auditoria">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -145,7 +142,6 @@
             <path d="M9 12l2 2 4-4"/>
           </svg>
           <span class="nav-label">Auditoria</span>
-          <span class="nav-kbd">⌘5</span>
         </button>
       </nav>
     </div>
@@ -796,7 +792,7 @@
         </div>
         <div class="kpi-number">
           <div class="kpi-top"><span>NA FILA</span></div>
-          <div><b id="kpiTransfQueued">0</b><span class="kpi-sub">aguardando envio</span></div>
+          <div><b id="kpiTransfQueued">0</b><span class="kpi-sub">aguardando sincronização</span></div>
         </div>
       </div>
 
@@ -1301,6 +1297,128 @@
         </div>
       </div>
 
+      <div class="card card-flush" id="cardLocalRoots">
+        <div class="local-roots-header">
+          <div class="local-roots-heading">
+            <h2>Pastas e Drives</h2>
+            <p class="hint">Backup e espelho em tempo real para <code id="localRootsHostPrefix" class="local-roots-host">/Computadores/&lt;hostname&gt;</code></p>
+          </div>
+          <div class="local-roots-header-actions">
+            <button type="button" class="sec local-roots-btn-folder" id="btnAddLocalFolder">
+              <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
+              <span>Adicionar pasta</span>
+            </button>
+            <button type="button" class="prim local-roots-btn-drive" id="btnAddLocalDrive">
+              <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 14h18"/><circle cx="17" cy="17" r="1"/></svg>
+              <span>Adicionar drive</span>
+            </button>
+          </div>
+        </div>
+        <p class="error-inline hidden local-roots-card-error" id="localRootsError" role="alert"></p>
+        <p class="sr-only" id="localRootsAnnouncer" aria-live="polite"></p>
+        <div id="localRootsList" class="local-roots-list">
+          <p class="empty-state">Nenhuma pasta ou drive adicionado. Use "Adicionar pasta" ou "Adicionar drive" para sincronizar com /Computadores/&lt;hostname&gt;/&lt;nome&gt;.</p>
+        </div>
+        <div class="local-roots-footer">
+          <div class="local-roots-footer-left">
+            <svg class="ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+            <span id="localRootsLastCheck">Aguardando primeira verificação</span>
+          </div>
+          <span id="localRootsCount">0 locais configurados</span>
+        </div>
+      </div>
+
+      <dialog id="local-root-add-dialog" class="local-root-dialog" aria-labelledby="local-root-add-title" aria-describedby="local-root-add-desc">
+        <section class="local-root-dialog-body">
+          <header class="card-top">
+            <h2 id="local-root-add-title">Adicionar pasta local</h2>
+            <button type="button" class="ico-btn-sm" id="btnCloseLocalRootAdd" title="Fechar" aria-label="Fechar diálogo de adição">
+              <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </header>
+          <p id="local-root-add-desc" class="hint">Configure o nome lógico, o modo de sincronização e confira as exclusões técnicas aplicadas.</p>
+
+          <section id="localRootDrivePickerSection" class="hidden" aria-labelledby="local-root-drive-picker-title">
+            <h3 id="local-root-drive-picker-title" class="lbl-upper">Selecione o volume</h3>
+            <div id="localRootDriveList" class="local-drive-list" role="radiogroup" aria-label="Volumes disponíveis"></div>
+          </section>
+
+          <div id="localRootSelectedPathRow" class="local-root-field">
+            <label for="inpLocalRootPath" class="lbl-upper">Origem local</label>
+            <input id="inpLocalRootPath" class="mono-val" type="text" readonly>
+          </div>
+
+          <div class="local-root-field">
+            <label for="inpLocalRootDisplayName" class="lbl-upper">Nome lógico</label>
+            <input id="inpLocalRootDisplayName" type="text" placeholder="Ex.: Documentos ou Disco-C" spellcheck="false" autocomplete="off">
+          </div>
+
+          <fieldset class="local-root-fieldset">
+            <legend>Modo de sincronização</legend>
+            <label class="local-root-option" for="radioLocalRootBackup">
+              <input type="radio" id="radioLocalRootBackup" name="localRootMode" value="backup" checked>
+              <span><b>Backup (unidirecional)</b> — envia alterações locais para a nuvem; não apaga arquivos locais.</span>
+            </label>
+            <label class="local-root-option" for="radioLocalRootMirror">
+              <input type="radio" id="radioLocalRootMirror" name="localRootMode" value="mirror">
+              <span><b>Espelho (bidirecional)</b> — sincroniza criações, edições e exclusões nos dois sentidos.</span>
+            </label>
+          </fieldset>
+
+          <section id="localRootPreviewBox" class="local-root-preview hidden" aria-live="polite">
+            <div class="local-root-preview-dest">
+              <span class="lbl-upper">Destino remoto</span>
+              <code id="localRootRemotePathPreview" class="text-cyan">—</code>
+            </div>
+            <div id="localRootSystemAlert" class="local-root-alert hidden" role="alert"></div>
+            <div id="localRootOverlapError" class="local-root-alert local-root-alert-err hidden" role="alert"></div>
+            <ul id="localRootWarnings" class="local-root-warnings hidden" aria-label="Avisos de configuração"></ul>
+            <details id="localRootExclusionsDetails" class="local-root-exclusions" open>
+              <summary id="localRootExclusionsSummary">Exclusões técnicas aplicadas (0)</summary>
+              <ul id="localRootExclusionsList" class="local-root-exclusions-list" aria-label="Exclusões técnicas aplicadas"></ul>
+            </details>
+          </section>
+
+          <div class="local-root-dialog-actions">
+            <button type="button" class="sec" id="btnCancelLocalRootAdd">Cancelar</button>
+            <button type="button" class="prim" id="btnConfirmLocalRootAdd" disabled>Adicionar</button>
+          </div>
+        </section>
+      </dialog>
+
+      <dialog id="local-root-remove-dialog" class="local-root-dialog local-root-dialog-sm" aria-labelledby="local-root-remove-title" aria-describedby="local-root-remove-desc">
+        <section class="local-root-dialog-body">
+          <header class="card-top">
+            <h2 id="local-root-remove-title">Remover pasta ou drive</h2>
+            <button type="button" class="ico-btn-sm" id="btnCloseLocalRootRemove" title="Fechar" aria-label="Fechar diálogo de remoção">
+              <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </header>
+          <p id="local-root-remove-desc" class="hint"></p>
+
+          <fieldset class="local-root-fieldset">
+            <legend>O que fazer com os arquivos na nuvem?</legend>
+            <label class="local-root-option" for="radioRemoveKeepRemote">
+              <input type="radio" id="radioRemoveKeepRemote" name="localRootRemoveAction" value="keep" checked>
+              <span><b>Manter arquivos na nuvem</b> — remove apenas o vínculo deste computador.</span>
+            </label>
+            <label class="local-root-option" for="radioRemoveDeleteRemote">
+              <input type="radio" id="radioRemoveDeleteRemote" name="localRootRemoveAction" value="delete">
+              <span><b>Apagar também os arquivos remotos</b> — exclui permanentemente a cópia no Telegram.</span>
+            </label>
+          </fieldset>
+
+          <div id="localRootDeleteWarning" class="local-root-alert local-root-alert-err hidden" role="alert">
+            Ação irreversível: todos os arquivos remotos desta pasta ou drive serão apagados da nuvem. Os arquivos locais neste computador não serão removidos.
+          </div>
+
+          <div class="local-root-dialog-actions">
+            <button type="button" class="sec" id="btnCancelLocalRootRemove">Cancelar</button>
+            <button type="button" class="prim" id="btnConfirmLocalRootRemove">Remover vínculo</button>
+          </div>
+        </section>
+      </dialog>
+
       <div class="card">
         <div class="card-top">
           <h2>Outros computadores</h2>
@@ -1318,7 +1436,7 @@
               <path d="M12 7v5l3 2"/>
             </svg>
             <h2>Arquivos faltantes para sincronização</h2>
-            <span class="pill-active" id="pendingSyncBadge">0 faltantes (0 B)</span>
+            <span class="pill-active" id="pendingSyncBadge">Não verificado</span>
           </div>
           <button class="sec" id="btnCheckPending" type="button">Verificar agora</button>
         </div>
@@ -1327,7 +1445,7 @@
         </div>
         <div class="card-footer-bar">
           <span class="hint" id="pendingSyncSummary">Nenhuma verificação executada ainda.</span>
-          <button class="prim" id="btnSyncPending" type="button">Sincronizar faltantes</button>
+          <button class="prim" id="btnSyncPending" type="button" disabled>Sincronizar faltantes</button>
         </div>
       </div>
 
@@ -1673,13 +1791,13 @@
                 <div class="calib-row-main">
                   <div class="flex-ico-gap8">
                     <b>Intervalo máximo</b>
-                    <span class="badge-green-sm">Sugerido: 1000</span>
+                    <span class="badge-green-sm">Sugerido: 8000</span>
                   </div>
                   <small class="hint">Teto a que o gate pode desacelerar sozinho.</small>
                 </div>
                 <div class="stepper-box stepper-pm">
                   <button type="button" class="pm-btn" data-step="-50" data-target="optMaxInterval" aria-label="Diminuir intervalo máximo">−</button>
-                  <input id="optMaxInterval" type="number" min="0" max="60000" step="50" value="1000" aria-label="Intervalo máximo em ms">
+                  <input id="optMaxInterval" type="number" min="0" max="60000" step="50" value="8000" aria-label="Intervalo máximo em ms">
                   <span class="calib-unit">ms</span>
                   <button type="button" class="pm-btn" data-step="50" data-target="optMaxInterval" aria-label="Aumentar intervalo máximo">+</button>
                 </div>
@@ -1688,13 +1806,13 @@
                 <div class="calib-row-main">
                   <div class="flex-ico-gap8">
                     <b>Intervalo pós-flood</b>
-                    <span class="badge-green-sm">Sugerido: 250</span>
+                    <span class="badge-green-sm">Sugerido: 500</span>
                   </div>
                   <small class="hint">Cadência mínima logo depois de um bloqueio.</small>
                 </div>
                 <div class="stepper-box stepper-pm">
                   <button type="button" class="pm-btn" data-step="-10" data-target="optFloodInterval" aria-label="Diminuir intervalo pós-flood">−</button>
-                  <input id="optFloodInterval" type="number" min="0" max="60000" step="10" value="250" aria-label="Intervalo pós-flood em ms">
+                  <input id="optFloodInterval" type="number" min="0" max="60000" step="10" value="500" aria-label="Intervalo pós-flood em ms">
                   <span class="calib-unit">ms</span>
                   <button type="button" class="pm-btn" data-step="10" data-target="optFloodInterval" aria-label="Aumentar intervalo pós-flood">+</button>
                 </div>
@@ -1811,7 +1929,7 @@
               <div>
                 <div class="flex-ico-gap8">
                   <b>Leitura (download)</b>
-                  <span class="badge-green-sm">3 AJUSTES</span>
+                  <span class="badge-green-sm">4 AJUSTES</span>
                 </div>
                 <small class="hint">Downloads simultâneos e tempo de vida das referências de mensagem.</small>
               </div>
@@ -1830,6 +1948,20 @@
                   <button type="button" class="pm-btn" data-step="-1" data-target="optReadParallelism" aria-label="Diminuir paralelismo de leitura">−</button>
                   <input id="optReadParallelism" type="number" min="1" max="16" step="1" value="4" aria-label="Paralelismo de leitura">
                   <button type="button" class="pm-btn" data-step="1" data-target="optReadParallelism" aria-label="Aumentar paralelismo de leitura">+</button>
+                </div>
+              </div>
+              <div class="calib-row">
+                <div class="calib-row-main">
+                  <div class="flex-ico-gap8">
+                    <b>Chunks simultâneos por bot</b>
+                    <span class="badge-green-sm">Sugerido: 2</span>
+                  </div>
+                  <small class="hint">Limite de downloads simultâneos atribuídos a cada bot. O paralelismo total continua limitado pelo paralelismo de leitura.</small>
+                </div>
+                <div class="stepper-box stepper-pm">
+                  <button type="button" class="pm-btn" data-step="-1" data-target="optDownloadChunksPerBot" aria-label="Diminuir chunks simultâneos por bot">−</button>
+                  <input id="optDownloadChunksPerBot" type="number" min="1" max="16" step="1" value="2" aria-label="Chunks simultâneos por bot">
+                  <button type="button" class="pm-btn" data-step="1" data-target="optDownloadChunksPerBot" aria-label="Aumentar chunks simultâneos por bot">+</button>
                 </div>
               </div>
               <div class="calib-row">
@@ -2582,6 +2714,7 @@
 <script src="modules/transfers-view.js"></script>
 <script src="modules/sync-renderers.js"></script>
 <script src="modules/sync-view.js"></script>
+<script src="modules/local-roots-view.js"></script>
 <script src="modules/options-tuning.js"></script>
 <script src="modules/options-bots.js"></script>
 <script src="modules/options-view.js"></script>

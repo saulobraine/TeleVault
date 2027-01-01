@@ -141,7 +141,7 @@ function createOptionsViewHarness() {
         const listeners = new Map();
         const attrs = new Map();
         const node = {
-          tagName: tag.toUpperCase(), type: '', className: '', value: '', placeholder: '', textContent: '', dataset: {}, children: [],
+          tagName: tag.toUpperCase(), type: '', className: '', value: '', checked: false, placeholder: '', textContent: '', dataset: {}, children: [],
           setAttribute(k, v) { attrs.set(k, String(v)); },
           getAttribute(k) { return attrs.get(k); },
           addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
@@ -191,6 +191,7 @@ function createOptionsViewHarness() {
             name: b.name || `Bot ${idx + 1}`,
             tokenMasked: b.token ? `${b.token.slice(0, 4)}...${b.token.slice(-4)}` : '1111...9999',
             hasToken: true,
+            enabled: b.enabled !== false,
           }));
           currentOpts = {
             ...currentOpts,
@@ -317,7 +318,7 @@ test('OptionsView configura repetidor de bots, preserva existentes ao adicionar 
     partSizeMib: 20,
     botTokenCount: 1,
     botTokensMasked: ['1111...9999'],
-    bots: [{ id: 'bot-1', name: 'Bot Alpha', tokenMasked: '1111...9999', hasToken: true }],
+    bots: [{ id: 'bot-1', name: 'Bot Alpha', tokenMasked: '1111...9999', hasToken: true, enabled: true }],
   });
   await view.load();
   assert.equal(texts.get('optBotTokensBadge'), '1 bot');
@@ -331,6 +332,9 @@ test('OptionsView configura repetidor de bots, preserva existentes ao adicionar 
   repeaterChildren[1].children[0].emit('input');
   repeaterChildren[1].children[1].value = '555555:TOKEN_TWO';
   repeaterChildren[1].children[1].emit('input');
+  const firstEnabled = repeaterChildren[0].children[2].children[0];
+  firstEnabled.checked = false;
+  firstEnabled.emit('change');
 
   elements.get('btnSaveBotTokens').emit('click');
   await new Promise((r) => setImmediate(r));
@@ -338,8 +342,11 @@ test('OptionsView configura repetidor de bots, preserva existentes ao adicionar 
   assert.equal(savedPayloads.at(-1).bots.length, 2);
   assert.equal(savedPayloads.at(-1).bots[0].id, 'bot-1');
   assert.equal(savedPayloads.at(-1).bots[0].token, '');
+  assert.equal(savedPayloads.at(-1).bots[0].enabled, false);
+  assert.equal(savedPayloads.at(-1).bots[1].enabled, true);
   assert.equal(savedPayloads.at(-1).bots[1].token, '555555:TOKEN_TWO');
   assert.equal(texts.get('optBotTokensBadge'), '2 bots');
+  assert.match(texts.get('optBotTokensStatus') || '', /desativado manualmente/);
 
   elements.get('btnClearBotTokens').emit('click');
   await new Promise((r) => setImmediate(r));

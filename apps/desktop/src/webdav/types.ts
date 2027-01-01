@@ -37,7 +37,7 @@ export interface ReadCryptoContext {
 
 /** Storage surface the WebDAV server needs from the Telegram backend. */
 export interface WebdavStorage {
-  readRange(part: IndexPart, start: number, end: number, cryptoCtx?: ReadCryptoContext | null): AsyncGenerator<Buffer>;
+  readRange(part: IndexPart, start: number, end: number, cryptoCtx?: ReadCryptoContext | null, isCancelled?: IsCancelledFn): AsyncGenerator<Buffer>;
   uploadFile(
     localPath: string,
     displayName?: string,

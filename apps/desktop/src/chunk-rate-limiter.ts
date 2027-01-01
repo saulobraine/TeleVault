@@ -32,9 +32,13 @@ export interface ChunkRateLimiterOptions {
   defaultChunkBytes?: number;
 }
 
+export type RateLimitPriority = 'high' | 'normal';
+
 export interface ChunkRateLimiterStats {
   active: number;
   waiters: number;
+  highWaiters: number;
+  normalWaiters: number;
   concurrency: number;
   intervalMs: number;
   floods: number;
@@ -46,8 +50,10 @@ export interface ChunkRateLimiterStats {
   recoverySuccessesRequired: number;
 }
 
+const HIGH_PRIORITY_BURST_RATIO = 4;
+
 export class ChunkRateLimiter {
-  private readonly _maxConcurrency: number;
+  private _maxConcurrency: number;
   private readonly _minIntervalMs: number;
   private readonly _maxIntervalMs: number;
   private readonly _floodIntervalMs: number;
@@ -73,7 +79,9 @@ export class ChunkRateLimiter {
   private _floodWaitMs = 0;
   private _streak = 0;
   private _intervalMs: number;
-  private readonly _waiters: Array<() => void> = [];
+  private _highDispatchedStreak = 0;
+  private readonly _highWaiters: Array<() => void> = [];
+  private readonly _normalWaiters: Array<() => void> = [];
 
   constructor(options: ChunkRateLimiterOptions = {}) {
     this._maxConcurrency = Math.max(1, options.maxConcurrency ?? 2);
@@ -106,6 +114,16 @@ export class ChunkRateLimiter {
     this._byteBucket?.setLimitKibPerSec(limitKibPerSec);
   }
 
+  /** Updates the global concurrency budget without interrupting active chunks. */
+  setMaxConcurrency(maxConcurrency: number): void {
+    const value = Number(maxConcurrency);
+    if (!Number.isFinite(value)) return;
+    this._maxConcurrency = Math.max(1, Math.min(100, Math.floor(value)));
+    const available = Math.max(0, this._limitNow() - this._active);
+    const waiting = this._highWaiters.length + this._normalWaiters.length;
+    for (let i = 0; i < Math.min(available, waiting); i += 1) this._wakeNext();
+  }
+
   get currentConcurrency(): number {
     return this._limitNow();
   }
@@ -114,9 +132,14 @@ export class ChunkRateLimiter {
     return this._intervalMs;
   }
 
-  /** Runs `task` respecting concurrency, cadence, and optional byte budget. */
-  async run<T>(task: () => Promise<T>, bytes?: number, isCancelled?: CancellationCheck): Promise<T> {
-    await this.enter(bytes, isCancelled);
+  /** Runs `task` respecting concurrency, cadence, priority, and optional byte budget. */
+  async run<T>(
+    task: () => Promise<T>,
+    bytes?: number,
+    isCancelled?: CancellationCheck,
+    priority: RateLimitPriority = 'normal',
+  ): Promise<T> {
+    await this.enter(bytes, isCancelled, priority);
     try {
       return await task();
     } finally {
@@ -125,8 +148,12 @@ export class ChunkRateLimiter {
   }
 
   /** Reserves a slot and waits out cadence/pause/byte-budget. Pair with {@link leave}. */
-  async enter(bytes?: number, isCancelled?: CancellationCheck): Promise<void> {
-    await this._acquire(isCancelled);
+  async enter(
+    bytes?: number,
+    isCancelled?: CancellationCheck,
+    priority: RateLimitPriority = 'normal',
+  ): Promise<void> {
+    await this._acquire(isCancelled, priority);
     try {
       await this._pace(bytes, isCancelled);
     } catch (error) {
@@ -135,26 +162,32 @@ export class ChunkRateLimiter {
     }
   }
 
+  /** Remaining global flood pause in milliseconds. */
+  pausedRemainingMs(): number {
+    return Math.max(0, this._pausedUntil - this._now());
+  }
+
   /** Releases a slot reserved by {@link enter}. */
   leave(): void {
     this._release();
   }
 
-  /** Records a `FLOOD_WAIT`: pauses the whole gate and doubles the interval. */
+  /** Records a `FLOOD_WAIT`: pauses the whole gate and scales the interval once per flood window. */
   notifyFlood(seconds = 0): void {
     const now = this._now();
     const waitMs = Math.max(0, seconds) * 1000;
     this._floods += 1;
     this._floodWaitMs += waitMs;
     this._streak = 0;
-    this._recoveryMode = true;
-    this._recoverySuccesses = 0;
-    // A flood arriving while already in penalty is the same event (2 simultaneous
-    // parts). Do not multiply the interval again — that pushed cadence to 3-8 s
-    // per part and strangled bandwidth.
+    // A flood arriving while already in penalty belongs to the same concurrent
+    // burst. Do not re-multiply the interval or reset recoverySuccesses in a
+    // cascade — only extend pause/penalty if the new wait is longer.
     const fresh = now >= this._penaltyUntil;
     if (fresh) {
-      this._intervalMs = Math.min(this._maxIntervalMs, Math.max(this._intervalMs * this._increaseFactor, this._floodIntervalMs));
+      this._recoveryMode = true;
+      this._recoverySuccesses = 0;
+      const floodFloor = Math.max(this._floodIntervalMs, this._intervalMs * this._increaseFactor);
+      this._intervalMs = Math.min(this._maxIntervalMs, floodFloor);
     }
     this._penaltyUntil = Math.max(this._penaltyUntil, now + Math.max(this._cooldownMs, waitMs + this._floodMarginMs));
     this._pausedUntil = Math.max(this._pausedUntil, now + waitMs + this._floodMarginMs + this._jitter());
@@ -180,7 +213,9 @@ export class ChunkRateLimiter {
   stats(): ChunkRateLimiterStats {
     return {
       active: this._active,
-      waiters: this._waiters.length,
+      waiters: this._highWaiters.length + this._normalWaiters.length,
+      highWaiters: this._highWaiters.length,
+      normalWaiters: this._normalWaiters.length,
       concurrency: this._limitNow(),
       intervalMs: this._intervalMs,
       floods: this._floods,
@@ -193,11 +228,11 @@ export class ChunkRateLimiter {
     };
   }
 
-  private async _acquire(isCancelled?: CancellationCheck): Promise<void> {
+  private async _acquire(isCancelled?: CancellationCheck, priority: RateLimitPriority = 'normal'): Promise<void> {
     for (;;) {
       if (isCancelledNow(isCancelled)) throw abortUploadError();
       if (this._active < this._limitNow()) break;
-      await this._waitForSlot(isCancelled);
+      await this._waitForSlot(isCancelled, priority);
       if (isCancelledNow(isCancelled)) {
         this._wakeNext();
         throw abortUploadError();
@@ -206,10 +241,11 @@ export class ChunkRateLimiter {
     this._active += 1;
   }
 
-  private _waitForSlot(isCancelled?: CancellationCheck): Promise<void> {
+  private _waitForSlot(isCancelled?: CancellationCheck, priority: RateLimitPriority = 'normal'): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       let settled = false;
       let dispose = (): void => {};
+      const queue = priority === 'high' ? this._highWaiters : this._normalWaiters;
       const waiter = (): void => {
         if (settled) return;
         settled = true;
@@ -220,10 +256,10 @@ export class ChunkRateLimiter {
         if (settled) return;
         settled = true;
         dispose();
-        this._removeWaiter(waiter);
+        this._removeWaiter(queue, waiter);
         reject(abortUploadError());
       };
-      this._waiters.push(waiter);
+      queue.push(waiter);
       if (typeof isCancelled === 'function') {
         dispose = onCancelled(isCancelled, cancelListener);
         if (isCancelledNow(isCancelled)) cancelListener();
@@ -231,14 +267,30 @@ export class ChunkRateLimiter {
     });
   }
 
-  private _removeWaiter(waiter: () => void): void {
-    const index = this._waiters.indexOf(waiter);
-    if (index >= 0) this._waiters.splice(index, 1);
+  private _removeWaiter(queue: Array<() => void>, waiter: () => void): void {
+    const index = queue.indexOf(waiter);
+    if (index >= 0) queue.splice(index, 1);
   }
 
   private _wakeNext(): void {
-    const next = this._waiters.shift();
-    if (next) next();
+    const shouldYieldNormal = this._highDispatchedStreak >= HIGH_PRIORITY_BURST_RATIO && this._normalWaiters.length > 0;
+    if (this._highWaiters.length > 0 && !shouldYieldNormal) {
+      this._highDispatchedStreak += 1;
+      const nextHigh = this._highWaiters.shift();
+      if (nextHigh) nextHigh();
+      return;
+    }
+    if (this._normalWaiters.length > 0) {
+      this._highDispatchedStreak = 0;
+      const nextNormal = this._normalWaiters.shift();
+      if (nextNormal) nextNormal();
+      return;
+    }
+    if (this._highWaiters.length > 0) {
+      this._highDispatchedStreak += 1;
+      const nextHigh = this._highWaiters.shift();
+      if (nextHigh) nextHigh();
+    }
   }
 
   private _release(): void {

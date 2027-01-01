@@ -89,6 +89,36 @@ test('ChunkRateLimiter._pace cancela durante sleep de cadencia sem vazar slot', 
   assert.equal(limiter.stats().active, 0);
 });
 
+test('ChunkRateLimiter atualiza o orçamento global de concorrência sem interromper chunks ativos', async () => {
+  const limiter = new ChunkRateLimiter({
+    maxConcurrency: 1,
+    minIntervalMs: 0,
+    startIntervalMs: 0,
+    maxIntervalMs: 0,
+    jitterMs: 0,
+  });
+  await limiter.enter();
+  const second = limiter.enter();
+  const third = limiter.enter();
+  await sleep(5);
+  assert.equal(limiter.stats().active, 1);
+  limiter.setMaxConcurrency(3);
+  await Promise.all([second, third]);
+  assert.equal(limiter.stats().active, 3);
+
+  limiter.setMaxConcurrency(1);
+  const fourth = limiter.enter();
+  await sleep(5);
+  assert.equal(limiter.stats().active, 3, 'reduzir limite não interrompe operações em andamento');
+  limiter.leave();
+  limiter.leave();
+  limiter.leave();
+  await fourth;
+  assert.equal(limiter.stats().active, 1);
+  limiter.leave();
+  assert.equal(limiter.stats().active, 0);
+});
+
 test('ByteTokenBucket.consume rejeita com ECONNABORTED durante espera e limpa waiter', async () => {
   const bucket = new ByteTokenBucket({ limitKibPerSec: 1, burstSeconds: 1 });
   await bucket.consume(1024); // drain burst

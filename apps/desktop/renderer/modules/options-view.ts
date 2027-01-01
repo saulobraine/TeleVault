@@ -390,7 +390,7 @@ namespace TeleVaultUI {
       const transfers = OptionsView.clampTransfers(this._dom.byId<HTMLInputElement>('optTransfers')!.value);
       const bots: BotSubmitEntry[] = this._botRows
         .filter((r) => r.hasToken || r.token.trim().length > 0)
-        .map((r) => ({ id: r.id, name: r.name.trim() || 'Bot', token: r.token.trim() }));
+        .map((r) => ({ id: r.id, name: r.name.trim() || 'Bot', token: r.token.trim(), enabled: r.enabled }));
       const payload: OptionsPayload = { ...this._readFormPayload(transfers, this._readTuning()), bots };
       const res = await this._ipc.call<SaveOptionsResponse>(btn, 'salvarOpcoes', payload);
       this._applySaveResponse(res, seq);

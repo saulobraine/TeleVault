@@ -9,6 +9,32 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { ConnectivityMonitor } = require('../src/network/connectivity-monitor');
 
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+test('ConnectivityMonitor: waitUntilAvailable does not treat unknown state as online', async (t) => {
+  const probe = deferred();
+  const monitor = new ConnectivityMonitor({ probe: () => probe.promise, intervalMs: 60_000 });
+  t.after(() => monitor.stop());
+
+  monitor.start();
+  assert.equal(monitor.snapshot.state, 'unknown');
+  assert.equal(monitor.isAvailable, false);
+
+  let settled = false;
+  const waiting = monitor.waitUntilAvailable().then(() => { settled = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false, 'must wait for the first reachability result');
+
+  probe.resolve({ google: true, cloudflare: true });
+  await waiting;
+  assert.equal(monitor.snapshot.state, 'online');
+  assert.equal(monitor.isAvailable, true);
+});
+
 test('ConnectivityMonitor only declares offline after consecutive failures and recovers with hysteresis', async () => {
   const results = [
     { google: false, cloudflare: false },
@@ -38,10 +64,13 @@ test('ConnectivityMonitor only declares offline after consecutive failures and r
   monitor.stop();
 });
 
-test('ConnectivityMonitor exposes partial endpoint failure as unstable without pausing connectivity', async () => {
+test('ConnectivityMonitor exposes partial endpoint failure as unstable after unstableThreshold without pausing connectivity', async () => {
   const monitor = new ConnectivityMonitor({
     probe: async () => ({ google: true, cloudflare: false }),
+    unstableThreshold: 2,
   });
+  await monitor.checkNow();
+  assert.equal(monitor.snapshot.state, 'online');
   await monitor.checkNow();
   assert.equal(monitor.snapshot.state, 'unstable');
   assert.equal(monitor.isAvailable, true);
@@ -119,4 +148,44 @@ test('start after stop resumes probing and leaves the stopped state', async () =
   assert.equal(monitor.snapshot.state, 'online');
   assert.equal(monitor.isAvailable, true);
   monitor.stop();
+});
+
+test('Engine.state exposes connectivity diagnostics for the renderer and support logs', (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { Engine } = require('../src/engine');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-connectivity-state-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const engine = new Engine({ dataDir: dir, rclonePath: '', config: {} });
+  assert.equal(engine.state().connectivity.state, 'unknown');
+  assert.equal(engine.state().connectivity.endpoints, null);
+  engine.stopConnectivityMonitor();
+});
+
+test('shutdownEngine stops connectivity monitor only after backupNow finishes and logs backup errors', async () => {
+  const { shutdownEngine } = require('../src/engine/engine-mount');
+  const events = [];
+  const logs = [];
+  const engine = {
+    vfsDrainer: { stop: () => events.push('vfs-stop') },
+    _pararTimers: () => events.push('timers-stop'),
+    miniaturas: { parar: () => events.push('thumbs-stop') },
+    _mountPromise: null,
+    _nativeMount: null,
+    mounter: { unmount: async () => events.push('unmount') },
+    index: { revision: () => 3, saveNow: () => events.push('save'), flushSave: async () => events.push('flush') },
+    _backupTimer: setTimeout(() => {}, 60_000),
+    _backupDeadlineTimer: null,
+    _backupPendingSince: Date.now(),
+    backupNow: async () => { events.push('backup-now'); throw new Error('backup-boom'); },
+    stopConnectivityMonitor: () => events.push('monitor-stop'),
+    server: null,
+    status: 'conectado',
+    vaultManager: { clearKeys: () => events.push('clear-keys') },
+    log: (...args) => logs.push(args.join(' ')),
+  };
+  await shutdownEngine(engine);
+  assert.ok(events.indexOf('backup-now') < events.indexOf('monitor-stop'), 'backupNow must run before monitor stops');
+  assert.ok(logs.some((line) => line.includes('backup-boom')), 'shutdown backup error must be logged');
 });

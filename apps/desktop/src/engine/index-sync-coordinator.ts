@@ -754,6 +754,8 @@ export class IndexSyncCoordinator {
       .filter((c) => c.on)
       .map((c) => ({ ...c, title: c.title || 'Conversa' }));
     if (!chats.length) {
+      this.missingMedia = null;
+      this._missingRewind = null;
       const liveMeta = this.deps.index.liveMeta();
       liveMeta.sync = liveMeta.sync || {};
       liveMeta.sync.ultimo = Date.now();
@@ -773,6 +775,7 @@ export class IndexSyncCoordinator {
     liveMeta.sync = liveMeta.sync || {};
     liveMeta.sync.ultimo = Date.now();
     this.missingMedia = null;
+    this._missingRewind = null;
     this.deps.index.changed();
     this.deps.log(`Sincronização concluída: ${count} arquivo(s) novo(s) na unidade (pasta Telegram).`);
     return count;
@@ -930,8 +933,8 @@ function buildMergeConflictReviewItems(
     path: conflict.path,
     kind: 'meta',
     type: conflict.type,
-    local: { present: conflict.local !== null && conflict.local !== undefined },
-    remote: { present: conflict.remote !== null && conflict.remote !== undefined },
+    local: { present: conflict.localPresent },
+    remote: { present: conflict.remotePresent },
   }));
   return [...nodeItems, ...metaItems].sort((left, right) => keyOf(left.path).localeCompare(keyOf(right.path)));
 }

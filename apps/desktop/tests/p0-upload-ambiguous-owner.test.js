@@ -75,6 +75,13 @@ test('rejeicao explicita do bot persiste primary antes do fallback', async (t) =
       },
     },
   };
+  let fallbackCalls = 0;
+  let botDisabled = false;
+  const fallbackEntry = {
+    id: 'bot-2', name: 'Bot 2', token: 'token-2', isPrimary: false,
+    pool: { laneCount: 2, run: (task) => task(), notifySuccess() {}, notifyFlood() {} },
+    client: { sendFile: async (_peer, options) => { fallbackCalls++; return { id: 200, randomId: options.randomId }; } },
+  };
   const primaryEntry = {
     id: 'primary', name: 'Principal', token: null, isPrimary: true,
     pool: { laneCount: 2, run: (task) => task(), notifySuccess() {}, notifyFlood() {} },
@@ -85,11 +92,11 @@ test('rejeicao explicita do bot persiste primary antes do fallback', async (t) =
   storage._botPool = {
     acquireEntry: async (preferredOwnerId) => {
       assert.equal(preferredOwnerId, undefined);
-      return botEntry;
+      return botDisabled ? fallbackEntry : botEntry;
     },
     acquirePrimaryEntry: () => primaryEntry,
     releaseEntry() {},
-    disableBot() {},
+    disableBot: () => { botDisabled = true; },
   };
   storage._botSessionManager = {
     getOrCreateSession: async () => ({}),
@@ -102,8 +109,9 @@ test('rejeicao explicita do bot persiste primary antes do fallback', async (t) =
     '1234567890123456789', undefined, async (ownerId) => { owners.push(ownerId); },
   );
 
-  assert.equal(result.msgId, 100);
+  assert.equal(result.msgId, 200);
   assert.equal(botCalls, 1);
-  assert.equal(primaryCalls, 1);
-  assert.deepEqual(owners, ['bot-1', 'primary'], 'owner fallback must be persisted before primary SendMedia');
+  assert.equal(fallbackCalls, 1);
+  assert.equal(primaryCalls, 0);
+  assert.deepEqual(owners, ['bot-1', 'bot-2'], 'owner migration must be persisted before SendMedia on the replacement bot');
 });

@@ -112,11 +112,38 @@ export function createTelegramClient(engine: Engine, session?: string): void {
     session: session === undefined ? engine.config.session : session,
     log: engine.log,
     cacheDir: path.join(engine.dataDir, 'previas'),
+    publicationJournalDir: path.join(engine.dataDir, 'telegram-publications'),
   });
+  void engine.tg.cleanupPersistenceArtifacts().catch((error) => {
+    engine.log('[storage:cleanup] varredura adiada:', error instanceof Error ? error.message : String(error));
+  });
+  engine.tg.setConnectivityGate((isCancelled) => engine.connectivityMonitor.waitUntilAvailable(isCancelled));
   // Resolve through OptionsManager so legacy upload-recovery defaults are migrated and persisted before the first MTProto upload.
   engine.tg.tuning = engine.optionsManager._resolveConfigTuning(engine.config);
   engine.tg._botTokens = Array.isArray(engine.config.botTokens) ? [...engine.config.botTokens] : [];
-  engine.tg._bots = Array.isArray(engine.config.bots) ? engine.config.bots.map((b) => ({ ...b })) : undefined;
+  const configuredBots = Array.isArray(engine.config.bots) && engine.config.bots.length
+    ? engine.config.bots.map((bot) => ({ ...bot, enabled: bot.enabled !== false }))
+    : engine.tg._botTokens.map((token, index) => ({ id: `bot-${index + 1}`, name: `Bot ${index + 1}`, token, enabled: true }));
+  engine.config.bots = configuredBots;
+  engine.tg._bots = configuredBots.length ? configuredBots.map((bot) => ({ ...bot })) : undefined;
+  engine.tg.onBotDisabled = (botId, reason) => {
+    const bot = engine.config.bots?.find((item) => item.id === botId);
+    if (!bot || bot.enabled === false) return;
+    bot.enabled = false;
+    bot.disabledReason = reason.replace(/\b\d{5,}:[A-Za-z0-9_-]{10,}\b/g, '[token]').slice(0, 500);
+    bot.disabledAt = Date.now();
+    bot.disabledSource = 'automatic';
+    const runtimeBot = engine.tg?._bots?.find((item) => item.id === botId);
+    if (runtimeBot) {
+      runtimeBot.enabled = false;
+      runtimeBot.disabledReason = bot.disabledReason;
+      runtimeBot.disabledAt = bot.disabledAt;
+      runtimeBot.disabledSource = 'automatic';
+    }
+    engine.saveConfig(engine.config);
+    engine.log(`[bots] conta ${bot.name} desativada automaticamente: ${bot.disabledReason}`);
+    engine._emit();
+  };
   syncPartCheckpointWiring(engine);
 }
 
@@ -142,9 +169,12 @@ export async function afterLoginFlow(engine: Engine): Promise<void> {
 }
 
 export async function loadInitialIndex(engine: Engine, fresh: boolean): Promise<void> {
-  const hasLocal = engine.index.load((stage, event, elapsedMs) => {
-    engine.log(`[startup] stage=${stage} event=${event} elapsedMs=${elapsedMs.toFixed(1)}`);
-  });
+  const alreadyLoaded = typeof engine.index.isLoaded === 'function' && engine.index.isLoaded();
+  const hasLocal = alreadyLoaded
+    ? true
+    : engine.index.load((stage, event, elapsedMs) => {
+      engine.log(`[startup] stage=${stage} event=${event} elapsedMs=${elapsedMs.toFixed(1)}`);
+    });
   if (fresh) {
     if (!hasLocal) { engine.index.saveNow(); await engine.index.flushSave(); } // P1-2: persiste antes de seguir
     return;

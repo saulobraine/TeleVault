@@ -113,6 +113,7 @@ interface TeleVaultRendererApi {
   openDriveFolder?(path: string): Promise<ApiEnvelope<{ ok: boolean }>>;
   limparPrevias?(): Promise<ApiEnvelope<unknown>>;
   sincronizar?(): Promise<ApiEnvelope<unknown>>;
+  sincronizarFaltantes?(): Promise<ApiEnvelope<unknown>>;
   verificarIntegridade?(): Promise<ApiEnvelope<IntegrityResult>>;
   abrirDados(): void;
   winMinimize(): void;
@@ -137,7 +138,52 @@ interface TeleVaultRendererApi {
   clearNvmeCache?(): Promise<ApiEnvelope<unknown>>;
   retentarParteTransferencia?(id: string, partIndex: number): Promise<ApiEnvelope<{ ok?: boolean }>>;
   uploadArquivos?(items: UploadQueueInputItem[]): Promise<ApiEnvelope<UploadQueueResult>>;
+  listLocalDrives(): Promise<ApiEnvelope<LocalDriveInfo[]>>;
+  pickLocalFolder(): Promise<ApiEnvelope<{ canceled: boolean; path?: string }>>;
+  previewLocalRoot(input: { localPath: string; mode: 'backup' | 'mirror'; displayName?: string }): Promise<ApiEnvelope<LocalRootPreview>>;
+  listLocalRoots(): Promise<ApiEnvelope<LocalRootStatus[]>>;
+  addLocalRoot(input: { localPath: string; displayName?: string; mode: 'backup' | 'mirror'; customExclusions?: string[] }): Promise<ApiEnvelope<LocalRootStatus>>;
+  updateLocalRootMode(input: { id: string; mode: 'backup' | 'mirror' }): Promise<ApiEnvelope<LocalRootStatus>>;
+  setLocalRootPaused(input: { id: string; paused: boolean }): Promise<ApiEnvelope<LocalRootStatus>>;
+  removeLocalRoot(input: { id: string; deleteRemote: boolean }): Promise<ApiEnvelope<{ removed: boolean; deletedRemote: boolean }>>;
   getPathForFile?(file: File): string;
+}
+
+interface LocalDriveInfo {
+  letter: string;
+  rootPath: string;
+  label: string;
+  totalBytes: number;
+  freeBytes: number;
+  driveType: 'fixed' | 'removable' | 'network' | 'unknown';
+  isSystemDrive: boolean;
+}
+
+interface LocalRootPreview {
+  normalizedPath: string;
+  isDrive: boolean;
+  isSystemDrive: boolean;
+  suggestedName: string;
+  remotePath: string;
+  exclusions: string[];
+  warnings: string[];
+  overlapWith?: string;
+}
+
+interface LocalRootStatus {
+  id: string;
+  localPath: string;
+  displayName: string;
+  remotePath: string;
+  mode: 'backup' | 'mirror';
+  isDrive: boolean;
+  isSystemDrive: boolean;
+  paused: boolean;
+  state: 'idle' | 'scanning' | 'syncing' | 'paused' | 'disconnected' | 'error';
+  exclusions: string[];
+  lastSyncAt?: number;
+  pendingCount: number;
+  error?: string;
 }
 
 interface TeleVaultExtraBridge {
