@@ -227,7 +227,7 @@ test('runBackupNow executes dirty follow-up pass even when first pass throws', a
         }
         return 101;
       },
-      findLatestIndex: async () => ({ same: true }),
+      findLatestIndex: async (knownMsgId) => ({ msgId: knownMsgId, same: true }),
     },
     log: () => {},
   };

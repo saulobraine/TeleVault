@@ -1,0 +1,59 @@
+# Plano de correção e integração — PR #283 (integridade da sincronização CFAPI)
+
+**Data:** 01/01/2027
+**Branch:** `fix/sincronizacao-cfapi-integridade`
+**Base:** `origin/develop` (`e07a8b5bffe73fb69039855bfdef3e9e977a79e8`)
+**PR:** https://github.com/saulobraine/TeleVault/pull/283
+
+## Diagnóstico
+
+A PR contém 25 arquivos alterados em renderer, CFAPI, engine, Telegram e testes. A CI Node 22 e Node 24 falhou no mesmo teste existente: `tests/transport-lane-hygiene.test.js:199`, com `lastBackupMsgId` observado em 100 quando o teste esperava 101.
+
+A causa foi reproduzida localmente. `engine-ops.ts` agora confirma a publicação exigindo `verify.msgId === newMsgId`, além de `verify.same`. O contrato real `FindIndexResult` exige `msgId: number`, e `findLatestIndex()` retorna `{ msgId: best.id, same: true }` quando o índice já é o publicado. O fixture do teste retornava somente `{ same: true }`, portanto não representava mais o contrato real e fazia a confirmação fail-closed corretamente abortar o commit do ID.
+
+A correção legítima é ajustar somente o mock para ecoar o `knownMsgId` recebido: `{ msgId: knownMsgId, same: true }`. Isso preserva a asserção funcional de que a segunda passagem suja é executada e que o novo ID 101 só é salvo após confirmação remota. Não se remove nem enfraquece a verificação de segurança.
+
+## Comportamento de referência
+
+- `runBackupNow()` coalesce chamadas concorrentes e executa a passagem de acompanhamento quando `_backupDirty` foi marcado.
+- `executeBackupPass()` não avança `lastBackupMsgId` nem grava a base sem confirmação do índice recém-publicado.
+- A confirmação deve corresponder ao `newMsgId` exato; resultado sem ID, divergente ou ausente falha fechado.
+- O índice anterior e suas partes permanecem preservados até confirmação.
+- A sincronização CFAPI, UI de arquivos, estados de conflito, tray e montagem nativa mantêm seus contratos atuais.
+
+## Dependências e conflitos
+
+- Dependências npm do workspace `apps/desktop` e compilação TypeScript.
+- PR atualmente sem conflitos Git (`MERGEABLE`); CI falhou por fixture de teste incompatível com o contrato atualizado.
+- Mudança de teste limitada ao mock do teste `runBackupNow`; nenhuma mudança na lógica de confirmação.
+
+## Etapas
+
+1. Atualizar referências e confirmar estado da PR/branch. **Concluída.**
+2. Reproduzir a falha Node 22/24 localmente. **Concluída:** teste direcionado falhou com `100 !== 101`.
+3. Confirmar o contrato de `FindIndexResult.msgId` e o retorno real de `findLatestIndex()`. **Concluída.**
+4. Corrigir o mock para retornar o ID confirmado, sem enfraquecer asserções. **Concluída.**
+5. Executar compilação e teste direcionado. **Concluída:** TypeScript compilou e o teste direcionado passou (1/1).
+6. Executar suíte integral e QA; corrigir todas as falhas até aprovação. **Concluída:** suíte 2.335 pass, 0 fail, 6 skips; QA 21/21; validação de protótipos 424/424; tokens 252/252; capturas 17/17; 0 erros de console/renderer.
+7. Atualizar a PR e acompanhar Node 22, Node 24 e Linux até todos verdes. **Pendente:** aguarda push desta correção e nova execução do CI.
+8. Integrar somente com CI verde e mergeabilidade limpa. **Pendente.**
+9. Validar os fluxos críticos pós-merge e remover a worktree/branch somente sem arquivos exclusivos ou alterações locais. **Pendente.**
+
+## Critérios de aceitação
+
+- Teste `runBackupNow executes dirty follow-up pass even when first pass throws` passa e ainda exige duas tentativas, `lastBackupMsgId === 101`, um `saveConfig` e `_backupDirty === false`.
+- `npm run check`, suíte integral, QA e testes de integração relevantes passam.
+- CI Node 22, Node 24 e Linux verde.
+- Confirmação remota continua exigindo `msgId` correspondente; não relaxar o fail-closed.
+- Nenhum comportamento de sincronização, backup, UI ou montagem CFAPI é perdido.
+
+## Evidências
+
+- CI da PR #283: Node 22 e Node 24 falharam no teste de acompanhamento; Linux passou.
+- Reprodução local antes da correção: teste direcionado falhou (`100 !== 101`).\n- Após corrigir o fixture para refletir `FindIndexResult.msgId`, compilação e teste direcionado passaram (1/1).\n- QA visual inicialmente detectou o fixture `driveSyncState()` em modo `rclone`, embora o controle de Drive Sync seja corretamente restrito ao modo CFAPI. O fixture foi ajustado para simular uma montagem CFAPI, sem alterar o gate nem a lógica de produção.\n- Após o ajuste do fixture, `npm run visual` capturou 17/17 estados e `npm run qa` aprovou 21/21 gates, 424/424 casos de protótipo e 252/252 tokens, sem erros de console/renderer.\n- Suíte integral após a correção: 2.335 pass, 0 fail, 6 skips (job `6fec539e43ca`).
+- Contrato: `FindIndexResult.msgId` é obrigatório em `apps/desktop/src/telegram/protocol.ts`.
+- Implementação: `findLatestIndex()` retorna `msgId` ao produzir `same: true`.
+
+## Rollback e segurança
+
+A alteração limita-se ao fixture de teste e a este plano. Se o teste continuar falhando, não publicar nem mergear; investigar o fluxo de `runBackupNow` e a confirmação remota. Não alterar a lógica fail-closed para acomodar mocks incompletos.

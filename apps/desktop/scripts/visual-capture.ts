@@ -97,6 +97,10 @@ function loggedOutState(): AppState {
 
 function driveSyncState(variant: 'default' | 'errors' | 'blocked' = 'default'): AppState {
   const state = fakeState();
+  // Drive Sync is available only in native CFAPI mode; mirror that contract in visual fixtures.
+  state.mountMode = 'cfapi';
+  state.syncRootPath = 'C:\\Users\\demo\\AppData\\Roaming\\TeleVault';
+  state.mounted = { letter: 'T', mode: 'cfapi', mountPath: state.syncRootPath };
   state.driveSyncVariant = variant;
   state.sync = {
     ...state.sync,
