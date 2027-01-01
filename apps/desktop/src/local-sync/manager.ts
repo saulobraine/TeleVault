@@ -330,6 +330,7 @@ export class LocalFolderSyncManager {
       isDrive: root.isDrive,
       isSystemDrive: root.isSystemDrive,
       protectedRoots: this._deps.getProtectedRoots(),
+      ignoreDevArtifacts: Boolean(root.ignoreDevArtifacts),
       customExclusions: root.customExclusions,
     });
   }
@@ -356,6 +357,7 @@ export class LocalFolderSyncManager {
       isDrive: root.isDrive,
       isSystemDrive: root.isSystemDrive,
       protectedRoots: this._deps.getProtectedRoots(),
+      ignoreDevArtifacts: Boolean(root.ignoreDevArtifacts),
       customExclusions: root.customExclusions,
     });
     return {
@@ -367,6 +369,7 @@ export class LocalFolderSyncManager {
       isDrive: root.isDrive,
       isSystemDrive: root.isSystemDrive,
       paused: root.paused,
+      ignoreDevArtifacts: Boolean(root.ignoreDevArtifacts),
       state: root.paused ? 'paused' : runtime.state,
       exclusions,
       ...(runtime.lastSyncAt !== undefined ? { lastSyncAt: runtime.lastSyncAt } : {}),

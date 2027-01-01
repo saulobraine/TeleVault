@@ -139,6 +139,7 @@ namespace TeleVaultUI {
       this._dom.byId('inpLocalRootDisplayName')?.addEventListener('input', () => this._schedulePreview());
       this._dom.byId('radioLocalRootBackup')?.addEventListener('change', () => this._schedulePreview());
       this._dom.byId('radioLocalRootMirror')?.addEventListener('change', () => this._schedulePreview());
+      this._dom.byId('chkIgnoreDevArtifacts')?.addEventListener('change', () => this._schedulePreview());
       dialog.addEventListener('cancel', (event) => this._guardDialogCancel(event));
       dialog.addEventListener('close', () => this._restoreFocus(this._addOpener));
     }
@@ -210,6 +211,8 @@ namespace TeleVaultUI {
       if (nameInput) nameInput.value = '';
       const backupRadio = this._dom.byId<HTMLInputElement>('radioLocalRootBackup');
       if (backupRadio) backupRadio.checked = true;
+      const ignoreDevCheckbox = this._dom.byId<HTMLInputElement>('chkIgnoreDevArtifacts');
+      if (ignoreDevCheckbox) ignoreDevCheckbox.checked = true;
       this._renderPreview(null);
       this._setAddConfirmEnabled(false);
     }
@@ -284,6 +287,11 @@ namespace TeleVaultUI {
       return mirror && mirror.checked ? 'mirror' : 'backup';
     }
 
+    private _shouldIgnoreDevArtifacts(): boolean {
+      const checkbox = this._dom.byId<HTMLInputElement>('chkIgnoreDevArtifacts');
+      return checkbox ? checkbox.checked : false;
+    }
+
     private _schedulePreview(): void {
       if (!this._selectedPath) return;
       if (this._previewTimer) clearTimeout(this._previewTimer);
@@ -298,6 +306,7 @@ namespace TeleVaultUI {
         localPath: this._selectedPath,
         mode: this._selectedSyncMode(),
         displayName,
+        ignoreDevArtifacts: this._shouldIgnoreDevArtifacts(),
       };
       const preview = await this._ipc.call<TeleVaultLocalRoots.RootPreview>(null, 'previewLocalRoot', payload);
       if (seq !== this._previewSeq) return;
@@ -380,6 +389,7 @@ namespace TeleVaultUI {
         localPath: this._selectedPath,
         displayName,
         mode: this._selectedSyncMode(),
+        ignoreDevArtifacts: this._shouldIgnoreDevArtifacts(),
       };
       this._busy = true;
       let created: TeleVaultLocalRoots.RootStatus | null = null;

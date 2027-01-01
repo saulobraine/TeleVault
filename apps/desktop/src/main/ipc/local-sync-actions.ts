@@ -43,6 +43,12 @@ function optionalString(value: unknown): string | undefined {
   return value;
 }
 
+function optionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'boolean') throw new Error(`Campo inválido: ${field}.`);
+  return value;
+}
+
 const MAX_CUSTOM_EXCLUSIONS = 200;
 const MAX_CUSTOM_EXCLUSION_LENGTH = 256;
 
@@ -93,6 +99,7 @@ export async function handlePreviewLocalRoot(
     localPath: requireString(payload.localPath, 'localPath'),
     mode: requireMode(payload.mode),
     displayName: optionalString(payload.displayName),
+    ignoreDevArtifacts: optionalBoolean(payload.ignoreDevArtifacts, 'ignoreDevArtifacts'),
   };
   return ctx.engine.localSync.previewRoot(input);
 }
@@ -110,6 +117,7 @@ export async function handleAddLocalRoot(
     localPath: requireString(payload.localPath, 'localPath'),
     mode: requireMode(payload.mode),
     displayName: optionalString(payload.displayName),
+    ignoreDevArtifacts: optionalBoolean(payload.ignoreDevArtifacts, 'ignoreDevArtifacts'),
     customExclusions: optionalStringArray(payload.customExclusions),
   };
   return ctx.engine.localSync.addRoot(input);

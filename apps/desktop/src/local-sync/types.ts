@@ -31,6 +31,7 @@ export interface LocalRootConfig {
   isDrive: boolean;
   isSystemDrive: boolean;
   paused: boolean;
+  ignoreDevArtifacts?: boolean;
   customExclusions: string[];
   createdAt: number;
 }
@@ -44,6 +45,7 @@ export interface LocalRootStatus {
   isDrive: boolean;
   isSystemDrive: boolean;
   paused: boolean;
+  ignoreDevArtifacts?: boolean;
   state: LocalRootRuntimeState;
   exclusions: string[];
   lastSyncAt?: number;
@@ -66,12 +68,14 @@ export interface PreviewLocalRootInput {
   localPath: string;
   mode: LocalRootMode;
   displayName?: string;
+  ignoreDevArtifacts?: boolean;
 }
 
 export interface AddLocalRootInput {
   localPath: string;
   displayName?: string;
   mode: LocalRootMode;
+  ignoreDevArtifacts?: boolean;
   customExclusions?: string[];
 }
 
