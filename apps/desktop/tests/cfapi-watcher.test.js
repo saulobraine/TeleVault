@@ -1037,7 +1037,12 @@ test('integração: create do watcher encaminhado à bridge dispara upload do ca
   const target = path.join(root, 'uploaded.txt');
   fs.renameSync(source, target);
   manual.notify(root, 'uploaded.txt');
-  await sleep(60); // wait for the watcher's debounce to emit and dispatch the event
+  // The debounce callback and bridge dispatch are asynchronous; a fixed 60ms
+  // sleep races under the full Node 22 suite on Windows. Wait for the actual
+  // dispatch signal, then await its upload promise before asserting.
+  const dispatchDeadline = Date.now() + 5000;
+  while (handled.length === 0 && Date.now() < dispatchDeadline) await sleep(10);
+  assert.equal(handled.length, 1, 'watcher create event was dispatched to the bridge');
   await Promise.all(handled);
 
   assert.deepEqual(uploaded, [target.replace(/\\/g, '/')]);
