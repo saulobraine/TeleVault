@@ -396,3 +396,87 @@ test('P1: sequential read-ahead prefetches 2-4 MiB window and random seek does n
   releaseSlowPrefetch();
   await sleep(10);
 });
+
+test('reader renova metadados após FILE_REFERENCE_EXPIRED e repete o mesmo intervalo', async () => {
+  const tg = new TelegramStorage({ apiId: 1, apiHash: 'x', log() {} });
+  const part = { chat: { type: 'channel', id: '123', hash: '999' }, msgId: 901, size: Buffer.byteLength('hydrated-range') };
+  const references = [];
+  let metadataCalls = 0;
+  const makeMessage = (reference) => ({
+    id: 901,
+    media: { document: { id: 44n, accessHash: 55n, fileReference: Buffer.from(reference), dcId: 2 } },
+  });
+  tg.peer = {};
+  tg.client = {
+    getMessages: async () => [makeMessage(++metadataCalls === 1 ? 'old-ref' : 'fresh-ref')],
+    getSender: async () => ({}),
+    invokeWithSender: async (request) => {
+      assert.ok(request instanceof Api.upload.GetFile);
+      assert.equal(request.offset.toString(), '0');
+      references.push(Buffer.from(request.location.fileReference).toString());
+      if (references.length === 1) {
+        throw Object.assign(new Error('400: FILE_REFERENCE_EXPIRED'), { errorMessage: 'FILE_REFERENCE_EXPIRED' });
+      }
+      return { bytes: Buffer.from('hydrated-range') };
+    },
+  };
+  await tg._getMessage(part, false); // populate the stale metadata cache
+  const state = {};
+  const result = await tg._getChunk(part, 0, state);
+  assert.deepEqual(result, Buffer.from('hydrated-range'));
+  assert.deepEqual(references, ['old-ref', 'fresh-ref']);
+  assert.equal(metadataCalls, 2, 'the stale cache entry must be replaced by one fresh metadata lookup');
+  assert.equal(state.refRefresh, undefined, 'refresh state is local to this chunk and does not leak to sibling chunks');
+  await tg.disconnect();
+});
+
+test('reader limits repeated expired-reference refreshes and returns a typed terminal error', async () => {
+  const tg = new TelegramStorage({ apiId: 1, apiHash: 'x', log() {} });
+  const state = {};
+  const expired = Object.assign(new Error('FILE_REFERENCE_EXPIRED'), { errorMessage: 'FILE_REFERENCE_EXPIRED' });
+  await tg._handleChunkError(expired, 0, state);
+  await tg._handleChunkError(expired, 1, state);
+  await assert.rejects(
+    tg._handleChunkError(expired, 2, state),
+    (error) => error.code === 'FILE_REFERENCE_REFRESH_EXHAUSTED',
+  );
+  assert.equal(state.refRefreshAttempts, 3);
+  await tg.disconnect();
+});
+test('reader coalesces concurrent fresh metadata lookups without sharing stale cache', async () => {
+  const tg = new TelegramStorage({ apiId: 1, apiHash: 'x', log() {} });
+  const part = { chat: { type: 'channel', id: '321', hash: '654' }, msgId: 902, size: 64 };
+  let calls = 0;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  tg.peer = {};
+  tg.client = {
+    getMessages: async () => {
+      calls += 1;
+      await gate;
+      return [{
+        id: 902,
+        media: { document: { id: 1n, accessHash: 2n, fileReference: Buffer.from('new'), dcId: 2 } },
+      }];
+    },
+  };
+  const first = tg._getMessage(part, true);
+  const second = tg._getMessage(part, true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 1);
+  release();
+  const [a, b] = await Promise.all([first, second]);
+  assert.strictEqual(a, b);
+  await tg.disconnect();
+});
+test('reader parses Telegram FILE_MIGRATE code when the error object omits newDc', async () => {
+  const tg = new TelegramStorage({ apiId: 1, apiHash: 'x', log() {} });
+  const state = {};
+  await tg._handleChunkError(
+    Object.assign(new Error('FILE_MIGRATE_4'), { errorMessage: 'FILE_MIGRATE_4' }),
+    0,
+    state,
+  );
+  assert.equal(state.dcId, 4);
+  await tg.disconnect();
+});

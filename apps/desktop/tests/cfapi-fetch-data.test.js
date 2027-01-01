@@ -452,3 +452,49 @@ module.exports = {
     };
   },
 };
+test('DriveServer returns structured HTTP error for failed Cloud Files hydration ranges', async (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { IndexStore } = require('../src/index-store');
+  const { DriveServer } = require('../src/webdav/server');
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'televault-hydration-error-'));
+  const indexStore = new IndexStore(path.join(tempDir, 'index.json'));
+  indexStore.mkdirp('/docs');
+  indexStore.putFile('/docs/broken.bin', {
+    size: 1024,
+    fileId: 'hydration-error-file',
+    parts: [{ msgId: 71, size: 1024, encSize: 1024 }],
+  });
+  clearTimeout(indexStore._saveTimer);
+  const driveServer = new DriveServer({
+    index: indexStore,
+    storage: {
+      async *readRange() {
+        throw Object.assign(new Error('Telegram reference refresh exhausted'), { code: 'FILE_REFERENCE_REFRESH_EXHAUSTED' });
+      },
+      async uploadFile() { throw new Error('unused'); },
+      async deleteMessages() { throw new Error('unused'); },
+    },
+    tmpDir: tempDir,
+    token: 'hydration-error-token',
+    log() {},
+  });
+  await driveServer.start(0);
+  t.after(async () => {
+    await driveServer.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  const response = await fetch('http://127.0.0.1:' + driveServer.port + '/docs/broken.bin', {
+    headers: {
+      Authorization: 'Bearer hydration-error-token',
+      Range: 'bytes=0-511',
+      'X-TeleVault-Hydration': '1',
+    },
+  });
+  assert.equal(response.status, 502);
+  const payload = await response.json();
+  assert.equal(payload.code, 'FILE_REFERENCE_REFRESH_EXHAUSTED');
+  assert.match(payload.error, /reference refresh exhausted/i);
+});

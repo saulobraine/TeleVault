@@ -102,8 +102,9 @@ pub fn plan_stream_windows(start: u64, total_length: u64, window_bytes: u64) -> 
 /// Maps an HTTP status code from DriveServer into a Cloud Files failure category.
 pub fn classify_http_status(status: u16) -> FetchFailureKind {
     match status {
-        401 | 403 => FetchFailureKind::AccessDenied,
-        408 | 429 | 500..=599 => FetchFailureKind::NetworkUnavailable,
+        401 | 403 | 423 => FetchFailureKind::AccessDenied,
+        408 | 429 | 500 | 501 | 503 | 504 => FetchFailureKind::NetworkUnavailable,
+        502 => FetchFailureKind::Unsuccessful,
         _ => FetchFailureKind::Unsuccessful,
     }
 }
@@ -505,7 +506,7 @@ fn drive_range_get_cancellable(
     let uri = encode_path(remote_path);
     write!(
         stream,
-        "GET {uri} HTTP/1.1\r\nHost: {host_port}\r\nAuthorization: Bearer {token}\r\nRange: bytes={start}-{end}\r\nConnection: close\r\n\r\n"
+        "GET {uri} HTTP/1.1\r\nHost: {host_port}\r\nAuthorization: Bearer {token}\r\nRange: bytes={start}-{end}\r\nX-TeleVault-Hydration: 1\r\nConnection: close\r\n\r\n"
     )
     .map_err(|e| (FetchFailureKind::NetworkUnavailable, e.to_string()))?;
 
@@ -522,7 +523,10 @@ fn drive_range_get_cancellable(
                 if e.kind() == std::io::ErrorKind::WouldBlock
                     || e.kind() == std::io::ErrorKind::TimedOut =>
             {
-                continue;
+                return Err((
+                    FetchFailureKind::NetworkUnavailable,
+                    "HTTP_READ_TIMEOUT: DriveServer response timed out".to_string(),
+                ));
             }
             Err(e) => {
                 return Err((
@@ -538,7 +542,7 @@ fn drive_range_get_cancellable(
         .position(|w| w == b"\r\n\r\n")
         .ok_or((
             FetchFailureKind::NetworkUnavailable,
-            "invalid HTTP response from DriveServer".to_string(),
+            "HTTP_HEADERS_MISSING: DriveServer closed before sending HTTP headers".to_string(),
         ))?;
     let headers = std::str::from_utf8(&response[..split])
         .map_err(|e| (FetchFailureKind::Unsuccessful, e.to_string()))?;
@@ -548,19 +552,35 @@ fn drive_range_get_cancellable(
         .and_then(|l| l.split_whitespace().nth(1))
         .and_then(|s| s.parse::<u16>().ok())
         .ok_or((FetchFailureKind::NetworkUnavailable, "invalid HTTP status".to_string()))?;
+    let content_range = headers.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("content-range").then(|| value.trim().to_string())
+    });
+    let body = response.split_off(split + 4);
     if status != 206 {
-        return Err((
-            classify_http_status(status),
-            format!("DriveServer Range GET returned HTTP {status}, expected 206"),
-        ));
+        let detail = serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .map(|value| {
+                let code = value.get("code").and_then(|v| v.as_str()).unwrap_or("HTTP_ERROR");
+                let message = value.get("error").and_then(|v| v.as_str()).unwrap_or("DriveServer rejected hydration");
+                format!("{code}: {message}")
+            })
+            .unwrap_or_else(|| format!("DriveServer Range GET returned HTTP {status}, expected 206"));
+        return Err((classify_http_status(status), detail));
     }
 
-    let body = response.split_off(split + 4);
     let expected = end.saturating_sub(start) + 1;
+    let expected_range = format!("bytes {start}-{end}/");
+    if !content_range.as_deref().is_some_and(|value| value.starts_with(&expected_range)) {
+        return Err((
+            FetchFailureKind::Unsuccessful,
+            "HTTP_RANGE_MISMATCH: DriveServer Content-Range does not match request".to_string(),
+        ));
+    }
     if body.len() as u64 != expected {
         return Err((
-            FetchFailureKind::NetworkUnavailable,
-            format!("DriveServer returned {} bytes, expected {expected}", body.len()),
+            FetchFailureKind::Unsuccessful,
+            format!("HTTP_TRUNCATED_BODY: DriveServer returned {} bytes, expected {expected}", body.len()),
         ));
     }
     Ok(body)
@@ -614,7 +634,9 @@ mod tests {
     fn maps_http_statuses_and_express_threshold() {
         assert_eq!(classify_http_status(401), FetchFailureKind::AccessDenied);
         assert_eq!(classify_http_status(403), FetchFailureKind::AccessDenied);
+        assert_eq!(classify_http_status(423), FetchFailureKind::AccessDenied);
         assert_eq!(classify_http_status(503), FetchFailureKind::NetworkUnavailable);
+        assert_eq!(classify_http_status(502), FetchFailureKind::Unsuccessful);
         assert!(is_express_transfer(4096));
         assert!(is_express_transfer(EXPRESS_QUEUE_MAX_BYTES));
         assert!(!is_express_transfer(EXPRESS_QUEUE_MAX_BYTES + 4096));

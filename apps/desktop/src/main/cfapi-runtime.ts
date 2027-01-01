@@ -306,7 +306,7 @@ export class CfApiRuntime {
         this._cfg.onHydrationProgress?.(event);
       },
       onHydrationError: (event) => {
-        this._cfg.log(`Erro de hidratação (${event.path}): ${event.error}`);
+        this._cfg.log(`Erro de hidratação (${event.path}) [${event.code ?? "UNKNOWN"}]: ${event.error}`);
         this._cfg.onHydrationError?.(event);
       },
     });
