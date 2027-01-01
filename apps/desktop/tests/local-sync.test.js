@@ -201,6 +201,55 @@ test('exclude policy excludes system entries, protected roots, noise and custom 
   assert.equal(policy.isExcluded('C:\\Work\\report.docx', 'Work/report.docx'), false);
 });
 
+test('exclude policy ignores common .gitignore directories only when ignoreDevArtifacts is enabled', () => {
+  const defaultPolicy = createExcludePolicy({
+    isDrive: false,
+    isSystemDrive: false,
+    protectedRoots: [],
+  });
+  assert.equal(defaultPolicy.isExcluded('C:\\Repo\\node_modules\\pkg\\index.js', 'node_modules/pkg/index.js'), false);
+  assert.equal(defaultPolicy.isExcluded('C:\\Repo\\.git\\HEAD', '.git/HEAD'), false);
+  assert.ok(!defaultPolicy.rules.includes('node_modules'));
+
+  const policy = createExcludePolicy({
+    isDrive: false,
+    isSystemDrive: false,
+    protectedRoots: [],
+    ignoreDevArtifacts: true,
+  });
+  const ignoredPaths = [
+    'C:\\Repo\\.git\\HEAD',
+    'C:\\Repo\\node_modules\\pkg\\index.js',
+    'C:\\Repo\\.venv\\Lib\\site.py',
+    'C:\\Repo\\venv\\Scripts\\python.exe',
+    'C:\\Repo\\__pycache__\\mod.pyc',
+    'C:\\Repo\\.pytest_cache\\v\\cache',
+    'C:\\Repo\\.mypy_cache\\3.12\\a.json',
+    'C:\\Repo\\dist\\bundle.js',
+    'C:\\Repo\\build\\output.bin',
+    'C:\\Repo\\out\\index.js',
+    'C:\\Repo\\target\\release\\app.exe',
+    'C:\\Repo\\.next\\server\\page.js',
+    'C:\\Repo\\.nuxt\\app.mjs',
+    'C:\\Repo\\.turbo\\cache.json',
+    'C:\\Repo\\.cache\\data',
+    'C:\\Repo\\coverage\\lcov.info',
+    'C:\\Repo\\.gradle\\caches\\x',
+    'C:\\Repo\\bin\\Debug\\app.dll',
+    'C:\\Repo\\obj\\project.assets.json',
+    'C:\\Repo\\.idea\\workspace.xml',
+    'C:\\Repo\\.vscode\\settings.json',
+  ];
+  for (const abs of ignoredPaths) {
+    const rel = abs.replace('C:\\Repo\\', '').replace(/\\/g, '/');
+    assert.equal(policy.isExcluded(abs, rel), true, `Expected ${rel} to be excluded when ignoreDevArtifacts is true`);
+  }
+  assert.equal(policy.isExcluded('C:\\Repo\\src\\index.ts', 'src/index.ts'), false);
+  assert.equal(policy.isExcluded('C:\\Repo\\README.md', 'README.md'), false);
+  assert.ok(policy.rules.includes('node_modules'));
+  assert.ok(policy.rules.includes('.git'));
+});
+
 test('locked file error detection covers EBUSY, EPERM, SHARING_VIOLATION and 0x80070020', () => {
   assert.equal(isLockedFileError(Object.assign(new Error('busy'), { code: 'EBUSY' })), true);
   assert.equal(isLockedFileError(Object.assign(new Error('perm'), { code: 'EPERM' })), true);
@@ -1026,12 +1075,15 @@ test('normalizeStoredLocalRoots drops invalid entries cleanly', () => {
     { id: '', localPath: 'D:\\', remotePath: '/Computadores/PC/D' },
     { id: 'bad-path', localPath: '\\\\server\\share', remotePath: '/Computadores/PC/Share (bad)' },
     { id: 'bad-remote', localPath: 'D:\\Ok', remotePath: '/Computadores//PC/Docs' },
-    { id: 'abc', localPath: 'd:/docs/', remotePath: '/Computadores/PC/Docs (abc)', mode: 'mirror', paused: true },
+    { id: 'abc', localPath: 'd:/docs/', remotePath: '/Computadores/PC/Docs (abc)', mode: 'mirror', paused: true, ignoreDevArtifacts: true },
+    { id: 'def', localPath: 'd:/plain/', remotePath: '/Computadores/PC/Plain (def)', mode: 'backup', paused: false },
   ]);
-  assert.equal(normalized.length, 1);
+  assert.equal(normalized.length, 2);
   assert.equal(normalized[0].localPath, 'D:\\docs');
   assert.equal(normalized[0].mode, 'mirror');
   assert.equal(normalized[0].paused, true);
+  assert.equal(normalized[0].ignoreDevArtifacts, true);
+  assert.equal(normalized[1].ignoreDevArtifacts, undefined);
 });
 
 test('store rejects protected roots (dataDir / syncRootPath) and their subpaths', () => {
