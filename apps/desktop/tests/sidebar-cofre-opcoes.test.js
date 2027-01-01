@@ -16,6 +16,16 @@ test('sidebar: sem atalhos de teclado nos menus', () => {
   assert.ok(!html.includes('nav-kbd'));
 });
 
+test('drive card actions do not show keyboard shortcut hints', () => {
+  for (const id of ['btnGoTransfers', 'btnUnmount', 'btnOpenDrive']) {
+    const start = html.indexOf('id=\"' + id + '\"');
+    assert.ok(start > -1, 'button ' + id + ' must exist');
+    const open = html.lastIndexOf('<button', start);
+    const close = html.indexOf('</button>', start);
+    assert.ok(open > -1 && close > start, 'button markup must be complete');
+    assert.ok(!/class=\"kbd-(?:inline|prim)\"/.test(html.slice(open, close)), id + ' must not show a shortcut hint');
+  }
+});
 test('cofre bloqueado: card de desbloqueio vive em screenDrive, sem screenUnlock', () => {
   assert.ok(!html.includes('id="screenUnlock"'));
   const drive = html.indexOf('id="screenDrive"');
